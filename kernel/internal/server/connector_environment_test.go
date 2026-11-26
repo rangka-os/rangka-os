@@ -1,0 +1,101 @@
+package server
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+)
+
+// Contract 0079 §2: a connector with a sandbox and a production environment.
+const envConnector = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+name: pay_env
+label: {id: Pembayaran dua lingkungan}
+summary: {id: Penghubung contoh dengan uji coba dan transaksi nyata.}
+version: 0.1.0
+hosts: [api.sandbox.example.com, api.example.com]
+environments:
+  - name: sandbox
+    label: {id: Uji coba}
+    test: true
+    values: {api_host: api.sandbox.example.com}
+  - name: production
+    label: {id: Transaksi nyata}
+    values: {api_host: api.example.com}
+auth:
+  type: none
+actions:
+  - name: status
+    label: {id: Status}
+    request: {method: GET, url: 'https://{env.api_host}/status'}
+  - name: live_only
+    label: {id: Hanya produksi}
+    request: {method: GET, url: 'https://api.example.com/status'}
+`
+
+func envConnectorEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t, false, func(apps, site string) {
+		p := filepath.Join(filepath.Dir(apps), "rangka-connectors", "pay_env", "connector.rk")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(envConnector), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.login()
+	return e
+}
+
+func TestConnectorEnvironmentAPI(t *testing.T) {
+	e := envConnectorEnv(t)
+	const path = "/api/v1/connectors/pay_env/environment"
+	r := e.must(200, "GET", path, nil)
+	if r.JSON["active"] != "sandbox" || r.JSON["default"] != "sandbox" || r.JSON["set_by"] != nil || len(r.JSON["environments"].([]any)) != 2 {
+		t.Fatalf("before: %s", r.Body)
+	}
+	pay := catalogueEntry(t, e.must(200, "GET", "/api/v1/catalogue", nil).JSON["connectors"], "pay_env")
+	if pay["environment"] != "sandbox" || pay["tier"] != "community" {
+		t.Fatalf("catalogue before: %v", pay)
+	}
+	// the sandbox never reaches a production host, even through a fixed URL
+	id, err := e.s.Queue.Enqueue(context.Background(), nil, "call", "kopi-senja", map[string]any{"connector": "pay_env", "action": "live_only"},
+		engine.EnqueueOpts{MaxAttempts: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, errs := waitJob(t, e, id)
+	if st != "discarded" || !strings.Contains(errs, "connector_environment_host_refused") || strings.Count(errs, `"attempt"`) != 1 {
+		t.Fatalf("live_only in the sandbox: %s %s", st, errs)
+	}
+	if a := dump(t, e, "select data::text from rk_audit where kind = 'connector.error'"); !strings.Contains(a, `"environment": "sandbox"`) || !strings.Contains(a, "connector_environment_host_refused") {
+		t.Fatalf("connector.error audit: %s", a)
+	}
+
+	if r := e.do("PUT", path, map[string]any{"environment": "staging"}); r.Status != 422 || get(r.JSON, "error", "code") != "unknown_environment" {
+		t.Fatalf("unknown: %d %s", r.Status, r.Body)
+	}
+	if r := e.do("GET", "/api/v1/connectors/whatsapp_business/environment", nil); r.Status != 404 || get(r.JSON, "error", "code") != "no_environments" {
+		t.Fatalf("no environments: %d %s", r.Status, r.Body)
+	}
+	r = e.must(200, "PUT", path, map[string]any{"environment": "production"})
+	if r.JSON["active"] != "production" || r.JSON["default"] != "sandbox" || r.JSON["set_by"] != "ceo@saga.co.id" || r.JSON["set_at"] == nil {
+		t.Fatalf("after: %s", r.Body)
+	}
+	pay = catalogueEntry(t, e.must(200, "GET", "/api/v1/catalogue", nil).JSON["connectors"], "pay_env")
+	if pay["environment"] != "production" {
+		t.Fatalf("catalogue after: %v", pay)
+	}
+	if a := dump(t, e, "select data::text from rk_audit where kind = 'connector.environment'"); !strings.Contains(a, `"from": "sandbox"`) || !strings.Contains(a, `"to": "production"`) {
+		t.Fatalf("connector.environment audit: %s", a)
+	}
+	// the same choice again changes nothing and audits nothing
+	e.must(200, "PUT", path, map[string]any{"environment": "production"})
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_audit where kind = 'connector.environment'")); n != "1" {
+		t.Fatalf("audit rows: %s", n)
+	}
+}

@@ -376,6 +376,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/auth", a(s.getConnectorAuth))
 	mux.HandleFunc("PUT /api/v1/connectors/{connector}/auth/{field}", a(s.putConnectorAuth))
 	mux.HandleFunc("DELETE /api/v1/connectors/{connector}/auth/{field}", a(s.deleteConnectorAuth))
+	mux.HandleFunc("GET /api/v1/connectors/{connector}/environment", a(s.getConnectorEnvironment))
+	mux.HandleFunc("PUT /api/v1/connectors/{connector}/environment", a(s.putConnectorEnvironment))
 	// test and confirm a company connector (contract 0033 §3, §4)
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/test", a(s.getConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/test", a(s.postConnectorTest))

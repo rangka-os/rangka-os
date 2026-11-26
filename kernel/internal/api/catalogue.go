@@ -11,6 +11,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // The catalogue (contract 0036 §3): every module, app and connector this kernel can install without a download,
@@ -170,6 +171,12 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 	}
 	users := connectorUsers(reg)
 	ports := meta.AsMap(reg.SystemConfig("ports"))
+	chosen := map[string]string{} // the stored active environments (contract 0079 §2)
+	if s.DB != nil && org != "" {
+		if m, err := store.ConnectorEnvironmentsOf(ctx, s.DB, org); err == nil {
+			chosen = m
+		}
+	}
 	names := make([]string, 0, len(reg.Connectors))
 	for n := range reg.Connectors {
 		names = append(names, n)
@@ -262,8 +269,22 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
 			"provided_by": providedBy,
 		}
-		if risk := meta.ConnectorRisk(c); risk != nil { // experimental.risk: an unofficial API the vendor may ban
+		if risk := meta.ConnectorRisk(c); risk != nil { // an unofficial API the vendor may ban (contract 0079 §1)
 			entry["risk"] = risk
+		}
+		cert := meta.ConnectorCertification(c)
+		entry["tier"] = cert.Tier
+		if cert.VerifiedAt != "" {
+			entry["verified_at"] = cert.VerifiedAt
+		}
+		// environments (contract 0079 §2): the list, and the one this org's calls go to
+		entry["environments"], entry["environment"] = nil, nil
+		if envs := meta.ConnectorEnvironments(c); len(envs) > 0 {
+			active := meta.DefaultEnvironment(envs)
+			if e := meta.FindEnvironment(envs, chosen[name]); e != nil {
+				active = e.Name
+			}
+			entry["environments"], entry["environment"] = meta.CatalogueEnvironments(c), active
 		}
 		out = append(out, entry)
 	}

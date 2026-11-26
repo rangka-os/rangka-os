@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: Petstore Demo
+  version: 1.0.0
+  description: |
+    A small pet shop API used by the import tests.
+
+    It has pets, photos and a store.
+  contact:
+    name: Demo Pets
+externalDocs:
+  url: https://docs.petstore.example.com
+servers:
+  - url: https://api.petstore.example.com/v1/
+  - url: https://sandbox.petstore.example.com/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: pets
+  - name: store
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      tags: [pets]
+      summary: List all pets
+      parameters:
+        - name: limit
+          in: query
+          description: How many items to return at one time (max 100).
+          schema: {type: integer, format: int32}
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, sold]
+        - name: tags
+          in: query
+          schema:
+            type: array
+            items: {type: string}
+      responses:
+        '200':
+          description: A paged array of pets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Pet'}
+    post:
+      operationId: createPet
+      tags: [pets]
+      summary: Create a pet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewPet'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Pet'}
+  /pets/{petId}:
+    parameters:
+      - name: petId
+        in: path
+        required: true
+        description: The id of the pet
+        schema: {type: string}
+    get:
+      operationId: showPetById
+      tags: [pets]
+      summary: Info for a specific pet
+      responses:
+        '200':
+          description: Expected response to a valid request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Pet'}
+        default:
+          description: unexpected error
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    patch:
+      operationId: updatePet
+      tags: [pets]
+      description: Change a pet. Only the fields sent are changed.
+      parameters:
+        - name: X-Request-ID
+          in: header
+          schema: {type: string}
+        - name: session
+          in: cookie
+          schema: {type: string}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                petId: {type: string, description: Moves the pet to another id}
+      responses:
+        '204':
+          description: Changed
+    delete:
+      operationId: deletePet
+      tags: [pets]
+      summary: Delete a pet
+      security: []
+      responses:
+        '204':
+          description: Deleted
+  /pets/{petId}/photo:
+    post:
+      operationId: uploadPhoto
+      tags: [pets]
+      summary: Upload a photo
+      parameters:
+        - {name: petId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200': {description: OK}
+  /hooks/{token}/ping:
+    get:
+      operationId: pingHook
+      tags: [store]
+      summary: Ping a hook
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: OK}
+  /store/inventory:
+    get:
+      operationId: getInventory
+      tags: [store]
+      summary: Returns pet inventories by status
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: {type: integer}
+                  sold-out: {type: integer}
+                  'on': {type: boolean}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: A personal access token from the Petstore dashboard.
+  schemas:
+    Pet:
+      allOf:
+        - $ref: '#/components/schemas/NewPet'
+        - type: object
+          required: [id]
+          properties:
+            id: {type: integer, format: int64, readOnly: true}
+            createdAt: {type: string, format: date-time, readOnly: true}
+    NewPet:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, description: The pet's name.}
+        tag: {type: string}
+        ownerEmail: {type: string, format: email}
+        birthday: {type: string, format: date}
+        weight: {type: number}
+        vaccinated: {type: boolean}
+        extra: {type: object}
+    Error:
+      type: object
+      properties:
+        code: {type: integer}
+        message: {type: string}

@@ -1,0 +1,98 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Gudang Inventory API", "version": "2.4.0", "description": "Stock levels for warehouses. Read and adjust items."},
+  "servers": [
+    {"url": "https://{tenant}.inventory.example.com/api", "variables": {"tenant": {"default": "demo", "description": "Your account"}}}
+  ],
+  "security": [{"oauth": ["items:read"], "appKey": []}],
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "list-items",
+        "tags": ["items"],
+        "summary": "List items",
+        "parameters": [
+          {"name": "updated_since", "in": "query", "schema": {"type": ["string", "null"], "format": "date-time"}},
+          {"$ref": "#/components/parameters/PageSize"}
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of items",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "properties": {
+                "@odata.count": {"type": "integer"},
+                "value": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}},
+                "next_link": {"type": ["string", "null"]}
+              }
+            }}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "bulkAdjust",
+        "tags": ["items"],
+        "summary": "Adjust many items",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Adjustment"}}}}},
+        "responses": {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}}}
+      }
+    },
+    "/items/{sku}": {
+      "put": {
+        "operationId": "replaceItem",
+        "tags": ["items"],
+        "summary": "Replace an item",
+        "parameters": [{"name": "sku", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/vnd.gudang+json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+        "responses": {"200": {"description": "Replaced", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}}}
+      }
+    },
+    "/items/{sku}/label": {
+      "get": {
+        "operationId": "itemLabel",
+        "tags": ["labels"],
+        "summary": "Printable label",
+        "parameters": [{"name": "sku", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "PDF", "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}}
+      }
+    },
+    "/remote": {
+      "get": {
+        "operationId": "remoteThing",
+        "tags": ["labels"],
+        "responses": {"200": {"description": "Remote", "content": {"application/json": {"schema": {"$ref": "https://example.com/schemas/thing.json"}}}}}
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PageSize": {"name": "page_size", "in": "query", "required": false, "schema": {"type": "integer", "maximum": 200}}
+    },
+    "securitySchemes": {
+      "oauth": {
+        "type": "oauth2",
+        "flows": {"authorizationCode": {
+          "authorizationUrl": "https://login.inventory.example.com/authorize",
+          "tokenUrl": "https://login.inventory.example.com/token",
+          "scopes": {"items:read": "Read items"}
+        }}
+      },
+      "appKey": {"type": "apiKey", "in": "header", "name": "X-App-Key"}
+    },
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": ["sku", "name"],
+        "properties": {
+          "sku": {"type": "string", "readOnly": true},
+          "name": {"type": "string"},
+          "quantity": {"type": ["integer", "null"]},
+          "price": {"type": "number"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Adjustment": {"type": "object", "properties": {"sku": {"type": "string"}, "delta": {"type": "integer"}}},
+      "Job": {"type": "object", "properties": {"job_id": {"type": "string"}, "status": {"type": "string"}}}
+    }
+  }
+}

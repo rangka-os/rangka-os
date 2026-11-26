@@ -1362,6 +1362,14 @@ def check_signing_keys(rep, p, c, secret):
         req = a.get("request") if isinstance(a, dict) else None
         if isinstance(req, dict) and used(req):
             rep.add("error", p, f"actions/{i}/request", "private_key_sent", f'action "{pystr(a.get("name"))}" sends {used(req)}: a key that only signs is never sent (contract 0077)')
+    if auth.get("type") == "basic":
+        for i, f in enumerate(fields):
+            if isinstance(f, dict) and f.get("secret") is True:
+                if f.get("name") in never:
+                    rep.add("error", p, f"auth/fields/{i}", "private_key_sent", f'auth.type basic sends the first secret field, auth.{f.get("name")}: a key that only signs is never sent (contract 0077)')
+                break
+    if isinstance(c.get("mail"), dict) and used(c.get("mail")):
+        rep.add("error", p, "mail", "private_key_sent", f"mail names {used(c.get('mail'))}: a key that only signs is never sent (contract 0077)")
 
 
 def check_secret_hosts(rep, p, c):

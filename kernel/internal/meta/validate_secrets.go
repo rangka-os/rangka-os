@@ -234,6 +234,22 @@ func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(strin
 			}
 		}
 	}
+	if auth["type"] == "basic" {
+		fields, _ := auth["fields"].([]any)
+		for i, x := range fields {
+			if f, ok := x.(map[string]any); ok && f["secret"] == true {
+				if n, ok := f["name"].(string); ok && slices.Contains(never, n) {
+					v.rep.extra("error", d.Path, fmt.Sprintf("auth/fields/%d", i), "private_key_sent", fmt.Sprintf("auth.type basic sends the first secret field, auth.%s: a key that only signs is never sent (contract 0077)", n))
+				}
+				break
+			}
+		}
+	}
+	if m, ok := c["mail"].(map[string]any); ok {
+		if u := used(m); u != "" {
+			v.rep.extra("error", d.Path, "mail", "private_key_sent", fmt.Sprintf("mail names %s: a key that only signs is never sent (contract 0077)", u))
+		}
+	}
 }
 
 func carriesSecret(x any, secret []string) bool {

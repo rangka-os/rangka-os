@@ -168,6 +168,8 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/signing_bad/connector.rk:25:14  error  private_key_sent  auth/sign/headers  auth.sign.headers names auth.secret_access_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:19:13  error  private_key_sent  auth/sign/region  auth.sign.region names auth.secret_access_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:30:7  error  private_key_sent  actions/0/request  action "send" sends auth.secret_access_key, auth.client_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_leak_bad/connector.rk:11:7  error  private_key_sent  auth/fields/0  auth.type basic sends the first secret field, auth.private_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_leak_bad/connector.rk:15:3  error  private_key_sent  mail  mail names auth.private_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_shape_bad/connector.rk:13:9  error  schema  auth/sign  'lines' is a required property
 ../broken-connectors/signing_shape_bad/connector.rk:13:84  error  schema  auth/sign/timestamp_offset  '+7' does not match '^[+-](0[0-9]|1[0-4]):[0-5][0-9]$'
 ../broken-connectors/signing_shape_bad/connector.rk:14:8  error  schema  auth/tls  'client_key' is a required property
@@ -262,4 +264,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-234 error(s), 29 warning(s)
+236 error(s), 29 warning(s)

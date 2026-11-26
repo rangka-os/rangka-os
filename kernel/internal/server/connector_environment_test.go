@@ -124,3 +124,23 @@ func TestOAuthRefreshRefusedInOtherEnvironment(t *testing.T) {
 		t.Fatalf("the access token was dropped: %v", f)
 	}
 }
+
+// Review M3: a change set whose flow calls an unofficial catalogue connector the site does not use yet is high, so
+// only the owner approves it.
+func TestUnofficialConnectorFlowIsHigh(t *testing.T) {
+	e := envConnectorEnv(t)
+	if e.s.API.Engine.Reg().Connectors["fonnte"] == nil {
+		t.Skip("rangka-connectors has no fonnte")
+	}
+	flow := `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: kirim_wa
+label: {id: Kirim WhatsApp}
+on: deal.updated
+steps:
+  - {call: fonnte.send_text, with: {target: "'0812'", message: "'halo'"}}
+`
+	cs := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Kirim WA", "ops": []any{flowOp("flows/kirim_wa.rk", flow)}}).JSON
+	if cs["risk"] != "high" {
+		t.Fatalf("risk %v: %v", cs["risk"], cs)
+	}
+}

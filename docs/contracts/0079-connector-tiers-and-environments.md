@@ -59,11 +59,13 @@ for a verified connector, `verified_at`. The web app's "Modul dan sambungan" sho
 the detail panel: "Diuji tim Rangka" (verified, with the date), nothing extra for community on the card ("Belum diuji
 langsung oleh tim Rangka" in the detail), and "Tidak resmi" with the reason for unofficial.
 
-**Installing an unofficial connector is the owner's call.** A change set that adds an unofficial connector to
-the site's `config.connectors` is risk **high** with the reason
+**Installing an unofficial connector is the owner's call.** A change set after which the site uses an unofficial
+connector it did not use before is risk **high**, with the reason
 `installs unofficial connector <name> (the vendor may ban numbers or accounts)`, so only the owner approves it, and the
-change-set card shows the reason in plain words. That approval is the acknowledgement. A flow that calls a connector
-that is not in `config.connectors` is not covered here (Open).
+change-set card shows the reason in plain words. That approval is the acknowledgement. "Uses" is what the kernel counts
+as installed: the site's or an org's `config.connectors` names it, or a flow triggers on or calls it (a flow the change
+set adds or edits; `system.rk notify` is high anyway). The manifest is read from the change set itself when it writes
+`connectors/<name>.rk`, else from the live connector. A connector the site already uses is not reported again.
 
 ### 2. Environments
 
@@ -157,6 +159,4 @@ so the gap costs a re-entry, not a wrong charge. Phase 2:
 ## Open
 
 - Re-verification: whether a verified tier should go stale after N months or on a `version` change, and show so.
-- A flow that calls an unofficial connector not listed in `config.connectors`, or an org's own `config.connectors`
-  (0010): whether that change set is high too.
 - Whether `test: true` should also gate money-touching flows (no ledger entries from a sandbox payment).

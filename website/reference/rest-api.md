@@ -434,8 +434,9 @@ live by the team) or `unofficial` (an API the vendor does not sanction, such as 
 personal session). A connector declares it as `certification: {tier, verified_at, verified_by, reason}`; an unofficial
 one needs a `reason` (`{id, en}`), shown to the owner before they install it. An unofficial connector also carries
 `risk: {level: unofficial, reason}`, as before. The older `experimental.risk: {level: unofficial, reason}` is still
-read (warning `experimental_risk_deprecated`). A change set that adds an unofficial connector to `config.connectors` is
-risk `high`, so only the owner approves it.
+read (warning `experimental_risk_deprecated`). A change set after which the site uses an unofficial connector it did
+not use before (`config.connectors` of the site or an org names it, or a flow triggers on or calls it) is risk `high`,
+so only the owner approves it.
 
 **Environments** (contract 0079 §2). A connector with a sandbox and a production host declares
 `environments: [{name, label, test, values}]` and reads the values as `{env.<key>}` in its requests. Its `/catalogue`

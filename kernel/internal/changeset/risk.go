@@ -93,9 +93,11 @@ type Env struct {
 	// Flows are the installed flows' files by name (the file's stem), for the money-touching rule of a company
 	// connector (contract 0033 §4); flows in the change set replace or remove them by the same name. May be nil.
 	Flows func() map[string]map[string]any
-	// Connector returns a connector's manifest by name (nil when unknown), for the unofficial-connector rule of
-	// config.connectors (contract 0079 §1). May be nil.
+	// Connector returns a live connector's manifest by name (nil when unknown) and Used the connectors the site uses
+	// now (a flow triggers or calls it, notify or config.connectors names it), for the unofficial-connector rule
+	// (contract 0079 §1). Either may be nil.
 	Connector func(name string) map[string]any
+	Used      func() map[string]bool
 
 	after func(path string) (map[string]any, bool) // the files after the change set, set by AssessWith
 }
@@ -200,13 +202,13 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			a.raise("low", "process ("+p+")")
 		case p == "config.rk":
 			assessConfig(a, old, nw, env.Installed)
-			unofficialInstalls(a, old, nw, env.Connector)
 		case p == "features.rk":
 			a.raise("medium", "changes plans (features.rk)")
 		default:
 			a.raise("medium", "changes "+p)
 		}
 	}
+	unofficialUses(a, ops, before, env)
 	for l := range layers {
 		a.Layers = append(a.Layers, l)
 	}
@@ -239,21 +241,77 @@ func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[stri
 	}
 }
 
-// unofficialInstalls rates high a config.connectors change that adds an unofficial connector (contract 0079 §1): only
-// the owner approves it, and the card shows the reason.
-func unofficialInstalls(a *Assessment, old, nw map[string]any, connector func(string) map[string]any) {
-	if connector == nil {
-		return
+// unofficialUses rates high a change set after which the site uses an unofficial connector it did not use before
+// (contract 0079 §1): config.connectors (the site's or an org's) names it, or a flow in the change set triggers on or
+// calls it. A connector the site already uses (Env.Used) is no news. The manifest is the change set's own
+// connectors/<name>.rk when it writes one, else the live one. Only the owner approves such a change set.
+func unofficialUses(a *Assessment, ops []Op, before func(string) (map[string]any, bool), env Env) {
+	added := map[string]bool{}
+	for _, op := range ops {
+		p := op.Path
+		if op.Op == "delete" {
+			continue
+		}
+		old, _ := before(p)
+		nw, _ := env.after(p)
+		var was, now map[string]bool
+		switch {
+		case p == "config.rk":
+			was, now = configConnectors(old), configConnectors(nw)
+		case strings.HasPrefix(p, "flows/") || unitPath(p) && unitKind(p) == "flows":
+			was, now = setOf(flowConnectors(old)), setOf(flowConnectors(nw))
+		default:
+			continue
+		}
+		for n := range now {
+			if !was[n] {
+				added[n] = true
+			}
+		}
 	}
-	had := map[string]bool{}
-	for _, n := range meta.StrList(old["connectors"]) {
-		had[n] = true
+	var used map[string]bool
+	if env.Used != nil {
+		used = env.Used()
 	}
-	for _, n := range meta.StrList(nw["connectors"]) {
-		if !had[n] && meta.ConnectorCertification(connector(n)).Tier == meta.TierUnofficial {
+	names := make([]string, 0, len(added))
+	for n := range added {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if used[n] {
+			continue
+		}
+		m, ok := env.after("connectors/" + n + ".rk")
+		if !ok && env.Connector != nil {
+			m = env.Connector(n)
+		}
+		if m != nil && meta.ConnectorCertification(m).Tier == meta.TierUnofficial {
 			a.raise("high", "installs unofficial connector "+n+" (the vendor may ban numbers or accounts)")
 		}
 	}
+}
+
+func setOf(names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
+}
+
+// configConnectors are the connectors a config.rk names: connectors:, and each org's config.connectors (contract 0010).
+func configConnectors(cfg map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range meta.StrList(cfg["connectors"]) {
+		out[n] = true
+	}
+	for _, o := range meta.AsMap(cfg["orgs"]) {
+		for _, n := range meta.StrList(meta.AsMap(meta.AsMap(o)["config"])["connectors"]) {
+			out[n] = true
+		}
+	}
+	return out
 }
 
 // configKeyRisk is the risk of changing one config.rk key, of the site or of an org (orgs.<id>.config.<key>).

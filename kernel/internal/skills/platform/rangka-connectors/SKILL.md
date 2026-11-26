@@ -54,7 +54,8 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   summary.
 - Unofficial APIs: `certification: {tier: unofficial, reason: {id, en}}` marks a connector the vendor does not
   sanction (numbers or accounts may be banned; contract 0079 §1). The validator warns `connector_unofficial`,
-  `rangka catalogue --json` shows `tier` and `risk`, and a change set that installs one is high (owner only). Tell the
+  `rangka catalogue --json` shows `tier` and `risk`, and a change set that starts using one (config.connectors or a
+  flow that calls it) is high (owner only). Tell the
   owner the reason in plain words before installing it. The older `experimental.risk` still works but warns
   `experimental_risk_deprecated`. A company connector is never `tier: verified` (`certification_company`); without
   `certification:` it is community.

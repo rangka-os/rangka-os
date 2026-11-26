@@ -201,7 +201,10 @@ type Service struct {
 	// Hooks reports whether this kernel registers a hook (engine.Hooks), checked against each package's manifest
 	// hooks (hook_unavailable). Nil = no check.
 	Hooks func(name string) bool
-	mu    sync.Mutex
+	// UsedConnectors lists the connectors a registry uses (a flow triggers or calls it, notify or config.connectors
+	// names it), for the unofficial-connector risk rule (contract 0079 §1); nil = none known.
+	UsedConnectors func(reg *meta.Registry) []string
+	mu             sync.Mutex
 }
 
 func (s *Service) now() string {

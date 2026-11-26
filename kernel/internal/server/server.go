@@ -497,6 +497,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["poll"] = s.runPollJob
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
+	e.CallEnvironment = callEnvironment
 	s.Changes.Requires = s.API.Secrets.Requires(api.InstalledConnectors)
 	s.Changes.HostUnavailable = s.API.HostUnavailable
 	// contract 0004: package change sets load the sandbox's lock from this cache, re-check hooks and the kernel range
@@ -971,6 +972,7 @@ func (s *Server) runFlowJob(ctx context.Context, j *jobs.Job) (any, error) {
 // (keys missing, a refused host, a status the action does not retry) is discarded at once.
 func (s *Server) runCallJob(ctx context.Context, j *jobs.Job) (any, error) {
 	ctx = pg.WithOrg(ctx, j.Org)
+	ctx = connectors.WithEnvironment(ctx, meta.Str(j.Args, "environment")) // pinned when the flow queued it (contract 0079 §2)
 	return s.Connectors.Call(ctx, j.Org, meta.Str(j.Args, "connector"), meta.Str(j.Args, "action"), meta.AsMap(j.Args["input"]))
 }
 
@@ -1077,6 +1079,22 @@ func noticeAuthor(cs *changeset.ChangeSet, a changeset.Actor) string {
 		return ""
 	}
 	return a.ID
+}
+
+// callEnvironment is the environment a flow's call is pinned to when queued (contract 0079 §2): the org's active
+// environment of the connector, read in the flow's transaction; "" for a connector without environments.
+func callEnvironment(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error) {
+	d := reg.Connectors[connector]
+	if d == nil || len(meta.ConnectorEnvironments(meta.AsMap(d.Data))) == 0 {
+		return "", nil
+	}
+	stored := ""
+	if c, err := store.GetConnectorEnvironment(ctx, q, org, connector); err != nil {
+		return "", err
+	} else if c != nil {
+		stored = c.Environment
+	}
+	return connectors.EnvironmentFor(meta.AsMap(d.Data), stored).Name, nil
 }
 
 // activeEnv reads the stored active environment of a connector (contract 0079 §2) for the connector runtime.

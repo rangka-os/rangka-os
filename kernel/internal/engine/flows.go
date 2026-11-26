@@ -825,7 +825,17 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				if opts.UniqueKey != "" {
 					opts.UniqueKey = "call:" + a.Org + ":" + c + "." + act + ":" + opts.UniqueKey
 				}
-				id, err := e.Queue.Enqueue(o.ctx, o.tx, "call", a.Org, map[string]any{"connector": c, "action": act, "input": input, "flow": r.f.Name}, opts)
+				args := map[string]any{"connector": c, "action": act, "input": input, "flow": r.f.Name}
+				if e.CallEnvironment != nil { // pinned at enqueue: a retry after a switch goes where the call was meant to go
+					env, err := e.CallEnvironment(o.ctx, o.tx, r.registry(), a.Org, c)
+					if err != nil {
+						return err
+					}
+					if env != "" {
+						args["environment"] = env
+					}
+				}
+				id, err := e.Queue.Enqueue(o.ctx, o.tx, "call", a.Org, args, opts)
 				if err != nil {
 					return err
 				}

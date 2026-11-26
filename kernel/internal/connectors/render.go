@@ -75,12 +75,38 @@ type Resolver struct {
 	ActiveEnv func(ctx context.Context, org, connector string) (string, error)
 }
 
-// Environment is the environment a connector runs in for an org: the stored choice while the connector still declares
-// it, else its default (the first test environment, else the first listed). nil for a connector without environments.
+// pinnedEnvKey carries the environment a call job was queued under (contract 0079 §2) into Render.
+type pinnedEnvKey struct{}
+
+// WithEnvironment pins the environment a call runs in: the one active when its job was queued, so a retry after a
+// switch still goes where the call was meant to go. A name the connector no longer declares is ignored.
+func WithEnvironment(ctx context.Context, name string) context.Context {
+	if name == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, pinnedEnvKey{}, name)
+}
+
+// EnvironmentFor resolves a stored (or pinned) environment name against the connector: that environment while the
+// connector declares it, else its default. nil for a connector without environments.
+func EnvironmentFor(c map[string]any, name string) *meta.Environment {
+	envs := meta.ConnectorEnvironments(c)
+	if e := meta.FindEnvironment(envs, name); e != nil {
+		return e
+	}
+	return meta.FindEnvironment(envs, meta.DefaultEnvironment(envs))
+}
+
+// Environment is the environment a connector runs in for an org: the environment pinned on ctx (WithEnvironment) or
+// else the stored choice, while the connector still declares it, else its default (the first test environment, else
+// the first listed). nil for a connector without environments.
 func (r *Resolver) Environment(ctx context.Context, org, connector string, c map[string]any) (*meta.Environment, error) {
 	envs := meta.ConnectorEnvironments(c)
 	if len(envs) == 0 {
 		return nil, nil
+	}
+	if pin, _ := ctx.Value(pinnedEnvKey{}).(string); meta.FindEnvironment(envs, pin) != nil {
+		return meta.FindEnvironment(envs, pin), nil
 	}
 	name := ""
 	if r.ActiveEnv != nil {
@@ -90,10 +116,7 @@ func (r *Resolver) Environment(ctx context.Context, org, connector string, c map
 		}
 		name = n
 	}
-	if e := meta.FindEnvironment(envs, name); e != nil {
-		return e, nil
-	}
-	return meta.FindEnvironment(envs, meta.DefaultEnvironment(envs)), nil
+	return EnvironmentFor(c, name), nil
 }
 
 // EnvironmentName is the name of Environment, "" without environments or when it cannot be read (for audit rows).

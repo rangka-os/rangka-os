@@ -69,6 +69,9 @@ type Engine struct {
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job
 	// options (retry.max, idempotency); nil = calls are only recorded (no connector runtime).
 	CallTarget func(reg *meta.Registry, call string, input map[string]any) (connector, action string, opts EnqueueOpts, err error)
+	// CallEnvironment is the connector environment a queued call is pinned to (contract 0079 §2): the one active for
+	// the org when the flow ran, read in the flow's transaction; "" = none (nil = calls are not pinned).
+	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)
 	OnWrite    func(org, model string)
 	Log        func(format string, args ...any)
 

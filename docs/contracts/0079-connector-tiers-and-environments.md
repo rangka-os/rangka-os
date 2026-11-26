@@ -112,6 +112,14 @@ actions:
   with or without a secret, so a run while the sandbox is active never reaches a production host, even through an
   input or a hard-coded URL.
 - The 0017 §5 rules apply unchanged: `hosts:` must list every host of every environment.
+- **A switch mid-flight.** A flow's `call` job is pinned to the environment active when the flow ran: the job's args
+  carry `environment`, read in the flow's transaction, and every attempt (retries and a replay of that job included)
+  sends there even after a switch, so a call queued in the sandbox never becomes a production call. A pinned name the
+  connector no longer declares falls back to the active environment. A multi-step flow is pinned step by step: each
+  `call` takes the environment active when its step ran. Polls, webhook confirms, the owner's connector test and
+  OAuth2 refreshes use the environment active at send time.
+- A redirect to a host only another environment names is refused the same way, with or without a secret. Hosts
+  compare without case and without a trailing dot.
 - `connector.call`, `connector.error`, `connector.simulated` and `connector.event` audit rows carry `environment`
   (the active one), so flow logs and the audit trail say where a call went. The ruang coba (0052) still simulates every call.
 - The catalogue's connector entries carry `environments: [{name, label, test}]` and `environment` (the active one,

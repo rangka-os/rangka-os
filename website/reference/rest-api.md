@@ -448,7 +448,8 @@ entry carries `environments: [{name, label, test}]` and `environment` (the activ
 | PUT | `/connectors/{connector}/environment` | `{"environment": "production"}` → the GET body. Same callers as a secret write; a host connector only with `secrets:host`. `422 unknown_environment`. Audited as `connector.environment` `{connector, from, to}`; a company connector is untested again |
 
 A request to a host that only another environment names is refused with `connector_environment_host_refused` (not
-retried), so a run in the sandbox never reaches production. `connector.call`, `connector.error`, `connector.simulated`
+retried), so a run in the sandbox never reaches production; a redirect there is refused too. A flow's call is pinned to
+the environment active when the flow ran (its job carries `environment`), so a retry after a switch still goes there. `connector.call`, `connector.error`, `connector.simulated`
 and `connector.event` audit entries carry `environment`. Keys stay one set per connector for now: after a switch, set
 the keys of the new environment.
 

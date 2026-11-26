@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 )
@@ -142,5 +144,38 @@ steps:
 	cs := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Kirim WA", "ops": []any{flowOp("flows/kirim_wa.rk", flow)}}).JSON
 	if cs["risk"] != "high" {
 		t.Fatalf("risk %v: %v", cs["risk"], cs)
+	}
+}
+
+// Review L4: a flow's call is pinned to the environment active when it was queued; the job runs there even after a
+// switch.
+func TestCallPinnedEnvironment(t *testing.T) {
+	e := envConnectorEnv(t)
+	v := &vendor{status: 200, answer: `{}`}
+	e.s.Connectors.HTTP = &http.Client{Transport: v, Timeout: 5 * time.Second}
+	ctx := context.Background()
+	reg := e.s.API.Engine.Reg()
+	if env, err := callEnvironment(ctx, e.s.DB, reg, "kopi-senja", "pay_env"); err != nil || env != "sandbox" {
+		t.Fatalf("pin before a switch: %q %v", env, err)
+	}
+	if env, err := callEnvironment(ctx, e.s.DB, reg, "kopi-senja", "whatsapp_business"); err != nil || env != "" {
+		t.Fatalf("pin without environments: %q %v", env, err)
+	}
+	e.must(200, "PUT", "/api/v1/connectors/pay_env/environment", map[string]any{"environment": "production"})
+	if env, _ := callEnvironment(ctx, e.s.DB, reg, "kopi-senja", "pay_env"); env != "production" {
+		t.Fatalf("pin after the switch: %q", env)
+	}
+	// queued under sandbox, run after the switch: it still goes to the sandbox host
+	id, err := e.s.Queue.Enqueue(ctx, nil, "call", "kopi-senja", map[string]any{"connector": "pay_env", "action": "status", "environment": "sandbox"},
+		engine.EnqueueOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, errs := waitJob(t, e, id); st != "completed" {
+		t.Fatalf("pinned call: %s %s", st, errs)
+	}
+	sent := v.sent()
+	if len(sent) != 1 || sent[0].URL.Hostname() != "api.sandbox.example.com" {
+		t.Fatalf("sent: %v", sent)
 	}
 }

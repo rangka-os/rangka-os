@@ -126,3 +126,16 @@ func TestRedirectToOtherEnvironmentRefused(t *testing.T) {
 		t.Fatal("envRefusal")
 	}
 }
+
+// Review L4: a call pinned to an environment (the one active when its job was queued) runs there even after a
+// switch; a pinned name the connector no longer declares falls back to the active one.
+func TestRenderPinnedEnvironment(t *testing.T) {
+	ctx := WithEnvironment(context.Background(), "production")
+	req, err := envResolver("sandbox").Render(ctx, "o1", "pay", "fixed", nil)
+	if err != nil || req.Environment != "production" {
+		t.Fatalf("pinned production while sandbox is active: %v %v", req, err)
+	}
+	if _, err := envResolver("sandbox").Render(WithEnvironment(context.Background(), "staging"), "o1", "pay", "fixed", nil); !errors.Is(err, ErrEnvironmentHost) {
+		t.Fatalf("an undeclared pin falls back to the active environment: %v", err)
+	}
+}

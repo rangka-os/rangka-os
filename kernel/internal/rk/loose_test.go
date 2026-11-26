@@ -1,6 +1,10 @@
 package rk
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestParseLoose(t *testing.T) {
 	root, err := ParseLoose("a: yes\nb: 1\nb: 2\nc: 08:30\n", "x.yaml")
@@ -18,5 +22,52 @@ func TestParseLoose(t *testing.T) {
 		if _, err := ParseLoose(src, "x.yaml"); err == nil {
 			t.Fatalf("ParseLoose(%q) must fail", src)
 		}
+	}
+}
+
+// TestNestingLimit: a deeply nested document is an error, not a stack overflow (which no recover catches), for the
+// strict reader of .rk files and the loose one alike. A million levels in 2 MB must fail fast.
+func TestNestingLimit(t *testing.T) {
+	const n = 1_000_000
+	deep := map[string]string{
+		"block seq":        "x:\n" + strings.Repeat("- ", n) + "a\n",
+		"flow":             "x: " + strings.Repeat("[", n) + strings.Repeat("]", n) + "\n",
+		"flow after quote": "x: [a', " + strings.Repeat("[", n) + strings.Repeat("]", n) + "]\n",
+		"flow map":         "x: " + strings.Repeat("{a: ", n) + "1" + strings.Repeat("}", n) + "\n",
+	}
+	for name, src := range deep {
+		for _, parse := range []func(string, string) (*Node, *Error){Parse, ParseLoose} {
+			start := time.Now()
+			_, err := parse(src, "deep.rk")
+			if err == nil || !strings.Contains(err.Msg, "nested deeper than") {
+				t.Errorf("%s: %v", name, err)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Errorf("%s: took %v", name, d)
+			}
+		}
+	}
+	ok := "x:\n" + strings.Repeat("- ", MaxNesting-2) + "a\n"
+	if _, err := Parse(ok, "ok.rk"); err != nil {
+		t.Errorf("%d levels must parse: %v", MaxNesting-2, err)
+	}
+}
+
+// TestDumpControlChars: CR, NUL, DEL and other control characters in keys and values are written escaped and read
+// back unchanged.
+func TestDumpControlChars(t *testing.T) {
+	data := map[string]any{"a\rb": "c\r\nd", "g\x00h": "x\x7fy", "t\tk": []any{"\x1b[0m"}}
+	out := Dump(data, nil, "")
+	for _, c := range []string{"\r", "\x00", "\x7f", "\x1b"} {
+		if strings.Contains(out, c) {
+			t.Errorf("raw %q in\n%s", c, out)
+		}
+	}
+	root, err := Parse(out, "c.rk")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := root.Data().(map[string]any); got["a\rb"] != "c\r\nd" || got["g\x00h"] != "x\x7fy" || got["t\tk"].([]any)[0] != "\x1b[0m" {
+		t.Errorf("round trip: %#v\n%s", got, out)
 	}
 }

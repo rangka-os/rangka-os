@@ -49,7 +49,22 @@ type parser struct {
 	starts  []int
 	li      int
 	anchors map[string]bool
+	depth   int // nesting of the node being parsed
 }
+
+// MaxNesting is how deep block and flow collections may nest. The parser recurses per level, so a document of
+// `- - - …` or `[[[…` would otherwise exhaust the goroutine stack, a fatal error no recover catches.
+const MaxNesting = 256
+
+// enter counts one level of nesting and fails past MaxNesting; the caller defers p.leave().
+func (p *parser) enter(li, col int) {
+	p.depth++
+	if p.depth > MaxNesting {
+		panic(syntaxErr{li + 1, col + 1, "nested deeper than " + strconv.Itoa(MaxNesting) + " levels"})
+	}
+}
+
+func (p *parser) leave() { p.depth-- }
 
 // Parse parses one strict-YAML document. It returns the root node (nil for an empty document).
 // Syntax errors carry code yaml_syntax; strictness problems carry their own codes (see Check).
@@ -102,7 +117,7 @@ func Parse(text, path string) (root *Node, err *Error) {
 // indentation, anchors and aliases are still refused, so an alias cannot expand the document.
 func ParseLoose(text, path string) (root *Node, err *Error) {
 	root, err = Parse(text, path)
-	if err == nil || err.Code == "yaml_syntax" || err.Code == "tab_indent" || err.Code == "anchor" {
+	if err == nil || err.Code == "yaml_syntax" || err.Code == "tab_indent" || err.Code == "anchor" || len(err.All) == 0 {
 		return root, err
 	}
 	for _, e := range err.All {
@@ -259,6 +274,8 @@ func isBlankRest(s string) bool {
 }
 
 func (p *parser) parseNodeAt(li, col, parent int) *Node {
+	p.enter(li, col)
+	defer p.leave()
 	line := p.lines[li]
 	rest := line[col:]
 	switch rest[0] {
@@ -825,6 +842,8 @@ func (p *parser) flowNode(off int) (*Node, int) {
 		p.failAt(off, "found unexpected end of stream in a flow collection")
 	}
 	l, c := p.pos(off)
+	p.enter(l, c)
+	defer p.leave()
 	switch s[off] {
 	case '[':
 		node := &Node{Kind: SeqNode, Line: l + 1, Col: c + 1, Style: '['}

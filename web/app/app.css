@@ -359,6 +359,10 @@ a.ap-lc-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ap-cat-text .ap-muted { overflow-wrap: anywhere; }
 /* ◆ "Disediakan Rangka Cloud" on a host connector (contract 0063 §2) */
 .ap-cat-host { font: 600 12px/16px var(--font-sans); color: var(--ink-2); }
+/* certification tier marker (contract 0079 §1): verified and unofficial only; community adds nothing */
+.ap-cat-tier { font: 600 12px/16px var(--font-sans); }
+.ap-cat-tier-ok { color: var(--ok); }
+.ap-cat-tier-warn { color: var(--warn); }
 .ap-cat-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .ap-cat-tech { margin: 0; font: 400 12px/16px var(--font-mono, monospace); color: var(--faint, var(--muted)); }
 /* two-factor sign-in and Pengaturan → Keamanan (security.js, contracts 0099, 0100) */

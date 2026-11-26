@@ -1075,6 +1075,8 @@
         ce ? h(R.DrawerSection, { title: "Katalog" }, h(R.Descriptions, { column: 2, items: [
           ["Status", ce.provided_by === "host" && ce.state === "needs_auth" ? "Menunggu Rangka Cloud" : { available: "Belum dipasang", needs_auth: "Perlu kunci", untested: "Belum diuji", ready: "Siap", error: "Gangguan", host_unavailable: "Tidak tersedia di kernel ini" }[ce.state] || ce.state],
           ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"],
+          ["Tingkat", ce.tier === "verified" ? "Diuji tim Rangka" + (ce.verified_at ? " (" + ce.verified_at + ")" : "") : ce.tier === "unofficial" ? "Tidak resmi: " + (L(ce.risk && ce.risk.reason) || "nomor atau akun bisa diblokir") : "Komunitas (belum diuji langsung)"],
+          ["Lingkungan", ce.environment ? mono(ce.environment) + " dari " + (ce.environments || []).map(function (e) { return e.name + (e.test ? " (uji)" : ""); }).join(", ") : "—"],
           ["Ringkasan", L(ce.summary) || "Belum ada ringkasan"], ["Uang", ce.money ? "Menyentuh uang" : "Tidak"],
           ["Host", (ce.hosts || []).length ? mono(ce.hosts.join(", ")) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
           ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]] }),

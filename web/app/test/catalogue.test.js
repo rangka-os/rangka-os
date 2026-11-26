@@ -30,3 +30,26 @@ test("the host marker", () => {
   assert.strictEqual(A.catalogueIsHost({ provided_by: null }), false);
   assert.strictEqual(A.CATALOGUE_HOST_MARK, "◆ Disediakan Rangka Cloud");
 });
+
+// Contract 0079: the tier marker, the tier in plain words and the active environment.
+test("the tier marker shows verified and unofficial only", () => {
+  assert.deepStrictEqual(A.catalogueTierMark({ tier: "verified" }), ["ok", "Diuji tim Rangka"]);
+  assert.deepStrictEqual(A.catalogueTierMark({ tier: "unofficial" }), ["warn", "Tidak resmi"]);
+  assert.strictEqual(A.catalogueTierMark({ tier: "community" }), null);
+  assert.strictEqual(A.catalogueTierMark({}), null);
+});
+
+test("the tier in plain words", () => {
+  assert.strictEqual(A.catalogueTierText({ tier: "verified", verified_at: "2026-11-20" }), "Diuji langsung oleh tim Rangka pada 20 November 2026");
+  assert.strictEqual(A.catalogueTierText({ tier: "verified" }), "Diuji langsung oleh tim Rangka");
+  assert.strictEqual(A.catalogueTierText({ tier: "unofficial" }), "Memakai API tidak resmi");
+  assert.strictEqual(A.catalogueTierText({ tier: "community" }), "Belum diuji langsung oleh tim Rangka");
+});
+
+test("the active environment", () => {
+  const L = (v) => (v && (v.id || v.en)) || "";
+  const c = { environment: "sandbox", environments: [{ name: "sandbox", label: { id: "Uji coba" }, test: true }, { name: "production", test: false }] };
+  assert.strictEqual(A.catalogueEnvText(c, L), "Uji coba (tanpa transaksi nyata)");
+  assert.strictEqual(A.catalogueEnvText(Object.assign({}, c, { environment: "production" }), L), "production");
+  assert.strictEqual(A.catalogueEnvText({ environment: null }, L), null);
+});

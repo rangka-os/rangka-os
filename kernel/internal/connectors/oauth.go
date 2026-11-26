@@ -68,6 +68,9 @@ func (rt *Runtime) refreshIfDue(ctx context.Context, org, connector string) erro
 		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
 			return err // the address is the problem, not the token: keep it, the call fails as connector_host_private
 		}
+		if errors.Is(err, ErrEnvironmentHost) {
+			return err // the token_url belongs to another environment (contract 0079 §2): keep the token, never retried
+		}
 		// the owner reconnects: drop the stale access token so the connector shows needs_auth
 		rt.Secrets.Delete(context.WithoutCancel(ctx), org, connector, "access_token", "system:oauth2")
 		store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.needs_auth", "connector/"+connector,
@@ -103,6 +106,14 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		if h := strings.ToLower(u.Hostname()); !allowedHosts(c)[h] {
 			return fmt.Errorf("%w: auth.token_url host %s is not in hosts", ErrHostRefused, h)
 		}
+	}
+	// contract 0079 §2: a refresh is a request like any other, so it never reaches a host of another environment
+	env, err := rt.Environment(ctx, org, connector, c)
+	if err != nil {
+		return err
+	}
+	if h := strings.ToLower(u.Hostname()); foreignHost(c, env, h) {
+		return fmt.Errorf("%w: auth.token_url host %s belongs to another environment than %s", ErrEnvironmentHost, h, env.Name)
 	}
 	get := func(f string) (string, error) {
 		v, ok, err := rt.Secrets.Value(ctx, org, connector, f)

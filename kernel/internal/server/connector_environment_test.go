@@ -99,3 +99,28 @@ func TestConnectorEnvironmentAPI(t *testing.T) {
 		t.Fatalf("audit rows: %s", n)
 	}
 }
+
+// Review M2: the OAuth2 refresh is held to the active environment too. A token_url on the production auth host is
+// refused while the sandbox is active (permanent, the stored token is kept), and nothing is sent.
+func TestOAuthRefreshRefusedInOtherEnvironment(t *testing.T) {
+	text := strings.Replace(oauthCompany, "hosts: [api.example.com, auth.example.com]",
+		"hosts: [api.example.com, auth.example.com, api-sb.example.com, auth-sb.example.com]\nenvironments:\n"+
+			"  - {name: sandbox, test: true, values: {api_host: api-sb.example.com, auth_host: auth-sb.example.com}}\n"+
+			"  - {name: production, values: {api_host: api.example.com, auth_host: auth.example.com}}", 1)
+	text = strings.Replace(text, "url: https://api.example.com/items", "url: 'https://{env.api_host}/items'", 1)
+	e, v := companyEnvWith(t, false, strings.Replace(text, "TOKEN_HOST", "auth.example.com", 1), nil)
+	for k, val := range map[string]string{"client_id": "cid", "client_secret": "csecret-0079-zzzz", "refresh_token": "rtok-0079-zzzz",
+		"access_token": "atok-0079-zzzz", "expires_at": "2000-01-01T00:00:00Z"} {
+		e.must(204, "PUT", "/api/v1/connectors/x_test/auth/"+k, map[string]any{"value": val})
+	}
+	r := e.must(200, "POST", testPath, map[string]any{"action": "list_items"})
+	if r.JSON["ok"] != false || !strings.Contains(string(r.Body), "connector_environment_host_refused") {
+		t.Fatalf("refresh in the sandbox to the production token_url: %s", r.Body)
+	}
+	if len(v.sent()) != 0 {
+		t.Fatalf("%d requests sent", len(v.sent()))
+	}
+	if f := authField(t, e.must(200, "GET", "/api/v1/connectors/x_test/auth", nil), "access_token"); f["set"] != true {
+		t.Fatalf("the access token was dropped: %v", f)
+	}
+}

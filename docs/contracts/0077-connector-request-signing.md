@@ -109,7 +109,7 @@ auth:
   not parse is reported without its value.
 - **A private key is never sent.** The `key` of `rsa-sha256` and `aws-sigv4` and the `client_key` of `auth.tls` may
   not appear as `{auth.<field>}` in an action's request, in `auth.sign` (`headers`, `lines`, `region`) or anywhere in
-  `mail:` (`mail.password`), and may not be the first secret field of `auth.type: basic` (which the kernel sends as
+  `mail:` (the password, user name, sender or server fields), and may not be the first secret field of `auth.type: basic` (which the kernel sends as
   the Basic user name): validator `private_key_sent`, and the kernel refuses such a request at send time with
   `private_key_sent`. (An HMAC key keeps 0002's rules.)
 - Every signed request (any `auth.sign` alg, HMAC included) and every `auth.tls` connector carries a secret, whether

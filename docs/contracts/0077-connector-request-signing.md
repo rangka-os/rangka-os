@@ -43,9 +43,14 @@ auth:
   `Authorization: AWS4-HMAC-SHA256 Credential=<key id>/<scope>, SignedHeaders=<names>, Signature=<hex>`.
 - Signed headers: `host`, `x-amz-date`, and every `X-Amz-*` header of the request (`X-Amz-Target` of the Redshift
   Data API, `X-Amz-Security-Token`). `Content-Type` and `Accept` are not signed: the kernel sets them after rendering.
+  Two request headers that differ only in case (`X-Amz-Target` and `x-amz-target`) are refused before signing: which
+  one is signed and which one is sent would otherwise depend on map order.
+- The host is lower-cased in the URL that is sent, and signed the same way.
 - Canonical URI: for `service: s3` each path segment is decoded and encoded once with the AWS rules (unreserved
-  characters `A-Z a-z 0-9 - _ . ~` stay, everything else is `%XX`); for every other service the path as sent is
-  encoded once more (AWS's rule for non-S3 services). An URL without a path signs `/`.
+  characters `A-Z a-z 0-9 - _ . ~` stay, everything else is `%XX`), and the path is not normalised (an S3 key may
+  contain `//` or `.`). For every other service the path as sent is normalised first (empty and `.` segments removed,
+  `..` drops the segment before it, a trailing slash kept), then encoded once more (AWS's rule for non-S3 services).
+  An URL without a path signs `/`.
 - Canonical query: every name and value encoded with the same rules, sorted by name then value. The URL is sent with
   exactly that query string, so the vendor reads what was signed (a space goes out as `%20`, not `+`).
 - `service: s3` also sends `X-Amz-Content-Sha256` (the body's hex SHA-256), which S3 and S3-compatible stores require.
@@ -89,8 +94,13 @@ auth:
   connection. `client_key` must name a secret auth field; `client_cert` may be a plain field (a certificate is public).
 - An unset field is `connector_needs_auth`. A pair that does not parse or does not match is `connector_key_invalid`.
 - A request with a client certificate carries a secret: it uses https, goes to a declared host only, and follows
-  redirects to the same host only (0017 §5). Connections are pooled per (connector, certificate); a rotated
-  certificate gets a new pool.
+  redirects to the same host only (0017 §5).
+- Pooling: the egress policy's transport comes first and the certificate is layered on it, so the certificate's
+  connections dial through the policy (a private address is still `egress_refused`). The kernel keeps one transport
+  per (catalogue or company policy, org, connector). When that slot's certificate changes (a rotation) its old
+  transport is dropped and its idle connections closed; past 256 slots every transport is dropped the same way. No
+  other cache holds a certificate. The TLS configuration has no session cache (a resumed session never carries
+  another slot's identity) and a minimum of TLS 1.2.
 - The OAuth2 refresh (0017 §8) and mail connections (0068) do not present it.
 
 ### 4. Secrets (0017)
@@ -98,10 +108,13 @@ auth:
   `sign_key_not_secret`, `tls_key_not_secret`). They are scrubbed like every secret value (0017 §6); a key that does
   not parse is reported without its value.
 - **A private key is never sent.** The `key` of `rsa-sha256` and `aws-sigv4` and the `client_key` of `auth.tls` may
-  not appear as `{auth.<field>}` in an action's request or in `auth.sign` (`headers`, `lines`, `region`): validator
-  `private_key_sent`, and the kernel refuses such a request at send time with `private_key_sent`. (An HMAC key keeps
-  0002's rules.)
-- Every signed request carries a secret: https only, declared hosts only (`secret_host_refused`, 0017 §5). An AWS
+  not appear as `{auth.<field>}` in an action's request, in `auth.sign` (`headers`, `lines`, `region`) or anywhere in
+  `mail:` (`mail.password`), and may not be the first secret field of `auth.type: basic` (which the kernel sends as
+  the Basic user name): validator `private_key_sent`, and the kernel refuses such a request at send time with
+  `private_key_sent`. (An HMAC key keeps 0002's rules.)
+- Every signed request (any `auth.sign` alg, HMAC included) and every `auth.tls` connector carries a secret, whether
+  or not the key field is marked secret: https only, declared hosts only (`secret_host_refused`, 0017 §5). The
+  validator already refuses a key that is not secret; the kernel holds the rule at send time anyway. An AWS
   URL templated by region (`https://email.{auth.region}.amazonaws.com`) therefore needs each regional host listed in
   `hosts:`; a host the list lacks is refused at send time.
 
@@ -125,6 +138,12 @@ Both validators (Go and `tools/rangka_validate.py`), same codes and messages:
 | `secret_host_refused` | plain http, or a host not in `hosts:` | no |
 
 The audit entry (`connector.error`) carries the code and a scrubbed message, never key material.
+
+### 7. Behaviour changes to the existing HMAC signature (0002)
+- A signing key field that is set but empty is now `connector_needs_auth`; before, the request was signed with an
+  empty HMAC key.
+- An HMAC-signed request now always needs https and a declared host (§4); before, it did only when its key field was
+  marked secret (which the validator has required since 0002).
 
 ## Out of scope (follow-ups)
 - **Signed token requests.** SNAP BI needs the B2B access token fetched with the RSA signature above, stored as a

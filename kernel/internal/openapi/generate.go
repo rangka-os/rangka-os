@@ -662,7 +662,8 @@ func pathTemplate(p string, inputs map[string]string) (string, string) {
 	var out strings.Builder
 	for _, seg := range strings.Split(p[1:], "/") {
 		out.WriteByte('/')
-		if seg == "." || seg == ".." {
+		// checked after unescaping: %2e%2e is written back as .. (PathEscape keeps dots)
+		if u, err := url.PathUnescape(seg); seg == "." || seg == ".." || (err == nil && (u == "." || u == "..")) {
 			return "", fmt.Sprintf("path %q has a . or .. segment", p)
 		}
 		rest := seg

@@ -72,8 +72,8 @@ type Engine struct {
 	// CallEnvironment is the connector environment a queued call is pinned to (contract 0079 §2): the one active for
 	// the org when the flow ran, read in the flow's transaction; "" = none (nil = calls are not pinned).
 	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)
-	OnWrite    func(org, model string)
-	Log        func(format string, args ...any)
+	OnWrite         func(org, model string)
+	Log             func(format string, args ...any)
 
 	// TolerateMissingTables makes a dashboard widget over a table that does not exist yet carry an error
 	// instead of failing the dashboard (live preview of a change set, contract 0015 §4).

@@ -2,6 +2,7 @@ package meta
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -55,6 +56,27 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	}
 	v.signingKeys(d, c, isSecret)
 	v.smallGaps(d, c, isSecret)
+	// the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5,
+	// connectors/oauth.go): a token_url on a host hosts: leaves out fails at the first refresh. A templated authority is
+	// accountHosts' check (contract 0082 §1)
+	if auth := asMap(c["auth"]); auth["type"] == "oauth2" {
+		if tu, ok := auth["token_url"].(string); ok && !strings.Contains(URLAuthority(tu), "{") {
+			if hl, ok := c["hosts"].([]any); ok {
+				if u, err := url.Parse(tu); err == nil && u.Hostname() != "" {
+					h := strings.ToLower(u.Hostname())
+					in := false
+					for _, x := range hl {
+						if s, ok := x.(string); ok && strings.ToLower(s) == h {
+							in = true
+						}
+					}
+					if !in {
+						v.rep.extra("error", d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
+					}
+				}
+			}
+		}
+	}
 	if len(secret) == 0 {
 		return
 	}

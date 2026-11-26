@@ -21,7 +21,7 @@ Prints one line per problem: file:line:col  level  code  path  message. Exit 1 w
 Reads directories only: package units pinned by <site>/rangka.lock (contract 0004) are not loaded, and a site with a lock
 gets one note on stderr saying so; `rangka validate` checks them.
 """
-import json, os, re, sys, difflib, ipaddress
+import json, os, re, sys, difflib, ipaddress, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rkfile
 from jsonschema import Draft202012Validator
@@ -1697,6 +1697,17 @@ def check_secret_hosts(rep, p, c):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
     check_signing_keys(rep, p, c, secret)
     check_small_gaps(rep, p, c, secret)
+    # the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5);
+    # a templated authority is check_account_hosts' (contract 0082 section 1)
+    au = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    if au.get("type") == "oauth2" and isinstance(au.get("token_url"), str) and isinstance(c.get("hosts"), list) \
+            and "{" not in url_authority(au["token_url"]):
+        try:
+            th = (urllib.parse.urlparse(au["token_url"]).hostname or "").lower()
+        except ValueError:
+            th = ""
+        if th and th not in [h.lower() for h in c["hosts"] if isinstance(h, str)]:
+            rep.add("error", p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None

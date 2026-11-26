@@ -53,6 +53,14 @@ type CatalogueConnect struct {
 	// ProvidedBy is "host" for a host connector (contract 0063 §2): the platform that runs the kernel provides its
 	// keys and switches it on; an agent never proposes installing it
 	ProvidedBy string `json:"provided_by,omitempty"`
+	// Risk is set from experimental.risk: an unofficial API the vendor may ban numbers or accounts for
+	Risk *CatalogueRisk `json:"risk,omitempty"`
+}
+
+// CatalogueRisk is a connector's experimental.risk: Level is "unofficial", Reason says why in plain words.
+type CatalogueRisk struct {
+	Level  string `json:"level"`
+	Reason Label  `json:"reason,omitempty"`
 }
 
 // Catalogue lists the apps, modules and connectors, sorted by name. With no site (the Cloud's interview, before a
@@ -126,6 +134,9 @@ func (r *Registry) Catalogue() Catalogue {
 		cc := CatalogueConnect{Name: name, Label: label(m["label"]), Vendor: str(m, "vendor"), Docs: str(m, "docs"), Runs: ConnectorsRun}
 		if ProvidedBy(m) == "host" {
 			cc.ProvidedBy = "host"
+		}
+		if r := asMap(asMap(m["experimental"])["risk"]); r != nil && str(r, "level") != "" {
+			cc.Risk = &CatalogueRisk{Level: str(r, "level"), Reason: label(r["reason"])}
 		}
 		c.Connectors = append(c.Connectors, cc)
 	}

@@ -25,6 +25,9 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.
+- Unofficial APIs: `experimental.risk {level: unofficial, reason: {id, en}}` marks a connector the vendor does not
+  sanction (numbers or accounts may be banned). The validator warns `connector_unofficial` and `rangka catalogue --json`
+  shows `risk`. Tell the owner the reason in plain words before installing it.
 - OAuth2 (client credentials or authorization code) cannot be drafted: the kernel cannot obtain a token
   (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in method
   Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.

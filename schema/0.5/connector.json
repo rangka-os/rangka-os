@@ -447,6 +447,26 @@
           "default": "owner",
           "description": "Who provides the auth fields (contract 0063 §2). host: the platform that runs the kernel serves this catalogue connector and writes every auth field with a secrets:host token; the owner sets none of them, and a kernel serves it only when RANGKA_HOST_CONNECTORS names it. owner (the default): the owner sets them."
         },
+        "risk": {
+          "type": "object",
+          "required": [
+            "level"
+          ],
+          "additionalProperties": false,
+          "description": "Marks a connector that talks to a vendor through an unofficial API, so numbers or accounts may be banned (WhatsApp gateways that drive a personal session, for example). The validator warns connector_unofficial and the catalogue exposes it. Not a security boundary.",
+          "properties": {
+            "level": {
+              "enum": [
+                "unofficial"
+              ],
+              "description": "unofficial: the vendor does not sanction this API."
+            },
+            "reason": {
+              "$ref": "model.json#/$defs/label",
+              "description": "Why it is risky, shown to the owner before they install it."
+            }
+          }
+        },
         "source": {
           "type": "object",
           "required": [

@@ -250,13 +250,17 @@ func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []
 				state = "ready"
 			}
 		}
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"name": name, "label": c["label"], "summary": summary, "category": categoryOr(category), "icon": icon,
 			"vendor": c["vendor"], "docs": c["docs"], "version": c["version"], "company": strings.HasPrefix(name, "x_"),
 			"money": money, "hosts": hosts, "provides": provides, "ports_selected": selected, "used_by": usedBy,
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
 			"provided_by": providedBy,
-		})
+		}
+		if risk := meta.AsMap(exp["risk"]); risk != nil { // experimental.risk: an unofficial API the vendor may ban
+			entry["risk"] = risk
+		}
+		out = append(out, entry)
 	}
 	return out
 }

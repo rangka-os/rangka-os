@@ -1257,6 +1257,14 @@ def provided_by(c):
     return "host" if isinstance(exp, dict) and exp.get("provided_by") == "host" else "owner"
 
 
+def check_unofficial_connector(rep, p, cn, c):
+    """Twin of meta.unofficialConnector: experimental.risk.level unofficial warns, the vendor may ban numbers or accounts."""
+    exp = c.get("experimental")
+    risk = exp.get("risk") if isinstance(exp, dict) else None
+    if isinstance(risk, dict) and risk.get("level") == "unofficial":
+        rep.add("warn", p, "experimental/risk", "connector_unofficial", f'connector "{cn}" uses an unofficial API (experimental.risk); numbers or accounts may be banned by the vendor')
+
+
 def check_host_connector(rep, p, cn, c):
     """Contract 0063 section 2: a host connector is a catalogue connector, and the host provides every auth field."""
     if provided_by(c) != "host":
@@ -1715,6 +1723,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         if isinstance(c, dict):
             check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels)
             check_host_connector(rep, p, cn, c)
+            check_unofficial_connector(rep, p, cn, c)
             check_secret_hosts(rep, p, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)

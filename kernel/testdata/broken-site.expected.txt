@@ -253,7 +253,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_bad/connector.rk:19:15  error  private_key_sent  auth/token_sign  auth.assertion.key "client_id" is a private key and is never sent: remove {auth.client_id} (contract 0084 §2)
 ../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_misplaced  auth/token_url  auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)
 ../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to {auth.region}.example.com, which is not in hosts () (contract 0017 §5, 0082 §1)
-../broken-connectors/oauth_far/connector.rk:11:14  error  token_url_host_undeclared  auth/token_url  auth.token_url host "auth.example.com" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)
+../broken-connectors/oauth_far/connector.rk:11:14  warn   token_url_host_undeclared  auth/token_url  auth.token_url host "auth.example.com" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)
 ../broken-connectors/oauth_jwt_bad/connector.rk:19:10  error  schema  auth/assertion/ttl  7200 is greater than the maximum of 3600
 ../broken-connectors/oauth_jwt_bad/connector.rk:18:10  error  oauth2_placeholder  auth/assertion/iss  auth.assertion.iss: "{auth.other_secret}" is a secret field, which may not go there (contract 0084 §1)
 ../broken-connectors/oauth_jwt_bad/connector.rk:17:13  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "kid_field" names no auth field (contract 0084 §2)
@@ -413,4 +413,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-381 error(s), 33 warning(s)
+380 error(s), 34 warning(s)

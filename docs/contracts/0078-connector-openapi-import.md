@@ -136,7 +136,10 @@ so they survive a review and a change set. `experimental.source` is `{kind: open
 - **`$ref`**: local pointers only; a cycle is cut, and resolution stops at 32 hops. An `allOf` walk visits each schema
   once, and one draft visits at most 200 000 schema nodes (`spec_too_complex`).
 - **Validator**: `token_url_host_undeclared` (Go and Python, same text): an `oauth2` connector whose `auth.token_url`
-  host is not in its declared `hosts` (the kernel would refuse its refresh at runtime).
+  host is not in its declared `hosts` (the kernel would refuse its refresh at runtime). An error for a company
+  connector (`x_`); a warning for a catalogue connector, because four catalogue connectors have it today (bigquery,
+  docusign, google_ads, google_data_manager) and an error would stop every kernel that serves them. Once rangka-connectors
+  adds those hosts, the warning becomes an error.
 - **No code runs**: the document is data. Descriptions are copied as plain text into labels and help, cut to 140
   characters; nothing in them changes hosts, auth or paths.
 - The draft is a company connector like any other: the validator, the `untested` state, the owner's test and the

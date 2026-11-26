@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
 # Contract 0017 §5 (and 0078): the kernel sends the OAuth2 refresh only to a declared host, so a token_url on a host
-# hosts: leaves out is an error (token_url_host_undeclared).
+# hosts: leaves out is reported (token_url_host_undeclared: a warning for a catalogue connector, an error for x_).
 name: oauth_far
 label: {id: OAuth jauh}
 summary: {id: Penghubung contoh yang memperbarui token di host yang tidak dideklarasikan.}

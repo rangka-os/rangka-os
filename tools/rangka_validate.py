@@ -1707,7 +1707,9 @@ def check_secret_hosts(rep, p, c):
         except ValueError:
             th = ""
         if th and th not in [h.lower() for h in c["hosts"] if isinstance(h, str)]:
-            rep.add("error", p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
+            # an error for a company connector; a warning for a catalogue one until the catalogue's connectors are fixed
+            level = "error" if isinstance(c.get("name"), str) and c["name"].startswith("x_") else "warn"
+            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None

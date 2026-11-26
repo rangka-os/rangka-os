@@ -71,7 +71,13 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 						}
 					}
 					if !in {
-						v.rep.extra("error", d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
+						// an error for a company connector; a warning for a catalogue one until the catalogue's
+						// connectors are fixed (a new error there would stop every kernel that serves them)
+						level := "warn"
+						if n, _ := c["name"].(string); IsCompanyConnector(n) {
+							level = "error"
+						}
+						v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
 					}
 				}
 			}

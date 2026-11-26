@@ -51,6 +51,8 @@ Usage:
     (for package authors: build an unsigned .rkpkg, sign it with an ed25519 key file readable only by its owner)
   rangka catalogue [--json] [--apps <dir>] [--site <dir>]
     (apps, modules and connectors with their state for the site; per app what it shares and adds, contract 0035)
+  rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,...] [--server <url>] [--max 25] [--list] [-o <dir>]
+    (drafts a connector.rk from an OpenAPI 3.0/3.1 document, contract 0078; review it, then the owner tests it)
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
     (Rangka skills for AI agents, contract 0035: list, install into a harness's folder, pack the zip, lint)
   rangka keygen
@@ -115,6 +117,8 @@ func main() {
 		code = cmdPackages(os.Args[2:])
 	case "package":
 		code = cmdPackage(os.Args[2:])
+	case "connector":
+		code = cmdConnector(os.Args[2:])
 	case "skills":
 		code = cmdSkills(os.Args[2:])
 	case "keygen":

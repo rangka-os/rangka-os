@@ -102,7 +102,7 @@ func Load(data []byte, name string) (*Doc, error) {
 		root, perr := rk.ParseLoose(string(text), name)
 		if perr != nil {
 			if strings.Contains(perr.Msg, "nested deeper than") {
-				return nil, fail("spec_too_deep", "%s nests deeper than %d levels", name, MaxDepth)
+				return nil, fail("spec_too_deep", "%s nests deeper than the YAML reader allows (%d levels)", name, rk.MaxNesting)
 			}
 			if perr.Code == "anchor" {
 				return nil, fail("spec_yaml", "%s: YAML anchors and aliases are not read; expand them first (line %d)", name, perr.Line)

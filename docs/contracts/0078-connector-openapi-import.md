@@ -114,7 +114,7 @@ schemes never share one secret field (the second gets `_2`).
 | request body that is not JSON (`application/x-www-form-urlencoded`, `multipart/form-data`, ...) | operation skipped, note `body_not_json`: the kernel sends JSON bodies only |
 | request body on a `GET`, or an optional non-JSON body without fields (some generators declare one everywhere) | not sent, the operation is kept (note `body_ignored` for a required `GET` body) |
 | path parameter that looks like a secret (`token`, `key`, `secret`, `password`, `apikey` in its name) | operation skipped, note `secret_in_path`: a secret goes only in a header or an allowed query (0017 §5) |
-| path that does not start with one `/`, or has `?`, `#`, `@`, `\`, whitespace, a control character, a `.` or `..` segment, an unmatched brace, or a `{segment}` that is not a declared path parameter (a literal `{input.x}` included) | operation skipped, note `path_invalid`; literal text is percent-escaped, and every action URL is checked to call the server's host |
+| path that does not start with one `/`, or has `?`, `#`, `@`, `\`, whitespace, a control character, a `.` or `..` segment (also percent-encoded), an unmatched brace, or a `{segment}` that is not a declared path parameter (a literal `{input.x}` included) | operation skipped, note `path_invalid`; literal text is percent-escaped, and every action URL is checked to call the server's host |
 | cookie parameter | not an input, note `cookie_param` |
 | array or object query parameter | kept as `json` input, note `query_array`: the kernel sends `fmt` text, the flow must join it |
 | response that is not JSON | no `output` (the kernel keeps the whole answer), note `response_not_json` |
@@ -136,10 +136,12 @@ so they survive a review and a change set. `experimental.source` is `{kind: open
 - **`$ref`**: local pointers only; a cycle is cut, and resolution stops at 32 hops. An `allOf` walk visits each schema
   once, and one draft visits at most 200 000 schema nodes (`spec_too_complex`).
 - **Validator**: `token_url_host_undeclared` (Go and Python, same text): an `oauth2` connector whose `auth.token_url`
-  host is not in its declared `hosts` (the kernel would refuse its refresh at runtime). An error for a company
-  connector (`x_`); a warning for a catalogue connector, because four catalogue connectors have it today (bigquery,
-  docusign, google_ads, google_data_manager) and an error would stop every kernel that serves them. Once rangka-connectors
-  adds those hosts, the warning becomes an error.
+  host is not in its declared `hosts` (the kernel would refuse its refresh at runtime). A `token_url` whose host
+  the kernel cannot read (a template, a port that is not a number, a backslash) is reported under the same code; Go
+  and Python read the host with the same helper (`meta.TokenURLHost`, `token_url_host`). An error for a company
+  connector (`x_`); a warning for a catalogue connector. Four catalogue connectors had it (bigquery, docusign,
+  google_ads, google_data_manager; fixed in rangka-connectors 8438459). It becomes an error for catalogue connectors
+  once rangka-connectors pins a rangka-os release that has the rule (contract 0000 §3).
 - **No code runs**: the document is data. Descriptions are copied as plain text into labels and help, cut to 140
   characters; nothing in them changes hosts, auth or paths.
 - The draft is a company connector like any other: the validator, the `untested` state, the owner's test and the

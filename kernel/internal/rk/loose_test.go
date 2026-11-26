@@ -71,3 +71,31 @@ func TestDumpControlChars(t *testing.T) {
 		t.Errorf("round trip: %#v\n%s", got, out)
 	}
 }
+
+// TestDumpMultiline: multi-line strings round-trip, including those a | block cannot hold (a first line that starts
+// with a space, NEL or a Unicode separator inside, only newlines), which are double-quoted instead; NEL and the
+// separators are never written raw.
+func TestDumpMultiline(t *testing.T) {
+	cases := []string{
+		"a\nb", "a\nb\n", "a\nb\n\n", " lead\nx", "\tlead\nx", "\n lead\nx", "\n\nx", "\n", "\n\n", "  \nx",
+		"a\nb\u0085c", "a\nb\u2028c", "a\nb\u2029c", "a\n\tb", "x\n  indented\nback",
+	}
+	for _, v := range cases {
+		data := map[string]any{"k": v, "l": []any{v}}
+		out := Dump(data, nil, "")
+		root, err := Parse(out, "m.rk")
+		if err != nil {
+			t.Errorf("%q: %v\n%s", v, err, out)
+			continue
+		}
+		got := root.Data().(map[string]any)
+		if got["k"] != v || got["l"].([]any)[0] != v {
+			t.Errorf("%q read back as %q / %q\n%s", v, got["k"], got["l"], out)
+		}
+		for _, c := range []string{"\u0085", "\u2028", "\u2029"} {
+			if strings.Contains(out, c) {
+				t.Errorf("%q: raw %q in\n%s", v, c, out)
+			}
+		}
+	}
+}

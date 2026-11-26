@@ -89,6 +89,9 @@ func (v *validator) environments(d *rk.Doc, c map[string]any) {
 		if !declared {
 			v.rep.extra("error", d.Path, "environments", "environment_host_undeclared", "a connector with environments lists every host of every environment in hosts: (contract 0079 §2)")
 		}
+		if _, mail := c["mail"]; mail {
+			v.rep.extra("error", d.Path, "environments", "environment_mail", "a mail connector cannot declare environments: its servers come from the mail: block (contract 0079 §2)")
+		}
 	}
 	hosts := map[string]bool{}
 	for _, h := range hostList {
@@ -121,7 +124,16 @@ func (v *validator) environments(d *rk.Doc, c map[string]any) {
 		}
 		for _, x := range envs {
 			e := asMap(x)
-			u := envRef.ReplaceAllStringFunc(raw, func(s string) string { return fmt.Sprint(asMap(e["values"])[s[5:len(s)-1]]) })
+			vals := asMap(e["values"])
+			missing := false
+			u := envRef.ReplaceAllStringFunc(raw, func(s string) string {
+				val, ok := vals[s[5:len(s)-1]].(string)
+				missing = missing || !ok
+				return val
+			})
+			if missing { // environment_values_mismatch already says so
+				continue
+			}
 			host := URLHost(u)
 			if host == "" || strings.ContainsAny(host, "{$") || hosts[host] {
 				continue

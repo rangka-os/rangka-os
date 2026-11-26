@@ -1313,6 +1313,8 @@ def check_environments(rep, p, c):
             rep.add("warn", p, "environments", "environment_no_test", "no environment is test: true, so a new install talks to the first one listed (contract 0079 §2)")
         if hosts is None:
             rep.add("error", p, "environments", "environment_host_undeclared", "a connector with environments lists every host of every environment in hosts: (contract 0079 §2)")
+        if "mail" in c:
+            rep.add("error", p, "environments", "environment_mail", "a mail connector cannot declare environments: its servers come from the mail: block (contract 0079 §2)")
     declared = {h.lower() for h in hosts or [] if isinstance(h, str)}
     for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
         req = a.get("request") if isinstance(a, dict) else None
@@ -1328,7 +1330,9 @@ def check_environments(rep, p, c):
         for e in envs:
             e = e if isinstance(e, dict) else {}
             vals = e.get("values") if isinstance(e.get("values"), dict) else {}
-            host = url_host(ENV_REF.sub(lambda m: str(vals.get(m.group(1))), raw))
+            if any(not isinstance(vals.get(k), str) for k in ENV_REF.findall(raw)):
+                continue  # environment_values_mismatch already says so
+            host = url_host(ENV_REF.sub(lambda m: vals[m.group(1)], raw))
             if not host or "{" in host or "$" in host or host in declared:
                 continue
             rep.add("error", p, f"actions/{i}/request/url", "environment_host_undeclared", f'action "{pystr(a.get("name"))}" goes to {host} in environment "{pystr(e.get("name"))}", which is not in hosts (contract 0079 §2)')

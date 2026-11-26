@@ -126,6 +126,7 @@ actions:
 | `environment_value_unknown` | error | an action uses `{env.x}` and no environment declares `x` (or the connector has no `environments`) |
 | `environment_host_undeclared` | error | an action URL, filled with one environment's values, names a host that is not in `hosts:`; or the connector declares `environments` without `hosts:` |
 | `environment_no_test` | warn | no environment is `test: true`, so a new install talks to the first one listed |
+| `environment_mail` | error | a mail connector (`mail:`, 0068) declares environments: its servers come from `mail:`, which `{env.x}` does not reach |
 
 ### 3. Secrets per environment: phase 2 (not in this change)
 

@@ -349,4 +349,16 @@ func TestSigningKeyNotSentByBasicOrMail(t *testing.T) {
 	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrKeySent) {
 		t.Fatalf("mail password: %v", err)
 	}
+	// any other mail field naming the key is refused too, not rendered
+	mailAuth := map[string]any{"type": "token", "fields": []any{map[string]any{"name": "client_cert"},
+		map[string]any{"name": "client_key", "secret": true}, map[string]any{"name": "mail_password", "secret": true}},
+		"tls": map[string]any{"client_cert": "client_cert", "client_key": "client_key"}}
+	conn = connWith(mailAuth, "https://bank.example.com/x", nil)
+	conn["mail"] = map[string]any{"username": "{auth.client_key}", "password": "{auth.mail_password}",
+		"send": map[string]any{"host": "smtp.example.com"}, "receive": map[string]any{"host": "imap.example.com"}}
+	conn["actions"] = []any{map[string]any{"name": "a", "mail": "send"}}
+	r = signedResolver(conn, map[string]any{"client_key": "key-material", "client_cert": "cert", "mail_password": "pw"})
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrKeySent) {
+		t.Fatalf("mail username: %v", err)
+	}
 }

@@ -77,9 +77,16 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	set := settings(c)
 	sec := secretFields(c)
 	var lookupErr error
+	never := neverSent(c)
 	lookup := func(name string, _, _ bool) (any, bool) {
 		head, rest, dotted := strings.Cut(name, ".")
 		switch {
+		case dotted && head == "auth" && never[rest]:
+			// a signing-only key is never sent, in any mail field (contract 0077 §4)
+			if lookupErr == nil {
+				lookupErr = &jobs.Permanent{Err: fmt.Errorf("%w: mail of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, rest)}
+			}
+			return nil, false
 		case dotted && head == "auth":
 			val, have, err := r.authValue(ctx, org, connector, rest)
 			if err != nil {
@@ -121,7 +128,7 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	if !isAuth || !sec[field] {
 		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s must be {auth.<secret field>}", mail.ErrConfig, connector)}
 	}
-	if neverSent(c)[field] {
+	if never[field] {
 		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, field)}
 	}
 	out.cred.Password = val(spec, "password")

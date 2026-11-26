@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -37,7 +38,7 @@ func (s *Server) connectorEnvironmentBody(ctx context.Context, org, name string)
 }
 
 func (s *Server) getConnectorEnvironment(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.connectorAuthGuard(w, c, false) {
+	if !s.connectorCallerGuard(w, c, false) { // no secret is read: a kernel without secrets still switches
 		return
 	}
 	name := r.PathValue("connector")
@@ -57,7 +58,7 @@ func (s *Server) getConnectorEnvironment(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) putConnectorEnvironment(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.connectorAuthGuard(w, c, true) {
+	if !s.connectorCallerGuard(w, c, true) {
 		return
 	}
 	name := r.PathValue("connector")
@@ -76,43 +77,55 @@ func (s *Server) putConnectorEnvironment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	ctx := r.Context()
-	before, err := s.connectorEnvironmentBody(ctx, c.actor.Org, name)
+	conn := meta.AsMap(s.Engine.Reg().Connectors[name].Data)
+	envs := meta.ConnectorEnvironments(conn)
+	if len(envs) == 0 {
+		writeError(w, 404, "no_environments", msgNoEnvironments)
+		return
+	}
+	if meta.FindEnvironment(envs, in.Environment) == nil {
+		writeError(w, 422, "unknown_environment", "Penghubung "+name+" tidak punya lingkungan "+in.Environment+".")
+		return
+	}
+	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if before == nil {
-		writeError(w, 404, "no_environments", msgNoEnvironments)
+	defer tx.Rollback(ctx)
+	// one switch per (org, connector) at a time, so the audit's from is the value this switch replaces
+	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 79))", c.actor.Org+"|"+name); err != nil {
+		fail(w, err)
 		return
 	}
-	if meta.FindEnvironment(meta.ConnectorEnvironments(meta.AsMap(s.Engine.Reg().Connectors[name].Data)), in.Environment) == nil {
-		writeError(w, 422, "unknown_environment", "Penghubung "+name+" tidak punya lingkungan "+in.Environment+".")
+	stored, err := store.GetConnectorEnvironment(ctx, tx, c.actor.Org, name)
+	if err != nil {
+		fail(w, err)
 		return
 	}
-	if before["active"] != in.Environment {
-		tx, err := s.DB.Begin(ctx)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		defer tx.Rollback(ctx)
+	from := ""
+	if stored != nil {
+		from = stored.Environment
+	}
+	from = connectors.EnvironmentFor(conn, from).Name
+	if from != in.Environment {
 		if _, err := store.SetConnectorEnvironment(ctx, tx, c.actor.Org, name, in.Environment, c.actor.ID); err != nil {
 			fail(w, err)
 			return
 		}
-		data := map[string]any{"connector": name, "from": before["active"], "to": in.Environment}
+		data := map[string]any{"connector": name, "from": from, "to": in.Environment}
 		if source == secrets.ByHost {
 			data["by"] = secrets.ByHost
 		}
 		if err := store.Audit(ctx, tx, c.actor.Org, c.actor.ID, "connector.environment", "connector/"+name,
-			"environment "+in.Environment+" (was "+before["active"].(string)+")", data); err != nil {
+			"environment "+in.Environment+" (was "+from+")", data); err != nil {
 			fail(w, err)
 			return
 		}
-		if err := tx.Commit(ctx); err != nil {
-			fail(w, err)
-			return
-		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		fail(w, err)
+		return
 	}
 	body, err := s.connectorEnvironmentBody(ctx, c.actor.Org, name)
 	if err != nil {

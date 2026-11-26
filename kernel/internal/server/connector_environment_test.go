@@ -179,3 +179,98 @@ func TestCallPinnedEnvironment(t *testing.T) {
 		t.Fatalf("sent: %v", sent)
 	}
 }
+
+// hostEnvConnector is a host connector (contract 0063 §2) with environments.
+const hostEnvConnector = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+name: rangka_pay_env
+label: {id: Pembayaran Rangka dua lingkungan}
+summary: {id: Penghubung host contoh dengan uji coba dan transaksi nyata.}
+version: 0.1.0
+hosts: [api.sandbox.example.com, api.example.com]
+experimental:
+  provided_by: host
+environments:
+  - {name: sandbox, test: true, values: {api_host: api.sandbox.example.com}}
+  - {name: production, values: {api_host: api.example.com}}
+auth:
+  type: token
+  fields:
+    - {name: access_token, label: {id: Access token}, secret: true}
+actions:
+  - name: status
+    label: {id: Status}
+    request: {method: GET, url: 'https://{env.api_host}/status', headers: {Authorization: 'Bearer {auth.access_token}'}}
+`
+
+// Review L7: who may read and switch the environment (the callers of a secret write, contract 0017 §3 and 0063 §2).
+func TestConnectorEnvironmentWho(t *testing.T) {
+	t.Setenv("RANGKA_MASTER_KEY", testKEK(t))
+	t.Setenv("RANGKA_MASTER_KEY_FILE", "")
+	t.Setenv("RANGKA_SECRETS_DRIVER", "")
+	t.Setenv("RANGKA_HOST_CONNECTORS", "rangka_pay_env")
+	e := newEnv(t, false, func(apps, site string) {
+		for name, text := range map[string]string{"pay_env": envConnector, "rangka_pay_env": hostEnvConnector} {
+			p := filepath.Join(filepath.Dir(apps), "rangka-connectors", name, "connector.rk")
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	e.login()
+	const path = "/api/v1/connectors/pay_env/environment"
+	body := map[string]any{"environment": "production"}
+	code := func(r *resp) any { return get(r.JSON, "error", "code") }
+
+	rep := repEnv(t, e) // a member without connector_auth
+	for _, m := range []string{"GET", "PUT"} {
+		if r := rep.do(m, path, body); r.Status != 403 || code(r) != "forbidden" {
+			t.Fatalf("sales_rep %s: %d %s", m, r.Status, r.Body)
+		}
+	}
+	ai := assistantEnv(t, e, 10*time.Minute)
+	for _, m := range []string{"GET", "PUT"} {
+		if r := ai.do(m, path, body); r.Status != 403 || code(r) != "ai_forbidden" {
+			t.Fatalf("assistant %s: %d %s", m, r.Status, r.Body)
+		}
+	}
+	tok := &env{t: t, ts: e.ts, token: e.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "cli"}).JSON["token"].(string)}
+	tok.must(200, "GET", path, nil) // a token may read
+	if r := tok.do("PUT", path, body); r.Status != 403 || code(r) != "forbidden" {
+		t.Fatalf("token without secrets:write: %d %s", r.Status, r.Body)
+	}
+	// a host connector is switched only by the host
+	if r := e.do("PUT", "/api/v1/connectors/rangka_pay_env/environment", body); r.Status != 409 || code(r) != "secret_host_provided" {
+		t.Fatalf("owner on a host connector: %d %s", r.Status, r.Body)
+	}
+	host := hostTokenEnv(e, "secrets:host")
+	if r := host.do("PUT", path, body); r.Status != 403 {
+		t.Fatalf("secrets:host on an owner connector: %d %s", r.Status, r.Body)
+	}
+	if r := host.must(200, "PUT", "/api/v1/connectors/rangka_pay_env/environment", body); r.JSON["active"] != "production" {
+		t.Fatalf("host switch: %s", r.Body)
+	}
+	if a := dump(t, e, "select data::text from rk_audit where kind = 'connector.environment'"); !strings.Contains(a, `"by": "host"`) {
+		t.Fatalf("host switch audit: %s", a)
+	}
+	// a token with secrets:write switches an owner connector
+	w := hostTokenEnv(e, "secrets:write")
+	if r := w.must(200, "PUT", path, body); r.JSON["active"] != "production" {
+		t.Fatalf("secrets:write switch: %s", r.Body)
+	}
+}
+
+// Review L7: a switch drops a company connector's test state (contract 0033 §3), so it must be tested again.
+func TestConnectorEnvironmentSwitchUntests(t *testing.T) {
+	text := strings.Replace(companyConnector, "hosts: [api.example.com]", "hosts: [api.example.com, api2.example.com]\nenvironments:\n"+
+		"  - {name: sandbox, test: true, values: {h: api.example.com}}\n  - {name: production, values: {h: api2.example.com}}", 1)
+	e, _ := companyEnvWith(t, true, text, nil)
+	e.must(200, "POST", testPath, map[string]any{"action": "list_items"})
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_connector_checks where state = 'tested'")); n != "1" {
+		t.Fatalf("tested rows before: %s", n)
+	}
+	e.must(200, "PUT", "/api/v1/connectors/x_test/environment", map[string]any{"environment": "production"})
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_connector_checks")); n != "0" {
+		t.Fatalf("check rows after the switch: %s", n)
+	}
+}

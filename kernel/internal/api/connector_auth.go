@@ -41,8 +41,21 @@ func (s *Server) mayManageSecrets(c *caller) bool {
 	return false
 }
 
-// connectorAuthGuard checks the caller and the connector, and answers when either is refused.
+// connectorAuthGuard checks the caller and that secrets are configured, and answers when either is refused.
 func (s *Server) connectorAuthGuard(w http.ResponseWriter, c *caller, write bool) bool {
+	if !s.connectorCallerGuard(w, c, write) {
+		return false
+	}
+	if s.Secrets == nil {
+		writeError(w, 501, "secrets_disabled", "secrets are not configured on this kernel")
+		return false
+	}
+	return true
+}
+
+// connectorCallerGuard is the caller rule of a secret read or write (§3): the owner or a connector_auth role; never
+// the assistant or an OIDC helper; a token writes only with secrets:write or secrets:host. It answers a refusal.
+func (s *Server) connectorCallerGuard(w http.ResponseWriter, c *caller, write bool) bool {
 	switch c.p.Via {
 	case "ai", "oidc": // agents and helpers never reach connector secrets (§3, §4)
 		writeError(w, 403, "ai_forbidden", "Zafdoz dan helper tidak bisa membaca atau mengatur kunci penghubung; minta pemilik usaha.")
@@ -54,10 +67,6 @@ func (s *Server) connectorAuthGuard(w http.ResponseWriter, c *caller, write bool
 	}
 	if !s.mayManageSecrets(c) {
 		writeError(w, 403, "forbidden", msgConnectorAuthForbidden)
-		return false
-	}
-	if s.Secrets == nil {
-		writeError(w, 501, "secrets_disabled", "secrets are not configured on this kernel")
 		return false
 	}
 	return true

@@ -98,7 +98,7 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   `experimental_risk_deprecated`. A company connector is never `tier: verified` (`certification_company`); without
   `certification:` it is community.
 - OAuth2 client credentials can be drafted (contract 0084): `auth.type: oauth2`, `grant: client_credentials`,
-  `token_url` on a host in `hosts:` (a tenant in its path as `{auth.tenant}`, a field that is not secret), `scope` when
+  `token_url` on a host in `hosts:` (`token_url_host_undeclared` otherwise; a tenant in its path as `{auth.tenant}`, a field that is not secret), `scope` when
   the docs name one, `client_auth: basic` when the docs send the client as HTTP Basic, `token_body: json` when the
   token request is JSON, `token_response: {access_token: data.accessToken}` when the answer uses other names. Declare
   `client_id`, `client_secret` (secret), `access_token` (secret, `required: false`) and `expires_at`
@@ -117,8 +117,9 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   <file|https-url> --tags ... --ops ...` writes hosts, secret fields, provenance and one action per operation, and
   lists what it could not do in `experimental.openapi.notes` (`body_not_json`, `secret_in_path`, `server_variables`,
   `auth_unsupported`, `oauth2_first_token`, ...). Read every note before proposing the file: a `server_variables`
-  host is a guess, and `auth_unsupported` or `oauth2_first_token` falls under the OAuth2 rules above. Do not invent
-  actions for skipped operations.
+  host is a guess. `oauth2_first_token` (authorization code: `auth.type: oauth2`, the owner pastes the first access
+  and refresh token, the kernel refreshes them) and `auth_unsupported` fall under the OAuth2 rules above: propose such
+  a draft only when the owner's developer can paste those tokens. Do not invent actions for skipped operations.
 - Do not put `requires:` in the change set (the schema has no such key: 422). The kernel lists the missing keys under
   `preview.requires` once you preview it; name them in the change-set summary so the owner sees what to fill in. Ask
   for the key where the owner enters it (the connector setup form), not in chat: it would sit in the conversation

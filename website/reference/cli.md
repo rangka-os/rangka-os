@@ -150,8 +150,12 @@ rangka validate --apps apps --site site
   `experimental.openapi.notes`, in the comments at the top of the file, and on stderr. A server with `{variables}`
   gets their defaults and the note `server_variables`: write the real host before testing. OAuth2 authorization code
   becomes `auth.type: oauth2`; the kernel refreshes the token, and the owner pastes the first access and refresh token.
+  The token URL's host goes into `hosts` with the server's. A path that is not a plain `/segment/{param}` template
+  (a `?`, `#`, `@`, `..`, or an undeclared `{name}`) is skipped, and an API key declared as a parameter stays an auth
+  field, never an input.
 - **Safety.** A URL is fetched over https only, from public addresses only (the connector egress policy, checked after
-  DNS and on redirects). The document may be at most 5 MB and 64 levels deep. `$ref` is followed only inside the
+  DNS and on redirects). The document may be at most 5 MB and 64 levels deep, and its schemas may take at most
+  200 000 steps to read. `$ref` is followed only inside the
   document, and YAML anchors are refused. Nothing in the document is run. For a spec on a private address, download
   it and pass the file.
 - With `-o dir` the file is written to `dir/<name>/connector.rk` and an existing file is never overwritten. Without

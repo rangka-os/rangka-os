@@ -50,7 +50,7 @@ rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] 
 | `info.title` | `label` (id and en, cut to 140 characters); `name` is `x_<slug of title>` unless `--name` |
 | `info.description` (first sentence) | `summary`; `externalDocs.url` → `docs` |
 | `servers[0]` (or `--server`) | `hosts: [<host>]` and the base of every action URL |
-| operation | one action, named from `operationId` in snake_case, else `<method>_<path>` |
+| operation | one action, named from `operationId` in snake_case, else `<method>_<path>`; a repeated name gets `_2`, `_3`, ... in order of appearance, never a name another operation has as its own |
 | `summary` / `description` | action `label`; input `help` from the parameter or property description |
 | path parameter `{petId}` | URL `{input.pet_id}`, input `required: true` |
 | query parameter | `request.query: {name: '{input.x}'}`; optional ones are left out when empty (kernel behaviour) |
@@ -67,10 +67,16 @@ rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] 
   `json`).
 - Names that collide (a query parameter and a body property both called `id`) keep the first; the later one is
   prefixed `body_`.
+- A parameter that is where the credential goes (the apiKey header, query key or cookie, any case) stays the auth
+  field and is never an input (note `auth_param`). A header parameter whose name is not an HTTP header name is
+  skipped (note `header_name`); a parameter name with a control character is skipped (note `name_control`).
+- Names and keys with control characters (CR, NUL, DEL, ...) are written escaped in double quotes; an output name CEL
+  cannot read is written `response["..."]` with `\n`, `\r`, `\t` and `\uXXXX` escapes.
 
 ### 4. Hosts and servers
 
-- `hosts:` holds one literal host. A relative server URL (`/api/v3`), no server, or a server that is not `http(s)` needs
+- `hosts:` holds the server's literal host, and the OAuth2 token URL's host when it differs (note `token_host`; the
+  kernel sends the refresh only to a declared host). A relative server URL (`/api/v3`), no server, or a server that is not `http(s)` needs
   `--server https://host/base` (error `server_missing`).
 - Server variables (`https://{tenant}.example.com`): per-account hosts are not supported (0033 §2). The draft uses each
   variable's `default`, keeps the original template and variables under `experimental.openapi.server`, and adds the note
@@ -82,8 +88,9 @@ rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] 
 
 ### 5. Auth
 
-The first entry of the document's `security` list is used (else the first scheme in `components.securitySchemes`).
-All schemes of that entry are applied together where the kernel allows it.
+The first entry of the document's `security` list is used (else the first security requirement of the selected
+operations; without either, no auth). All schemes of that entry are applied together where the kernel allows it; two
+schemes never share one secret field (the second gets `_2`).
 
 | Scheme | Draft |
 | --- | --- |
@@ -107,6 +114,7 @@ All schemes of that entry are applied together where the kernel allows it.
 | request body that is not JSON (`application/x-www-form-urlencoded`, `multipart/form-data`, ...) | operation skipped, note `body_not_json`: the kernel sends JSON bodies only |
 | request body on a `GET`, or an optional non-JSON body without fields (some generators declare one everywhere) | not sent, the operation is kept (note `body_ignored` for a required `GET` body) |
 | path parameter that looks like a secret (`token`, `key`, `secret`, `password`, `apikey` in its name) | operation skipped, note `secret_in_path`: a secret goes only in a header or an allowed query (0017 §5) |
+| path that does not start with one `/`, or has `?`, `#`, `@`, `\`, whitespace, a control character, a `.` or `..` segment, an unmatched brace, or a `{segment}` that is not a declared path parameter (a literal `{input.x}` included) | operation skipped, note `path_invalid`; literal text is percent-escaped, and every action URL is checked to call the server's host |
 | cookie parameter | not an input, note `cookie_param` |
 | array or object query parameter | kept as `json` input, note `query_array`: the kernel sends `fmt` text, the flow must join it |
 | response that is not JSON | no `output` (the kernel keeps the whole answer), note `response_not_json` |
@@ -122,8 +130,13 @@ so they survive a review and a change set. `experimental.source` is `{kind: open
   honoured); at most 3 redirects, all `https`; 30 s; no cookies, no auth headers. A spec on a private address is read
   from a file instead.
 - **Size**: 5 MB (file or response), refused above it (`spec_too_large`). Nesting deeper than 64 levels is refused
-  (`spec_too_deep`). YAML anchors and aliases are refused (the `.rk` reader's rule), so an alias bomb cannot expand.
-- **`$ref`**: local pointers only; a cycle is cut, and resolution stops at 32 hops.
+  (`spec_too_deep`): JSON while it is decoded; YAML by the `.rk` reader itself, which refuses any collection nested
+  deeper than 256 levels (block or flow) before it can exhaust the stack. YAML anchors and aliases are refused (the
+  `.rk` reader's rule), so an alias bomb cannot expand.
+- **`$ref`**: local pointers only; a cycle is cut, and resolution stops at 32 hops. An `allOf` walk visits each schema
+  once, and one draft visits at most 200 000 schema nodes (`spec_too_complex`).
+- **Validator**: `token_url_host_undeclared` (Go and Python, same text): an `oauth2` connector whose `auth.token_url`
+  host is not in its declared `hosts` (the kernel would refuse its refresh at runtime).
 - **No code runs**: the document is data. Descriptions are copied as plain text into labels and help, cut to 140
   characters; nothing in them changes hosts, auth or paths.
 - The draft is a company connector like any other: the validator, the `untested` state, the owner's test and the

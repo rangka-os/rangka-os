@@ -1,0 +1,129 @@
+package connectors
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+)
+
+// mTLS client certificates (contract 0077 §3): auth.tls names the auth field of a PEM certificate (with any
+// intermediates) and the secret auth field of its PEM private key. Every action presents the pair on its TLS connection.
+
+// neverSent lists the auth fields that only sign and are never sent (contract 0077 §4): the key of rsa-sha256 and
+// aws-sigv4, and auth.tls.client_key. An HMAC key keeps contract 0002's rules.
+func neverSent(c map[string]any) map[string]bool {
+	out := map[string]bool{}
+	auth := meta.AsMap(c["auth"])
+	field := func(m map[string]any, k string) string {
+		return strings.TrimPrefix(strings.TrimSpace(meta.Str(m, k)), "auth.")
+	}
+	if sg := meta.AsMap(auth["sign"]); sg != nil {
+		switch strings.ToLower(meta.Str(sg, "alg")) {
+		case "rsa-sha256", "aws-sigv4":
+			if k := field(sg, "key"); k != "" {
+				out[k] = true
+			}
+		}
+	}
+	if k := field(meta.AsMap(auth["tls"]), "client_key"); k != "" {
+		out[k] = true
+	}
+	return out
+}
+
+// pemText undoes a PEM pasted into one line with literal \n (an environment variable).
+func pemText(s string) string {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "\n") && strings.Contains(s, `\n`) {
+		s = strings.ReplaceAll(s, `\n`, "\n")
+	}
+	return s
+}
+
+// clientCert reads and parses the org's certificate pair; id is a fingerprint of the pair, so a rotated one gets a
+// new connection pool.
+func (r *Resolver) clientCert(ctx context.Context, org, connector string, spec map[string]any) (*tls.Certificate, string, error) {
+	read := func(k string) (string, error) {
+		f := strings.TrimPrefix(strings.TrimSpace(meta.Str(spec, k)), "auth.")
+		if f == "" {
+			return "", fmt.Errorf("auth.tls needs %s", k)
+		}
+		v, have, err := r.authValue(ctx, org, connector, f)
+		if err != nil {
+			return "", err
+		}
+		if !have || strings.TrimSpace(v) == "" {
+			return "", fmt.Errorf("%w: %s.%s is not set", ErrNeedsAuth, connector, f)
+		}
+		return pemText(v), nil
+	}
+	certPEM, err := read("client_cert")
+	if err != nil {
+		return nil, "", err
+	}
+	keyPEM, err := read("client_key")
+	if err != nil {
+		return nil, "", err
+	}
+	pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	if err != nil {
+		// crypto/tls names what is wrong (no PEM data, a mismatch), never the content
+		return nil, "", fmt.Errorf("%w: auth.tls of %s: %v", ErrKeyInvalid, connector, err)
+	}
+	sum := sha256.Sum256([]byte(certPEM + "\x00" + keyPEM))
+	return &pair, hex.EncodeToString(sum[:]), nil
+}
+
+// certCache keeps one transport per (base transport, certificate), so calls with the same certificate share their
+// connections.
+type certCache struct {
+	sync.Mutex
+	m map[string]*http.Transport
+}
+
+// maxCertTransports bounds the pool: past it every cached transport is dropped (rotations only add entries).
+const maxCertTransports = 256
+
+func (cc *certCache) with(c *http.Client, cert *tls.Certificate, id string) (*http.Client, error) {
+	var base *http.Transport
+	switch b := c.Transport.(type) {
+	case nil:
+		base = http.DefaultTransport.(*http.Transport)
+	case *http.Transport:
+		base = b
+	default:
+		// sending without the certificate would fail at the vendor anyway; say why here
+		return nil, errors.New("the HTTP transport cannot present a client certificate")
+	}
+	key := fmt.Sprintf("%p|%s", base, id)
+	cc.Lock()
+	defer cc.Unlock()
+	t, ok := cc.m[key]
+	if !ok {
+		if cc.m == nil || len(cc.m) >= maxCertTransports {
+			for _, old := range cc.m {
+				old.CloseIdleConnections()
+			}
+			cc.m = map[string]*http.Transport{}
+		}
+		t = base.Clone()
+		cfg := &tls.Config{}
+		if t.TLSClientConfig != nil {
+			cfg = t.TLSClientConfig.Clone()
+		}
+		cfg.Certificates = []tls.Certificate{*cert}
+		t.TLSClientConfig = cfg
+		cc.m[key] = t
+	}
+	out := *c
+	out.Transport = t
+	return &out, nil
+}

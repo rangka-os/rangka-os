@@ -41,6 +41,8 @@ type Runtime struct {
 	FilesFull func() bool
 	// MailTLS is the base TLS configuration of mail connections (tests trust their own certificate); nil = system roots.
 	MailTLS *tls.Config
+	// certTransports present a connector's client certificate (auth.tls, contract 0077 §3)
+	certTransports certCache
 }
 
 // maxResponse is how much of a vendor's answer the kernel reads; stored responses are cut to 4 KB after scrubbing.
@@ -61,9 +63,21 @@ func (e *CallError) Error() string { return e.Message }
 // client picks the transport: a company connector (contract 0033 §2) always dials through the public policy,
 // a catalogue connector follows the platform's policy.
 func (rt *Runtime) client(company, secret bool, host string) *http.Client {
+	c, _ := rt.clientCert(company, secret, host, nil, "") // without a certificate it never fails
+	return c
+}
+
+// clientCert is client with a client certificate on the TLS connection (nil cert: none).
+func (rt *Runtime) clientCert(company, secret bool, host string, cert *tls.Certificate, certID string) (*http.Client, error) {
 	base := rt.HTTP
 	if base == nil {
 		base = &http.Client{Timeout: 30 * time.Second}
+	}
+	if cert != nil {
+		var err error
+		if base, err = rt.certTransports.with(base, cert, certID); err != nil {
+			return nil, err
+		}
 	}
 	var c http.Client
 	if company {
@@ -81,7 +95,7 @@ func (rt *Runtime) client(company, secret bool, host string) *http.Client {
 		}
 		return nil
 	}
-	return &c
+	return &c, nil
 }
 
 // Call renders and sends one action for an org, maps its output and audits it (scrubbed). The rendered request lives
@@ -121,7 +135,11 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 		hr.Header.Set("Content-Type", "application/json")
 	}
 	hr.Header.Set("Accept", "application/json")
-	resp, err := rt.client(meta.IsCompanyConnector(connector), req.Secret, req.Host).Do(hr)
+	cl, err := rt.clientCert(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.certID)
+	if err != nil {
+		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the transport will not change
+	}
+	resp, err := cl.Do(hr)
 	if err != nil {
 		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
 			return nil, rt.fail(ctx, org, connector, action, req, err) // connector_host_private, not retried
@@ -290,6 +308,10 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "connector_untested"
 	case errors.Is(err, ErrWritesUnconfirmed):
 		code = "connector_writes_unconfirmed"
+	case errors.Is(err, ErrKeyInvalid):
+		code = "connector_key_invalid"
+	case errors.Is(err, ErrKeySent):
+		code = "private_key_sent"
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}

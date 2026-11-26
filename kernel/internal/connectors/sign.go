@@ -45,6 +45,12 @@ type signSpec struct {
 	prefix   string // put before the signature (HMACSHA256=)
 	lines    []string
 	headers  map[string]string // extra headers, each a line template ({request.id}, {auth.client_id})
+	// tsOffset is timestamp_offset (+07:00): {request.timestamp} in that offset instead of UTC (contract 0077 §2)
+	tsOffset string
+	// aws-sigv4 (contract 0077 §1)
+	service, region, keyID, sessionToken string
+	// never lists auth fields that sign but are never sent: a template naming one is ErrKeySent (contract 0077 §4)
+	never map[string]bool
 }
 
 func parseSign(v any) *signSpec {
@@ -52,8 +58,10 @@ func parseSign(v any) *signSpec {
 	if m == nil {
 		return nil
 	}
-	s := &signSpec{alg: meta.Str(m, "alg"), key: strings.TrimPrefix(strings.TrimSpace(meta.Str(m, "key")), "auth."), encoding: meta.Str(m, "encoding"),
-		header: meta.Str(m, "header"), prefix: meta.Str(m, "prefix"), headers: map[string]string{}}
+	field := func(k string) string { return strings.TrimPrefix(strings.TrimSpace(meta.Str(m, k)), "auth.") }
+	s := &signSpec{alg: meta.Str(m, "alg"), key: field("key"), encoding: meta.Str(m, "encoding"),
+		header: meta.Str(m, "header"), prefix: meta.Str(m, "prefix"), headers: map[string]string{}, tsOffset: meta.Str(m, "timestamp_offset"),
+		service: meta.Str(m, "service"), region: meta.Str(m, "region"), keyID: field("key_id"), sessionToken: field("session_token")}
 	for _, l := range meta.AsList(m["lines"]) {
 		s.lines = append(s.lines, fmt.Sprint(l))
 	}
@@ -149,27 +157,23 @@ func uuid4() string {
 // signNow is the clock of outgoing signatures (tests pin it).
 var signNow = func() time.Time { return time.Now() }
 
-// signRequest adds the sign headers and the signature to a rendered request whose body bytes are final. auth reads
-// an auth field's value (and marks the request as carrying a secret).
-func signRequest(s *signSpec, out *Rendered, target string, auth func(field string) (string, bool, error), set map[string]any) error {
-	newHash, err := hashOf(s.alg)
-	if err != nil {
-		return err
+// signValues resolves the placeholders of one outgoing call. The returned error pointer holds the first auth failure
+// (an unset field is ErrNeedsAuth, a field in s.never is ErrKeySent); fillLine reports any other missing value.
+func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth func(field string) (string, bool, error), set map[string]any) (func(scope, name string) (string, bool), *error) {
+	ts := now.UTC().Format("2006-01-02T15:04:05Z")
+	if off, ok := parseOffset(s.tsOffset); ok {
+		ts = now.In(off).Format("2006-01-02T15:04:05") + s.tsOffset
 	}
-	if s.header == "" || s.key == "" || len(s.lines) == 0 {
-		return errors.New("auth.sign needs header, key and lines")
-	}
-	if target == "" {
-		target = "/" // an URL without a path is sent as /
-	}
+	sum := sha256.Sum256(out.BodyBytes)
 	reqVals := map[string]string{
-		"id":        uuid4(),
-		"timestamp": signNow().UTC().Format("2006-01-02T15:04:05Z"),
-		"method":    out.Method,
-		"target":    target,
-		"digest":    digest(out.BodyBytes),
+		"id":         uuid4(),
+		"timestamp":  ts,
+		"method":     out.Method,
+		"target":     target,
+		"digest":     digest(out.BodyBytes),
+		"digest_hex": hex.EncodeToString(sum[:]),
 	}
-	var authErr error
+	authErr := new(error)
 	val := func(scope, name string) (string, bool) {
 		switch scope {
 		case "request":
@@ -182,59 +186,116 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 			}
 			return fmt.Sprint(v), true
 		case "auth":
+			if s.never[name] {
+				if *authErr == nil {
+					*authErr = fmt.Errorf("%w: auth.%s signs requests and is never sent", ErrKeySent, name)
+				}
+				return "", false
+			}
 			v, ok, err := auth(name)
+			if *authErr != nil {
+				return "", false
+			}
 			if err != nil {
-				authErr = err
+				*authErr = err
 			} else if !ok || v == "" {
 				// an unset auth field is the org's missing setup, like any other {auth.x}
-				authErr = fmt.Errorf("%w: auth.%s is not set", ErrNeedsAuth, name)
+				*authErr = fmt.Errorf("%w: auth.%s is not set", ErrNeedsAuth, name)
 			}
 			return v, ok && err == nil && v != ""
 		}
 		return "", false
 	}
+	return val, authErr
+}
+
+// parseOffset reads timestamp_offset (+07:00).
+func parseOffset(s string) (*time.Location, bool) {
+	if len(s) != 6 || (s[0] != '+' && s[0] != '-') || s[3] != ':' {
+		return nil, false
+	}
+	t, err := time.Parse("-07:00", s)
+	if err != nil {
+		return nil, false
+	}
+	_, secs := t.Zone()
+	return time.FixedZone(s, secs), true
+}
+
+// signRequest adds the sign headers and the signature to a rendered request whose body bytes are final. auth reads
+// an auth field's value (and marks the request as carrying a secret).
+func signRequest(s *signSpec, out *Rendered, target string, auth func(field string) (string, bool, error), set map[string]any) error {
+	if strings.EqualFold(s.alg, "aws-sigv4") {
+		return signSigV4(s, out, auth, set)
+	}
+	isRSA := strings.EqualFold(s.alg, "rsa-sha256")
+	var newHash func() hash.Hash
+	if !isRSA {
+		var err error
+		if newHash, err = hashOf(s.alg); err != nil {
+			return err
+		}
+	}
+	if s.header == "" || s.key == "" || len(s.lines) == 0 {
+		return errors.New("auth.sign needs header, key and lines")
+	}
+	if s.tsOffset != "" {
+		if _, ok := parseOffset(s.tsOffset); !ok {
+			return fmt.Errorf("auth.sign.timestamp_offset %q is not +HH:MM", s.tsOffset)
+		}
+	}
+	if target == "" {
+		target = "/" // an URL without a path is sent as /
+	}
+	val, authErr := signValues(s, out, target, signNow(), auth, set)
 	hasBody := out.BodyBytes != nil
 	for k, tpl := range s.headers {
 		v, _, err := fillLine(tpl, val, true)
-		if authErr != nil {
-			return authErr
+		if *authErr != nil {
+			return *authErr
 		}
 		if err != nil {
 			return fmt.Errorf("auth.sign header %s: %w", k, err)
 		}
 		// the signed value replaces a header of the same name whatever its case (an action's own Request-Id)
-		for h := range out.Headers {
-			if strings.EqualFold(h, k) {
-				delete(out.Headers, h)
-			}
-		}
-		out.Headers[k] = v
+		setHeader(out.Headers, k, v)
 	}
 	msg, err := canonical(s.lines, val, hasBody)
-	if authErr != nil {
-		return authErr
+	if *authErr != nil {
+		return *authErr
 	}
 	if err != nil {
 		return fmt.Errorf("auth.sign: %w", err)
-	}
-	if s.header != "" {
-		for h := range out.Headers {
-			if strings.EqualFold(h, s.header) {
-				delete(out.Headers, h)
-			}
-		}
 	}
 	key, ok, err := auth(s.key)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !ok || key == "" {
 		return fmt.Errorf("%w: signing key %s is not set", ErrNeedsAuth, s.key)
 	}
-	sig, err := encodeSig(mac(newHash, key, msg), s.encoding)
+	var sum []byte
+	if isRSA {
+		if sum, err = rsaSign(key, msg); err != nil {
+			return fmt.Errorf("auth.sign key %s: %w", s.key, err)
+		}
+	} else {
+		sum = mac(newHash, key, msg)
+	}
+	sig, err := encodeSig(sum, s.encoding)
 	if err != nil {
 		return err
 	}
-	out.Headers[s.header] = s.prefix + sig
+	setHeader(out.Headers, s.header, s.prefix+sig)
 	return nil
+}
+
+// setHeader sets h, replacing a header of the same name in any case.
+func setHeader(headers map[string]string, name, value string) {
+	for h := range headers {
+		if strings.EqualFold(h, name) {
+			delete(headers, h)
+		}
+	}
+	headers[name] = value
 }

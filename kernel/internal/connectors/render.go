@@ -8,6 +8,7 @@ package connectors
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,10 @@ var (
 	ErrHostRefused  = errors.New("secret_host_refused")
 	ErrUnknown      = errors.New("unknown_connector_action")
 	ErrNotInstalled = errors.New("connector_not_installed")
+	// ErrKeyInvalid is a signing key or client certificate that does not parse; ErrKeySent is a request that would
+	// carry a key that only signs (contract 0077 §4, §6). Neither is retried.
+	ErrKeyInvalid = errors.New("connector_key_invalid")
+	ErrKeySent    = errors.New("private_key_sent")
 	// ErrUntested and ErrWritesUnconfirmed are the send-time refusals of contract 0033 §3, §4 (never retried)
 	ErrUntested          = errors.New("Penghubung ini belum diuji untuk isinya yang sekarang. Uji dulu di Pengaturan → Penghubung.")
 	ErrWritesUnconfirmed = errors.New("Penghubung ini menyentuh uang dan pemilik usaha belum mengonfirmasi pengirimannya. Konfirmasi dulu di Pengaturan → Penghubung.")
@@ -45,6 +50,9 @@ type Rendered struct {
 	Secret    bool
 	Host      string
 	scrub     *Scrubber
+	// cert is the connector's client certificate (auth.tls, contract 0077 §3); certID names it for the pool
+	cert   *tls.Certificate
+	certID string
 }
 
 // Resolver reads a connector's settings and auth values for an org.
@@ -159,6 +167,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		return nil, err
 	}
 	sec := secretFields(c)
+	never := neverSent(c)
 	authVals := map[string]string{}
 	carries := false
 	var lookupErr error
@@ -167,6 +176,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		var v any
 		var ok bool
 		switch {
+		case dotted && head == "auth" && never[rest]:
+			lookupErr = fmt.Errorf("%w: auth.%s signs requests and is never sent (%s.%s)", ErrKeySent, rest, connector, action)
+			return nil, false
 		case dotted && head == "auth":
 			val, have, err := r.authValue(ctx, org, connector, rest)
 			if err != nil {
@@ -295,6 +307,15 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		out.Headers["Authorization"] = "Bearer " + v
 		carries = true
 	}
+	// auth.tls: the client certificate goes on the TLS connection (contract 0077 §3)
+	if spec := meta.AsMap(meta.AsMap(c["auth"])["tls"]); spec != nil {
+		cert, id, err := r.clientCert(ctx, org, connector, spec)
+		if err != nil {
+			return nil, err
+		}
+		out.cert, out.certID = cert, id
+		carries = true
+	}
 	u, err := url.Parse(out.URL)
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("url %q does not render to an absolute URL", scrub.String(out.URL))
@@ -306,8 +327,10 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 		out.BodyBytes = b
 	}
-	// auth.sign: an HMAC over canonical lines (DOKU Non-SNAP), contract 0002 refinement of 11 Nov 2026
+	// auth.sign: an HMAC over canonical lines (DOKU Non-SNAP), contract 0002 refinement of 11 Nov 2026; AWS SigV4 and
+	// RSA-SHA256, contract 0077
 	if spec := parseSign(meta.AsMap(c["auth"])["sign"]); spec != nil {
+		spec.never = never
 		authFn := func(field string) (string, bool, error) {
 			v, have, err := r.authValue(ctx, org, connector, field)
 			if err != nil || !have {

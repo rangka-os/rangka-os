@@ -157,6 +157,22 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/mail_orphan/connector.rk:8:30  error  mail_missing  actions/0/mail  action "send_email" is a mail action but connector mail_orphan has no mail: block (contract 0068)
 ../broken-connectors/signed_bad/connector.rk:14:10  error  sign_key_not_secret  auth/sign/key  auth.sign.key "secret_key" must name a secret auth field (contract 0002)
 ../broken-connectors/signed_bad/connector.rk:21:43  error  sign_key_not_secret  triggers/0/verify/signature/key  verify.signature.key "auth.client_id" must name a secret auth field (contract 0002)
+../broken-connectors/signing_bad/connector.rk:22:20  error  sign_key_not_secret  auth/sign/session_token  auth.sign.session_token "session_token" must name a secret auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:23:13  error  sign_invalid  auth/sign/header  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no header (contract 0077)
+../broken-connectors/signing_bad/connector.rk:24:15  error  sign_invalid  auth/sign/encoding  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no encoding (contract 0077)
+../broken-connectors/signing_bad/connector.rk:25:14  error  sign_invalid  auth/sign/headers  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no headers (contract 0077)
+../broken-connectors/signing_bad/connector.rk:20:13  error  sign_invalid  auth/sign/key_id  auth.sign.key_id "access_id" must name an auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:19:13  error  sign_invalid  auth/sign/region  unknown placeholder "{request.id}" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)
+../broken-connectors/signing_bad/connector.rk:26:54  error  tls_key_not_secret  auth/tls/client_key  auth.tls.client_key "client_key" must name a secret auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:26:22  error  tls_invalid  auth/tls/client_cert  auth.tls.client_cert "client_certificate" must name an auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:25:14  error  private_key_sent  auth/sign/headers  auth.sign.headers names auth.secret_access_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_bad/connector.rk:19:13  error  private_key_sent  auth/sign/region  auth.sign.region names auth.secret_access_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_bad/connector.rk:30:7  error  private_key_sent  actions/0/request  action "send" sends auth.secret_access_key, auth.client_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_shape_bad/connector.rk:13:9  error  schema  auth/sign  'lines' is a required property
+../broken-connectors/signing_shape_bad/connector.rk:13:84  error  schema  auth/sign/timestamp_offset  '+7' does not match '^[+-](0[0-9]|1[0-4]):[0-5][0-9]$'
+../broken-connectors/signing_shape_bad/connector.rk:14:8  error  schema  auth/tls  'client_key' is a required property
+../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'service' is a required property
+../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'key_id' is a required property
 ../broken-connectors/verify_none/connector.rk:20:7  error  schema  triggers/1/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/verify_none/connector.rk:32:25  error  schema  triggers/4/verify/signature  'X-Sig' is not of type 'object'
 ../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
@@ -246,4 +262,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-218 error(s), 29 warning(s)
+234 error(s), 29 warning(s)

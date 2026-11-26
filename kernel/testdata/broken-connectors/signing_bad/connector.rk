@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0077: sign_invalid, sign_key_not_secret (session token), tls_key_not_secret, tls_invalid, private_key_sent
+name: signing_bad
+label: {id: Signing bad}
+summary: {id: 'Tanda tangan AWS, RSA dan mTLS yang salah.'}
+version: 1.0.0
+hosts: [email.ap-southeast-1.amazonaws.com]
+auth:
+  type: hmac
+  fields:
+    - {name: access_key_id, label: {id: Access key ID}}
+    - {name: secret_access_key, label: {id: Secret access key}, secret: true}
+    - {name: session_token, label: {id: Session token}, required: false}
+    - {name: region, label: {id: Region}}
+    - {name: client_key, label: {id: Client key}}
+  sign:
+    alg: aws-sigv4
+    service: ses
+    region: '{auth.region}-{request.id}-{auth.secret_access_key}'
+    key_id: access_id
+    key: secret_access_key
+    session_token: session_token
+    header: Authorization
+    encoding: hex
+    headers: {X-Leak: '{auth.secret_access_key}'}
+  tls: {client_cert: client_certificate, client_key: client_key}
+actions:
+  - name: send
+    request:
+      method: POST
+      url: https://email.ap-southeast-1.amazonaws.com/v2/email/outbound-emails
+      headers: {X-Key: '{auth.client_key}', X-Secret: '{auth.secret_access_key}'}
+  - name: ping
+    request: {method: GET, url: https://email.ap-southeast-1.amazonaws.com/ping}

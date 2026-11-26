@@ -71,11 +71,36 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "header",
-            "key",
-            "lines"
+            "key"
           ],
-          "description": "Sign every request with an HMAC over canonical lines (DOKU Non-SNAP; contract 0002, refinement of 11 Nov 2026). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC), {request.method}, {request.target} (path), {request.digest} (base64 SHA-256 of the body; its line is left out without a body)",
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "alg"
+                ],
+                "properties": {
+                  "alg": {
+                    "const": "aws-sigv4"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "region",
+                  "key_id"
+                ]
+              },
+              "else": {
+                "required": [
+                  "header",
+                  "lines"
+                ]
+              }
+            }
+          ],
+          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one)",
           "properties": {
             "alg": {
               "enum": [
@@ -84,12 +109,38 @@
                 "hmac-sha1",
                 "sha1",
                 "hmac-sha512",
-                "sha512"
-              ]
+                "sha512",
+                "rsa-sha256",
+                "aws-sigv4"
+              ],
+              "description": "hmac-*: HMAC over the lines; rsa-sha256: SHA256withRSA (RSASSA-PKCS1-v1_5) over the lines; aws-sigv4: AWS Signature Version 4 (contract 0077)"
             },
             "key": {
               "type": "string",
-              "description": "auth field holding the HMAC key"
+              "description": "secret auth field holding the key: the HMAC key, the PEM private key (rsa-sha256, PKCS#1 or PKCS#8, not encrypted) or the AWS secret access key; an rsa-sha256 or aws-sigv4 key is never sent"
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "description": "aws-sigv4: the signing name of the AWS service (ses, s3, redshift-data, bedrock)"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "description": "aws-sigv4: the region, a literal or a template over {auth.x} and {settings.x} ('{auth.region}')"
+            },
+            "key_id": {
+              "type": "string",
+              "description": "aws-sigv4: auth field holding the access key id"
+            },
+            "session_token": {
+              "type": "string",
+              "description": "aws-sigv4: secret auth field holding a temporary session token, sent as X-Amz-Security-Token when set"
+            },
+            "timestamp_offset": {
+              "type": "string",
+              "pattern": "^[+-](0[0-9]|1[0-4]):[0-5][0-9]$",
+              "description": "{request.timestamp} in this UTC offset (+07:00 gives 2026-11-27T17:00:00+07:00, SNAP BI) instead of UTC with Z"
             },
             "encoding": {
               "enum": [
@@ -119,6 +170,25 @@
                 "type": "string"
               },
               "description": "headers sent with the request, each a line template (Request-Id: '{request.id}')"
+            }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "client_cert",
+            "client_key"
+          ],
+          "description": "mTLS: every action presents this client certificate on its TLS connection (contract 0077)",
+          "properties": {
+            "client_cert": {
+              "type": "string",
+              "description": "auth field holding the PEM certificate (with any intermediates)"
+            },
+            "client_key": {
+              "type": "string",
+              "description": "secret auth field holding the certificate's PEM private key; never sent"
             }
           }
         }

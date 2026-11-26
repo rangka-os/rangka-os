@@ -1313,6 +1313,57 @@ def check_body_signature(rep, p, where, sg):
         rep.add("error", p, f"{where}/concat", "verify_concat_no_key", f"verify.signature.concat must use {{auth.{key}}}: a hash without the secret can be computed by anyone (contract 0002)")
 
 
+def check_signing_keys(rep, p, c, secret):
+    """Contract 0077: aws-sigv4 takes service, region, key_id and key only; a session token and an mTLS client key are
+    secret fields; the client certificate is an auth field; a key that only signs (rsa-sha256 or aws-sigv4 key, auth.tls
+    client_key) is never named in a request or a sign template."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    fields = auth.get("fields") if isinstance(auth.get("fields"), list) else []
+    names = [f.get("name") for f in fields if isinstance(f, dict) and isinstance(f.get("name"), str)]
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    tl = auth.get("tls") if isinstance(auth.get("tls"), dict) else None
+    never = []
+    if sg is not None:
+        st = sg.get("session_token")
+        if isinstance(st, str) and st and st.removeprefix("auth.") not in secret:
+            rep.add("error", p, "auth/sign/session_token", "sign_key_not_secret", f'auth.sign.session_token "{st}" must name a secret auth field (contract 0077)')
+        alg = sg.get("alg")
+        if alg == "aws-sigv4":
+            for k in ("header", "lines", "prefix", "encoding", "headers"):
+                if k in sg:
+                    rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no {k} (contract 0077)")
+            kid = sg.get("key_id")
+            if isinstance(kid, str) and kid and kid.removeprefix("auth.") not in names:
+                rep.add("error", p, "auth/sign/key_id", "sign_invalid", f'auth.sign.key_id "{kid}" must name an auth field (contract 0077)')
+            region = sg.get("region")
+            for ph in re.findall(r"\{[^{}]*\}", region if isinstance(region, str) else ""):
+                if not re.fullmatch(r"\{(auth|settings)\.[A-Za-z0-9_-]+\}", ph):
+                    rep.add("error", p, "auth/sign/region", "sign_invalid", f'unknown placeholder "{ph}" in auth.sign.region: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0077)')
+        if alg in ("rsa-sha256", "aws-sigv4") and isinstance(sg.get("key"), str) and sg.get("key").strip().removeprefix("auth."):
+            never.append(sg.get("key").strip().removeprefix("auth."))
+    if tl is not None:
+        ck, cc = tl.get("client_key"), tl.get("client_cert")
+        if isinstance(ck, str) and ck and ck.removeprefix("auth.") not in secret:
+            rep.add("error", p, "auth/tls/client_key", "tls_key_not_secret", f'auth.tls.client_key "{ck}" must name a secret auth field (contract 0077)')
+        if isinstance(cc, str) and cc and cc.removeprefix("auth.") not in names:
+            rep.add("error", p, "auth/tls/client_cert", "tls_invalid", f'auth.tls.client_cert "{cc}" must name an auth field (contract 0077)')
+        if isinstance(ck, str) and ck.strip().removeprefix("auth.") and ck.strip().removeprefix("auth.") not in never:
+            never.append(ck.strip().removeprefix("auth."))
+    if not never:
+        return
+
+    def used(x):
+        return ", ".join("auth." + n for n in never if any("{auth." + n + "}" in t for t in _strings(x)))
+    if sg is not None:
+        for k in ("headers", "lines", "region"):
+            if used(sg.get(k)):
+                rep.add("error", p, f"auth/sign/{k}", "private_key_sent", f"auth.sign.{k} names {used(sg.get(k))}: a key that only signs is never sent (contract 0077)")
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        req = a.get("request") if isinstance(a, dict) else None
+        if isinstance(req, dict) and used(req):
+            rep.add("error", p, f"actions/{i}/request", "private_key_sent", f'action "{pystr(a.get("name"))}" sends {used(req)}: a key that only signs is never sent (contract 0077)')
+
+
 def check_secret_hosts(rep, p, c):
     """Contract 0017 §1, §5: a secret field has no default; an action carries a secret only in headers (the query
     string with allow_secret_in: [query], as a warning), uses https and, when the connector declares hosts:, sends it
@@ -1333,6 +1384,7 @@ def check_secret_hosts(rep, p, c):
         if isinstance(vs, dict):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
         check_verify_none(rep, p, i, t)
+    check_signing_keys(rep, p, c, secret)
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None

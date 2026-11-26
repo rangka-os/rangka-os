@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,7 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 		}
 		v.verifyNone(d, i, asMap(x))
 	}
+	v.signingKeys(d, c, isSecret)
 	if len(secret) == 0 {
 		return
 	}
@@ -130,6 +132,106 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 		}
 		if !found {
 			v.rep.extra("error", d.Path, where, "secret_host_undeclared", fmt.Sprintf(`action "%s" sends a secret to %s, which is not in hosts (%s) (contract 0017 §5)`, name, host, strings.Join(names, ", ")))
+		}
+	}
+}
+
+var (
+	regionBrace = regexp.MustCompile(`\{[^{}]*\}`)
+	regionKnown = regexp.MustCompile(`^\{(auth|settings)\.[A-Za-z0-9_-]+\}$`)
+)
+
+// signingKeys is contract 0077 (check_signing_keys in rangka_validate.py): aws-sigv4 takes service, region, key_id and
+// key only; a session token and an mTLS client key are secret fields; the client certificate is an auth field; a key
+// that only signs (rsa-sha256 or aws-sigv4 key, auth.tls client_key) is never named in a request or a sign template.
+func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(string) bool) {
+	auth := asMap(c["auth"])
+	var names []string
+	for _, x := range asList(auth["fields"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			names = append(names, n)
+		}
+	}
+	isField := func(n string) bool {
+		for _, x := range names {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	sg, _ := auth["sign"].(map[string]any)
+	tl, _ := auth["tls"].(map[string]any)
+	var never []string
+	keyOf := func(x any) string {
+		k, _ := x.(string)
+		return strings.TrimPrefix(strings.TrimSpace(k), "auth.")
+	}
+	if sg != nil {
+		if st, _ := sg["session_token"].(string); st != "" && !isSecret(strings.TrimPrefix(st, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/sign/session_token", "sign_key_not_secret", fmt.Sprintf(`auth.sign.session_token "%s" must name a secret auth field (contract 0077)`, st))
+		}
+		alg, _ := sg["alg"].(string)
+		if alg == "aws-sigv4" {
+			for _, k := range []string{"header", "lines", "prefix", "encoding", "headers"} {
+				if _, has := sg[k]; has {
+					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no %s (contract 0077)", k))
+				}
+			}
+			if kid, _ := sg["key_id"].(string); kid != "" && !isField(strings.TrimPrefix(kid, "auth.")) {
+				v.rep.extra("error", d.Path, "auth/sign/key_id", "sign_invalid", fmt.Sprintf(`auth.sign.key_id "%s" must name an auth field (contract 0077)`, kid))
+			}
+			region, _ := sg["region"].(string)
+			for _, ph := range regionBrace.FindAllString(region, -1) {
+				if !regionKnown.MatchString(ph) {
+					v.rep.extra("error", d.Path, "auth/sign/region", "sign_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)`, ph))
+				}
+			}
+		}
+		if k := keyOf(sg["key"]); (alg == "rsa-sha256" || alg == "aws-sigv4") && k != "" {
+			if _, ok := sg["key"].(string); ok {
+				never = append(never, k)
+			}
+		}
+	}
+	if tl != nil {
+		ck, ckOK := tl["client_key"].(string)
+		cc, _ := tl["client_cert"].(string)
+		if ck != "" && !isSecret(strings.TrimPrefix(ck, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/tls/client_key", "tls_key_not_secret", fmt.Sprintf(`auth.tls.client_key "%s" must name a secret auth field (contract 0077)`, ck))
+		}
+		if cc != "" && !isField(strings.TrimPrefix(cc, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/tls/client_cert", "tls_invalid", fmt.Sprintf(`auth.tls.client_cert "%s" must name an auth field (contract 0077)`, cc))
+		}
+		if k := keyOf(ck); ckOK && k != "" && !slices.Contains(never, k) {
+			never = append(never, k)
+		}
+	}
+	if len(never) == 0 {
+		return
+	}
+	used := func(x any) string {
+		var out []string
+		for _, n := range never {
+			if carriesSecret(x, []string{n}) {
+				out = append(out, "auth."+n)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	if sg != nil {
+		for _, k := range []string{"headers", "lines", "region"} {
+			if u := used(sg[k]); u != "" {
+				v.rep.extra("error", d.Path, "auth/sign/"+k, "private_key_sent", fmt.Sprintf("auth.sign.%s names %s: a key that only signs is never sent (contract 0077)", k, u))
+			}
+		}
+	}
+	for i, x := range asList(c["actions"]) {
+		a, _ := x.(map[string]any)
+		if req, ok := a["request"].(map[string]any); ok {
+			if u := used(req); u != "" {
+				v.rep.extra("error", d.Path, fmt.Sprintf("actions/%d/request", i), "private_key_sent", fmt.Sprintf(`action "%s" sends %s: a key that only signs is never sent (contract 0077)`, pyStr(a["name"]), u))
+			}
 		}
 	}
 }

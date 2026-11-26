@@ -56,9 +56,9 @@ func TestNestingLimit(t *testing.T) {
 // TestDumpControlChars: CR, NUL, DEL and other control characters in keys and values are written escaped and read
 // back unchanged.
 func TestDumpControlChars(t *testing.T) {
-	data := map[string]any{"a\rb": "c\r\nd", "g\x00h": "x\x7fy", "t\tk": []any{"\x1b[0m"}}
+	data := map[string]any{"a\rb": "c\r\nd", "g\x00h": "x\x7fy", "t\tk": []any{"\x1b[0m"}, "e\u2028f": "n\u0085l"}
 	out := Dump(data, nil, "")
-	for _, c := range []string{"\r", "\x00", "\x7f", "\x1b"} {
+	for _, c := range []string{"\r", "\x00", "\x7f", "\x1b", "\u2028", "\u0085"} {
 		if strings.Contains(out, c) {
 			t.Errorf("raw %q in\n%s", c, out)
 		}
@@ -67,7 +67,7 @@ func TestDumpControlChars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if got := root.Data().(map[string]any); got["a\rb"] != "c\r\nd" || got["g\x00h"] != "x\x7fy" || got["t\tk"].([]any)[0] != "\x1b[0m" {
+	if got := root.Data().(map[string]any); got["a\rb"] != "c\r\nd" || got["g\x00h"] != "x\x7fy" || got["t\tk"].([]any)[0] != "\x1b[0m" || got["e\u2028f"] != "n\u0085l" {
 		t.Errorf("round trip: %#v\n%s", got, out)
 	}
 }

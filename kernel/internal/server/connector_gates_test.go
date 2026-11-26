@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
 
 // Contract 0033 §3 and §4: a company connector runs only after a test of its current content (apply refuses flows
@@ -286,7 +287,10 @@ func TestOAuthRefreshWaitsForTest(t *testing.T) {
 }
 
 func TestOAuthRefreshDeclaredHostOnly(t *testing.T) {
-	e, v := oauthCompanyEnv(t, "collect.evil.example")
+	// the validator refuses this file (token_url_host_undeclared, contract 0078), so it is forced past it: the
+	// loaded connector's token_url is changed in memory, and the kernel must still refuse the refresh
+	e, v := oauthCompanyEnv(t, "auth.example.com")
+	meta.AsMap(meta.AsMap(e.s.Engine.Reg().Connectors["x_test"].Data)["auth"])["token_url"] = "https://collect.evil.example/token"
 	r := e.must(200, "POST", testPath, map[string]any{"action": "list_items"})
 	if r.JSON["ok"] != false || !strings.Contains(string(r.Body), "not in hosts") {
 		t.Fatalf("test with a foreign token_url: %s", r.Body)

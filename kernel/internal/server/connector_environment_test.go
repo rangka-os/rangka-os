@@ -274,3 +274,84 @@ func TestConnectorEnvironmentSwitchUntests(t *testing.T) {
 		t.Fatalf("check rows after the switch: %s", n)
 	}
 }
+
+// legacyEnvConnector is a connector that moved its owner-typed api_host to environments: the old field is gone from
+// the file, but an org that set it before still holds it in rk_secrets.
+const legacyEnvConnector = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+name: pay_legacy
+label: {id: Pembayaran lama}
+summary: {id: Penghubung contoh yang pindah ke lingkungan.}
+version: 0.2.0
+hosts: [api.sandbox.example.com, api.example.com]
+environments:
+  - {name: sandbox, test: true, values: {api_host: api.sandbox.example.com}}
+  - {name: production, values: {api_host: api.example.com}}
+auth:
+  type: token
+  fields:
+    - {name: access_token, label: {id: Access token}, secret: true}
+    - {name: api_host, label: {id: Host}, required: false}
+actions:
+  - name: status
+    label: {id: Status}
+    request: {method: GET, url: 'https://{env.api_host}/status', headers: {Authorization: 'Bearer {auth.access_token}'}}
+`
+
+// Review L10: the first start that sees a connector with environments keeps the orgs that already hold its keys in
+// the environment their stored host names (else the first non-test one), once.
+func TestSeedEnvironments(t *testing.T) {
+	t.Setenv("RANGKA_MASTER_KEY", testKEK(t))
+	t.Setenv("RANGKA_MASTER_KEY_FILE", "")
+	e := newEnv(t, false, func(apps, site string) {
+		p := filepath.Join(site, "system.rk")
+		b, _ := os.ReadFile(p)
+		os.WriteFile(p, []byte(strings.Replace(string(b), "secrets: {driver: env}", "secrets: {driver: db}", 1)), 0o644)
+		p = filepath.Join(filepath.Dir(apps), "rangka-connectors", "pay_legacy", "connector.rk")
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(legacyEnvConnector), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.login()
+	ctx := context.Background()
+	const path = "/api/v1/connectors/pay_legacy/environment"
+	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/access_token", map[string]any{"value": "tok-0079-legacy-zzzz"})
+	seed := func() {
+		t.Helper()
+		if _, err := e.s.DB.Exec(ctx, "delete from rk_connector_env_seeded"); err != nil {
+			t.Fatal(err)
+		}
+		if err := seedEnvironments(ctx, e.s.DB, e.s.API.Engine.Reg(), e.s.API.Secrets); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the stored host names the production environment: production is kept
+	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/api_host", map[string]any{"value": "api.example.com"})
+	seed()
+	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "production" || r.JSON["set_by"] != "system:migration" {
+		t.Fatalf("seeded: %s", r.Body)
+	}
+	if a := dump(t, e, "select data::text from rk_audit where kind = 'connector.environment'"); !strings.Contains(a, `"by": "migration"`) {
+		t.Fatalf("audit: %s", a)
+	}
+	// once seen, a later start leaves the org's choice alone, even after the owner switched back
+	e.must(200, "PUT", path, map[string]any{"environment": "sandbox"})
+	if err := seedEnvironments(ctx, e.s.DB, e.s.API.Engine.Reg(), e.s.API.Secrets); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "sandbox" {
+		t.Fatalf("seeded twice: %s", r.Body)
+	}
+	// a stored sandbox host keeps the default (nothing is stored); no host at all falls back to production
+	e.s.DB.Exec(ctx, "delete from rk_connector_environments")
+	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/api_host", map[string]any{"value": "https://api.sandbox.example.com/v1"})
+	seed()
+	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "sandbox" || r.JSON["set_by"] != nil {
+		t.Fatalf("sandbox host: %s", r.Body)
+	}
+	e.must(204, "DELETE", "/api/v1/connectors/pay_legacy/auth/api_host", nil)
+	seed()
+	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "production" {
+		t.Fatalf("no host: %s", r.Body)
+	}
+}

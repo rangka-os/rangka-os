@@ -476,6 +476,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 			_, err := s.Queue.Enqueue(ctx, qr, "flow", org, map[string]any{"flow": flow, "event": event}, engine.EnqueueOpts{UniqueKey: key})
 			return err
 		}}
+	// contract 0079 §2: orgs that hold the keys of a connector that gained environments keep their environment
+	if err := seedEnvironments(ctx, db, e.Reg(), s.API.Secrets); err != nil {
+		cfg.Logf("connectors: environments: %v", err)
+	}
 	if fstore != nil {
 		s.Connectors.Files = fstore // a mail connector keeps the attachments it receives (contract 0068 §2)
 	}

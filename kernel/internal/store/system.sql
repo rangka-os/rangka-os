@@ -848,3 +848,9 @@ create table if not exists rk_connector_environments (
   set_at      timestamptz not null default now(),
   primary key (org_id, connector)
 );
+-- connectors whose environments the kernel has seen (contract 0079 §2): the first start that sees a connector with
+-- environments seeds the orgs that already hold its keys (they ran before environments existed) once, then records it.
+create table if not exists rk_connector_env_seeded (
+  connector text primary key,
+  at        timestamptz not null default now()
+);

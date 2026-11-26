@@ -104,6 +104,13 @@ actions:
   the test state: the connector is `untested` again and its write confirmation is gone, because a test against the
   sandbox says nothing about production.
 - A stored name the connector no longer declares falls back to the default.
+- **Upgrade seeding.** The first start of a kernel that sees a connector with environments (recorded once per
+  connector in `rk_connector_env_seeded`) keeps each org that already holds its keys in `rk_secrets` (the `db` driver)
+  and has no stored choice in an environment: the one whose host one of its stored plain values names (the old
+  `api_host`), else the first environment that is not `test: true`. It is audited `connector.environment` with
+  `by: migration`. An org that sets its keys afterwards starts in the test environment, like a new install. Sites on
+  the `env`, `file` or `vault` driver are not seeded: their operator switches with the API after the upgrade (the
+  release note says so).
 
 **Send time.**
 - `Render` fills `{env.x}` from the active environment. The rendered request's host must not be a host that only
@@ -161,9 +168,10 @@ so the gap costs a re-entry, not a wrong charge. Phase 2:
 - Connectors the team has run live get `certification: {tier: verified, verified_at}`. Everything else stays
   community without a change.
 - Connectors with a sandbox/production host field (`api_host`, `snap_host`, `base_host`, …) move it to
-  `environments:` and `{env.x}`, and drop the auth field. The owner's typed host is then ignored; after the upgrade
-  a connector starts on its test environment, so an owner who ran production switches it once (the release note
-  says so).
+  `environments:` and `{env.x}`, and drop the auth field. The owner's typed host is then ignored; on the `db` driver
+  the upgrade seeding (§2) keeps an org that held keys in the environment its stored host names. Other drivers, and
+  orgs the seeding cannot place, start on the test environment, so an owner who ran production switches it once
+  (the release note says so).
 
 ## Open
 

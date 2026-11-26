@@ -441,6 +441,7 @@ func eventKey(org, connector, trigger string, ev map[string]any) string {
 // before (a vendor retry or a replay). A flow that cannot be queued rolls the key back, so the vendor's retry (or
 // the next poll) brings the event again instead of it being taken for a duplicate forever.
 func (rt *Runtime) record(ctx context.Context, org, connector, trigger, key string, ev map[string]any, flows []string) (bool, error) {
+	env := rt.EnvironmentName(ctx, org, connector) // read before the transaction holds a connection
 	tx, err := rt.DB.Begin(ctx)
 	if err != nil {
 		rt.logf("connectors: dedupe: %v", err)
@@ -456,7 +457,11 @@ func (rt *Runtime) record(ctx context.Context, org, connector, trigger, key stri
 	if len(res.Rows) != 1 {
 		return false, nil
 	}
-	if err := store.Audit(ctx, tx, org, "connector:"+connector, "connector.event", "connector/"+connector, trigger, map[string]any{"trigger": trigger, "event": ev}); err != nil {
+	data := map[string]any{"trigger": trigger, "event": ev}
+	if env != "" { // contract 0079 §2
+		data["environment"] = env
+	}
+	if err := store.Audit(ctx, tx, org, "connector:"+connector, "connector.event", "connector/"+connector, trigger, data); err != nil {
 		rt.logf("connectors: audit: %v", err)
 		return false, errors.New("could not record the event")
 	}

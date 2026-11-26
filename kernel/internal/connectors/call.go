@@ -162,6 +162,9 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	out := mapOutput(a, parsed, answerMeta(resp.StatusCode, resp.Header, resp.Request.URL))
 	out = req.scrub.Value(out).(map[string]any)
 	data := map[string]any{"action": action, "status": resp.StatusCode, "output": out}
+	if req.Environment != "" { // contract 0079 §2: the audit says which environment the call went to
+		data["environment"] = req.Environment
+	}
 	if isTesting(ctx) { // the test endpoint audits connector.test; the answer stays out of the audit (contract 0033 §3)
 		delete(data, "output")
 	}
@@ -333,6 +336,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "connector_needs_auth"
 	case errors.Is(err, ErrHostRefused):
 		code = "secret_host_refused"
+	case errors.Is(err, ErrEnvironmentHost):
+		code = "connector_environment_host_refused"
 	case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
 		code = "connector_host_private"
 	case errors.Is(err, ErrUntested):
@@ -352,8 +357,18 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}
+	data := map[string]any{"action": action, "code": code}
+	env := ""
+	if req != nil {
+		env = req.Environment
+	} else {
+		env = rt.EnvironmentName(ctx, org, connector)
+	}
+	if env != "" {
+		data["environment"] = env
+	}
 	if aerr := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
-		action+": "+msg, map[string]any{"action": action, "code": code}); aerr != nil {
+		action+": "+msg, data); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
 	}
 	out := &CallError{Message: code + ": " + msg}
@@ -416,6 +431,9 @@ func (rt *Runtime) simulate(ctx context.Context, org, connector, action string, 
 		return nil, &jobs.Permanent{Err: err}
 	}
 	out := map[string]any{"simulated": true, "connector": connector, "action": action, "input": input}
+	if env := rt.EnvironmentName(ctx, org, connector); env != "" {
+		out["environment"] = env
+	}
 	if err := store.Audit(ctx, rt.DB, org, "connector:"+connector, "connector.simulated", "connector/"+connector,
 		action+" (ruang coba: tidak dikirim)", out); err != nil {
 		rt.logf("connectors: audit: %v", err)

@@ -838,3 +838,13 @@ create table if not exists rk_package_steps (
   reverse_sql text not null,
   primary key (unit, step_id)
 );
+-- the active environment of a connector per org (contract 0079 §2): no row = the connector's default (its first
+-- test environment, else the first listed). Kernel state like rk_connector_checks; a dev-open org has no rk_orgs row.
+create table if not exists rk_connector_environments (
+  org_id      text not null,
+  connector   text not null,
+  environment text not null,
+  set_by      text not null default '',
+  set_at      timestamptz not null default now(),
+  primary key (org_id, connector)
+);

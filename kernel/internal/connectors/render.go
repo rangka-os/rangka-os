@@ -38,6 +38,9 @@ var (
 	ErrSignBodyTooLarge = errors.New("sign_body_too_large")
 	// ErrBasicInvalid is an auth.basic user name or password that cannot be sent (contract 0087 §5)
 	ErrBasicInvalid = errors.New("basic_invalid")
+	// ErrEnvironmentHost refuses a request to a host that only another environment of the connector names (contract
+	// 0079 §2): a run in the sandbox never reaches production. Never retried.
+	ErrEnvironmentHost = errors.New("connector_environment_host_refused")
 	// ErrUntested and ErrWritesUnconfirmed are the send-time refusals of contract 0033 §3, §4 (never retried)
 	ErrUntested          = errors.New("Penghubung ini belum diuji untuk isinya yang sekarang. Uji dulu di Pengaturan → Penghubung.")
 	ErrWritesUnconfirmed = errors.New("Penghubung ini menyentuh uang dan pemilik usaha belum mengonfirmasi pengirimannya. Konfirmasi dulu di Pengaturan → Penghubung.")
@@ -59,12 +62,63 @@ type Rendered struct {
 	cert *clientCertRef
 	// http1: the request is sent over HTTP/1.1 only, because its signature names the version (contract 0085 §3)
 	http1 bool
+	// Environment is the connector environment the request was rendered for (contract 0079 §2); "" without any.
+	Environment string
 }
 
 // Resolver reads a connector's settings and auth values for an org.
 type Resolver struct {
 	Reg     func() *meta.Registry
 	Secrets *secrets.Service
+	// ActiveEnv reads the stored active environment of a connector for an org (contract 0079 §2; "" = none stored);
+	// nil = every connector runs in its default environment.
+	ActiveEnv func(ctx context.Context, org, connector string) (string, error)
+}
+
+// Environment is the environment a connector runs in for an org: the stored choice while the connector still declares
+// it, else its default (the first test environment, else the first listed). nil for a connector without environments.
+func (r *Resolver) Environment(ctx context.Context, org, connector string, c map[string]any) (*meta.Environment, error) {
+	envs := meta.ConnectorEnvironments(c)
+	if len(envs) == 0 {
+		return nil, nil
+	}
+	name := ""
+	if r.ActiveEnv != nil {
+		n, err := r.ActiveEnv(ctx, org, connector)
+		if err != nil {
+			return nil, err
+		}
+		name = n
+	}
+	if e := meta.FindEnvironment(envs, name); e != nil {
+		return e, nil
+	}
+	return meta.FindEnvironment(envs, meta.DefaultEnvironment(envs)), nil
+}
+
+// EnvironmentName is the name of Environment, "" without environments or when it cannot be read (for audit rows).
+func (r *Resolver) EnvironmentName(ctx context.Context, org, connector string) string {
+	c, ok := r.connector(connector)
+	if !ok {
+		return ""
+	}
+	if e, err := r.Environment(ctx, org, connector, c); err == nil && e != nil {
+		return e.Name
+	}
+	return ""
+}
+
+// foreignHost reports whether host is named by another environment of the connector and not by env (contract 0079 §2).
+func foreignHost(c map[string]any, env *meta.Environment, host string) bool {
+	if env == nil || env.Hosts()[host] {
+		return false
+	}
+	for _, e := range meta.ConnectorEnvironments(c) {
+		if e.Name != env.Name && e.Hosts()[host] {
+			return true
+		}
+	}
+	return false
 }
 
 var placeholder = regexp.MustCompile(`\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\}`)
@@ -172,6 +226,10 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if err != nil {
 		return nil, err
 	}
+	env, err := r.Environment(ctx, org, connector, c)
+	if err != nil {
+		return nil, err
+	}
 	sec := secretFields(c)
 	never := neverSent(c)
 	authVals := map[string]string{}
@@ -202,6 +260,13 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			}
 			authVals[rest] = val
 			v, ok = val, true
+		case dotted && head == "env":
+			// a value the connector file fixes (a host, a base URL): inserted as it is, never escaped
+			if env == nil {
+				return nil, false
+			}
+			val, have := env.Values[rest]
+			return val, have
 		case dotted && head == "input":
 			v, ok = in[rest]
 		case dotted && head == "settings":
@@ -374,6 +439,12 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	out.Host = strings.ToLower(u.Hostname())
 	out.Secret = carries
+	if env != nil {
+		out.Environment = env.Name
+		if foreignHost(c, env, out.Host) {
+			return nil, fmt.Errorf("%w: %s.%s runs in environment %s and may not call %s", ErrEnvironmentHost, connector, action, env.Name, out.Host)
+		}
+	}
 	if carries {
 		if u.Scheme != "https" {
 			return nil, fmt.Errorf("%w: %s.%s sends a secret over %s", ErrHostRefused, connector, action, u.Scheme)

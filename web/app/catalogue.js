@@ -65,6 +65,15 @@
     var word = (L && L(e.label)) || e.name;
     return e.test ? word + " (tanpa transaksi nyata)" : word;
   }
+  /** The warning of an unofficial connector: its reason, the ban sentence unless the reason already says so, and
+   *  who approves installing it. */
+  function unofficialText(c, L) {
+    var reason = (L ? L(c.risk && c.risk.reason) : "") || "Penyedianya tidak mengizinkan cara ini.";
+    if (!/[.!?]$/.test(reason)) reason += ".";
+    var ban = /blokir|ban(ned)?\b/i.test(reason) ? "" : " Nomor atau akun usaha bisa diblokir oleh penyedianya.";
+    return reason + ban + " Pemasangannya perlu persetujuan pemilik usaha.";
+  }
+  RA.catalogueUnofficialText = unofficialText;
   RA.catalogueTierMark = tierMark;
   RA.catalogueTierText = tierText;
   RA.catalogueEnvText = envText;
@@ -161,7 +170,7 @@
     return h(R.Drawer, { title: titleOf(x), subtitle: summaryOf(x), icon: conn ? "plug" : "apps", onClose: p.onClose,
       headerActions: h(R.Lozenge, { tone: st[0] }, st[1]) },
       conn && x.tier === "unofficial" ? h(R.DrawerSection, null, h(R.Alert, { tone: "warn", title: "Sambungan tidak resmi" },
-        (L(x.risk && x.risk.reason) || "Penyedianya tidak mengizinkan cara ini.") + " Nomor atau akun usaha bisa diblokir oleh penyedianya. Pemasangannya perlu persetujuan pemilik usaha.")) : null,
+        unofficialText(x, L))) : null,
       h(R.DrawerSection, null, h(R.Descriptions, { column: 1, items: rows })),
       actions ? h(R.DrawerSection, null, err ? h(R.Alert, { tone: "bad", title: err }) : null,
         h("div", { className: "ap-cat-acts" }, actions),

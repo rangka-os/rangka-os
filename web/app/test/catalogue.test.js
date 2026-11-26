@@ -53,3 +53,14 @@ test("the active environment", () => {
   assert.strictEqual(A.catalogueEnvText(Object.assign({}, c, { environment: "production" }), L), "production");
   assert.strictEqual(A.catalogueEnvText({ environment: null }, L), null);
 });
+
+// Review L11: the ban sentence once, whether the reason says it or not.
+test("the unofficial warning says the ban once", () => {
+  const L = (v) => (v && (v.id || v.en)) || "";
+  assert.strictEqual(A.catalogueUnofficialText({ risk: { reason: { id: "API tidak resmi; nomor bisa diblokir." } } }, L),
+    "API tidak resmi; nomor bisa diblokir. Pemasangannya perlu persetujuan pemilik usaha.");
+  assert.strictEqual(A.catalogueUnofficialText({ risk: { reason: { id: "Memakai sesi WhatsApp Web" } } }, L),
+    "Memakai sesi WhatsApp Web. Nomor atau akun usaha bisa diblokir oleh penyedianya. Pemasangannya perlu persetujuan pemilik usaha.");
+  assert.strictEqual(A.catalogueUnofficialText({}, L),
+    "Penyedianya tidak mengizinkan cara ini. Nomor atau akun usaha bisa diblokir oleh penyedianya. Pemasangannya perlu persetujuan pemilik usaha.");
+});

@@ -68,12 +68,15 @@ type Environment struct {
 func (e Environment) Hosts() map[string]bool {
 	out := map[string]bool{}
 	for _, v := range e.Values {
-		if h := URLHost(v); h != "" && !strings.ContainsAny(h, "{$") {
+		if h := NormHost(URLHost(v)); h != "" && !strings.ContainsAny(h, "{$") {
 			out[h] = true
 		}
 	}
 	return out
 }
+
+// NormHost is a host for comparison: lower case, without a trailing dot (a fully qualified name).
+func NormHost(h string) string { return strings.TrimSuffix(strings.ToLower(h), ".") }
 
 // ValueKeys are the environment's value keys, sorted.
 func (e Environment) ValueKeys() []string {

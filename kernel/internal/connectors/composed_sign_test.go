@@ -168,7 +168,7 @@ func TestSignedRequestLineMatchesWhatIsSent(t *testing.T) {
 	rt := &Runtime{HTTP: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, ForceAttemptHTTP2: true}}}
 	send := func(out *Rendered) (int, string) {
 		t.Helper()
-		hr, cl, err := rt.prepare(context.Background(), "c", out)
+		hr, cl, err := rt.prepare(context.Background(), "c", nil, out)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,11 +197,11 @@ func TestHTTP1PinTransports(t *testing.T) {
 	ref := certRefFor(t, p, "o1|bank")
 	for _, eg := range []Egress{{}, {Public: true}} {
 		rt := &Runtime{Egress: eg}
-		a, err := rt.clientFor(false, true, "api.mekari.com", nil, true)
+		a, err := rt.clientFor(false, true, "api.mekari.com", nil, true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _ := rt.clientFor(false, true, "api.mekari.com", nil, true)
+		b, _ := rt.clientFor(false, true, "api.mekari.com", nil, true, nil)
 		plain := rt.client(false, true, "api.mekari.com")
 		at := a.Transport.(*http.Transport)
 		if a.Transport != b.Transport || a.Transport == plain.Transport || at.Protocols.HTTP2() || !at.Protocols.HTTP1() ||
@@ -211,7 +211,7 @@ func TestHTTP1PinTransports(t *testing.T) {
 		if eg.Public && at.DialContext == nil {
 			t.Fatal("the pinned transport does not dial through the policy")
 		}
-		withCert, err := rt.clientFor(false, true, "bank.example.com", ref, true)
+		withCert, err := rt.clientFor(false, true, "bank.example.com", ref, true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,7 +221,7 @@ func TestHTTP1PinTransports(t *testing.T) {
 		}
 	}
 	rt := &Runtime{HTTP: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("sent") })}}
-	if _, err := rt.clientFor(false, true, "api.mekari.com", nil, true); err == nil {
+	if _, err := rt.clientFor(false, true, "api.mekari.com", nil, true, nil); err == nil {
 		t.Fatal("custom transport accepted")
 	}
 }

@@ -144,10 +144,15 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := rt.client(meta.IsCompanyConnector(connector), true, strings.ToLower(u.Hostname())).Do(req)
+	var refuse func(string) bool
+	if env != nil {
+		refuse = envRefusal(c, env.Name)
+	}
+	cl, _ := rt.clientFor(meta.IsCompanyConnector(connector), true, strings.ToLower(u.Hostname()), nil, false, refuse) // without a certificate it never fails
+	resp, err := cl.Do(req)
 	scrub, _ := rt.Scrubber(ctx, org, connector)
 	if err != nil {
-		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
+		if (errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector)) || errors.Is(err, ErrEnvironmentHost) {
 			return &scrubbedErr{msg: scrub.String(err.Error()), err: err}
 		}
 		return errors.New(scrub.String(err.Error()))

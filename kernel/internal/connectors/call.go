@@ -73,12 +73,14 @@ func (rt *Runtime) client(company, secret bool, host string) *http.Client {
 // and the certificate is layered on the guarded transport, so the certificate's transport dials through the policy
 // and certTransports is the only cache that holds a certificate.
 func (rt *Runtime) clientCert(company, secret bool, host string, cert *clientCertRef) (*http.Client, error) {
-	return rt.clientFor(company, secret, host, cert, false)
+	return rt.clientFor(company, secret, host, cert, false, nil)
 }
 
 // clientFor is clientCert, and with http1 a transport that speaks HTTP/1.1 only (contract 0085 §3), layered on the
-// guarded (and certificate) transport like the certificate is.
-func (rt *Runtime) clientFor(company, secret bool, host string, cert *clientCertRef, http1 bool) (*http.Client, error) {
+// guarded (and certificate) transport like the certificate is. refuse says whether a redirect target is a host of
+// another environment of the connector (contract 0079 §2): such a redirect is refused with ErrEnvironmentHost, with
+// or without a secret.
+func (rt *Runtime) clientFor(company, secret bool, host string, cert *clientCertRef, http1 bool, refuse func(host string) bool) (*http.Client, error) {
 	base := rt.HTTP
 	if base == nil {
 		base = &http.Client{Timeout: 30 * time.Second}
@@ -110,6 +112,9 @@ func (rt *Runtime) clientFor(company, secret bool, host string, cert *clientCert
 		if secret && (req.URL.Hostname() != host || req.URL.Scheme != "https") {
 			return fmt.Errorf("%w: redirect to %s", ErrHostRefused, req.URL.Hostname())
 		}
+		if refuse != nil && refuse(req.URL.Hostname()) {
+			return fmt.Errorf("%w: redirect to %s", ErrEnvironmentHost, req.URL.Hostname())
+		}
 		return nil
 	}
 	return &c, nil
@@ -137,12 +142,15 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if err != nil {
 		return nil, rt.fail(ctx, org, connector, action, nil, err)
 	}
-	hr, cl, err := rt.prepare(ctx, connector, req)
+	hr, cl, err := rt.prepare(ctx, connector, c, req)
 	if err != nil {
 		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the request or transport will not change
 	}
 	resp, err := cl.Do(hr)
 	if err != nil {
+		if errors.Is(err, ErrEnvironmentHost) { // a redirect into another environment (contract 0079 §2), never retried
+			return nil, rt.fail(ctx, org, connector, action, req, err)
+		}
 		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
 			return nil, rt.fail(ctx, org, connector, action, req, err) // connector_host_private, not retried
 		}
@@ -176,7 +184,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 }
 
 // prepare builds the HTTP request of a rendered call and the client that sends it.
-func (rt *Runtime) prepare(ctx context.Context, connector string, req *Rendered) (*http.Request, *http.Client, error) {
+func (rt *Runtime) prepare(ctx context.Context, connector string, c map[string]any, req *Rendered) (*http.Request, *http.Client, error) {
 	var body io.Reader
 	if req.BodyBytes != nil {
 		body = bytes.NewReader(req.BodyBytes)
@@ -192,7 +200,7 @@ func (rt *Runtime) prepare(ctx context.Context, connector string, req *Rendered)
 		hr.Header.Set("Content-Type", "application/json")
 	}
 	hr.Header.Set("Accept", "application/json")
-	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1)
+	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1, envRefusal(c, req.Environment))
 	if err != nil {
 		return nil, nil, err
 	}

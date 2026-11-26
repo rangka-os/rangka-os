@@ -3,6 +3,9 @@ package connectors
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -79,5 +82,47 @@ func TestRenderWithoutEnvironments(t *testing.T) {
 	req, err := r.Render(context.Background(), "o1", "plain", "ping", nil)
 	if err != nil || req.Environment != "" || req.URL != "https://api.example.com/ping" {
 		t.Fatalf("%v %v", req, err)
+	}
+}
+
+// Review L2: a trailing dot or upper case does not hide a host of another environment.
+func TestForeignHostNormalised(t *testing.T) {
+	r := envResolver("")
+	for _, h := range []string{"api.example.com.", "API.EXAMPLE.COM."} {
+		if _, err := r.Render(context.Background(), "o1", "pay", "any", map[string]any{"host": h}); !errors.Is(err, ErrEnvironmentHost) {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+}
+
+// Review L1: a redirect from the active environment's host to another environment's host is refused before it is
+// followed, with or without a secret.
+func TestRedirectToOtherEnvironmentRefused(t *testing.T) {
+	var hits int
+	prod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer prod.Close()
+	sb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://localhost:"+prod.URL[strings.LastIndex(prod.URL, ":")+1:]+"/x", http.StatusFound)
+	}))
+	defer sb.Close()
+	refuse := func(h string) bool { return meta.NormHost(h) == "localhost" }
+	refusing, _ := (&Runtime{}).clientFor(false, false, "127.0.0.1", nil, false, refuse)
+	_, err := refusing.Get(sb.URL)
+	if !errors.Is(err, ErrEnvironmentHost) || hits != 0 {
+		t.Fatalf("redirect: %v, %d hits", err, hits)
+	}
+	following, _ := (&Runtime{}).clientFor(false, false, "127.0.0.1", nil, false, nil)
+	if resp, err := following.Get(sb.URL); err != nil || hits != 1 {
+		t.Fatalf("without an environment the redirect is followed: %v, %d hits", err, hits)
+	} else {
+		resp.Body.Close()
+	}
+	c := map[string]any{"environments": []any{
+		map[string]any{"name": "sandbox", "test": true, "values": map[string]any{"h": "sb.example.com"}},
+		map[string]any{"name": "production", "values": map[string]any{"h": "api.example.com"}},
+	}}
+	f := envRefusal(c, "sandbox")
+	if f == nil || !f("API.example.com.") || f("sb.example.com") || f("other.example.org") || envRefusal(c, "") != nil {
+		t.Fatal("envRefusal")
 	}
 }

@@ -108,8 +108,22 @@ func (r *Resolver) EnvironmentName(ctx context.Context, org, connector string) s
 	return ""
 }
 
+// envRefusal is the redirect check of a request rendered for the named environment: nil without one.
+func envRefusal(c map[string]any, envName string) func(string) bool {
+	if envName == "" {
+		return nil
+	}
+	env := meta.FindEnvironment(meta.ConnectorEnvironments(c), envName)
+	if env == nil {
+		return nil
+	}
+	return func(h string) bool { return foreignHost(c, env, h) }
+}
+
 // foreignHost reports whether host is named by another environment of the connector and not by env (contract 0079 §2).
+// Hosts compare without case and without a trailing dot (api.example.com. is api.example.com).
 func foreignHost(c map[string]any, env *meta.Environment, host string) bool {
+	host = meta.NormHost(host)
 	if env == nil || env.Hosts()[host] {
 		return false
 	}

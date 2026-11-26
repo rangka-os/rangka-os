@@ -18,7 +18,11 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   person's change set.
 - `hosts:` is required, every entry a literal name (`api.omilo.app`), never an IP, `localhost`, `.local`, `.internal`,
   or a name without a dot (validator `hosts_required`, `connector_host_private`). When the spec has several servers,
-  ask the owner which one and write that one, in `hosts:` and in the action URLs.
+  ask the owner which one and write that one, in `hosts:` and in the action URLs. A vendor with a sandbox and a
+  production server gets both as `environments:` (contract 0079 §2): `[{name: sandbox, label, test: true, values:
+  {api_host: …}}, {name: production, label, values: {api_host: …}}]`, the action URLs use `{env.api_host}`, and
+  `hosts:` lists every host of every environment (`environment_*` codes). Never an `api_host` auth field the owner
+  types. A new install runs in the test environment; the owner switches it (`PUT /api/v1/connectors/{c}/environment`).
 - Credentials are fields with `secret: true` and no `default:`. Never put a value in the file (`secret_literal`),
   never put a secret anywhere but a declared field (`secret_misplaced`), and use https only (`secret_plain_http`,
   `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`.
@@ -48,9 +52,12 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.
-- Unofficial APIs: `experimental.risk {level: unofficial, reason: {id, en}}` marks a connector the vendor does not
-  sanction (numbers or accounts may be banned). The validator warns `connector_unofficial` and `rangka catalogue --json`
-  shows `risk`. Tell the owner the reason in plain words before installing it.
+- Unofficial APIs: `certification: {tier: unofficial, reason: {id, en}}` marks a connector the vendor does not
+  sanction (numbers or accounts may be banned; contract 0079 §1). The validator warns `connector_unofficial`,
+  `rangka catalogue --json` shows `tier` and `risk`, and a change set that installs one is high (owner only). Tell the
+  owner the reason in plain words before installing it. The older `experimental.risk` still works but warns
+  `experimental_risk_deprecated`. A company connector is never `tier: verified` (`certification_company`); without
+  `certification:` it is community.
 - OAuth2 (client credentials or authorization code) cannot be drafted: the kernel cannot obtain a token
   (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in method
   Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.

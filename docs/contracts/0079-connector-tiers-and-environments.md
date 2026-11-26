@@ -110,7 +110,7 @@ actions:
   with or without a secret, so a run while the sandbox is active never reaches a production host, even through an
   input or a hard-coded URL.
 - The 0017 §5 rules apply unchanged: `hosts:` must list every host of every environment.
-- `connector.call`, `connector.error` and `connector.simulated` audit rows carry `environment` (the active one), so
+- `connector.call`, `connector.error`, `connector.simulated` and `connector.event` audit rows carry `environment` (the active one), so
   flow logs and the audit trail say where a call went. The ruang coba (0052) still simulates every call.
 - The catalogue's connector entries carry `environments: [{name, label, test}]` and `environment` (the active one,
   null without environments). The web app's detail panel shows the active environment's label.

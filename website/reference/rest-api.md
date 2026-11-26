@@ -427,11 +427,29 @@ kernel (Rangka Cloud), never from the owner:
   entries carry `by: host`. `/catalogue` connectors carry `provided_by` (`host` or null), and `preview.requires`
   entries `source: host`.
 
-**Unofficial connectors.** A connector that talks to its vendor through an unofficial API (a WhatsApp gateway that
-drives a personal session, for example) sets `experimental.risk: {level: unofficial, reason: {id, en}}`. The validator
-warns `connector_unofficial` at `experimental/risk`, and the connector entries of `/catalogue` (and
-`rangka catalogue --json`) carry `risk: {level, reason}`, where `reason` is a `{id, en}` label shown to the owner before
-they install it. A connector without the key has no `risk` entry.
+**Certification tiers** ([contract 0079](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0079-connector-tiers-and-environments.md) §1).
+Every connector entry of `/catalogue` (and `rangka catalogue --json`) carries `tier`: `verified` (the Rangka team ran it
+against the live vendor; with `verified_at`, `YYYY-MM-DD`), `community` (the default: written from a spec, never run
+live by the team) or `unofficial` (an API the vendor does not sanction, such as a WhatsApp gateway that drives a
+personal session). A connector declares it as `certification: {tier, verified_at, verified_by, reason}`; an unofficial
+one needs a `reason` (`{id, en}`), shown to the owner before they install it. An unofficial connector also carries
+`risk: {level: unofficial, reason}`, as before. The older `experimental.risk: {level: unofficial, reason}` is still
+read (warning `experimental_risk_deprecated`). A change set that adds an unofficial connector to `config.connectors` is
+risk `high`, so only the owner approves it.
+
+**Environments** (contract 0079 §2). A connector with a sandbox and a production host declares
+`environments: [{name, label, test, values}]` and reads the values as `{env.<key>}` in its requests. Its `/catalogue`
+entry carries `environments: [{name, label, test}]` and `environment` (the active one; `null` without environments).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/{connector}/environment` | `{connector, environments, active, default, set_by, set_at}`. Without a stored choice the active one is the default: the first `test: true` environment, else the first listed. `404 no_environments` for a connector without environments |
+| PUT | `/connectors/{connector}/environment` | `{"environment": "production"}` → the GET body. Same callers as a secret write; a host connector only with `secrets:host`. `422 unknown_environment`. Audited as `connector.environment` `{connector, from, to}`; a company connector is untested again |
+
+A request to a host that only another environment names is refused with `connector_environment_host_refused` (not
+retried), so a run in the sandbox never reaches production. `connector.call`, `connector.error`, `connector.simulated`
+and `connector.event` audit entries carry `environment`. Keys stay one set per connector for now: after a switch, set
+the keys of the new environment.
 
 ### Members
 

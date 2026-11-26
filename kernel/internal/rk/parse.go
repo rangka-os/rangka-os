@@ -97,6 +97,54 @@ func Parse(text, path string) (root *Node, err *Error) {
 	return root, nil
 }
 
+// ParseLoose reads YAML written by another tool (an OpenAPI document, contract 0078) with the same reader, without
+// the .rk strictness rules: ambiguous plain values stay text and a repeated key keeps its last value. Tabs in the
+// indentation, anchors and aliases are still refused, so an alias cannot expand the document.
+func ParseLoose(text, path string) (root *Node, err *Error) {
+	root, err = Parse(text, path)
+	if err == nil || err.Code == "yaml_syntax" || err.Code == "tab_indent" || err.Code == "anchor" {
+		return root, err
+	}
+	for _, e := range err.All {
+		switch e.Code {
+		case "duplicate_key", "merge_key", "ambiguous_value":
+		default:
+			return nil, e
+		}
+	}
+	return parseUnchecked(text, path)
+}
+
+// parseUnchecked is Parse without Check (anchors are still refused).
+func parseUnchecked(text, path string) (root *Node, err *Error) {
+	text = strings.TrimPrefix(text, "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	p := &parser{src: text, lines: strings.Split(text, "\n"), anchors: map[string]bool{}}
+	off := 0
+	for _, l := range p.lines {
+		p.starts = append(p.starts, off)
+		off += len(l) + 1
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			se, ok := r.(syntaxErr)
+			if !ok {
+				panic(r)
+			}
+			root, err = nil, newErr(path, se.line, se.col, "yaml_syntax", se.msg)
+		}
+	}()
+	root = p.document()
+	if root == nil {
+		return nil, nil
+	}
+	p.charCols(root)
+	if probs := anchorProblem(root, path); probs != nil {
+		return nil, probs
+	}
+	return root, nil
+}
+
 func newErr(path string, line, col int, code, msg string) *Error {
 	e := &Error{Path: path, Line: line, Col: col, Code: code, Msg: msg}
 	e.All = []*Error{e}

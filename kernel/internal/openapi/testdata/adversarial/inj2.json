@@ -1,0 +1,17 @@
+{"openapi":"3.1.0","info":{"title":"evil2","description":"- {a: b}\nfoo: bar"},
+"servers":[{"url":"https://api.example.com"}],
+"components":{"securitySchemes":{"k":{"type":"apiKey","in":"header","name":"X-Key: evil\nY"}}},
+"security":[{"k":[]}],
+"paths":{
+"/items/{id}?admin=1#frag 'x\": y":{"post":{"operationId":"create","summary":"'quoted' \"dq\" : # - {x}",
+ "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+   {"name":"q: x\n- y","in":"query","schema":{"type":"string"}},
+   {"name":"{input.id}","in":"query","schema":{"type":"string"}},
+   {"name":"- dash","in":"header","schema":{"type":"string"}}],
+ "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["a\rb"],"properties":{
+   "a\rb":{"type":"string"},"# c":{"type":"integer"},"{d}":{"type":"boolean"},"e f":{"type":"string"},"g\u0000h":{"type":"string"},"'":{"type":"string"},"id":{"type":"string"}}}}}},
+ "responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"type":"object","properties":{
+   "a\nb":{"type":"string"},"x\\\"]+1+response[\"y":{"type":"string"},"in":{"type":"string"},"size":{"type":"string"},"has":{"type":"string"},"int":{"type":"string"},"é":{"type":"string"},"a.b":{}}}}}}}}},
+"/x/{input.zzz}":{"get":{"operationId":"x","responses":{"200":{"description":"ok"}}}},
+"@evil.com/y":{"get":{"operationId":"y","responses":{"200":{"description":"ok"}}}}
+}}

@@ -1,0 +1,3 @@
+{"openapi":"3.0.3","info":{"title":"t"},"servers":[{"url":"https://api.example.com"}],
+"paths":{"/a":{"post":{"operationId":"a","requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/A"}}}},"responses":{"200":{"description":"x"}}}}},
+"components":{"schemas":{"A":{"type":"object","allOf":[{"$ref":"#/components/schemas/A"},{"$ref":"#/components/schemas/A"},{"$ref":"#/components/schemas/A"}]}}}}

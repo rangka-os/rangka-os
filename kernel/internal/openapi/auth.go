@@ -1,22 +1,25 @@
 package openapi
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 )
 
 // authPlan is the connector's auth block and what every authenticated action sends (contract 0078 §5).
 type authPlan struct {
-	typ      string // token, basic, oauth2, none
-	tokenURL string
-	fields   []any // *Obj settings
-	headers  *Obj  // name → template, on every authenticated action (token type)
-	query    *Obj  // name → template (apiKey in query)
-	cookies  []string
-	exp      *Obj // experimental.openapi.auth: a scheme the kernel cannot run
-	secret   bool // the actions carry a secret
-	names    map[string]bool
-	auto     bool // the kernel adds the credential itself (basic, oauth2): security: [] cannot remove it
+	typ         string // token, basic, oauth2, none
+	tokenURL    string
+	fields      []any // *Obj settings
+	headers     *Obj  // name → template, on every authenticated action (token type)
+	query       *Obj  // name → template (apiKey in query)
+	cookies     []string
+	cookieNames []string
+	tokenHost   string // host of an oauth2 token_url, added to hosts
+	exp         *Obj   // experimental.openapi.auth: a scheme the kernel cannot run
+	secret      bool   // the actions carry a secret
+	names       map[string]bool
+	auto        bool // the kernel adds the credential itself (basic, oauth2): security: [] cannot remove it
 }
 
 func (a *authPlan) block() *Obj {
@@ -30,11 +33,12 @@ func (a *authPlan) block() *Obj {
 	return b
 }
 
+// field adds a secret auth field and returns its name; a name another scheme already took gets a number, so two
+// schemes never share one secret.
 func (a *authPlan) field(name, lbl, help string) string {
-	for _, f := range a.fields {
-		if f.(*Obj).Str("name") == name {
-			return name
-		}
+	base := name
+	for i := 2; a.hasField(name); i++ {
+		name = fmt.Sprintf("%s_%d", base, i)
 	}
 	f := newObj().Set("name", name).Set("label", label(lbl)).Set("secret", true)
 	if help != "" {
@@ -43,6 +47,44 @@ func (a *authPlan) field(name, lbl, help string) string {
 	a.fields = append(a.fields, f)
 	a.secret = true
 	return name
+}
+
+func (a *authPlan) hasField(name string) bool {
+	for _, f := range a.fields {
+		if f.(*Obj).Str("name") == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isHeader, isQueryKey and isCookie say whether a parameter is where the credential goes: such a parameter stays an
+// auth field and never becomes a flow input.
+func (a *authPlan) isHeader(name string) bool {
+	for _, k := range a.headers.keys() {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *authPlan) isQueryKey(name string) bool {
+	for _, k := range a.query.keys() {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *authPlan) isCookie(name string) bool {
+	for _, k := range a.cookieNames {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *authPlan) unsupported(name string, s *Obj) {
@@ -150,6 +192,11 @@ func (g *gen) scheme(name string, s *Obj) {
 		if f == "" {
 			f = "api_key"
 		}
+		if !headerToken.MatchString(key) {
+			a.unsupported(name, s)
+			g.note("auth_unsupported", "", "apiKey %q (scheme %s) is not a valid header, query or cookie name", key, name)
+			return
+		}
 		switch strings.ToLower(s.Str("in")) {
 		case "header":
 			if strings.EqualFold(key, "Authorization") {
@@ -165,6 +212,7 @@ func (g *gen) scheme(name string, s *Obj) {
 			g.note("secret_in_query", "", "the API takes its key in the query (%s): allow_secret_in: [query] is set and the validator warns, as it should", key)
 		case "cookie":
 			a.cookies = append(a.cookies, key+"={auth."+a.field(f, "API key ("+key+")", help)+"}")
+			a.cookieNames = append(a.cookieNames, key)
 			g.note("auth_cookie", "", "the API takes its key in the cookie %s; the draft sends it in a Cookie header", key)
 		default:
 			a.unsupported(name, s)
@@ -174,10 +222,12 @@ func (g *gen) scheme(name string, s *Obj) {
 		setType("token")
 	case "oauth2":
 		flows := s.Obj("flows")
-		if ac := flows.Obj("authorizationCode"); ac != nil && !authz {
+		taken := a.hasField("client_id") || a.hasField("client_secret") || a.hasField("access_token") || a.hasField("refresh_token")
+		if ac := flows.Obj("authorizationCode"); ac != nil && !authz && !taken {
 			tok := firstNonEmpty(ac.Str("refreshUrl"), ac.Str("tokenUrl"))
 			if u := g.absolute(tok); strings.HasPrefix(u, "https://") {
-				a.typ, a.tokenURL, a.auto = "oauth2", u, true
+				pu, _ := url.Parse(u)
+				a.typ, a.tokenURL, a.auto, a.tokenHost = "oauth2", u, true, strings.ToLower(pu.Hostname())
 				a.fields = append(a.fields,
 					newObj().Set("name", "client_id").Set("label", label("Client ID")),
 					newObj().Set("name", "client_secret").Set("label", label("Client secret")).Set("secret", true),

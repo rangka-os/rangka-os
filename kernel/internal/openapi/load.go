@@ -88,14 +88,22 @@ func Load(data []byte, name string) (*Doc, error) {
 	trimmed := bytes.TrimSpace(text)
 	var v any
 	var err error
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+	isJSON := len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
+	if isJSON {
 		v, err = decodeJSON(trimmed)
-	} else {
-		if d := flowDepth(text); d > MaxDepth {
-			return nil, fail("spec_too_deep", "%s nests deeper than %d levels", name, MaxDepth)
+		var e *Error
+		if err != nil && !errors.As(err, &e) {
+			// not JSON: a YAML document may also start with a flow mapping ({openapi: 3.0.3, …})
+			if root, perr := rk.ParseLoose(string(text), name); perr == nil {
+				v, err = fromNode(root, 0)
+			}
 		}
+	} else {
 		root, perr := rk.ParseLoose(string(text), name)
 		if perr != nil {
+			if strings.Contains(perr.Msg, "nested deeper than") {
+				return nil, fail("spec_too_deep", "%s nests deeper than %d levels", name, MaxDepth)
+			}
 			if perr.Code == "anchor" {
 				return nil, fail("spec_yaml", "%s: YAML anchors and aliases are not read; expand them first (line %d)", name, perr.Line)
 			}
@@ -217,33 +225,6 @@ func fromNode(n *rk.Node, depth int) (any, error) {
 		return l, nil
 	}
 	return n.Data(), nil
-}
-
-// flowDepth is the deepest nesting of YAML flow brackets outside quotes, checked before parsing so a document of
-// nested brackets cannot make the reader recurse without end.
-func flowDepth(b []byte) int {
-	depth, most := 0, 0
-	var quote byte
-	for _, c := range b {
-		switch {
-		case quote != 0:
-			if c == quote || c == '\n' {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '[' || c == '{':
-			depth++
-			if depth > most {
-				most = depth
-			}
-		case c == ']' || c == '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-	}
-	return most
 }
 
 // resolve follows local $ref pointers ("#/components/schemas/Pet") up to maxHops. A remote or broken $ref gives nil

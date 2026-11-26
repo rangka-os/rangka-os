@@ -198,6 +198,17 @@ type gen struct {
 	notes []Note
 	auth  authPlan
 	base  string // scheme://host[:port]/base, no trailing slash
+	work  int    // schema nodes visited, against maxWork
+}
+
+// maxWork caps the schema nodes one draft may visit (allOf members, properties), so a document whose allOf refers
+// to itself several times cannot make the generator run for ever (contract 0078 §7).
+const maxWork = 200_000
+
+// spend counts one schema node; false once the draft is over maxWork.
+func (g *gen) spend() bool {
+	g.work++
+	return g.work <= maxWork
 }
 
 func (g *gen) note(code, op, format string, a ...any) {
@@ -259,13 +270,32 @@ func Generate(d *Doc, o Options) (*Draft, error) {
 	if u := d.Root.Obj("externalDocs").Str("url"); strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
 		c.Set("docs", u)
 	}
-	c.Set("hosts", []any{host})
+	hosts := []any{host}
+	if th := g.auth.tokenHost; th != "" && th != host {
+		hosts = append(hosts, th)
+		g.note("token_host", "", "the OAuth2 token URL is on %s; it is in hosts so the kernel may send the refresh there", th)
+		if meta.HostPrivate(th) {
+			g.note("host_private", "", "%s is an IP address, localhost or a private name: a company connector may only call public domains (the validator reports connector_host_private)", th)
+		}
+	}
+	c.Set("hosts", hosts)
 
 	var actions []any
-	used := map[string]bool{}
-	for _, op := range ops {
-		if a := g.action(op, used); a != nil {
+	names := actionNames(ops)
+	for i, op := range ops {
+		if a := g.action(op, names[i]); a != nil {
 			actions = append(actions, a)
+		}
+		if g.work > maxWork {
+			return nil, fail("spec_too_complex", "the schemas need more than %d steps to read (allOf or $ref that refer to themselves?); select fewer operations or simplify them", maxWork)
+		}
+	}
+	// every action calls the server's host: a path can never move a request elsewhere
+	for _, x := range actions {
+		raw := x.(*Obj).Obj("request").Str("url")
+		u, err := url.Parse(placeholderRe.ReplaceAllString(raw, "x"))
+		if err != nil || !strings.EqualFold(u.Hostname(), host) {
+			return nil, fail("draft_invalid", "action URL %s does not call %s", raw, host)
 		}
 	}
 	if len(actions) == 0 {
@@ -403,8 +433,38 @@ func (g *gen) server(override string) (string, *Obj, error) {
 	return host, exp, nil
 }
 
+// actionNames names the operations' actions: operationId in snake_case, else method and path. The first operation
+// with a name keeps it; a later one with the same name gets _2, _3, … in order of appearance, skipping every name an
+// operation has as its own, so a real list_v_2 is never taken by a generated one.
+func actionNames(ops []Operation) []string {
+	base := make([]string, len(ops))
+	own := map[string]bool{}
+	for i, op := range ops {
+		n := snake(op.ID)
+		if n == "" {
+			n = snake(strings.ToLower(op.Method) + "_" + op.Path)
+		}
+		if n = cut(n, 58); n == "" {
+			n = "call"
+		}
+		base[i] = n
+		own[n] = true
+	}
+	used := map[string]bool{}
+	out := make([]string, len(ops))
+	for i, n := range base {
+		name := n
+		for k := 2; used[name] || (name != n && own[name]); k++ {
+			name = fmt.Sprintf("%s_%d", n, k)
+		}
+		used[name] = true
+		out[i] = name
+	}
+	return out
+}
+
 // action builds one action, or nil when the kernel cannot send the operation (the reason is noted).
-func (g *gen) action(op Operation, used map[string]bool) *Obj {
+func (g *gen) action(op Operation, name string) *Obj {
 	ref := op.Ref()
 	switch op.Method {
 	case "HEAD", "OPTIONS", "TRACE":
@@ -472,18 +532,6 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 	}
 
 	a := newObj()
-	name := snake(op.ID)
-	if name == "" {
-		name = snake(strings.ToLower(op.Method) + "_" + op.Path)
-	}
-	name = cut(name, 60)
-	if name == "" {
-		name = "call"
-	}
-	for i := 2; used[name]; i++ {
-		name = fmt.Sprintf("%s_%d", cut(strings.TrimRight(name, "_0123456789"), 56), i)
-	}
-	used[name] = true
 	a.Set("name", name)
 	lbl := op.Summary
 	if lbl == "" {
@@ -499,21 +547,29 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 	ins := &inputs{names: map[string]bool{}}
 	addInput := ins.add
 
-	path := op.Path
-	declared := map[string]bool{}
 	headers := newObj()
 	query := newObj()
+	pathInputs := map[string]string{} // path parameter name → input name
 	for _, p := range params {
 		pn := p.Str("name")
 		help := firstSentence(p.Str("description"), 140)
 		s, _ := g.d.resolve(p.Get("schema"))
 		typ := inputType(s)
+		if hasControlChar(pn) {
+			g.note("name_control", ref, "parameter %q has a control character in its name; skipped", pn)
+			if p.Str("in") == "path" {
+				return nil
+			}
+			continue
+		}
 		switch p.Str("in") {
 		case "path":
-			declared[pn] = true
-			n := addInput(pn, typ, true, help)
-			path = strings.ReplaceAll(path, "{"+pn+"}", "{input."+n+"}")
+			pathInputs[pn] = addInput(pn, typ, true, help)
 		case "query":
+			if g.auth.isQueryKey(pn) {
+				g.note("auth_param", ref, "query parameter %s is the API key: it stays an auth field, not an input", pn)
+				continue
+			}
 			if typ == "json" {
 				g.note("query_array", ref, "query parameter %s is a list or an object; the kernel sends it as text, so the flow must join it", pn)
 			}
@@ -521,30 +577,29 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 			query.Set(pn, "{input."+n+"}")
 		case "header":
 			switch strings.ToLower(pn) {
-			case "authorization", "content-type", "accept":
+			case "authorization", "content-type", "accept", "cookie":
+				continue
+			}
+			if !headerToken.MatchString(pn) {
+				g.note("header_name", ref, "header parameter %q is not a valid header name; skipped", pn)
+				continue
+			}
+			if g.auth.isHeader(pn) {
+				g.note("auth_param", ref, "header parameter %s is the API key: it stays an auth field, not an input", pn)
 				continue
 			}
 			n := addInput(pn, typ, p.Get("required") == true, help)
 			headers.Set(pn, "{input."+n+"}")
 		case "cookie":
+			if g.auth.isCookie(pn) {
+				continue
+			}
 			g.note("cookie_param", ref, "cookie parameter %s is not an input; add it to a Cookie header if the API needs it", pn)
 		}
 	}
-	// a {segment} of the path that no parameter declares is still an input
-	path = serverVar.ReplaceAllStringFunc(path, func(m string) string {
-		pn := m[1 : len(m)-1]
-		if strings.HasPrefix(pn, "input.") {
-			return m
-		}
-		if looksSecret(pn) {
-			return m
-		}
-		g.note("path_param_undeclared", ref, "{%s} is in the path but not declared; added as a required input", pn)
-		return "{input." + addInput(pn, "data", true, "") + "}"
-	})
-	if strings.Contains(path, "{") && !regexp.MustCompile(`^([^{}]|\{input\.[a-z0-9_]+\})*$`).MatchString(path) {
-		g.note("secret_in_path", ref, "the path %s has a segment that looks like a secret; skipped", op.Path)
-		used[name] = false
+	path, why := pathTemplate(op.Path, pathInputs)
+	if why != "" {
+		g.note("path_invalid", ref, "%s; skipped", why)
 		return nil
 	}
 	req.Set("url", g.base+path)
@@ -588,6 +643,61 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 	}
 	return a
 }
+
+// headerToken is an HTTP header name (RFC 9110 token).
+var headerToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+var placeholderRe = regexp.MustCompile(`\{([^{}]*)\}`)
+
+// pathTemplate checks an operation path and writes it as a URL path template (contract 0078 §6): it starts with one
+// /, has no ?, #, @, \, whitespace or control characters, no . or .. segment, and every {name} is a declared path
+// parameter, written {input.x}. Literal text is percent-escaped. It returns the reason when the path is refused.
+func pathTemplate(p string, inputs map[string]string) (string, string) {
+	switch {
+	case !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//"):
+		return "", fmt.Sprintf("path %q must start with a single /", p)
+	case strings.ContainsAny(p, "?#@\\") || strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0:
+		return "", fmt.Sprintf("path %q has ?, #, @, \\, a space or a control character", p)
+	}
+	var out strings.Builder
+	for _, seg := range strings.Split(p[1:], "/") {
+		out.WriteByte('/')
+		if seg == "." || seg == ".." {
+			return "", fmt.Sprintf("path %q has a . or .. segment", p)
+		}
+		rest := seg
+		for rest != "" {
+			loc := placeholderRe.FindStringSubmatchIndex(rest)
+			lit := rest
+			if loc != nil {
+				lit = rest[:loc[0]]
+			}
+			if strings.ContainsAny(lit, "{}") {
+				return "", fmt.Sprintf("path %q has an unmatched { or }", p)
+			}
+			if u, err := url.PathUnescape(lit); err == nil {
+				lit = u
+			}
+			out.WriteString(url.PathEscape(lit))
+			if loc == nil {
+				break
+			}
+			name := rest[loc[2]:loc[3]]
+			in, ok := inputs[name]
+			if !ok {
+				if looksSecret(name) {
+					return "", fmt.Sprintf("path segment {%s} looks like a secret; a secret goes only in a header or an allowed query (contract 0017 §5)", name)
+				}
+				return "", fmt.Sprintf("path segment {%s} is not a declared path parameter", name)
+			}
+			out.WriteString("{input." + in + "}")
+			rest = rest[loc[1]:]
+		}
+	}
+	return out.String(), ""
+}
+
+func hasControlChar(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
 // emptyBody reports whether every media type of a body declares no schema or an object without properties.
 func (g *gen) emptyBody(ct *Obj) bool {
@@ -665,10 +775,12 @@ func (g *gen) properties(ref string, s *Obj) (*Obj, map[string]bool, bool) {
 	req := map[string]bool{}
 	isObj := false
 	var walk func(s *Obj, depth int)
+	seen := map[*Obj]bool{}
 	walk = func(s *Obj, depth int) {
-		if s == nil || depth > maxHops {
+		if s == nil || depth > maxHops || seen[s] || !g.spend() {
 			return
 		}
+		seen[s] = true
 		if t := typeOf(s); t == "object" || s.Obj("properties") != nil {
 			isObj = true
 		}
@@ -775,7 +887,25 @@ func celField(k string) string {
 	if celIdent.MatchString(k) && !celReserved[k] {
 		return k
 	}
-	return `response["` + strings.ReplaceAll(strings.ReplaceAll(k, `\`, `\\`), `"`, `\"`) + `"]`
+	var b strings.Builder
+	for _, r := range k {
+		switch {
+		case r == '\\' || r == '"':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case unicode.IsControl(r):
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return `response["` + b.String() + `"]`
 }
 
 func jsonMedia(ct *Obj) (string, bool) {

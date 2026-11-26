@@ -234,7 +234,7 @@ func TestInventory31(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := data(t, dr)
-	if fmt.Sprint(c["hosts"]) != "[demo.inventory.example.com]" || !hasNote(dr, "server_variables", "") {
+	if fmt.Sprint(c["hosts"]) != "[demo.inventory.example.com login.inventory.example.com]" || !hasNote(dr, "server_variables", "") {
 		t.Fatalf("hosts %v notes %v", c["hosts"], dr.Notes)
 	}
 	exp := c["experimental"].(map[string]any)["openapi"].(map[string]any)

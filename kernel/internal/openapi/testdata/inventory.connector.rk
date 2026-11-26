@@ -8,6 +8,8 @@
 # - oauth2_first_token: OAuth2 authorization code (oauth): the kernel refreshes the token at
 #   https://login.inventory.example.com/token but cannot run the sign-in; the owner pastes the first access and
 #   refresh token
+# - token_host: the OAuth2 token URL is on login.inventory.example.com; it is in hosts so the kernel may send the
+#   refresh there
 # - response_not_json itemLabel: the 200 response is application/pdf; no output mapping (the kernel keeps the whole
 #   answer)
 # - ref_unresolved remoteThing: the 200 response schema is unknown ($ref https://example.com/schemas/thing.json is
@@ -19,7 +21,7 @@ summary: {id: Stock levels for warehouses.}
 category: other
 icon: plug-line
 version: 0.1.0
-hosts: [demo.inventory.example.com]
+hosts: [demo.inventory.example.com, login.inventory.example.com]
 experimental:
   source:
     kind: openapi
@@ -34,6 +36,7 @@ experimental:
     notes:
       - 'server_variables: the server https://{tenant}.inventory.example.com/api has variables; the draft uses their defaults (https://demo.inventory.example.com/api). A per-account host is not supported: write the real host in hosts and the action URLs'
       - 'oauth2_first_token: OAuth2 authorization code (oauth): the kernel refreshes the token at https://login.inventory.example.com/token but cannot run the sign-in; the owner pastes the first access and refresh token'
+      - 'token_host: the OAuth2 token URL is on login.inventory.example.com; it is in hosts so the kernel may send the refresh there'
       - 'response_not_json itemLabel: the 200 response is application/pdf; no output mapping (the kernel keeps the whole answer)'
       - 'ref_unresolved remoteThing: the 200 response schema is unknown ($ref https://example.com/schemas/thing.json is not inside the document (remote references are not followed))'
       - 'labels: labels and help are copied from the document as written; translate them to Bahasa Indonesia'

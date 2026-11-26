@@ -34,6 +34,16 @@
   }
   function plural(n, w) { return num(n) + " " + w; }
   function mono(t, cls) { return h("code", { className: cx("cn-mono", cls) }, t); }
+  /* The catalogue entry's tier and active environment (contract 0079) as Descriptions rows; values are text or elements,
+   * never an element joined into a string. */
+  function tierEnvRows(ce) {
+    var tier = ce.tier === "verified" ? "Diuji tim Rangka" + (ce.verified_at ? " (" + ce.verified_at + ")" : "")
+      : ce.tier === "unofficial" ? "Tidak resmi: " + (L(ce.risk && ce.risk.reason) || "nomor atau akun bisa diblokir")
+      : "Komunitas (belum diuji langsung)";
+    var others = (ce.environments || []).map(function (e) { return e.name + (e.test ? " (uji)" : ""); }).join(", ");
+    var env = ce.environment ? h("span", null, mono(ce.environment), " dari " + others) : "—";
+    return [["Tingkat", tier], ["Lingkungan", env]];
+  }
 
   /* ================================================================ vocabulary */
   var CS_STATUS = {
@@ -1074,12 +1084,10 @@
           headerActions: health(rows.filter(function (r) { return r.id === open; })[0]) },
         ce ? h(R.DrawerSection, { title: "Katalog" }, h(R.Descriptions, { column: 2, items: [
           ["Status", ce.provided_by === "host" && ce.state === "needs_auth" ? "Menunggu Rangka Cloud" : { available: "Belum dipasang", needs_auth: "Perlu kunci", untested: "Belum diuji", ready: "Siap", error: "Gangguan", host_unavailable: "Tidak tersedia di kernel ini" }[ce.state] || ce.state],
-          ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"],
-          ["Tingkat", ce.tier === "verified" ? "Diuji tim Rangka" + (ce.verified_at ? " (" + ce.verified_at + ")" : "") : ce.tier === "unofficial" ? "Tidak resmi: " + (L(ce.risk && ce.risk.reason) || "nomor atau akun bisa diblokir") : "Komunitas (belum diuji langsung)"],
-          ["Lingkungan", ce.environment ? mono(ce.environment) + " dari " + (ce.environments || []).map(function (e) { return e.name + (e.test ? " (uji)" : ""); }).join(", ") : "—"],
+          ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"]].concat(tierEnvRows(ce), [
           ["Ringkasan", L(ce.summary) || "Belum ada ringkasan"], ["Uang", ce.money ? "Menyentuh uang" : "Tidak"],
           ["Host", (ce.hosts || []).length ? mono(ce.hosts.join(", ")) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
-          ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]] }),
+          ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]]) }),
           miniTable(["Kunci", "Rahasia", "Terisi"], (ce.auth || []).map(function (f) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(f.label) || f.name), h("small", null, mono(f.name))), f.secret ? "Ya" : "Tidak", f.set ? "Terisi" : "Belum"]; }), "Tanpa kunci"),
           h("p", { className: "cn-note" }, ce.provided_by === "host" ? "Kunci konektor ini diisi Rangka Cloud dengan token secrets:host. Memasangnya lewat layanan ◆ di Rangka Cloud." : "Isi kunci di bagian Kunci di bawah. Memasang konektor lewat change set.")) : null,
         h(R.DrawerSection, { title: "Kesehatan 24 jam" }, h(R.Descriptions, { column: 2, items: [["Status", cst.ok === false ? "Gangguan" : cst.name ? "Sehat" : "Tidak dilaporkan"], ["Peristiwa", num(cst.events_24h)], ["Panggilan", num(cst.calls_24h)],
@@ -1522,6 +1530,6 @@
     return h(App);
   }
 
-  window.RangkaConsole = { api: api };
+  window.RangkaConsole = { api: api, tierEnvRows: tierEnvRows };
   ReactDOM.createRoot(document.getElementById("rk-app")).render(h(Root));
 })();

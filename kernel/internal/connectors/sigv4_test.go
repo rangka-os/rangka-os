@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +137,37 @@ func TestSigV4Fails(t *testing.T) {
 	s.never = map[string]bool{"secret_access_key": true}
 	if err := signRequest(s, out(), "", authOf(map[string]string{"access_key_id": awsKeyID, "secret_access_key": awsSecret}), nil); !errors.Is(err, ErrKeySent) {
 		t.Fatalf("secret in region: %v", err)
+	}
+}
+
+func TestSigV4HostCaseNormalisedPathsAndDuplicateHeaders(t *testing.T) {
+	pinSignNow(t, time.Date(2015, 8, 30, 12, 36, 0, 0, time.UTC))
+	keys := authOf(map[string]string{"access_key_id": awsKeyID, "secret_access_key": awsSecret})
+	// a mixed-case host is sent and signed in lower case (get-vanilla again)
+	out := &Rendered{Method: "GET", URL: "https://Example.AmazonAWS.com/", Headers: map[string]string{}}
+	if err := signRequest(awsSpec("service", "us-east-1"), out, "", keys, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out.URL != "https://example.amazonaws.com/" || !strings.HasSuffix(out.Headers["Authorization"], "Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31") {
+		t.Fatalf("host case: %s %s", out.URL, out.Headers["Authorization"])
+	}
+	// non-S3 paths are normalised like AWS's suite (get-slash-dot-slash, get-slashes, get-relative-relative,
+	// get-slash-pointless-dot); S3 keys are not
+	for _, tc := range []struct{ path, service, want string }{
+		{"/./", "service", "/"},
+		{"//example//", "service", "/example/"},
+		{"/example1/example2/../..", "service", "/"},
+		{"/./example", "service", "/example"},
+		{"/a/../b/./c/", "service", "/b/c/"},
+		{"//a/./b/../c", "s3", "//a/./b/../c"},
+	} {
+		if got := sigv4URI(tc.path, tc.service); got != tc.want {
+			t.Errorf("sigv4URI(%q, %s) = %q, want %q", tc.path, tc.service, got, tc.want)
+		}
+	}
+	// two headers that differ only in case are refused, not signed one way and sent another
+	out = &Rendered{Method: "POST", URL: "https://example.amazonaws.com/", Headers: map[string]string{"X-Amz-Target": "A", "x-amz-target": "B"}}
+	if err := signRequest(awsSpec("service", "us-east-1"), out, "", keys, nil); err == nil || !strings.Contains(err.Error(), "X-Amz-Target and x-amz-target differ only in case") || out.Headers["Authorization"] != "" {
+		t.Fatalf("duplicate headers: %v", err)
 	}
 }

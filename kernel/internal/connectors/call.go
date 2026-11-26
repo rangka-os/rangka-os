@@ -63,27 +63,30 @@ func (e *CallError) Error() string { return e.Message }
 // client picks the transport: a company connector (contract 0033 §2) always dials through the public policy,
 // a catalogue connector follows the platform's policy.
 func (rt *Runtime) client(company, secret bool, host string) *http.Client {
-	c, _ := rt.clientCert(company, secret, host, nil, "") // without a certificate it never fails
+	c, _ := rt.clientCert(company, secret, host, nil) // without a certificate it never fails
 	return c
 }
 
-// clientCert is client with a client certificate on the TLS connection (nil cert: none).
-func (rt *Runtime) clientCert(company, secret bool, host string, cert *tls.Certificate, certID string) (*http.Client, error) {
+// clientCert is client with a client certificate on the TLS connection (nil: none). The egress guard comes first
+// and the certificate is layered on the guarded transport, so the certificate's transport dials through the policy
+// and certTransports is the only cache that holds a certificate.
+func (rt *Runtime) clientCert(company, secret bool, host string, cert *clientCertRef) (*http.Client, error) {
 	base := rt.HTTP
 	if base == nil {
 		base = &http.Client{Timeout: 30 * time.Second}
-	}
-	if cert != nil {
-		var err error
-		if base, err = rt.certTransports.with(base, cert, certID); err != nil {
-			return nil, err
-		}
 	}
 	var c http.Client
 	if company {
 		c = *rt.Egress.forCompany().guard(base, &rt.companyTransports)
 	} else {
 		c = *rt.Egress.guard(base, &rt.transports)
+	}
+	if cert != nil {
+		withCert, err := rt.certTransports.with(&c, company, cert)
+		if err != nil {
+			return nil, err
+		}
+		c = *withCert
 	}
 	// a request that carries a secret follows redirects only to the same host (§5)
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -135,7 +138,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 		hr.Header.Set("Content-Type", "application/json")
 	}
 	hr.Header.Set("Accept", "application/json")
-	cl, err := rt.clientCert(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.certID)
+	cl, err := rt.clientCert(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert)
 	if err != nil {
 		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the transport will not change
 	}

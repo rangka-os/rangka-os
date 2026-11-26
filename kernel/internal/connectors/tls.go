@@ -82,17 +82,31 @@ func (r *Resolver) clientCert(ctx context.Context, org, connector string, spec m
 	return &pair, hex.EncodeToString(sum[:]), nil
 }
 
-// certCache keeps one transport per (base transport, certificate), so calls with the same certificate share their
-// connections.
-type certCache struct {
-	sync.Mutex
-	m map[string]*http.Transport
+// clientCertRef is a parsed certificate pair: id fingerprints the pair, slot is the (org, connector) it belongs to.
+type clientCertRef struct {
+	cert     *tls.Certificate
+	id, slot string
 }
 
-// maxCertTransports bounds the pool: past it every cached transport is dropped (rotations only add entries).
+// certCache holds one transport per (org, connector) slot, made from the egress-guarded transport with the slot's
+// certificate. A slot whose certificate changed (a rotation), or whose guarded transport differs, replaces its entry
+// and closes the old transport's idle connections; past maxCertTransports slots every entry is dropped the same way.
+// It is the only cache that holds a certificate.
+type certCache struct {
+	sync.Mutex
+	m map[string]certEntry
+}
+
+type certEntry struct {
+	base *http.Transport // the guarded transport it was made from
+	id   string
+	t    *http.Transport
+}
+
 const maxCertTransports = 256
 
-func (cc *certCache) with(c *http.Client, cert *tls.Certificate, id string) (*http.Client, error) {
+// with returns c (already guarded) with a transport that presents cert.
+func (cc *certCache) with(c *http.Client, company bool, cert *clientCertRef) (*http.Client, error) {
 	var base *http.Transport
 	switch b := c.Transport.(type) {
 	case nil:
@@ -100,30 +114,41 @@ func (cc *certCache) with(c *http.Client, cert *tls.Certificate, id string) (*ht
 	case *http.Transport:
 		base = b
 	default:
-		// sending without the certificate would fail at the vendor anyway; say why here
+		// a transport the kernel cannot configure (or the egress refusal): sending without the certificate would only
+		// fail at the vendor, so say why here
 		return nil, errors.New("the HTTP transport cannot present a client certificate")
 	}
-	key := fmt.Sprintf("%p|%s", base, id)
+	slot := fmt.Sprintf("%t|%s", company, cert.slot)
 	cc.Lock()
 	defer cc.Unlock()
-	t, ok := cc.m[key]
-	if !ok {
+	e, ok := cc.m[slot]
+	if !ok || e.id != cert.id || e.base != base {
+		if ok {
+			e.t.CloseIdleConnections()
+			delete(cc.m, slot)
+		}
 		if cc.m == nil || len(cc.m) >= maxCertTransports {
 			for _, old := range cc.m {
-				old.CloseIdleConnections()
+				old.t.CloseIdleConnections()
 			}
-			cc.m = map[string]*http.Transport{}
+			cc.m = map[string]certEntry{}
 		}
-		t = base.Clone()
+		t := base.Clone() // keeps the guard's DialContext and Proxy = nil
 		cfg := &tls.Config{}
 		if t.TLSClientConfig != nil {
 			cfg = t.TLSClientConfig.Clone()
 		}
-		cfg.Certificates = []tls.Certificate{*cert}
+		cfg.Certificates = []tls.Certificate{*cert.cert}
+		cfg.GetClientCertificate = nil
+		cfg.ClientSessionCache = nil // a resumed session never carries another slot's identity
+		if cfg.MinVersion < tls.VersionTLS12 {
+			cfg.MinVersion = tls.VersionTLS12
+		}
 		t.TLSClientConfig = cfg
-		cc.m[key] = t
+		e = certEntry{base: base, id: cert.id, t: t}
+		cc.m[slot] = e
 	}
 	out := *c
-	out.Transport = t
+	out.Transport = e.t
 	return &out, nil
 }

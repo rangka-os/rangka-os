@@ -121,6 +121,9 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	if !isAuth || !sec[field] {
 		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s must be {auth.<secret field>}", mail.ErrConfig, connector)}
 	}
+	if neverSent(c)[field] {
+		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, field)}
+	}
 	out.cred.Password = val(spec, "password")
 	out.cred.Username = val(spec, "username")
 	out.from.Address = val(spec, "from")
@@ -294,7 +297,7 @@ func (rt *Runtime) failMail(ctx context.Context, org, connector, action string, 
 	} else if s, e := rt.Scrubber(ctx, org, connector); e == nil {
 		scrub = s
 	}
-	if errors.Is(err, ErrNeedsAuth) || errors.Is(err, ErrHostRefused) || (errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector)) {
+	if errors.Is(err, ErrNeedsAuth) || errors.Is(err, ErrHostRefused) || errors.Is(err, ErrKeySent) || (errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector)) {
 		return rt.fail(ctx, org, connector, action, nil, err)
 	}
 	code := ""

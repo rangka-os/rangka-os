@@ -25,6 +25,20 @@ func signSigV4(s *signSpec, out *Rendered, auth func(field string) (string, bool
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("aws-sigv4: url %q is not absolute", out.URL)
 	}
+	// two headers that differ only in case would make the signed and the sent value depend on map order
+	seen := map[string]string{}
+	for k := range out.Headers {
+		lk := strings.ToLower(k)
+		if other, dup := seen[lk]; dup {
+			a, b := other, k
+			if a > b {
+				a, b = b, a
+			}
+			return fmt.Errorf("aws-sigv4: headers %s and %s differ only in case; keep one", a, b)
+		}
+		seen[lk] = k
+	}
+	u.Host = strings.ToLower(u.Host) // signed and sent the same
 	now := signNow().UTC()
 	val, authErr := signValues(s, out, u.EscapedPath(), now, auth, set)
 	region, _, err := fillLine(s.region, val, true)
@@ -72,7 +86,7 @@ func signSigV4(s *signSpec, out *Rendered, auth func(field string) (string, bool
 	u.RawQuery = sigv4Query(u.RawQuery)
 	out.URL = u.String()
 
-	signed := map[string]string{"host": strings.ToLower(u.Host)}
+	signed := map[string]string{"host": u.Host}
 	for k, v := range out.Headers {
 		if lk := strings.ToLower(k); strings.HasPrefix(lk, "x-amz-") {
 			signed[lk] = strings.Join(strings.Fields(v), " ")
@@ -121,11 +135,15 @@ func awsEncode(s string) string {
 	return b.String()
 }
 
-// sigv4URI is the canonical URI of a path as sent (escaped). S3 encodes each decoded segment once; every other
-// service encodes the path as sent once more.
+// sigv4URI is the canonical URI of a path as sent (escaped). S3 encodes each decoded segment once and is not
+// normalised; every other service has its path normalised (empty and "." segments removed, ".." drops the one before,
+// a trailing slash kept) and encodes it once more.
 func sigv4URI(escaped, service string) string {
 	if escaped == "" {
 		return "/"
+	}
+	if service != "s3" {
+		escaped = normalizePath(escaped)
 	}
 	segs := strings.Split(escaped, "/")
 	for i, seg := range segs {
@@ -170,4 +188,26 @@ func sigv4Query(raw string) string {
 		out[i] = p.k + "=" + p.v
 	}
 	return strings.Join(out, "&")
+}
+
+// normalizePath removes empty and "." segments and resolves ".." (RFC 3986 dot segments, as AWS does for services
+// other than S3); a trailing slash stays.
+func normalizePath(p string) string {
+	var out []string
+	for _, seg := range strings.Split(p, "/") {
+		switch seg {
+		case "", ".":
+		case "..":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+		default:
+			out = append(out, seg)
+		}
+	}
+	n := "/" + strings.Join(out, "/")
+	if strings.HasSuffix(p, "/") && n != "/" {
+		n += "/"
+	}
+	return n
 }

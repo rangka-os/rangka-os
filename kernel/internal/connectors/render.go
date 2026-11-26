@@ -8,7 +8,6 @@ package connectors
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -50,9 +49,8 @@ type Rendered struct {
 	Secret    bool
 	Host      string
 	scrub     *Scrubber
-	// cert is the connector's client certificate (auth.tls, contract 0077 §3); certID names it for the pool
-	cert   *tls.Certificate
-	certID string
+	// cert is the connector's client certificate (auth.tls, contract 0077 §3)
+	cert *clientCertRef
 }
 
 // Resolver reads a connector's settings and auth values for an org.
@@ -281,6 +279,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 				continue
 			}
 			n := meta.Str(f, "name")
+			if never[n] {
+				return nil, fmt.Errorf("%w: auth.type basic would send auth.%s, which signs requests (%s)", ErrKeySent, n, connector)
+			}
 			v, have, err := r.authValue(ctx, org, connector, n)
 			if err != nil {
 				return nil, err
@@ -313,7 +314,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		if err != nil {
 			return nil, err
 		}
-		out.cert, out.certID = cert, id
+		out.cert = &clientCertRef{cert: cert, id: id, slot: org + "|" + connector}
 		carries = true
 	}
 	u, err := url.Parse(out.URL)
@@ -336,8 +337,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			if err != nil || !have {
 				return "", false, err
 			}
-			if sec[field] {
-				carries = true
+			if sec[field] || field == spec.key || field == spec.sessionToken {
 				scrub.Add(field, v)
 			}
 			return v, true, nil
@@ -345,6 +345,8 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		if err := signRequest(spec, out, u.EscapedPath(), authFn, set); err != nil {
 			return nil, err
 		}
+		// a signed request carries a secret whether or not its key field is marked secret (contract 0077 §4)
+		carries = true
 	}
 	out.Host = strings.ToLower(u.Hostname())
 	out.Secret = carries

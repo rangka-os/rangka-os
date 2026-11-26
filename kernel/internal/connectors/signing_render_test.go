@@ -153,12 +153,12 @@ func TestRenderTLSClientCert(t *testing.T) {
 	ctx := context.Background()
 	r := signedResolver(connWith(tlsAuth, "https://bank.example.com/balance", nil), map[string]any{"client_cert": p.clientCert, "client_key": p.clientKey})
 	out, err := r.Render(ctx, "o", "c", "a", nil)
-	if err != nil || out.cert == nil || out.certID == "" || !out.Secret {
+	if err != nil || out.cert == nil || out.cert.id == "" || out.cert.slot != "o|c" || !out.Secret {
 		t.Fatalf("render: %v %+v", err, out)
 	}
 	// the key one line with literal \n (an environment variable) reads the same
 	r = signedResolver(connWith(tlsAuth, "https://bank.example.com/balance", nil), map[string]any{"client_cert": p.clientCert, "client_key": strings.ReplaceAll(strings.TrimSpace(p.clientKey), "\n", `\n`)})
-	if out2, err := r.Render(ctx, "o", "c", "a", nil); err != nil || out2.certID == "" {
+	if out2, err := r.Render(ctx, "o", "c", "a", nil); err != nil || out2.cert.id != out.cert.id {
 		t.Fatalf("one-line key: %v", err)
 	}
 	for name, tc := range map[string]struct {
@@ -206,7 +206,7 @@ func TestClientPresentsCertificate(t *testing.T) {
 	base := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: p.pool, ServerName: "bank.example.com"}}
 	for _, eg := range []Egress{{}, {Public: true, Allow: allowLoopback(t)}} {
 		rt := &Runtime{HTTP: &http.Client{Transport: base}, Egress: eg}
-		c, err := rt.clientCert(false, true, "bank.example.com", out.cert, out.certID)
+		c, err := rt.clientCert(false, true, "bank.example.com", out.cert)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestClientPresentsCertificate(t *testing.T) {
 			t.Fatalf("server saw %q", b)
 		}
 		// the same certificate reuses its pool; the base client is untouched
-		c2, _ := rt.clientCert(false, true, "bank.example.com", out.cert, out.certID)
+		c2, _ := rt.clientCert(false, true, "bank.example.com", out.cert)
 		if c2.Transport != c.Transport || base.TLSClientConfig.Certificates != nil {
 			t.Fatal("transport not reused, or the base transport changed")
 		}
@@ -230,7 +230,7 @@ func TestClientPresentsCertificate(t *testing.T) {
 	}
 	// a transport the kernel cannot configure refuses instead of sending without the certificate
 	rt := &Runtime{HTTP: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("sent") })}}
-	if _, err := rt.clientCert(false, true, "bank.example.com", out.cert, out.certID); err == nil {
+	if _, err := rt.clientCert(false, true, "bank.example.com", out.cert); err == nil {
 		t.Fatal("custom transport accepted")
 	}
 }
@@ -245,4 +245,108 @@ func allowLoopback(t *testing.T) []*net.IPNet {
 		t.Fatal(err)
 	}
 	return []*net.IPNet{lo}
+}
+
+func certRefFor(t *testing.T, p *testPKI, slot string) *clientCertRef {
+	t.Helper()
+	r := signedResolver(connWith(tlsAuth, "https://bank.example.com/x", nil), map[string]any{"client_cert": p.clientCert, "client_key": p.clientKey})
+	out, err := r.Render(context.Background(), "o", "c", "a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.cert.slot = slot
+	return out.cert
+}
+
+// The certificate is layered on the egress-guarded transport: one pool per (org, connector), replaced (idle
+// connections closed) when the certificate rotates; a private address stays refused.
+func TestCertPoolsPerSlotAndRotation(t *testing.T) {
+	p1, p2 := newPKI(t), newPKI(t)
+	a, b := certRefFor(t, p1, "o1|bank"), certRefFor(t, p2, "o2|bank")
+	for _, eg := range []Egress{{}, {Public: true}} {
+		rt := &Runtime{Egress: eg}
+		ca, err := rt.clientCert(false, true, "bank.example.com", a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb, _ := rt.clientCert(false, true, "bank.example.com", b)
+		if ca.Transport == cb.Transport || len(rt.certTransports.m) != 2 {
+			t.Fatalf("egress %+v: two certificates share a pool (%d entries)", eg, len(rt.certTransports.m))
+		}
+		got := ca.Transport.(*http.Transport).TLSClientConfig
+		if len(got.Certificates) != 1 || got.ClientSessionCache != nil || got.MinVersion != tls.VersionTLS12 {
+			t.Fatalf("tls config %+v", got)
+		}
+		if eg.Public && len(rt.transports.m) != 1 {
+			t.Fatalf("the guard cache holds %d transports; it must hold only the base", len(rt.transports.m))
+		}
+		// o1 rotates to p2's pair: its entry is replaced, o2's stays
+		rotated := certRefFor(t, p2, "o1|bank")
+		cr, _ := rt.clientCert(false, true, "bank.example.com", rotated)
+		if cr.Transport == ca.Transport || len(rt.certTransports.m) != 2 || rt.certTransports.m["false|o1|bank"].id != rotated.id {
+			t.Fatalf("rotation kept the old pool: %d entries", len(rt.certTransports.m))
+		}
+		for _, e := range rt.certTransports.m {
+			if e.t == ca.Transport {
+				t.Fatal("the rotated-out transport is still cached")
+			}
+		}
+		// a company connector with the same slot gets its own pool (its policy differs)
+		cc, _ := rt.clientCert(true, true, "bank.example.com", rotated)
+		if cc.Transport == cr.Transport {
+			t.Fatal("company and catalogue share a pool")
+		}
+	}
+	// with a certificate and no allow-list, the public policy still refuses a loopback address
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	rt := &Runtime{Egress: Egress{Public: true}}
+	c, err := rt.clientCert(false, true, "127.0.0.1", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(srv.URL); !errors.Is(err, ErrEgressRefused) {
+		t.Fatalf("private address with a certificate: %v", err)
+	}
+	if _, err := rt.clientCert(true, true, "127.0.0.1", a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A signed request always needs https and a declared host, even when its key field is not marked secret.
+func TestSignedRequestAlwaysCarriesASecret(t *testing.T) {
+	auth := map[string]any{"type": "hmac", "fields": []any{map[string]any{"name": "client_id"}, map[string]any{"name": "private_key"}},
+		"sign": map[string]any{"alg": "rsa-sha256", "key": "private_key", "header": "X-SIGNATURE", "lines": []any{"{auth.client_id}"}}}
+	vals := map[string]any{"client_id": "c1", "private_key": testRSAKey}
+	for _, u := range []string{"http://bank.example.com/token", "https://evil.example.net/token"} {
+		r := signedResolver(connWith(auth, u, nil), vals)
+		if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrHostRefused) {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	hmacAuth := map[string]any{"type": "hmac", "fields": []any{map[string]any{"name": "k"}},
+		"sign": map[string]any{"alg": "hmac-sha256", "key": "k", "header": "Signature", "lines": []any{"{request.method}"}}}
+	r := signedResolver(connWith(hmacAuth, "http://bank.example.com/x", nil), map[string]any{"k": "plain-key"})
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrHostRefused) {
+		t.Errorf("hmac over http: %v", err)
+	}
+}
+
+// A key that only signs never leaves as basic auth's first secret field or as the mail password.
+func TestSigningKeyNotSentByBasicOrMail(t *testing.T) {
+	auth := map[string]any{"type": "basic", "fields": []any{map[string]any{"name": "private_key", "secret": true}, map[string]any{"name": "client_id"}},
+		"sign": map[string]any{"alg": "rsa-sha256", "key": "private_key", "header": "X-SIGNATURE", "lines": []any{"{auth.client_id}"}}}
+	vals := map[string]any{"client_id": "c1", "private_key": testRSAKey}
+	r := signedResolver(connWith(auth, "https://bank.example.com/token", nil), vals)
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrKeySent) {
+		t.Fatalf("basic: %v", err)
+	}
+	conn := connWith(tlsAuth, "https://bank.example.com/x", nil)
+	conn["mail"] = map[string]any{"username": "u@example.com", "password": "{auth.client_key}",
+		"send": map[string]any{"host": "smtp.example.com"}, "receive": map[string]any{"host": "imap.example.com"}}
+	conn["actions"] = []any{map[string]any{"name": "a", "mail": "send"}}
+	r = signedResolver(conn, map[string]any{"client_key": "key-material"})
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrKeySent) {
+		t.Fatalf("mail password: %v", err)
+	}
 }

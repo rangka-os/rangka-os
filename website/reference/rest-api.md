@@ -427,6 +427,12 @@ kernel (Rangka Cloud), never from the owner:
   entries carry `by: host`. `/catalogue` connectors carry `provided_by` (`host` or null), and `preview.requires`
   entries `source: host`.
 
+**Unofficial connectors.** A connector that talks to its vendor through an unofficial API (a WhatsApp gateway that
+drives a personal session, for example) sets `experimental.risk: {level: unofficial, reason: {id, en}}`. The validator
+warns `connector_unofficial` at `experimental/risk`, and the connector entries of `/catalogue` (and
+`rangka catalogue --json`) carry `risk: {level, reason}`, where `reason` is a `{id, en}` label shown to the owner before
+they install it. A connector without the key has no `risk` entry.
+
 ### Members
 
 For the host that decides who is a member (Rangka Cloud), keyed by the upstream provider's subject

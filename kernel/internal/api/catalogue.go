@@ -153,13 +153,18 @@ func categoryOr(c any) any {
 }
 
 func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []any {
+	return s.catalogueConnectorList(ctx, reg, s.connectorHealth(ctx))
+}
+
+// catalogueConnectorList builds the connector entries from the registry and the 24 hour health rows.
+func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry, healthRows []any) []any {
 	org := pg.OrgFrom(ctx)
 	installed := map[string]bool{}
 	for _, n := range InstalledConnectors(reg) {
 		installed[n] = true
 	}
 	health := map[string]map[string]any{}
-	for _, x := range s.connectorHealth(ctx) {
+	for _, x := range healthRows {
 		h := meta.AsMap(x)
 		health[meta.Str(h, "name")] = h
 	}
@@ -257,7 +262,7 @@ func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
 			"provided_by": providedBy,
 		}
-		if risk := meta.AsMap(exp["risk"]); risk != nil { // experimental.risk: an unofficial API the vendor may ban
+		if risk := meta.ConnectorRisk(c); risk != nil { // experimental.risk: an unofficial API the vendor may ban
 			entry["risk"] = risk
 		}
 		out = append(out, entry)

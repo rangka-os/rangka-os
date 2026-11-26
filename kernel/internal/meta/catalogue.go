@@ -63,6 +63,16 @@ type CatalogueRisk struct {
 	Reason Label  `json:"reason,omitempty"`
 }
 
+// ConnectorRisk reads experimental.risk of a connector manifest: nil unless it names a level. The catalogue
+// (CLI, MCP) and GET /api/v1/catalogue both use it, so they print the same shape.
+func ConnectorRisk(c map[string]any) *CatalogueRisk {
+	r := asMap(asMap(c["experimental"])["risk"])
+	if str(r, "level") == "" {
+		return nil
+	}
+	return &CatalogueRisk{Level: str(r, "level"), Reason: label(r["reason"])}
+}
+
 // Catalogue lists the apps, modules and connectors, sorted by name. With no site (the Cloud's interview, before a
 // business exists) nothing is installed and everything is available.
 func (r *Registry) Catalogue() Catalogue {
@@ -135,9 +145,7 @@ func (r *Registry) Catalogue() Catalogue {
 		if ProvidedBy(m) == "host" {
 			cc.ProvidedBy = "host"
 		}
-		if r := asMap(asMap(m["experimental"])["risk"]); r != nil && str(r, "level") != "" {
-			cc.Risk = &CatalogueRisk{Level: str(r, "level"), Reason: label(r["reason"])}
-		}
+		cc.Risk = ConnectorRisk(m)
 		c.Connectors = append(c.Connectors, cc)
 	}
 	return c

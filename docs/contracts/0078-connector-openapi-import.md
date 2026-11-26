@@ -62,7 +62,7 @@ rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] 
 
 - Input types: `string` → `data` (`date` → `date`, `date-time` → `datetime`, `email` → `email`), `integer` → `int`,
   `number` → `float`, `boolean` → `check`, `object` and `array` → `json`. 3.1 type lists drop `null`.
-- `$ref` is resolved only inside the document (`#/...`). A remote or broken `$ref` leaves the schema unknown, with a
+- `$ref` is resolved only inside the document (`#/...`, percent-decoded, list indexes allowed). A remote or broken `$ref` leaves the schema unknown, with a
   note. `allOf` members are merged for their properties; `oneOf` and `anyOf` are not expanded (the input becomes
   `json`).
 - Names that collide (a query parameter and a body property both called `id`) keep the first; the later one is
@@ -105,6 +105,7 @@ All schemes of that entry are applied together where the kernel allows it.
 | Case | Result |
 | --- | --- |
 | request body that is not JSON (`application/x-www-form-urlencoded`, `multipart/form-data`, ...) | operation skipped, note `body_not_json`: the kernel sends JSON bodies only |
+| request body on a `GET`, or an optional non-JSON body without fields (some generators declare one everywhere) | not sent, the operation is kept (note `body_ignored` for a required `GET` body) |
 | path parameter that looks like a secret (`token`, `key`, `secret`, `password`, `apikey` in its name) | operation skipped, note `secret_in_path`: a secret goes only in a header or an allowed query (0017 §5) |
 | cookie parameter | not an input, note `cookie_param` |
 | array or object query parameter | kept as `json` input, note `query_array`: the kernel sends `fmt` text, the flow must join it |

@@ -113,6 +113,12 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   connectors (`mail.auth: xoauth2`, contract 0091), which an `x_` connector cannot be. A mail error
   `connector_needs_auth` after the server refused a fresh token (audit code `mail_oauth_refused`) means the owner must
   connect the mailbox again with the mail scope, or turn IMAP, POP or SMTP AUTH on for that mailbox.
+- From an OpenAPI document, start from the deterministic draft (contract 0078): `rangka connector import-openapi
+  <file|https-url> --tags ... --ops ...` writes hosts, secret fields, provenance and one action per operation, and
+  lists what it could not do in `experimental.openapi.notes` (`body_not_json`, `secret_in_path`, `server_variables`,
+  `auth_unsupported`, `oauth2_first_token`, ...). Read every note before proposing the file: a `server_variables`
+  host is a guess, and `auth_unsupported` or `oauth2_first_token` falls under the OAuth2 rules above. Do not invent
+  actions for skipped operations.
 - Do not put `requires:` in the change set (the schema has no such key: 422). The kernel lists the missing keys under
   `preview.requires` once you preview it; name them in the change-set summary so the owner sees what to fill in. Ask
   for the key where the owner enters it (the connector setup form), not in chat: it would sit in the conversation

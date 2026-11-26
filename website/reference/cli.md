@@ -37,6 +37,8 @@ rangka purge <name> --confirm <name> | purge --changeset <id>
 rangka packages list [--json] | verify [--refresh-signatures] | fetch [--all] [name@version ...] | gc [--all]
 rangka package build <srcdir> [--out <dir>] | package sign <file.rkpkg> --key-file <file> --key-id <id>
 rangka catalogue [--json] [--apps <dir>] [--site <dir>] [--modules <dir>] [--connectors <dir>]
+rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,"GET /path"]
+                [--server <url>] [--max 25] [--list] [-o <connectors dir>]
 rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [--apps <dir>] [dir ...]
 rangka keygen
 rangka secrets rewrap (--new-key-file <file> | --new-vault-key <name>) [--db <url>]
@@ -64,6 +66,7 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `packages` / `package` | The package cache (`list`, `verify`, `fetch`, `gc`), and `build` and `sign` for package authors. See [Packages](#packages). |
 | `catalogue` | Every app, module and connector with its state for the site (`installed`, `available`, `not_in_plan`); for each app the installed modules it `shares` and the ones it `adds`; whether connectors run. Without `--site` nothing counts as installed. `--json` is what agents read ([contract 0035](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0035-raka-skills.md)). |
 | `keygen` / `secrets rewrap` | `keygen` prints a new key-encryption key (base64 of 32 bytes) for `RANGKA_MASTER_KEY`, which the `db` secrets driver needs ([contract 0017](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0017-connector-secrets.md)). Keep it out of the database and out of backups. `secrets rewrap` re-wraps every org's data key under a new key without touching the values: the key in `--new-key-file`, or the Vault transit key named by `--new-vault-key` (the key stays in Vault; needs `VAULT_ADDR` and `VAULT_TOKEN`). The current key comes from `RANGKA_MASTER_KEY`, `RANGKA_MASTER_KEY_VAULT` or `RANGKA_MASTER_KEY_FILE`. Start the kernel with the new key afterwards (`RANGKA_MASTER_KEY_VAULT=<name>` for a transit key). |
+| `connector import-openapi` | Drafts a company connector from an OpenAPI 3.0 or 3.1 document, JSON or YAML, a file or an `https://` URL ([contract 0078](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0078-connector-openapi-import.md)). See [Connector from OpenAPI](#connector-from-openapi). |
 | `skills list` / `install` / `pack` / `check` | The [skills for AI agents](/skills/). `list` shows them; `install` copies them into `.claude/skills/` (or `--harness agents`, or `--to <dir>`); `pack --out` writes the release zip and refuses a failing skill; `check [dir ...]` lints skill folders. |
 | `numbering set` | Once at go-live, makes `<next>` the number a series issues next for an org, so Rangka continues the client's own numbering. It applies to the current period in the site timezone, or to `--period` (`2026` for a yearly series, `2026-11` for a monthly one). It exits 1 instead of lowering a counter, reissuing an existing number or going below the series `start`, and prints the next number. Missing arguments exit 2. See [Number series](/concepts/models#number-series). |
 
@@ -123,6 +126,36 @@ A backup carries the lock, not the packages. `rangka restore` reads the cache of
 (`--packages`, else `RANGKA_PACKAGES`, else beside `--site`). A locked unit missing from it does not stop the restore:
 its tables and rows come back from the archive, and the command lists each missing `name@version` with the
 `rangka packages fetch` line that brings it back.
+
+## Connector from OpenAPI
+
+`rangka connector import-openapi` turns an OpenAPI document into a `connector.rk` draft for a system the catalogue
+does not cover, such as an in-house service or a vendor API. The draft is a starting point. Someone reviews it, the
+owner sets the keys and runs the test, and only then do flows use it ([contract 0033](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0033-ai-drafted-company-pieces-and-connectors.md)).
+
+```bash
+rangka connector import-openapi https://api.example.com/openapi.json --list          # operations and auth schemes
+rangka connector import-openapi openapi.yaml --tags orders,customers -o site/connectors
+rangka validate --apps apps --site site
+```
+
+- **Selection.** `--tags` and `--ops` (operationId or `"GET /path"`) pick operations. More than `--max` (25 by default,
+  at most 200) is an error, so a draft is never cut without telling you.
+- **What it writes.** `hosts` from the first server (or `--server`), auth fields from the security schemes, and one
+  action per operation. Path, query and header parameters and the top-level fields of a JSON body become inputs. The
+  top-level fields of the 2xx JSON answer become `output`. `experimental.source` records the URL and the SHA-256 of
+  the document.
+- **What it will not guess.** Form and multipart bodies (the kernel sends JSON only), a path segment that looks like
+  a secret, and sign-ins the kernel cannot run are skipped or flagged. Each case is a note in
+  `experimental.openapi.notes`, in the comments at the top of the file, and on stderr. A server with `{variables}`
+  gets their defaults and the note `server_variables`: write the real host before testing. OAuth2 authorization code
+  becomes `auth.type: oauth2`; the kernel refreshes the token, and the owner pastes the first access and refresh token.
+- **Safety.** A URL is fetched over https only, from public addresses only (the connector egress policy, checked after
+  DNS and on redirects). The document may be at most 5 MB and 64 levels deep. `$ref` is followed only inside the
+  document, and YAML anchors are refused. Nothing in the document is run. For a spec on a private address, download
+  it and pass the file.
+- With `-o dir` the file is written to `dir/<name>/connector.rk` and an existing file is never overwritten. Without
+  `-o` the draft goes to stdout. The name defaults to `x_<slug of the title>`.
 
 ## Migrations
 

@@ -589,7 +589,7 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 	return a
 }
 
-// emptyBody reports whether every media type of a body declares an object without properties.
+// emptyBody reports whether every media type of a body declares no schema or an object without properties.
 func (g *gen) emptyBody(ct *Obj) bool {
 	if ct == nil {
 		return true
@@ -599,7 +599,10 @@ func (g *gen) emptyBody(ct *Obj) bool {
 		if s == nil {
 			continue
 		}
-		if props, _, _ := g.properties("", s); props != nil && len(props.Keys) > 0 || typeOf(s) == "array" {
+		if t := typeOf(s); t != "" && t != "object" {
+			return false // a file, text or list: there is something to send
+		}
+		if props, _, _ := g.properties("", s); props != nil && len(props.Keys) > 0 {
 			return false
 		}
 	}

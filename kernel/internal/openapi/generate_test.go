@@ -507,6 +507,7 @@ func TestDeclaredEmptyBodies(t *testing.T) {
 	src := `{"openapi": "3.0.0", "info": {"title": "E", "version": "1"}, "servers": [{"url": "https://e.example.com"}],
  "paths": {"/c": {"get": {"operationId": "getC", ` + form + `, "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/paths/~1c/get/x%2Dlist/1"}}}}}, "x-list": [{}, {"type": "object", "properties": {"n": {"type": "integer"}}}]},
    "delete": {"operationId": "deleteC", ` + form + `, "responses": {"200": {"description": "ok"}}},
+   "put": {"operationId": "putC", "requestBody": {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}, "responses": {"200": {"description": "ok"}}},
    "post": {"operationId": "postC", "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "properties": {"a": {"type": "string"}}}}}}, "responses": {"200": {"description": "ok"}}}}}}`
 	d, err := Load([]byte(src), "e.json")
 	if err != nil {
@@ -516,7 +517,7 @@ func TestDeclaredEmptyBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dr.Actions != 2 || !hasNote(dr, "body_not_json", "postC") || !strings.Contains(dr.Text, "output: {'n': 'n'}") {
+	if dr.Actions != 2 || !hasNote(dr, "body_not_json", "postC") || !hasNote(dr, "body_not_json", "putC") || !strings.Contains(dr.Text, "output: {'n': 'n'}") {
 		t.Errorf("%d actions, notes %v\n%s", dr.Actions, dr.Notes, dr.Text)
 	}
 }

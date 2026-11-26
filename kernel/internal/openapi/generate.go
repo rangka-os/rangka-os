@@ -437,14 +437,21 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 	// request body: JSON only
 	var bodySchema *Obj
 	bodyRequired := false
-	if rb := op.node.Get("requestBody"); rb != nil {
+	if rb := op.node.Get("requestBody"); rb != nil && op.Method == "GET" {
+		// the kernel sends no body with GET
+		if b, _ := g.d.resolve(rb); b != nil && b.Get("required") == true {
+			g.note("body_ignored", ref, "the GET request body is not sent (the kernel sends none with GET)")
+		}
+	} else if rb != nil {
 		b, why := g.d.resolve(rb)
 		if b == nil {
 			g.note("ref_unresolved", ref, "the request body is unknown (%s); skipped", why)
 			return nil
 		}
 		mt, ok := jsonMedia(b.Obj("content"))
-		if !ok {
+		if !ok && b.Get("required") != true && g.emptyBody(b.Obj("content")) {
+			// an optional form body without fields (declared on every operation by some generators): nothing to send
+		} else if !ok {
 			var types []string
 			if ct := b.Obj("content"); ct != nil {
 				types = ct.Keys
@@ -452,13 +459,15 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 			g.note("body_not_json", ref, "the request body is %s; the kernel sends JSON bodies only; skipped", strings.Join(types, ", "))
 			return nil
 		}
-		bodyRequired = b.Get("required") == true
-		bodySchema, why = g.d.resolve(b.Obj("content").Obj(mt).Get("schema"))
-		if bodySchema == nil {
-			if why != "" {
-				g.note("ref_unresolved", ref, "the request body schema is unknown (%s); sent as one json input", why)
+		if ok {
+			bodyRequired = b.Get("required") == true
+			bodySchema, why = g.d.resolve(b.Obj("content").Obj(mt).Get("schema"))
+			if bodySchema == nil {
+				if why != "" {
+					g.note("ref_unresolved", ref, "the request body schema is unknown (%s); sent as one json input", why)
+				}
+				bodySchema = newObj()
 			}
-			bodySchema = newObj()
 		}
 	}
 
@@ -578,6 +587,23 @@ func (g *gen) action(op Operation, used map[string]bool) *Obj {
 		a.Set("allow_secret_in", []any{"query"})
 	}
 	return a
+}
+
+// emptyBody reports whether every media type of a body declares an object without properties.
+func (g *gen) emptyBody(ct *Obj) bool {
+	if ct == nil {
+		return true
+	}
+	for _, k := range ct.Keys {
+		s, _ := g.d.resolve(ct.Obj(k).Get("schema"))
+		if s == nil {
+			continue
+		}
+		if props, _, _ := g.properties("", s); props != nil && len(props.Keys) > 0 || typeOf(s) == "array" {
+			return false
+		}
+	}
+	return true
 }
 
 // inputs collects an action's inputs under unique snake_case names.
@@ -885,7 +911,20 @@ func oneLine(s string, max int) string {
 
 // firstSentence is the first line or sentence of a description, as one line.
 func firstSentence(s string, max int) string {
-	s = strings.TrimSpace(s)
+	// markdown: headings are left out when other text follows, and ** and ` marks are dropped
+	var lines []string
+	for _, l := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "#") {
+			continue
+		}
+		lines = append(lines, l)
+	}
+	if strings.TrimSpace(strings.Join(lines, "")) != "" {
+		s = strings.Join(lines, "\n")
+	} else {
+		s = strings.TrimLeft(strings.TrimSpace(s), "# ")
+	}
+	s = strings.NewReplacer("**", "", "`", "").Replace(strings.TrimSpace(s))
 	if i := strings.Index(s, "\n\n"); i > 0 {
 		s = s[:i]
 	}

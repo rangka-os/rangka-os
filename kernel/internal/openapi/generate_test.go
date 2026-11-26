@@ -499,3 +499,37 @@ func TestFetch(t *testing.T) {
 		t.Errorf("big: %v", err)
 	}
 }
+
+// TestDeclaredEmptyBodies: some generators declare a form body on every operation (a GET, or an optional body
+// without fields); there is nothing to send, so the operation is kept. A $ref may point into a list.
+func TestDeclaredEmptyBodies(t *testing.T) {
+	form := `"requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "properties": {}}}}}`
+	src := `{"openapi": "3.0.0", "info": {"title": "E", "version": "1"}, "servers": [{"url": "https://e.example.com"}],
+ "paths": {"/c": {"get": {"operationId": "getC", ` + form + `, "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/paths/~1c/get/x%2Dlist/1"}}}}}, "x-list": [{}, {"type": "object", "properties": {"n": {"type": "integer"}}}]},
+   "delete": {"operationId": "deleteC", ` + form + `, "responses": {"200": {"description": "ok"}}},
+   "post": {"operationId": "postC", "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "properties": {"a": {"type": "string"}}}}}}, "responses": {"200": {"description": "ok"}}}}}}`
+	d, err := Load([]byte(src), "e.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr, err := Generate(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dr.Actions != 2 || !hasNote(dr, "body_not_json", "postC") || !strings.Contains(dr.Text, "output: {'n': 'n'}") {
+		t.Errorf("%d actions, notes %v\n%s", dr.Actions, dr.Notes, dr.Text)
+	}
+}
+
+func TestFirstSentence(t *testing.T) {
+	for in, want := range map[string]string{
+		"## OAuth Authentication\n\nUse a **personal** `token`. More text.": "Use a personal token.",
+		"## Only a heading":                     "Only a heading",
+		"First line\nsecond line.\n\nNext para": "First line second line.",
+		"Costs 1.5 dollars. Then more":          "Costs 1.5 dollars.",
+	} {
+		if got := firstSentence(in, 140); got != want {
+			t.Errorf("firstSentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

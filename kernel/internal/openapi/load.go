@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -261,10 +263,21 @@ func (d *Doc) resolve(v any) (*Obj, string) {
 		}
 		var cur any = d.Root
 		for _, part := range strings.Split(ref[2:], "/") {
+			// a URI fragment: percent-decoded first (RFC 6901 §6), then ~1 and ~0
+			if p, err := url.PathUnescape(part); err == nil {
+				part = p
+			}
 			part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 			switch c := cur.(type) {
 			case *Obj:
 				cur = c.Get(part)
+			case []any:
+				i, err := strconv.Atoi(part)
+				if err != nil || i < 0 || i >= len(c) {
+					cur = nil
+				} else {
+					cur = c[i]
+				}
 			default:
 				cur = nil
 			}

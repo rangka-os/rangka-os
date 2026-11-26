@@ -325,7 +325,18 @@ func (s *Service) moduleOf(name string) string {
 
 // assessEnv is what AssessWith may look up besides the files.
 func (s *Service) assessEnv() Env {
-	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows}
+	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest}
+}
+
+// connectorManifest returns a connector's manifest by name (contract 0079 §1: the unofficial-connector rule).
+func (s *Service) connectorManifest(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if d := s.Reg().Connectors[name]; d != nil {
+		return meta.AsMap(d.Data)
+	}
+	return nil
 }
 
 // installedFlows are the installed flows' files by name (contract 0033 §4: the flows a company connector's

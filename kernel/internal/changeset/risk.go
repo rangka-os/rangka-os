@@ -93,6 +93,9 @@ type Env struct {
 	// Flows are the installed flows' files by name (the file's stem), for the money-touching rule of a company
 	// connector (contract 0033 §4); flows in the change set replace or remove them by the same name. May be nil.
 	Flows func() map[string]map[string]any
+	// Connector returns a connector's manifest by name (nil when unknown), for the unofficial-connector rule of
+	// config.connectors (contract 0079 §1). May be nil.
+	Connector func(name string) map[string]any
 
 	after func(path string) (map[string]any, bool) // the files after the change set, set by AssessWith
 }
@@ -197,6 +200,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			a.raise("low", "process ("+p+")")
 		case p == "config.rk":
 			assessConfig(a, old, nw, env.Installed)
+			unofficialInstalls(a, old, nw, env.Connector)
 		case p == "features.rk":
 			a.raise("medium", "changes plans (features.rk)")
 		default:
@@ -232,6 +236,23 @@ func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[stri
 			continue
 		}
 		a.raise(configKeyRisk(k), "changes config."+k)
+	}
+}
+
+// unofficialInstalls rates high a config.connectors change that adds an unofficial connector (contract 0079 §1): only
+// the owner approves it, and the card shows the reason.
+func unofficialInstalls(a *Assessment, old, nw map[string]any, connector func(string) map[string]any) {
+	if connector == nil {
+		return
+	}
+	had := map[string]bool{}
+	for _, n := range meta.StrList(old["connectors"]) {
+		had[n] = true
+	}
+	for _, n := range meta.StrList(nw["connectors"]) {
+		if !had[n] && meta.ConnectorCertification(connector(n)).Tier == meta.TierUnofficial {
+			a.raise("high", "installs unofficial connector "+n+" (the vendor may ban numbers or accounts)")
+		}
 	}
 }
 

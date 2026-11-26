@@ -357,6 +357,7 @@
    * shows them to owners, so the known shapes (kernel/internal/changeset/risk.go) are said in Bahasa Indonesia; an
    * unknown one is shown as is. Specific shapes come before the general ones. */
   var REASON_ID = [
+    [/^installs unofficial connector (\S+) \(the vendor may ban numbers or accounts\)$/, "Memasang sambungan tidak resmi $1: penyedianya bisa memblokir nomor atau akun usaha"],
     [/^installs (.+) \(with what they require\)$/, "Memasang $1 beserta yang dibutuhkannya"],
     [/^removes (.+) \(preview counts their rows; rows stay, tables are kept\)$/, "Melepas $1 (pratinjau menghitung datanya; data dan tabelnya tetap disimpan)"],
     [/^changes the range of module (\S+) \((.*)\)$/, "Mengubah rentang versi modul $1 ($2)"],

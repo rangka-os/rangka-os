@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0078 §7: a token_url the kernel cannot read to a host (a templated host) is reported in Go and Python alike.
+name: x_oauth_tmpl
+label: {id: OAuth tidak terbaca}
+summary: {id: Connector perusahaan dengan token_url yang tidak bisa dibaca kernel.}
+version: 0.1.0
+hosts: [api.example.com]
+experimental:
+  source: {kind: openapi}
+auth:
+  type: oauth2
+  token_url: 'https://{sub}.example.com/oauth/token'
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.example.com/me}

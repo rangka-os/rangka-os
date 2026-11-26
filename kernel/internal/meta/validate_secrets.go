@@ -2,7 +2,6 @@ package meta
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -60,26 +59,26 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	// connectors/oauth.go): a token_url on a host hosts: leaves out fails at the first refresh. A templated authority is
 	// accountHosts' check (contract 0082 §1)
 	if auth := asMap(c["auth"]); auth["type"] == "oauth2" {
-		if tu, ok := auth["token_url"].(string); ok && !strings.Contains(URLAuthority(tu), "{") {
-			if hl, ok := c["hosts"].([]any); ok {
-				if u, err := url.Parse(tu); err == nil && u.Hostname() != "" {
-					h := strings.ToLower(u.Hostname())
-					in := false
-					for _, x := range hl {
-						if s, ok := x.(string); ok && strings.ToLower(s) == h {
-							in = true
-						}
-					}
-					if !in {
-						// an error for a company connector; a warning for a catalogue one until the catalogue's
-						// connectors are fixed (a new error there would stop every kernel that serves them)
-						level := "warn"
-						if n, _ := c["name"].(string); IsCompanyConnector(n) {
-							level = "error"
-						}
-						v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
-					}
+		tu, ok1 := auth["token_url"].(string)
+		hl, ok2 := c["hosts"].([]any)
+		if ok1 && ok2 && !strings.Contains(URLAuthority(tu), "{") {
+			// an error for a company connector; a warning for a catalogue one (contract 0078 §7)
+			level := "warn"
+			if n, _ := c["name"].(string); IsCompanyConnector(n) {
+				level = "error"
+			}
+			h, plain := TokenURLHost(tu)
+			in := false
+			for _, x := range hl {
+				if s, ok := x.(string); ok && strings.ToLower(s) == h {
+					in = true
 				}
+			}
+			switch {
+			case !plain:
+				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url "%s" has no plain host the kernel can read (a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)`, tu))
+			case !in:
+				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
 			}
 		}
 	}
@@ -482,6 +481,23 @@ func URLAuthority(u string) string {
 		rest = rest[:i]
 	}
 	return strings.ToLower(rest)
+}
+
+// plainAuthority is an authority the kernel's url.Parse reads to a host: optional user info, a name of letters,
+// digits, dots and hyphens, and an optional numeric port (rangka_validate.py PLAIN_AUTHORITY).
+var plainAuthority = regexp.MustCompile(`^([^@/\\\[\]{}]*@)?[A-Za-z0-9.-]+(:[0-9]+)?$`)
+
+// TokenURLHost is the host of an auth.token_url as URLHost reads it, and whether its authority is plain
+// (token_url_host in rangka_validate.py).
+func TokenURLHost(u string) (string, bool) {
+	rest := u
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return URLHost(u), plainAuthority.MatchString(rest)
 }
 
 var secretRef = regexp.MustCompile(`^\$\{([A-Z][A-Z0-9_]*)\}$`)

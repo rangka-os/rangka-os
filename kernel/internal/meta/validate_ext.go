@@ -162,7 +162,8 @@ func (v *validator) more() {
 		if c := asMap(d.Data); c != nil {
 			v.companyConnector(cn, d, c, all)
 			v.hostConnector(cn, d, c)
-			v.unofficialConnector(cn, d, c)
+			v.certification(cn, d, c)
+			v.environments(d, c)
 			v.secretHosts(d, c)
 			v.pollTriggers(d, c)
 			v.mail(d, c)

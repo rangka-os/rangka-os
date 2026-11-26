@@ -173,3 +173,36 @@ func TestCatalogueConnectorRisk(t *testing.T) {
 		t.Errorf("plain json: %s", b)
 	}
 }
+
+// Contract 0079: every connector carries its tier (community by default), a verified one its date, and a connector
+// with environments their names, labels and test flags.
+func TestCatalogueConnectorTierAndEnvironments(t *testing.T) {
+	root := catalogueTree(t)
+	conns := filepath.Join(root, "connectors")
+	body := func(name, extra string) string {
+		return schemaHeader + "connector.json\nname: " + name + "\nlabel: {id: Gerbang}\nsummary: {id: Contoh.}\nversion: 0.1.0\nhosts: [api.example.com, api.sandbox.example.com]\n" + extra +
+			"auth: {type: token, fields: [{name: token, label: {id: Token}, secret: true}]}\nactions:\n  - name: ping\n    label: {id: Ping}\n    request: {method: POST, url: 'https://api.example.com/ping'}\n"
+	}
+	write(t, filepath.Join(conns, "gw_verified/connector.rk"), body("gw_verified", "certification: {tier: verified, verified_at: '2026-11-20'}\n"+
+		"environments:\n  - {name: sandbox, label: {id: Uji coba}, test: true, values: {api_host: api.sandbox.example.com}}\n  - {name: production, values: {api_host: api.example.com}}\n"))
+	write(t, filepath.Join(conns, "gw_plain/connector.rk"), body("gw_plain", ""))
+	reg := LoadOpts(Options{AppsDir: filepath.Join(root, "apps"), ConnectorsDir: conns}, nil)
+	got := map[string]CatalogueConnect{}
+	for _, c := range reg.Catalogue().Connectors {
+		got[c.Name] = c
+	}
+	v, p := got["gw_verified"], got["gw_plain"]
+	if v.Tier != "verified" || v.VerifiedAt != "2026-11-20" || v.Risk != nil {
+		t.Errorf("verified: %+v", v)
+	}
+	if len(v.Environments) != 2 || v.Environments[0].Name != "sandbox" || !v.Environments[0].Test || v.Environments[0].Label["id"] != "Uji coba" || v.Environments[1].Test {
+		t.Errorf("environments: %+v", v.Environments)
+	}
+	if p.Tier != "community" || p.VerifiedAt != "" || p.Environments != nil {
+		t.Errorf("plain: %+v", p)
+	}
+	b, _ := json.Marshal(p)
+	if !strings.Contains(string(b), `"tier":"community"`) || strings.Contains(string(b), "environments") {
+		t.Errorf("plain json: %s", b)
+	}
+}

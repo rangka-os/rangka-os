@@ -1257,12 +1257,81 @@ def provided_by(c):
     return "host" if isinstance(exp, dict) and exp.get("provided_by") == "host" else "owner"
 
 
-def check_unofficial_connector(rep, p, cn, c):
-    """Twin of meta.unofficialConnector: experimental.risk.level unofficial warns, the vendor may ban numbers or accounts."""
+def check_certification(rep, p, cn, c):
+    """Twin of meta.certification (contract 0079 §1): a verified connector has its date, an unofficial one its reason, a
+    company connector is never verified, and the deprecated experimental.risk agrees with certification.tier."""
+    cert = c.get("certification") if isinstance(c.get("certification"), dict) else None
     exp = c.get("experimental")
-    risk = exp.get("risk") if isinstance(exp, dict) else None
-    if isinstance(risk, dict) and risk.get("level") == "unofficial":
+    risk = exp.get("risk") if isinstance(exp, dict) and isinstance(exp.get("risk"), dict) else None
+    legacy = risk is not None and risk.get("level") == "unofficial"
+    tier = cert.get("tier") if cert is not None and isinstance(cert.get("tier"), str) else ""
+    if cert is not None and legacy and tier != "unofficial":
+        rep.add("error", p, "certification/tier", "certification_conflict", f'connector "{cn}" is tier {pystr(cert.get("tier"))} but experimental.risk says unofficial: keep certification only (contract 0079 §1)')
+    if cert is not None:
+        if tier == "verified" and "verified_at" not in cert:
+            rep.add("error", p, "certification", "certification_verified_date", f'connector "{cn}" is tier verified without verified_at: say the day the team ran it against the live vendor (contract 0079 §1)')
+        elif tier != "verified":
+            for k in ("verified_at", "verified_by"):
+                if k in cert:
+                    rep.add("error", p, "certification/" + k, "certification_verified_date", f'connector "{cn}" sets {k} but is tier {pystr(cert.get("tier"))}: only a verified connector has it (contract 0079 §1)')
+        if tier == "unofficial" and cert.get("reason") is None and not (legacy and risk.get("reason") is not None):
+            rep.add("error", p, "certification", "certification_reason_missing", f'connector "{cn}" is tier unofficial without a reason: say why the vendor may ban numbers or accounts (contract 0079 §1)')
+        if tier == "verified" and cn.startswith("x_"):
+            rep.add("error", p, "certification/tier", "certification_company", f'company connector "{cn}" cannot be tier verified: only the Rangka team verifies a catalogue connector (contract 0079 §1)')
+    if tier == "unofficial":
+        rep.add("warn", p, "certification/tier", "connector_unofficial", f'connector "{cn}" uses an unofficial API (certification.tier); numbers or accounts may be banned by the vendor')
+    elif legacy and cert is None:
         rep.add("warn", p, "experimental/risk", "connector_unofficial", f'connector "{cn}" uses an unofficial API (experimental.risk); numbers or accounts may be banned by the vendor')
+    if risk is not None:
+        rep.add("warn", p, "experimental/risk", "experimental_risk_deprecated", f'connector "{cn}" uses experimental.risk: move it to certification: {{tier: unofficial, reason}} (contract 0079 §1)')
+
+
+ENV_REF = re.compile(r"\{env\.([a-z_][a-z0-9_]*)\}")
+
+
+def check_environments(rep, p, c):
+    """Twin of meta.environments (contract 0079 §2): unique names, the same value keys everywhere, {env.x} names a
+    declared key, and an action URL filled with each environment's values goes to a host in hosts:."""
+    envs = c.get("environments") if isinstance(c.get("environments"), list) else []
+    keys, first, seen, any_test = set(), None, set(), False
+    for i, e in enumerate(envs):
+        e = e if isinstance(e, dict) else {}
+        n = e.get("name") if isinstance(e.get("name"), str) else ""
+        if n and n in seen:
+            rep.add("error", p, f"environments/{i}/name", "environment_duplicate", f'environment "{n}" is declared twice (contract 0079 §2)')
+        seen.add(n)
+        any_test = any_test or e.get("test") is True
+        ks = sorted((e.get("values") if isinstance(e.get("values"), dict) else {}).keys())
+        keys.update(ks)
+        if i == 0:
+            first = ks
+        elif ks != first:
+            rep.add("error", p, f"environments/{i}/values", "environment_values_mismatch", f'environment "{pystr(e.get("name"))}" has values [{", ".join(ks)}], the first environment has [{", ".join(first)}]: every environment declares the same keys (contract 0079 §2)')
+    hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
+    if envs:
+        if not any_test:
+            rep.add("warn", p, "environments", "environment_no_test", "no environment is test: true, so a new install talks to the first one listed (contract 0079 §2)")
+        if hosts is None:
+            rep.add("error", p, "environments", "environment_host_undeclared", "a connector with environments lists every host of every environment in hosts: (contract 0079 §2)")
+    declared = {h.lower() for h in hosts or [] if isinstance(h, str)}
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        req = a.get("request") if isinstance(a, dict) else None
+        if not isinstance(req, dict):
+            continue
+        unknown = sorted({m for t in _strings(req) for m in ENV_REF.findall(t) if m not in keys})
+        if unknown:
+            rep.add("error", p, f"actions/{i}/request", "environment_value_unknown", f'action "{pystr(a.get("name"))}" uses {{env.{"}, {env.".join(unknown)}}}, which no environment declares (contract 0079 §2)')
+            continue
+        raw = req.get("url") if isinstance(req.get("url"), str) else ""
+        if hosts is None or not ENV_REF.search(raw):
+            continue
+        for e in envs:
+            e = e if isinstance(e, dict) else {}
+            vals = e.get("values") if isinstance(e.get("values"), dict) else {}
+            host = url_host(ENV_REF.sub(lambda m: str(vals.get(m.group(1))), raw))
+            if not host or "{" in host or "$" in host or host in declared:
+                continue
+            rep.add("error", p, f"actions/{i}/request/url", "environment_host_undeclared", f'action "{pystr(a.get("name"))}" goes to {host} in environment "{pystr(e.get("name"))}", which is not in hosts (contract 0079 §2)')
 
 
 def check_host_connector(rep, p, cn, c):
@@ -1849,7 +1918,8 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         if isinstance(c, dict):
             check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels)
             check_host_connector(rep, p, cn, c)
-            check_unofficial_connector(rep, p, cn, c)
+            check_certification(rep, p, cn, c)
+            check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)

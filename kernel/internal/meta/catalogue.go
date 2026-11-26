@@ -53,8 +53,30 @@ type CatalogueConnect struct {
 	// ProvidedBy is "host" for a host connector (contract 0063 §2): the platform that runs the kernel provides its
 	// keys and switches it on; an agent never proposes installing it
 	ProvidedBy string `json:"provided_by,omitempty"`
-	// Risk is set from experimental.risk: an unofficial API the vendor may ban numbers or accounts for
+	// Risk is set for an unofficial connector (certification.tier unofficial, or the deprecated experimental.risk):
+	// an unofficial API the vendor may ban numbers or accounts for
 	Risk *CatalogueRisk `json:"risk,omitempty"`
+	// Tier is verified, community (the default) or unofficial (contract 0079 §1); VerifiedAt is set for verified
+	Tier       string `json:"tier"`
+	VerifiedAt string `json:"verified_at,omitempty"`
+	// Environments are the connector's named environments (contract 0079 §2), in file order
+	Environments []CatalogueEnvironment `json:"environments,omitempty"`
+}
+
+// CatalogueEnvironment is one environment of a connector: test marks a vendor sandbox.
+type CatalogueEnvironment struct {
+	Name  string `json:"name"`
+	Label Label  `json:"label,omitempty"`
+	Test  bool   `json:"test"`
+}
+
+// CatalogueEnvironments lists a connector's environments for the catalogue; nil without environments.
+func CatalogueEnvironments(c map[string]any) []CatalogueEnvironment {
+	var out []CatalogueEnvironment
+	for _, e := range ConnectorEnvironments(c) {
+		out = append(out, CatalogueEnvironment{Name: e.Name, Label: e.Label, Test: e.Test})
+	}
+	return out
 }
 
 // CatalogueRisk is a connector's experimental.risk: Level is "unofficial", Reason says why in plain words.
@@ -63,14 +85,15 @@ type CatalogueRisk struct {
 	Reason Label  `json:"reason,omitempty"`
 }
 
-// ConnectorRisk reads experimental.risk of a connector manifest: nil unless it names a level. The catalogue
-// (CLI, MCP) and GET /api/v1/catalogue both use it, so they print the same shape.
+// ConnectorRisk is the catalogue's risk entry of an unofficial connector (certification.tier unofficial, or the
+// deprecated experimental.risk; contract 0079 §1); nil for any other tier. The catalogue (CLI, MCP) and
+// GET /api/v1/catalogue both use it, so they print the same shape.
 func ConnectorRisk(c map[string]any) *CatalogueRisk {
-	r := asMap(asMap(c["experimental"])["risk"])
-	if str(r, "level") == "" {
+	cert := ConnectorCertification(c)
+	if cert.Tier != TierUnofficial {
 		return nil
 	}
-	return &CatalogueRisk{Level: str(r, "level"), Reason: label(r["reason"])}
+	return &CatalogueRisk{Level: TierUnofficial, Reason: cert.Reason}
 }
 
 // Catalogue lists the apps, modules and connectors, sorted by name. With no site (the Cloud's interview, before a
@@ -146,6 +169,9 @@ func (r *Registry) Catalogue() Catalogue {
 			cc.ProvidedBy = "host"
 		}
 		cc.Risk = ConnectorRisk(m)
+		cert := ConnectorCertification(m)
+		cc.Tier, cc.VerifiedAt = cert.Tier, cert.VerifiedAt
+		cc.Environments = CatalogueEnvironments(m)
 		c.Connectors = append(c.Connectors, cc)
 	}
 	return c

@@ -523,6 +523,50 @@
       "type": "boolean",
       "description": "Marks a payment, bank or tax service: a company connector that touches money is flagged and gets a higher risk (contract 0033 §4)."
     },
+    "certification": {
+      "type": "object",
+      "required": ["tier"],
+      "additionalProperties": false,
+      "description": "How far the catalogue vouches for this connector (contract 0079 §1). Without it the tier is community. Supersedes experimental.risk.",
+      "properties": {
+        "tier": {
+          "enum": ["verified", "community", "unofficial"],
+          "description": "verified: the Rangka team ran it against the live vendor on verified_at. community: written from a spec or docs, never run live by the team (the default). unofficial: the vendor does not sanction the API, so numbers or accounts may be banned."
+        },
+        "verified_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "verified only, required: the day the team last ran it against the live vendor (YYYY-MM-DD)."
+        },
+        "verified_by": {"type": "string", "description": "verified only: who ran it."},
+        "reason": {
+          "$ref": "model.json#/$defs/label",
+          "description": "unofficial only, required: why the vendor may ban numbers or accounts, shown to the owner before they install it."
+        }
+      }
+    },
+    "environments": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Named environments with their own hosts, e.g. sandbox and production (contract 0079 §2). An action reads the active environment's values as {env.<key>}. The owner switches the active one per org; without a choice it is the first test environment, else the first listed. hosts: must list every host of every environment.",
+      "items": {
+        "type": "object",
+        "required": ["name", "values"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "label": {"$ref": "model.json#/$defs/label"},
+          "test": {"type": "boolean", "description": "An environment that moves no real money or messages (a vendor sandbox)."},
+          "values": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+            "additionalProperties": {"type": "string", "minLength": 1},
+            "description": "Plain values the connector fixes for this environment (a host, a base URL), read as {env.<key>}. Never secrets."
+          }
+        }
+      }
+    },
     "experimental": {
       "type": "object",
       "description": "Keys that may change before they settle (contract 0000 §4).",
@@ -541,7 +585,7 @@
             "level"
           ],
           "additionalProperties": false,
-          "description": "Marks a connector that talks to a vendor through an unofficial API, so numbers or accounts may be banned (WhatsApp gateways that drive a personal session, for example). The validator warns connector_unofficial and the catalogue exposes it. Not a security boundary.",
+          "description": "Deprecated (contract 0079 §1): use certification: {tier: unofficial, reason}. Still read: marks a connector that talks to a vendor through an unofficial API, so numbers or accounts may be banned (WhatsApp gateways that drive a personal session, for example). The validator warns connector_unofficial and experimental_risk_deprecated, and the catalogue exposes it. Not a security boundary.",
           "properties": {
             "level": {
               "enum": [

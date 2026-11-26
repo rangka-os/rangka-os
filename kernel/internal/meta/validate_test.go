@@ -137,6 +137,21 @@ func TestBrokenHostConnectorMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-host-connector.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-host-connector/site", ConnectorsDir: "testdata/broken-host-connector/connectors"})
 }
 
+// Certification tiers and environments (contract 0079): every certification_* and environment_* code.
+func TestBrokenConnectorTiersMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-connector-tiers.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-connector-tiers/site", ConnectorsDir: "testdata/broken-connector-tiers/connectors"})
+}
+
+// The valid tier fixture warns only connector_unofficial.
+func TestConnectorTiersValid(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/connector-tiers/site", ConnectorsDir: "../../testdata/connector-tiers/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	rep.Print(&buf)
+	if all := rep.All(); len(all) != 1 || all[0].Code != "connector_unofficial" {
+		t.Fatalf("expected only connector_unofficial:\n%s", buf.String())
+	}
+}
+
 // The valid host connector fixture has no problems, and its manifest says provided_by: host.
 func TestHostConnectorValid(t *testing.T) {
 	reg, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/host-connector/site", ConnectorsDir: "../../testdata/host-connector/connectors"}, nil, schema.Embedded())

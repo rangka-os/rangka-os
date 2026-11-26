@@ -35,11 +35,3 @@ func (v *validator) hostConnector(cn string, d *rk.Doc, c map[string]any) {
 		}
 	}
 }
-
-// unofficialConnector warns when a connector declares experimental.risk.level: unofficial (check_unofficial_connector in
-// rangka_validate.py): the vendor does not sanction the API, so numbers or accounts may be banned.
-func (v *validator) unofficialConnector(cn string, d *rk.Doc, c map[string]any) {
-	if r := asMap(asMap(c["experimental"])["risk"]); r != nil && r["level"] == "unofficial" {
-		v.rep.extra("warn", d.Path, "experimental/risk", "connector_unofficial", fmt.Sprintf(`connector "%s" uses an unofficial API (experimental.risk); numbers or accounts may be banned by the vendor`, cn))
-	}
-}

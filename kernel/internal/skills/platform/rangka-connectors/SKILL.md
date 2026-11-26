@@ -22,6 +22,11 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
 - Credentials are fields with `secret: true` and no `default:`. Never put a value in the file (`secret_literal`),
   never put a secret anywhere but a declared field (`secret_misplaced`), and use https only (`secret_plain_http`,
   `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`.
+- Signed requests (contract 0077): `auth.sign` with `alg: aws-sigv4` (`service`, `region`, `key_id`, `key`) for AWS
+  APIs, or `alg: rsa-sha256` (a PEM private key, `header`, `lines`, `timestamp_offset: '+07:00'` for SNAP BI); a
+  client certificate goes in `auth.tls {client_cert, client_key}`. The signing key and the client key are secret
+  fields and are never named in a request (`private_key_sent`). A SNAP BI token request or a Google service account
+  still cannot be drafted: treat them like OAuth2 below.
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

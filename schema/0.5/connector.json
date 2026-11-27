@@ -370,13 +370,32 @@
               "url": {
                 "type": "string"
               },
+              "encoding": {
+                "enum": ["json", "form", "multipart", "raw", "xml"],
+                "default": "json",
+                "description": "How the body is sent (contract 0083): json (default), form (application/x-www-form-urlencoded, nested maps as a[b]), multipart (multipart/form-data, file inputs as file parts), raw (one file input's bytes, or a text template) or xml (a text template whose values are XML-escaped). Not on a GET"
+              },
+              "arrays": {
+                "enum": ["indexed", "brackets", "repeat"],
+                "default": "indexed",
+                "description": "form and multipart: how a list of scalars is named: indexed a[0]=x, brackets a[]=x, repeat a=x&a=y (contract 0083 §2)"
+              },
+              "json_fields": {
+                "type": "array",
+                "items": {"type": "string"},
+                "uniqueItems": true,
+                "description": "form and multipart: top-level body keys sent as one compact JSON text instead of nested names (contract 0083 §2, §3)"
+              },
               "headers": {
                 "type": "object",
                 "additionalProperties": {
-                  "type": "string"
-                }
+                  "oneOf": [{"type": "string"}, {"type": "object"}]
+                },
+                "description": "Each value a template. A map value is sent as compact JSON with non-ASCII as \\uXXXX, built by the kernel (Dropbox-API-Arg, contract 0083 §6). Content-Type follows request.encoding"
               },
-              "body": {},
+              "body": {
+                "description": "json: any value; form and multipart: a map; raw: {input.<file input>} or a text template; xml: a text template (contract 0083)"
+              },
               "query": {
                 "type": "object"
               }
@@ -661,7 +680,8 @@
           "$ref": "model.json#/$defs/label"
         },
         "type": {
-          "type": "string"
+          "type": "string",
+          "description": "A field type (data, int, json, ...). An action input of type file holds an attachment of the org: its id or an object with id, sent as a multipart file part or a raw body (contract 0083 §3)"
         },
         "required": {
           "type": "boolean"

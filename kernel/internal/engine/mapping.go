@@ -249,7 +249,8 @@ func (r *flowRun) mapStep(st map[string]any, i, as string) error {
 	return nil
 }
 
-// PreviewMaxSteps bounds the work of one expression in a mapping preview (cel.Env.MaxSteps).
+// PreviewMaxSteps bounds the work of all the expressions of one mapping preview together (cel.Env.MaxSteps, charged
+// by node and by the size of every value built).
 const PreviewMaxSteps = 1_000_000
 
 // MappingPreview is the answer of a preview (contract 0081 §5): what the mapping would save, never saved.
@@ -265,11 +266,12 @@ type MappingPreview struct {
 func (e *Engine) PreviewMapping(ctx context.Context, a Actor, m *meta.Mapping, src map[string]any) (*MappingPreview, error) {
 	var out *MappingPreview
 	err := e.run(ctx, a, func(o *op) error {
+		var spent int64 // one budget for every expression of the preview (contract 0081 §5)
 		o.dryRun = true
 		reg := o.registry()
 		// the expressions and the sample come from the caller: each evaluation has a work budget and stops with the request
 		env := &cel.Env{Today: e.Today, Now: e.Now, Loc: e.Location(), Apps: reg.IsInstalled, Vars: func(n string) (any, bool) { return GlobalVar(reg, a, n) },
-			MaxSteps: PreviewMaxSteps, Ctx: ctx}
+			MaxSteps: PreviewMaxSteps, Steps: &spent, Ctx: ctx}
 		out = &MappingPreview{Errors: []Issue{}, Warnings: []Issue{}}
 		mo, err := o.applyMapping(m, src, env, true)
 		if mo != nil {

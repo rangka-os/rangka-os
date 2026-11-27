@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -239,5 +240,28 @@ steps:
 	_, err := e.RunFlow(context.Background(), a, "deal_reads_event", map[string]any{"deal_name": "x"})
 	if err == nil || !strings.Contains(err.Error(), "undeclared reference to 'event'") {
 		t.Fatalf("a mapping must not read the flow's event: %v", err)
+	}
+}
+
+// Re-review R1: a preview that builds large values stops at the budget, fast, whatever the sample's size; the budget
+// is shared by every field of the preview.
+func TestPreviewMappingBudgetIsAllocationAware(t *testing.T) {
+	e, a := approvalSetupFiles(t, hubspotDeal, "")
+	m := *e.Reg().Mapping("hubspot_deal")
+	m.Fields = map[string]any{"contact_person": "source.hubspot_id", "customer": "'CUST-0012'", "deal_name": "string(source.l.map(x, string(source.l)).size())"}
+	start := time.Now()
+	p, err := e.PreviewMapping(context.Background(), a, &m, map[string]any{"hubspot_id": "H-90", "l": make([]any, 12_000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 3*time.Second || len(p.Errors) != 1 || p.Errors[0].Code != "mapping_eval" || !strings.Contains(p.Errors[0].Message, "too much work") {
+		t.Fatalf("12k-item sample: %+v after %s", p, time.Since(start))
+	}
+	// each field alone fits, together they pass the one budget of the preview
+	m.Fields = map[string]any{"contact_person": "source.hubspot_id", "customer": "'CUST-0012'",
+		"deal_name": "string(source.l.map(x, 1).size())", "notes": "string(source.l.map(x, 1).size())", "lost_reason": "string(source.l.map(x, 1).size())"}
+	p, err = e.PreviewMapping(context.Background(), a, &m, map[string]any{"hubspot_id": "H-91", "l": make([]any, 200_000)})
+	if err != nil || len(p.Errors) != 1 || !strings.Contains(p.Errors[0].Message, "too much work") {
+		t.Fatalf("budget per preview: %+v %v", p, err)
 	}
 }

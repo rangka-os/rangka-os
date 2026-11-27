@@ -176,6 +176,42 @@ func (s *Server) getMapping(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, 200, out)
 }
 
+// sampleTooLarge says why a preview sample is refused: a list over previewMaxItems items, a text over
+// previewMaxText bytes, or nesting over 32 levels; "" when it is fine.
+func sampleTooLarge(v any, depth int) string {
+	if depth > 32 {
+		return "contoh data bersarang lebih dari 32 tingkat"
+	}
+	switch t := v.(type) {
+	case string:
+		if len(t) > previewMaxText {
+			return fmt.Sprintf("teks di contoh data lebih dari %d KB", previewMaxText>>10)
+		}
+	case []any:
+		if len(t) > previewMaxItems {
+			return fmt.Sprintf("daftar di contoh data lebih dari %d isi", previewMaxItems)
+		}
+		for _, x := range t {
+			if why := sampleTooLarge(x, depth+1); why != "" {
+				return why
+			}
+		}
+	case map[string]any:
+		for _, x := range t {
+			if why := sampleTooLarge(x, depth+1); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// previewMaxItems and previewMaxText cap a preview sample's lists and texts.
+const (
+	previewMaxItems = 1_000
+	previewMaxText  = 64 << 10
+)
+
 // previewMaxBody caps a preview request: a draft mapping and one sample event.
 const previewMaxBody = 256 << 10
 
@@ -227,6 +263,10 @@ func (s *Server) previewMapping(w http.ResponseWriter, r *http.Request, c *calle
 		m = draft
 	} else if m = reg.Mapping(body.Name); m == nil {
 		writeError(w, 404, "not_found", "no mapping "+body.Name)
+		return
+	}
+	if why := sampleTooLarge(body.Sample, 0); why != "" {
+		writeError(w, 422, "sample_too_large", why)
 		return
 	}
 	sample, from := body.Sample, "body"

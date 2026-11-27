@@ -113,7 +113,8 @@ not the mapping's trigger is `mapping_source_mismatch` (the event is not the sou
   replaces a unit's mapping with another `target`. Deleting is high (as any delete). Unit files follow the existing
   rule (a new one medium, editing one high).
 - A flow's `map:` step is rated the same way in the flow's own risk (the change set's `mappings/<name>.rk` first, then
-  the installed mapping; an unknown mapping is high), its `as:` holds the target, and it counts for the
+  the installed mapping; an unknown mapping is high; a `from:` that reads a field hidden from some roles is high, as a
+  `set:` copying it would be), its `as:` holds the target, and it counts for the
   money-touching rule of contract 0033 §4 (Go and Python).
 
 ### 5. API
@@ -141,9 +142,17 @@ The kernel evaluates the values, finds the match by key and runs the create or u
 transaction it always rolls back (as an import's dry run, contract 0012): `record` is what would be saved (computed
 fields, naming of a draft), `errors` the 422 issues that would refuse it (rules, required, options). The key lookup
 reads only records the caller may read, the record is checked against the caller's row scope like a client save, and
-`record` leaves out the fields hidden from the caller (contract 0027). The request body is at most 256 KB (413
-`body_too_large`); each expression runs with a work budget of 1,000,000 steps and stops with the request; the CEL
-parser refuses nesting deeper than 256 levels and expressions over 100,000 characters (for every caller). An expression
+`record` leaves out the fields hidden from the caller (contract 0027). Like the records API's create, a link field may
+name a record outside the caller's row scope (links are checked for existence in the organisation only), and computed
+fields derived from it are returned; a preview shows no more than a create by the same caller would.
+
+Limits: the request body is at most 256 KB (413 `body_too_large`); a sample list holds at most 1,000 items and a sample
+text at most 64 KB, nested at most 32 levels (422 `sample_too_large`). All the expressions of one preview share one
+work budget of 1,000,000 steps, charged one per node evaluated plus the size of every value built (a text's length / 64,
+a list's or map's items); no value may exceed 1 MB of text or 100,000 items; past either, or once the request is
+cancelled, the field fails with `mapping_eval`. The CEL parser refuses, for every caller, expressions over 100,000
+characters and nesting deeper than 256 levels, a level being each nested expression (a parenthesis, a list or map
+element, a call or method argument, an index, a conditional's branch, the whole expression) and each unary operator. An expression
 that fails is an error item with code `mapping_eval` and no record. A draft with validator errors answers
 `problems` and runs nothing. Nothing is audited; no flow, job or notification survives the rollback, and a notice a
 record flow would send takes no rate slot.

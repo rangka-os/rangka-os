@@ -8,6 +8,7 @@ import (
 // Contract 0081 §4 (review I1, I2): a mapping, and a flow's map: step, are rated as the create:/update: they run.
 func TestAssessMappings(t *testing.T) {
 	deal := map[string]any{"name": "deal", "fields": []any{map[string]any{"name": "deal_name", "type": "data"},
+		map[string]any{"name": "secret", "type": "data", "hidden_for": []any{"sales_rep"}},
 		map[string]any{"name": "value", "type": "currency"}, map[string]any{"name": "notes", "type": "text"}}}
 	invoice := map[string]any{"name": "sales_invoice", "fields": []any{map[string]any{"name": "remarks", "type": "text"}}}
 	plain := map[string]any{"name": "hubspot_deal", "source": map[string]any{"connector": "hubspot", "trigger": "deal_modified"}, "target": "deal",
@@ -46,6 +47,11 @@ func TestAssessMappings(t *testing.T) {
 		{"override changes target", "mappings/hubspot_deal.rk", map[string]any{"name": "hubspot_deal", "target": "sales_invoice", "fields": map[string]any{"remarks": "source.a"}}, nil, "high", "changes its target"},
 		{"flow maps a plain mapping", "flows/x_f.rk", flow(map[string]any{"map": "hubspot_deal"}), nil, "medium", ""},
 		{"flow maps a money mapping", "flows/x_f.rk", flow(map[string]any{"map": "hubspot_money", "from": "{'amount': 1}"}), nil, "high", "money/stock field value"},
+		// re-review R2: from: reading a hidden field is a copy, as create: set: {notes: doc.secret} is
+		{"from: copies a hidden field", "flows/x_f.rk", map[string]any{"name": "x_f", "on": "deal.updated", "steps": []any{
+			map[string]any{"map": "hubspot_deal", "from": "{'note': doc.secret}"}}}, nil, "high", "copies deal.secret"},
+		{"from: without hidden reads", "flows/x_f.rk", map[string]any{"name": "x_f", "on": "deal.updated", "steps": []any{
+			map[string]any{"map": "hubspot_deal", "from": "{'note': doc.deal_name}"}}}, nil, "medium", ""},
 		{"flow maps an unknown mapping", "flows/x_f.rk", flow(map[string]any{"map": "nope"}), nil, "high", "cannot resolve"},
 		{"flow updates the mapped record", "flows/x_f.rk", flow(map[string]any{"map": "hubspot_deal", "as": "d"}, map[string]any{"update": "d", "set": map[string]any{"value": "1"}}), nil, "high", "money/stock field value"},
 		{"flow uses a mapping from the same change set", "flows/x_f.rk", flow(map[string]any{"map": "x_new"}),

@@ -831,6 +831,13 @@ func walkFlowSteps(a *Assessment, p string, steps []any, vars map[string]map[str
 				continue
 			}
 			mappingWrites(a, p, doc, env, vars)
+			// from: is flow-chosen data and a source key may reach any mapped field: a hidden field it reads is copied
+			// into fields the hiding roles may see (as a create: set: that reads it, audit copy-hidden)
+			if from, ok := st["from"].(string); ok {
+				for _, src := range hiddenReads(from, vars, "", env) {
+					a.raise("high", fmt.Sprintf("company automation %s copies %s (hidden from some roles) through mapping %s", p, src.path, name))
+				}
+			}
 			bind(vars, as, meta.Str(doc, "target"))
 		case st["update"] != nil:
 			v, _ := st["update"].(string)

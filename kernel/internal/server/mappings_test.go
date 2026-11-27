@@ -246,3 +246,12 @@ func TestMappingPreviewLimits(t *testing.T) {
 		t.Fatalf("oversized request: %d %s", r.Status, r.Body)
 	}
 }
+
+// Re-review R1: a preview sample with a list over 1,000 items is refused before anything runs.
+func TestMappingPreviewSampleCap(t *testing.T) {
+	e := mappingEnv(t)
+	r := e.do("POST", "/api/v1/mappings/preview", map[string]any{"name": "hubspot_deal", "sample": map[string]any{"l": make([]any, 1001)}})
+	if r.Status != 422 || get(r.JSON, "error", "code") != "sample_too_large" {
+		t.Fatalf("1001 items: %d %s", r.Status, r.Body)
+	}
+}

@@ -148,6 +148,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/bodies_bad/connector.rk:103:20  error  file_input_misplaced  actions/12/request/body/meta  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
 ../broken-connectors/bodies_bad/connector.rk:103:79  error  file_input_misplaced  actions/12/request/body/mixed  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
 ../broken-connectors/bodies_bad/connector.rk:110:13  error  file_input_misplaced  actions/13/request/body  action "raw_file_in_text" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:117:20  error  request_encoding  actions/14/request/json_fields  action "json_field_of_text": json_fields names "message", which sends input message of type data: make it type json, or leave it out of json_fields (contract 0083 §2)
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  schema  triggers/4/confirm/input/amount  5 is not of type 'string'
 ../broken-connectors/bodysig_bad/connector.rk:19:79  error  verify_concat_no_key  triggers/0/verify/signature/concat  verify.signature.concat must use {auth.server_key}: a hash without the secret can be computed by anyone (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:25:18  error  verify_body_signature  triggers/1/verify/signature  a body signature needs field, concat (a list of text parts) and key (contract 0002)
@@ -306,4 +307,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-275 error(s), 32 warning(s)
+276 error(s), 32 warning(s)

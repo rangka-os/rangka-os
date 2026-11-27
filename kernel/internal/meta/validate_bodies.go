@@ -2,6 +2,7 @@ package meta
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -10,7 +11,7 @@ import (
 // requestBodies is contract 0083 §9 (check_request_bodies in rangka_validate.py): request.encoding sends a body
 // (never on a GET), arrays and json_fields belong to form and multipart, the body has the encoding's shape, a literal
 // Content-Type agrees with the encoding, and a file input goes only in a multipart body value or a whole raw body.
-func (v *validator) requestBodies(d *rk.Doc, c map[string]any) {
+func (v *validator) requestBodies(cn string, d *rk.Doc, c map[string]any) {
 	for i, x := range asList(c["actions"]) {
 		a := asMap(x)
 		req, ok := a["request"].(map[string]any)
@@ -48,10 +49,30 @@ func (v *validator) requestBodies(d *rk.Doc, c map[string]any) {
 			}
 		}
 		if (enc == "form" || enc == "multipart") && isMap {
+			types := map[string]any{}
+			for _, x := range asList(a["input"]) {
+				if f := asMap(x); f != nil {
+					if n, ok := f["name"].(string); ok {
+						types[n] = f["type"]
+					}
+				}
+			}
 			for _, f := range asList(req["json_fields"]) {
-				if s, ok := f.(string); ok {
-					if _, in := bodyMap[s]; !in {
-						v.rep.extra("error", d.Path, at("json_fields"), "request_encoding", fmt.Sprintf(`action "%s": json_fields names "%s", which is not a body key (contract 0083 §2)`, name, s))
+				s, ok := f.(string)
+				if !ok {
+					continue
+				}
+				val, in := bodyMap[s]
+				if !in {
+					v.rep.extra("error", d.Path, at("json_fields"), "request_encoding", fmt.Sprintf(`action "%s": json_fields names "%s", which is not a body key (contract 0083 §2)`, name, s))
+					continue
+				}
+				// a json field sends a json input as JSON text; a data input already holding JSON text would be quoted again
+				if text, isText := val.(string); isText {
+					if m := inputRef.FindStringSubmatch(text); m != nil {
+						if t, typed := types[m[1]].(string); typed && t != "json" {
+							v.rep.extra("error", d.Path, at("json_fields"), "request_encoding", fmt.Sprintf(`action "%s": json_fields names "%s", which sends input %s of type %s: make it type json, or leave it out of json_fields (contract 0083 §2)`, name, s, m[1], t))
+						}
 					}
 				}
 			}
@@ -74,7 +95,12 @@ func (v *validator) requestBodies(d *rk.Doc, c map[string]any) {
 					bad = mt != "multipart/form-data"
 				}
 				if bad {
-					v.rep.extra("error", d.Path, at("headers/"+k), "request_content_type", fmt.Sprintf(`action "%s" declares Content-Type %s but sends a %s body: set request.encoding, or drop the header (contract 0083 §6)`, name, ct, enc))
+					// a company connector gets a warning for one release (contract 0083 §9)
+					level := "error"
+					if strings.HasPrefix(cn, "x_") {
+						level = "warn"
+					}
+					v.rep.extra(level, d.Path, at("headers/"+k), "request_content_type", fmt.Sprintf(`action "%s" declares Content-Type %s but sends a %s body: set request.encoding, or drop the header (contract 0083 §6)`, name, ct, enc))
 				}
 				break
 			}
@@ -142,3 +168,5 @@ func (v *validator) requestBodies(d *rk.Doc, c map[string]any) {
 		}
 	}
 }
+
+var inputRef = regexp.MustCompile(`^\{input\.([a-z_][a-z0-9_]*)\}$`)

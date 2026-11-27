@@ -109,3 +109,11 @@ actions:
       encoding: raw
       body: 'file: {input.file}'
     input: [{name: file, type: file}]
+  - name: json_field_of_text
+    request:
+      method: POST
+      url: https://api.example.com/v1/send
+      encoding: form
+      json_fields: [message, extra]
+      body: {message: '{input.message}', extra: '{input.extra}'}
+    input: [{name: message, type: data}, {name: extra, type: json}]

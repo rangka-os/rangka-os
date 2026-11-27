@@ -167,7 +167,7 @@ func (v *validator) more() {
 			v.secretHosts(d, c)
 			v.pollTriggers(d, c)
 			v.mail(d, c)
-			v.requestBodies(d, c)
+			v.requestBodies(cn, d, c)
 		}
 	}
 	if v.reg.Site != nil {

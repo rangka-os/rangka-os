@@ -1611,7 +1611,7 @@ def check_mail(rep, p, c):
     walk(block, [])
 
 
-def check_request_bodies(rep, p, c):
+def check_request_bodies(rep, p, cn, c):
     """Contract 0083 section 9: request.encoding sends a body (never on a GET), arrays and json_fields belong to form and
     multipart, the body has the encoding's shape, a literal Content-Type agrees with the encoding, and a file input
     goes only in a multipart body value or a whole raw body."""
@@ -1639,9 +1639,17 @@ def check_request_bodies(rep, p, c):
             elif enc in ("raw", "xml") and not isinstance(body, str):
                 rep.add("error", p, at("body"), "request_encoding", f'action "{name}": a {enc} body is text: a template, or {{input.<file input>}} for raw (contract 0083 §4, §5)')
         if enc in ("form", "multipart") and is_map:
+            types = {f["name"]: f.get("type") for f in a.get("input") if isinstance(f, dict) and isinstance(f.get("name"), str)} if isinstance(a.get("input"), list) else {}
             for f in req.get("json_fields") if isinstance(req.get("json_fields"), list) else []:
-                if isinstance(f, str) and f not in body:
+                if not isinstance(f, str):
+                    continue
+                if f not in body:
                     rep.add("error", p, at("json_fields"), "request_encoding", f'action "{name}": json_fields names "{f}", which is not a body key (contract 0083 §2)')
+                    continue
+                m = re.fullmatch(r"\{input\.([a-z_][a-z0-9_]*)\}", body[f]) if isinstance(body[f], str) else None
+                t = types.get(m.group(1)) if m else None
+                if isinstance(t, str) and t != "json":
+                    rep.add("error", p, at("json_fields"), "request_encoding", f'action "{name}": json_fields names "{f}", which sends input {m.group(1)} of type {t}: make it type json, or leave it out of json_fields (contract 0083 §2)')
         headers = req.get("headers") if isinstance(req.get("headers"), dict) else {}
         if method != "GET" and has_body:
             for k in sorted(headers):
@@ -1653,7 +1661,8 @@ def check_request_bodies(rep, p, c):
                        "form": mt != "application/x-www-form-urlencoded",
                        "multipart": mt != "multipart/form-data"}.get(enc, False)
                 if bad:
-                    rep.add("error", p, at("headers/" + k), "request_content_type", f'action "{name}" declares Content-Type {ct} but sends a {enc} body: set request.encoding, or drop the header (contract 0083 §6)')
+                    # a company connector gets a warning for one release (contract 0083 section 9)
+                    rep.add("warn" if cn.startswith("x_") else "error", p, at("headers/" + k), "request_content_type", f'action "{name}" declares Content-Type {ct} but sends a {enc} body: set request.encoding, or drop the header (contract 0083 §6)')
                 break
         files = [f["name"] for f in a.get("input") if isinstance(f, dict) and isinstance(f.get("name"), str) and f.get("type") == "file"] if isinstance(a.get("input"), list) else []
         if not files:
@@ -1997,7 +2006,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_secret_hosts(rep, p, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
-            check_request_bodies(rep, p, c)
+            check_request_bodies(rep, p, cn, c)
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)

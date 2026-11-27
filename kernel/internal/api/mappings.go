@@ -14,7 +14,9 @@ import (
 // Connector field mappings (contract 0081 §5): read the mappings, and preview one on a sample without writing. For
 // callers who may propose change sets: the Console edits a mapping as a change set to mappings/<name>.rk.
 
-func (s *Server) mayMap(c *caller) bool { return s.mayReadCatalogue(c.actor, c.p.Human() || c.p.Via == "ai") }
+func (s *Server) mayMap(c *caller) bool {
+	return s.mayReadCatalogue(c.actor, c.p.Human() || c.p.Via == "ai")
+}
 
 const mappingForbidden = "Pemetaan data hanya untuk yang boleh mengusulkan perubahan"
 

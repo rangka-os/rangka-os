@@ -43,6 +43,24 @@ var (
 var publicSLD = map[string]bool{"ac": true, "co": true, "com": true, "edu": true, "go": true, "gov": true, "mil": true,
 	"ne": true, "net": true, "or": true, "org": true, "sch": true, "web": true}
 
+// sharedSuffixes are registrable domains under which anyone can get a name of their own (hosting and dynamic-DNS
+// services, private registries): a pattern ending in one lets the value pick anyone's site (contract 0082 §3). The
+// list is short on purpose; a vendor suffix is still reviewed like any hosts: entry.
+var sharedSuffixes = []string{"github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app",
+	"herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "glitch.me",
+	"ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org", "nip.io", "sslip.io", "eu.org", "ltd.uk", "plc.uk",
+	"me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id"}
+
+// sharedSuffix reports whether suffix is, or ends in, a shared registrable domain.
+func sharedSuffix(suffix string) bool {
+	for _, x := range sharedSuffixes {
+		if suffix == x || strings.HasSuffix(suffix, "."+x) {
+			return true
+		}
+	}
+	return false
+}
+
 // HostsDeclared returns hosts: (or experimental.hosts until it is released) and whether the connector declares it.
 func HostsDeclared(c map[string]any) ([]any, bool) {
 	if l, ok := c["hosts"].([]any); ok {
@@ -52,12 +70,19 @@ func HostsDeclared(c map[string]any) ([]any, bool) {
 	return l, ok
 }
 
-// HostRules parses the connector's hosts: entries, in order.
+// HostRules parses the connector's hosts: entries, in order. Under experimental.hosts (before hosts: was released)
+// only fixed hosts count: the validators check patterns in hosts: alone, so a pattern there allows nothing
+// (contract 0082 §1).
 func HostRules(c map[string]any) []HostRule {
 	list, _ := HostsDeclared(c)
+	_, released := c["hosts"].([]any)
 	out := make([]HostRule, 0, len(list))
 	for _, x := range list {
-		out = append(out, ParseHostEntry(x))
+		r := ParseHostEntry(x)
+		if !released && r.Fixed == "" && r.Code == "" {
+			r.Code, r.Msg = "experimental", "an account host pattern counts only under hosts:"
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -145,9 +170,13 @@ func ParseHostEntry(x any) HostRule {
 			return r
 		}
 	}
-	if len(parts) < 2 || HostPrivate(r.Suffix) ||
+	numeric := false
+	for _, l := range parts {
+		numeric = numeric || strings.Trim(l, "0123456789") == ""
+	}
+	if len(parts) < 2 || HostPrivate(r.Suffix) || numeric || !tldRe.MatchString(parts[len(parts)-1]) || sharedSuffix(r.Suffix) ||
 		(len(parts) == 2 && publicSLD[parts[0]] && len(parts[1]) == 2) {
-		r.Code, r.Msg = "account_host_suffix", fmt.Sprintf(`host pattern "%s" must end in a fixed domain of the vendor (at least two labels, not a public suffix such as co.id or a private name) (contract 0082 §3)`, p)
+		r.Code, r.Msg = "account_host_suffix", fmt.Sprintf(`host pattern "%s" must end in a fixed domain of the vendor (at least two labels ending in a top-level domain, no all-numeric label, not a public or shared suffix such as co.id or github.io, not a private name) (contract 0082 §3)`, p)
 		return r
 	}
 	return r
@@ -227,6 +256,9 @@ func (r HostRule) Resolve(value string) (string, error) {
 		if !hostLabelRe.MatchString(l) {
 			return bad("gives an invalid DNS label")
 		}
+		if strings.HasPrefix(l, "xn--") {
+			return bad("gives a punycode (xn--) label, which is not accepted")
+		}
 	}
 	if !r.AnyDomain && !strings.HasSuffix(host, "."+r.Suffix) {
 		return bad("does not stay under " + r.Suffix)
@@ -247,6 +279,33 @@ func HostFields(c map[string]any) []string {
 	}
 	return out
 }
+
+// AccountFields are the fields that decide which account the connector's secrets belong to (contract 0082 §5): the
+// host fields, and the non-secret fields auth.token_url names (a tenant in its path). Changing one drops the secrets,
+// and every secret is bound to their values.
+func AccountFields(c map[string]any) []string {
+	out := HostFields(c)
+	seen := map[string]bool{}
+	for _, f := range out {
+		seen[f] = true
+	}
+	secret := map[string]bool{}
+	for _, x := range asList(asMap(c["auth"])["fields"]) {
+		if f := asMap(x); f["secret"] == true {
+			secret[str(f, "name")] = true
+		}
+	}
+	tokenURL, _ := asMap(c["auth"])["token_url"].(string)
+	for _, m := range tokenFieldRe.FindAllStringSubmatch(tokenURL, -1) {
+		if !secret[m[1]] && !seen[m[1]] {
+			seen[m[1]] = true
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+var tokenFieldRe = regexp.MustCompile(`\{auth\.([a-z_][a-z0-9_]*)\}`)
 
 // HostFieldRule returns the first well-formed pattern naming field.
 func HostFieldRule(c map[string]any, field string) (HostRule, bool) {

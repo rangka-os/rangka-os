@@ -35,6 +35,14 @@ func TestParseHostEntry(t *testing.T) {
 		{entry: "{auth.sub}.com.au", code: "account_host_suffix"},
 		{entry: "{auth.sub}.corp.local", code: "account_host_suffix"},
 		{entry: "{auth.sub}.svc.internal", code: "account_host_suffix"},
+		{entry: "{auth.s}.github.io", code: "account_host_suffix"},
+		{entry: "{auth.s}.eu.org", code: "account_host_suffix"},
+		{entry: "{auth.s}.ltd.uk", code: "account_host_suffix"},
+		{entry: "{auth.s}.com.br", code: "account_host_suffix"},
+		{entry: "{auth.s}.shop.vercel.app", code: "account_host_suffix"},
+		{entry: map[string]any{"pattern": "{auth.s}.1.2", "labels": int64(2)}, code: "account_host_suffix"},
+		{entry: "{auth.s}.123.example.com", code: "account_host_suffix"},
+		{entry: "{auth.s}.example.c0m", code: "account_host_suffix"},
 		{entry: "{auth.sub}.tokopedia.co.id", field: "sub", suffix: "tokopedia.co.id", labels: 1, template: "{auth.sub}.tokopedia.co.id"},
 		{entry: map[string]any{"pattern": "{auth.h}.example.com", "any_domain": true}, code: "account_host_pattern"},
 		{entry: map[string]any{"pattern": "{auth.h}", "any_domain": true, "labels": int64(2)}, code: "account_host_pattern"},
@@ -106,6 +114,16 @@ func TestHostRuleResolve(t *testing.T) {
 		{three, ".abc", ""},
 		{tail, "my123456", "my123456-api.s4hana.cloud.sap"},
 		{tail, "my123456.evil", ""},
+		{tail, "xn-", ""}, // review L1: punycode through the tail (xn--api)
+		{tail, "XN-", ""},
+		{one, "Kelvin", "kelvin.zendesk.com"},
+		{one, "toko。evil", ""},
+		{one, "toko.", ""},
+		{one, "123", "123.zendesk.com"},            // numeric account ids (NetSuite) stay under a lettered vendor suffix
+		{anyd, "0x7f000001.com", "0x7f000001.com"}, // a name, not an address: the dial-time egress check decides
+		{anyd, "metadata.google.internal", ""},
+		{anyd, "localhost.localdomain", "localhost.localdomain"},
+		{anyd, "a.b-", ""},
 		{tail, strings.Repeat("a", 60), ""},
 		{anyd, "toko.example.com", "toko.example.com"},
 		{anyd, "Shop.Example.CO.ID", "shop.example.co.id"},
@@ -157,8 +175,20 @@ func TestHostFields(t *testing.T) {
 	if r, ok := HostFieldRule(c, "sub"); !ok || r.Suffix != "example.com" {
 		t.Fatalf("HostFieldRule = %+v %v", r, ok)
 	}
-	exp := map[string]any{"experimental": map[string]any{"hosts": []any{"{auth.sub}.example.com"}}}
-	if got := HostFields(exp); len(got) != 1 {
+	// review M1: under experimental.hosts only fixed hosts count, so the unvalidated patterns there allow nothing
+	exp := map[string]any{"experimental": map[string]any{"hosts": []any{"{auth.sub}.example.com", "api.example.com",
+		map[string]any{"pattern": "{auth.site}", "any_domain": true}}}}
+	if got := HostFields(exp); len(got) != 0 || AnyDomainHosts(exp) {
 		t.Fatalf("experimental hosts: %v", got)
+	}
+	if rules := HostRules(exp); !rules[1].Usable() || rules[1].Fixed != "api.example.com" || rules[0].Usable() {
+		t.Fatalf("experimental rules: %+v", rules)
+	}
+	// review L3: a tenant in auth.token_url's path is an account field too; a secret placeholder never is
+	tok := map[string]any{"hosts": []any{"{auth.sub}.example.com", "login.example.org"}, "auth": map[string]any{
+		"token_url": "https://login.example.org/{auth.tenant}/{auth.sub}/{auth.client_secret}/token",
+		"fields":    []any{map[string]any{"name": "client_secret", "secret": true}}}}
+	if got := strings.Join(AccountFields(tok), ","); got != "sub,tenant" {
+		t.Fatalf("AccountFields = %s", got)
 	}
 }

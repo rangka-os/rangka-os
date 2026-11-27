@@ -1740,6 +1740,16 @@ HOST_PATTERN_RE = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}([a-z0-9-]*)((?:\.[a-
 HOST_LABEL_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 PUBLIC_SLD = {"ac", "co", "com", "edu", "go", "gov", "mil", "ne", "net", "or", "org", "sch", "web"}
 MAX_ACCOUNT_HOST_LABELS = 4
+TLD_RE = re.compile(r"[a-z]{2,63}")
+# kernel meta.sharedSuffixes: registrable domains under which anyone can get a name of their own
+SHARED_SUFFIXES = ["github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app",
+                   "herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "glitch.me",
+                   "ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org", "nip.io", "sslip.io", "eu.org", "ltd.uk", "plc.uk",
+                   "me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id"]
+
+
+def shared_suffix(suffix):
+    return any(suffix == x or suffix.endswith("." + x) for x in SHARED_SUFFIXES)
 
 
 def parse_host_entry(x):
@@ -1792,8 +1802,9 @@ def parse_host_entry(x):
         if not HOST_LABEL_RE.fullmatch(lab):
             r["code"], r["msg"] = "account_host_pattern", f'host pattern "{p}" has an invalid label "{lab}" in its suffix (contract 0082 §1)'
             return r
-    if len(parts) < 2 or host_private(r["suffix"]) or (len(parts) == 2 and parts[0] in PUBLIC_SLD and len(parts[1]) == 2):
-        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" must end in a fixed domain of the vendor (at least two labels, not a public suffix such as co.id or a private name) (contract 0082 §3)'
+    numeric = any(lab.strip("0123456789") == "" for lab in parts)
+    if len(parts) < 2 or host_private(r["suffix"]) or numeric or not TLD_RE.fullmatch(parts[-1]) or shared_suffix(r["suffix"]) or (len(parts) == 2 and parts[0] in PUBLIC_SLD and len(parts[1]) == 2):
+        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" must end in a fixed domain of the vendor (at least two labels ending in a top-level domain, no all-numeric label, not a public or shared suffix such as co.id or github.io, not a private name) (contract 0082 §3)'
     return r
 
 

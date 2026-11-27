@@ -104,15 +104,16 @@ actions:
   the test state: the connector is `untested` again and its write confirmation is gone, because a test against the
   sandbox says nothing about production.
 - A stored name the connector no longer declares falls back to the default.
-- **Upgrade seeding.** The first start of a kernel that sees a connector with environments (recorded once per
-  connector in `rk_connector_env_seeded`) keeps each org that already holds its keys in `rk_secrets` (the `db` driver)
-  and has no stored choice in an environment: the one whose host one of its stored plain values names (the old
-  `api_host`), else the first environment that is not `test: true`. It is audited `connector.environment` with
-  `by: migration`. An org that sets its keys afterwards starts in the test environment, like a new install. Sites on
-  the `env`, `file` or `vault` driver are not seeded: their operator switches with the API after the upgrade (the
-  release note says so).
-
-**Send time.**
+- **Upgrade seeding.** Every registry load (the start and the reload after a change set is applied, before the new
+  registry runs) records each connector in `rk_connector_env_seen` with whether it declares environments. When a
+  connector is seen with environments after being seen without them (it gained them), or on the very first load (an
+  empty table: keys set before environments existed), each org that holds its keys in `rk_secrets` (the `db` driver)
+  and has no stored choice gets the environment whose host one of its stored plain values names (the old `api_host`),
+  else the first environment that is not `test: true`, audited `connector.environment` with `by: migration`. A
+  connector first seen with environments on a later load is new (a change set or a release created it with them): it
+  is recorded and never seeded, so its orgs start in the test environment like any new install. One connector that
+  fails to seed is logged and the others go on. Sites on the `env`, `file` or `vault` driver are not seeded: their
+  operator switches with the API after the upgrade (the release note says so).
 - `Render` fills `{env.x}` from the active environment. The rendered request's host must not be a host that only
   another environment names (`URLHost` of each of its values): otherwise the call is refused with
   `connector_environment_host_refused` (permanent, dead-lettered, never retried). This holds for every request,

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +11,10 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/rk"
+	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 )
 
 // Contract 0079 §2: a connector with a sandbox and a production environment.
@@ -297,8 +302,9 @@ actions:
     request: {method: GET, url: 'https://{env.api_host}/status', headers: {Authorization: 'Bearer {auth.access_token}'}}
 `
 
-// Review L10: the first start that sees a connector with environments keeps the orgs that already hold its keys in
-// the environment their stored host names (else the first non-test one), once.
+// Review L10, N1, N4: orgs that hold a connector's keys from before it had environments keep the environment their
+// stored host names (else the first non-test one): when the connector gains environments, or on the very first load.
+// A connector first seen with environments later is new and is never seeded; a seeded connector is seeded once.
 func TestSeedEnvironments(t *testing.T) {
 	t.Setenv("RANGKA_MASTER_KEY", testKEK(t))
 	t.Setenv("RANGKA_MASTER_KEY_FILE", "")
@@ -315,43 +321,112 @@ func TestSeedEnvironments(t *testing.T) {
 	e.login()
 	ctx := context.Background()
 	const path = "/api/v1/connectors/pay_legacy/environment"
-	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/access_token", map[string]any{"value": "tok-0079-legacy-zzzz"})
-	seed := func() {
+	exec := func(q string) {
 		t.Helper()
-		if _, err := e.s.DB.Exec(ctx, "delete from rk_connector_env_seeded"); err != nil {
+		if _, err := e.s.DB.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
+	}
+	seed := func() {
+		t.Helper()
 		if err := seedEnvironments(ctx, e.s.DB, e.s.API.Engine.Reg(), e.s.API.Secrets); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// the stored host names the production environment: production is kept
+	active := func() map[string]any { t.Helper(); return e.must(200, "GET", path, nil).JSON }
+	// the start recorded pay_legacy with environments; no org held its keys then
+	if n := strings.TrimSpace(dump(t, e, "select environments::text from rk_connector_env_seen where connector = 'pay_legacy'")); n != "true" {
+		t.Fatalf("seen at start: %q", n)
+	}
+	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/access_token", map[string]any{"value": "tok-0079-legacy-zzzz"})
 	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/api_host", map[string]any{"value": "api.example.com"})
+
+	// a connector first seen with environments on a later load is new: never seeded, even with keys
+	exec("delete from rk_connector_env_seen where connector = 'pay_legacy'")
 	seed()
-	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "production" || r.JSON["set_by"] != "system:migration" {
-		t.Fatalf("seeded: %s", r.Body)
+	if r := active(); r["active"] != "sandbox" || r["set_by"] != nil {
+		t.Fatalf("new connector seeded: %v", r)
+	}
+	// it gains environments (seen without them before): production, as its stored host names
+	exec("update rk_connector_env_seen set environments = false where connector = 'pay_legacy'")
+	seed()
+	if r := active(); r["active"] != "production" || r["set_by"] != "system:migration" {
+		t.Fatalf("gained environments: %v", r)
 	}
 	if a := dump(t, e, "select data::text from rk_audit where kind = 'connector.environment'"); !strings.Contains(a, `"by": "migration"`) {
 		t.Fatalf("audit: %s", a)
 	}
-	// once seen, a later start leaves the org's choice alone, even after the owner switched back
-	e.must(200, "PUT", path, map[string]any{"environment": "sandbox"})
-	if err := seedEnvironments(ctx, e.s.DB, e.s.API.Engine.Reg(), e.s.API.Secrets); err != nil {
-		t.Fatal(err)
-	}
-	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "sandbox" {
-		t.Fatalf("seeded twice: %s", r.Body)
-	}
-	// a stored sandbox host keeps the default (nothing is stored); no host at all falls back to production
-	e.s.DB.Exec(ctx, "delete from rk_connector_environments")
-	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/api_host", map[string]any{"value": "https://api.sandbox.example.com/v1"})
+	// once: with the choice gone and the connector still recorded with environments, a later load seeds nothing
+	exec("delete from rk_connector_environments")
 	seed()
-	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "sandbox" || r.JSON["set_by"] != nil {
-		t.Fatalf("sandbox host: %s", r.Body)
+	if r := active(); r["active"] != "sandbox" || r["set_by"] != nil {
+		t.Fatalf("seeded twice: %v", r)
+	}
+	// the very first load (an empty table): keys from before environments existed are seeded; a stored sandbox base
+	// URL keeps the default, no host at all falls back to production
+	e.must(204, "PUT", "/api/v1/connectors/pay_legacy/auth/api_host", map[string]any{"value": "https://api.sandbox.example.com/v1"})
+	exec("delete from rk_connector_env_seen")
+	seed()
+	if r := active(); r["active"] != "sandbox" || r["set_by"] != nil {
+		t.Fatalf("sandbox host: %v", r)
 	}
 	e.must(204, "DELETE", "/api/v1/connectors/pay_legacy/auth/api_host", nil)
+	exec("delete from rk_connector_env_seen")
 	seed()
-	if r := e.must(200, "GET", path, nil); r.JSON["active"] != "production" {
-		t.Fatalf("no host: %s", r.Body)
+	if r := active(); r["active"] != "production" {
+		t.Fatalf("no host: %v", r)
+	}
+}
+
+// Review N1: a company connector created with environments by a change set is recorded at the reload that applies
+// it, so a later start (another seeding pass) never moves the org that set its keys meanwhile out of the sandbox.
+func TestSeedSkipsConnectorCreatedWithEnvironments(t *testing.T) {
+	e, _ := companyEnv(t, false)
+	text := strings.Replace(companyConnector, "name: x_test", "name: x_envpay", 1)
+	text = strings.Replace(text, "hosts: [api.example.com]", "hosts: [api.example.com, api2.example.com]\nenvironments:\n"+
+		"  - {name: sandbox, test: true, values: {h: api.example.com}}\n  - {name: production, values: {h: api2.example.com}}", 1)
+	id := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Pembayaran", "ops": []any{flowOp("connectors/x_envpay.rk", text)}}).JSON["id"].(string)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/validate", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/preview", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/approve", map[string]any{"note": "ok"})
+	if ap := e.must(200, "POST", "/api/v1/changesets/"+id+"/apply", nil).JSON; ap["status"] != "applied" {
+		t.Fatalf("apply: %v", ap)
+	}
+	if n := strings.TrimSpace(dump(t, e, "select environments::text from rk_connector_env_seen where connector = 'x_envpay'")); n != "true" {
+		t.Fatalf("not recorded at reload: %q", n)
+	}
+	e.must(204, "PUT", "/api/v1/connectors/x_envpay/auth/access_token", map[string]any{"value": "tok-0079-envpay-zzzz"})
+	// a restart: the start-up seeding pass
+	if err := seedEnvironments(context.Background(), e.s.DB, e.s.API.Engine.Reg(), e.s.API.Secrets); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.must(200, "GET", "/api/v1/connectors/x_envpay/environment", nil).JSON; r["active"] != "sandbox" || r["set_by"] != nil {
+		t.Fatalf("after the restart: %v", r)
+	}
+}
+
+// Review N5: one connector that fails to seed does not stop the others; the error names it.
+func TestSeedEnvironmentsGoesOnAfterAFailure(t *testing.T) {
+	e := envConnectorEnv(t)
+	envs := []any{map[string]any{"name": "sandbox", "test": true, "values": map[string]any{"h": "sb.example.com"}},
+		map[string]any{"name": "production", "values": map[string]any{"h": "api.example.com"}}}
+	reg := &meta.Registry{Connectors: map[string]*rk.Doc{
+		"a_fail": {Data: map[string]any{"environments": envs}},
+		"b_ok":   {Data: map[string]any{"environments": envs}},
+	}}
+	real := seedOne
+	t.Cleanup(func() { seedOne = real })
+	seedOne = func(ctx context.Context, db *pg.Pool, sec *secrets.Service, name string, envs []meta.Environment, first bool) error {
+		if name == "a_fail" {
+			return errors.New("boom")
+		}
+		return real(ctx, db, sec, name, envs, first)
+	}
+	err := seedEnvironments(context.Background(), e.s.DB, reg, e.s.API.Secrets)
+	if err == nil || !strings.Contains(err.Error(), "connector a_fail: boom") {
+		t.Fatalf("error: %v", err)
+	}
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_connector_env_seen where connector = 'b_ok'")); n != "1" {
+		t.Fatalf("b_ok not recorded after a_fail failed: %s", n)
 	}
 }

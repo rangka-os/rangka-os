@@ -871,6 +871,11 @@ func (s *Server) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// contract 0079 §2: record the connectors' environments before the new registry runs, so a connector a change set
+	// created with environments is known as new and never seeded later
+	if err := seedEnvironments(ctx, s.DB, reg, s.API.Secrets); err != nil {
+		s.Cfg.Logf("connectors: environments: %v", err)
+	}
 	s.Engine.SetRegistry(reg)
 	// contract 0107 §8: records move to their mapped workflow states on the new registry, within the step's own budget;
 	// what is left moves on the next load or tick (the step is idempotent), so a failure does not fail the reload

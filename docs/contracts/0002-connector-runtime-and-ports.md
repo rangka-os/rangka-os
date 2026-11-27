@@ -180,3 +180,16 @@ joined without a separator. Midtrans signs a payment notification with
   that is not a GET (`confirm_invalid`, `unknown_action`): a webhook never makes the kernel write to the vendor. A
   flow that records money still holds the signed id in a unique record (rangka-apps `gateway_ref_claim`).
 - Outgoing calls are not signed this way (Midtrans uses Basic auth). No timestamp window, as above.
+
+## Refinements (28 Nov 2026): verify fails closed
+
+- **A `verify:` block that declares no usable check refuses every request.** Before, a block the kernel did not
+  recognise (empty, null, an unknown key such as a typo `signatur:`, `header` without `equals`, `equals` alone,
+  `challenge` alone, a `signature` that is not a map) fell through and every unauthenticated POST was accepted. Now the
+  kernel answers 401 and audits the refusal as `webhook_refused`, like any other refusal. A `signature` that is not a
+  map, or a `header` / `equals` pair with either half missing or empty, is refused even next to another check.
+- A trigger with **no `verify:` key at all** stays unverified, as before: the `confirm:` connectors rely on it.
+- An empty secret value is never accepted: it cannot match an empty header, and it is never used as an HMAC key.
+- **Validator** (Go and `rangka_validate.py`): `verify_none` for a block with no usable check, `verify_field` for
+  `header` without `equals` or `equals` without `header`. The schema closes `verify` to `signature` (an object),
+  `header`, `equals` and `challenge`.

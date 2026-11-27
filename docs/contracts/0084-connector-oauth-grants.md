@@ -148,8 +148,8 @@ auth:
   was downloaded.
 - `iss`, `sub`, `aud` and string `claims` take `{auth.<field>}` (not secret) and `{settings.<name>}`. `claims` may
   not set `iss`, `sub`, `aud`, `iat`, `exp` or `jti` (`oauth2_assertion_invalid`).
-- `key_id` names an auth field that is not secret: the kid is sent in the JWT header (`oauth2_assertion_invalid`;
-  at send time `private_key_sent`, nothing sent).
+- `key_id` may not name a secret field, since the kid is sent in the JWT header: a secret `key_id` (the assertion key
+  included) is `oauth2_assertion_invalid` in the validators and `private_key_sent` at send time (nothing sent).
 - The assertion key never leaves the kernel: it may not appear as `{auth.<field>}` in an action request, `auth.sign`
   (`headers`, `lines`), `mail:`, `token_params`, `token_headers`, `token_sign` or the assertion's `iss`, `sub`, `aud`
   and claims (`private_key_sent`, 0077 §4). The kernel refuses it at send time in each of these too (`private_key_sent`,
@@ -171,10 +171,12 @@ auth:
   invalidated, and the connector ends `needs_auth`. The kernel audits `connector.oauth2_rotation_memory_only` each time
   it keeps one, so the owner updates the binding (or moves to the `db` driver).
 - **A token is bound to its account.** The kernel fingerprints (SHA-256, in memory only) the values of every auth
-  field of the connector except `access_token`, `expires_at` and `refresh_token`: the tenant, the host, the client id
-  and secret, the assertion key. It records, per (org, connector), the token it obtained and that fingerprint. Before a
-  call, a current token that is the recorded one but whose fingerprint differs from the fields' values now is due at
-  once: a new token is obtained for the new tenant, host, client or key, and a failure leaves the call failing, never
+  field of the connector except `access_token`, `expires_at` and `refresh_token` (the tenant, the host, the client id
+  and secret, the assertion key), and of every `{settings.x}` the token request names (`token_url`, `scope`,
+  `audience`, `resource`, `token_params`, `token_headers`, `token_sign`, the assertion). It records, per
+  (org, connector), the token it obtained and that fingerprint. Before a call, a current token that is the recorded
+  one but whose fingerprint differs from the values now is due at once: a new token is obtained for the new tenant,
+  host, client, key or setting, and a failure leaves the call failing, never
   sending the old one. The record lives in the instance's memory: under `db` a token obtained by another instance (or
   before a restart) is not recorded, so it is used until it expires or is refused; 0082's `account` binding on the
   secret row closes that (merge order below).

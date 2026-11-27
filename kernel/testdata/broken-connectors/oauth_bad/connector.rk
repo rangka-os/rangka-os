@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084: client_credentials with Basic but no client_secret field, access_token required, no expires_at,
+# placeholders that name a secret, an unknown field, an input, an undeclared setting and a templated host without
+# hosts:, an assertion on the wrong grant, a token_sign key that is not secret
+name: oauth_bad
+label: {id: OAuth bad}
+summary: {id: Grant OAuth2 yang salah tulis.}
+version: 1.0.0
+auth:
+  type: oauth2
+  grant: client_credentials
+  client_auth: basic
+  token_url: 'https://{auth.region}.example.com/{auth.tenant_key}/{input.tenant}/{auth.nofield}/token'
+  scope: '{auth.client_secret} {settings.nope}'
+  audience: '{auth.missing}'
+  resource: '{request.id}'
+  token_params: {extra: '{auth.access_token}', bad: '{auth.ghost}'}
+  token_headers: {X-Org: '{settings.org}'}
+  token_sign: {key: client_id, header: X-Sig, lines: ['{auth.client_id}']}
+  assertion: {key: client_id}
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: region, label: {id: Region}}
+    - {name: tenant_key, label: {id: Tenant key}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true}
+settings:
+  - {name: org, default: "'kopi'"}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.example.com/me}

@@ -1516,6 +1516,142 @@ def check_small_gaps(rep, p, c, secret):
         rep.add("error", p, "auth/basic/username", "basic_invalid", "auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)")
 
 
+OAUTH_KEYS = ("grant", "scope", "audience", "resource", "client_auth", "token_body", "token_params", "token_headers",
+              "token_sign", "token_response", "assertion")
+
+
+def check_oauth_grants(rep, p, c):
+    """Contract 0084 §5 (kernel meta oauthGrants): the grant keys of auth.type oauth2, the fields each grant needs, the
+    token fields the kernel writes, the placeholders of the token request and the assertion, and the assertion key
+    (secret, never sent). A connector that uses none of the keys is left as before."""
+    auth = c.get("auth")
+    if not isinstance(auth, dict) or not any(k in auth for k in OAUTH_KEYS):
+        return
+    if auth.get("type") != "oauth2":
+        for k in OAUTH_KEYS:
+            if k in auth:
+                rep.add("error", p, f"auth/{k}", "oauth2_grant_invalid", f"auth.{k} is for auth.type oauth2 (contract 0084 §1)")
+        return
+    fields = {}
+    for f in auth.get("fields") if isinstance(auth.get("fields"), list) else []:
+        if isinstance(f, dict) and isinstance(f.get("name"), str):
+            fields[f["name"]] = f
+    set_names = {s["name"] for s in (c.get("settings") if isinstance(c.get("settings"), list) else [])
+                 if isinstance(s, dict) and isinstance(s.get("name"), str)}
+
+    def secret(n):
+        return n in fields and fields[n].get("secret") is True
+    grant = auth.get("grant") if isinstance(auth.get("grant"), str) and auth.get("grant") else "refresh_token"
+    ca = auth.get("client_auth") if isinstance(auth.get("client_auth"), str) and auth.get("client_auth") else "post"
+    has_assertion = "assertion" in auth
+    if has_assertion and grant != "jwt_bearer":
+        rep.add("error", p, "auth/assertion", "oauth2_grant_invalid", "auth.assertion is for grant jwt_bearer (contract 0084 §2)")
+    if grant == "jwt_bearer" and not has_assertion:
+        rep.add("error", p, "auth/grant", "oauth2_grant_invalid", "grant jwt_bearer needs auth.assertion (contract 0084 §2)")
+    need = []
+    if grant == "refresh_token":
+        need.append("refresh_token")
+    if ca in ("post", "basic"):
+        need.append("client_id")
+    if ca == "basic" or (grant == "client_credentials" and ca == "post"):
+        need.append("client_secret")
+    for n in need:
+        if n not in fields:
+            rep.add("error", p, "auth/fields", "oauth2_grant_invalid", f'grant {grant} with client_auth {ca} needs the auth field "{n}" (contract 0084 §1)')
+    if grant in ("client_credentials", "jwt_bearer"):
+        f = fields.get("access_token")
+        if f is None or f.get("secret") is not True or f.get("required") is not False:
+            rep.add("error", p, "auth/fields", "oauth2_token_field", f"grant {grant}: the kernel writes access_token; declare {{name: access_token, secret: true, required: false}} (contract 0084 §3)")
+        f = fields.get("expires_at")
+        if f is None or f.get("required") is not False:
+            rep.add("error", p, "auth/fields", "oauth2_token_field", f"grant {grant}: the kernel writes expires_at; declare {{name: expires_at, required: false}} (contract 0084 §3)")
+    as_ = auth.get("assertion") if isinstance(auth.get("assertion"), dict) else None
+    raw_key = as_.get("key") if as_ is not None and isinstance(as_.get("key"), str) else ""
+    key = raw_key.removeprefix("auth.")
+
+    def check(where, text, secret_ok):
+        for ph in re.findall(r"\{[^{}]*\}", text):
+            head, _, name = ph[1:-1].partition(".")
+            if head == "auth" and key and name == key:
+                continue
+            if head == "auth" and name not in fields:
+                reason = f'"{ph}" names no auth field'
+            elif head == "auth" and secret(name) and not secret_ok:
+                reason = f'"{ph}" is a secret field, which may not go there'
+            elif head == "auth":
+                continue
+            elif head == "settings" and name not in set_names:
+                reason = f'"{ph}" names no setting'
+            elif head == "settings":
+                continue
+            else:
+                reason = f'"{ph}" is not {{auth.<field>}} or {{settings.<name>}}'
+            rep.add("error", p, f"auth/{where}", "oauth2_placeholder", f"auth.{where.replace('/', '.')}: {reason} (contract 0084 §1)")
+    tu = auth.get("token_url")
+    if isinstance(tu, str):
+        hosts = isinstance(c.get("hosts"), list)
+        host = url_host(tu)
+        for ph in re.findall(r"\{[^{}]*\}", tu):
+            head, _, name = ph[1:-1].partition(".")
+            if head != "auth":
+                reason = f'"{ph}" is not {{auth.<field>}}'
+            elif name not in fields:
+                reason = f'"{ph}" names no auth field'
+            elif secret(name):
+                reason = f'"{ph}" is a secret field, which may not go there'
+            elif ph.lower() in host and not hosts:
+                reason = f'"{ph}" is in the host: declare hosts:'
+            else:
+                continue
+            rep.add("error", p, "auth/token_url", "oauth2_placeholder", f"auth.token_url: {reason} (contract 0084 §1)")
+    for k in ("scope", "audience", "resource"):
+        if isinstance(auth.get(k), str):
+            check(k, auth[k], False)
+    for block in ("token_params", "token_headers"):
+        m = auth.get(block) if isinstance(auth.get(block), dict) else {}
+        for k in sorted(m):
+            if isinstance(m[k], str):
+                check(f"{block}/{k}", m[k], True)
+    if as_ is not None:
+        for k in ("iss", "sub", "aud"):
+            if isinstance(as_.get(k), str):
+                check(f"assertion/{k}", as_[k], False)
+        claims = as_.get("claims") if isinstance(as_.get("claims"), dict) else {}
+        for k in sorted(claims):
+            if isinstance(claims[k], str):
+                check(f"assertion/claims/{k}", claims[k], False)
+        kid = as_.get("key_id")
+        if isinstance(kid, str) and kid.removeprefix("auth.") not in fields:
+            rep.add("error", p, "auth/assertion/key_id", "oauth2_assertion_invalid", f'auth.assertion.key_id "{kid}" names no auth field (contract 0084 §2)')
+        for r in ("aud", "exp", "iat", "iss", "jti", "sub"):
+            if r in claims:
+                rep.add("error", p, f"auth/assertion/claims/{r}", "oauth2_assertion_invalid", f"auth.assertion.claims may not set {r}: the kernel sets it (contract 0084 §2)")
+        if raw_key and not secret(key):
+            rep.add("error", p, "auth/assertion/key", "sign_key_not_secret", f'auth.assertion.key "{raw_key}" must name a secret auth field (contract 0084 §2)')
+    ts = auth.get("token_sign") if isinstance(auth.get("token_sign"), dict) else None
+    if ts is not None and isinstance(ts.get("key"), str) and ts.get("key") and not secret(ts["key"].removeprefix("auth.")):
+        rep.add("error", p, "auth/token_sign/key", "sign_key_not_secret", f'auth.token_sign.key "{ts["key"]}" must name a secret auth field (contract 0084 §1)')
+    if not key:
+        return
+
+    def sent(where, x):
+        if any("{auth." + key + "}" in t for t in _strings(x)):
+            rep.add("error", p, where, "private_key_sent", f'auth.assertion.key "{key}" is a private key and is never sent: remove {{auth.{key}}} (contract 0084 §2)')
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        sent(f"actions/{i}/request", a.get("request") if isinstance(a, dict) else None)
+    for block in ("token_params", "token_headers"):
+        m = auth.get(block) if isinstance(auth.get(block), dict) else {}
+        for k in sorted(m):
+            sent(f"auth/{block}/{k}", m[k])
+    if ts is not None:
+        sent("auth/token_sign", {"headers": ts.get("headers"), "lines": ts.get("lines")})
+    for k in ("iss", "sub", "aud"):
+        sent(f"auth/assertion/{k}", as_.get(k))
+    claims = as_.get("claims") if isinstance(as_.get("claims"), dict) else {}
+    for k in sorted(claims):
+        sent(f"auth/assertion/claims/{k}", claims[k])
+
+
 def check_secret_hosts(rep, p, c):
     """Contract 0017 §1, §5: a secret field has no default; an action carries a secret only in headers (the query
     string with allow_secret_in: [query], as a warning), uses https and, when the connector declares hosts:, sends it
@@ -2187,6 +2323,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_certification(rep, p, cn, c)
             check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
+            check_oauth_grants(rep, p, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
             check_request_bodies(rep, p, cn, c)

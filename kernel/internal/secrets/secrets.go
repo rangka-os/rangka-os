@@ -35,6 +35,8 @@ var (
 	ErrKeyMissing     = errors.New("secrets_key_missing")
 	ErrUnknownField   = errors.New("unknown_field")
 	ErrEmptyValue     = errors.New("empty_value")
+	// ErrAccountHostFirst is a secret set while a host field of the connector is unset (contract 0082 §5).
+	ErrAccountHostFirst = errors.New("account_host_first")
 )
 
 // Field is one auth field of a connector, as declared in connector.rk.
@@ -401,11 +403,20 @@ func (s *Service) SetFrom(ctx context.Context, org, connector, field, value, act
 	if s.KEK == nil {
 		return Status{}, ErrKeyMissing
 	}
+	repoint, err := s.accountHostWrite(ctx, org, connector, field, value, f.Secret)
+	if err != nil {
+		return Status{}, err
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return Status{}, err
 	}
 	defer tx.Rollback(ctx)
+	if repoint {
+		if err := s.dropAccountSecrets(ctx, tx, org, connector, actor, source); err != nil {
+			return Status{}, err
+		}
+	}
 	// one writer per (org, connector, field) at a time, so versions do not collide
 	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 17))", org+"|"+connector+"|"+field); err != nil {
 		return Status{}, err
@@ -484,6 +495,12 @@ func (s *Service) DeleteFrom(ctx context.Context, org, connector, field, actor, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// a host field going away takes the secrets of its account with it (contract 0082 §5)
+	if s.isHostField(connector, field) {
+		if err := s.dropAccountSecrets(ctx, tx, org, connector, actor, source); err != nil {
+			return err
+		}
+	}
 	res, err := tx.Query(ctx, "delete from rk_secrets where org_id = $1 and connector = $2 and field = $3 returning version", org, connector, field)
 	if err != nil {
 		return err
@@ -505,6 +522,87 @@ func (s *Service) DeleteFrom(ctx context.Context, org, connector, field, actor, 
 		return err
 	}
 	s.forget(org, connector)
+	return nil
+}
+
+// connectorData is the connector's raw definition (nil when unknown).
+func (s *Service) connectorData(connector string) map[string]any {
+	if c := s.Reg().Connectors[connector]; c != nil {
+		return meta.AsMap(c.Data)
+	}
+	return nil
+}
+
+func (s *Service) isHostField(connector, field string) bool {
+	_, ok := meta.HostFieldRule(s.connectorData(connector), field)
+	return ok
+}
+
+// accountHostWrite is contract 0082 §5 before a value is stored: a host field's value must fit its pattern
+// (meta.ErrAccountHostInvalid), a secret waits for every host field (ErrAccountHostFirst), and repoint says that a
+// host field that had another value moves the connector to another account, so its secrets must go.
+func (s *Service) accountHostWrite(ctx context.Context, org, connector, field, value string, secret bool) (repoint bool, err error) {
+	c := s.connectorData(connector)
+	if rule, ok := meta.HostFieldRule(c, field); ok {
+		if _, err := rule.Resolve(value); err != nil {
+			return false, err
+		}
+		prev, had, err := s.Value(ctx, org, connector, field)
+		if err != nil {
+			return false, err
+		}
+		return had && !strings.EqualFold(prev, value), nil
+	}
+	if !secret || generated(c, field) {
+		return false, nil
+	}
+	for _, hf := range meta.HostFields(c) {
+		if _, have, err := s.Value(ctx, org, connector, hf); err != nil {
+			return false, err
+		} else if !have {
+			return false, fmt.Errorf("%w: set %s first", ErrAccountHostFirst, hf)
+		}
+	}
+	return false, nil
+}
+
+func generated(c map[string]any, field string) bool {
+	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
+		if f := meta.AsMap(x); meta.Str(f, "name") == field {
+			return f["generate"] == true
+		}
+	}
+	return false
+}
+
+// dropAccountSecrets deletes every version of the connector's secret fields (not generated ones) for org in tx and
+// audits secret.delete for each, with reason account_host_changed (contract 0082 §5).
+func (s *Service) dropAccountSecrets(ctx context.Context, tx pg.Querier, org, connector, actor, source string) error {
+	for _, f := range Fields(s.Reg(), connector) {
+		if !f.Secret || generated(s.connectorData(connector), f.Name) {
+			continue
+		}
+		res, err := tx.Query(ctx, "delete from rk_secrets where org_id = $1 and connector = $2 and field = $3 returning version", org, connector, f.Name)
+		if err != nil {
+			return err
+		}
+		if len(res.Rows) == 0 {
+			continue
+		}
+		var version int64
+		for _, r := range res.Rows {
+			if v := toInt(r[0]); v > version {
+				version = v
+			}
+		}
+		data := map[string]any{"connector": connector, "field": f.Name, "version": version, "reason": "account_host_changed"}
+		if source == ByHost {
+			data["by"] = ByHost
+		}
+		if err := store.Audit(ctx, tx, org, actor, "secret.delete", "connector/"+connector, "secret "+f.Name+" deleted: the account host changed", data); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -547,6 +547,10 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			return nil, hosts.refuse(connector, action, out.Host)
 		}
 	}
+	if account && u.Host != strings.ToLower(u.Host) {
+		u.Host = strings.ToLower(u.Host) // the request goes to the resolved host as it is written (contract 0082 §2)
+		out.URL = u.String()
+	}
 	return out, nil
 }
 

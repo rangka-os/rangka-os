@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -179,6 +180,10 @@ func secretsFail(w http.ResponseWriter, err error) bool {
 		writeError(w, 409, "secrets_key_missing", "Kernel belum punya kunci enkripsi (RANGKA_MASTER_KEY); jalankan rangka keygen lalu mulai ulang.")
 	case errors.Is(err, secrets.ErrUnknownField):
 		writeError(w, 404, "unknown_field", "Penghubung ini tidak punya field itu.")
+	case errors.Is(err, meta.ErrAccountHostInvalid): // contract 0082 §2: the value is a host name, never a secret
+		writeError(w, 400, "account_host_invalid", "Alamat akun tidak sah: "+strings.TrimPrefix(err.Error(), "account_host_invalid: "))
+	case errors.Is(err, secrets.ErrAccountHostFirst): // contract 0082 §5
+		writeError(w, 409, "account_host_first", "Isi dulu alamat akun penghubung ini, baru kuncinya ("+strings.TrimPrefix(err.Error(), "account_host_first: ")+").")
 	case errors.Is(err, secrets.ErrEmptyValue):
 		writeError(w, 400, "empty_value", "Nilai tidak boleh kosong; untuk menghapus pakai DELETE.")
 	default:

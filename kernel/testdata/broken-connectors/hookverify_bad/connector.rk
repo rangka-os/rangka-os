@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# verify_message, verify_parse, verify_timestamp, verify_handshake, verify_field, sign_key_not_secret: webhook bodies,
+# signed messages, freshness, replay, body values and handshakes (contract 0086)
+name: hookverify_bad
+label: {id: Hook verify bad}
+summary: {id: Verifikasi webhook yang salah bentuk.}
+version: 1.0.0
+hosts: [api.example.com]
+auth:
+  type: basic
+  fields:
+    - {name: signing_secret, label: {id: Signing secret}, secret: true}
+    - {name: client_state, label: {id: Client state}}
+    - {name: public_key, label: {id: Public key}}
+triggers:
+  # an unknown placeholder, {form.sorted} on a JSON body, {signature} outside replay, message with lines
+  - name: bad_message
+    via: webhook
+    verify:
+      signature:
+        header: X-Sig
+        key: signing_secret
+        message: '{request.body}{form.sorted}{signature}'
+        lines: ['{request.method}']
+  # a body field of a text body, replay without max_age
+  - name: text_fields
+    via: webhook
+    body: text
+    verify:
+      signature: {header: X-Sig, key: signing_secret, message: '{body.id}.{body.raw}', replay: '{body.raw}'}
+  # parse without a signature role, an unknown role, an empty pair, with a prefix; a timestamp from both sources
+  - name: bad_parse
+    via: webhook
+    verify:
+      signature:
+        header: X-Sig
+        key: signing_secret
+        prefix: 'v1='
+        parse: {pair: '', keys: {t: timestamp, v1: digest}}
+        timestamp: '{header.X-Time}'
+        message: '{timestamp}.{body.raw}'
+  # max_age over 24h and without a timestamp; a timestamp that is not one placeholder
+  - name: bad_window
+    via: webhook
+    verify:
+      signature: {header: X-Sig, key: signing_secret, max_age: 48h}
+  - name: bad_timestamp
+    via: webhook
+    verify:
+      signature: {header: X-Sig, key: signing_secret, timestamp: 'at {header.X-Time}', max_age: 5m}
+  # field without equals; field with header; equals not a secret
+  - name: no_equals
+    via: webhook
+    verify: {field: 'value[].clientState'}
+  - name: plain_state
+    via: webhook
+    verify: {field: 'value[].clientState', equals: client_state, header: X-State}
+  # a public key need not be secret (no error); a body field signature with a header
+  - name: ecdsa_ok
+    via: webhook
+    verify:
+      signature: {header: X-Sig, alg: ecdsa-sha256, key: public_key, message: '{header.X-Time}{body.raw}'}
+  - name: field_header
+    via: webhook
+    verify:
+      signature: {field: sig.value, header: X-Sig, key: signing_secret, message: '{body.raw}'}
+  # a handshake answering a secret, reading the body unsigned, a signed GET, with verify.challenge, on a poll
+  - name: leaky_handshake
+    via: webhook
+    handshake:
+      when: has(query.token) && body.type == 'x'
+      signed: false
+      respond: {body: '{auth.signing_secret}{body.challenge}', headers: {X-Echo: '{query.x}{secret.y}'}}
+    verify: {challenge: "hub.verify_token == auth.signing_secret"}
+  - name: signed_get
+    via: webhook
+    handshake:
+      signed: true
+      when: body.type == 'url_verification'
+  - name: polled
+    via: poll
+    action: ping
+    handshake: {when: 'true'}
+actions:
+  - name: ping
+    request: {method: GET, url: https://api.example.com/ping}

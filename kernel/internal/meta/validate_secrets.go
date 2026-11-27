@@ -42,6 +42,11 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	}
 	for i, x := range asList(c["triggers"]) {
 		if sg := asMap(asMap(asMap(x)["verify"])["signature"]); sg != nil {
+			// a public key (contract 0086 §5) need not be a secret
+			if alg, _ := sg["alg"].(string); alg == "ecdsa-sha256" || alg == "rsa-sha256" {
+				v.bodySignature(d, fmt.Sprintf("triggers/%d/verify/signature", i), sg)
+				continue
+			}
 			if k, _ := sg["key"].(string); k != "" && !isSecret(strings.TrimPrefix(k, "auth.")) {
 				v.rep.extra("error", d.Path, fmt.Sprintf("triggers/%d/verify/signature/key", i), "sign_key_not_secret", fmt.Sprintf(`verify.signature.key "%s" must name a secret auth field (contract 0002)`, k))
 			}
@@ -603,6 +608,7 @@ func (v *validator) pollTriggers(d *rk.Doc, c map[string]any) {
 		}
 	}
 	v.confirmTriggers(d, c)
+	v.webhookVerify(d, c)
 }
 
 // confirmTriggers (contract 0002, refinement of 19 Nov 2026; check_confirm_triggers in rangka_validate.py): a webhook
@@ -666,7 +672,17 @@ var (
 func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 	_, hasField := sg["field"]
 	_, hasConcat := sg["concat"]
+	_, hasMsg := sg["message"]
 	if !hasField && !hasConcat {
+		return
+	}
+	if !hasConcat && hasMsg {
+		// field + message: an HMAC or public-key signature carried in the body (contract 0086 §3)
+		for _, k := range []string{"header", "lines"} {
+			if _, has := sg[k]; has {
+				v.rep.extra("error", d.Path, where+"/"+k, "verify_body_signature", fmt.Sprintf("a body signature (field) takes no %s (contract 0086)", k))
+			}
+		}
 		return
 	}
 	field, _ := sg["field"].(string)
@@ -680,7 +696,7 @@ func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 		}
 	}
 	if field == "" || !isList || len(parts) == 0 || !texts || key == "" {
-		v.rep.extra("error", d.Path, where, "verify_body_signature", "a body signature needs field, concat (a list of text parts) and key (contract 0002)")
+		v.rep.extra("error", d.Path, where, "verify_body_signature", "a body signature needs field, key and either concat (a list of text parts) or message (contracts 0002, 0086)")
 		return
 	}
 	for _, k := range []string{"header", "lines"} {
@@ -688,8 +704,8 @@ func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 			v.rep.extra("error", d.Path, where+"/"+k, "verify_body_signature", fmt.Sprintf("a body signature (field, concat) takes no %s (contract 0002)", k))
 		}
 	}
-	if alg, _ := sg["alg"].(string); alg != "" && alg != "sha1" && alg != "sha256" && alg != "sha512" {
-		v.rep.extra("error", d.Path, where+"/alg", "verify_body_signature", fmt.Sprintf(`a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "%s" (contract 0002)`, alg))
+	if alg, _ := sg["alg"].(string); alg != "" && alg != "sha1" && alg != "sha256" && alg != "sha512" && alg != "md5" {
+		v.rep.extra("error", d.Path, where+"/alg", "verify_body_signature", fmt.Sprintf(`a body signature is a plain hash of the parts: alg sha1, sha256, sha512 or md5, not "%s" (contract 0002)`, alg))
 	}
 	if enc, _ := sg["encoding"].(string); enc != "" && enc != "hex" && enc != "base64" {
 		v.rep.extra("error", d.Path, where+"/encoding", "verify_body_signature", fmt.Sprintf(`a body signature is hex or base64, not "%s" (contract 0002)`, enc))

@@ -27,7 +27,8 @@ Builds on: 0002 (webhook triggers, canonical-line and body-field signatures, con
     back as `text/plain` within 10 s; Dropbox wants its GET `challenge` echoed with `X-Content-Type-Options:
     nosniff`; Slack signs a `url_verification` POST and wants `challenge` back; Lalamove's first connection test is
     an empty POST that must answer 200;
-  - **a public-key signature**: SendGrid (ECDSA P-256, a public key the owner pastes);
+  - **a public-key signature**: SendGrid (ECDSA P-256, a public key the owner pastes), DANA and ShopeePay (SNAP BI
+  SHA256withRSA);
   - **certificate fetching**: Amazon SNS (SES events), PayPal; **a verification postback**: PayPal; **JWT**:
     Microsoft Teams bots.
 
@@ -89,6 +90,7 @@ verify:
   | `{request.method}` | `POST` |
   | `{request.url}` | the public URL the vendor called: the site's public address (`system.rk` `auth.issuer`, else the request's own scheme and host) followed by the path and query exactly as received |
   | `{request.target}` | the path as received (no query) |
+  | `{request.body_sha256_hex}` | lower-case hex SHA-256 of the raw body (SNAP BI: DANA, ShopeePay) |
   | `{form.sorted}` | `form` only: every field sorted by name (byte order), each written as name + value, a repeated name once per value with its values sorted; nothing between (Twilio) |
   | `{timestamp}` | the timestamp text as received (§4) |
   | `{auth.<field>}` | an org auth field (any accepted version for the key itself) |
@@ -106,7 +108,7 @@ verify:
   {v1: signature}}`. `parse` and `prefix` do not go together.
 - `key_encoding`: `text` (default), `hex` (Adyen) or `base64` (Svix), applied after `key_prefix` (`whsec_`) is
   removed. A key that does not decode refuses the webhook (401, `key is not hex`), audited.
-- `alg`: `hmac-sha256` (default), `hmac-sha1`, `hmac-sha512`, `ecdsa-sha256` (§5). `encoding` of the signature: `hex`
+- `alg`: `hmac-sha256` (default), `hmac-sha1`, `hmac-sha512`, `ecdsa-sha256` or `rsa-sha256` (§5). `encoding` of the signature: `hex`
   (default, either case) or `base64`.
 - Every accepted version of the key is tried, and every candidate signature, in constant time (0017 §8).
 
@@ -133,11 +135,14 @@ verify:
 - Refusals are audited as `webhook_refused` with the reason only; the raw body, headers and signature are never
   logged or audited.
 
-### 5. Public-key signatures (`alg: ecdsa-sha256`)
+### 5. Public-key signatures (`alg: ecdsa-sha256`, `alg: rsa-sha256`)
 - SendGrid signs `timestamp + body` with ECDSA P-256 / SHA-256 (`X-Twilio-Email-Event-Webhook-Signature`, base64
-  ASN.1 DER; `-Timestamp`). `key` names the auth field holding the vendor's **public** key (PEM, or base64 DER as
-  SendGrid shows it). A public key need not be a secret field (`sign_key_not_secret` does not apply); `key_encoding`
-  and `key_prefix` do not apply. `encoding` is `base64` (default for this alg) or `hex`.
+  ASN.1 DER; `-Timestamp`). SNAP BI notifications (DANA, ShopeePay) sign
+  `<METHOD>:<url>:<hex sha256 of the body>:<X-TIMESTAMP>` with SHA256withRSA (PKCS #1 v1.5).
+- `key` names the auth field holding the vendor's **public** key (PEM, or base64 DER as SendGrid and DANA show it;
+  RSA as PKIX or PKCS #1). A public key need not be a secret field (`sign_key_not_secret` does not apply);
+  `key_encoding` and `key_prefix` do not apply. `encoding` is `base64` (default for these algs) or `hex`; no short
+  prefix is stripped. A key that does not parse is 401 (`public key does not parse`).
 - RSA verification against a certificate fetched at request time (Amazon SNS, PayPal's `PAYPAL-CERT-URL`) is **out
   of scope**: it needs pinned certificate hosts, a certificate cache and chain checks, and a fetch the sender
   controls; a separate contract.
@@ -189,7 +194,9 @@ verify:
 ### 9. Validator
 Both validators (Go and `tools/rangka_validate.py`), same codes and messages. Schema: trigger `body`, `handshake`;
 `verify.field`; `verify.signature.{message, parse, timestamp, timestamp_format, max_age, replay, key_encoding,
-key_prefix}`, `alg: ecdsa-sha256`, concat alg `md5`.
+key_prefix}`, `alg: ecdsa-sha256 | rsa-sha256`, concat alg `md5`. `verify` and `verify.signature` stay open
+objects: catalogue connectors park keys the kernel does not read there (`payload:`, `public_key:`) and fail closed
+(401) until they move to `message:`; the listed keys are typed.
 - `verify_message`: an unknown placeholder in `message`, `timestamp` or `replay`; `{form.sorted}` without `body:
   form`; `{body.<path>}` with `body: text` or `none`; `{signature}` outside `replay`; `message` with `lines` or
   `concat`.
@@ -201,8 +208,8 @@ key_prefix}`, `alg: ecdsa-sha256`, concat alg `md5`.
   naming `auth.` or (without `signed: true`) `body.`; `when` reading `body` without `signed: true`;
   `handshake` together with `verify.challenge`.
 - `verify_field`: `verify.field` without `equals`, or with `header`.
-- `sign_key_not_secret` applies to `verify.signature.key` except with `alg: ecdsa-sha256`, and to `verify.equals`
-  with `field`.
+- `sign_key_not_secret` applies to `verify.signature.key` except with `alg: ecdsa-sha256` or `rsa-sha256`, and to
+  `verify.equals` with `field`.
 - `verify_body_signature` now accepts `field` with `message` (an HMAC or ECDSA), and `md5` for `concat`.
 
 ### 10. Answers

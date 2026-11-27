@@ -1357,21 +1357,27 @@ def check_host_connector(rep, p, cn, c):
 def check_body_signature(rep, p, where, sg):
     """Contract 0002, refinement of 19 Nov 2026 (body-field signatures): field, concat and key come together, without
     header or lines; the hash is plain (no hmac- alg); concat uses the key, since a hash without the secret can be
-    computed by anyone; a part's placeholders are {body.<path>} and {auth.<field>}."""
+    computed by anyone; a part's placeholders are {body.<path>} and {auth.<field>}. Contract 0086 §3: field with
+    message (no concat) is an HMAC or public-key signature carried in the body."""
     if "field" not in sg and "concat" not in sg:
+        return
+    if "concat" not in sg and "message" in sg:
+        for k in ("header", "lines"):
+            if k in sg:
+                rep.add("error", p, f"{where}/{k}", "verify_body_signature", f"a body signature (field) takes no {k} (contract 0086)")
         return
     field = sg.get("field") if isinstance(sg.get("field"), str) else ""
     key = (sg.get("key") if isinstance(sg.get("key"), str) else "").strip().removeprefix("auth.")
     parts = sg.get("concat")
     if not field or not isinstance(parts, list) or not parts or not all(isinstance(x, str) for x in parts) or not key:
-        rep.add("error", p, where, "verify_body_signature", "a body signature needs field, concat (a list of text parts) and key (contract 0002)")
+        rep.add("error", p, where, "verify_body_signature", "a body signature needs field, key and either concat (a list of text parts) or message (contracts 0002, 0086)")
         return
     for k in ("header", "lines"):
         if k in sg:
             rep.add("error", p, f"{where}/{k}", "verify_body_signature", f"a body signature (field, concat) takes no {k} (contract 0002)")
     alg = sg.get("alg")
-    if isinstance(alg, str) and alg and alg not in ("sha1", "sha256", "sha512"):
-        rep.add("error", p, f"{where}/alg", "verify_body_signature", f'a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "{alg}" (contract 0002)')
+    if isinstance(alg, str) and alg and alg not in ("sha1", "sha256", "sha512", "md5"):
+        rep.add("error", p, f"{where}/alg", "verify_body_signature", f'a body signature is a plain hash of the parts: alg sha1, sha256, sha512 or md5, not "{alg}" (contract 0002)')
     enc = sg.get("encoding")
     if isinstance(enc, str) and enc and enc not in ("hex", "base64"):
         rep.add("error", p, f"{where}/encoding", "verify_body_signature", f'a body signature is hex or base64, not "{enc}" (contract 0002)')
@@ -1525,7 +1531,8 @@ def check_secret_hosts(rep, p, c):
         rep.add("error", p, "auth/sign/key", "sign_key_not_secret", f'auth.sign.key "{sg.get("key")}" must name a secret auth field (contract 0002)')
     for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
         vs = ((t.get("verify") or {}) if isinstance(t, dict) and isinstance(t.get("verify"), dict) else {}).get("signature")
-        if isinstance(vs, dict) and isinstance(vs.get("key"), str) and vs.get("key") and vs.get("key").removeprefix("auth.") not in secret:
+        public = isinstance(vs, dict) and vs.get("alg") in ("ecdsa-sha256", "rsa-sha256")  # contract 0086 §5
+        if isinstance(vs, dict) and not public and isinstance(vs.get("key"), str) and vs.get("key") and vs.get("key").removeprefix("auth.") not in secret:
             rep.add("error", p, f"triggers/{i}/verify/signature/key", "sign_key_not_secret", f'verify.signature.key "{vs.get("key")}" must name a secret auth field (contract 0002)')
         if isinstance(vs, dict):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
@@ -1706,6 +1713,7 @@ def check_poll_triggers(rep, p, c):
         if isinstance(each, dict) and isinstance(each.get("action"), str) and each["action"] not in actions:
             rep.add("error", p, f"triggers/{i}/each/action", "unknown_action", f'connector {c.get("name")} has no action "{each["action"]}"{suggest(each["action"], names)}')
     check_confirm_triggers(rep, p, c)
+    check_webhook_verify(rep, p, c)
 
 
 def check_verify_none(rep, p, i, t):
@@ -1757,6 +1765,122 @@ def check_confirm_triggers(rep, p, c):
         for k in inp:
             if not isinstance(inp[k], str):
                 rep.add("error", p, f"{where}/input/{k}", "confirm_invalid", "confirm input values are CEL text over the body (contract 0002)")
+
+
+HOOK_KNOWN = re.compile(r"\{(body\.[^{}]+|header\.[A-Za-z0-9_-]+|request\.(method|url|target|body_sha256_hex)|form\.sorted|auth\.[A-Za-z0-9_]+|timestamp|signature)\}")
+HOOK_BODY_WORD = re.compile(r"(^|[^A-Za-z0-9_.])body([^A-Za-z0-9_]|$)")
+HOOK_RESP_KNOWN = re.compile(r"\{(query|header|body)\.[^{}]+\}")
+
+
+def _hook_duration(s):
+    """Go's time.ParseDuration for the schema's shape [0-9]+(s|m|h), in seconds (None when it does not parse)."""
+    m = re.fullmatch(r"([0-9]+)(s|m|h)", s)
+    if not m:
+        return None
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def check_webhook_signature(rep, p, where, sg, kind):
+    if "message" in sg and "lines" in sg:
+        rep.add("error", p, f"{where}/message", "verify_message", "message and lines do not go together (contract 0086 §3)")
+    if "message" in sg and "concat" in sg:
+        rep.add("error", p, f"{where}/message", "verify_message", "message does not go with concat: a body-field plain hash keeps the rules of contract 0002 (contract 0086 §3)")
+    for k in ("message", "timestamp", "replay"):
+        s = sg.get(k) if isinstance(sg.get(k), str) else ""
+        for ph in re.findall(r"\{[^{}]*\}", s):
+            if not HOOK_KNOWN.fullmatch(ph):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f'unknown placeholder "{ph}" in {k} (contract 0086 §3)')
+            elif ph == "{form.sorted}" and kind != "form":
+                rep.add("error", p, f"{where}/{k}", "verify_message", "{form.sorted} needs body: form (contract 0086 §3)")
+            elif ph.startswith("{body.") and ph != "{body.raw}" and kind in ("text", "none"):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} reads a field: body: {kind} has none (contract 0086 §3)")
+            elif ph == "{signature}" and k != "replay":
+                rep.add("error", p, f"{where}/{k}", "verify_message", "{signature} is for replay only (contract 0086 §4)")
+    parse_ts = False
+    if "parse" in sg:
+        pm = sg["parse"] if isinstance(sg["parse"], dict) else {}
+        roles = pm.get("keys") if isinstance(pm.get("keys"), dict) else {}
+        has_sig = False
+        for n in sorted(roles):
+            r = roles[n]
+            if r == "signature":
+                has_sig = True
+            elif r == "timestamp":
+                parse_ts = True
+            else:
+                rep.add("error", p, f"{where}/parse/keys/{n}", "verify_parse", f'parse role "{pystr(r)}" of "{n}" is not signature or timestamp (contract 0086 §3)')
+        if not has_sig:
+            rep.add("error", p, f"{where}/parse", "verify_parse", "parse needs keys with a signature role (contract 0086 §3)")
+        for k in ("separator", "pair"):
+            if pm.get(k) == "":
+                rep.add("error", p, f"{where}/parse/{k}", "verify_parse", "parse separator and pair are not empty (contract 0086 §3)")
+        if "prefix" in sg or "field" in sg:
+            rep.add("error", p, f"{where}/parse", "verify_parse", "parse does not go with prefix or field (contract 0086 §3)")
+    ts = sg.get("timestamp") if isinstance(sg.get("timestamp"), str) else ""
+    if ts and not re.fullmatch(r"\{[^{}]+\}", ts.strip()):
+        rep.add("error", p, f"{where}/timestamp", "verify_timestamp", "timestamp is exactly one placeholder ({header.X} or {body.<path>}) (contract 0086 §4)")
+    if ts and parse_ts:
+        rep.add("error", p, f"{where}/timestamp", "verify_timestamp", "the timestamp comes from timestamp: or a parse timestamp role, not both (contract 0086 §4)")
+    if "max_age" in sg:
+        ma = sg["max_age"] if isinstance(sg["max_age"], str) else ""
+        d = _hook_duration(ma)
+        if d is not None and (d < 1 or d > 24 * 3600):
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", f'max_age "{pystr(sg["max_age"])}" is a duration from 1s to 24h (contract 0086 §4)')
+        if not ts and not parse_ts:
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", "max_age needs a timestamp (timestamp: or a parse timestamp role) (contract 0086 §4)")
+    if "replay" in sg and "max_age" not in sg:
+        rep.add("error", p, f"{where}/replay", "verify_timestamp", "replay needs max_age: seen values are kept for a bounded time (contract 0086 §4)")
+
+
+def check_webhook_handshake(rep, p, where, t, hs, vf):
+    if t.get("via") != "webhook":
+        rep.add("error", p, where, "verify_handshake", "handshake: is for a webhook trigger (contract 0086 §6)")
+    signed = hs.get("signed") is True
+    m = hs.get("method") if isinstance(hs.get("method"), str) else ""
+    if signed and m.upper() != "POST":
+        rep.add("error", p, f"{where}/signed", "verify_handshake", "a signed handshake is a POST (contract 0086 §6)")
+    w = hs.get("when") if isinstance(hs.get("when"), str) else ""
+    if not signed and HOOK_BODY_WORD.search(w):
+        rep.add("error", p, f"{where}/when", "verify_handshake", "when reads body only with signed: true (contract 0086 §6)")
+    resp = hs.get("respond") if isinstance(hs.get("respond"), dict) else {}
+    tpls = [resp["body"]] if isinstance(resp.get("body"), str) else []
+    hdrs = resp.get("headers") if isinstance(resp.get("headers"), dict) else {}
+    tpls += [hdrs[k] for k in sorted(hdrs) if isinstance(hdrs[k], str)]
+    for s in tpls:
+        for ph in re.findall(r"\{[^{}]*\}", s):
+            if ph.startswith("{auth."):
+                rep.add("error", p, f"{where}/respond", "verify_handshake", "a handshake never answers a secret: respond takes no {auth.*} (contract 0086 §6)")
+            elif not HOOK_RESP_KNOWN.fullmatch(ph):
+                rep.add("error", p, f"{where}/respond", "verify_handshake", f'unknown placeholder "{ph}" in respond (contract 0086 §6)')
+            elif ph.startswith("{body.") and not signed:
+                rep.add("error", p, f"{where}/respond", "verify_handshake", "respond reads {body.*} only with signed: true (contract 0086 §6)")
+    if "challenge" in vf:
+        rep.add("error", p, where, "verify_handshake", "a trigger has handshake or verify.challenge, not both (contract 0086 §6)")
+
+
+def check_webhook_verify(rep, p, c):
+    """Contract 0086 §9: webhook bodies, signed messages, freshness, replay, body values and handshakes (webhookVerify
+    in validate_webhooks.go, same codes and messages)."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = {f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)}
+    for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
+        if not isinstance(t, dict):
+            continue
+        where = f"triggers/{i}"
+        kind = t.get("body") if isinstance(t.get("body"), str) and t.get("body") else "json"
+        vf = t.get("verify") if isinstance(t.get("verify"), dict) else {}
+        if isinstance(vf.get("signature"), dict):
+            check_webhook_signature(rep, p, f"{where}/verify/signature", vf["signature"], kind)
+        if "field" in vf:
+            eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
+            if not eq:
+                rep.add("error", p, f"{where}/verify/field", "verify_field", "verify.field needs equals, the secret auth field it must equal (contract 0086 §7)")
+            elif eq.removeprefix("auth.") not in secret:
+                rep.add("error", p, f"{where}/verify/equals", "sign_key_not_secret", f'verify.equals "{eq}" must name a secret auth field (contract 0086)')
+            if "header" in vf:
+                rep.add("error", p, f"{where}/verify/field", "verify_field", "verify.field and verify.header do not go together (contract 0086 §7)")
+        if isinstance(t.get("handshake"), dict):
+            check_webhook_handshake(rep, p, f"{where}/handshake", t, t["handshake"], vf)
 
 
 def check_connector_auth(rep, sysdoc, conns):

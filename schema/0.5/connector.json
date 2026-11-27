@@ -389,23 +389,18 @@
                     "properties": {
                       "separator": {
                         "type": "string",
-                        "minLength": 1,
                         "description": "between items, default ','"
                       },
                       "pair": {
                         "type": "string",
-                        "minLength": 1,
                         "description": "between a name and its value, default '='"
                       },
                       "keys": {
                         "type": "object",
                         "additionalProperties": {
-                          "enum": [
-                            "signature",
-                            "timestamp"
-                          ]
+                          "type": "string"
                         },
-                        "description": "vendor name -> role"
+                        "description": "vendor name -> role: signature or timestamp"
                       }
                     }
                   },

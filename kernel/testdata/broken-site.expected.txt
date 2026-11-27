@@ -146,6 +146,9 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/composed_sign_bad/connector.rk:23:12  error  sign_invalid  auth/sign/lines  {signature} goes in auth.sign.value only, not in auth.sign.lines (contract 0085)
 ../broken-connectors/composed_sign_bad/connector.rk:22:14  error  sign_invalid  auth/sign/headers  {signature} goes in auth.sign.value only, not in auth.sign.headers (contract 0085)
 ../broken-connectors/composed_sign_bad/connector.rk:23:12  warn   sign_http_version  auth/sign/lines  auth.sign.lines spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:18:12  error  sign_invalid  auth/sign/value  auth.sign.value must contain {signature} exactly once (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:19:14  warn   sign_http_version  auth/sign/headers  auth.sign.headers spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:18:12  warn   sign_http_version  auth/sign/value  auth.sign.value spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/leaky/connector.rk:19:16  error  secret_literal  auth/fields/2/default  secret field "pin" cannot have a default: bind its value per org (contract 0017 §1)
 ../broken-connectors/leaky/connector.rk:32:12  error  secret_plain_http  actions/0/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
 ../broken-connectors/leaky/connector.rk:37:12  error  secret_host_undeclared  actions/1/request/url  action "other_host" sends a secret to collect.example.net, which is not in hosts (api.example.com) (contract 0017 §5)
@@ -271,4 +274,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-242 error(s), 30 warning(s)
+243 error(s), 32 warning(s)

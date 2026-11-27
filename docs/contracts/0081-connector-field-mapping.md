@@ -46,8 +46,8 @@ fields:
   value map `{from, values, default?}`. `from` is CEL; `values` keys are the vendor's values as text and their values
   are literal Rangka values (option values for a `select` field); `default` is literal too.
 - **CEL scope**: `source` (the source object) and the usual globals (`today()`, `now()`, `user`, `org`, …). A source
-  field the payload lacks is null (the kernel fills every declared source field), so a mapping needs no
-  `'x' in event ? … : …` guards.
+  field the payload lacks is null (the kernel fills every declared source field and every `source.<f>` the pairs
+  name), so a mapping needs no `'x' in event ? … : …` guards.
 - **`key`**: a field the mapping fills; the record whose key field equals the mapped value is updated, else a new one
   is created. Without `key` every application creates a record.
 - Where it lives: `modules/<m>/mappings/`, `apps/<a>/mappings/` and the site's `mappings/` (layer 4, like site

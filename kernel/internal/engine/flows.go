@@ -799,6 +799,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			o.tx.AfterCommit(func() { e.Log("notify[%s/%s] %s %v: %s", ch, n.Driver, to, n.Recipients, n.Text) }) // once, not per retried attempt
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: notify %s via %s", i, to, ch))
+		case st["map"] != nil: // contract 0081 §2
+			if err := r.mapStep(st, i, as); err != nil {
+				return err
+			}
 		case st["call"] != nil:
 			call := str(st["call"])
 			conn, action, _ := strings.Cut(call, ".")

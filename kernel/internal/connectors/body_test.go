@@ -347,7 +347,7 @@ func TestRawBodyStreams(t *testing.T) {
 	if out.ContentType != "application/octet-stream" {
 		t.Fatalf("declared type: %q", out.ContentType)
 	}
-	if arg := out.Headers["Dropbox-API-Arg"]; arg != `{"autorename":true,"mode":"add","mute":false,"path":"/Rangka/Faktur/Caf` + "\\u00e9 \\ud83d\\ude00" + `.pdf"}` {
+	if arg := out.Headers["Dropbox-API-Arg"]; arg != `{"autorename":true,"mode":"add","mute":false,"path":"/Rangka/Faktur/Caf`+"\\u00e9 \\ud83d\\ude00"+`.pdf"}` {
 		t.Fatalf("Dropbox-API-Arg %s", arg)
 	}
 	out = renderAction(t, r, "note", map[string]any{"name": "Budi", "total": 1500.0})

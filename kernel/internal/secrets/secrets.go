@@ -92,6 +92,9 @@ type Service struct {
 
 	mu    sync.Mutex
 	cache map[string]cached // org|connector|field → decrypted newest value, at most 5 minutes (§6)
+	// obtained holds what the kernel obtained for a read-only driver (an OAuth2 access token, contract 0084 §3):
+	// org|connector|field → value, in this instance's memory only, never on disk.
+	obtained map[string]string
 }
 
 type cached struct {
@@ -523,6 +526,12 @@ func (s *Service) Accepted(ctx context.Context, org, connector, field string) ([
 
 func (s *Service) values(ctx context.Context, org, connector, field string, inGrace bool) ([]string, error) {
 	if s.Driver() != "db" {
+		s.mu.Lock()
+		v, ok := s.obtained[org+"|"+connector+"|"+field]
+		s.mu.Unlock()
+		if ok {
+			return []string{v}, nil
+		}
 		if v, ok := s.bound(ctx, s.Reg(), org, connector, field); ok {
 			return []string{v}, nil
 		}
@@ -653,6 +662,41 @@ func (s *Service) Requires(installed func(*meta.Registry) []string) func(ctx con
 // Forget clears the cached values of one (org, connector), so the next read goes to the database (another worker
 // may have rotated them).
 func (s *Service) Forget(org, connector string) { s.forget(org, connector) }
+
+// Obtain stores a value the kernel obtained itself for an org's connector, an OAuth2 access token and its expiry
+// (contract 0084 §3): a new version under the db driver (shared by every instance), else this instance's memory,
+// since env, file and vault bindings cannot be written. The field must be declared. Nothing is logged.
+func (s *Service) Obtain(ctx context.Context, org, connector, field, value, actor string) error {
+	if s.Driver() == "db" {
+		_, err := s.Set(ctx, org, connector, field, value, actor)
+		return err
+	}
+	if _, err := s.checkField(connector, field); err != nil {
+		return err
+	}
+	if value == "" {
+		return ErrEmptyValue
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.obtained == nil {
+		s.obtained = map[string]string{}
+	}
+	s.obtained[org+"|"+connector+"|"+field] = value
+	return nil
+}
+
+// Discard drops a value the kernel obtained (contract 0084 §4): every version under the db driver, else the memory
+// copy. A value bound in system.rk stays (it is the site's).
+func (s *Service) Discard(ctx context.Context, org, connector, field, actor string) error {
+	if s.Driver() == "db" {
+		return s.Delete(ctx, org, connector, field, actor)
+	}
+	s.mu.Lock()
+	delete(s.obtained, org+"|"+connector+"|"+field)
+	s.mu.Unlock()
+	return nil
+}
 
 func (s *Service) logf(format string, args ...any) {
 	if s.Log != nil {

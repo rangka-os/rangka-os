@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -37,6 +39,10 @@ import (
 
 // ErrRequestFile is a file input the kernel cannot send: an unknown attachment, files off, or too many bytes.
 var ErrRequestFile = errors.New("request_file")
+
+// ErrRequestBody is a rendered body the kernel refuses to encode: a map or list in a text placeholder, a bracket in
+// an input's map key (contract 0083 §2, §4, §5). Not retried: the same input renders the same way.
+var ErrRequestBody = errors.New("request_body")
 
 // maxRequestFiles is the most file bytes one request sends (contract 0083 §7).
 const maxRequestFiles = 50 << 20
@@ -103,18 +109,35 @@ func (r *Rendered) BodyLength() int64 {
 	return n
 }
 
-// bodyDigest is base64(SHA-256) of the bytes sent; a streamed body is read once for it.
-func (r *Rendered) bodyDigest() (string, error) {
-	if r.stream == nil {
-		return digest(r.BodyBytes), nil
-	}
+// bodySum is the SHA-256 of the exact bytes sent (of nothing when there is no body); a streamed body is read once for
+// it. Every signer hashes through this (contract 0083 §8, "Merging with 0077"): a streamed body has no BodyBytes.
+func (r *Rendered) bodySum() ([]byte, error) {
 	h := sha256.New()
-	rc := r.OpenBody()
-	defer rc.Close()
-	if _, err := io.Copy(h, rc); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrRequestFile, err)
+	if rc := r.OpenBody(); rc != nil {
+		defer rc.Close()
+		if _, err := io.Copy(h, rc); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRequestFile, err)
+		}
 	}
-	return base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
+	return h.Sum(nil), nil
+}
+
+// bodyDigest is base64(SHA-256) of the bytes sent ({request.digest}).
+func (r *Rendered) bodyDigest() (string, error) {
+	sum, err := r.bodySum()
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(sum), nil
+}
+
+// bodyDigestHex is lowercase hex SHA-256 of the bytes sent (a SigV4 payload hash, 0077 {request.digest_hex}).
+func (r *Rendered) bodyDigestHex() (string, error) {
+	sum, err := r.bodySum()
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum), nil
 }
 
 type segReader struct {
@@ -258,8 +281,19 @@ func scalarText(v any) string {
 		return strconv.FormatFloat(float64(t), 'f', -1, 32)
 	case json.Number:
 		return t.String()
+	case time.Time:
+		return t.UTC().Format(time.RFC3339Nano)
 	}
 	return fmt.Sprint(v)
+}
+
+// isComposite is a map or a list.
+func isComposite(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any:
+		return true
+	}
+	return false
 }
 
 // compactJSON is v as compact JSON without HTML escaping.
@@ -283,7 +317,7 @@ func headerJSON(v any) (string, error) {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case r < utf8.RuneSelf:
+		case r < utf8.RuneSelf && r != 0x7f:
 			b.WriteRune(r)
 		case r > 0xFFFF:
 			r -= 0x10000
@@ -307,6 +341,7 @@ type formPair struct {
 // nested maps as [key], lists by arrays, json_fields as one JSON text. Keys are sorted at every level.
 func flattenBody(body map[string]any, arrays string, jsonFields map[string]bool) ([]formPair, error) {
 	var out []formPair
+	var bad error
 	var walk func(name string, v any)
 	walk = func(name string, v any) {
 		switch t := v.(type) {
@@ -318,16 +353,28 @@ func flattenBody(body map[string]any, arrays string, jsonFields map[string]bool)
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
+				// a nested key comes from the file or from input: a bracket in it would address another path
+				if strings.ContainsAny(k, "[]") {
+					if bad == nil {
+						bad = fmt.Errorf("%w: key %q under %s has a bracket", ErrRequestBody, k, name)
+					}
+					continue
+				}
 				walk(name+"["+k+"]", t[k])
 			}
 		case []any:
-			for i, x := range t {
+			// nulls are dropped and the rest numbered without gaps (contract 0083 §2)
+			i := 0
+			for _, x := range t {
 				switch x.(type) {
+				case nil:
+					continue
 				case map[string]any, []any:
 					walk(name+"["+strconv.Itoa(i)+"]", x)
 				default:
 					walk(listName(name, i, arrays), x)
 				}
+				i++
 			}
 		default:
 			out = append(out, formPair{name: name, value: scalarText(v)})
@@ -351,6 +398,9 @@ func flattenBody(body map[string]any, arrays string, jsonFields map[string]bool)
 			continue
 		}
 		walk(k, body[k])
+	}
+	if bad != nil {
+		return nil, bad
 	}
 	return out, nil
 }
@@ -410,11 +460,7 @@ func multipartBody(pairs []formPair, boundary string) ([]bodySeg, string, error)
 		}
 		h := textproto.MIMEHeader{}
 		h.Set("Content-Disposition", `form-data; name="`+quoteEscaper.Replace(p.name)+`"; filename="`+quoteEscaper.Replace(p.file.Name)+`"`)
-		ct := p.file.ContentType
-		if ct == "" {
-			ct = "application/octet-stream"
-		}
-		h.Set("Content-Type", ct)
+		h.Set("Content-Type", safeContentType(p.file.ContentType))
 		if _, err := w.CreatePart(h); err != nil {
 			return nil, "", err
 		}
@@ -443,6 +489,34 @@ func xmlText(s string) string {
 	var b strings.Builder
 	xml.EscapeText(&b, []byte(s))
 	return b.String()
+}
+
+// safeContentType is a stored attachment's content type re-formatted from its parsed media type, so a bad row cannot
+// inject a header line; anything unparsable is application/octet-stream (contract 0083 §3).
+func safeContentType(ct string) string {
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return "application/octet-stream"
+	}
+	if out := mime.FormatMediaType(mt, params); out != "" {
+		return out
+	}
+	return "application/octet-stream"
+}
+
+// jsonStringText escapes a value for the inside of a JSON string (a raw text body sent as JSON, contract 0083 §4).
+func jsonStringText(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
+}
+
+// isXMLType is */xml or a +xml media type.
+func isXMLType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.HasSuffix(mt, "/xml") || strings.HasSuffix(mt, "+xml")
 }
 
 // headerValue finds a header case-insensitively.
@@ -477,14 +551,19 @@ type pendingBody struct {
 
 // renderBody fills the placeholders of an action's body for its encoding. Text bodies (raw, xml) keep a placeholder
 // without a value as empty text; xml escapes every value.
-func renderBody(enc string, b any, files map[string]bool, in map[string]any, render func(any, bool) any,
-	lookup func(name string, inURL, inQuery bool) (any, bool)) pendingBody {
+func renderBody(enc string, b any, files map[string]bool, in map[string]any, headers map[string]string, render func(any, bool) any,
+	lookup func(name string, inURL, inQuery bool) (any, bool)) (pendingBody, error) {
 	p := pendingBody{enc: enc, present: true}
+	var bad error
 	text := func(escape func(string) string) any {
 		return template(b, true, func(name string, _, _ bool) (any, bool) {
 			v, ok := lookup(name, false, false)
 			if !ok {
 				return nil, false
+			}
+			if isComposite(v) && bad == nil {
+				// a text body has no shape for a map or a list: refuse rather than send Go syntax
+				bad = fmt.Errorf("%w: {%s} holds a map or a list, which a %s body cannot carry", ErrRequestBody, name, enc)
 			}
 			return escape(scalarText(v)), true
 		})
@@ -508,15 +587,22 @@ func renderBody(enc string, b any, files map[string]bool, in map[string]any, ren
 	case encRaw:
 		if v, ok := fileValue(b, files, in); ok {
 			p.rawFile, p.isFile = v, true
-			return p
+			return p, nil
 		}
-		p.rendered = text(func(s string) string { return s })
+		// raw text is filled as is, unless it is declared JSON or XML: then each value is escaped for that syntax
+		escape := func(s string) string { return s }
+		if ct, ok := headerValue(headers, "Content-Type"); ok && isJSONType(ct) {
+			escape = jsonStringText
+		} else if ok && isXMLType(ct) {
+			escape = xmlText
+		}
+		p.rendered = text(escape)
 	case encXML:
 		p.rendered = text(xmlText)
 	default:
 		p.rendered = render(b, false)
 	}
-	return p
+	return p, bad
 }
 
 // encode turns the rendered body into the bytes (or streamed segments) sent, and sets the Content-Type
@@ -596,10 +682,7 @@ func (r *Resolver) encode(ctx context.Context, org string, req map[string]any, p
 				return err
 			}
 			out.stream = []bodySeg{{file: f}}
-			out.ContentType = f.ContentType
-			if out.ContentType == "" {
-				out.ContentType = "application/octet-stream"
-			}
+			out.ContentType = safeContentType(f.ContentType)
 		} else {
 			s, _ := p.rendered.(string)
 			out.BodyBytes = []byte(s)

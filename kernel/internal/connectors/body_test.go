@@ -10,9 +10,12 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -445,4 +448,199 @@ func TestSignDigestOverEncodedBody(t *testing.T) {
 			t.Fatalf("%s: signature %s, want over the sent bytes %q", c.action, out.Headers["Signature"], sent)
 		}
 	}
+}
+
+// Merging with 0077 (contract 0083 §8): a streamed body (raw file, multipart) has no BodyBytes, so every signer hashes
+// through bodySum: its digest is the hash of exactly the bytes sent, in base64 and in hex.
+func TestStreamedBodyDigestIsHashOfSentBytes(t *testing.T) {
+	f := &memFile{data: bytes.Repeat([]byte("rangka"), 100000)}
+	r := bodyResolver(t, `
+  - name: raw
+    request: {method: PUT, url: 'https://x.test/o', encoding: raw, body: '{input.file}'}
+    input: [{name: file, type: file}]
+  - name: multi
+    request: {method: POST, url: 'https://x.test/m', encoding: multipart, body: {file: '{input.file}', kind: pdf}}
+    input: [{name: file, type: file}]
+`, map[string]*File{"org1/att_1": f.file("att_1", "a.bin", "application/octet-stream")})
+	for _, action := range []string{"raw", "multi"} {
+		out := renderAction(t, r, action, map[string]any{"file": "att_1"})
+		if out.BodyBytes != nil || !out.HasBody() {
+			t.Fatalf("%s: not streamed", action)
+		}
+		sum := sha256.Sum256([]byte(sentBody(t, out)))
+		b64, err1 := out.bodyDigest()
+		hx, err2 := out.bodyDigestHex()
+		if err1 != nil || err2 != nil || b64 != base64.StdEncoding.EncodeToString(sum[:]) || hx != fmt.Sprintf("%x", sum) {
+			t.Fatalf("%s: digest %s / %s does not match the sent bytes (%v %v)", action, b64, hx, err1, err2)
+		}
+	}
+	// no body: the hash of nothing, as SNAP and SigV4 want
+	if hx, _ := (&Rendered{}).bodyDigestHex(); hx != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatalf("empty digest %s", hx)
+	}
+}
+
+// A stored content type is re-formatted before it becomes a part header or the raw Content-Type: a bad row cannot
+// inject a header line.
+func TestFileContentTypeSanitised(t *testing.T) {
+	bad := &memFile{data: []byte("x")}
+	good := &memFile{data: []byte("y")}
+	r := bodyResolver(t, `
+  - name: multi
+    request: {method: POST, url: 'https://x.test/m', encoding: multipart, body: {a: '{input.a}', b: '{input.b}'}}
+    input: [{name: a, type: file}, {name: b, type: file}]
+  - name: raw
+    request: {method: PUT, url: 'https://x.test/o', encoding: raw, body: '{input.a}'}
+    input: [{name: a, type: file}]
+`, map[string]*File{"org1/att_bad": bad.file("att_bad", "a.txt", "text/plain\r\nX-Inj: 1"),
+		"org1/att_ok": good.file("att_ok", "b.txt", "text/plain; charset=UTF-8")})
+	body := sentBody(t, renderAction(t, r, "multi", map[string]any{"a": "att_bad", "b": "att_ok"}))
+	if strings.Contains(body, "X-Inj") || !strings.Contains(body, "Content-Type: application/octet-stream\r\n") ||
+		!strings.Contains(body, "Content-Type: text/plain; charset=UTF-8\r\n") {
+		t.Fatalf("part headers:\n%s", body)
+	}
+	if out := renderAction(t, r, "raw", map[string]any{"a": "att_bad"}); out.ContentType != "application/octet-stream" {
+		t.Fatalf("raw content type %q", out.ContentType)
+	}
+}
+
+// Input-shaped values: a bracket in a nested key is refused, nulls in a list are dropped and the rest renumbered,
+// times are RFC 3339, DEL is escaped in a map header.
+func TestFormInputShapes(t *testing.T) {
+	r := bodyResolver(t, `
+  - name: f
+    request:
+      method: POST
+      url: https://x.test/f
+      encoding: form
+      headers: {X-Arg: {v: '{input.h}'}}
+      body: {metadata: '{input.meta}', list: '{input.list}', at: '{input.at}'}
+    input: [{name: meta, type: json}, {name: list, type: json}, {name: at, type: data}, {name: h, type: data}]
+`, nil)
+	_, err := r.Render(context.Background(), "org1", "c", "f", map[string]any{"meta": map[string]any{"x][y": "1"}})
+	if !errors.Is(err, ErrRequestBody) {
+		t.Fatalf("bracket key: %v", err)
+	}
+	at := time.Date(2026, 11, 28, 1, 2, 3, 0, time.FixedZone("WIB", 7*3600))
+	out := renderAction(t, r, "f", map[string]any{"list": []any{"a", nil, map[string]any{"k": "v"}, nil, "c"}, "at": at, "h": "a\x7fb"})
+	if got := sentBody(t, out); got != "at=2026-11-27T18%3A02%3A03Z&list%5B0%5D=a&list%5B1%5D%5Bk%5D=v&list%5B2%5D=c" {
+		t.Fatalf("form %s", got)
+	}
+	if out.Headers["X-Arg"] != `{"v":"a\u007fb"}` {
+		t.Fatalf("header %q", out.Headers["X-Arg"])
+	}
+}
+
+// Text bodies: a map or list in a placeholder is refused; raw text declared JSON or XML escapes each value for that
+// syntax, plain raw text is filled as is.
+func TestTextBodyPlaceholders(t *testing.T) {
+	r := bodyResolver(t, `
+  - name: x
+    request: {method: POST, url: 'https://x.test/x', encoding: xml, body: '<a>{input.v}</a>'}
+    input: [{name: v, type: json}]
+  - name: rj
+    request: {method: POST, url: 'https://x.test/j', encoding: raw, headers: {Content-Type: application/json}, body: '{"name":"{input.v}"}'}
+    input: [{name: v, type: data}]
+  - name: rx
+    request: {method: POST, url: 'https://x.test/j', encoding: raw, headers: {Content-Type: application/soap+xml}, body: '<n>{input.v}</n>'}
+    input: [{name: v, type: data}]
+  - name: rt
+    request: {method: POST, url: 'https://x.test/t', encoding: raw, body: 'v={input.v}'}
+    input: [{name: v, type: json}]
+`, nil)
+	for _, a := range []string{"x", "rt"} {
+		for _, v := range []any{map[string]any{"a": 1.0}, []any{"x"}} {
+			if _, err := r.Render(context.Background(), "org1", "c", a, map[string]any{"v": v}); !errors.Is(err, ErrRequestBody) {
+				t.Fatalf("%s with %v: %v", a, v, err)
+			}
+		}
+	}
+	if got := sentBody(t, renderAction(t, r, "rj", map[string]any{"v": "a\",\"admin\":true,\"b\":\"\n"})); got != `{"name":"a\",\"admin\":true,\"b\":\"\n"}` {
+		t.Fatalf("raw json %s", got)
+	}
+	if got := sentBody(t, renderAction(t, r, "rx", map[string]any{"v": "</n><x/>"})); got != "<n>&lt;/n&gt;&lt;x/&gt;</n>" {
+		t.Fatalf("raw xml %s", got)
+	}
+	if got := sentBody(t, renderAction(t, r, "rt", map[string]any{"v": "a&b=<c>"})); got != "v=a&b=<c>" {
+		t.Fatalf("raw text %s", got)
+	}
+}
+
+// A file body follows a 307 on the same host (its file is opened again and the same bytes resent), and is never sent
+// on to another host: request_file.
+func TestFileBodyRedirects(t *testing.T) {
+	data := bytes.Repeat([]byte("0123456789"), 600)
+	var got [][]byte
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, b)
+		w.Write([]byte(`{"host":"other"}`))
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, b)
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+		case "/away":
+			// the same server under another name: another host
+			http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1)+"/final", http.StatusTemporaryRedirect)
+		default:
+			w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+	f := &memFile{data: data}
+	r := bodyResolver(t, fmt.Sprintf(`
+  - name: same
+    request: {method: PUT, url: '%[1]s/same', encoding: raw, body: '{input.file}'}
+    input: [{name: file, type: file}]
+  - name: away
+    request: {method: PUT, url: '%[1]s/away', encoding: raw, body: '{input.file}'}
+    input: [{name: file, type: file}]
+`, srv.URL), map[string]*File{"org1/att_1": f.file("att_1", "a.bin", "application/octet-stream")})
+	rt := &Runtime{Resolver: *r}
+	resp, err := sendRendered(rt, renderAction(t, r, "same", map[string]any{"file": "att_1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if f.opens != 2 || len(got) != 2 || !bytes.Equal(got[0], data) || !bytes.Equal(got[1], data) {
+		t.Fatalf("same-host 307: opens %d, %d requests", f.opens, len(got))
+	}
+	got = nil
+	if _, err := sendRendered(rt, renderAction(t, r, "away", map[string]any{"file": "att_1"})); !errors.Is(err, ErrRequestFile) {
+		t.Fatalf("cross-host 307: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("the file body reached the other host: %d requests", len(got))
+	}
+}
+
+// A file that cannot be read while the body is being sent surfaces as request_file (Call then fails it without a
+// retry), not as a network error.
+func TestFileReadFailureMidSend(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) }))
+	defer srv.Close()
+	gone := &File{ID: "att_gone", Name: "a.pdf", ContentType: "application/pdf", Size: 10,
+		Open: func() (io.ReadCloser, error) { return nil, errors.New("blob missing") }}
+	r := bodyResolver(t, fmt.Sprintf(`
+  - name: up
+    request: {method: POST, url: '%s/up', encoding: multipart, body: {file: '{input.file}', note: hi}}
+    input: [{name: file, type: file}]
+`, srv.URL), map[string]*File{"org1/att_gone": gone})
+	rt := &Runtime{Resolver: *r}
+	if _, err := sendRendered(rt, renderAction(t, r, "up", map[string]any{"file": "att_gone"})); !errors.Is(err, ErrRequestFile) {
+		t.Fatalf("mid-send failure: %v", err)
+	}
+}
+
+// sendRendered sends a rendered action the way Call does (prepare, then the prepared client).
+func sendRendered(rt *Runtime, req *Rendered) (*http.Response, error) {
+	hr, cl, err := rt.prepare(context.Background(), "c", nil, req)
+	if err != nil {
+		return nil, err
+	}
+	return cl.Do(hr)
 }

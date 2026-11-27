@@ -162,6 +162,14 @@ func TestConnectorRequestBodies(t *testing.T) {
 	if st != "discarded" || !strings.Contains(errs, "request_file") || len(v.sent()) != 3 {
 		t.Fatalf("unknown attachment: %s %s, %d requests", st, errs, len(v.sent()))
 	}
+	// a blob missing from the store (a restore without the files): request_file, not retried, nothing sent
+	if err := os.Remove(e.blobPath("kopi-senja", pdfBytes)); err != nil {
+		t.Fatal(err)
+	}
+	st, errs = waitJob(t, e, callJob(t, e, "body_test", "put_object", map[string]any{"file": att, "name": "y"}))
+	if st != "discarded" || !strings.Contains(errs, "request_file") || len(v.sent()) != 3 {
+		t.Fatalf("missing blob: %s %s, %d requests", st, errs, len(v.sent()))
+	}
 	if all := dump(t, e, "select kind, summary, coalesce(data::text, '') from rk_audit") + dump(t, e, "select args::text, coalesce(errors::text, '') from rk_jobs"); strings.Contains(all, "PDF-1.4") || strings.Contains(all, signSecret) {
 		t.Fatal("file bytes or the key reached the audit or a job")
 	}

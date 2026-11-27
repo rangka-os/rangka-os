@@ -402,7 +402,11 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	var body pendingBody
 	if b, ok := req["body"]; ok {
-		body = renderBody(encodingOf(req), b, fileInputs(a), in, render, lookup)
+		var err error
+		body, err = renderBody(encodingOf(req), b, fileInputs(a), in, out.Headers, render, lookup)
+		if err != nil {
+			return nil, err
+		}
 		out.Body = body.rendered
 	}
 	if lookupErr != nil {

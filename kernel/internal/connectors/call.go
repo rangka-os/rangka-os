@@ -154,6 +154,11 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	start := time.Now()
 	resp, err := cl.Do(hr)
 	if err != nil {
+		if errors.Is(err, ErrRequestFile) {
+			// a file that could not be read while sending, or a file body redirected to another host: request_file,
+			// not retried (contract 0083 §7)
+			return nil, rt.fail(ctx, org, connector, action, req, err)
+		}
 		if errors.Is(err, ErrEnvironmentHost) { // a redirect into another environment (contract 0079 §2), never retried
 			return nil, rt.fail(ctx, org, connector, action, req, err)
 		}
@@ -215,6 +220,17 @@ func (rt *Runtime) prepare(ctx context.Context, connector string, c map[string]a
 	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1, envRefusal(c, req.Environment))
 	if err != nil {
 		return nil, nil, err
+	}
+	if req.stream != nil {
+		// a streamed body opens its files again on a same-host redirect and is never sent to another host (contract 0083 §7)
+		next := cl.CheckRedirect
+		host := hr.URL.Hostname()
+		cl.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+			if !strings.EqualFold(r.URL.Hostname(), host) {
+				return fmt.Errorf("%w: a file body is not sent on to %s", ErrRequestFile, r.URL.Hostname())
+			}
+			return next(r, via)
+		}
 	}
 	return hr, cl, nil
 }
@@ -378,6 +394,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "basic_invalid"
 	case errors.Is(err, ErrRequestFile):
 		code = "request_file"
+	case errors.Is(err, ErrRequestBody):
+		code = "request_body"
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}

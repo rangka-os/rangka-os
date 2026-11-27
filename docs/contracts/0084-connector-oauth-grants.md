@@ -102,16 +102,23 @@ auth:
 **`token_response`**: `access_token`, `expires_in`, `expires_at`, `refresh_token`: a dotted path into the JSON answer
 (`data.accessToken`). Defaults are the RFC names (`expires_at` has none). `expires_in` (seconds from now) may be a
 number or a string of digits (SNAP); `expires_at` is an absolute expiry, Unix seconds or RFC 3339, and wins over
-`expires_in`. An answer without an access token at that path is a failed token request.
+`expires_in`. An answer without an access token at that path is a failed token request. A lifetime is capped at one
+year: a larger `expires_in` (or one too large for a 64-bit number) or a later `expires_at` counts as one year from
+now; a non-positive `expires_in` or an `expires_at` in the past counts as unknown (the token is used until a 401).
 
-**`token_url`** may carry `{auth.<field>}` of a field that is not secret, path-escaped (the same rule as 0082's
-`tokenURL`):
+**`token_url`** may carry `{auth.<field>}` of a field that is not secret. The value is checked, not escaped: only
+letters, digits, `-`, `.` and `_` (no `:`, `@`, `/`, `%`, `?`, `#`, `\`, space), and not `.` or `..`, so a value can
+neither add a port or user info nor leave its path segment. The rendered URL may not carry user info, and when the
+file writes the authority (host and port) literally, the rendered host and port must equal it. Any other value is
+`secret_host_refused` and nothing is sent:
 - in the path: the Microsoft tenant (`/{auth.tenant}/oauth2/v2.0/token`), Ninja Xpress's country
   (`/{auth.country_code}/2.0/oauth/access_token`);
-- in the host, to pick one of the connector's fixed hosts, as action URLs already do: PayPal's
-  `https://{auth.api_host}/v1/oauth2/token` with `hosts: [api-m.paypal.com, api-m.sandbox.paypal.com]`. Such a
-  connector must declare `hosts:` (`oauth2_placeholder`), and the rendered host must be one of them at send time
-  (`secret_host_refused` otherwise, 0017 §5). A host per customer account is 0082's pattern;
+- in the authority (the host, the port or user info), to pick one of the connector's fixed hosts, as action URLs
+  already do: PayPal's `https://{auth.api_host}/v1/oauth2/token` with
+  `hosts: [api-m.paypal.com, api-m.sandbox.paypal.com]`. Such a connector must declare `hosts:` (`oauth2_placeholder`:
+  a placeholder anywhere between `://` and the first `/`, `?` or `#` counts as in the host), and the rendered host must
+  be one of them at send time (`secret_host_refused` otherwise, 0017 §5). A host per customer account is 0082's
+  pattern;
 - a fixed query string stays as written: SATUSEHAT and Ayoconnect send `?grant_type=client_credentials` in the URL
   and the credentials in the body (`token_params: {grant_type: null}`).
 An unset field is `connector_needs_auth`. The host is held to `hosts:` as before (0017 §5).
@@ -141,8 +148,12 @@ auth:
   was downloaded.
 - `iss`, `sub`, `aud` and string `claims` take `{auth.<field>}` (not secret) and `{settings.<name>}`. `claims` may
   not set `iss`, `sub`, `aud`, `iat`, `exp` or `jti` (`oauth2_assertion_invalid`).
-- The assertion key never leaves the kernel: it may not appear as `{auth.<field>}` in an action, `token_params`,
-  `token_headers`, `token_sign` or the assertion's claims (`private_key_sent`, 0077 §4; refused at send time too).
+- `key_id` names an auth field that is not secret: the kid is sent in the JWT header (`oauth2_assertion_invalid`;
+  at send time `private_key_sent`, nothing sent).
+- The assertion key never leaves the kernel: it may not appear as `{auth.<field>}` in an action request, `auth.sign`
+  (`headers`, `lines`), `mail:`, `token_params`, `token_headers`, `token_sign` or the assertion's `iss`, `sub`, `aud`
+  and claims (`private_key_sent`, 0077 §4). The kernel refuses it at send time in each of these too (`private_key_sent`,
+  not retried); `auth.sign` may still use it as its signing `key`, which signs and is not sent.
 - A key that does not parse is a failed token request (`connector_needs_auth`), reported without its value.
 - An encrypted key (Box's downloaded config) is out of scope: the owner decrypts it once (`openssl pkey`) and pastes
   the PEM.
@@ -155,6 +166,18 @@ auth:
 - `db` driver: they are secrets of the org (versions, `set_by: system:oauth2`), shared by every kernel instance.
 - `env`, `file`, `vault`: they cannot be written, so the kernel keeps them in the memory of the instance, per
   (org, connector), never on disk, in a log or the audit trail; a restart obtains a new one. The scrubber covers them.
+- **A rotated refresh token** under `env`, `file` or `vault` is kept in the instance's memory only: a restart, or
+  another instance, reads the old binding again, which a vendor with single-use refresh tokens has already
+  invalidated, and the connector ends `needs_auth`. The kernel audits `connector.oauth2_rotation_memory_only` each time
+  it keeps one, so the owner updates the binding (or moves to the `db` driver).
+- **A token is bound to its account.** The kernel fingerprints (SHA-256, in memory only) the values of every auth
+  field of the connector except `access_token`, `expires_at` and `refresh_token`: the tenant, the host, the client id
+  and secret, the assertion key. It records, per (org, connector), the token it obtained and that fingerprint. Before a
+  call, a current token that is the recorded one but whose fingerprint differs from the fields' values now is due at
+  once: a new token is obtained for the new tenant, host, client or key, and a failure leaves the call failing, never
+  sending the old one. The record lives in the instance's memory: under `db` a token obtained by another instance (or
+  before a restart) is not recorded, so it is used until it expires or is refused; 0082's `account` binding on the
+  secret row closes that (merge order below).
 - For `client_credentials` and `jwt_bearer` a missing access token does not make the connector `needs_auth`: the kernel
   obtains one before the first call. `needs_auth` lists the owner's fields only.
 
@@ -175,6 +198,10 @@ auth:
     and is retried like a `5xx` call. Nothing is dropped.
   - A credential the grant needs is not set: `connector_needs_auth`, nothing is sent and nothing is audited for the
     token.
+  - A database error during the token step (reading a field, the lock, storing the token): `oauth2_token_unavailable`,
+    retried, nothing dropped.
+  - The definition makes the request impossible (a CR or LF in a token header, a token field the kernel cannot write):
+    `connector_config`, not retried, nothing dropped and nothing audited as `needs_auth`.
 - Secrets in the token request (client secret, Basic header, refresh token, assertion, signature key) and the token
   answer never reach a log, the audit trail, a job or the dead-letter queue: the vendor's error text is scrubbed with
   every secret of the connector, the Basic credential and the assertion included (0017 §6).
@@ -190,19 +217,31 @@ auth:
   `hosts:` declared), `scope`,
   `audience`, `resource`, `token_params`, `token_headers` or the assertion that names an unknown field, a secret where
   one is not allowed (§1, §2), or another kind (`{input.x}`).
-- `oauth2_assertion_invalid` (error): `assertion.key_id` names no auth field; a reserved claim in `claims`.
+- `oauth2_assertion_invalid` (error): `assertion.key_id` names no auth field, or a secret one; a reserved claim in
+  `claims`.
 - `sign_key_not_secret` (0002): also `assertion.key` and `token_sign.key`.
-- `private_key_sent` (0077 §4): also `assertion.key` (§2).
+- `private_key_sent` (0077 §4): also `assertion.key` (§2), in an action request, `auth.sign` headers and lines,
+  `mail:`, `token_params`, `token_headers`, `token_sign` and the assertion.
 
 ## Merge order with 0077 and 0082
-- 0082 (`feat/connector-account-host`) also templates `token_url` (`Runtime.tokenURL`, account hosts in the host), binds
-  each stored token to the account the request started with (`SetBound`) and adds `oauth2_field_not_secret`. Merge
-  0082 first: this branch's `tokenURL` is then replaced by 0082's (the same rule: non-secret `{auth.x}`,
-  path-escaped), the token writes of §3 and the in-memory store go through `SetBound` with the account snapshot, and
-  0082's check of a templated `token_url` host (`secret_host_undeclared`) must accept a `{auth.x}` host that renders to
-  one of the fixed `hosts:` (§1), as it does for action URLs; `oauth2_placeholder` then leaves account-host patterns
-  to 0082. `oauth2_field_not_secret` and `oauth2_token_field` may both report an `access_token` that is not secret;
-  that is intended.
+- **This contract merges after 0082.** 0082 (`feat/connector-account-host`) also templates `token_url`
+  (`Runtime.tokenURL`, account hosts in the host), binds each stored token to the account the request started with
+  (`SetBound`) and adds `oauth2_field_not_secret`. On the rebase:
+  - `tokenURL`: 0082's version escapes values with `url.PathEscape`, which keeps `:` and `@`, so a value in the
+    authority can add a port or user info and re-point the request. Keep 0082's account-host resolution, but fill
+    every placeholder with §1's check (the `[A-Za-z0-9._-]` charset, not `.` or `..`), refuse user info in the
+    rendered URL, and require the rendered host and port to equal a literal authority. 0082's own validator check of
+    a templated `token_url` must likewise treat a placeholder anywhere in the authority as in the host.
+  - The token writes of §3 (`Secrets.Obtain`, `Discard`) go through `SetBound` with the account snapshot the token
+    step started with, and the in-memory store of `env`/`file`/`vault` keeps the snapshot's fingerprint next to each
+    value: a value whose fingerprint is not the current account's reads as unset (so 0082's "a secret of another
+    account counts as unset" also holds for read-only drivers). The fingerprint of §3 then becomes 0082's account
+    fingerprint plus the client and key fields (a rotated client secret or key still drops the token).
+  - 0082's check of a templated `token_url` host (`secret_host_undeclared`) must accept a `{auth.x}` host that renders
+    to one of the fixed `hosts:` (§1), as it does for action URLs; `oauth2_placeholder` then leaves account-host
+    patterns to 0082. `oauth2_field_not_secret` and `oauth2_token_field` may both report an `access_token` that is
+    not secret; that is intended.
+  - 0077 and this contract both add `private_key_sent` and a send-time refusal (`ErrKeySent`): one error, both keys.
 - 0077 (`feat/connector-signing`) brings `rsa-sha256`, `timestamp_offset`, `{request.digest_hex}` and its own PEM
   reader. `token_sign` uses whatever `auth.sign` knows, so SNAP's B2B token runs once both are in; the JWT signer of §2
   then uses 0077's PEM reader (one implementation).

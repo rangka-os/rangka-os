@@ -234,8 +234,10 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		declared = true
 	}
 	host := strings.ToLower(u.Hostname())
-	templatedHost := strings.Contains(meta.URLHost(meta.Str(auth, "token_url")), "{")
-	if declared || templatedHost || meta.IsCompanyConnector(connector) {
+	if strings.Contains(meta.URLHost(meta.Str(auth, "token_url")), "{") && !declared {
+		return fmt.Errorf("%w: auth.token_url templates its host without hosts:", ErrHostRefused)
+	}
+	if declared || meta.IsCompanyConnector(connector) {
 		if !allowedHosts(c)[host] {
 			return fmt.Errorf("%w: auth.token_url host %s is not in hosts", ErrHostRefused, host)
 		}

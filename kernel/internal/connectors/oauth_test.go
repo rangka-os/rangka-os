@@ -676,3 +676,27 @@ func TestRefreshTokenBasic(t *testing.T) {
 		t.Fatalf("refresh token %q", v)
 	}
 }
+
+// A token_url host picked by a field (PayPal's sandbox or live host) must render to one of hosts:; another value is
+// refused before anything is sent.
+func TestTokenURLHostFromHosts(t *testing.T) {
+	ts := newTokenServer(t)
+	auth := `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://{auth.api_host}/v1/oauth2/token'
+  client_auth: basic
+` + ccFields + `    - {name: api_host, label: {id: API host}}
+`
+	host := strings.TrimPrefix(ts.URL, "https://")
+	rt := oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": host}, false)
+	if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err != nil || ts.tokens.Load() != 1 {
+		t.Fatalf("declared host: %v", err)
+	}
+	evil := "evil.example.com:" + strings.Split(host, ":")[1]
+	rt = oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": evil}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	if err == nil || ts.tokens.Load() != 1 || strings.Contains(err.Error(), ccSecret) {
+		t.Fatalf("undeclared host: %v (%d token requests)", err, ts.tokens.Load())
+	}
+}

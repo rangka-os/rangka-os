@@ -45,7 +45,9 @@ fields:
 - **`target`**: a model. **`fields`**: target field → a CEL expression (a string), a literal number or true/false, or a
   value map `{from, values, default?}`. `from` is CEL; `values` keys are the vendor's values as text and their values
   are literal Rangka values (option values for a `select` field); `default` is literal too.
-- **CEL scope**: `source` (the source object) and the usual globals (`today()`, `now()`, `user`, `org`, …). A source
+- **CEL scope**: `source` (the source object) and the usual globals (`today()`, `now()`, `user`, `org`, …), never a
+  flow's variables (`event`, `doc`, earlier `as:`), so a mapping gives the same record in a flow and in a preview.
+  An expression is at most 2,000 characters (schema). A source
   field the payload lacks is null (the kernel fills every declared source field and every `source.<f>` the pairs
   name), so a mapping needs no `'x' in event ? … : …` guards.
 - **`key`**: a field the mapping fills; the record whose key field equals the mapped value is updated, else a new one
@@ -105,9 +107,14 @@ not the mapping's trigger is `mapping_source_mismatch` (the event is not the sou
 
 - Path `mappings/<name>.rk` (site, layer 4) and `modules/<m>/mappings/<name>.rk`, `apps/<a>/mappings/<name>.rk`
   (layer 5, app authors). `changeset.json` path pattern extended.
-- Risk: a site mapping is **medium** (it decides what vendor data writes into records, like a company flow); **high**
-  when it maps a money or stock field of the target; deleting is high (as any delete). Unit files follow the existing
+- Risk: a mapping is rated as the `create:` it runs (contract 0045 §2b): **medium**, and **high** when it maps a
+  money, stock, `set_once` or role-limited field of the target (company overlay fields included), when its target is
+  a draft in invoicing, payments or stock, when its target cannot be resolved (fail closed), and when a site file
+  replaces a unit's mapping with another `target`. Deleting is high (as any delete). Unit files follow the existing
   rule (a new one medium, editing one high).
+- A flow's `map:` step is rated the same way in the flow's own risk (the change set's `mappings/<name>.rk` first, then
+  the installed mapping; an unknown mapping is high), its `as:` holds the target, and it counts for the
+  money-touching rule of contract 0033 §4 (Go and Python).
 
 ### 5. API
 
@@ -132,9 +139,14 @@ trigger is used (`sample_from: "last_event"`), else `{}` (`"none"`). The answer:
 
 The kernel evaluates the values, finds the match by key and runs the create or update as the caller in a
 transaction it always rolls back (as an import's dry run, contract 0012): `record` is what would be saved (computed
-fields, naming of a draft), `errors` the 422 issues that would refuse it (rules, required, options). An expression
+fields, naming of a draft), `errors` the 422 issues that would refuse it (rules, required, options). The key lookup
+reads only records the caller may read, the record is checked against the caller's row scope like a client save, and
+`record` leaves out the fields hidden from the caller (contract 0027). The request body is at most 256 KB (413
+`body_too_large`); each expression runs with a work budget of 1,000,000 steps and stops with the request; the CEL
+parser refuses nesting deeper than 256 levels and expressions over 100,000 characters (for every caller). An expression
 that fails is an error item with code `mapping_eval` and no record. A draft with validator errors answers
-`problems` and runs nothing. Nothing is audited; no flow, job or notification survives the rollback.
+`problems` and runs nothing. Nothing is audited; no flow, job or notification survives the rollback, and a notice a
+record flow would send takes no rate slot.
 
 ### 6. Console (Lapis 3 · Konektor)
 

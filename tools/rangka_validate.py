@@ -1924,6 +1924,7 @@ def check_webhook_verify(rep, p, c):
     in validate_webhooks.go, same codes and messages)."""
     fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
     secret = {f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)}
+    known = {f.get("name") for f in fields or [] if isinstance(f, dict) and isinstance(f.get("name"), str)}
     for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
         if not isinstance(t, dict):
             continue
@@ -1940,6 +1941,11 @@ def check_webhook_verify(rep, p, c):
                 rep.add("error", p, f"{where}/verify/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0086 §7)")
             if eq and not hd and not fd:
                 rep.add("error", p, f"{where}/verify/equals", "verify_field", "verify.equals needs header or field (contract 0086 §7)")
+            if hd and eq and eq.removeprefix("auth.") not in known:
+                rep.add("error", p, f"{where}/verify/equals", "verify_field", f'verify.equals "{eq}" is not an auth field of this connector (contract 0086 §7)')
+            sg = vf.get("signature")
+            if isinstance(sg, dict) and not (isinstance(sg.get("header"), str) and sg["header"]) and not (isinstance(sg.get("field"), str) and sg["field"]):
+                rep.add("error", p, f"{where}/verify/signature", "verify_none", "verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)")
             if not isinstance(vf.get("signature"), dict) and (not eq or (not hd and not fd)):
                 rep.add("error", p, f"{where}/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
         if "field" in vf:

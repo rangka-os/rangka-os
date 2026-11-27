@@ -23,11 +23,14 @@ var (
 )
 
 func (v *validator) webhookVerify(d *rk.Doc, c map[string]any) {
-	secret := map[string]bool{}
+	secret, known := map[string]bool{}, map[string]bool{}
 	for _, x := range asList(asMap(c["auth"])["fields"]) {
 		f := asMap(x)
-		if n, ok := f["name"].(string); ok && f["secret"] == true {
-			secret[n] = true
+		if n, ok := f["name"].(string); ok {
+			known[n] = true
+			if f["secret"] == true {
+				secret[n] = true
+			}
 		}
 	}
 	for i, x := range asList(c["triggers"]) {
@@ -54,6 +57,16 @@ func (v *validator) webhookVerify(d *rk.Doc, c map[string]any) {
 			}
 			if eq != "" && hd == "" && fd == "" {
 				v.rep.extra("error", d.Path, where+"/verify/equals", "verify_field", "verify.equals needs header or field (contract 0086 §7)")
+			}
+			if hd != "" && eq != "" && !known[strings.TrimPrefix(eq, "auth.")] {
+				v.rep.extra("error", d.Path, where+"/verify/equals", "verify_field", fmt.Sprintf(`verify.equals "%s" is not an auth field of this connector (contract 0086 §7)`, eq))
+			}
+			if sg := asMap(vf["signature"]); sg != nil {
+				h, _ := sg["header"].(string)
+				f, _ := sg["field"].(string)
+				if h == "" && f == "" {
+					v.rep.extra("error", d.Path, where+"/verify/signature", "verify_none", "verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)")
+				}
 			}
 			if asMap(vf["signature"]) == nil && (eq == "" || (hd == "" && fd == "")) {
 				v.rep.extra("error", d.Path, where+"/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")

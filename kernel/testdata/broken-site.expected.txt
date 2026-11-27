@@ -173,6 +173,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/composed_sign_version_bad/connector.rk:19:14  warn   sign_http_version  auth/sign/headers  auth.sign.headers spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/composed_sign_version_bad/connector.rk:18:12  warn   sign_http_version  auth/sign/value  auth.sign.value spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/hookverify_bad/connector.rk:93:7  error  schema  triggers/13/verify  Additional properties are not allowed ('signatur' was unexpected)
+../broken-connectors/hookverify_bad/connector.rk:119:5  error  schema  triggers/20  Additional properties are not allowed ('verfy' was unexpected)
 ../broken-connectors/hookverify_bad/connector.rk:54:13  error  verify_none  triggers/5/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
 ../broken-connectors/hookverify_bad/connector.rk:66:45  error  verify_body_signature  triggers/8/verify/signature/header  a body signature (field) takes no header (contract 0086)
 ../broken-connectors/hookverify_bad/connector.rk:74:13  error  verify_none  triggers/9/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
@@ -219,6 +220,8 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/hookverify_bad/connector.rk:104:74  warn   verify_request_url  triggers/16/verify/signature/message  {request.url} signs the site's public address: set system.rk auth.issuer to the https origin the vendor calls, else the request's Host header is used (contract 0086 §3)
 ../broken-connectors/hookverify_bad/connector.rk:104:74  error  verify_message  triggers/16/verify/signature/message  {body.items.1.id} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)
 ../broken-connectors/hookverify_bad/connector.rk:110:83  error  verify_handshake  triggers/17/handshake/respond/headers/Access-Control-Allow-Origin  respond header "Access-Control-Allow-Origin" is not allowed: a handshake sets custom X- headers only (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:115:39  error  verify_field  triggers/18/verify/equals  verify.equals "nosuch_token" is not an auth field of this connector (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:118:25  error  verify_none  triggers/19/verify/signature  verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)
 ../broken-connectors/leaky/connector.rk:19:16  error  secret_literal  auth/fields/2/default  secret field "pin" cannot have a default: bind its value per org (contract 0017 §1)
 ../broken-connectors/leaky/connector.rk:32:12  error  secret_plain_http  actions/0/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
 ../broken-connectors/leaky/connector.rk:37:12  error  secret_host_undeclared  actions/1/request/url  action "other_host" sends a secret to collect.example.net, which is not in hosts (api.example.com) (contract 0017 §5)
@@ -362,4 +365,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-330 error(s), 33 warning(s)
+333 error(s), 33 warning(s)

@@ -72,6 +72,10 @@ func Covered(sig map[string]any, ph string) bool {
 // signedConfig refuses a signature whose freshness window or replay value the signature does not cover (500: the
 // connector is wrong, every request would be judged on unsigned values).
 func signedConfig(sig map[string]any) (HookResult, bool) {
+	if meta.Str(sig, "timestamp") != "" && hasTimestampRole(sig) {
+		// the window would read the parse role's value while the message signs the template's (validator verify_timestamp)
+		return HookResult{Status: 500, Body: "verify.signature has two timestamp sources"}, false
+	}
 	if meta.Str(sig, "max_age") != "" && !Covered(sig, "{timestamp}") {
 		return HookResult{Status: 500, Body: "verify.signature timestamp is not signed"}, false
 	}
@@ -81,6 +85,15 @@ func signedConfig(sig map[string]any) (HookResult, bool) {
 		}
 	}
 	return HookResult{}, true
+}
+
+func hasTimestampRole(sig map[string]any) bool {
+	for _, r := range meta.AsMap(meta.AsMap(sig["parse"])["keys"]) {
+		if r == "timestamp" {
+			return true
+		}
+	}
+	return false
 }
 
 // signedPaths lists the body paths a signature reads (field, message, timestamp, replay), without raw.
@@ -128,23 +141,27 @@ func signedItems(sig map[string]any, h *hookReq) (HookResult, bool) {
 	}
 	for _, p := range paths {
 		cur := body
+		// walk as pathText reads: a numeric segment indexes a list (which must hold only that item) and is a key on
+		// an object; every list on the path is checked
 		for _, seg := range strings.Split(p, ".") {
-			if i, err := strconv.Atoi(seg); err == nil {
-				l, isList := cur.([]any)
-				if !isList {
-					break
-				}
-				if i != 0 || len(l) != 1 {
+			switch c := cur.(type) {
+			case []any:
+				i, err := strconv.Atoi(seg)
+				if err != nil || i != 0 || len(c) != 1 {
 					return refuse("signed list holds more than one item")
 				}
-				cur = l[0]
-				continue
+				cur = c[0]
+			case map[string]any:
+				cur = c[seg]
+			default:
+				cur = nil
 			}
-			m, isMap := cur.(map[string]any)
-			if !isMap {
+			if cur == nil {
 				break
 			}
-			cur = m[seg]
+		}
+		if l, isList := cur.([]any); isList && len(l) > 1 {
+			return refuse("signed list holds more than one item")
 		}
 	}
 	return HookResult{}, true

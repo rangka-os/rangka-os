@@ -100,7 +100,8 @@ verify:
   give `\n` or `\r\n` where a vendor joins lines.
 - **A signed list item must be the list's only item.** A signed body path through a list index
   (`notificationItems.0...`) signs that item and nothing else, so the kernel refuses (401, `signed list holds more
-  than one item`) a body whose list at that index has more than one element; an index other than `0` is a validator
+  than one item`) a body whose list at that index has more than one element. Every list on the path is checked;
+  a numeric segment on an object is that object's key (as the signing reads it); an index other than `0` is a validator
   error (`verify_message`). Adyen sends one item per delivery. Per-item verification of a `for_each` list is a
   follow-up. Every body field outside the message is the sender's to choose once one genuine delivery is seen: emit
   only what the message signs, or confirm it with the vendor.
@@ -133,7 +134,8 @@ verify:
     replay: '{body.signature.token}'
 ```
 - `timestamp` is one placeholder (`{header.X}`, `{body.<path>}`), or comes from `parse` (role `timestamp`); naming
-  both is a validator error (`verify_timestamp`). Its text is `{timestamp}` in `message`.
+  both is a validator error (`verify_timestamp`) and a 500 at runtime (`verify.signature has two timestamp
+  sources`): the window would read one source while the message signs the other. Its text is `{timestamp}` in `message`.
 - `max_age` (a duration, at most `24h`): the request is refused (401, `timestamp outside max_age`) when the
   timestamp is missing, unreadable, older than `max_age` or more than `max_age` in the future, judged by the
   kernel's clock. `max_age` needs a timestamp (`verify_timestamp`).
@@ -249,7 +251,9 @@ keys are typed.
   one of `X-Frame-Options`, `X-XSS-Protection`, `X-Content-Type-Options`, `X-Permitted-Cross-Domain-Policies`,
   `X-DNS-Prefetch-Control`, `X-Download-Options`, `X-Real-IP`, `X-Forwarded-*`).
 - `verify_field`: `verify.field` without `equals`, or with `header`; `verify.header` without `equals`; `verify.equals`
-  without `header` or `field`.
+  without `header` or `field`; `header` + `equals` naming no auth field of the connector.
+- `verify_none` also: a `verify.signature` with neither `header` nor `field`. A trigger key the schema does not know
+  (`verfy:`) is a schema error: the trigger object is closed.
 - `verify_body_signature` also: `alg: md5` without `concat`.
 - `sign_key_not_secret` applies to `verify.signature.key` except with `alg: ecdsa-sha256` or `rsa-sha256`, and to
   `verify.equals` with `field`.

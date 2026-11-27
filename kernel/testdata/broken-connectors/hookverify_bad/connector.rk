@@ -109,6 +109,16 @@ triggers:
       when: has(query.challenge)
       respond: {body: '{query.challenge}', headers: {Access-Control-Allow-Origin: '{header.Origin}', X-Hook-Secret: '{query.challenge}'}}
     verify: {header: X-Token, equals: signing_secret}
+  # re-review of 18.15e: equals naming no auth field, a signature with nothing to find, a typo of verify (schema)
+  - name: no_such_field
+    via: webhook
+    verify: {header: X-Token, equals: nosuch_token}
+  - name: empty_signature
+    via: webhook
+    verify: {signature: {}}
+  - name: verify_typo
+    via: webhook
+    verfy: {header: X-Token, equals: signing_secret}
 actions:
   - name: ping
     request: {method: GET, url: https://api.example.com/ping}

@@ -465,3 +465,32 @@ func TestReviewP8HandshakeAnswersOnlyPlainOrJSON(t *testing.T) {
 		t.Fatalf("allowed: %+v", res)
 	}
 }
+
+// Re-review of 18.15e: R1 and R2 as regression tests.
+
+func TestReviewR1TwoTimestampSourcesRefused(t *testing.T) {
+	// a stale signed X-Ts and a fresh unsigned t= would put the window on the unsigned value
+	body := `{}`
+	v := vec{name: "r1", target: "/x", body: body, now: time.Unix(1700000000, 0), keys: []string{"k"},
+		headers: map[string]string{"X-Ts": "1600000000", "X-Sig": "t=1700000000,v1=" + hmacHexT("k", "1600000000."+body)},
+		spec: map[string]any{"header": "X-Sig", "key": "k", "parse": map[string]any{"keys": map[string]any{"t": "timestamp", "v1": "signature"}},
+			"timestamp": "{header.X-Ts}", "message": "{header.X-Ts}.{body.raw}", "max_age": "5m"}}
+	if res, ok, _ := v.check(t); ok || res.Status != 500 || res.Body != "verify.signature has two timestamp sources" {
+		t.Fatalf("two timestamp sources: %v %+v", ok, res)
+	}
+}
+
+func TestReviewR2NumericKeyOnAnObjectKeepsWalking(t *testing.T) {
+	// g is an object with key "0": the walk goes on and the items list below must hold one item
+	spec := map[string]any{"field": "sig", "key": "k", "message": "{body.g.0.items.0.id}"}
+	one := vec{name: "r2 one", target: "/x", keys: []string{"k"}, spec: spec,
+		body: `{"g":{"0":{"items":[{"id":"a"}]}},"sig":"` + hmacHexT("k", "a") + `"}`}
+	one.pass(t)
+	two := one
+	two.body = `{"g":{"0":{"items":[{"id":"a"},{"id":"EVIL"}]}},"sig":"` + hmacHexT("k", "a") + `"}`
+	two.fail(t, "signed list holds more than one item")
+	// two indexes: both lists are checked
+	nested := vec{name: "r2 nested", target: "/x", keys: []string{"k"}, spec: map[string]any{"field": "sig", "key": "k", "message": "{body.a.0.b.0.id}"},
+		body: `{"a":[{"b":[{"id":"x"},{"id":"y"}]}],"sig":"` + hmacHexT("k", "x") + `"}`}
+	nested.fail(t, "signed list holds more than one item")
+}

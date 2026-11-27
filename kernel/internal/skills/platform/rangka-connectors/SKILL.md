@@ -49,6 +49,17 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   Text helpers for outputs and flows: `sha256(s)` (and `sha512`, `sha1`, `md5`; `sha256(s, 'base64')`),
   `base64_encode`, `base64url_encode`, `base64_decode`, `url_encode`, `url_decode`, `url_query(url, name)`,
   `s.split(sep)`, `s.substring(i, j)`, `s.indexOf(t)`.
+- Request bodies (contract 0083): JSON by default. When the spec takes another body, say so with
+  `request.encoding` and let the kernel set `Content-Type` (do not declare one that contradicts it,
+  `request_content_type`):
+  - `form` (`application/x-www-form-urlencoded`): body is a map; nested maps go out as `a[b]`, lists by
+    `arrays: indexed | brackets | repeat`, keys in `json_fields` as one JSON text.
+  - `multipart`: the same map, plus file parts. A file is an action input with `type: file` (an attachment id of
+    the org) used as a whole body value: `file: '{input.file}'`. Anywhere else it is `file_input_misplaced`.
+  - `raw`: the body is `'{input.file}'` (the file's bytes, its own Content-Type) or a text template.
+  - `xml`: a text template; every value is XML-escaped. SOAP answers are not read into fields yet.
+  - A header may be a map (`Dropbox-API-Arg: {path: '{input.path}', mode: add}`): the kernel sends it as JSON.
+  - Never on a GET (`request_encoding`). Secrets stay out of every body (`secret_misplaced`).
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

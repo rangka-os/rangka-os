@@ -231,7 +231,9 @@
     { id: "sampah", label: "Sampah", icon: "delete", group: "Lapis 4 · Organisasi" }
   ];
   var PINNED = ["ringkasan", "changesets", "audit"];
-  function screenOf(id) { return SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
+  /* screens reached from another one: Pemetaan data opens from Konektor (the sidebar marks Konektor) */
+  var SUB_SCREENS = { mappings: { id: "mappings", label: "Pemetaan data", icon: "switch", group: "Lapis 3 · Integrasi", parent: "connectors" } };
+  function screenOf(id) { return SUB_SCREENS[id] || SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
   function parseRoute() {
     var p = (location.hash || "#/ringkasan").replace(/^#\/?/, "").split("/").map(decodeURIComponent);
     return { screen: p[0] || "ringkasan", parts: p.slice(1) };
@@ -1048,6 +1050,7 @@
     var ds = useState(null), open = ds[0], setOpen = ds[1];
     var full = useLoad(function () { return open ? api.file("connectors/" + open + ".rk") : Promise.resolve(null); }, [open]);
     var events = useLoad(function () { return open ? api.audit({ kind: "connector", limit: 100 }) : Promise.resolve([]); }, [open, ctx.csRev]);
+    var maps = useLoad(function () { return open ? api.mappings({ connector: open }).catch(function () { return null; }) : Promise.resolve([]); }, [open, ctx.csRev]);
     // the catalogue (contract 0036) adds the connectors on disk that are not installed; a 403 leaves the installed ones
     var cat = useLoad(function () { return api.catalogue().catch(function () { return null; }); }, [ctx.csRev]);
     var catConns = ((cat.data || {}).connectors || []);
@@ -1074,7 +1077,7 @@
     var evs = (events.data || []).filter(function (a) { return a.target === "connector/" + open || a.actor === open; }).slice(0, 8);
     var KIND = { "connector.event": ["info", "Peristiwa"], "connector.call": ["ok", "Panggilan"], "connector.error": ["bad", "Galat"] };
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Konektor", breadcrumb: ["Rangka Console", "Lapis 3", "Konektor"], onNavigate: function () {}, subtitle: "Terpasang: dipicu atau dipanggil flow, dipakai notify di system.rk, atau disebut config.rk connectors" + (available ? " · " + available + " lagi belum dipasang" : "") }),
+      h(R.PageHeader, { title: "Konektor", breadcrumb: ["Rangka Console", "Lapis 3", "Konektor"], onNavigate: function () {}, extra: h(R.Button, { icon: "switch", onClick: function () { ctx.nav("/mappings"); } }, "Pemetaan data"), subtitle: "Terpasang: dipicu atau dipanggil flow, dipakai notify di system.rk, atau disebut config.rk connectors" + (available ? " · " + available + " lagi belum dipasang" : "") }),
       h("div", { className: "rk-shell-content" },
         hl.error ? h("p", { className: "cn-note cn-note-top", role: "status" }, "Kesehatan penghubung tidak bisa dimuat (" + ((hl.error && hl.error.message) || "galat") + "). Kolom Kesehatan memakai hitungan /system/status.") : null,
         rows.length ? h(R.Table, { card: false, searchPlaceholder: "Cari konektor…", rows: rows, onOpen: function (r) { setOpen(r.id); },
@@ -1100,6 +1103,10 @@
           ["Galat 24 jam", num(cst.errors_24h)], ["Peristiwa terakhir", cst.last_event_at ? dt(cst.last_event_at) : "Belum ada"], ["Batas", (def.limits || {}).rate || "—"]] }) }),
         h(R.DrawerSection, { title: "Dipakai oleh" }, usedBy.length || (notifyUse && notifyUse.length) ? h("div", { className: "cn-chips" }, usedBy.map(function (f) { return h("a", { key: f, className: "cn-chip cn-link", href: "#/apps/flow/" + f }, "Flow " + f); }),
           (notifyUse || []).map(function (k) { return h("a", { key: k, className: "cn-chip cn-link", href: "#/system/notify" }, "Notifikasi " + k + " (system.rk)"); })) : h("p", { className: "cn-muted" }, "Tidak dipakai.")),
+        maps.data ? h(R.DrawerSection, { title: "Pemetaan data" }, maps.data.length ? h("ul", { className: "cn-map-links" }, maps.data.map(function (m) {
+          var tm = (meta.models || {})[m.target] || {};
+          return h("li", { key: m.name }, h("a", { className: "cn-link", href: "#/mappings/" + m.name }, L(m.label) || m.name), h("small", null, mono((m.source.trigger || m.source.action)), " → " + (L(tm.label) || m.target)));
+        })) : h("p", { className: "cn-muted" }, "Belum ada pemetaan dari konektor ini.")) : null,
         h(KeysPanel, { key: open, name: open, ctx: ctx, onChanged: cat.reload }),
         h(R.DrawerSection, { title: "Pemicu" }, miniTable(["Nama", "Lewat", "Data"], (def.triggers || (c.triggers || []).map(function (n) { return { name: n }; })).map(function (t) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(t.label) || t.name), h("small", null, mono(open + "." + t.name))), t.via || "—", h("span", { className: "cn-chips" }, Object.keys(t.emit || {}).map(function (k) { return h("span", { key: k, className: "cn-chip" }, k); }))]; }), "Tanpa pemicu")),
         h(R.DrawerSection, { title: "Aksi" }, miniTable(["Nama", "Permintaan", "Coba ulang"], (def.actions || (c.actions || []).map(function (n) { return { name: n }; })).map(function (a) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(a.label) || a.name), h("small", null, mono(a.name))), a.request ? mono(((a.request || {}).method || "") + " " + String((a.request || {}).url || "").replace(/^https?:\/\//, "")) : "—", a.retry ? a.retry.max + "× " + (a.retry.backoff || "") : "—"]; }), "Tanpa aksi")),
@@ -1214,6 +1221,214 @@
       }), "Konektor ini tidak butuh kunci"));
     return h(R.DrawerSection, { title: "Kunci" }, body,
       h("p", { className: "cn-note" }, "Nilai kunci dikirim sekali ke kernel dan tidak pernah dikirim balik ke Console, ke Zafdoz, atau ke change set."));
+  }
+  /* ================================================================ Pemetaan data (contract 0081) */
+  /* Which vendor field goes into which Rangka field. Read from GET /api/v1/mappings; a change is a change set that
+     writes the whole file to mappings/<name>.rk in the site (it replaces a module's mapping of the same name). */
+  var MAP_FORBIDDEN = "Pemetaan data hanya bisa dilihat dan diubah oleh yang boleh mengusulkan perubahan.";
+  function mapSourceRef(expr) { var m = /^\s*source\.([A-Za-z_]\w*)\s*$/.exec(typeof expr === "string" ? expr : ""); return m ? m[1] : null; }
+  function mapLiteral(expr) { var m = /^\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*$/.exec(typeof expr === "string" ? expr : ""); return m ? (m[1] != null ? m[1] : m[2]) : null; }
+  function mapSourceText(m) { var s = m.source || {}; return s.connector + "." + (s.trigger || s.action); }
+  function mapFieldOf(d, name) { return ((d && d.target_fields) || []).filter(function (f) { return f.name === name; })[0] || null; }
+  function mapOptionLabel(f, v) { var o = ((f && f.options) || []).filter(function (x) { return x.value === v; })[0]; return o ? L(o.label) || v : v; }
+  function mapFieldLabel(d, name) { var f = mapFieldOf(d, name); return f ? L(f.label) || name : name; }
+  /** How a pair reads in words: a vendor field, a fixed value or an expression. */
+  function mapFrom(d, f, v) {
+    if (v && typeof v === "object") return h("span", { className: "cn-chips" }, h("span", { className: "cn-muted" }, "Peta nilai dari"), mapFrom(d, f, v.from));
+    if (typeof v !== "string") return h("span", null, "Nilai tetap ", mono(String(v)));
+    var ref = mapSourceRef(v), lit = mapLiteral(v);
+    if (ref) return h("span", { className: "cn-chip" }, ref);
+    if (lit != null) return h("span", null, "Nilai tetap ", h("b", null, f && f.type === "select" ? mapOptionLabel(f, lit) : lit));
+    return h("span", { className: "cn-cell-title" }, h("small", null, "Ekspresi"), mono(v));
+  }
+  function MappingsScreen(ctx) {
+    if (ctx.route.parts[0]) return h(MappingDetail, Object.assign({ name: ctx.route.parts[0] }, ctx));
+    var list = useLoad(function () { return api.mappings(); }, [ctx.csRev]);
+    var rows = (list.data || []).map(function (m) {
+      var tm = (ctx.meta.models || {})[m.target] || {}, c = (ctx.meta.connectors || {})[m.source.connector] || {};
+      return { id: m.name, m: m, lbl: L(m.label) || m.name, src: L(c.label) || m.source.connector, trig: m.source.trigger || m.source.action, target: L(tm.label) || m.target,
+        key: m.key ? L(((tm.fields || []).filter(function (f) { return f.name === m.key; })[0] || {}).label) || m.key : "", pairs: Object.keys(m.fields || {}).length, used: (m.used_by || []).length, origin: m.app === "site" ? "Perusahaan" : "Modul " + m.app };
+    });
+    var body = list.error && list.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, MAP_FORBIDDEN)
+      : list.error ? h(ErrorBox, { error: list.error, onRetry: list.reload })
+      : list.loading && !list.data ? h(Loading)
+      : rows.length ? h(R.Table, { card: false, searchPlaceholder: "Cari pemetaan…", rows: rows, onOpen: function (r) { ctx.nav("/mappings/" + r.id); },
+          columns: [{ key: "lbl", label: "Pemetaan", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.id))); } },
+            { key: "src", label: "Dari konektor", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.trig))); } },
+            { key: "target", label: "Ke tabel" }, { key: "pairs", label: "Kolom", numeric: true, render: function (v) { return num(v); } },
+            { key: "key", label: "Dicocokkan lewat", render: function (v) { return v || h("span", { className: "cn-muted" }, "Selalu data baru"); } },
+            { key: "origin", label: "Asal" }] })
+      : h(R.EmptyState, { title: "Belum ada pemetaan data" }, "Pemetaan dikirim modul (mappings/*.rk) atau dibuat perusahaan. Flow memakainya dengan langkah map:.");
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Pemetaan data", breadcrumb: ["Konektor", "Pemetaan data"], onNavigate: function () { ctx.nav("/connectors"); }, onBack: function () { ctx.nav("/connectors"); }, subtitle: "Kolom data dari konektor yang masuk ke tabel Rangka, dan terjemahan nilainya" }),
+      h("div", { className: "rk-shell-content" }, body));
+  }
+  /** The mapping object as the file holds it, from the detail and the edited fields. */
+  function mapDoc(d, fields) {
+    var out = { name: d.name, label: d.label, source: d.source, target: d.target, fields: fields };
+    if (d.key) out.key = d.key;
+    return out;
+  }
+  function MappingDetail(ctx) {
+    var det = useLoad(function () { return api.mapping(ctx.name); }, [ctx.name, ctx.csRev]);
+    var es = useState(null), draft = es[0], setDraft = es[1]; // null = reading; else the fields being edited
+    var ss = useState(null), sample = ss[0], setSample = ss[1];
+    var ps = useState(null), prev = ps[0], setPrev = ps[1], bs = useState(false), busy = bs[0], setBusy = bs[1], perr = useState(null), sampleErr = perr[0], setSampleErr = perr[1];
+    var ds = useState(false), proposing = ds[0], setProposing = ds[1], ads = useState(""), adding = ads[0], setAdding = ads[1];
+    var d = det.data;
+    useEffect(function () {
+      if (!d || sample != null) return;
+      var s = d.sample && d.sample.event, skel = {};
+      if (!s) (d.source_fields || []).forEach(function (f) { skel[f] = ""; });
+      setSample(JSON.stringify(s || skel, null, 2));
+    }, [d]);
+    if (det.error) return h(React.Fragment, null, h(R.PageHeader, { title: ctx.name, breadcrumb: ["Pemetaan data", ctx.name], onNavigate: function () { ctx.nav("/mappings"); }, onBack: function () { ctx.nav("/mappings"); } }),
+      h("div", { className: "rk-shell-content" }, det.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, MAP_FORBIDDEN)
+        : det.error.status === 404 ? h(R.EmptyState, { title: "Pemetaan " + ctx.name + " tidak ditemukan", actions: h(R.Button, { onClick: function () { ctx.nav("/mappings"); } }, "Kembali") })
+        : h(ErrorBox, { error: det.error, onRetry: det.reload })));
+    if (!d) return h("div", { className: "rk-shell-content" }, h(Loading));
+    var canEdit = (ctx.meta.changesets || {}).propose !== false;
+    var fields = draft || d.fields || {}, editing = !!draft;
+    var srcName = L(d.connector_label) || d.source.connector, tgtName = L(d.target_label) || d.target;
+    var order = (d.target_fields || []).map(function (f) { return f.name; });
+    var names = Object.keys(fields).sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j) || (a < b ? -1 : 1); });
+    var srcOpts = (d.source_fields || []).map(function (f) { return { value: "src:" + f, label: f }; }).concat([{ value: "expr", label: "Ekspresi atau nilai tetap…" }]);
+    function set(name, v) { var n = Object.assign({}, fields); if (v === undefined) delete n[name]; else n[name] = v; setDraft(n); setPrev(null); }
+    function startEdit() { setDraft(JSON.parse(JSON.stringify(d.fields || {}))); setPrev(null); }
+    function runPreview() {
+      var s;
+      try { s = JSON.parse(sample || "{}"); } catch (e) { setSampleErr("Contoh data bukan JSON yang benar: " + e.message); return; }
+      if (!s || typeof s !== "object" || Array.isArray(s)) { setSampleErr("Contoh data harus satu objek JSON { … }"); return; }
+      setSampleErr(null); setBusy(true);
+      api.mappingPreview(editing ? { mapping: mapDoc(d, fields), sample: s } : { name: d.name, sample: s })
+        .then(function (r) { setBusy(false); setPrev(r); }, function (e) { setBusy(false); setPrev({ failed: e }); });
+    }
+
+    /* one pair: Rangka field ← source */
+    function pairRow(name) {
+      var f = mapFieldOf(d, name), v = fields[name], isMap = v && typeof v === "object", ref = isMap ? null : mapSourceRef(v);
+      var label = mapFieldLabel(d, name), control = null;
+      if (editing && !isMap) {
+        var sel = ref && (d.source_fields || []).indexOf(ref) >= 0 ? "src:" + ref : "expr";
+        control = h("div", { className: "cn-map-edit" },
+          h(R.NativeSelect, { label: "Ambil " + label + " dari", value: sel, options: srcOpts, onChange: function (e) { var x = e.target.value; set(name, x === "expr" ? (ref ? "" : v) : "source." + x.slice(4)); } }),
+          sel === "expr" ? h(R.Field, { label: "Ekspresi untuk " + label, hint: "Nilai tetap ditulis dalam kutip, misalnya 'whatsapp'. Kolom konektor: source.<nama>.", value: typeof v === "string" ? v : String(v), spellCheck: false,
+            onChange: function (e) { set(name, e.target.value); } }) : null,
+          h("div", { className: "cn-chips" },
+            f && f.type === "select" && (f.options || []).length ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { var o = {}; o[f.options[0].value] = f.options[0].value; set(name, { from: typeof v === "string" && v ? v : "source." + ((d.source_fields || [])[0] || "value"), values: o }); } }, "Pakai peta nilai") : null,
+            d.key === name ? null : h(R.Button, { size: "sm", variant: "quiet", icon: "delete", onClick: function () { set(name, undefined); } }, "Hapus pasangan")));
+      }
+      return h("li", { key: name, className: "cn-map-row" },
+        h("div", { className: "cn-map-to" }, h("b", null, label), h("small", null, mono(name), f && f.required ? " · wajib" : "", d.key === name ? " · kunci pencocok" : "", f && f.money ? " · uang" : "")),
+        h("div", { className: "cn-map-from" }, control || h(React.Fragment, null, h("span", { className: "cn-map-arrow", "aria-hidden": "true" }, "←"), mapFrom(d, f, v))));
+    }
+
+    /* one value map: vendor value → Rangka option */
+    function valueMap(name) {
+      var f = mapFieldOf(d, name), vm = fields[name], label = mapFieldLabel(d, name), vals = vm.values || {}, keys = Object.keys(vals);
+      var optList = ((f && f.options) || []).map(function (o) { return { value: o.value, label: L(o.label) || o.value }; });
+      function setVM(next) { set(name, Object.assign({}, vm, next)); }
+      function rename(oldK, newK) { var n = {}; keys.forEach(function (k) { n[k === oldK ? newK : k] = vals[k]; }); setVM({ values: n }); }
+      var from = mapSourceRef(vm.from);
+      var head = editing ? h("div", { className: "cn-map-edit" },
+          h(R.NativeSelect, { label: "Nilai " + label + " diambil dari", value: from && (d.source_fields || []).indexOf(from) >= 0 ? "src:" + from : "expr", options: srcOpts,
+            onChange: function (e) { var x = e.target.value; setVM({ from: x === "expr" ? vm.from : "source." + x.slice(4) }); } }),
+          from && (d.source_fields || []).indexOf(from) >= 0 ? null : h(R.Field, { label: "Ekspresi nilai " + label, value: vm.from || "", spellCheck: false, onChange: function (e) { setVM({ from: e.target.value }); } }))
+        : h("p", { className: "cn-note cn-map-note" }, "Nilai dari ", mapFrom(d, f, vm.from), " diterjemahkan ke pilihan ", h("b", null, label), ".");
+      var rows = keys.map(function (k, i) {
+        if (!editing) return [mono(k), h("span", { className: "cn-map-arrow", "aria-hidden": "true" }, "→"), h("b", null, f && f.type === "select" ? mapOptionLabel(f, vals[k]) : String(vals[k]))];
+        return [h(R.Field, { key: "k", label: "Nilai dari " + srcName + " (" + (i + 1) + ")", value: k, spellCheck: false, onChange: function (e) { rename(k, e.target.value); } }),
+          h("span", { key: "a", className: "cn-map-arrow", "aria-hidden": "true" }, "→"),
+          h("div", { key: "v", className: "cn-map-pick" },
+            optList.length ? h(R.NativeSelect, { label: "Jadi " + label + " (" + (i + 1) + ")", value: vals[k], options: optList.some(function (o) { return o.value === vals[k]; }) ? optList : [{ value: vals[k], label: vals[k] + " (bukan pilihan)" }].concat(optList),
+                onChange: function (e) { var n = Object.assign({}, vals); n[k] = e.target.value; setVM({ values: n }); } })
+              : h(R.Field, { label: "Jadi " + label + " (" + (i + 1) + ")", value: String(vals[k]), onChange: function (e) { var n = Object.assign({}, vals); n[k] = e.target.value; setVM({ values: n }); } }),
+            h(R.IconButton, { icon: "delete", label: "Hapus nilai " + (k || "kosong"), onClick: function () { var n = Object.assign({}, vals); delete n[k]; setVM({ values: n }); } }))];
+      });
+      var hasDef = vm["default"] != null && vm["default"] !== "";
+      var other = editing
+        ? h(R.NativeSelect, { label: "Nilai lain jadi", value: hasDef ? String(vm["default"]) : "", options: [{ value: "", label: "Biarkan " + label + " seperti adanya" }].concat(optList),
+            onChange: function (e) { var n = Object.assign({}, vm); if (e.target.value) n["default"] = e.target.value; else delete n["default"]; set(name, n); } })
+        : h("p", { className: "cn-note" }, "Nilai lain: ", hasDef ? h("b", null, f && f.type === "select" ? mapOptionLabel(f, vm["default"]) : String(vm["default"])) : "kolom " + label + " dibiarkan seperti adanya.");
+      return h(R.Card, { key: "vm-" + name, title: "Peta nilai: " + label, extra: editing ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { set(name, vm.from || ""); } }, "Jadikan pasangan biasa") : null },
+        h("div", { className: "cn-card-pad-in" }, head,
+          miniTable(["Nilai dari " + srcName, "", "Jadi " + label], rows, "Belum ada nilai yang diterjemahkan."),
+          editing ? h(R.Button, { size: "sm", icon: "add", onClick: function () { var n = Object.assign({}, vals), k = "nilai_baru", j = 2; while (n[k] !== undefined) k = "nilai_baru_" + j++; n[k] = optList.length ? optList[0].value : ""; setVM({ values: n }); } }, "Tambah nilai") : null,
+          other));
+    }
+
+    var unmappedTargets = (d.target_fields || []).filter(function (f) { return fields[f.name] === undefined; });
+    var addPair = editing && unmappedTargets.length ? h("div", { className: "cn-map-add" },
+      h(R.NativeSelect, { label: "Tambah kolom " + tgtName, value: adding || unmappedTargets[0].name, options: unmappedTargets.map(function (f) { return { value: f.name, label: (L(f.label) || f.name) + (f.required ? " (wajib)" : "") }; }), onChange: function (e) { setAdding(e.target.value); } }),
+      h(R.Button, { icon: "add", onClick: function () { var n = adding || unmappedTargets[0].name; set(n, "source." + ((d.source_fields || [])[0] || n)); setAdding(""); } }, "Tambah pasangan")) : null;
+
+    var missing = (d.target_fields || []).filter(function (f) { return f.required && fields[f.name] === undefined; });
+    var vmNames = names.filter(function (n) { return fields[n] && typeof fields[n] === "object"; });
+    var changed = editing && JSON.stringify(draft) !== JSON.stringify(d.fields || {});
+
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: L(d.label) || d.name, breadcrumb: ["Pemetaan data", L(d.label) || d.name], onNavigate: function () { ctx.nav("/mappings"); }, onBack: function () { ctx.nav("/mappings"); },
+        tags: [mono(d.name, "cn-tag"), d.app === "site" ? h(R.Lozenge, { key: "o", tone: "new" }, "Perusahaan") : h(R.Lozenge, { key: "o" }, "Modul " + d.app), editing ? h(R.Lozenge, { key: "e", tone: "warn" }, "Sedang diubah") : null],
+        subtitle: "Data " + srcName + " (" + (d.source.trigger || d.source.action) + ") masuk ke " + tgtName,
+        extra: !canEdit ? null : editing ? h("div", { className: "cn-chips" }, h(R.Button, { variant: "quiet", onClick: function () { setDraft(null); setPrev(null); } }, "Batal"),
+            h(R.Button, { variant: "primary", disabled: !changed, onClick: function () { setProposing(true); } }, "Usulkan perubahan"))
+          : h(R.Button, { icon: "edit", onClick: startEdit }, "Ubah pemetaan") }),
+      h("div", { className: "rk-shell-content cn-stackv" },
+        h(R.Card, { title: "Ringkasan" }, h("div", { className: "cn-card-pad-in" }, h(R.Descriptions, { column: 2, items: [
+          ["Dari", h("span", null, h("a", { className: "cn-link", href: "#/connectors" }, srcName), " · ", mono(mapSourceText(d)))],
+          ["Ke tabel", h("a", { className: "cn-link", href: "#/apps/model/" + d.target }, tgtName)],
+          ["Dicocokkan lewat", d.key ? h("span", null, h("b", null, mapFieldLabel(d, d.key)), ": data dengan nilai yang sama diperbarui, selain itu dibuat baru") : "Tidak ada: setiap data jadi baris baru"],
+          ["Dipakai flow", (d.used_by || []).length ? h("span", { className: "cn-chips" }, d.used_by.map(function (f) { return h("a", { key: f, className: "cn-chip cn-link", href: "#/apps/flow/" + f }, f); })) : "Belum dipakai flow"],
+          ["Berkas", mono(d.file)], ["Perubahan ditulis ke", h("span", null, mono(d.site_path), d.site_file ? "" : " (baru, menggantikan berkas modul)")]] }))),
+        missing.length ? h(R.Alert, { tone: "bad", title: "Kolom wajib belum dipetakan" }, missing.map(function (f) { return L(f.label) || f.name; }).join(", ") + ": data baru akan ditolak.") : null,
+        h(R.Card, { title: "Pasangan kolom (" + names.length + ")" }, h("div", { className: "cn-card-pad-in" },
+          h("ul", { className: "cn-map-list", "aria-label": "Pasangan kolom " + tgtName }, names.map(pairRow)), addPair,
+          h("p", { className: "cn-note" }, "Kolom konektor yang kosong dibiarkan: data yang ada tidak ditimpa, data baru memakai nilai bawaannya."))),
+        vmNames.map(valueMap),
+        h(R.Card, { title: "Coba dengan contoh" }, h("div", { className: "cn-card-pad-in cn-stackv" },
+          h(R.Textarea, { label: "Contoh data dari " + srcName, className: "cn-editor cn-map-sample", spellCheck: false, value: sample || "", onChange: function (e) { setSample(e.target.value); },
+            hint: d.sample && d.sample.event ? "Diisi dari peristiwa terakhir " + rel(d.sample.at) + ". Ubah sesukanya; tidak ada yang disimpan." : "Belum ada peristiwa yang masuk. Isi nilainya untuk mencoba; tidak ada yang disimpan." }),
+          sampleErr ? h(R.Alert, { tone: "bad", title: "Contoh belum bisa dipakai" }, sampleErr) : null,
+          h("div", null, h(R.Button, { icon: "eye", loading: busy, onClick: runPreview }, editing ? "Coba pemetaan yang diubah" : "Coba")),
+          prev ? h(MappingPreview, { d: d, r: prev }) : null)),
+        h(R.Card, { title: "Sumber .rk" }, h(CodeView, { text: d.text || "", label: d.file, maxHeight: "320px" }))),
+      proposing ? h(MappingPropose, Object.assign({}, ctx, { d: d, fields: fields, onClose: function () { setProposing(false); }, onDone: function (c) { setProposing(false); setDraft(null); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } })) : null);
+  }
+  function MappingPreview(p) {
+    var d = p.d, r = p.r;
+    if (r.failed) return h(ErrorBox, { title: "Pratinjau gagal", error: r.failed });
+    var probs = (r.problems || []).filter(function (x) { return x.level === "error"; });
+    if (probs.length) return h(R.Alert, { tone: "bad", title: "Pemetaan belum benar" }, h(Findings, { v: { errors: probs, warnings: [] } }));
+    var errs = r.errors || [], vals = r.values || {}, rec = r.record;
+    var rows = Object.keys(vals).map(function (k) { var f = mapFieldOf(d, k), v = rec && rec[k] !== undefined ? rec[k] : vals[k]; return [h("span", { className: "cn-cell-title" }, h("b", null, mapFieldLabel(d, k)), h("small", null, mono(k))), f && f.type === "select" ? mapOptionLabel(f, v) : v == null ? "—" : String(v)]; });
+    return h("div", { className: "cn-stackv", role: "status", "aria-live": "polite" },
+      h("p", { className: "cn-map-verdict" }, errs.length ? h(R.Lozenge, { tone: "bad" }, "Akan ditolak") : r.action === "update" ? h(R.Lozenge, { tone: "info" }, "Memperbarui " + r.match) : h(R.Lozenge, { tone: "ok" }, "Membuat data baru"),
+        " ", r.sample_from === "last_event" ? "Memakai peristiwa terakhir." : r.sample_from === "none" ? "Tanpa contoh data." : "Memakai contoh di atas.", " Tidak ada yang disimpan."),
+      errs.length ? h(R.Alert, { tone: "bad", title: "Data ini akan ditolak" }, h("ul", { className: "cn-map-issues" }, errs.map(function (e, i) { return h("li", { key: i }, e.field ? h("b", null, mapFieldLabel(d, e.field) + ": ") : null, e.message); }))) : null,
+      (r.unmapped || []).length ? h(R.Alert, { tone: "warn", title: "Nilai belum punya terjemahan" }, h("ul", { className: "cn-map-issues" }, r.unmapped.map(function (u, i) { return h("li", { key: i }, "“" + String(u.value) + "” untuk " + mapFieldLabel(d, u.field) + ": kolom ini dibiarkan. Tambahkan di peta nilainya atau isi “Nilai lain”."); }))) : null,
+      miniTable(["Kolom " + (L(d.target_label) || d.target), "Nilai"], rows, "Tidak ada kolom yang terisi dari contoh ini."));
+  }
+  function MappingPropose(p) {
+    var d = p.d, text = API.mappingText(mapDoc(d, p.fields));
+    var ts = useState("Ubah pemetaan " + (L(d.label) || d.name)), title = ts[0], setTitle = ts[1], rs = useState(""), reason = rs[0], setReason = rs[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
+    function submit() {
+      if (title.trim().length < 3) return setErr({ title: "Judul minimal 3 huruf" });
+      var op = { op: d.site_file ? "replace" : "create", path: d.site_path, content: text };
+      if (d.site_file && /^[0-9a-f]{64}$/.test(d.sha || "")) op.base = d.sha;
+      setBusy(true); setErr(null);
+      api.proposeChangeset({ title: title.trim(), reason: reason.trim() || undefined, org: (p.me || {}).org, ops: [op] })
+        .then(function (c) { setBusy(false); p.toast("ok", "Change set diusulkan", c.id + " · " + (RISK[c.risk] || [0, ""])[1]); p.onDone(c); },
+          function (e) { setBusy(false); setErr({ title: e.status === 422 ? "Usulan belum valid" : e.message, items: e.errors }); });
+    }
+    return h(R.Dialog, { title: "Usulkan perubahan pemetaan", onClose: p.onClose, footer: [h("span", { key: "r", className: "cn-muted cn-grow" }, layerLoz(4)),
+      h(R.Button, { key: "c", variant: "quiet", onClick: p.onClose }, "Batal"), h(R.Button, { key: "o", variant: "primary", loading: busy, onClick: submit }, "Usulkan")] },
+      h("div", { className: "cn-stackv" },
+        err ? h(R.Alert, { tone: "bad", title: err.title }, (err.items || []).map(function (x) { return (x.field ? x.field + ": " : "") + x.message; }).join(" · ")) : null,
+        h(R.Field, { label: "Judul", required: true, value: title, onChange: function (e) { setTitle(e.target.value); } }),
+        h(R.Textarea, { label: "Alasan", hint: "Kenapa pemetaan ini diubah. Dibaca penyetuju.", value: reason, onChange: function (e) { setReason(e.target.value); } }),
+        h("p", { className: "cn-note" }, d.site_file ? "Berkas perusahaan " : "Berkas baru ", mono(d.site_path), d.site_file ? " diganti." : " menggantikan pemetaan modul; berkas modul tidak diubah.", " Perubahan berlaku setelah disetujui dan diterapkan."),
+        h(DiffView, { path: d.site_path, before: d.site_file ? d.text : "", after: text, showPath: true })));
   }
   /* ================================================================ Organisations */
   function effectivePlan(features, name) {
@@ -1500,6 +1715,7 @@
     var screen = route.screen, body;
     if (screen === "system") body = h(SystemScreen, ctx);
     else if (screen === "connectors") body = h(ConnectorsScreen, ctx);
+    else if (screen === "mappings") body = h(MappingsScreen, ctx);
     else if (screen === "orgs") body = h(OrgsScreen, ctx);
     else if (screen === "apps") body = h(AppsScreen, ctx);
     else if (screen === "processes") body = h(ProcessesScreen, ctx);
@@ -1512,7 +1728,7 @@
     else body = h(Overview, ctx);
 
     var cmdGroups = [
-      { label: "Layar", items: SCREENS.map(function (s) { return { label: s.label, icon: s.icon, sub: s.group, onSelect: function () { nav("/" + s.id); } }; }).concat([{ label: "Sumber system.rk", icon: "invoice", sub: "Lapis 2", onSelect: function () { nav("/system/source"); } }, { label: "Usulkan perubahan", icon: "add", sub: "Change set baru", onSelect: function () { setPropose(true); } }]) },
+      { label: "Layar", items: SCREENS.concat([SUB_SCREENS.mappings]).map(function (s) { return { label: s.label, icon: s.icon, sub: s.group, onSelect: function () { nav("/" + s.id); } }; }).concat([{ label: "Sumber system.rk", icon: "invoice", sub: "Lapis 2", onSelect: function () { nav("/system/source"); } }, { label: "Usulkan perubahan", icon: "add", sub: "Change set baru", onSelect: function () { setPropose(true); } }]) },
       { label: "Model", items: Object.keys(meta.models || {}).map(function (m) { return { label: L(meta.models[m].label) || m, icon: meta.models[m].icon || "invoice", sub: meta.models[m].app + " · " + m, onSelect: function () { nav("/apps/model/" + m); } }; }) },
       { label: "Dasbor dan flow", items: Object.keys(meta.dashboards || {}).map(function (d) { return { label: L(meta.dashboards[d].label) || d, icon: "dashboard", sub: "Dasbor · " + d, onSelect: function () { nav("/apps/dashboard/" + d); } }; })
         .concat(Object.keys(meta.flows || {}).map(function (f) { return { label: L(meta.flows[f].label) || f, icon: "time", sub: "Flow · " + f, onSelect: function () { nav("/apps/flow/" + f); } }; })) },
@@ -1570,7 +1786,7 @@
           mark: h("span", { className: "tile", style: { background: "var(--brand)" } }, h(R.Icon, { name: "settings" })),
           onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: r.left, bottom: r.bottom }); } },
         search: { label: "Cari", onOpen: openCmd },
-        pinned: pinned, groups: groups, current: screen, onNavigate: function (id) { setRailOpen(false); nav("/" + id); },
+        pinned: pinned, groups: groups, current: (SUB_SCREENS[screen] || {}).parent || screen, onNavigate: function (id) { setRailOpen(false); nav("/" + id); },
         collapsed: narrow, float: floating, onToggleCollapse: phone ? undefined : toggleCollapsed, footer: footer }),
       navOpen ? h("div", { className: "cn-nav-scrim", onClick: function () { setNavOpen(false); } }) : null,
       floating ? h("div", { className: "cn-rail-scrim", onClick: function () { setRailOpen(false); } }) : null,

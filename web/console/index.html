@@ -132,6 +132,29 @@
   .cn-affected b { font: 600 20px/24px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
   .cn-affected span { font-size: 12px; color: var(--muted); }
   .cn-editor { width: 100%; min-height: 260px; box-sizing: border-box; font: 12px/18px var(--font-mono); color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 8px; resize: vertical; }
+  /* Pemetaan data (contract 0081) */
+  .cn-card-pad-in { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .cn-map-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .cn-map-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; }
+  .cn-map-row:first-child { border-top: 0; padding-top: 0; }
+  .cn-map-to { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cn-map-to b { font-weight: 500; }
+  .cn-map-to small { color: var(--muted); font-size: 12px; line-height: 16px; }
+  .cn-map-from { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .cn-map-arrow { color: var(--muted); }
+  .cn-map-edit { display: flex; flex-direction: column; gap: 8px; min-width: 0; width: 100%; }
+  .cn-map-pick { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+  .cn-map-pick > :first-child { flex: 1; min-width: 0; }
+  .cn-map-add { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line); }
+  .cn-map-add > :first-child { flex: 1 1 220px; min-width: 0; }
+  .cn-map-note { margin: 0; }
+  .cn-map-sample { min-height: 180px; }
+  .cn-map-issues { margin: 4px 0 0; padding-left: 18px; }
+  .cn-map-verdict { margin: 0; }
+  .cn-map-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .cn-map-links li { display: flex; flex-direction: column; gap: 2px; }
+  .cn-map-links small { color: var(--muted); font-size: 12px; }
+  @media (max-width: 767px) { .cn-map-row { grid-template-columns: minmax(0, 1fr); } }
   .cn-editor:focus { outline: none; border-color: var(--focus); box-shadow: var(--focus-soft); }
 
   /* meter */

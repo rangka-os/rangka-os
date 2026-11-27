@@ -40,7 +40,7 @@
   function layerOf(path) {
     if (path === "system.rk") return 2;
     if (/^connectors\//.test(path)) return 3;
-    if (/^(features|config)\.rk$/.test(path) || /^custom\//.test(path)) return 4;
+    if (/^(features|config)\.rk$/.test(path) || /^(custom|mappings)\//.test(path)) return 4;
     if (/^(apps|modules)\//.test(path) || path === "rangka.lock") return 5;
     return 6;
   }
@@ -64,6 +64,10 @@
       if (p === "system.rk" || /\/roles\//.test(p)) return up("high");
       if (p === "features.rk") return up("medium");
       if (/^connectors\//.test(p)) return up("medium");
+      if (/^mappings\//.test(p)) { // contract 0081 §4: medium, high when a money or stock field is mapped
+        var mm = /^target:\s*(\w+)/m.exec(op.content || ""), tm = mm && meta && meta.models && meta.models[mm[1]];
+        return up(tm && (tm.fields || []).some(function (f) { return moneyField(f) && new RegExp("^  " + f.name + ":", "m").test(op.content || ""); }) ? "high" : "medium");
+      }
       if (p === "config.rk") {
         var c = op.content || "", pt = JSON.stringify(op.patch || []);
         if (/^(tax|ai):/m.test(c) || /"\/(tax|ai)/.test(pt)) return up("high");
@@ -183,6 +187,65 @@
       else if (v && typeof v === "object" && !NO_REBASE[k]) rebase(v, shift);
     });
     return obj;
+  }
+
+  /* ---------- connector field mappings (contract 0081) */
+
+  /** A YAML scalar for a .rk file (strict YAML: plain only when it cannot be read as anything but text). */
+  function yamlScalar(v) {
+    if (typeof v === "number" || typeof v === "boolean") return String(v);
+    var t = v == null ? "" : String(v);
+    if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(t) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(t)) return t;
+    if (t.indexOf("'") < 0 && !/[\n\\]/.test(t)) return "'" + t + "'";
+    return JSON.stringify(t);
+  }
+  function yamlLabel(l) {
+    var keys = Object.keys(l || {}).filter(function (k) { return l[k] != null && l[k] !== ""; });
+    return "{" + keys.map(function (k) { return k + ": " + yamlScalar(l[k]); }).join(", ") + "}";
+  }
+  /** The text of mappings/<name>.rk for a mapping object {name, label, description, source, target, key, fields}. */
+  function mappingText(m) {
+    var out = ["# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json", "name: " + m.name];
+    if (m.label && Object.keys(m.label).length) out.push("label: " + yamlLabel(typeof m.label === "string" ? { id: m.label } : m.label));
+    if (m.description && Object.keys(m.description).length) out.push("description: " + yamlLabel(typeof m.description === "string" ? { id: m.description } : m.description));
+    var src = m.source || {};
+    out.push("source: {connector: " + src.connector + (src.trigger ? ", trigger: " + src.trigger : ", action: " + src.action) + "}");
+    out.push("target: " + m.target);
+    if (m.key) out.push("key: " + m.key);
+    out.push("fields:");
+    Object.keys(m.fields || {}).forEach(function (k) {
+      var v = m.fields[k];
+      if (v && typeof v === "object") {
+        out.push("  " + k + ":", "    from: " + yamlScalar(v.from));
+        out.push("    values: {" + Object.keys(v.values || {}).map(function (x) { return yamlScalar(x) + ": " + yamlScalar(v.values[x]); }).join(", ") + "}");
+        if (v["default"] != null && v["default"] !== "") out.push("    default: " + yamlScalar(v["default"]));
+      } else out.push("  " + k + ": " + yamlScalar(v));
+    });
+    return out.join("\n") + "\n";
+  }
+
+  /* Demo mappings: the real kernel serves GET /api/v1/mappings from mappings/*.rk files. */
+  var DEMO_MAPPINGS = [
+    { name: "hubspot_deal", label: { id: "Deal HubSpot jadi peluang" }, app: "pipeline", file: "modules/pipeline/mappings/hubspot_deal.rk",
+      source: { connector: "hubspot", trigger: "deal_modified" }, connector_label: { id: "HubSpot CRM" }, target: "deal", key: "contact_person",
+      source_fields: ["deal_ref", "hubspot_id", "modified_at", "archived", "deal_name", "amount", "stage", "pipeline", "close_date", "probability", "lost_reason", "owner_id"],
+      fields: { contact_person: "source.hubspot_id", customer: "'CUST-0012'", deal_name: "source.deal_name", value: "source.amount", expected_close: "source.close_date", lost_reason: "source.lost_reason",
+        stage: { from: "source.stage", values: { appointmentscheduled: "qualified", presentationscheduled: "proposal", contractsent: "negotiation", closedwon: "won", closedlost: "lost" }, "default": "prospect" } },
+      used_by: [], sample: { at: "2026-10-30T01:40:00Z", event: { deal_ref: "1902:2026-10-30T01:40:00Z", hubspot_id: "1902", modified_at: "2026-10-30T01:40:00Z", archived: false,
+        deal_name: "Kopi susu untuk kantor Sudirman", amount: "4500000", stage: "contractsent", pipeline: "default", close_date: "2026-11-20", probability: "0.8", lost_reason: null, owner_id: "77" } } },
+    { name: "whatsapp_lead", label: { id: "Chat WhatsApp jadi lead" }, app: "pipeline", file: "modules/pipeline/mappings/whatsapp_lead.rk",
+      source: { connector: "whatsapp_business", trigger: "message_received" }, target: "lead", key: "phone",
+      source_fields: ["message_id", "from", "text", "profile_name", "at"],
+      fields: { phone: "source.from", lead_name: "source.profile_name", notes: "source.text", source: "'whatsapp'" },
+      used_by: [], sample: null }
+  ];
+  function demoEval(expr, src) {
+    var e = String(expr).trim(), m;
+    if ((m = /^source\.([A-Za-z_]\w*)$/.exec(e))) return { v: src[m[1]] == null ? null : src[m[1]] };
+    if ((m = /^'([^'\\]*)'$/.exec(e) || /^"([^"\\]*)"$/.exec(e))) return { v: m[1] };
+    if (/^-?\d+(\.\d+)?$/.test(e)) return { v: Number(e) };
+    if (e === "true" || e === "false") return { v: e === "true" };
+    return { err: "Mode demo hanya menghitung source.<kolom> dan nilai tetap; ekspresi ini dihitung kernel" };
   }
 
   function DemoBackend(seed, opts) {
@@ -368,6 +431,74 @@
       }, 3500);
     }
 
+    db.mappings = clone(DEMO_MAPPINGS);
+    function demoMapping(name) {
+      var m = db.mappings.filter(function (x) { return x.name === name; })[0], site = db.files["mappings/" + name + ".rk"];
+      if (m && site && site.parsed) { m = Object.assign(clone(m), site.parsed, { app: "site", file: site.path }); }
+      return m;
+    }
+    function demoMappingEntry(m) { var e = clone(demoMapping(m.name)); delete e.source_fields; delete e.sample; delete e.connector_label; return e; }
+    function demoTargetFields(model) {
+      return (((db.meta.models || {})[model] || {}).fields || []).filter(function (f) { return f.type !== "table" && !f.compute; }).map(function (f) {
+        var o = { name: f.name, label: f.label, type: f.type, required: !!f.required && !f["default"], unique: !!f.unique, money: f.type === "currency" || f.money === true || f.stock === true };
+        if (f.to) o.to = f.to;
+        if ((f.options || []).length) o.options = f.options.map(function (x) { return { value: x.value, label: x.label }; });
+        return o;
+      });
+    }
+    function demoMappingDetail(m) {
+      var d = clone(m), site = db.files["mappings/" + m.name + ".rk"];
+      d.source_declared = true; d.target_fields = demoTargetFields(m.target);
+      d.target_label = ((db.meta.models || {})[m.target] || {}).label;
+      if (!d.connector_label) d.connector_label = ((db.meta.connectors || {})[m.source.connector] || {}).label || m.source.connector;
+      d.site_path = "mappings/" + m.name + ".rk"; d.site_file = !!site;
+      d.text = site ? site.text : mappingText(m); d.sha = site ? site.sha : "demo-" + m.name;
+      return d;
+    }
+    function demoMappingPreview(body) {
+      var base = body.name ? demoMapping(body.name) : null, m = body.mapping || base;
+      if (!m) return fail(404, "not_found", "no mapping " + body.name);
+      var info = base || demoMapping(m.name) || m, tf = demoTargetFields(m.target), byName = {}, problems = [];
+      tf.forEach(function (f) { byName[f.name] = f; });
+      function opts(f) { return (f.options || []).map(function (o) { return o.value; }); }
+      Object.keys(m.fields || {}).forEach(function (k) {
+        var f = byName[k], v = m.fields[k];
+        if (!f) return problems.push({ level: "error", file: "mappings/" + m.name + ".rk", path: "fields/" + k, code: "unknown_field", message: "\"" + k + "\" is not a field of " + m.target });
+        if (v && typeof v === "object" && f.type === "select") {
+          Object.keys(v.values || {}).concat(v["default"] != null && v["default"] !== "" ? ["(default)"] : []).forEach(function (x) {
+            var to = x === "(default)" ? v["default"] : v.values[x];
+            if (opts(f).indexOf(to) < 0) problems.push({ level: "error", file: "mappings/" + m.name + ".rk", path: "fields/" + k + (x === "(default)" ? "/default" : "/values/" + x), code: "mapping_option", message: "\"" + to + "\" is not an option of " + k + " (" + opts(f).join(", ") + ")" });
+          });
+        }
+      });
+      var out = { problems: problems };
+      if (problems.length) return reply(out);
+      var sample = body.sample, from = "body";
+      if (!sample) { sample = info.sample ? info.sample.event : {}; from = info.sample ? "last_event" : "none"; }
+      var values = {}, unmapped = [], errors = [];
+      Object.keys(m.fields || {}).sort().forEach(function (k) {
+        var v = m.fields[k], r;
+        if (v && typeof v === "object") {
+          r = demoEval(v.from, sample);
+          if (r.err) return errors.push({ field: k, code: "mapping_eval", message: r.err });
+          if (r.v == null) return;
+          var key = String(r.v);
+          if (Object.prototype.hasOwnProperty.call(v.values || {}, key)) values[k] = v.values[key];
+          else if (v["default"] != null && v["default"] !== "") values[k] = v["default"];
+          else unmapped.push({ field: k, value: r.v });
+          return;
+        }
+        r = typeof v === "string" ? demoEval(v, sample) : { v: v };
+        if (r.err) return errors.push({ field: k, code: "mapping_eval", message: r.err });
+        if (r.v != null) values[k] = r.v;
+      });
+      tf.forEach(function (f) { if (f.required && (values[f.name] == null || values[f.name] === "")) errors.push({ field: f.name, code: "required", message: L(f.label) + " wajib diisi" }); });
+      Object.assign(out, { sample: sample, sample_from: from, values: values, unmapped: unmapped, action: "create", match: null, errors: errors, warnings: [],
+        record: errors.length ? null : Object.assign({ name: "DRAFT-DEMO" }, values) });
+      return reply(out);
+    }
+    function L(x) { return x == null ? "" : typeof x === "string" ? x : (x.id || x.en || ""); }
+
     function fileList() { return Object.keys(db.files).sort().map(function (k) { var f = db.files[k], o = { path: f.path, kind: f.kind, layer: f.layer, lines: f.lines, sha: f.sha }; if (f.app) o.app = f.app; return o; }); }
     function prefixMatch(kind, q) { return !q || kind === q || kind.indexOf(q + ".") === 0 || kind.indexOf(q) === 0; }
 
@@ -549,6 +680,9 @@
           risks: ["high: menghapus permanen tabel " + u.name + " (" + Object.keys(u.rows).join(", ") + ") setelah cadangan seluruh instalasi; tidak bisa dikembalikan"] };
         return packageCs("Hapus data " + u.name, d, true, "package-purge");
       },
+      mappings: function (q) { return reply({ data: db.mappings.filter(function (m) { return !q.connector || m.source.connector === q.connector; }).map(demoMappingEntry) }); },
+      mapping: function (name) { var m = demoMapping(name); return m ? reply(demoMappingDetail(m)) : fail(404, "not_found", "no mapping " + name); },
+      mappingPreview: function (body) { return demoMappingPreview(body || {}); },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
       unlockMember: function (userId) {
@@ -721,6 +855,14 @@
         function (name, edits) { return Promise.resolve({ title: "Ubah " + edits.length + " nilai di kanvas (demo)", ops: [{ op: "demo" }] }); }),
       saveProcessLayout: pick(function (name, layout) { return http("PUT", "/api/v1/processes/" + encodeURIComponent(name) + "/layout", layout); }, function (name, layout) { return Promise.resolve(layout); }),
 
+      /* connector field mappings (contract 0081 §5) */
+      /** GET /api/v1/mappings[?connector=] → [{name, label, file, app, source, target, key, fields, used_by}] */
+      mappings: pick(function (q) { return get("/api/v1/mappings" + qs(q || {})).then(list); }, function (q) { return demo.mappings(q || {}).then(list); }),
+      /** GET /api/v1/mappings/{name} → the entry + source_fields, target_fields, text, sha, site_path, site_file, sample */
+      mapping: pick(function (name) { return get("/api/v1/mappings/" + encodeURIComponent(name)); }, function (name) { return demo.mapping(name); }),
+      /** POST /api/v1/mappings/preview {name?, mapping?, sample?} → {problems, values, unmapped, action, match, record, errors, warnings, sample, sample_from} */
+      mappingPreview: pick(function (body) { return post("/api/v1/mappings/preview", body); }, function (body) { return demo.mappingPreview(body); }),
+
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),
       members: pick(function (id) { return get("/api/v1/orgs/" + encodeURIComponent(id) + "/members").then(list); }, function (id) { return demo.members(id).then(list); }),
@@ -747,6 +889,7 @@
   }
 
   RangkaConsoleAPI.layerOf = layerOf;
+  RangkaConsoleAPI.mappingText = mappingText;
   RangkaConsoleAPI.computeRisk = computeRisk;
   RangkaConsoleAPI.diffLines = diffLines;
   RangkaConsoleAPI.deriveDark = deriveDark;

@@ -39,7 +39,7 @@ BASE = f"http://127.0.0.1:{port}/console/index.html"
 
 REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.production.min.js"),
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
-ROUTES = ["ringkasan", "system", "system/source", "connectors", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
+ROUTES = ["ringkasan", "system", "system/source", "connectors", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []
@@ -332,6 +332,63 @@ with sync_playwright() as pw:
     if errs:
         fail(f"catalogue badge: console errors {errs[:3]}")
     ctx.close()
+
+    # 1e. Pemetaan data (contract 0081): the WhatsApp drawer links its mapping; the HubSpot mapping shows its value map,
+    #     previews the last event without saving, and an edited value map is proposed as a change set to mappings/<name>.rk
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/connectors")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-table tbody tr", has_text="whatsapp_business").first.click()
+        try:
+            page.locator(".rk-drawer a[href='#/mappings/whatsapp_lead']").click(timeout=5000)
+            page.wait_for_function("(() => { const t = document.querySelector('.rk-pagehead h1'); return !!t && t.innerText.includes('Chat WhatsApp jadi lead'); })()", timeout=5000)
+        except Exception as e:
+            fail(f"{width} mappings: the connector drawer does not link its mapping ({str(e)[:200]})")
+        page.goto(BASE + "?demo=1#/connectors")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-pagehead").get_by_role("button", name="Pemetaan data").click()  # Konektor's header opens the list
+        page.wait_for_function("location.hash === '#/mappings'", timeout=5000)
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-table tbody tr", has_text="hubspot_deal").first.click()
+        page.wait_for_selector(".cn-map-row", timeout=5000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Peta nilai: Tahap", "closedwon", "Menang", "Dicocokkan lewat", "deal_name"):
+            if want not in txt:
+                fail(f"{width} mapping detail: {want!r} not shown")
+        page.get_by_role("button", name="Coba", exact=True).click()
+        page.wait_for_selector(".cn-map-verdict", timeout=5000)
+        out = page.locator(".cn-main").inner_text()
+        if "Membuat data baru" not in out or "Negosiasi" not in out or "Tidak ada yang disimpan" not in out:
+            fail(f"{width} mapping preview: {out[-400:]!r}")
+        page.get_by_role("button", name="Ubah pemetaan").click()
+        page.get_by_label("Jadi Tahap (3)").select_option("won")
+        page.get_by_role("button", name="Coba pemetaan yang diubah").click()
+        try:
+            page.wait_for_function("(() => { const v = document.querySelector('.cn-map-verdict'); const t = v && v.parentElement.querySelector('table'); return !!t && t.innerText.includes('Menang'); })()", timeout=5000)
+        except Exception:
+            fail(f"{width} mapping preview after edit: {page.locator('.cn-map-verdict').locator('..').inner_text()!r}")
+        if width < 1280:
+            small = page.evaluate(SMALL_JS)
+            if small:
+                fail(f"{width} mapping editor: tap targets under 44px {small[:6]}")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} mapping editor: overflow {ov}")
+        page.get_by_role("button", name="Usulkan perubahan").click()
+        page.wait_for_selector(".rk-dialog .cn-diff tr.ins", timeout=5000)
+        if "contractsent: won" not in page.locator(".rk-dialog").inner_text():
+            fail(f"{width} mapping propose: the diff does not show the new value")
+        page.locator(".rk-dialog .rk-btn-primary").click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-diff tr.ins", timeout=5000)
+        if "mappings/hubspot_deal.rk" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} mapping propose: the change set does not write mappings/hubspot_deal.rk")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"mapping-changeset-{width}.png"))
+        if errs:
+            fail(f"{width} mappings: console errors {errs[:3]}")
+        ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo
     ctx, page, errs = new_page(browser, 1440, "light")

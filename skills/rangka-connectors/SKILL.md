@@ -1,7 +1,7 @@
 ---
 name: rangka-connectors
 description: "Draft a company connector (x_<name>) for a system the catalogue has no connector for: hosts, secret fields, provenance, poll and upsert flows, the needs_auth / untested / tested states and what to tell the owner at each, and the money-touching rule. Use when an owner names a system or service Rangka does not connect to yet, or asks why a connector does not run."
-metadata: {rangka: {version: 0.5.0, writes: [connectors, models, flows], requires: [rangka-concepts, rangka-changesets]}}
+metadata: {rangka: {version: 0.5.0, writes: [connectors, models, flows, mappings], requires: [rangka-concepts, rangka-changesets]}}
 ---
 
 # Drafting a company connector
@@ -129,7 +129,10 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   external id. The kernel drops an event it has seen before; an `emit` without the timestamp makes every later change
   to the same record look like a duplicate and it never arrives.
 - Each flow: `find` the record by the external id (a unique field such as `omilo_id` on the company model), then
-  `update` when found, otherwise `create`.
+  `update` when found, otherwise `create`. When the copy is field by field, write it as a mapping instead
+  (`mappings/<name>.rk`, contract 0081: `key: omilo_id` does the find-update-or-create, value maps translate vendor
+  statuses) and the flow is one `map:` step; the owner can then adjust the fields in the Console. A mapping writes
+  only `emit:` keys of the trigger (`mapping_source_field` otherwise), so emit every field you map.
 - Company models are `models/x_*.rk`; payments, invoices and stock moves of the business belong to the core modules
   where they fit (`rangka-compose`).
 - A `webhook` trigger only when the system pushes and says how it signs (contract 0086). Copy the spec exactly:

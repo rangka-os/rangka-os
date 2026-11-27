@@ -41,6 +41,9 @@ var (
 	// ErrEnvironmentHost refuses a request to a host that only another environment of the connector names (contract
 	// 0079 §2): a run in the sandbox never reaches production. Never retried.
 	ErrEnvironmentHost = errors.New("connector_environment_host_refused")
+	// ErrEnvironmentGone refuses a call pinned to an environment the connector no longer declares (contract 0079 §2):
+	// it is never sent to another environment instead. Never retried.
+	ErrEnvironmentGone = errors.New("connector_environment_gone")
 	// ErrUntested and ErrWritesUnconfirmed are the send-time refusals of contract 0033 §3, §4 (never retried)
 	ErrUntested          = errors.New("Penghubung ini belum diuji untuk isinya yang sekarang. Uji dulu di Pengaturan → Penghubung.")
 	ErrWritesUnconfirmed = errors.New("Penghubung ini menyentuh uang dan pemilik usaha belum mengonfirmasi pengirimannya. Konfirmasi dulu di Pengaturan → Penghubung.")
@@ -79,7 +82,8 @@ type Resolver struct {
 type pinnedEnvKey struct{}
 
 // WithEnvironment pins the environment a call runs in: the one active when its job was queued, so a retry after a
-// switch still goes where the call was meant to go. A name the connector no longer declares is ignored.
+// switch still goes where the call was meant to go. A name the connector no longer declares refuses the call
+// (ErrEnvironmentGone).
 func WithEnvironment(ctx context.Context, name string) context.Context {
 	if name == "" {
 		return ctx
@@ -97,16 +101,20 @@ func EnvironmentFor(c map[string]any, name string) *meta.Environment {
 	return meta.FindEnvironment(envs, meta.DefaultEnvironment(envs))
 }
 
-// Environment is the environment a connector runs in for an org: the environment pinned on ctx (WithEnvironment) or
-// else the stored choice, while the connector still declares it, else its default (the first test environment, else
-// the first listed). nil for a connector without environments.
+// Environment is the environment a connector runs in for an org: the environment pinned on ctx (WithEnvironment),
+// which the connector must still declare (else ErrEnvironmentGone), or else the stored choice while the connector
+// still declares it, else its default (the first test environment, else the first listed). nil for a connector
+// without environments.
 func (r *Resolver) Environment(ctx context.Context, org, connector string, c map[string]any) (*meta.Environment, error) {
 	envs := meta.ConnectorEnvironments(c)
+	if pin, _ := ctx.Value(pinnedEnvKey{}).(string); pin != "" {
+		if e := meta.FindEnvironment(envs, pin); e != nil {
+			return e, nil
+		}
+		return nil, fmt.Errorf("%w: %s no longer has environment %s; the call was queued for it", ErrEnvironmentGone, connector, pin)
+	}
 	if len(envs) == 0 {
 		return nil, nil
-	}
-	if pin, _ := ctx.Value(pinnedEnvKey{}).(string); meta.FindEnvironment(envs, pin) != nil {
-		return meta.FindEnvironment(envs, pin), nil
 	}
 	name := ""
 	if r.ActiveEnv != nil {

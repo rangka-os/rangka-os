@@ -122,10 +122,13 @@ actions:
 - The 0017 §5 rules apply unchanged: `hosts:` must list every host of every environment.
 - **A switch mid-flight.** A flow's `call` job is pinned to the environment active when the flow ran: the job's args
   carry `environment`, read in the flow's transaction, and every attempt (retries and a replay of that job included)
-  sends there even after a switch, so a call queued in the sandbox never becomes a production call. A pinned name the
-  connector no longer declares falls back to the active environment. A multi-step flow is pinned step by step: each
-  `call` takes the environment active when its step ran. Polls, webhook confirms, the owner's connector test and
-  OAuth2 refreshes use the environment active at send time.
+  sends there even after a switch, so a call queued in the sandbox never becomes a production call. An OAuth2 refresh
+  that such a job makes uses the pinned environment too. A job pinned to an environment the connector no longer
+  declares (renamed, removed, or the connector dropped its environments) is refused with `connector_environment_gone`
+  (permanent, never retried): it is never sent to another environment instead. A multi-step flow is pinned step by
+  step: each `call` takes the environment active when its step ran. Polls, webhook confirms, the owner's connector
+  test and the OAuth2 refreshes they make use the environment active at send time. An OAuth2 refresh that cannot read
+  the environment (a database error) fails transiently and is retried; the access token is kept.
 - A redirect to a host only another environment names is refused the same way, with or without a secret. Hosts
   compare without case and without a trailing dot.
 - `connector.call`, `connector.error`, `connector.simulated` and `connector.event` audit rows carry `environment`

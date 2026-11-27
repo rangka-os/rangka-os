@@ -430,3 +430,29 @@ func TestSeedEnvironmentsGoesOnAfterAFailure(t *testing.T) {
 		t.Fatalf("b_ok not recorded after a_fail failed: %s", n)
 	}
 }
+
+// Re-review N4: a call step queued by a flow carries the environment active when the flow ran, and the job sends there.
+func TestFlowCallJobCarriesEnvironment(t *testing.T) {
+	e := envConnectorEnv(t)
+	v := &vendor{status: 200, answer: `{}`}
+	e.s.Connectors.HTTP = &http.Client{Transport: v, Timeout: 5 * time.Second}
+	flow := "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json\n" +
+		"name: cek_bayar\nlabel: {id: Cek pembayaran}\nsteps:\n  - call: pay_env.status\n"
+	if err := os.WriteFile(filepath.Join(e.apps, "crm", "flows", "cek_bayar.rk"), []byte(flow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.must(200, "PUT", "/api/v1/connectors/pay_env/environment", map[string]any{"environment": "production"})
+	e.must(200, "POST", "/api/v1/flows/cek_bayar/run", map[string]any{})
+	for i := 0; i < 200 && len(v.sent()) == 0; i++ {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if args := dump(t, e, "select args::text from rk_jobs where kind = 'call'"); !strings.Contains(args, `"environment": "production"`) {
+		t.Fatalf("job args: %s", args)
+	}
+	if reqs := v.sent(); len(reqs) != 1 || reqs[0].URL.Hostname() != "api.example.com" {
+		t.Fatalf("vendor requests: %v", reqs)
+	}
+}

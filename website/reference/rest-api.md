@@ -449,7 +449,9 @@ entry carries `environments: [{name, label, test}]` and `environment` (the activ
 
 A request to a host that only another environment names is refused with `connector_environment_host_refused` (not
 retried), so a run in the sandbox never reaches production; a redirect there is refused too. A flow's call is pinned to
-the environment active when the flow ran (its job carries `environment`), so a retry after a switch still goes there. `connector.call`, `connector.error`, `connector.simulated`
+the environment active when the flow ran (its job carries `environment`), so a retry after a switch still goes there,
+and an OAuth2 refresh it makes uses that environment too. A job pinned to an environment the connector no longer
+declares is refused with `connector_environment_gone` (not retried). `connector.call`, `connector.error`, `connector.simulated`
 and `connector.event` audit entries carry `environment`. Keys stay one set per connector for now: after a switch, set
 the keys of the new environment.
 

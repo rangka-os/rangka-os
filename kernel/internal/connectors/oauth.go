@@ -68,8 +68,8 @@ func (rt *Runtime) refreshIfDue(ctx context.Context, org, connector string) erro
 		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
 			return err // the address is the problem, not the token: keep it, the call fails as connector_host_private
 		}
-		if errors.Is(err, ErrEnvironmentHost) {
-			return err // the token_url belongs to another environment (contract 0079 §2): keep the token, never retried
+		if keepToken(err) {
+			return err // not the token's fault (contract 0079 §2): keep it
 		}
 		// the owner reconnects: drop the stale access token so the connector shows needs_auth
 		rt.Secrets.Delete(context.WithoutCancel(ctx), org, connector, "access_token", "system:oauth2")
@@ -78,6 +78,13 @@ func (rt *Runtime) refreshIfDue(ctx context.Context, org, connector string) erro
 		return fmt.Errorf("%w: OAuth2 refresh failed: %v", ErrNeedsAuth, err)
 	}
 	return tx.Commit(ctx)
+}
+
+// keepToken reports whether a failed refresh says nothing about the token, so the access token stays: the token_url
+// belongs to another environment, the pinned environment is gone, or the environment could not be read (transient).
+func keepToken(err error) bool {
+	var ce *CallError
+	return errors.Is(err, ErrEnvironmentHost) || errors.Is(err, ErrEnvironmentGone) || (errors.As(err, &ce) && ce.Retryable)
 }
 
 func parseExpiry(s string) (time.Time, bool) {
@@ -109,8 +116,11 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	// contract 0079 §2: a refresh is a request like any other, so it never reaches a host of another environment
 	env, err := rt.Environment(ctx, org, connector, c)
-	if err != nil {
+	if errors.Is(err, ErrEnvironmentGone) {
 		return err
+	}
+	if err != nil { // the environment could not be read (a database error): try again later, the token is fine
+		return &CallError{Message: "connector environment: " + err.Error(), Retryable: true}
 	}
 	if h := strings.ToLower(u.Hostname()); foreignHost(c, env, h) {
 		return fmt.Errorf("%w: auth.token_url host %s belongs to another environment than %s", ErrEnvironmentHost, h, env.Name)

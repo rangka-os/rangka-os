@@ -346,6 +346,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "secret_host_refused"
 	case errors.Is(err, ErrEnvironmentHost):
 		code = "connector_environment_host_refused"
+	case errors.Is(err, ErrEnvironmentGone):
+		code = "connector_environment_gone"
 	case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
 		code = "connector_host_private"
 	case errors.Is(err, ErrUntested):

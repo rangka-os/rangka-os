@@ -135,7 +135,41 @@ func TestRenderPinnedEnvironment(t *testing.T) {
 	if err != nil || req.Environment != "production" {
 		t.Fatalf("pinned production while sandbox is active: %v %v", req, err)
 	}
-	if _, err := envResolver("sandbox").Render(WithEnvironment(context.Background(), "staging"), "o1", "pay", "fixed", nil); !errors.Is(err, ErrEnvironmentHost) {
-		t.Fatalf("an undeclared pin falls back to the active environment: %v", err)
+	// re-review N2: a pin the connector no longer declares is refused, never sent to another environment
+	if _, err := envResolver("production").Render(WithEnvironment(context.Background(), "staging"), "o1", "pay", "fixed", nil); !errors.Is(err, ErrEnvironmentGone) {
+		t.Fatalf("an undeclared pin: %v", err)
+	}
+	plain := &Resolver{Reg: func() *meta.Registry {
+		return &meta.Registry{Connectors: map[string]*rk.Doc{"plain": {Data: map[string]any{"name": "plain", "auth": map[string]any{"type": "none"},
+			"actions": []any{map[string]any{"name": "ping", "request": map[string]any{"method": "GET", "url": "https://api.example.com/ping"}}}}}}}
+	}}
+	if _, err := plain.Render(WithEnvironment(context.Background(), "sandbox"), "o1", "plain", "ping", nil); !errors.Is(err, ErrEnvironmentGone) {
+		t.Fatalf("a pin on a connector that dropped its environments: %v", err)
+	}
+}
+
+// Re-review N6: an environment that cannot be read makes the OAuth2 refresh fail transiently (retried, the token
+// kept), not as a refused token; a gone pin keeps the token too.
+func TestRefreshEnvironmentReadError(t *testing.T) {
+	c := map[string]any{"name": "oa", "hosts": []any{"auth.example.com", "auth-sb.example.com"},
+		"environments": []any{
+			map[string]any{"name": "sandbox", "test": true, "values": map[string]any{"h": "auth-sb.example.com"}},
+			map[string]any{"name": "production", "values": map[string]any{"h": "auth.example.com"}},
+		},
+		"auth": map[string]any{"type": "oauth2", "token_url": "https://auth-sb.example.com/token"}}
+	reg := &meta.Registry{Connectors: map[string]*rk.Doc{"oa": {Data: c}}}
+	rt := &Runtime{Resolver: Resolver{Reg: func() *meta.Registry { return reg },
+		ActiveEnv: func(context.Context, string, string) (string, error) { return "", errors.New("connection reset") }}}
+	err := rt.refresh(context.Background(), "o1", "oa", c)
+	var ce *CallError
+	if !errors.As(err, &ce) || !ce.Retryable || !keepToken(err) {
+		t.Fatalf("read error: %#v", err)
+	}
+	err = rt.refresh(WithEnvironment(context.Background(), "staging"), "o1", "oa", c)
+	if !errors.Is(err, ErrEnvironmentGone) || !keepToken(err) {
+		t.Fatalf("gone pin: %v", err)
+	}
+	if keepToken(errors.New("HTTP 400: invalid_grant")) {
+		t.Fatal("a refused token is kept")
 	}
 }

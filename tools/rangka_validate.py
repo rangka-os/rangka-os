@@ -1611,6 +1611,76 @@ def check_mail(rep, p, c):
     walk(block, [])
 
 
+def check_request_bodies(rep, p, c):
+    """Contract 0083 section 9: request.encoding sends a body (never on a GET), arrays and json_fields belong to form and
+    multipart, the body has the encoding's shape, a literal Content-Type agrees with the encoding, and a file input
+    goes only in a multipart body value or a whole raw body."""
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict) or not isinstance(a.get("request"), dict):
+            continue
+        req = a["request"]
+        name = a.get("name")
+
+        def at(x, i=i):
+            return f"actions/{i}/request/{x}"
+        enc = req.get("encoding") if isinstance(req.get("encoding"), str) else "json"
+        method = req.get("method").upper() if isinstance(req.get("method"), str) else ""
+        has_body = "body" in req
+        body = req.get("body")
+        if enc != "json" and method == "GET":
+            rep.add("error", p, at("encoding"), "request_encoding", f'action "{name}" sends no body on a GET: drop encoding: {enc} (contract 0083 §1)')
+        for k in ("arrays", "json_fields"):
+            if k in req and enc not in ("form", "multipart"):
+                rep.add("error", p, at(k), "request_encoding", f'action "{name}": {k} applies to form and multipart bodies, not {enc} (contract 0083 §2)')
+        is_map = isinstance(body, dict)
+        if has_body:
+            if enc in ("form", "multipart") and not is_map:
+                rep.add("error", p, at("body"), "request_encoding", f'action "{name}": a {enc} body is a map of fields (contract 0083 §2)')
+            elif enc in ("raw", "xml") and not isinstance(body, str):
+                rep.add("error", p, at("body"), "request_encoding", f'action "{name}": a {enc} body is text: a template, or {{input.<file input>}} for raw (contract 0083 §4, §5)')
+        if enc in ("form", "multipart") and is_map:
+            for f in req.get("json_fields") if isinstance(req.get("json_fields"), list) else []:
+                if isinstance(f, str) and f not in body:
+                    rep.add("error", p, at("json_fields"), "request_encoding", f'action "{name}": json_fields names "{f}", which is not a body key (contract 0083 §2)')
+        headers = req.get("headers") if isinstance(req.get("headers"), dict) else {}
+        if method != "GET" and has_body:
+            for k in sorted(headers):
+                ct = headers[k]
+                if k.lower() != "content-type" or not isinstance(ct, str) or "{" in ct:
+                    continue
+                mt = ct.split(";", 1)[0].strip().lower()
+                bad = {"json": mt != "application/json" and not mt.endswith("+json"),
+                       "form": mt != "application/x-www-form-urlencoded",
+                       "multipart": mt != "multipart/form-data"}.get(enc, False)
+                if bad:
+                    rep.add("error", p, at("headers/" + k), "request_content_type", f'action "{name}" declares Content-Type {ct} but sends a {enc} body: set request.encoding, or drop the header (contract 0083 §6)')
+                break
+        files = [f["name"] for f in a.get("input") if isinstance(f, dict) and isinstance(f.get("name"), str) and f.get("type") == "file"] if isinstance(a.get("input"), list) else []
+        if not files:
+            continue
+
+        def uses(x, files=files):
+            return [n for n in files if any("{input." + n + "}" in s for s in _strings(x))]
+
+        def misplaced(path, where, used, name=name, at=at):
+            if used:
+                rep.add("error", p, at(path), "file_input_misplaced", f'action "{name}" uses file input {", ".join(used)} in {where}: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)')
+        misplaced("url", "the URL", uses(req.get("url")))
+        misplaced("query", "the query", uses(req.get("query")))
+        misplaced("headers", "the headers", uses(req.get("headers")))
+
+        def whole(x, files=files):
+            return isinstance(x, str) and any(x == "{input." + n + "}" for n in files)
+        if enc == "multipart" and is_map:
+            for k in sorted(body):
+                x = body[k]
+                ok = whole(x) or (isinstance(x, list) and len(x) > 0 and all(whole(e) for e in x))
+                if not ok:
+                    misplaced("body/" + k, "the body", uses(x))
+        elif not (enc == "raw" and whole(body)):
+            misplaced("body", "the body", uses(body))
+
+
 def check_poll_triggers(rep, p, c):
     """Contract 0002 §A.1: a trigger with via: poll names one of the connector's actions."""
     actions = [a.get("name") for a in c.get("actions") or [] if isinstance(a, dict)]
@@ -1927,6 +1997,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_secret_hosts(rep, p, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
+            check_request_bodies(rep, p, c)
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)

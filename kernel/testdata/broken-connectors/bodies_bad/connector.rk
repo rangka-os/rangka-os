@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0083: request bodies. The first four actions are valid; every other one breaks one rule.
+name: bodies_bad
+label: {id: Bodies bad}
+summary: {id: Penghubung uji untuk badan permintaan yang salah.}
+version: 1.0.0
+actions:
+  - name: form_ok
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      encoding: form
+      arrays: repeat
+      json_fields: [vars]
+      headers: {Content-Type: application/x-www-form-urlencoded}
+      body: {amount: '{input.amount}', vars: '{input.vars}', 'metadata[id]': A1}
+    input: [{name: amount, type: int}, {name: vars, type: json}]
+  - name: multipart_ok
+    request:
+      method: POST
+      url: https://upload.example.com/files
+      encoding: multipart
+      json_fields: [attributes]
+      headers: {Content-Type: multipart/form-data}
+      body: {attributes: {name: '{input.name}'}, file: '{input.file}', attachment: ['{input.file}', '{input.extra}']}
+    input: [{name: file, type: file}, {name: extra, type: file}, {name: name, type: data}]
+  - name: raw_ok
+    request:
+      method: POST
+      url: https://content.example.com/upload
+      encoding: raw
+      headers:
+        Content-Type: application/octet-stream
+        Arg: {path: '{input.path}', mode: add}
+      body: '{input.file}'
+    input: [{name: file, type: file}, {name: path, type: data}]
+  - name: json_vnd_ok
+    request:
+      method: POST
+      url: https://api.example.com/v1/things
+      headers: {Content-Type: application/vnd.api+json}
+      body: {data: '{input.data}'}
+    input: [{name: data, type: json}]
+  - name: form_on_get
+    request:
+      method: GET
+      url: https://api.example.com/v1/charges
+      encoding: form
+  - name: arrays_on_json
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      arrays: brackets
+      json_fields: [a]
+      body: {a: '1'}
+  - name: form_list_body
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      encoding: form
+      json_fields: [missing]
+      body: ['{input.a}']
+    input: [{name: a, type: data}]
+  - name: xml_map_body
+    request:
+      method: POST
+      url: https://api.example.com/soap
+      encoding: xml
+      body: {Envelope: x}
+  - name: json_named_field
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      encoding: multipart
+      json_fields: [meta]
+      body: {amount: '1'}
+  - name: form_as_json
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      headers: {Content-Type: application/x-www-form-urlencoded}
+      body: {amount: '1'}
+  - name: multipart_as_form
+    request:
+      method: POST
+      url: https://api.example.com/v1/charges
+      encoding: form
+      headers: {content-type: multipart/form-data}
+      body: {amount: '1'}
+  - name: file_everywhere
+    request:
+      method: POST
+      url: https://api.example.com/v1/{input.file}
+      query: {f: '{input.file}'}
+      headers: {X-File: '{input.file}'}
+      body: {doc: '{input.file}'}
+    input: [{name: file, type: file}]
+  - name: file_nested
+    request:
+      method: POST
+      url: https://api.example.com/v1/upload
+      encoding: multipart
+      body: {meta: {doc: '{input.file}'}, caption: 'see {input.file}', mixed: ['{input.file}', 'x']}
+    input: [{name: file, type: file}]
+  - name: raw_file_in_text
+    request:
+      method: POST
+      url: https://api.example.com/v1/upload
+      encoding: raw
+      body: 'file: {input.file}'
+    input: [{name: file, type: file}]

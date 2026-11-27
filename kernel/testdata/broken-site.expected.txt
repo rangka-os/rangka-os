@@ -132,6 +132,22 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/basic_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
 ../broken-connectors/basic_bad/connector.rk:14:21  error  basic_invalid  auth/basic/username  auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)
 ../broken-connectors/basic_leak_bad/connector.rk:13:10  error  private_key_sent  auth/basic  auth.basic names auth.private_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/bodies_bad/connector.rk:48:17  error  request_encoding  actions/4/request/encoding  action "form_on_get" sends no body on a GET: drop encoding: form (contract 0083 §1)
+../broken-connectors/bodies_bad/connector.rk:53:15  error  request_encoding  actions/5/request/arrays  action "arrays_on_json": arrays applies to form and multipart bodies, not json (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:54:20  error  request_encoding  actions/5/request/json_fields  action "arrays_on_json": json_fields applies to form and multipart bodies, not json (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:62:13  error  request_encoding  actions/6/request/body  action "form_list_body": a form body is a map of fields (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:69:13  error  request_encoding  actions/7/request/body  action "xml_map_body": a xml body is text: a template, or {input.<file input>} for raw (contract 0083 §4, §5)
+../broken-connectors/bodies_bad/connector.rk:75:20  error  request_encoding  actions/8/request/json_fields  action "json_named_field": json_fields names "meta", which is not a body key (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:81:31  error  request_content_type  actions/9/request/headers/Content-Type  action "form_as_json" declares Content-Type application/x-www-form-urlencoded but sends a json body: set request.encoding, or drop the header (contract 0083 §6)
+../broken-connectors/bodies_bad/connector.rk:88:31  error  request_content_type  actions/10/request/headers/content-type  action "multipart_as_form" declares Content-Type multipart/form-data but sends a form body: set request.encoding, or drop the header (contract 0083 §6)
+../broken-connectors/bodies_bad/connector.rk:93:12  error  file_input_misplaced  actions/11/request/url  action "file_everywhere" uses file input file in the URL: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:94:14  error  file_input_misplaced  actions/11/request/query  action "file_everywhere" uses file input file in the query: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:95:16  error  file_input_misplaced  actions/11/request/headers  action "file_everywhere" uses file input file in the headers: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:96:13  error  file_input_misplaced  actions/11/request/body  action "file_everywhere" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:52  error  file_input_misplaced  actions/12/request/body/caption  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:20  error  file_input_misplaced  actions/12/request/body/meta  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:79  error  file_input_misplaced  actions/12/request/body/mixed  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:110:13  error  file_input_misplaced  actions/13/request/body  action "raw_file_in_text" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  schema  triggers/4/confirm/input/amount  5 is not of type 'string'
 ../broken-connectors/bodysig_bad/connector.rk:19:79  error  verify_concat_no_key  triggers/0/verify/signature/concat  verify.signature.concat must use {auth.server_key}: a hash without the secret can be computed by anyone (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:25:18  error  verify_body_signature  triggers/1/verify/signature  a body signature needs field, concat (a list of text parts) and key (contract 0002)
@@ -290,4 +306,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-259 error(s), 32 warning(s)
+275 error(s), 32 warning(s)

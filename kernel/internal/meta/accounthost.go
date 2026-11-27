@@ -1,0 +1,269 @@
+package meta
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Account hosts (contract 0082): a hosts: entry whose first label(s) come from a non-secret auth field the owner enters,
+// such as '{auth.subdomain}.zendesk.com', or, for a domain the owner owns, {pattern: '{auth.site_host}', any_domain:
+// true}. The validator (validate_account_hosts.go, check_account_hosts in rangka_validate.py), the connector runtime
+// and the secrets API all read hosts: through HostRules, and check a value through HostRule.Resolve.
+
+// ErrAccountHostInvalid is a value that does not fit its pattern (contract 0082 §2, §4).
+var ErrAccountHostInvalid = errors.New("account_host_invalid")
+
+// HostRule is one entry of hosts:. Fixed is set for a fixed host; Field for a pattern. Code and Msg describe a
+// malformed entry (host_wildcard, account_host_pattern, account_host_suffix); a malformed entry allows nothing.
+type HostRule struct {
+	Fixed     string
+	Pattern   string
+	Field     string
+	Tail      string // fixed text after the placeholder, in the same label
+	Suffix    string // the fixed labels after the value, without the leading dot
+	Labels    int    // the most labels the value may have (label patterns)
+	AnyDomain bool
+	Code, Msg string
+}
+
+// MaxAccountHostLabels is the largest labels: a pattern takes.
+const MaxAccountHostLabels = 4
+
+var (
+	hostPatternRe = regexp.MustCompile(`^\{auth\.([a-z_][a-z0-9_]*)\}([a-z0-9-]*)((?:\.[a-z0-9-]+)*)$`)
+	hostLabelRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	hostValueRe   = regexp.MustCompile(`^[a-z0-9.-]+$`)
+	tldRe         = regexp.MustCompile(`^[a-z]{2,63}$`)
+)
+
+// publicSLD are second-level labels that, under a two-letter country code, form a public suffix (co.id, com.au,
+// ac.uk): a pattern ending in one would let the value pick any company's domain (contract 0082 §3).
+var publicSLD = map[string]bool{"ac": true, "co": true, "com": true, "edu": true, "go": true, "gov": true, "mil": true,
+	"ne": true, "net": true, "or": true, "org": true, "sch": true, "web": true}
+
+// HostsDeclared returns hosts: (or experimental.hosts until it is released) and whether the connector declares it.
+func HostsDeclared(c map[string]any) ([]any, bool) {
+	if l, ok := c["hosts"].([]any); ok {
+		return l, true
+	}
+	l, ok := asMap(c["experimental"])["hosts"].([]any)
+	return l, ok
+}
+
+// HostRules parses the connector's hosts: entries, in order.
+func HostRules(c map[string]any) []HostRule {
+	list, _ := HostsDeclared(c)
+	out := make([]HostRule, 0, len(list))
+	for _, x := range list {
+		out = append(out, ParseHostEntry(x))
+	}
+	return out
+}
+
+// intValue reads a YAML/JSON whole number.
+func intValue(x any) (int, bool) {
+	switch n := x.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// ParseHostEntry reads one hosts: entry: a fixed host, a pattern string (labels: 1) or {pattern, labels, any_domain}.
+// An entry that is neither a string nor an object with a text pattern is left to the schema (Code "schema").
+func ParseHostEntry(x any) HostRule {
+	var r HostRule
+	labels, hasLabels := 1, false
+	switch t := x.(type) {
+	case string:
+		r.Pattern = t
+	case map[string]any:
+		p, ok := t["pattern"].(string)
+		if !ok {
+			return HostRule{Code: "schema"}
+		}
+		r.Pattern = p
+		if v, has := t["labels"]; has {
+			n, ok := intValue(v)
+			if _, isBool := v.(bool); !ok || isBool || n < 1 || n > MaxAccountHostLabels {
+				return HostRule{Pattern: p, Code: "schema"}
+			}
+			labels, hasLabels = n, true
+		}
+		if v, has := t["any_domain"]; has {
+			b, ok := v.(bool)
+			if !ok {
+				return HostRule{Pattern: p, Code: "schema"}
+			}
+			r.AnyDomain = b
+		}
+	default:
+		return HostRule{Code: "schema"}
+	}
+	p := r.Pattern
+	if strings.Contains(p, "*") {
+		r.Code, r.Msg = "host_wildcard", fmt.Sprintf(`host "%s" is a wildcard: a secret would go to any account at the vendor. Write the account's part as an auth field, e.g. {auth.subdomain}.example.com (contract 0082 §1)`, p)
+		return r
+	}
+	if !strings.ContainsAny(p, "{}") {
+		if _, isMap := x.(map[string]any); !isMap {
+			r.Fixed = strings.ToLower(p)
+			r.Pattern = ""
+			return r
+		}
+	}
+	m := hostPatternRe.FindStringSubmatch(p)
+	if m == nil {
+		r.Code, r.Msg = "account_host_pattern", fmt.Sprintf(`host pattern "%s" must start with one {auth.<field>} followed by fixed lower-case text, e.g. {auth.subdomain}.example.com (contract 0082 §1)`, p)
+		return r
+	}
+	r.Field, r.Tail = m[1], m[2]
+	if r.AnyDomain {
+		if r.Tail != "" || m[3] != "" || hasLabels {
+			r.Code, r.Msg = "account_host_pattern", fmt.Sprintf(`any_domain pattern "%s" must be exactly {auth.<field>}, without labels: the value is the whole host (contract 0082 §4)`, p)
+		}
+		return r
+	}
+	r.Labels = labels
+	if m[3] == "" {
+		r.Code, r.Msg = "account_host_suffix", fmt.Sprintf(`host pattern "%s" has no fixed suffix: write {auth.%s}.<vendor domain>, or use any_domain: true for a domain the owner owns (contract 0082 §1, §4)`, p, r.Field)
+		return r
+	}
+	r.Suffix = m[3][1:]
+	parts := strings.Split(r.Suffix, ".")
+	for _, l := range parts {
+		if !hostLabelRe.MatchString(l) {
+			r.Code, r.Msg = "account_host_pattern", fmt.Sprintf(`host pattern "%s" has an invalid label "%s" in its suffix (contract 0082 §1)`, p, l)
+			return r
+		}
+	}
+	if len(parts) < 2 || HostPrivate(r.Suffix) ||
+		(len(parts) == 2 && publicSLD[parts[0]] && len(parts[1]) == 2) {
+		r.Code, r.Msg = "account_host_suffix", fmt.Sprintf(`host pattern "%s" must end in a fixed domain of the vendor (at least two labels, not a public suffix such as co.id or a private name) (contract 0082 §3)`, p)
+		return r
+	}
+	return r
+}
+
+// Text is the entry as the catalogue shows it.
+func (r HostRule) Text() string {
+	if r.Fixed != "" {
+		return r.Fixed
+	}
+	return r.Pattern
+}
+
+// Usable reports whether the entry allows anything (a fixed host or a well-formed pattern).
+func (r HostRule) Usable() bool { return r.Code == "" && (r.Fixed != "" || r.Field != "") }
+
+// Template is the host template an action URL writes for this pattern ({auth.subdomain}.zendesk.com).
+func (r HostRule) Template() string {
+	if r.Field == "" {
+		return ""
+	}
+	if r.AnyDomain {
+		return "{auth." + r.Field + "}"
+	}
+	return "{auth." + r.Field + "}" + r.Tail + "." + r.Suffix
+}
+
+// Resolve checks a value the org entered for the pattern's field and returns the host it gives, lower case
+// (contract 0082 §2, §4). An error wraps ErrAccountHostInvalid and says why, without anything but the value.
+func (r HostRule) Resolve(value string) (string, error) {
+	if !r.Usable() || r.Field == "" {
+		return "", fmt.Errorf("%w: not an account host pattern", ErrAccountHostInvalid)
+	}
+	bad := func(why string) (string, error) {
+		return "", fmt.Errorf("%w: %s %q %s", ErrAccountHostInvalid, r.Field, value, why)
+	}
+	v := strings.ToLower(value)
+	if v == "" {
+		return bad("is empty")
+	}
+	if !hostValueRe.MatchString(v) {
+		return bad("may hold only letters, digits, '-' and '.'")
+	}
+	labels := strings.Split(v, ".")
+	for _, l := range labels {
+		if l == "" {
+			return bad("has an empty label")
+		}
+		if strings.HasPrefix(l, "xn--") {
+			return bad("is punycode (xn--), which is not accepted")
+		}
+	}
+	if r.AnyDomain {
+		if len(labels) < 2 {
+			return bad("is not a whole host name (example: toko.example.com)")
+		}
+		if !tldRe.MatchString(labels[len(labels)-1]) {
+			return bad("does not end in a top-level domain")
+		}
+		if HostPrivate(v) {
+			return bad("is a private name")
+		}
+	} else if len(labels) > r.Labels {
+		if r.Labels == 1 {
+			return bad("must be one label, without dots")
+		}
+		return bad(fmt.Sprintf("may have at most %d labels", r.Labels))
+	}
+	host := v
+	if !r.AnyDomain {
+		host = v + r.Tail + "." + r.Suffix
+	}
+	if len(host) > 253 {
+		return bad("gives a host longer than 253 characters")
+	}
+	for _, l := range strings.Split(host, ".") {
+		if !hostLabelRe.MatchString(l) {
+			return bad("gives an invalid DNS label")
+		}
+	}
+	if !r.AnyDomain && !strings.HasSuffix(host, "."+r.Suffix) {
+		return bad("does not stay under " + r.Suffix)
+	}
+	return host, nil
+}
+
+// HostFields are the auth fields the connector's well-formed patterns name, in hosts: order without repeats: the
+// fields that decide where its secrets go (contract 0082 §5).
+func HostFields(c map[string]any) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range HostRules(c) {
+		if r.Usable() && r.Field != "" && !seen[r.Field] {
+			seen[r.Field] = true
+			out = append(out, r.Field)
+		}
+	}
+	return out
+}
+
+// HostFieldRule returns the first well-formed pattern naming field.
+func HostFieldRule(c map[string]any, field string) (HostRule, bool) {
+	for _, r := range HostRules(c) {
+		if r.Usable() && r.Field == field {
+			return r, true
+		}
+	}
+	return HostRule{}, false
+}
+
+// AnyDomainHosts reports whether the connector has an any_domain pattern (the catalogue's host_risk).
+func AnyDomainHosts(c map[string]any) bool {
+	for _, r := range HostRules(c) {
+		if r.Usable() && r.AnyDomain {
+			return true
+		}
+	}
+	return false
+}

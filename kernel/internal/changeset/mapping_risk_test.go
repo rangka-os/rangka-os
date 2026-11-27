@@ -18,7 +18,9 @@ func TestAssessMappings(t *testing.T) {
 	}
 	installed := map[string]map[string]any{"hubspot_deal": plain, "hubspot_money": money}
 	env := Env{
-		Model:    func(n string) map[string]any { return map[string]map[string]any{"deal": deal, "sales_invoice": invoice}[n] },
+		Model: func(n string) map[string]any {
+			return map[string]map[string]any{"deal": deal, "sales_invoice": invoice}[n]
+		},
 		ModuleOf: func(n string) string { return map[string]string{"deal": "pipeline", "sales_invoice": "invoicing"}[n] },
 		Mapping:  func(n string) map[string]any { return installed[n] },
 		UnitMapping: func(n string) map[string]any {
@@ -28,7 +30,9 @@ func TestAssessMappings(t *testing.T) {
 			return nil
 		},
 	}
-	flow := func(steps ...any) map[string]any { return map[string]any{"name": "x_f", "on": "hubspot.deal_modified", "steps": steps} }
+	flow := func(steps ...any) map[string]any {
+		return map[string]any{"name": "x_f", "on": "hubspot.deal_modified", "steps": steps}
+	}
 	cases := []struct {
 		name, path string
 		doc        map[string]any

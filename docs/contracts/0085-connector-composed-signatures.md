@@ -105,8 +105,8 @@ The kernel test signs this request through `auth.sign` and gets the published va
   contracts).
 - Sending `Digest` only on requests with a body: a `headers` entry naming `{request.digest}` goes out on every call,
   the hash of nothing when there is no body. Mekari's guide asks for it on POST, PUT, PATCH and DELETE and says
-  nothing about other calls; whether its gateway refuses it on a GET is unconfirmed, so a Mekari connector leaves
-  `Digest` out until a sandbox shows it is required.
+  nothing about other calls; whether its gateway accepts it on a GET (the hash of nothing) is unconfirmed until a
+  sandbox call. A per-header "only with a body" rule is a follow-up if it is refused.
 - Inbound verification of these signatures (no Mekari webhook is signed).
 
 ## Build order

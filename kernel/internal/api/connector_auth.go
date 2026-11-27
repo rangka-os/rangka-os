@@ -121,8 +121,16 @@ func (s *Server) getConnectorAuth(w http.ResponseWriter, r *http.Request, c *cal
 	if s.isHostConnector(name) {
 		providedBy = secrets.ByHost
 	}
+	// the account the keys are for (contract 0082 §5): a secret PUT sends it back as expect_account
+	var account any
+	if _, binding, _, err := s.Secrets.Account(r.Context(), c.actor.Org, name); err != nil {
+		fail(w, err)
+		return
+	} else if fp := secrets.Fingerprint(binding); fp != "" {
+		account = fp
+	}
 	writeJSON(w, 200, map[string]any{"connector": name, "org": c.actor.Org, "driver": s.Secrets.Driver(),
-		"writable": s.Secrets.Writable(), "provided_by": providedBy, "fields": list})
+		"writable": s.Secrets.Writable(), "provided_by": providedBy, "fields": list, "account": account})
 }
 
 func (s *Server) putConnectorAuth(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -138,13 +146,20 @@ func (s *Server) putConnectorAuth(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	var body struct {
-		Value *string `json:"value"`
+		Value         *string `json:"value"`
+		ExpectAccount string  `json:"expect_account"`
 	}
 	if err := readJSON(r, &body); err != nil || body.Value == nil {
 		writeError(w, 400, "bad_json", `send {"value": "…"}`)
 		return
 	}
-	_, err := s.Secrets.SetFrom(r.Context(), c.actor.Org, name, field, *body.Value, c.actor.ID, source)
+	// a secret of a connector with account hosts says which account it is for: the one GET …/auth showed
+	// (contract 0082 §5), so a host changed while the person typed the key never receives it
+	if body.ExpectAccount == "" && s.Secrets.ExpectRequired(name, field) {
+		writeError(w, 428, "account_expected", "Muat ulang kunci penghubung ini lalu simpan lagi: kunci harus menyebut akun yang dituju (expect_account dari GET …/auth).")
+		return
+	}
+	_, err := s.Secrets.SetExpect(r.Context(), c.actor.Org, name, field, *body.Value, c.actor.ID, source, body.ExpectAccount)
 	if secretsFail(w, err) {
 		return
 	}
@@ -182,6 +197,8 @@ func secretsFail(w http.ResponseWriter, err error) bool {
 		writeError(w, 404, "unknown_field", "Penghubung ini tidak punya field itu.")
 	case errors.Is(err, meta.ErrAccountHostInvalid): // contract 0082 §2: the value is a host name, never a secret
 		writeError(w, 400, "account_host_invalid", "Alamat akun tidak sah: "+strings.TrimPrefix(err.Error(), "account_host_invalid: "))
+	case errors.Is(err, secrets.ErrAccountChanged): // contract 0082 §5: the account changed since the form was read
+		writeError(w, 409, "account_host_changed", "Alamat akun penghubung ini berubah sejak halaman dibuka. Periksa alamatnya, lalu isi kuncinya lagi.")
 	case errors.Is(err, secrets.ErrAccountHostFirst): // contract 0082 §5
 		writeError(w, 409, "account_host_first", "Isi dulu alamat akun penghubung ini, baru kuncinya ("+strings.TrimPrefix(err.Error(), "account_host_first: ")+").")
 	case errors.Is(err, secrets.ErrEmptyValue):

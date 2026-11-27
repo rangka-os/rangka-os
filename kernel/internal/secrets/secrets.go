@@ -11,6 +11,9 @@
 package secrets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +43,9 @@ var (
 	// ErrAccountChanged is a value bound to an account that is no longer the connector's (contract 0082 §5): an
 	// OAuth2 refresh that finishes after the host changed stores nothing.
 	ErrAccountChanged = errors.New("account_host_changed")
+	// ErrAccountExpected is a person's secret write without the account they saw (contract 0082 §5): for a
+	// connector with account fields the write must say which account the value is for.
+	ErrAccountExpected = errors.New("account_expected")
 )
 
 // Field is one auth field of a connector, as declared in connector.rk.
@@ -402,9 +408,42 @@ func (s *Service) SetFrom(ctx context.Context, org, connector, field, value, act
 }
 
 // SetBound stores a value the kernel obtained for one account (an OAuth2 refresh, contract 0082 §5): it is refused
-// with ErrAccountChanged unless account is still the connector's account, read under the account lock.
+// with ErrAccountChanged unless account (a binding, as Account returns it) is still the connector's account, read
+// under the account lock.
 func (s *Service) SetBound(ctx context.Context, org, connector, field, value, actor, account string) (Status, error) {
-	return s.set(ctx, org, connector, field, value, actor, "", &account)
+	fp := Fingerprint(account)
+	return s.set(ctx, org, connector, field, value, actor, "", &fp)
+}
+
+// SetExpect is SetFrom for a person or a token that saw the connector's account (GET …/auth answers its
+// fingerprint): a secret is stored only while that is still the account (ErrAccountChanged), so a host changed
+// between reading the form and saving the key never receives it (contract 0082 §5). expectFP "" is no precondition;
+// the API requires one where ExpectRequired says so.
+func (s *Service) SetExpect(ctx context.Context, org, connector, field, value, actor, source, expectFP string) (Status, error) {
+	if expectFP == "" {
+		return s.set(ctx, org, connector, field, value, actor, source, nil)
+	}
+	return s.set(ctx, org, connector, field, value, actor, source, &expectFP)
+}
+
+// ExpectRequired reports whether a write of field must carry the account it is for: a secret field of a connector
+// with account fields (contract 0082 §5).
+func (s *Service) ExpectRequired(connector, field string) bool {
+	if len(meta.AccountFields(s.connectorData(connector))) == 0 || s.isAccountField(connector, field) {
+		return false
+	}
+	f, err := s.checkField(connector, field)
+	return err == nil && f.Secret
+}
+
+// Fingerprint is the opaque form of an account binding that GET …/auth answers and a write sends back: hex SHA-256,
+// "" for a connector without account fields.
+func Fingerprint(account string) string {
+	if account == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(account))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Service) set(ctx context.Context, org, connector, field, value, actor, source string, expect *string) (Status, error) {
@@ -579,7 +618,8 @@ func lockAccount(ctx context.Context, tx pg.Querier, org, connector string) erro
 // returns the account the stored value is bound to ("" for an account field and for a connector without one).
 //   - An account field that had another value moves the connector to another account: its secrets are dropped.
 //   - A secret needs every account field set (ErrAccountHostFirst) and is bound to their current values.
-//   - expect (an OAuth2 refresh) must still be the current account (ErrAccountChanged).
+//   - expect (the fingerprint a person saw, or the account an OAuth2 refresh started with) must still be the
+//     current account (ErrAccountChanged).
 func (s *Service) accountWrite(ctx context.Context, q pg.Querier, org, connector, field, value string, secret bool, expect *string, actor, source string) (string, error) {
 	c := s.connectorData(connector)
 	fields := meta.AccountFields(c)
@@ -600,22 +640,31 @@ func (s *Service) accountWrite(ctx context.Context, q pg.Querier, org, connector
 	if err != nil {
 		return "", err
 	}
-	if expect != nil && (*expect != account || missing != "") {
-		return "", fmt.Errorf("%w: %s.%s was obtained for another account", ErrAccountChanged, connector, field)
-	}
-	if !secret || generated(c, field) {
-		return account, nil
-	}
-	if missing != "" {
+	if secret && missing != "" {
 		return "", fmt.Errorf("%w: set %s first", ErrAccountHostFirst, missing)
+	}
+	if expect != nil && (*expect != Fingerprint(account) || missing != "") {
+		return "", fmt.Errorf("%w: %s.%s is for another account than the connector's now", ErrAccountChanged, connector, field)
 	}
 	return account, nil
 }
 
-// accountIn is the connector's current account for org, read uncached through q: one "field=value" line per account
-// field, value lower case. missing names the first account field that is unset.
+// binding encodes an account: a JSON list of [field, value] pairs in AccountFields order, values lower case (host
+// names are case-insensitive; a token_url tenant is compared the same way, contract 0082 §5). JSON keeps two values
+// from ever encoding like another pair.
+func binding(fields []string, vals map[string]string) string {
+	pairs := make([][2]string, 0, len(fields))
+	for _, f := range fields {
+		pairs = append(pairs, [2]string{f, strings.ToLower(vals[f])})
+	}
+	b, _ := json.Marshal(pairs)
+	return string(b)
+}
+
+// accountIn is the connector's current account for org, read uncached through q (binding). missing names the first
+// account field that is unset.
 func (s *Service) accountIn(ctx context.Context, q pg.Querier, org, connector string, fields []string) (account, missing string, err error) {
-	var b strings.Builder
+	vals := map[string]string{}
 	for _, f := range fields {
 		v, have, err := s.newest(ctx, q, org, connector, f)
 		if err != nil {
@@ -624,9 +673,9 @@ func (s *Service) accountIn(ctx context.Context, q pg.Querier, org, connector st
 		if !have && missing == "" {
 			missing = f
 		}
-		b.WriteString(f + "=" + strings.ToLower(v) + "\n")
+		vals[f] = v
 	}
-	return b.String(), missing, nil
+	return binding(fields, vals), missing, nil
 }
 
 // Account is the connector's current account for org, read uncached (contract 0082 §5): the values of its account
@@ -637,25 +686,13 @@ func (s *Service) Account(ctx context.Context, org, connector string) (vals map[
 	if len(fields) == 0 {
 		return vals, "", true, nil
 	}
-	if s.Driver() != "db" {
-		var b strings.Builder
-		complete = true
-		for _, f := range fields {
-			v, ok := s.bound(ctx, s.Reg(), org, connector, f)
-			if ok {
-				vals[f] = v
-			} else {
-				complete = false
-			}
-			b.WriteString(f + "=" + strings.ToLower(v) + "\n")
-		}
-		return vals, b.String(), complete, nil
-	}
-	var b strings.Builder
 	complete = true
 	for _, f := range fields {
-		v, have, err := s.newest(ctx, s.DB, org, connector, f)
-		if err != nil {
+		var v string
+		var have bool
+		if s.Driver() != "db" {
+			v, have = s.bound(ctx, s.Reg(), org, connector, f)
+		} else if v, have, err = s.newest(ctx, s.DB, org, connector, f); err != nil {
 			return nil, "", false, err
 		}
 		if have {
@@ -663,9 +700,8 @@ func (s *Service) Account(ctx context.Context, org, connector string) (vals map[
 		} else {
 			complete = false
 		}
-		b.WriteString(f + "=" + strings.ToLower(v) + "\n")
 	}
-	return vals, b.String(), complete, nil
+	return vals, binding(fields, vals), complete, nil
 }
 
 // newest is the newest current value of a field, read uncached through q (db driver).
@@ -677,20 +713,11 @@ func (s *Service) newest(ctx context.Context, q pg.Querier, org, connector, fiel
 	return rows[0].value, true, nil
 }
 
-func generated(c map[string]any, field string) bool {
-	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
-		if f := meta.AsMap(x); meta.Str(f, "name") == field {
-			return f["generate"] == true
-		}
-	}
-	return false
-}
-
-// dropAccountSecrets deletes every version of the connector's secret fields (not generated ones) for org in tx and
+// dropAccountSecrets deletes every version of the connector's secret fields (generated ones included) for org in tx and
 // audits secret.delete for each, with reason account_host_changed (contract 0082 §5).
 func (s *Service) dropAccountSecrets(ctx context.Context, tx pg.Querier, org, connector, actor, source string) error {
 	for _, f := range Fields(s.Reg(), connector) {
-		if !f.Secret || generated(s.connectorData(connector), f.Name) {
+		if !f.Secret { // generate: true secrets too: they belong to the old account as well (review round 2, L2)
 			continue
 		}
 		res, err := tx.Query(ctx, "delete from rk_secrets where org_id = $1 and connector = $2 and field = $3 returning version", org, connector, f.Name)

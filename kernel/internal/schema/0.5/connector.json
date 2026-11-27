@@ -100,7 +100,7 @@
               }
             }
           ],
-          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one)",
+          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.target_query} (path and query string as sent, contract 0085), {request.date_rfc7231} (HTTP-date, GMT), {request.http_version} (HTTP/1.1; the request is then sent over HTTP/1.1), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one)",
           "properties": {
             "alg": {
               "enum": [
@@ -155,6 +155,10 @@
             "prefix": {
               "type": "string",
               "description": "text before the signature, e.g. HMACSHA256="
+            },
+            "value": {
+              "type": "string",
+              "description": "the whole header value, a template with {signature} exactly once and no secret auth field, instead of prefix: hmac username=\"{auth.client_id}\", algorithm=\"hmac-sha256\", headers=\"date request-line\", signature=\"{signature}\" (contract 0085)"
             },
             "lines": {
               "type": "array",

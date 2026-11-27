@@ -23,6 +23,7 @@ auth:
     header: Authorization
     encoding: hex
     headers: {X-Leak: '{auth.secret_access_key}'}
+    value: 'AWS {signature}'
   tls: {client_cert: client_certificate, client_key: client_key}
 actions:
   - name: send

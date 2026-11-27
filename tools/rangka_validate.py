@@ -1313,6 +1313,26 @@ def check_body_signature(rep, p, where, sg):
         rep.add("error", p, f"{where}/concat", "verify_concat_no_key", f"verify.signature.concat must use {{auth.{key}}}: a hash without the secret can be computed by anyone (contract 0002)")
 
 
+def check_composed_sign(rep, p, sg, names, secret):
+    """Contract 0085: auth.sign.value holds {signature} once, never with prefix and never with a secret auth field;
+    {signature} appears nowhere else; an HTTP version is the {request.http_version} placeholder, not literal text."""
+    val = sg.get("value")
+    if isinstance(val, str):
+        if val.count("{signature}") != 1:
+            rep.add("error", p, "auth/sign/value", "sign_invalid", "auth.sign.value must contain {signature} exactly once (contract 0085)")
+        if "prefix" in sg:
+            rep.add("error", p, "auth/sign/prefix", "sign_invalid", "auth.sign takes value or prefix, not both (contract 0085)")
+        named = ["auth." + n for n in names if n in secret and "{auth." + n + "}" in val]
+        if named:
+            rep.add("error", p, "auth/sign/value", "sign_invalid", f"auth.sign.value names secret {', '.join(named)}: only the signature is computed from a secret (contract 0085)")
+    for k in ("lines", "headers"):
+        if any("{signature}" in t for t in _strings(sg.get(k))):
+            rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"{{signature}} goes in auth.sign.value only, not in auth.sign.{k} (contract 0085)")
+    for k in ("lines", "headers", "value"):
+        if any(re.search(r"HTTP/[0-9]", t) for t in _strings(sg.get(k))):
+            rep.add("warn", p, f"auth/sign/{k}", "sign_http_version", f"auth.sign.{k} spells the HTTP version: write {{request.http_version}}, which also sends the request over HTTP/1.1 (contract 0085)")
+
+
 def check_signing_keys(rep, p, c, secret):
     """Contract 0077: aws-sigv4 takes service, region, key_id and key only; a session token and an mTLS client key are
     secret fields; the client certificate is an auth field; a key that only signs (rsa-sha256 or aws-sigv4 key, auth.tls
@@ -1329,7 +1349,7 @@ def check_signing_keys(rep, p, c, secret):
             rep.add("error", p, "auth/sign/session_token", "sign_key_not_secret", f'auth.sign.session_token "{st}" must name a secret auth field (contract 0077)')
         alg = sg.get("alg")
         if alg == "aws-sigv4":
-            for k in ("header", "lines", "prefix", "encoding", "headers"):
+            for k in ("header", "lines", "prefix", "encoding", "headers", "value"):
                 if k in sg:
                     rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no {k} (contract 0077)")
             kid = sg.get("key_id")
@@ -1339,6 +1359,8 @@ def check_signing_keys(rep, p, c, secret):
             for ph in re.findall(r"\{[^{}]*\}", region if isinstance(region, str) else ""):
                 if not re.fullmatch(r"\{(auth|settings)\.[A-Za-z0-9_-]+\}", ph):
                     rep.add("error", p, "auth/sign/region", "sign_invalid", f'unknown placeholder "{ph}" in auth.sign.region: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0077)')
+        if alg != "aws-sigv4":
+            check_composed_sign(rep, p, sg, names, secret)
         if alg in ("rsa-sha256", "aws-sigv4") and isinstance(sg.get("key"), str) and sg.get("key").strip().removeprefix("auth."):
             never.append(sg.get("key").strip().removeprefix("auth."))
     if tl is not None:

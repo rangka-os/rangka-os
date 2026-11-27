@@ -140,6 +140,12 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/bodysig_bad/connector.rk:55:14  error  confirm_invalid  triggers/5/confirm  confirm: reads one notification: a trigger with confirm has no for_each (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:55:23  error  unknown_action  triggers/5/confirm/action  connector bodysig_bad has no action "statsu"; did you mean "status"?
 ../broken-connectors/bodysig_bad/connector.rk:61:14  error  confirm_invalid  triggers/6/confirm  confirm: is for a webhook trigger (contract 0002)
+../broken-connectors/composed_sign_bad/connector.rk:21:12  error  sign_invalid  auth/sign/value  auth.sign.value must contain {signature} exactly once (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:20:13  error  sign_invalid  auth/sign/prefix  auth.sign takes value or prefix, not both (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:21:12  error  sign_invalid  auth/sign/value  auth.sign.value names secret auth.client_secret, auth.api_token: only the signature is computed from a secret (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:23:12  error  sign_invalid  auth/sign/lines  {signature} goes in auth.sign.value only, not in auth.sign.lines (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:22:14  error  sign_invalid  auth/sign/headers  {signature} goes in auth.sign.value only, not in auth.sign.headers (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:23:12  warn   sign_http_version  auth/sign/lines  auth.sign.lines spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/leaky/connector.rk:19:16  error  secret_literal  auth/fields/2/default  secret field "pin" cannot have a default: bind its value per org (contract 0017 §1)
 ../broken-connectors/leaky/connector.rk:32:12  error  secret_plain_http  actions/0/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
 ../broken-connectors/leaky/connector.rk:37:12  error  secret_host_undeclared  actions/1/request/url  action "other_host" sends a secret to collect.example.net, which is not in hosts (api.example.com) (contract 0017 §5)
@@ -161,13 +167,14 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/signing_bad/connector.rk:23:13  error  sign_invalid  auth/sign/header  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no header (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:24:15  error  sign_invalid  auth/sign/encoding  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no encoding (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:25:14  error  sign_invalid  auth/sign/headers  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no headers (contract 0077)
+../broken-connectors/signing_bad/connector.rk:26:12  error  sign_invalid  auth/sign/value  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no value (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:20:13  error  sign_invalid  auth/sign/key_id  auth.sign.key_id "access_id" must name an auth field (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:19:13  error  sign_invalid  auth/sign/region  unknown placeholder "{request.id}" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)
-../broken-connectors/signing_bad/connector.rk:26:54  error  tls_key_not_secret  auth/tls/client_key  auth.tls.client_key "client_key" must name a secret auth field (contract 0077)
-../broken-connectors/signing_bad/connector.rk:26:22  error  tls_invalid  auth/tls/client_cert  auth.tls.client_cert "client_certificate" must name an auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:27:54  error  tls_key_not_secret  auth/tls/client_key  auth.tls.client_key "client_key" must name a secret auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:27:22  error  tls_invalid  auth/tls/client_cert  auth.tls.client_cert "client_certificate" must name an auth field (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:25:14  error  private_key_sent  auth/sign/headers  auth.sign.headers names auth.secret_access_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_bad/connector.rk:19:13  error  private_key_sent  auth/sign/region  auth.sign.region names auth.secret_access_key: a key that only signs is never sent (contract 0077)
-../broken-connectors/signing_bad/connector.rk:30:7  error  private_key_sent  actions/0/request  action "send" sends auth.secret_access_key, auth.client_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_bad/connector.rk:31:7  error  private_key_sent  actions/0/request  action "send" sends auth.secret_access_key, auth.client_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_leak_bad/connector.rk:11:7  error  private_key_sent  auth/fields/0  auth.type basic sends the first secret field, auth.private_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_leak_bad/connector.rk:15:3  error  private_key_sent  mail  mail names auth.private_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/signing_shape_bad/connector.rk:13:9  error  schema  auth/sign  'lines' is a required property
@@ -264,4 +271,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-236 error(s), 29 warning(s)
+242 error(s), 30 warning(s)

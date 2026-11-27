@@ -136,9 +136,78 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	}
 }
 
+// composedSign is contract 0085 (check_composed_sign in rangka_validate.py): auth.sign.value holds {signature} once,
+// never with prefix and never with a secret auth field; {signature} appears nowhere else; an HTTP version is the
+// {request.http_version} placeholder, not literal text.
+func (v *validator) composedSign(d *rk.Doc, sg map[string]any, names []string, isSecret func(string) bool) {
+	if val, ok := sg["value"].(string); ok {
+		if strings.Count(val, "{signature}") != 1 {
+			v.rep.extra("error", d.Path, "auth/sign/value", "sign_invalid", "auth.sign.value must contain {signature} exactly once (contract 0085)")
+		}
+		if _, has := sg["prefix"]; has {
+			v.rep.extra("error", d.Path, "auth/sign/prefix", "sign_invalid", "auth.sign takes value or prefix, not both (contract 0085)")
+		}
+		var named []string
+		for _, n := range names {
+			if isSecret(n) && strings.Contains(val, "{auth."+n+"}") {
+				named = append(named, "auth."+n)
+			}
+		}
+		if len(named) > 0 {
+			v.rep.extra("error", d.Path, "auth/sign/value", "sign_invalid", fmt.Sprintf("auth.sign.value names secret %s: only the signature is computed from a secret (contract 0085)", strings.Join(named, ", ")))
+		}
+	}
+	has := func(x any, re *regexp.Regexp) bool {
+		for _, s := range stringsIn(x) {
+			if re.MatchString(s) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, k := range []string{"lines", "headers"} {
+		if has(sg[k], signatureRef) {
+			v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("{signature} goes in auth.sign.value only, not in auth.sign.%s (contract 0085)", k))
+		}
+	}
+	for _, k := range []string{"lines", "headers", "value"} {
+		if has(sg[k], httpVersion) {
+			v.rep.extra("warn", d.Path, "auth/sign/"+k, "sign_http_version", fmt.Sprintf("auth.sign.%s spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)", k))
+		}
+	}
+}
+
+// stringsIn lists the strings of a YAML value (a map's values in key order).
+func stringsIn(x any) []string {
+	switch t := x.(type) {
+	case string:
+		return []string{t}
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var out []string
+		for _, k := range keys {
+			out = append(out, stringsIn(t[k])...)
+		}
+		return out
+	case []any:
+		var out []string
+		for _, e := range t {
+			out = append(out, stringsIn(e)...)
+		}
+		return out
+	}
+	return nil
+}
+
 var (
-	regionBrace = regexp.MustCompile(`\{[^{}]*\}`)
-	regionKnown = regexp.MustCompile(`^\{(auth|settings)\.[A-Za-z0-9_-]+\}$`)
+	signatureRef = regexp.MustCompile(`\{signature\}`)
+	httpVersion  = regexp.MustCompile(`HTTP/[0-9]`)
+	regionBrace  = regexp.MustCompile(`\{[^{}]*\}`)
+	regionKnown  = regexp.MustCompile(`^\{(auth|settings)\.[A-Za-z0-9_-]+\}$`)
 )
 
 // signingKeys is contract 0077 (check_signing_keys in rangka_validate.py): aws-sigv4 takes service, region, key_id and
@@ -173,7 +242,7 @@ func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(strin
 		}
 		alg, _ := sg["alg"].(string)
 		if alg == "aws-sigv4" {
-			for _, k := range []string{"header", "lines", "prefix", "encoding", "headers"} {
+			for _, k := range []string{"header", "lines", "prefix", "encoding", "headers", "value"} {
 				if _, has := sg[k]; has {
 					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no %s (contract 0077)", k))
 				}
@@ -187,6 +256,9 @@ func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(strin
 					v.rep.extra("error", d.Path, "auth/sign/region", "sign_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)`, ph))
 				}
 			}
+		}
+		if alg != "aws-sigv4" {
+			v.composedSign(d, sg, names, isSecret)
 		}
 		if k := keyOf(sg["key"]); (alg == "rsa-sha256" || alg == "aws-sigv4") && k != "" {
 			if _, ok := sg["key"].(string); ok {

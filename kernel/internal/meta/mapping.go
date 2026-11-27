@@ -13,17 +13,17 @@ import (
 
 // Mapping is one mapping file.
 type Mapping struct {
-	Name, App        string // App is "" for a site mapping; Name is the file stem
-	Label            Label
-	Connector        string
-	Trigger, Action  string // exactly one is set in a valid file
-	Target, Key      string
-	Fields           map[string]any // target field -> CEL text, a literal, or a value map {from, values, default}
-	Raw              map[string]any
-	Doc              *rk.Doc
-	File             string // the registry Docs key: <unit prefix>/mappings/<name>.rk or mappings/<name>.rk
-	SourceIsTrigger  bool
-	SourceIsAction   bool
+	Name, App       string // App is "" for a site mapping; Name is the file stem
+	Label           Label
+	Connector       string
+	Trigger, Action string // exactly one is set in a valid file
+	Target, Key     string
+	Fields          map[string]any // target field -> CEL text, a literal, or a value map {from, values, default}
+	Raw             map[string]any
+	Doc             *rk.Doc
+	File            string // the registry Docs key: <unit prefix>/mappings/<name>.rk or mappings/<name>.rk
+	SourceIsTrigger bool
+	SourceIsAction  bool
 }
 
 // ParseMapping reads a mapping from its parsed data (a file, or a draft the Console sends for a preview).

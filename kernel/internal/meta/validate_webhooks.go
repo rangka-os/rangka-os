@@ -107,7 +107,7 @@ func (v *validator) hookSignature(d *rk.Doc, where string, sg map[string]any, ki
 			}
 		}
 	}
-	if f, _ := sg["field"].(string); hookOtherIndex.MatchString("{body."+f+"}") {
+	if f, _ := sg["field"].(string); hookOtherIndex.MatchString("{body." + f + "}") {
 		v.rep.extra("error", d.Path, where+"/field", "verify_message", fmt.Sprintf("{body.%s} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)", f))
 	}
 	parseTS := false

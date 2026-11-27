@@ -37,6 +37,9 @@ var (
 	ErrEmptyValue     = errors.New("empty_value")
 	// ErrAccountHostFirst is a secret set while a host field of the connector is unset (contract 0082 §5).
 	ErrAccountHostFirst = errors.New("account_host_first")
+	// ErrAccountChanged is a value bound to an account that is no longer the connector's (contract 0082 §5): an
+	// OAuth2 refresh that finishes after the host changed stores nothing.
+	ErrAccountChanged = errors.New("account_host_changed")
 )
 
 // Field is one auth field of a connector, as declared in connector.rk.
@@ -95,13 +98,18 @@ type Service struct {
 	mu    sync.Mutex
 	cache map[string]cached // org|connector|field → decrypted newest value, at most 5 minutes (§6)
 	// obtained holds what the kernel obtained for a read-only driver (an OAuth2 access token, contract 0084 §3):
-	// org|connector|field → value, in this instance's memory only, never on disk.
-	obtained map[string]string
+	// org|connector|field → value and the account fingerprint it was obtained for (contract 0082 §5), in this
+	// instance's memory only, never on disk. A value whose account is not the current one reads as unset.
+	obtained map[string]obtainedValue
+	// gen counts forgets per org|connector: a read that began before a set or delete does not put its value back
+	// into the cache after forget (review H2 of contract 0082)
+	gen map[string]uint64
 }
 
 type cached struct {
-	value string
-	at    time.Time
+	value   string
+	account string // the account the value was entered for (contract 0082 §5)
+	at      time.Time
 }
 
 const cacheTTL = 5 * time.Minute
@@ -390,6 +398,16 @@ func (s *Service) Set(ctx context.Context, org, connector, field, value, actor s
 // SetFrom is Set with the value's source: ByHost for the host's secrets:host write (contract 0063 §2), which stores
 // no hint, records set_by host and audits by: host; "" for a person or a secrets:write token.
 func (s *Service) SetFrom(ctx context.Context, org, connector, field, value, actor, source string) (Status, error) {
+	return s.set(ctx, org, connector, field, value, actor, source, nil)
+}
+
+// SetBound stores a value the kernel obtained for one account (an OAuth2 refresh, contract 0082 §5): it is refused
+// with ErrAccountChanged unless account is still the connector's account, read under the account lock.
+func (s *Service) SetBound(ctx context.Context, org, connector, field, value, actor, account string) (Status, error) {
+	return s.set(ctx, org, connector, field, value, actor, "", &account)
+}
+
+func (s *Service) set(ctx context.Context, org, connector, field, value, actor, source string, expect *string) (Status, error) {
 	if !s.Writable() {
 		return Status{}, ErrReadOnlyDriver
 	}
@@ -403,19 +421,25 @@ func (s *Service) SetFrom(ctx context.Context, org, connector, field, value, act
 	if s.KEK == nil {
 		return Status{}, ErrKeyMissing
 	}
-	repoint, err := s.accountHostWrite(ctx, org, connector, field, value, f.Secret)
-	if err != nil {
-		return Status{}, err
+	c := s.connectorData(connector)
+	if rule, ok := meta.HostFieldRule(c, field); ok {
+		if _, err := rule.Resolve(value); err != nil {
+			return Status{}, err
+		}
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return Status{}, err
 	}
 	defer tx.Rollback(ctx)
-	if repoint {
-		if err := s.dropAccountSecrets(ctx, tx, org, connector, actor, source); err != nil {
-			return Status{}, err
-		}
+	// one writer per (org, connector) for everything that decides or uses the account (contract 0082 §5): host
+	// fields, secrets and the tokens an OAuth2 refresh stores; every read below is uncached, inside this lock
+	if err := lockAccount(ctx, tx, org, connector); err != nil {
+		return Status{}, err
+	}
+	account, err := s.accountWrite(ctx, tx, org, connector, field, value, f.Secret, expect, actor, source)
+	if err != nil {
+		return Status{}, err
 	}
 	// one writer per (org, connector, field) at a time, so versions do not collide
 	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 17))", org+"|"+connector+"|"+field); err != nil {
@@ -446,8 +470,8 @@ func (s *Service) SetFrom(ctx context.Context, org, connector, field, value, act
 	if source == ByHost {
 		setBy = ByHost
 	}
-	if _, err := tx.Exec(ctx, `insert into rk_secrets (org_id, connector, field, version, ciphertext, nonce, dek_id, hint, set_by, set_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, org, connector, field, version, ct, nonce, dekID, hint, setBy, now); err != nil {
+	if _, err := tx.Exec(ctx, `insert into rk_secrets (org_id, connector, field, version, ciphertext, nonce, dek_id, hint, set_by, set_at, account)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, org, connector, field, version, ct, nonce, dekID, hint, setBy, now, account); err != nil {
 		return Status{}, err
 	}
 	// drop versions whose grace period is over
@@ -495,8 +519,11 @@ func (s *Service) DeleteFrom(ctx context.Context, org, connector, field, actor, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockAccount(ctx, tx, org, connector); err != nil {
+		return err
+	}
 	// a host field going away takes the secrets of its account with it (contract 0082 §5)
-	if s.isHostField(connector, field) {
+	if s.isAccountField(connector, field) {
 		if err := s.dropAccountSecrets(ctx, tx, org, connector, actor, source); err != nil {
 			return err
 		}
@@ -533,37 +560,121 @@ func (s *Service) connectorData(connector string) map[string]any {
 	return nil
 }
 
-func (s *Service) isHostField(connector, field string) bool {
-	_, ok := meta.HostFieldRule(s.connectorData(connector), field)
-	return ok
+func (s *Service) isAccountField(connector, field string) bool {
+	for _, f := range meta.AccountFields(s.connectorData(connector)) {
+		if f == field {
+			return true
+		}
+	}
+	return false
 }
 
-// accountHostWrite is contract 0082 §5 before a value is stored: a host field's value must fit its pattern
-// (meta.ErrAccountHostInvalid), a secret waits for every host field (ErrAccountHostFirst), and repoint says that a
-// host field that had another value moves the connector to another account, so its secrets must go.
-func (s *Service) accountHostWrite(ctx context.Context, org, connector, field, value string, secret bool) (repoint bool, err error) {
+// lockAccount serialises, per (org, connector), the writes that decide or use the connector's account.
+func lockAccount(ctx context.Context, tx pg.Querier, org, connector string) error {
+	_, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 82))", "account|"+org+"|"+connector)
+	return err
+}
+
+// accountWrite is contract 0082 §5 inside the write's transaction, under the account lock, with uncached reads. It
+// returns the account the stored value is bound to ("" for an account field and for a connector without one).
+//   - An account field that had another value moves the connector to another account: its secrets are dropped.
+//   - A secret needs every account field set (ErrAccountHostFirst) and is bound to their current values.
+//   - expect (an OAuth2 refresh) must still be the current account (ErrAccountChanged).
+func (s *Service) accountWrite(ctx context.Context, q pg.Querier, org, connector, field, value string, secret bool, expect *string, actor, source string) (string, error) {
 	c := s.connectorData(connector)
-	if rule, ok := meta.HostFieldRule(c, field); ok {
-		if _, err := rule.Resolve(value); err != nil {
-			return false, err
-		}
-		prev, had, err := s.Value(ctx, org, connector, field)
+	fields := meta.AccountFields(c)
+	if len(fields) == 0 {
+		return "", nil
+	}
+	if s.isAccountField(connector, field) {
+		prev, had, err := s.newest(ctx, q, org, connector, field)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		return had && !strings.EqualFold(prev, value), nil
+		if had && !strings.EqualFold(prev, value) {
+			return "", s.dropAccountSecrets(ctx, q, org, connector, actor, source)
+		}
+		return "", nil
+	}
+	account, missing, err := s.accountIn(ctx, q, org, connector, fields)
+	if err != nil {
+		return "", err
+	}
+	if expect != nil && (*expect != account || missing != "") {
+		return "", fmt.Errorf("%w: %s.%s was obtained for another account", ErrAccountChanged, connector, field)
 	}
 	if !secret || generated(c, field) {
-		return false, nil
+		return account, nil
 	}
-	for _, hf := range meta.HostFields(c) {
-		if _, have, err := s.Value(ctx, org, connector, hf); err != nil {
-			return false, err
-		} else if !have {
-			return false, fmt.Errorf("%w: set %s first", ErrAccountHostFirst, hf)
+	if missing != "" {
+		return "", fmt.Errorf("%w: set %s first", ErrAccountHostFirst, missing)
+	}
+	return account, nil
+}
+
+// accountIn is the connector's current account for org, read uncached through q: one "field=value" line per account
+// field, value lower case. missing names the first account field that is unset.
+func (s *Service) accountIn(ctx context.Context, q pg.Querier, org, connector string, fields []string) (account, missing string, err error) {
+	var b strings.Builder
+	for _, f := range fields {
+		v, have, err := s.newest(ctx, q, org, connector, f)
+		if err != nil {
+			return "", "", err
 		}
+		if !have && missing == "" {
+			missing = f
+		}
+		b.WriteString(f + "=" + strings.ToLower(v) + "\n")
 	}
-	return false, nil
+	return b.String(), missing, nil
+}
+
+// Account is the connector's current account for org, read uncached (contract 0082 §5): the values of its account
+// fields, and the binding a secret entered now would carry. complete is false while one of them is unset.
+func (s *Service) Account(ctx context.Context, org, connector string) (vals map[string]string, account string, complete bool, err error) {
+	fields := meta.AccountFields(s.connectorData(connector))
+	vals = map[string]string{}
+	if len(fields) == 0 {
+		return vals, "", true, nil
+	}
+	if s.Driver() != "db" {
+		var b strings.Builder
+		complete = true
+		for _, f := range fields {
+			v, ok := s.bound(ctx, s.Reg(), org, connector, f)
+			if ok {
+				vals[f] = v
+			} else {
+				complete = false
+			}
+			b.WriteString(f + "=" + strings.ToLower(v) + "\n")
+		}
+		return vals, b.String(), complete, nil
+	}
+	var b strings.Builder
+	complete = true
+	for _, f := range fields {
+		v, have, err := s.newest(ctx, s.DB, org, connector, f)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if have {
+			vals[f] = v
+		} else {
+			complete = false
+		}
+		b.WriteString(f + "=" + strings.ToLower(v) + "\n")
+	}
+	return vals, b.String(), complete, nil
+}
+
+// newest is the newest current value of a field, read uncached through q (db driver).
+func (s *Service) newest(ctx context.Context, q pg.Querier, org, connector, field string) (string, bool, error) {
+	rows, err := s.read(ctx, q, org, connector, field, false)
+	if err != nil || len(rows) == 0 {
+		return "", false, err
+	}
+	return rows[0].value, true, nil
 }
 
 func generated(c map[string]any, field string) bool {
@@ -609,11 +720,69 @@ func (s *Service) dropAccountSecrets(ctx context.Context, tx pg.Querier, org, co
 // Value returns the newest value of a field for the connector runtime, which renders a request in memory and drops it
 // after the call (§6). It is never served by the API.
 func (s *Service) Value(ctx context.Context, org, connector, field string) (string, bool, error) {
-	vals, err := s.values(ctx, org, connector, field, false)
-	if err != nil || len(vals) == 0 {
-		return "", false, err
+	v, _, have, err := s.ValueAccount(ctx, org, connector, field)
+	return v, have, err
+}
+
+// ValueAccount is Value with the account the value was entered for (contract 0082 §5). The runtime sends a secret
+// only when that account is the one it read for the request. Under env, file and vault the binding is the current
+// account: system.rk binds both.
+func (s *Service) ValueAccount(ctx context.Context, org, connector, field string) (string, string, bool, error) {
+	if s.Driver() != "db" {
+		s.mu.Lock()
+		o, obtained := s.obtained[org+"|"+connector+"|"+field]
+		s.mu.Unlock()
+		v, ok := s.bound(ctx, s.Reg(), org, connector, field)
+		if !ok && !obtained {
+			return "", "", false, nil
+		}
+		_, account, _, err := s.Account(ctx, org, connector)
+		if err != nil {
+			return "", "", false, err
+		}
+		// what the kernel obtained wins over the binding while it belongs to the current account; one obtained for
+		// another account reads as unset (contract 0084 §3 with 0082 §5)
+		if obtained {
+			if o.account == account {
+				return o.value, account, true, nil
+			}
+			s.mu.Lock()
+			if cur, still := s.obtained[org+"|"+connector+"|"+field]; still && cur == o {
+				delete(s.obtained, org+"|"+connector+"|"+field)
+			}
+			s.mu.Unlock()
+		}
+		return v, account, ok, nil
 	}
-	return vals[0], true, nil
+	key := org + "|" + connector + "|" + field
+	// account fields are never cached: each request reads the account it goes to (contract 0082 §5)
+	cacheable := !s.isAccountField(connector, field)
+	if cacheable {
+		s.mu.Lock()
+		if c, ok := s.cache[key]; ok && s.now().Sub(c.at) < cacheTTL {
+			s.mu.Unlock()
+			return c.value, c.account, true, nil
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	gen := s.gen[org+"|"+connector]
+	s.mu.Unlock()
+	rows, err := s.read(ctx, s.DB, org, connector, field, false)
+	if err != nil || len(rows) == 0 {
+		return "", "", false, err
+	}
+	if cacheable {
+		s.mu.Lock()
+		if s.gen[org+"|"+connector] == gen {
+			if s.cache == nil {
+				s.cache = map[string]cached{}
+			}
+			s.cache[key] = cached{value: rows[0].value, account: rows[0].account, at: s.now()}
+		}
+		s.mu.Unlock()
+	}
+	return rows[0].value, rows[0].account, true, nil
 }
 
 // Accepted returns the values that verify an inbound webhook: the newest, and the previous one until its retire_at
@@ -623,38 +792,46 @@ func (s *Service) Accepted(ctx context.Context, org, connector, field string) ([
 }
 
 func (s *Service) values(ctx context.Context, org, connector, field string, inGrace bool) ([]string, error) {
-	if s.Driver() != "db" {
-		s.mu.Lock()
-		v, ok := s.obtained[org+"|"+connector+"|"+field]
-		s.mu.Unlock()
-		if ok {
-			return []string{v}, nil
-		}
-		if v, ok := s.bound(ctx, s.Reg(), org, connector, field); ok {
-			return []string{v}, nil
-		}
-		return nil, nil
-	}
-	key := org + "|" + connector + "|" + field
 	if !inGrace {
-		s.mu.Lock()
-		if c, ok := s.cache[key]; ok && s.now().Sub(c.at) < cacheTTL {
-			s.mu.Unlock()
-			return []string{c.value}, nil
+		v, _, have, err := s.ValueAccount(ctx, org, connector, field)
+		if err != nil || !have {
+			return nil, err
 		}
-		s.mu.Unlock()
+		return []string{v}, nil
 	}
+	if s.Driver() != "db" { // no grace versions without the db driver
+		v, _, have, err := s.ValueAccount(ctx, org, connector, field)
+		if err != nil || !have {
+			return nil, err
+		}
+		return []string{v}, nil
+	}
+	rows, err := s.read(ctx, s.DB, org, connector, field, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.value)
+	}
+	return out, nil
+}
+
+type secretRow struct{ value, account string }
+
+// read decrypts the current versions of a field through q, newest first (only the newest unless inGrace), uncached.
+func (s *Service) read(ctx context.Context, q pg.Querier, org, connector, field string, inGrace bool) ([]secretRow, error) {
 	if s.KEK == nil {
 		return nil, ErrKeyMissing
 	}
-	res, err := s.DB.Query(ctx, `select s.version, s.ciphertext, s.nonce, k.wrapped, k.nonce, k.dek_id, k.kek_id from rk_secrets s
+	res, err := q.Query(ctx, `select s.version, s.ciphertext, s.nonce, k.wrapped, k.nonce, k.dek_id, k.kek_id, s.account from rk_secrets s
 		join rk_org_keys k on k.org_id = s.org_id and k.dek_id = s.dek_id
 		where s.org_id = $1 and s.connector = $2 and s.field = $3 and (s.retire_at is null or ($4 and s.retire_at > $5))
 		order by s.version desc`, org, connector, field, inGrace, s.now())
 	if err != nil {
 		return nil, err
 	}
-	out := []string{}
+	out := []secretRow{}
 	for _, r := range res.Rows {
 		dek, err := s.KEK.unwrap(ctx, org, r[5].(string), r[6].(string), r[3].([]byte), r[4].([]byte))
 		if err != nil {
@@ -664,18 +841,11 @@ func (s *Service) values(ctx context.Context, org, connector, field string, inGr
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, string(v))
+		account, _ := r[7].(string)
+		out = append(out, secretRow{value: string(v), account: account})
 		if !inGrace {
 			break
 		}
-	}
-	if len(out) > 0 && !inGrace {
-		s.mu.Lock()
-		if s.cache == nil {
-			s.cache = map[string]cached{}
-		}
-		s.cache[key] = cached{value: out[0], at: s.now()}
-		s.mu.Unlock()
 	}
 	return out, nil
 }
@@ -684,6 +854,10 @@ func (s *Service) values(ctx context.Context, org, connector, field string, inGr
 func (s *Service) forget(org, connector string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gen == nil {
+		s.gen = map[string]uint64{}
+	}
+	s.gen[org+"|"+connector]++
 	prefix := org + "|" + connector + "|"
 	for k := range s.cache {
 		if strings.HasPrefix(k, prefix) {
@@ -761,12 +935,17 @@ func (s *Service) Requires(installed func(*meta.Registry) []string) func(ctx con
 // may have rotated them).
 func (s *Service) Forget(org, connector string) { s.forget(org, connector) }
 
+// obtainedValue is a value the kernel obtained for a read-only driver and the account it belongs to.
+type obtainedValue struct{ value, account string }
+
 // Obtain stores a value the kernel obtained itself for an org's connector, an OAuth2 access token and its expiry
-// (contract 0084 §3): a new version under the db driver (shared by every instance), else this instance's memory,
-// since env, file and vault bindings cannot be written. The field must be declared. Nothing is logged.
-func (s *Service) Obtain(ctx context.Context, org, connector, field, value, actor string) error {
+// (contract 0084 §3), bound to the account the token request started with (contract 0082 §5): a new version under the
+// db driver (shared by every instance; SetBound refuses it when the account changed meanwhile), else this instance's
+// memory next to the account's fingerprint, since env, file and vault bindings cannot be written. The field must be
+// declared. Nothing is logged.
+func (s *Service) Obtain(ctx context.Context, org, connector, field, value, actor, account string) error {
 	if s.Driver() == "db" {
-		_, err := s.Set(ctx, org, connector, field, value, actor)
+		_, err := s.SetBound(ctx, org, connector, field, value, actor, account)
 		return err
 	}
 	if _, err := s.checkField(connector, field); err != nil {
@@ -778,9 +957,9 @@ func (s *Service) Obtain(ctx context.Context, org, connector, field, value, acto
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.obtained == nil {
-		s.obtained = map[string]string{}
+		s.obtained = map[string]obtainedValue{}
 	}
-	s.obtained[org+"|"+connector+"|"+field] = value
+	s.obtained[org+"|"+connector+"|"+field] = obtainedValue{value: value, account: account}
 	return nil
 }
 

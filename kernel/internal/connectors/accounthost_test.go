@@ -88,7 +88,8 @@ func TestAccountHostRender(t *testing.T) {
 	if req, err := r.Render(ctx, "good", "helpdesk", "fixed", nil); err != nil || req.Host != "api.example.com" {
 		t.Fatalf("fixed host: %v %v", req, err)
 	}
-	// a host from input never carries a secret, even when it names the org's account host
+	// a host from input carries a secret only when it renders to an allowed host (a fixed one, or the org's own account
+	// host, which is safe); these hosts are neither
 	for _, h := range []string{"evil.example", "toko-contoh.helpdesk.example.com.evil.example"} {
 		if _, err := r.Render(ctx, "good", "helpdesk", "elsewhere", map[string]any{"host": h}); !errors.Is(err, ErrHostRefused) {
 			t.Errorf("input host %s: %v", h, err)

@@ -314,6 +314,9 @@ create table if not exists rk_secrets (
   retire_at  timestamptz,                 -- set when a newer version replaces it (inbound grace period, §8)
   primary key (org_id, connector, field, version)
 );
+-- the account a secret was entered for: its connector's account fields when it was set (contract 0082 §5); the kernel
+-- sends it only while they still hold those values
+alter table rk_secrets add column if not exists account text not null default '';
 
 -- inbound connector events already seen (contract 0002 §A.1, 0017 §7): a vendor retry or a replayed webhook with the
 -- same event creates nothing. Rows older than 30 days are pruned by rangka serve.

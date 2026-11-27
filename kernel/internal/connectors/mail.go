@@ -71,6 +71,10 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	if spec == nil {
 		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: connector %s has no mail: block", mail.ErrConfig, connector)}
 	}
+	ctx, _, err := r.withAccount(ctx, org, connector)
+	if err != nil {
+		return nil, err
+	}
 	scrub, err := r.Scrubber(ctx, org, connector)
 	if err != nil {
 		return nil, err

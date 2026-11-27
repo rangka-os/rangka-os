@@ -39,7 +39,10 @@ hosts:
 - An **account host** is a pattern `{auth.<field>}<tail>.<suffix>`:
   - exactly one placeholder, `{auth.<field>}`, and it starts the pattern;
   - `<tail>` is optional fixed text in the same label (`{auth.tenant}-api.s4hana.cloud.sap`), letters, digits and `-`;
-  - `<suffix>` is fixed, lower case, at least two DNS labels, and not a public suffix (§3, `account_host_suffix`).
+  - `<suffix>` is fixed, lower case, at least two DNS labels, the last one letters only, no all-numeric label, and not
+    a public or shared suffix (§3, `account_host_suffix`).
+- Patterns count only under `hosts:`. Under `experimental.hosts` (before `hosts:` was released) the kernel takes
+  fixed hosts only, so an unvalidated pattern there allows nothing.
 - The string form means `labels: 1`. The object form takes `pattern`, `labels` (1 to 4, the most labels the value may
   have) and `any_domain`. Nothing else.
 - No wildcards: `*.zendesk.com` is refused (`host_wildcard`). A wildcard would let a secret go to any account at the
@@ -54,7 +57,7 @@ hosts:
 The kernel checks a value against its pattern before anything is sent, and the API checks it when it is set (§5):
 - lower-cased first; then only `a-z`, `0-9`, `-` and `.` (so no `@ : / % # ? \`, space, `_` or non-ASCII);
 - split on `.` into 1..`labels` labels (one label for the string form); each label is 1 to 63 characters, does not
-  start or end with `-`, and does not start with `xn--` (punycode is refused: vendor account names are ASCII, and a
+  start or end with `-`, and no label of the value or of the resolved host starts with `xn--` (punycode is refused: vendor account names are ASCII, and a
   look-alike name is not worth the review burden);
 - the resolved host is the pattern with the value in place. It must be at most 253 characters, every label valid, and
   end with `.` + the suffix, with exactly the value's labels before it. So `zendesk.com.evil.com` (three labels) fails
@@ -66,7 +69,7 @@ The kernel checks a value against its pattern before anything is sent, and the A
 | --- | --- | --- |
 | `host_wildcard` | error | a `hosts:` entry has `*` |
 | `account_host_pattern` | error | a malformed pattern: not exactly one `{auth.<field>}` placeholder at the start, a placeholder of another kind (`{input.x}`, `{settings.x}`), bad characters, `labels` outside 1..4, `any_domain` with text around the placeholder or with `labels` |
-| `account_host_suffix` | error | the suffix has fewer than two labels, is a private name (`HostPrivate`, 0033 §2), or is a public suffix: a two-label suffix whose first label is one of `ac co com edu go gov mil ne net or org sch web` under a two-letter country code (`co.id`, `co.uk`, `com.au`) |
+| `account_host_suffix` | error | the suffix has fewer than two labels, does not end in a letters-only top-level label, has an all-numeric label (so no value makes an IP-like host such as `10.0.1.2`), is a private name (`HostPrivate`, 0033 §2), is a public suffix (a two-label suffix whose first label is one of `ac co com edu go gov mil ne net or org sch web` under a two-letter country code: `co.id`, `co.uk`, `com.au`), or ends in a shared registrable domain where anyone gets a name of their own (a short list in `meta.sharedSuffixes`: `github.io`, `gitlab.io`, `pages.dev`, `vercel.app`, `herokuapp.com`, `eu.org`, `ltd.uk`, `com.br`, `nip.io`, ...). This is a denylist, not the full Public Suffix List: the suffix is still reviewed like any `hosts:` entry. The value's own labels may be all digits (account numbers such as `1234567.suitetalk.api.netsuite.com`): under a lettered vendor suffix that is never an address |
 | `account_host_field` | error | the placeholder names no auth field, a secret field, a `generate: true` field or a field with `required: false` |
 | `account_host_company` | error | a company connector (`x_`, 0033) uses `any_domain` |
 | `account_host_any_domain` | warning | `any_domain: true` (kept visible in review, like `secret_in_query`) |
@@ -93,17 +96,37 @@ For a store on its own domain (WooCommerce), a self-hosted service, or a tenant 
   rule in §5 closes the re-pointing risk that makes an owner-typed host dangerous.
 
 ### 5. Changing where a secret goes (amends 0017 §3)
-A **host field** is an auth field named by a pattern in `hosts:` (the token_url's included).
-- Under the `db` driver, `PUT …/auth/<host field>`:
-  - refuses a value that fails §2 or §4 with `400 account_host_invalid`;
-  - when the field had a value and the new one differs (compared lower-cased), deletes every version of the
-    connector's secret fields for that org (not `generate: true` ones) in the same transaction, and audits
-    `secret.delete` for each with `reason: account_host_changed`. The secrets of the old account are not valid at the
-    new one; whoever points the connector somewhere else must enter the new account's keys.
-- `DELETE …/auth/<host field>` deletes the secret fields the same way.
-- `PUT …/auth/<secret field>` while a host field is unset is `409 account_host_first`: the host comes first, so no
-  secret is ever stored without the account it belongs to.
-- Under `env`, `file` and `vault` the values are bound in `system.rk`, by whoever controls the secrets too.
+An **account field** is an auth field named by a pattern in `hosts:`, or a non-secret `{auth.x}` in `auth.token_url`
+(a tenant in its path: the host is the vendor's, but the tenant decides whose token endpoint gets the client secret).
+
+**Every secret is bound to the account it was entered for.** Under the `db` driver each `rk_secrets` row carries
+`account`: one `field=value` line per account field (values lower case) at the moment it was written.
+- At send time the kernel reads the account fields once per request, uncached, and uses that one snapshot for the
+  URL, the allowed hosts and the secrets: a secret whose `account` differs from the snapshot counts as unset, so the
+  call is `connector_needs_auth` (permanent) and nothing is sent. The same holds for the OAuth2 refresh (its
+  `token_url`, client secret and refresh token) and for mail.
+- Tokens an OAuth2 refresh stores are bound to the snapshot the refresh started with. The store checks it against
+  the current account under the account lock and is refused (`account_host_changed`) when the account changed
+  while the refresh was in flight; the refresh then fails like any failed refresh (the owner connects again).
+- A row written before this contract has an empty `account` and is not sent for a connector with account fields.
+
+**Writes.** `PUT`/`DELETE …/auth/<field>` and the refresh's token store take one advisory lock per (org, connector)
+and read the account fields uncached inside it:
+- `PUT …/auth/<account field>` refuses a value that fails §2 or §4 with `400 account_host_invalid`. When the field
+  had a value and the new one differs (compared lower-cased), it deletes every version of the connector's secret
+  fields for that org (not `generate: true` ones) in the same transaction and audits `secret.delete` for each with
+  `reason: account_host_changed`. Whoever points the connector somewhere else enters the new account's keys.
+- `DELETE …/auth/<account field>` deletes the secret fields the same way.
+- `PUT …/auth/<secret field>` while an account field is unset is `409 account_host_first`.
+
+**Caches and several instances (0040).** Account fields are never cached. Other values stay in the per-instance
+5-minute cache (0017 §6) together with their `account`, and a read that began before a set or delete does not put its
+value back after the cache was cleared. The cache is not invalidated across instances: it does not need to be, since
+a stale secret on another instance still carries its old `account` and fails the uncached check above. The binding,
+not lock or cache timing, is what keeps a secret on its account; the lock keeps the drop and the binding consistent.
+
+Under `env`, `file` and `vault` the values are bound in `system.rk`, by whoever controls the secrets too; the
+binding is always the current account there.
 
 ### 6. Kernel: one resolution for every path
 - For a request, the allowed hosts are the fixed hosts plus each pattern resolved with the org's current value (a

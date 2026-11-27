@@ -245,6 +245,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if err != nil {
 		return nil, err
 	}
+	if ctx, _, err = r.withAccount(ctx, org, connector); err != nil {
+		return nil, err
+	}
 	if op := mailOp(a); op != "" {
 		// a mail action (contract 0068): the servers and the password, checked as Call will use them
 		setup, err := r.renderMail(ctx, org, connector, c)
@@ -785,9 +788,75 @@ func template(x any, inURL bool, lookup func(name string, inURL, inQuery bool) (
 	return x
 }
 
+// authValue reads an auth field for one request. For a connector with account fields (contract 0082 §5) the
+// request uses one snapshot of them, read uncached (withAccount), and a secret counts as set only when it was
+// entered for that account: a secret of another account, a stale cache entry or a token an OAuth2 refresh stored for
+// the old host is unset, so the call is connector_needs_auth and nothing is sent.
 func (r *Resolver) authValue(ctx context.Context, org, connector, field string) (string, bool, error) {
 	if r.Secrets == nil {
 		return "", false, nil
 	}
-	return r.Secrets.Value(ctx, org, connector, field)
+	c, _ := r.connector(connector)
+	fields := meta.AccountFields(c)
+	if len(fields) == 0 {
+		return r.Secrets.Value(ctx, org, connector, field)
+	}
+	snap, ok := ctx.Value(accountKey{connector}).(*accountSnap)
+	if !ok {
+		var err error
+		if snap, err = r.account(ctx, org, connector); err != nil {
+			return "", false, err
+		}
+	}
+	for _, f := range fields {
+		if f == field {
+			v, have := snap.vals[field]
+			return v, have, nil
+		}
+	}
+	v, account, have, err := r.Secrets.ValueAccount(ctx, org, connector, field)
+	if err != nil || !have {
+		return "", false, err
+	}
+	if secretFields(c)[field] && (!snap.complete || account != snap.account) {
+		return "", false, nil // entered for another account (contract 0082 §5)
+	}
+	return v, true, nil
+}
+
+// accountSnap is one uncached read of a connector's account fields: the values a request uses, and the binding a
+// secret must carry to go with it.
+type accountSnap struct {
+	vals     map[string]string
+	account  string
+	complete bool
+}
+
+type accountKey struct{ connector string }
+
+func (r *Resolver) account(ctx context.Context, org, connector string) (*accountSnap, error) {
+	vals, account, complete, err := r.Secrets.Account(ctx, org, connector)
+	if err != nil {
+		return nil, err
+	}
+	return &accountSnap{vals: vals, account: account, complete: complete}, nil
+}
+
+// withAccount pins one snapshot of the connector's account fields for everything one request reads.
+func (r *Resolver) withAccount(ctx context.Context, org, connector string) (context.Context, *accountSnap, error) {
+	if snap, ok := ctx.Value(accountKey{connector}).(*accountSnap); ok {
+		return ctx, snap, nil
+	}
+	if r.Secrets == nil {
+		return ctx, &accountSnap{vals: map[string]string{}, complete: true}, nil
+	}
+	c, _ := r.connector(connector)
+	if len(meta.AccountFields(c)) == 0 {
+		return ctx, &accountSnap{vals: map[string]string{}, complete: true}, nil
+	}
+	snap, err := r.account(ctx, org, connector)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return context.WithValue(ctx, accountKey{connector}, snap), snap, nil
 }

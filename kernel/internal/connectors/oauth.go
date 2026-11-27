@@ -345,6 +345,12 @@ func (p *tokenParams) drop(name string) {
 }
 
 func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[string]any) error {
+	// one snapshot of the account for the whole refresh: the token_url, the credentials sent and the tokens stored
+	// all belong to it, and the store is refused when the account changed meanwhile (contract 0082 §5)
+	ctx, snap, err := rt.withAccount(ctx, org, connector)
+	if err != nil {
+		return err
+	}
 	auth := meta.AsMap(c["auth"])
 	grant := grantOf(auth)
 	tokenURL, err := rt.tokenURL(ctx, org, connector, c)
@@ -605,11 +611,11 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		return errors.New("the token answer has no access_token")
 	}
 	const by = "system:oauth2"
-	if err := rt.Secrets.Obtain(ctx, org, connector, "access_token", access, by); err != nil {
+	if err := rt.Secrets.Obtain(ctx, org, connector, "access_token", access, by, snap.account); err != nil {
 		return storeErr(err)
 	}
 	if nr := answerText(answer, path("refresh_token", "refresh_token")); nr != "" && nr != refreshTok && fieldDeclared(c, "refresh_token") {
-		if err := rt.Secrets.Obtain(ctx, org, connector, "refresh_token", nr, by); err != nil {
+		if err := rt.Secrets.Obtain(ctx, org, connector, "refresh_token", nr, by, snap.account); err != nil {
 			return storeErr(err)
 		}
 		if rt.Secrets.Driver() != "db" {
@@ -643,7 +649,7 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	if fieldDeclared(c, "expires_at") {
 		if !exp.IsZero() {
-			return storeErr(rt.Secrets.Obtain(ctx, org, connector, "expires_at", exp.UTC().Format(time.RFC3339), by))
+			return storeErr(rt.Secrets.Obtain(ctx, org, connector, "expires_at", exp.UTC().Format(time.RFC3339), by, snap.account))
 		}
 		// an answer without an expiry: the old one belongs to the old token
 		if _, had, _ := rt.Secrets.Value(ctx, org, connector, "expires_at"); had {

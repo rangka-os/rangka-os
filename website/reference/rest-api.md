@@ -498,6 +498,9 @@ non-secret field (a host field):
   `secret.delete` with `reason: account_host_changed`): the keys of one account never go to another.
   `DELETE …/auth/<host field>` deletes them too.
 - `PUT …/auth/<secret field>` while a host field is unset answers `409 account_host_first`.
+- Each secret is bound to the account it was entered for (the host fields, and a tenant named in `auth.token_url`).
+  A call sends it only while those fields still hold the same values, read uncached for each request; otherwise the
+  call is `connector_needs_auth`. An OAuth2 refresh that finishes after the account changed stores nothing.
 - `/catalogue` connectors list `hosts` with the patterns as text, and `host_risk: "any_domain"` when keys may go to a
   domain the owner types.
 

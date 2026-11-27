@@ -155,7 +155,7 @@ func (o *op) applyMapping(m *meta.Mapping, src map[string]any, env *cel.Env) (*M
 	if m.Key != "" {
 		kv, ok := values[m.Key]
 		if !ok || mapText(kv) == "" {
-			return out, &StatusError{422, "mapping_key_empty", fmt.Sprintf("mapping %s: the key %s has no value in this source", m.Name, m.Key)}
+			return out, &StatusError{Status: 422, Code: "mapping_key_empty", Msg: fmt.Sprintf("mapping %s: the key %s has no value in this source", m.Name, m.Key)}
 		}
 		name, err := o.findByKey(m.Target, m.Key, kv)
 		if err != nil {

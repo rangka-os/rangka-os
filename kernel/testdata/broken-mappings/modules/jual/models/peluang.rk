@@ -19,3 +19,5 @@ fields:
   - {name: prioritas, type: check, label: {id: Prioritas}}
   - {name: skor, type: percent, label: {id: Skor}, compute: "nilai > 0 ? 50 : 0"}
   - {name: catatan, type: text, label: {id: Catatan}}
+  - {name: urutan, type: int, label: {id: Urutan}, required: true, default: "0"}
+  - {name: aktif, type: check, label: {id: Aktif}, required: true, default: "false"}

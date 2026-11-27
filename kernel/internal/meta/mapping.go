@@ -101,6 +101,16 @@ func (r *Registry) Mapping(name string) *Mapping {
 	return m
 }
 
+// UnitMapping is the first module's or app's mapping file of that name, ignoring a site file that replaces it.
+func (r *Registry) UnitMapping(name string) *Mapping {
+	for _, m := range r.mappingFiles {
+		if m.Name == name && m.App != "" {
+			return m
+		}
+	}
+	return nil
+}
+
 // MappingList returns the mappings Mapping returns, sorted by name.
 func (r *Registry) MappingList() []*Mapping {
 	var out []*Mapping

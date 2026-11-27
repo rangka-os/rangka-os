@@ -53,7 +53,7 @@ func (v *validator) companyConnector(cn string, d *rk.Doc, c map[string]any, all
 		v.rep.extra("warn", d.Path, "(root)", "connector_source_missing", fmt.Sprintf(`company connector "%s" has no experimental.source: say where the draft came from (contract 0062 §5)`, cn))
 	}
 	// money_unflagged (contract 0033 §4): a flow ties the connector to a model with money or stock fields, but money: true is missing
-	if c["money"] != true && MoneyByFlow(cn, v.reg.flowRaws(), func(m string) bool { x, ok := all[m]; return ok && SensitiveModel(x.m.Raw["fields"]) }) {
+	if c["money"] != true && MoneyByFlow(cn, v.reg.flowRaws(), func(m string) bool { x, ok := all[m]; return ok && SensitiveModel(x.m.Raw["fields"]) }, v.reg.MappingTarget) {
 		v.rep.extra("warn", d.Path, "(root)", "money_unflagged", fmt.Sprintf(`company connector "%s" is called or triggered by a flow that creates or updates a model with money or stock fields: add money: true so writes need the owner's confirmation (contract 0033 §4)`, cn))
 	}
 }

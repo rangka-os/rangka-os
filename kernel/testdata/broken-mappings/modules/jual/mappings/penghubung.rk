@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
 name: penghubung
-source: {connector: salesforce, trigger: deal_modified}
+source: {connector: crm_lain, trigger: deal_modified}
 target: peluang
 fields:
   judul: source.apa_saja

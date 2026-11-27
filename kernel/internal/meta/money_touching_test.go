@@ -199,3 +199,22 @@ func TestWriteActionsTransports(t *testing.T) {
 		t.Fatalf("WriteActions: %s", got)
 	}
 }
+
+// Contract 0081 (review I1): a map: step writes its mapping's target; an unknown mapping fails closed.
+func TestMoneyByFlowMapStep(t *testing.T) {
+	sensitive := func(m string) bool { return m == "deal" }
+	target := func(n string) string { return map[string]string{"to_deal": "deal", "to_note": "note"}[n] }
+	flow := func(steps ...any) []map[string]any { return []map[string]any{{"on": "x_c.changed", "steps": steps}} }
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "to_deal"}), sensitive, target) {
+		t.Error("map to a money model must count")
+	}
+	if MoneyByFlow("x_c", flow(map[string]any{"map": "to_note"}), sensitive, target) {
+		t.Error("map to a plain model must not count")
+	}
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "nope"}), sensitive, target) || !MoneyByFlow("x_c", flow(map[string]any{"map": "to_note"}), sensitive, nil) {
+		t.Error("an unresolved mapping must fail closed")
+	}
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "to_note", "as": "n"}, map[string]any{"find": "deal", "as": "n"}, map[string]any{"update": "n"}), sensitive, target) {
+		t.Error("as: of a map step joins the variable's models")
+	}
+}

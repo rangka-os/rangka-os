@@ -217,7 +217,7 @@ func (v *validator) mapping(m *Mapping, all map[string]vis) {
 				continue
 			}
 			done[n] = true
-			if _, mapped := fields[n]; mapped || f["required"] != true || truthy(f["default"]) || truthy(f["compute"]) || str(f, "type") == "table" {
+			if _, mapped := fields[n]; mapped || f["required"] != true || hasDefault(f) || truthy(f["compute"]) || str(f, "type") == "table" {
 				continue
 			}
 			v.rep.extra("error", p, "fields", "mapping_required", fmt.Sprintf(`required field "%s" of %s is not mapped: a new record would be refused`, n, target))
@@ -294,4 +294,10 @@ func CheckMapping(reg *Registry, schemas *schema.Set, raw map[string]any, stem s
 	v := &validator{reg: reg, rep: rep, S: schemas, only: map[string]bool{}}
 	v.mapping(m, v.allModels())
 	return m, rep.All()
+}
+
+// hasDefault reports a field default, 0 and false included (only an absent, null or empty text default is none).
+func hasDefault(f map[string]any) bool {
+	d, ok := f["default"]
+	return ok && d != nil && d != ""
 }

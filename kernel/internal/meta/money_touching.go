@@ -61,12 +61,14 @@ func MoneyDeclared(c map[string]any) bool {
 // the variable was bound (find, find_all, create, or for_each over such a variable) to such a model earlier in the same
 // flow. An update of a variable
 // the flow does not bind to a model fails closed: it counts (a draft cannot lose the label, contract 0033 §4).
-func MoneyByFlow(connector string, flows []map[string]any, sensitive func(model string) bool) bool {
+// A map: step (contract 0081) writes its mapping's target, which mappingTarget resolves by name ("" when unknown: it
+// fails closed like an unbound update); mappingTarget may be nil.
+func MoneyByFlow(connector string, flows []map[string]any, sensitive func(model string) bool, mappingTarget func(name string) string) bool {
 	prefix := connector + "."
 	for _, f := range flows {
 		on, _ := f["on"].(string)
 		touches := strings.HasPrefix(on, prefix)
-		w := &flowMoney{prefix: prefix, vars: map[string]map[string]bool{}}
+		w := &flowMoney{prefix: prefix, vars: map[string]map[string]bool{}, mappingTarget: mappingTarget}
 		if head, _, ok := strings.Cut(on, "."); ok && !touches {
 			w.bind("doc", head) // a record event: doc is that record (a non-model head is no sensitive model)
 		}
@@ -91,8 +93,9 @@ type flowMoney struct {
 	calls   bool
 	vars    map[string]map[string]bool
 	written []string
-	// unresolved: an update: whose variable the flow never bound to a model
-	unresolved bool
+	// unresolved: an update: whose variable the flow never bound to a model, or a map: of an unknown mapping
+	unresolved    bool
+	mappingTarget func(name string) string
 }
 
 func (w *flowMoney) bind(v, model string) {
@@ -128,6 +131,18 @@ func (w *flowMoney) walk(steps []any) {
 			w.written = append(w.written, m)
 			w.bind(as, m)
 		}
+		if name, _ := st["map"].(string); name != "" {
+			target := ""
+			if w.mappingTarget != nil {
+				target = w.mappingTarget(name)
+			}
+			if target == "" {
+				w.unresolved = true
+			} else {
+				w.written = append(w.written, target)
+				w.bind(as, target)
+			}
+		}
 		if v, _ := st["update"].(string); v != "" {
 			if len(w.vars[v]) == 0 {
 				w.unresolved = true
@@ -161,8 +176,16 @@ func bareIdent(s string) bool {
 
 // MoneyTouchingOf is the whole rule over plain maps: connector name, its file, the flows (raw files) and a
 // sensitive-model lookup.
-func MoneyTouchingOf(name string, c map[string]any, flows []map[string]any, sensitive func(model string) bool) bool {
-	return MoneyDeclared(c) || MoneyByFlow(name, flows, sensitive)
+func MoneyTouchingOf(name string, c map[string]any, flows []map[string]any, sensitive func(model string) bool, mappingTarget func(string) string) bool {
+	return MoneyDeclared(c) || MoneyByFlow(name, flows, sensitive, mappingTarget)
+}
+
+// MappingTarget is the target model of a loaded mapping by name ("" when there is none).
+func (r *Registry) MappingTarget(name string) string {
+	if m := r.Mappings[name]; m != nil {
+		return m.Target
+	}
+	return ""
 }
 
 // MoneyTouching reports whether a loaded connector is money-touching (contract 0033 §4).
@@ -171,7 +194,7 @@ func (r *Registry) MoneyTouching(connector string) bool {
 	if d == nil {
 		return false
 	}
-	return MoneyTouchingOf(connector, AsMap(d.Data), r.flowRaws(), r.sensitiveModel)
+	return MoneyTouchingOf(connector, AsMap(d.Data), r.flowRaws(), r.sensitiveModel, r.MappingTarget)
 }
 
 func (r *Registry) flowRaws() []map[string]any {

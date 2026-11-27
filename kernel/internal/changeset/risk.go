@@ -98,6 +98,9 @@ type Env struct {
 	// (contract 0079 §1). Either may be nil.
 	Connector func(name string) map[string]any
 	Used      func() map[string]bool
+	// Mapping is an installed connector field mapping's file by name (the site's when it replaces a unit's), and
+	// UnitMapping the unit's own file of that name, without the site override (contract 0081 §4). Either may be nil.
+	Mapping, UnitMapping func(name string) map[string]any
 
 	after func(path string) (map[string]any, bool) // the files after the change set, set by AssessWith
 }
@@ -171,7 +174,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 				a.raise("low", "new dashboard "+p)
 			case kind == "mappings": // contract 0081 §4
 				a.raise("medium", "new connector field mapping "+p)
-				assessMapping(a, p, nw, model)
+				assessMapping(a, p, nw, env)
 			case kind == "screens": // UI over the record API; offered only once an app binds it (contract 0030)
 				a.raise("low", "new work screen "+p)
 			case kind == "flows":
@@ -199,7 +202,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			}
 		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
 			a.raise("medium", "connector field mapping "+p)
-			assessMapping(a, p, nw, env.Model)
+			assessMapping(a, p, nw, env)
 		case strings.HasPrefix(p, "dashboards/"):
 			a.raise("low", "site dashboard ("+p+")")
 		case strings.HasPrefix(p, "themes/") || strings.HasPrefix(p, "layouts/"):
@@ -820,6 +823,15 @@ func walkFlowSteps(a *Assessment, p string, steps []any, vars map[string]map[str
 			}
 			flowWrites(a, p, m, st["set"], env, vars)
 			bind(vars, as, m)
+		case st["map"] != nil: // contract 0081: rated as the create: or update: it runs (any from: is flow-chosen data)
+			name, _ := st["map"].(string)
+			doc := mappingDoc(env, name)
+			if doc == nil {
+				a.raise("high", "company automation "+p+" applies mapping "+name+", which it cannot resolve")
+				continue
+			}
+			mappingWrites(a, p, doc, env, vars)
+			bind(vars, as, meta.Str(doc, "target"))
 		case st["update"] != nil:
 			v, _ := st["update"].(string)
 			if len(vars[v]) == 0 {
@@ -1085,7 +1097,8 @@ func assessCompanyConnector(a *Assessment, p string, existed bool, c map[string]
 		reason = "has triggers"
 	case len(meta.WriteActions(c)) > 0:
 		reason = "has write actions " + strings.Join(meta.WriteActions(c), ", ")
-	case meta.MoneyTouchingOf(strings.TrimSuffix(pathBase(p), ".rk"), c, flowsAfter(ops, env), func(model string) bool { return sensitiveModel(env, model) }):
+	case meta.MoneyTouchingOf(strings.TrimSuffix(pathBase(p), ".rk"), c, flowsAfter(ops, env), func(model string) bool { return sensitiveModel(env, model) },
+		func(name string) string { return meta.Str(mappingDoc(env, name), "target") }):
 		reason = "touches money or stock (contract 0033 §4)"
 	}
 	if reason != "" {
@@ -1138,18 +1151,43 @@ func sensitiveModel(env Env, model string) bool {
 	return false
 }
 
-// assessMapping raises a mapping that writes a money or stock field of its target model to high (contract 0081 §4).
-func assessMapping(a *Assessment, p string, nw map[string]any, model func(string) map[string]any) {
-	target := meta.Str(nw, "target")
-	if model == nil || target == "" {
+// mappingDoc resolves a mapping by name after the change set: its site file mappings/<name>.rk, else the installed one.
+func mappingDoc(env Env, name string) map[string]any {
+	if name == "" {
+		return nil
+	}
+	if env.after != nil {
+		if doc, ok := env.after("mappings/" + name + ".rk"); ok && doc != nil {
+			return doc
+		}
+	}
+	if env.Mapping != nil {
+		return env.Mapping(name)
+	}
+	return nil
+}
+
+// mappingWrites rates what a mapping writes exactly as the create: step it may run (contract 0081 §4, 0045 §2b): a
+// draft in a core module, money, stock, set_once and role-limited fields of the target (company overlay fields
+// included), and a target it cannot resolve, are high.
+func mappingWrites(a *Assessment, p string, doc map[string]any, env Env, vars map[string]map[string]bool) {
+	target := meta.Str(doc, "target")
+	if env.ModuleOf != nil {
+		if mod := env.ModuleOf(target); coreDraftModules[mod] {
+			a.raise("high", "company automation "+p+" creates a draft in "+mod+" through a mapping")
+		}
+	}
+	flowWrites(a, p, target, doc["fields"], env, vars)
+}
+
+// assessMapping rates a mapping file (contract 0081 §4): as the create: it runs, and high when a site file replaces a
+// unit's mapping with another target (the unit's flows that update the mapped record would write elsewhere).
+func assessMapping(a *Assessment, p string, nw map[string]any, env Env) {
+	mappingWrites(a, p, nw, env, map[string]map[string]bool{})
+	if !strings.HasPrefix(p, "mappings/") || env.UnitMapping == nil {
 		return
 	}
-	m := model(target)
-	fields := meta.AsMap(nw["fields"])
-	for _, f := range meta.AsList(m["fields"]) {
-		fm := meta.AsMap(f)
-		if _, mapped := fields[meta.Str(fm, "name")]; mapped && sensitiveField(fm) {
-			a.raise("high", "mapping "+p+" writes money/stock field "+target+"."+meta.Str(fm, "name"))
-		}
+	if base := env.UnitMapping(strings.TrimSuffix(strings.TrimPrefix(p, "mappings/"), ".rk")); base != nil && meta.Str(base, "target") != meta.Str(nw, "target") {
+		a.raise("high", "mapping "+p+" replaces a module mapping and changes its target from "+meta.Str(base, "target")+" to "+meta.Str(nw, "target"))
 	}
 }

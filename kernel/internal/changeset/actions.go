@@ -325,7 +325,7 @@ func (s *Service) moduleOf(name string) string {
 
 // assessEnv is what AssessWith may look up besides the files.
 func (s *Service) assessEnv() Env {
-	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest, Used: s.usedConnectors}
+	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest, Used: s.usedConnectors, Mapping: s.installedMapping, UnitMapping: s.unitMapping}
 }
 
 // usedConnectors are the connectors the live site uses (UsedConnectors, wired to api.InstalledConnectors).
@@ -347,6 +347,28 @@ func (s *Service) connectorManifest(name string) map[string]any {
 	}
 	if d := s.Reg().Connectors[name]; d != nil {
 		return meta.AsMap(d.Data)
+	}
+	return nil
+}
+
+// installedMapping is the installed mapping file of that name (contract 0081), the site's when it replaces a unit's.
+func (s *Service) installedMapping(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if m := s.Reg().Mappings[name]; m != nil {
+		return m.Raw
+	}
+	return nil
+}
+
+// unitMapping is a module's or app's own mapping file of that name, ignoring a site override.
+func (s *Service) unitMapping(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if m := s.Reg().UnitMapping(name); m != nil {
+		return m.Raw
 	}
 	return nil
 }

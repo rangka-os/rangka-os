@@ -1179,11 +1179,12 @@ def money_declared(c):
     return c.get("money") is True or (isinstance(prov, dict) and any(str(k).startswith(MONEY_PORTS) for k in prov))
 
 
-def money_by_flow(connector, flows, sensitive):
+def money_by_flow(connector, flows, sensitive, mapping_target=None):
     """A flow with on: <connector>.<trigger> or a call: <connector>.<action> step that creates or updates a model
     for which sensitive(model) holds. An update counts when its variable was bound (find, find_all, create, for_each
     over such a variable) to such a model earlier in the flow (an update of an unbound variable fails closed and
-    counts); the doc of a record event is the on model. Twin of meta.MoneyByFlow."""
+    counts); the doc of a record event is the on model. A map: step writes its mapping's target (mapping_target by name;
+    unknown fails closed). Twin of meta.MoneyByFlow."""
     prefix = connector + "."
     for f in flows:
         on = f.get("on") if isinstance(f.get("on"), str) else ""
@@ -1213,6 +1214,13 @@ def money_by_flow(connector, flows, sensitive):
                 if isinstance(s.get("create"), str) and s["create"]:
                     st["written"].append(s["create"])
                     bind(as_, s["create"])
+                if isinstance(s.get("map"), str) and s["map"]:
+                    target = mapping_target(s["map"]) if mapping_target else ""
+                    if not target:
+                        st["unresolved"] = True
+                    else:
+                        st["written"].append(target)
+                        bind(as_, target)
                 if isinstance(s.get("update"), str) and s["update"]:
                     if not st["vars"].get(s["update"]):
                         st["unresolved"] = True
@@ -1228,12 +1236,12 @@ def money_by_flow(connector, flows, sensitive):
     return False
 
 
-def money_touching(connector, c, flows, sensitive):
+def money_touching(connector, c, flows, sensitive, mapping_target=None):
     """Contract 0033 section 4; twin of Registry.MoneyTouching."""
-    return money_declared(c) or money_by_flow(connector, flows, sensitive)
+    return money_declared(c) or money_by_flow(connector, flows, sensitive, mapping_target)
 
 
-def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=None):
+def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=None, mapping_target=None):
     """Contracts 0033 section 2 and 0062 section 5: where a connector lives, public hosts, provenance."""
     company = cn.startswith("x_")
     if origin == "site" and not company:
@@ -1255,7 +1263,7 @@ def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=No
         rep.add("warn", p, "(root)", "connector_source_missing", f'company connector "{cn}" has no experimental.source: say where the draft came from (contract 0062 §5)')
     # money_unflagged (contract 0033 section 4): a flow ties the connector to a model with money or stock fields, but money: true is missing
     if c.get("money") is not True and money_by_flow(cn, [flows[n][2] for n in sorted(flows or {})],
-                                                    lambda m: m in (allmodels or {}) and sensitive_model(allmodels[m][2].get("fields"))):
+                                                    lambda m: m in (allmodels or {}) and sensitive_model(allmodels[m][2].get("fields")), mapping_target):
         rep.add("warn", p, "(root)", "money_unflagged", f'company connector "{cn}" is called or triggered by a flow that creates or updates a model with money or stock fields: add money: true so writes need the owner\'s confirmation (contract 0033 §4)')
 
 
@@ -2698,7 +2706,8 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         if not cn.startswith("x_") and isinstance(c, dict) and not c.get("summary"):
             rep.add("warn", p, "(root)", "catalogue_summary_missing", f'connector "{cn}" has no summary: add one sentence in plain words for the catalogue (contract 0036)')
         if isinstance(c, dict):
-            check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels)
+            check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels,
+                                    lambda n: (mapping_by[n][3].get("target") if n in mapping_by and isinstance(mapping_by[n][3], dict) and isinstance(mapping_by[n][3].get("target"), str) else ""))
             check_host_connector(rep, p, cn, c)
             check_certification(rep, p, cn, c)
             check_environments(rep, p, c)
@@ -5704,7 +5713,7 @@ def check_mapping(rep, V, allmodels, stem, p, d, conns, overlays):
             if not isinstance(n, str) or n in done:
                 continue
             done.add(n)
-            if n in fields or f.get("required") is not True or f.get("default") or f.get("compute") or f.get("type") == "table":
+            if n in fields or f.get("required") is not True or f.get("default") not in (None, "") or f.get("compute") or f.get("type") == "table":
                 continue
             rep.add("error", p, "fields", "mapping_required", f'required field "{n}" of {target} is not mapped: a new record would be refused')
 

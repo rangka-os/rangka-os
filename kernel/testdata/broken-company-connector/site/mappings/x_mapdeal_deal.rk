@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: x_mapdeal_deal
+source: {connector: x_mapdeal, trigger: changed}
+target: deal
+fields:
+  deal_name: source.deal_name
+  customer: "'CUST-0001'"

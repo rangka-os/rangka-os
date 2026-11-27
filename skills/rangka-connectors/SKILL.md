@@ -97,6 +97,17 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   `update` when found, otherwise `create`.
 - Company models are `models/x_*.rk`; payments, invoices and stock moves of the business belong to the core modules
   where they fit (`rangka-compose`).
+- A `webhook` trigger only when the system pushes and says how it signs (contract 0086). Copy the spec exactly:
+  - `body:` `json` (default; an object or a top-level array, walked with `for_each: '[]'`), `form`, `text` or `none`
+    (headers only; `emit` reads `headers['x-name']`).
+  - `verify.signature`: `header` (or `field:` for a signature in the body), `alg`, `encoding`, `key` (a secret auth
+    field), `message:` when the spec signs more than the raw body (`'{timestamp}.{body.raw}'`,
+    `'{request.url}{form.sorted}'`), `parse:` for `t=...,v1=...` headers, `timestamp:` + `max_age:` when the spec
+    gives a tolerance, `replay:` when it says a token is used once.
+  - `verify: {field: <body path>, equals: <secret field>}` when the system echoes a token in the body.
+  - `handshake:` when the spec asks for a subscription check (echo a `challenge` or `validationToken`).
+  - No verification described in the spec: say so to the owner and prefer a poll trigger. Certificate-based
+    signatures (SNS, PayPal) cannot be checked.
 
 ## 3. Money-touching
 

@@ -201,7 +201,14 @@
           },
           "verify": {
             "type": "object",
-            "description": "webhook: signature (an HMAC of the raw body or of canonical lines in a header; or, with field and concat, a plain hash carried in the body: contract 0002), or header + equals (a shared token), or challenge"
+            "description": "webhook: signature (an HMAC of the raw body or of canonical lines in a header; or, with field and concat, a plain hash carried in the body: contract 0002), or header + equals (a shared token), or challenge. A verify block with no usable check refuses every request (contract 0002, refinement of 28 Nov 2026)",
+            "additionalProperties": false,
+            "properties": {
+              "signature": {"type": "object"},
+              "header": {"type": "string"},
+              "equals": {"type": "string"},
+              "challenge": {"type": "string"}
+            }
           },
           "confirm": {
             "type": "object",

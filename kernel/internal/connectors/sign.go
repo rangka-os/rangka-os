@@ -172,6 +172,21 @@ func uuid4() string {
 // signNow is the clock of outgoing signatures (tests pin it).
 var signNow = func() time.Time { return time.Now() }
 
+// signNamesDigest says whether a line or a sign header uses {request.digest}.
+func signNamesDigest(s *signSpec) bool {
+	for _, l := range s.lines {
+		if strings.Contains(l, "{request.digest}") {
+			return true
+		}
+	}
+	for _, h := range s.headers {
+		if strings.Contains(h, "{request.digest}") {
+			return true
+		}
+	}
+	return false
+}
+
 // signValues resolves the placeholders of one outgoing call. The returned error pointer holds the first auth failure
 // (an unset field is ErrNeedsAuth, a field in s.never is ErrKeySent); fillLine reports any other missing value.
 func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth func(field string) (string, bool, error), set map[string]any) (func(scope, name string) (string, bool), *error) {
@@ -323,7 +338,7 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 		target = "/" // an URL without a path is sent as /
 	}
 	val, authErr := signValues(s, out, target, signNow(), auth, set)
-	hasBody := out.BodyBytes != nil
+	hasBody := out.HasBody()
 	for k, tpl := range s.headers {
 		v, _, err := fillLine(tpl, val, true)
 		if *authErr != nil {

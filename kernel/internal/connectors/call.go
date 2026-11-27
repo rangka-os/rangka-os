@@ -193,21 +193,25 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 
 // prepare builds the HTTP request of a rendered call and the client that sends it.
 func (rt *Runtime) prepare(ctx context.Context, connector string, c map[string]any, req *Rendered) (*http.Request, *http.Client, error) {
-	var body io.Reader
-	if req.BodyBytes != nil {
-		body = bytes.NewReader(req.BodyBytes)
-	}
-	hr, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
+	hr, err := http.NewRequestWithContext(ctx, req.Method, req.URL, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	for k, v := range req.Headers {
 		hr.Header.Set(k, v)
 	}
-	if body != nil {
-		hr.Header.Set("Content-Type", "application/json")
+	if req.HasBody() {
+		// the exact bytes rendered (and signed); a streamed body opens its files as it is sent, and again on a redirect
+		hr.Body, hr.ContentLength = req.OpenBody(), req.BodyLength()
+		hr.GetBody = func() (io.ReadCloser, error) { return req.OpenBody(), nil }
+		if hr.ContentLength == 0 {
+			hr.Body, hr.GetBody = http.NoBody, func() (io.ReadCloser, error) { return http.NoBody, nil }
+		}
+		hr.Header.Set("Content-Type", req.ContentType)
 	}
-	hr.Header.Set("Accept", "application/json")
+	if hr.Header.Get("Accept") == "" { // contract 0083 §6: an action may ask for another answer type
+		hr.Header.Set("Accept", "application/json")
+	}
 	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1, envRefusal(c, req.Environment))
 	if err != nil {
 		return nil, nil, err
@@ -372,6 +376,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "sign_body_too_large"
 	case errors.Is(err, ErrBasicInvalid):
 		code = "basic_invalid"
+	case errors.Is(err, ErrRequestFile):
+		code = "request_file"
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}

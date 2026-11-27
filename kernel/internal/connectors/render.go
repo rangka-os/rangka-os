@@ -9,7 +9,6 @@ package connectors
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -54,13 +53,17 @@ type Rendered struct {
 	Method  string
 	URL     string
 	Headers map[string]string
-	Body    any // nil = no body; sent as JSON
-	// BodyBytes is the JSON body exactly as sent (nil = none). A signed request (auth.sign) hashes these bytes, so
-	// Call sends them as they are and never marshals the body again.
+	Body    any // the rendered body tree before it is encoded (nil = none)
+	// BodyBytes is the body exactly as sent when it is held in memory (nil = none or streamed). A signed request
+	// (auth.sign) hashes the bytes sent, so Call sends them as they are and never encodes the body again.
 	BodyBytes []byte
-	Secret    bool
-	Host      string
-	scrub     *Scrubber
+	// ContentType is the body's Content-Type, set from request.encoding (contract 0083 §6).
+	ContentType string
+	// stream is a body with file parts (multipart, raw file): read through OpenBody, files opened as they are reached.
+	stream []bodySeg
+	Secret bool
+	Host   string
+	scrub  *Scrubber
 	// cert is the connector's client certificate (auth.tls, contract 0077 §3)
 	cert *clientCertRef
 	// http1: the request is sent over HTTP/1.1 only, because its signature names the version (contract 0085 §3)
@@ -76,6 +79,9 @@ type Resolver struct {
 	// ActiveEnv reads the stored active environment of a connector for an org (contract 0079 §2; "" = none stored);
 	// nil = every connector runs in its default environment.
 	ActiveEnv func(ctx context.Context, org, connector string) (string, error)
+	// Attachments opens an attachment of an org that a file input names (contract 0083 §7); nil = file inputs fail
+	// with request_file.
+	Attachments func(ctx context.Context, org, id string) (*File, error)
 }
 
 // pinnedEnvKey carries the environment a call job was queued under (contract 0079 §2) into Render.
@@ -342,7 +348,18 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	sort.Strings(hkeys)
 	for _, k := range hkeys {
-		if v := render(hdrs[k], false); v != nil && fmt.Sprint(v) != "" {
+		v := render(hdrs[k], false)
+		switch v.(type) {
+		case map[string]any, []any:
+			// a map header is sent as JSON the kernel builds (contract 0083 §6: Dropbox-API-Arg)
+			text, err := headerJSON(v)
+			if err != nil {
+				return nil, fmt.Errorf("header %s: %w", k, err)
+			}
+			out.Headers[k] = text
+			continue
+		}
+		if v != nil && fmt.Sprint(v) != "" {
 			out.Headers[k] = fmt.Sprint(v)
 		}
 	}
@@ -383,8 +400,10 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		nu.User = nil
 		out.URL = nu.String()
 	}
+	var body pendingBody
 	if b, ok := req["body"]; ok {
-		out.Body = render(b, false)
+		body = renderBody(encodingOf(req), b, fileInputs(a), in, render, lookup)
+		out.Body = body.rendered
 	}
 	if lookupErr != nil {
 		return nil, lookupErr
@@ -448,12 +467,10 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("url %q does not render to an absolute URL", scrub.String(out.URL))
 	}
-	if out.Body != nil && out.Method != "GET" {
-		b, err := json.Marshal(out.Body)
-		if err != nil {
-			return nil, fmt.Errorf("body: %w", err)
+	if body.present && out.Method != "GET" {
+		if err := r.encode(ctx, org, req, body, out); err != nil {
+			return nil, err
 		}
-		out.BodyBytes = b
 	}
 	// auth.sign: an HMAC over canonical lines (DOKU Non-SNAP), contract 0002 refinement of 11 Nov 2026; AWS SigV4 and
 	// RSA-SHA256, contract 0077

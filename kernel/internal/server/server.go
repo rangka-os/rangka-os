@@ -482,6 +482,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	if fstore != nil {
 		s.Connectors.Files = fstore // a mail connector keeps the attachments it receives (contract 0068 §2)
+		// file inputs of form and raw request bodies send the org's attachments (contract 0083 §7)
+		s.Connectors.Attachments = s.Connectors.AttachmentFile
 	}
 	s.Connectors.FilesFull = func() bool {
 		r := e.Reg()

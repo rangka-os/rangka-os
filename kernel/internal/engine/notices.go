@@ -298,6 +298,9 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	if !ev.To.Owner && len(ev.To.Roles) == 0 && len(ev.To.Emails) == 0 {
 		return 0, nil // nobody to tell
 	}
+	if o.dryRun { // a mapping preview is rolled back: it sends no notice and takes no rate slot (contract 0081 §5)
+		return 0, nil
+	}
 	if o.noticeDrops == nil {
 		o.noticeDrops = store.NoticeDrops{}
 	}

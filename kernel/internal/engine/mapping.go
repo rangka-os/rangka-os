@@ -146,7 +146,8 @@ func (e *MappingEvalError) Error() string { return fmt.Sprintf("mapping field %s
 
 // applyMapping evaluates m over src and writes the target record (§2): with a key, the record whose key field equals
 // the mapped value is updated, else one is created. env resolves globals and flow variables.
-func (o *op) applyMapping(m *meta.Mapping, src map[string]any, env *cel.Env) (*MapOutcome, error) {
+// guard (a preview) also checks the record against the caller's row scope, as a client save would.
+func (o *op) applyMapping(m *meta.Mapping, src map[string]any, env *cel.Env, guard bool) (*MapOutcome, error) {
 	values, unmapped, err := MappingValues(m, MappingSource(o.registry(), m, src), env)
 	if err != nil {
 		return nil, err
@@ -163,12 +164,12 @@ func (o *op) applyMapping(m *meta.Mapping, src map[string]any, env *cel.Env) (*M
 		}
 		if name != "" {
 			out.Action, out.Match = "update", name
-			res, err := o.update(m.Target, name, values, true, false)
+			res, err := o.update(m.Target, name, values, true, guard)
 			out.Result = res
 			return out, err
 		}
 	}
-	res, err := o.create(m.Target, values, CreateOpts{authorize: true})
+	res, err := o.create(m.Target, values, CreateOpts{authorize: true, Guard: guard})
 	out.Result = res
 	return out, err
 }
@@ -222,7 +223,12 @@ func (r *flowRun) mapStep(st map[string]any, i, as string) error {
 	if !ok {
 		return badRequest(fmt.Sprintf("flow %s step %s: the source of mapping %s is not an object", r.f.Name, i, name))
 	}
-	out, err := r.o.applyMapping(m, srcMap, r.env())
+	// a mapping reads source and the globals only (contract 0081 §1), never the flow's variables: the same mapping
+	// gives the same record in a flow and in a preview
+	env := *r.env()
+	reg, a := r.registry(), r.a
+	env.Vars = func(n string) (any, bool) { return GlobalVar(reg, a, n) }
+	out, err := r.o.applyMapping(m, srcMap, &env, false)
 	if err != nil {
 		return fmt.Errorf("step %s map %s: %w", i, name, err)
 	}
@@ -243,6 +249,9 @@ func (r *flowRun) mapStep(st map[string]any, i, as string) error {
 	return nil
 }
 
+// PreviewMaxSteps bounds the work of one expression in a mapping preview (cel.Env.MaxSteps).
+const PreviewMaxSteps = 1_000_000
+
 // MappingPreview is the answer of a preview (contract 0081 §5): what the mapping would save, never saved.
 type MappingPreview struct {
 	MapOutcome
@@ -256,10 +265,13 @@ type MappingPreview struct {
 func (e *Engine) PreviewMapping(ctx context.Context, a Actor, m *meta.Mapping, src map[string]any) (*MappingPreview, error) {
 	var out *MappingPreview
 	err := e.run(ctx, a, func(o *op) error {
+		o.dryRun = true
 		reg := o.registry()
-		env := &cel.Env{Today: e.Today, Now: e.Now, Loc: e.Location(), Apps: reg.IsInstalled, Vars: func(n string) (any, bool) { return GlobalVar(reg, a, n) }}
+		// the expressions and the sample come from the caller: each evaluation has a work budget and stops with the request
+		env := &cel.Env{Today: e.Today, Now: e.Now, Loc: e.Location(), Apps: reg.IsInstalled, Vars: func(n string) (any, bool) { return GlobalVar(reg, a, n) },
+			MaxSteps: PreviewMaxSteps, Ctx: ctx}
 		out = &MappingPreview{Errors: []Issue{}, Warnings: []Issue{}}
-		mo, err := o.applyMapping(m, src, env)
+		mo, err := o.applyMapping(m, src, env, true)
 		if mo != nil {
 			out.MapOutcome = *mo
 		}
@@ -268,7 +280,8 @@ func (e *Engine) PreviewMapping(ctx context.Context, a Actor, m *meta.Mapping, s
 		var se *StatusError
 		switch {
 		case err == nil:
-			out.Record = map[string]any(mo.Result.Record)
+			// the caller sees the record as the records API would show it: fields hidden from them are left out
+			out.Record = map[string]any(e.Redact(a, reg.Model(m.Target), mo.Result.Record))
 			for _, w := range mo.Result.Warnings {
 				out.Warnings = append(out.Warnings, w)
 			}

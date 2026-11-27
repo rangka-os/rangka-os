@@ -32,7 +32,7 @@
       "description": "target field → CEL over source, a literal number or true/false, or a value map",
       "additionalProperties": {
         "oneOf": [
-          {"type": "string", "minLength": 1},
+          {"type": "string", "minLength": 1, "maxLength": 2000},
           {"type": ["number", "boolean"]},
           {"$ref": "#/$defs/value_map"}
         ]
@@ -46,7 +46,7 @@
       "additionalProperties": false,
       "description": "The vendor's value (from, CEL) looked up as text in values; no match gives default, else the field is left out",
       "properties": {
-        "from": {"$ref": "model.json#/$defs/cel"},
+        "from": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "CEL over source"},
         "values": {"type": "object", "minProperties": 1, "additionalProperties": {"type": ["string", "number", "boolean"]},
                    "description": "vendor value → Rangka value (an option value for a select field)"},
         "default": {"type": ["string", "number", "boolean"], "description": "the Rangka value when nothing in values matches"}

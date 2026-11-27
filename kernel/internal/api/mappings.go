@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
@@ -174,6 +176,9 @@ func (s *Server) getMapping(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, 200, out)
 }
 
+// previewMaxBody caps a preview request: a draft mapping and one sample event.
+const previewMaxBody = 256 << 10
+
 var mappingDraftName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
 // previewMapping is POST /mappings/preview {name?, mapping?, sample?}: the mapping applied to the sample in a
@@ -183,12 +188,18 @@ func (s *Server) previewMapping(w http.ResponseWriter, r *http.Request, c *calle
 		writeError(w, 403, "permission_denied", mappingForbidden)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, previewMaxBody)
 	var body struct {
 		Name    string         `json:"name"`
 		Mapping map[string]any `json:"mapping"`
 		Sample  map[string]any `json:"sample"`
 	}
 	if err := readJSON(r, &body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, 413, "body_too_large", fmt.Sprintf("a preview takes at most %d KB (the mapping and its sample)", previewMaxBody>>10))
+			return
+		}
 		writeError(w, 400, "bad_request", err.Error())
 		return
 	}

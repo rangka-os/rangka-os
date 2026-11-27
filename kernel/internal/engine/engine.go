@@ -219,6 +219,9 @@ type op struct {
 	inFlow bool
 	// manualRun is set for a flow a caller started through REST with an event of their own (contract 0026).
 	manualRun bool
+	// dryRun: the unit of work is always rolled back (a mapping preview, contract 0081 §5); nothing it does may leave a
+	// trace outside the transaction, so notices are not sent and take no rate slot
+	dryRun bool
 	// first is the first record the unit of work wrote (<model>/<name>); primary the first document it submitted or
 	// cancelled (the verb's own document, written after its hooks). The target of an idempotency key is primary, else
 	// first.

@@ -184,3 +184,60 @@ func TestMappingValuesFillDeclaredFields(t *testing.T) {
 		t.Fatalf("default: %v", vals)
 	}
 }
+
+// A preview takes no notice rate slot (review M1): the counter is written outside the rolled-back transaction.
+func TestPreviewMappingTakesNoNoticeSlot(t *testing.T) {
+	files := map[string]string{"crm/flows/deal_told.rk": `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: deal_told
+label: {id: Kabari pemilik}
+on: deal.created
+steps:
+  - {notify: owner, template: {id: 'Peluang baru {event.deal_name}'}}
+`}
+	for k, v := range hubspotDeal {
+		files[k] = v
+	}
+	e, a := approvalSetupFiles(t, files, "")
+	ctx := context.Background()
+	if _, err := e.PreviewMapping(ctx, a, e.Reg().Mapping("hubspot_deal"), map[string]any{"hubspot_id": "H-50", "deal_name": "Tanpa jejak"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.DB.Query(ctx, "select coalesce(sum(n), 0) from rk_notice_rate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := toInt(res.Rows[0][0]); n != 0 {
+		t.Fatalf("a preview took %d notice slot(s)", n)
+	}
+	// the same create outside a preview does take one (the check above is not vacuous)
+	if _, err := e.Create(ctx, a, "deal", map[string]any{"deal_name": "Dengan jejak", "customer": "CUST-0012", "expected_close": "2026-12-01"}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = e.DB.Query(ctx, "select coalesce(sum(n), 0) from rk_notice_rate")
+	if toInt(res.Rows[0][0]) == 0 {
+		t.Fatal("a real run must take a notice slot")
+	}
+}
+
+// A mapping reads source and the globals only (review M3): a flow variable is not visible to it.
+func TestMapStepReadsOnlySource(t *testing.T) {
+	files := map[string]string{"crm/mappings/reads_event.rk": `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: reads_event
+source: {connector: hubspot, trigger: deal_modified}
+target: deal
+fields:
+  deal_name: event.deal_name
+  customer: "'CUST-0012'"
+`, "crm/flows/deal_reads_event.rk": `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: deal_reads_event
+label: {id: Uji}
+on: hubspot.deal_modified
+steps:
+  - {map: reads_event}
+`}
+	e, a := approvalSetupFiles(t, files, "")
+	_, err := e.RunFlow(context.Background(), a, "deal_reads_event", map[string]any{"deal_name": "x"})
+	if err == nil || !strings.Contains(err.Error(), "undeclared reference to 'event'") {
+		t.Fatalf("a mapping must not read the flow's event: %v", err)
+	}
+}

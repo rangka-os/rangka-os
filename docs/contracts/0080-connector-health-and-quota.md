@@ -23,7 +23,7 @@ Status: proposed (27 Nov 2026) · Owner of the change: rangka-os (kernel, Consol
 - `connector.call` data gains `duration_ms` (from just before the request is sent to the end of reading the answer;
   mail actions: the whole fetch or send).
 - `connector.error` data gains `status` (the vendor's HTTP status, when there was one) and `duration_ms` (when a
-  request was sent). Nothing else changes: messages stay scrubbed as before (0017 §7).
+  request was sent, a mail login or send included). Nothing else changes: messages stay scrubbed as before (0017 §7).
 - No new table. Health is computed per request from `rk_audit`, `rk_jobs` and `rk_poll_cursors`, through new indexes
   (§5). A rollup table is a follow-up if a site's volume makes this slow; the indexes keep every query bounded.
 
@@ -38,8 +38,8 @@ not. Windows are the last 24 hours and the last 7 days.
 | `reason` | why that state, a short code (§3) |
 | `connector`, `label`, `installed` | the name, the connector's label, and whether the org's site installs it |
 | `last_success_at` | newest `connector.call` or `connector.event`, any age |
-| `last_error` | newest `connector.error` other than `webhook_refused`, any age: `{at, code, action, trigger, status, message}`, message scrubbed again with the org's current keys and cut to 300 characters |
-| `window_24h`, `window_7d` | `{calls, errors, error_rate, rate_limited, p50_ms, p95_ms}`. `errors` leaves out `webhook_refused` and `connector_untested`; `error_rate` = errors / (calls + errors), null without either; `rate_limited` counts errors with status 429; `p50_ms`/`p95_ms` over the successful calls that recorded a duration, null without any |
+| `last_error` | newest `connector.error` that is a failed call (not one of the codes below), any age: `{at, code, action, trigger, status, message}`, message scrubbed again with the org's current keys and cut to 300 characters |
+| `window_24h`, `window_7d` | `{calls, errors, error_rate, rate_limited, p50_ms, p95_ms}`. `errors` leaves out the codes that are not a failed call: `webhook_refused` (anyone can send one), `connector_untested` (nothing was sent), `poll_pages_truncated` (the poll succeeded) and `webhook_unconfirmed` (the confirming call already wrote its own error). Counts are attempts: each retry of a call is one more call or error; `error_rate` = errors / (calls + errors), null without either; `rate_limited` counts errors with status 429; `p50_ms`/`p95_ms` over the successful calls that recorded a duration, null without any |
 | `webhooks` | `{received_24h, refused_24h, last_at}` for a connector with a `via: webhook` trigger, else null. `refused` are signature or token failures (`webhook_refused`) |
 | `polls` | per polled trigger (a `via: poll` trigger an installed flow listens to): `{trigger, every_s, last_run_at, last_state, next_run_at, cursor_at, cursor_age_s}`. `last_run_at`/`last_state` are the newest poll job that started in the last 7 days; `next_run_at` is the next scheduler slot (aligned to `every`); `cursor_at` the newest cursor move of the trigger (or of its items for `each:`) |
 | `quota` | §4, or null without `limits:` |
@@ -52,7 +52,7 @@ Evaluated in this order; the first that holds wins.
 | State | When | `reason` |
 | --- | --- | --- |
 | `disabled` | the connector cannot run in this org: it is not installed, a host connector this kernel does not serve (0063), a company connector whose current content is not tested (0033 §3), or the ruang coba (0052), where nothing is sent | `not_installed`, `host_unavailable`, `untested`, `sandbox` |
-| `needs_auth` | it worked before and now needs the owner: a required key is unset and the newest `connector.needs_auth` is newer than the last success (an OAuth2 refresh failed and the kernel dropped the token); or the keys are set and the newest error is an auth error (`connector_needs_auth`, `oauth2_refresh_failed`, `mail_auth`) newer than the last success | `oauth2_refresh_failed`, `auth_error` |
+| `needs_auth` | the stored keys were refused and nothing has worked since: a required key is unset and the newest `connector.needs_auth` is newer than the last success (an OAuth2 refresh failed and the kernel dropped the token); or the keys are set and the newest failed call is a refusal, newer than both the last success and the last key change (the newest `secret.set` of the connector, the owner's or an OAuth2 refresh's). A refusal is `mail_auth`, or HTTP 401 or 403 from a connector that declares auth fields. `connector_needs_auth` is not a refusal: it says a key was missing, which `not_configured` reports while it lasts, so putting the key back ends it | `oauth2_refresh_failed`, `vendor_refused` |
 | `not_configured` | a required key is unset | `keys_missing` |
 | `failing` | in the last 24 hours at least 3 errors, an error rate of 50 % or more, and the newest outcome is an error | `errors` |
 | `degraded` | in the last 24 hours any error (a 429 is an error with status 429) | `rate_limited` when every one was a 429, else `errors` |
@@ -77,8 +77,11 @@ create index if not exists rk_audit_connector_idx on rk_audit (org_id, target, k
 create index if not exists rk_jobs_connector_idx on rk_jobs (org_id, (args->>'connector'), state, created_at desc) where kind in ('call', 'poll');
 ```
 
-Every health query names the org, `target = 'connector/<name>'` with the index's `like` predicate, a kind, and either a
-time bound or `limit 1`. `/system/status` `connectors[]` uses the same predicate. Created at boot like every kernel
+Every health query names the org, the connector targets (`target = any(…)`) with the index's `like` predicate, a kind,
+and either a time bound or `limit 1` per target. The list endpoint asks for every connector at once: five queries for
+the whole org, plus one per connector with a sub-day `limit` and two per polled trigger (before: about six per
+connector). `/system/status` `connectors[]` is not covered: it has no org, so it stays a scan of the audit table until
+it is org-scoped (Later). Created at boot like every kernel
 table (`create … if not exists`); on a large audit table the first boot after the upgrade builds them once.
 
 ### 6. API
@@ -95,21 +98,30 @@ answer without a secrets driver. Nothing in the answer holds a secret value: mes
 
 ### 7. Console
 
-The Konektor screen (Lapis 3) reads `/connectors/health` (falling back to `/system/status` counts on `403` or an older
-kernel):
-- the Kesehatan column shows the state as a word with a tone (`Sehat`, `Terganggu`, `Gagal`, `Perlu masuk ulang`,
+The Konektor screen (Lapis 3) reads `/connectors/health`. On `403` (not the owner) or `404` (an older kernel) it falls
+back to the `/system/status` counts; any other failure is said above the table:
+- the Kesehatan column shows the state as a word with a tone (`Sehat`, `Terganggu`, `Gagal`, `Perlu disambung ulang`,
   `Belum diatur`, `Nonaktif`), never colour alone;
 - the drawer's **Kesehatan** section shows the reason in a sentence, the last success and last error, both windows,
   latency, webhooks, polls, quota and the queue, and the recent errors.
 
 ### 8. Notices
 
-The kernel raises `kernel.connector.needs_auth` (severity `warn`, to the owner, link `/console/#/connectors`) when a
-call or poll fails with an auth error (`connector_needs_auth`, also after a failed OAuth2 refresh) on a connector
-whose keys were set before (not on one that was never configured). At most one per connector per org per day (`id`
-`kernel.connector.needs_auth:<connector>:<YYYY-MM-DD>`). Title "`<label>` perlu disambungkan ulang", text "Panggilan ke
-`<label>` ditolak karena kuncinya tidak berlaku lagi." It is listed in Pengaturan › Notifikasi like the other kernel
-notices (0066 §5). Never in the ruang coba.
+The kernel raises `kernel.connector.needs_auth` (severity `warn`, to the owner, link `/console/#/connectors`) when the
+stored keys of a connector are refused:
+- an OAuth2 refresh fails (`refreshIfDue`, for a call and for a poll alike);
+- the vendor answers 401 or 403 to a request that carried a key;
+- a mail server refuses the login (`mail_auth`).
+
+Only for a connector that has had a successful call or event from the runtime before (`connector.call` or
+`connector.event`, any age): keys that never worked are not news. A key that is simply missing (`connector_needs_auth`,
+the owner removed it or never set it) raises nothing; the Console shows `not_configured`. The test run of 0033 never
+raises it. At most one per connector, org and day in the site's time zone (`config.rk` `timezone`; `id`
+`kernel.connector.needs_auth:<connector>:<YYYY-MM-DD>`). The kernel looks the day's id up (a memo in the process, then
+the inbox) before it builds the notice, so a burst of refused calls takes one slot of the org's per-minute notice
+budget (0066 §3), not one per call; workers racing on the first refusal may take one each. Title "`<label>` perlu
+disambung ulang", text "Panggilan ke `<label>` ditolak karena kuncinya tidak berlaku lagi." It is listed in Pengaturan ›
+Notifikasi like the other kernel notices (0066 §5). Never in the ruang coba.
 
 ## Later
 
@@ -118,3 +130,4 @@ notices (0066 §5). Never in the ruang coba.
   with the same answer.
 - Health on the web app's "Modul dan sambungan" cards (0036 §6) for the owner.
 - Throttling calls to a parsed `limit` before the vendor answers 429.
+- `/system/status` `connectors[]` scoped to the caller's org, so it can use `rk_audit_connector_idx`.

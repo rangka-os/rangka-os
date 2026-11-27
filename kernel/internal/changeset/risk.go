@@ -16,7 +16,7 @@ func Layer(path string) int {
 		return 2
 	case strings.HasPrefix(path, "connectors/"):
 		return 3
-	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path):
+	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/"):
 		return 4
 	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
@@ -169,6 +169,9 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			switch {
 			case kind == "dashboards":
 				a.raise("low", "new dashboard "+p)
+			case kind == "mappings": // contract 0081 §4
+				a.raise("medium", "new connector field mapping "+p)
+				assessMapping(a, p, nw, model)
 			case kind == "screens": // UI over the record API; offered only once an app binds it (contract 0030)
 				a.raise("low", "new work screen "+p)
 			case kind == "flows":
@@ -194,6 +197,9 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			default:
 				a.raise("medium", "new file "+p)
 			}
+		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
+			a.raise("medium", "connector field mapping "+p)
+			assessMapping(a, p, nw, env.Model)
 		case strings.HasPrefix(p, "dashboards/"):
 			a.raise("low", "site dashboard ("+p+")")
 		case strings.HasPrefix(p, "themes/") || strings.HasPrefix(p, "layouts/"):
@@ -1130,4 +1136,20 @@ func sensitiveModel(env Env, model string) bool {
 		}
 	}
 	return false
+}
+
+// assessMapping raises a mapping that writes a money or stock field of its target model to high (contract 0081 §4).
+func assessMapping(a *Assessment, p string, nw map[string]any, model func(string) map[string]any) {
+	target := meta.Str(nw, "target")
+	if model == nil || target == "" {
+		return
+	}
+	m := model(target)
+	fields := meta.AsMap(nw["fields"])
+	for _, f := range meta.AsList(m["fields"]) {
+		fm := meta.AsMap(f)
+		if _, mapped := fields[meta.Str(fm, "name")]; mapped && sensitiveField(fm) {
+			a.raise("high", "mapping "+p+" writes money/stock field "+target+"."+meta.Str(fm, "name"))
+		}
+	}
 }

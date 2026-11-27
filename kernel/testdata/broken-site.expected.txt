@@ -253,6 +253,9 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_jwt_bad/connector.rk:29:7  error  private_key_sent  actions/0/request  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
 ../broken-connectors/oauth_jwt_bad/connector.rk:14:24  error  private_key_sent  auth/token_params/leak  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
 ../broken-connectors/oauth_jwt_bad/connector.rk:20:31  error  private_key_sent  auth/assertion/claims/scope  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_kid_bad/connector.rk:14:36  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "sa_key" is a secret field: the kid is sent in the JWT header (contract 0084 §2)
+../broken-connectors/oauth_kid_bad/connector.rk:15:9  error  private_key_sent  auth/sign  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_port_bad/connector.rk:11:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.port}" is in the host: declare hosts: (contract 0084 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:10:10  error  oauth2_grant_invalid  auth/grant  auth.grant is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:11:10  error  oauth2_grant_invalid  auth/scope  auth.scope is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/sign_off_bad/connector.rk:14:11  error  sign_invalid  actions/0/sign  action "ping" sets sign: false, but the connector has no auth.sign (contract 0087)
@@ -375,4 +378,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-343 error(s), 33 warning(s)
+346 error(s), 33 warning(s)

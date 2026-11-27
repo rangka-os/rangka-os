@@ -120,7 +120,7 @@ func (v *validator) oauthGrants(d *rk.Doc, c map[string]any) {
 	}
 	if tu, ok := auth["token_url"].(string); ok {
 		_, hosts := c["hosts"].([]any)
-		host := URLHost(tu)
+		authority := URLAuthority(tu)
 		for _, ph := range concatBrace.FindAllString(tu, -1) {
 			head, name, _ := strings.Cut(ph[1:len(ph)-1], ".")
 			reason := ""
@@ -131,7 +131,7 @@ func (v *validator) oauthGrants(d *rk.Doc, c map[string]any) {
 				reason = fmt.Sprintf(`"%s" names no auth field`, ph)
 			case secret(name):
 				reason = fmt.Sprintf(`"%s" is a secret field, which may not go there`, ph)
-			case strings.Contains(host, strings.ToLower(ph)) && !hosts:
+			case strings.Contains(authority, strings.ToLower(ph)) && !hosts:
 				reason = fmt.Sprintf(`"%s" is in the host: declare hosts:`, ph)
 			default:
 				continue
@@ -166,6 +166,8 @@ func (v *validator) oauthGrants(d *rk.Doc, c map[string]any) {
 		}
 		if kid, ok := as["key_id"].(string); ok && fields[strings.TrimPrefix(kid, "auth.")] == nil {
 			v.rep.extra("error", d.Path, "auth/assertion/key_id", "oauth2_assertion_invalid", fmt.Sprintf(`auth.assertion.key_id "%s" names no auth field (contract 0084 §2)`, kid))
+		} else if ok && secret(strings.TrimPrefix(kid, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/assertion/key_id", "oauth2_assertion_invalid", fmt.Sprintf(`auth.assertion.key_id "%s" is a secret field: the kid is sent in the JWT header (contract 0084 §2)`, kid))
 		}
 		for _, r := range oauthReservedClaims {
 			if _, ok := claims[r]; ok {
@@ -192,6 +194,12 @@ func (v *validator) oauthGrants(d *rk.Doc, c map[string]any) {
 	}
 	for i, x := range asList(c["actions"]) {
 		sent(fmt.Sprintf("actions/%d/request", i), asMap(x)["request"])
+	}
+	if sg := asMap(auth["sign"]); sg != nil {
+		sent("auth/sign", map[string]any{"headers": sg["headers"], "lines": sg["lines"]})
+	}
+	if ml, ok := c["mail"]; ok {
+		sent("mail", ml)
 	}
 	for _, block := range []string{"token_params", "token_headers"} {
 		m := asMap(auth[block])

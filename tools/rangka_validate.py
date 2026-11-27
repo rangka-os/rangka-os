@@ -1134,6 +1134,14 @@ def url_host(url):
     return rest.lower()
 
 
+def url_authority(url):
+    """kernel meta.URLAuthority: after the scheme, before /, ? and #, user info and port included, lower case."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    for sep in "/?#":
+        rest = rest.split(sep, 1)[0]
+    return rest.lower()
+
+
 def host_private(host):
     """kernel meta.HostPrivate: an IP literal, localhost, *.localhost, *.local, *.internal, or a name without a dot."""
     h = host.strip().lower().removesuffix(".")
@@ -1590,7 +1598,7 @@ def check_oauth_grants(rep, p, c):
     tu = auth.get("token_url")
     if isinstance(tu, str):
         hosts = isinstance(c.get("hosts"), list)
-        host = url_host(tu)
+        authority = url_authority(tu)
         for ph in re.findall(r"\{[^{}]*\}", tu):
             head, _, name = ph[1:-1].partition(".")
             if head != "auth":
@@ -1599,7 +1607,7 @@ def check_oauth_grants(rep, p, c):
                 reason = f'"{ph}" names no auth field'
             elif secret(name):
                 reason = f'"{ph}" is a secret field, which may not go there'
-            elif ph.lower() in host and not hosts:
+            elif ph.lower() in authority and not hosts:
                 reason = f'"{ph}" is in the host: declare hosts:'
             else:
                 continue
@@ -1623,6 +1631,8 @@ def check_oauth_grants(rep, p, c):
         kid = as_.get("key_id")
         if isinstance(kid, str) and kid.removeprefix("auth.") not in fields:
             rep.add("error", p, "auth/assertion/key_id", "oauth2_assertion_invalid", f'auth.assertion.key_id "{kid}" names no auth field (contract 0084 §2)')
+        elif isinstance(kid, str) and secret(kid.removeprefix("auth.")):
+            rep.add("error", p, "auth/assertion/key_id", "oauth2_assertion_invalid", f'auth.assertion.key_id "{kid}" is a secret field: the kid is sent in the JWT header (contract 0084 §2)')
         for r in ("aud", "exp", "iat", "iss", "jti", "sub"):
             if r in claims:
                 rep.add("error", p, f"auth/assertion/claims/{r}", "oauth2_assertion_invalid", f"auth.assertion.claims may not set {r}: the kernel sets it (contract 0084 §2)")
@@ -1639,6 +1649,11 @@ def check_oauth_grants(rep, p, c):
             rep.add("error", p, where, "private_key_sent", f'auth.assertion.key "{key}" is a private key and is never sent: remove {{auth.{key}}} (contract 0084 §2)')
     for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
         sent(f"actions/{i}/request", a.get("request") if isinstance(a, dict) else None)
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    if sg is not None:
+        sent("auth/sign", {"headers": sg.get("headers"), "lines": sg.get("lines")})
+    if "mail" in c:
+        sent("mail", c["mail"])
     for block in ("token_params", "token_headers"):
         m = auth.get(block) if isinstance(auth.get(block), dict) else {}
         for k in sorted(m):

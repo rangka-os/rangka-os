@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084 §1: a placeholder in the token_url port (or user info) is in the host: without hosts: it could point
+# the token request (with the client secret) anywhere
+name: oauth_port_bad
+label: {id: OAuth port bad}
+summary: {id: Port token_url dari field.}
+version: 1.0.0
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://login.vendor.example:{auth.port}/token'
+  fields:
+    - {name: port, label: {id: Port}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.vendor.example/me}

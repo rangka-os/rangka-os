@@ -59,7 +59,127 @@
         "token_url": {
           "type": "string",
           "pattern": "^https://",
-          "description": "oauth2: where the kernel refreshes the access token with refresh_token, client_id and client_secret (contract 0017 §8)"
+          "description": "oauth2: where the kernel obtains the access token (contract 0017 §8, 0084 §1); may carry {auth.<field>} of a field that is not secret (a tenant in the path; in the host only to pick one of hosts:)"
+        },
+        "grant": {
+          "enum": [
+            "refresh_token",
+            "client_credentials",
+            "jwt_bearer"
+          ],
+          "description": "oauth2: how the kernel obtains the access token (contract 0084 §1); refresh_token by default"
+        },
+        "scope": {
+          "type": "string",
+          "description": "oauth2: sent as scope=; text with {auth.<field>} (not secret) and {settings.<name>} (contract 0084 §1)"
+        },
+        "audience": {
+          "type": "string",
+          "description": "oauth2: sent as audience= (contract 0084 §1)"
+        },
+        "resource": {
+          "type": "string",
+          "description": "oauth2: sent as resource= (contract 0084 §1)"
+        },
+        "client_auth": {
+          "enum": [
+            "post",
+            "basic",
+            "none"
+          ],
+          "description": "oauth2: client_id and client_secret in the body (post, the default), as HTTP Basic (basic), or not at all (none: the assertion or token_sign identifies the client)"
+        },
+        "token_body": {
+          "enum": [
+            "form",
+            "json"
+          ],
+          "description": "oauth2: the token request body, form-encoded (the default) or one JSON object of strings"
+        },
+        "token_params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "oauth2: more token request parameters, text with {auth.<field>} and {settings.<name>}; a name of a standard parameter replaces it, null removes it (contract 0084 §1)"
+        },
+        "token_headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "oauth2: headers of the token request, text with {auth.<field>} and {settings.<name>}"
+        },
+        "token_sign": {
+          "$ref": "#/properties/auth/properties/sign",
+          "description": "oauth2: sign the token request with the auth.sign shape (SNAP BI's B2B token, contract 0084 §1)"
+        },
+        "token_response": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "access_token": {
+              "type": "string"
+            },
+            "expires_in": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "refresh_token": {
+              "type": "string"
+            }
+          },
+          "description": "oauth2: dotted paths into the token answer (data.accessToken); the RFC names by default (contract 0084 §1)"
+        },
+        "assertion": {
+          "type": "object",
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false,
+          "description": "oauth2 grant jwt_bearer: the RS256 JWT the kernel signs and posts as assertion (RFC 7523, contract 0084 §2)",
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "secret auth field holding a PEM RSA private key or a service account's JSON key file"
+            },
+            "key_id": {
+              "type": "string",
+              "description": "auth field holding the JWT header's kid"
+            },
+            "iss": {
+              "type": "string"
+            },
+            "sub": {
+              "type": "string"
+            },
+            "aud": {
+              "type": "string",
+              "description": "the rendered token_url by default"
+            },
+            "ttl": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "seconds between iat and exp, 3600 by default"
+            },
+            "claims": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "more claims (Google's scope, Box's box_sub_type); not iss, sub, aud, iat, exp or jti"
+            }
+          }
         },
         "fields": {
           "type": "array",

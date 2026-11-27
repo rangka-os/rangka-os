@@ -1059,6 +1059,7 @@ def check_secret_hosts(rep, p, c):
             rep.add("error", p, f"triggers/{i}/verify/signature/key", "sign_key_not_secret", f'verify.signature.key "{vs.get("key")}" must name a secret auth field (contract 0002)')
         if isinstance(vs, dict):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
+        check_verify_none(rep, p, i, t)
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
@@ -1154,6 +1155,25 @@ def check_poll_triggers(rep, p, c):
         if isinstance(each, dict) and isinstance(each.get("action"), str) and each["action"] not in actions:
             rep.add("error", p, f"triggers/{i}/each/action", "unknown_action", f'connector {c.get("name")} has no action "{each["action"]}"{suggest(each["action"], names)}')
     check_confirm_triggers(rep, p, c)
+
+
+def check_verify_none(rep, p, i, t):
+    """Contract 0002, refinement of 28 Nov 2026 (validate_secrets.go verifyNone): a webhook trigger's verify: block fails
+    closed, so one that names no usable check (empty, an unknown key, header without equals, equals alone, a signature
+    that is not a map) refuses every request at runtime."""
+    if not isinstance(t, dict) or "verify" not in t or t.get("via") != "webhook":
+        return
+    where = f"triggers/{i}/verify"
+    vf = t["verify"] if isinstance(t["verify"], dict) else {}
+    hd = vf.get("header") if isinstance(vf.get("header"), str) else ""
+    eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
+    if hd and not eq:
+        rep.add("error", p, f"{where}/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0002)")
+    if eq and not hd:
+        rep.add("error", p, f"{where}/equals", "verify_field", "verify.equals needs header (contract 0002)")
+    has_sig = "signature" in vf
+    if (has_sig and not isinstance(vf["signature"], dict)) or (not has_sig and (not hd or not eq)):
+        rep.add("error", p, where, "verify_none", "verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)")
 
 
 def check_confirm_triggers(rep, p, c):

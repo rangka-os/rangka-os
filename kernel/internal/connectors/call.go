@@ -76,37 +76,37 @@ type CallError struct {
 
 func (e *CallError) Error() string { return e.Message }
 
-// client picks the transport: a company connector (contract 0033 §2) always dials through the public policy,
-// a catalogue connector follows the platform's policy.
-func (rt *Runtime) client(company, secret bool, host string) *http.Client {
-	c, _ := rt.clientCert(company, secret, host, nil) // without a certificate it never fails
+// client picks the transport: a company connector (contract 0033 §2) and a host from an any_domain pattern (contract
+// 0082 §4) always dial through the public policy (public), any other request follows the platform's policy.
+func (rt *Runtime) client(public, secret bool, host string) *http.Client {
+	c, _ := rt.clientCert(public, secret, host, nil) // without a certificate it never fails
 	return c
 }
 
 // clientCert is client with a client certificate on the TLS connection (nil: none). The egress guard comes first
 // and the certificate is layered on the guarded transport, so the certificate's transport dials through the policy
 // and certTransports is the only cache that holds a certificate.
-func (rt *Runtime) clientCert(company, secret bool, host string, cert *clientCertRef) (*http.Client, error) {
-	return rt.clientFor(company, secret, host, cert, false, nil)
+func (rt *Runtime) clientCert(public, secret bool, host string, cert *clientCertRef) (*http.Client, error) {
+	return rt.clientFor(public, secret, host, cert, false, nil)
 }
 
 // clientFor is clientCert, and with http1 a transport that speaks HTTP/1.1 only (contract 0085 §3), layered on the
 // guarded (and certificate) transport like the certificate is. refuse says whether a redirect target is a host of
 // another environment of the connector (contract 0079 §2): such a redirect is refused with ErrEnvironmentHost, with
 // or without a secret.
-func (rt *Runtime) clientFor(company, secret bool, host string, cert *clientCertRef, http1 bool, refuse func(host string) bool) (*http.Client, error) {
+func (rt *Runtime) clientFor(public, secret bool, host string, cert *clientCertRef, http1 bool, refuse func(host string) bool) (*http.Client, error) {
 	base := rt.HTTP
 	if base == nil {
 		base = &http.Client{Timeout: 30 * time.Second}
 	}
 	var c http.Client
-	if company {
+	if public {
 		c = *rt.Egress.forCompany().guard(base, &rt.companyTransports)
 	} else {
 		c = *rt.Egress.guard(base, &rt.transports)
 	}
 	if cert != nil {
-		withCert, err := rt.certTransports.with(&c, company, cert, http1)
+		withCert, err := rt.certTransports.with(&c, public, cert, http1)
 		if err != nil {
 			return nil, err
 		}
@@ -188,7 +188,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	}
 	out := mapOutput(a, parsed, answerMeta(resp.StatusCode, resp.Header, resp.Request.URL))
 	out = req.scrub.Value(out).(map[string]any)
-	data := map[string]any{"action": action, "status": resp.StatusCode, "output": out, "duration_ms": took.Milliseconds()}
+	data := map[string]any{"action": action, "host": req.Host, "status": resp.StatusCode, "output": out, "duration_ms": took.Milliseconds()}
 	if req.Environment != "" { // contract 0079 §2: the audit says which environment the call went to
 		data["environment"] = req.Environment
 	}
@@ -223,7 +223,7 @@ func (rt *Runtime) prepare(ctx context.Context, connector string, c map[string]a
 	if hr.Header.Get("Accept") == "" { // contract 0083 §6: an action may ask for another answer type
 		hr.Header.Set("Accept", "application/json")
 	}
-	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1, envRefusal(c, req.Environment))
+	cl, err := rt.clientFor(meta.IsCompanyConnector(connector) || req.AnyDomain, req.Secret, req.Host, req.cert, req.http1, envRefusal(c, req.Environment))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,7 +257,7 @@ func (rt *Runtime) send(ctx context.Context, connector string, c map[string]any,
 			return nil, err
 		case errors.Is(err, ErrEnvironmentHost): // a redirect into another environment (contract 0079 §2), never retried
 			return nil, err
-		case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
+		case errors.Is(err, ErrEgressRefused) && (meta.IsCompanyConnector(connector) || req.AnyDomain):
 			return nil, err // connector_host_private, not retried
 		}
 		return nil, &CallError{Message: req.scrub.String(err.Error()), Retryable: !errors.Is(err, ErrHostRefused) && !errors.Is(err, ErrEgressRefused),
@@ -407,7 +407,7 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "connector_environment_host_refused"
 	case errors.Is(err, ErrEnvironmentGone):
 		code = "connector_environment_gone"
-	case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
+	case errors.Is(err, ErrEgressRefused) && (meta.IsCompanyConnector(connector) || (req != nil && req.AnyDomain)):
 		code = "connector_host_private"
 	case errors.Is(err, ErrUntested):
 		code = "connector_untested"
@@ -435,6 +435,9 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		permanent = !ce.Retryable
 	}
 	data := map[string]any{"action": action, "code": code}
+	if req != nil && req.Host != "" {
+		data["host"] = req.Host // the resolved host (contract 0082 §6)
+	}
 	env := ""
 	if req != nil {
 		env = req.Environment

@@ -356,18 +356,20 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		return fmt.Errorf("auth.token_url must be an https URL")
 	}
 	// the token request carries the client secret, the refresh token or an assertion: like any secret it goes only to
-	// a declared host (contract 0017 §5). A company connector always declares hosts:; a catalogue one is held to them
-	// when it does, and a token_url whose host is templated must declare them (contract 0084 §1).
-	_, declared := c["hosts"]
-	if _, exp := meta.AsMap(c["experimental"])["hosts"]; exp {
-		declared = true
+	// a declared host (contract 0017 §5), an account host resolved with the org's value included (contract 0082 §6). A
+	// company connector always declares hosts:; a catalogue one is held to them when it does, and a token_url whose
+	// host is templated must declare them (contract 0084 §1).
+	_, declared := meta.HostsDeclared(c)
+	hosts, err := rt.hostsFor(ctx, org, connector, c)
+	if err != nil {
+		return err
 	}
 	host := strings.ToLower(u.Hostname())
 	if strings.Contains(meta.URLAuthority(meta.Str(auth, "token_url")), "{") && !declared {
 		return fmt.Errorf("%w: auth.token_url templates its host without hosts:", ErrHostRefused)
 	}
 	if declared || meta.IsCompanyConnector(connector) {
-		if !allowedHosts(c)[host] {
+		if !hosts.allowed[host] {
 			return fmt.Errorf("%w: auth.token_url host %s is not in hosts", ErrHostRefused, host)
 		}
 	}
@@ -565,12 +567,14 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	if env != nil {
 		refuse = envRefusal(c, env.Name)
 	}
-	cl, _ := rt.clientFor(meta.IsCompanyConnector(connector), true, host, nil, false, refuse) // without a certificate it never fails
+	// a company connector and an any_domain host dial through the public policy (contract 0082 §4)
+	public := meta.IsCompanyConnector(connector) || hosts.anyDomain[host]
+	cl, _ := rt.clientFor(public, true, host, nil, false, refuse) // without a certificate it never fails
 	resp, err := cl.Do(req)
 	if err != nil {
 		msg := scrub.String(err.Error())
 		switch {
-		case (errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector)) || errors.Is(err, ErrEnvironmentHost):
+		case (errors.Is(err, ErrEgressRefused) && public) || errors.Is(err, ErrEnvironmentHost):
 			return &scrubbedErr{msg: msg, err: err}
 		case errors.Is(err, ErrEgressRefused), errors.Is(err, ErrHostRefused):
 			return errors.New(msg)

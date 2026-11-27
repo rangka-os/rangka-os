@@ -61,6 +61,7 @@ type mailSetup struct {
 	cred     mail.Credentials
 	from     mail.Address
 	scrub    *Scrubber
+	hosts    hostSet // where the password may go (contract 0017 §5, 0082 §6)
 }
 
 // renderMail fills the connector's mail: block with the org's auth values and the settings. A required auth field
@@ -121,7 +122,11 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
 	recv, send := meta.AsMap(spec["receive"]), meta.AsMap(spec["send"])
-	out := &mailSetup{scrub: scrub}
+	hosts, err := r.hostsFor(ctx, org, connector, c)
+	if err != nil {
+		return nil, err
+	}
+	out := &mailSetup{scrub: scrub, hosts: hosts}
 	// the password: exactly one secret auth field
 	pw, _ := spec["password"].(string)
 	m := placeholder.FindStringSubmatch(pw)
@@ -197,20 +202,17 @@ func (s *mailSetup) server(c map[string]any, connector, op string) (mail.Server,
 	if srv.Host == "" {
 		return srv, fmt.Errorf("%w: %s has no %s server host", ErrNeedsAuth, connector, map[string]string{"send": "send", "fetch": "receive"}[op])
 	}
-	_, declared := c["hosts"].([]any)
-	if !declared {
-		_, declared = meta.AsMap(c["experimental"])["hosts"].([]any)
-	}
-	if declared && !allowedHosts(c)[srv.Host] {
+	if _, declared := meta.HostsDeclared(c); declared && !s.hosts.allowed[srv.Host] {
 		return srv, fmt.Errorf("%w: %s may not send its password to %s", ErrHostRefused, connector, srv.Host)
 	}
 	return srv, nil
 }
 
-// mailOptions dials through the egress policy (a company connector always as public), with the test TLS roots.
-func (rt *Runtime) mailOptions(connector, hello string) mail.Options {
+// mailOptions dials through the egress policy (a company connector, and a server from an any_domain pattern, always as
+// public: contract 0082 §4), with the test TLS roots.
+func (rt *Runtime) mailOptions(connector, hello string, anyDomain bool) mail.Options {
 	e := rt.Egress
-	if meta.IsCompanyConnector(connector) {
+	if meta.IsCompanyConnector(connector) || anyDomain {
 		e = e.forCompany()
 	}
 	d := &net.Dialer{Timeout: 30 * time.Second}
@@ -359,7 +361,7 @@ func (rt *Runtime) mailFetch(ctx context.Context, org, connector string, s *mail
 	if n, ok := asInt(in["limit"]); ok && n > 0 && n < limit {
 		limit = n
 	}
-	opts := rt.mailOptions(connector, "")
+	opts := rt.mailOptions(connector, "", s.hosts.anyDomain[srv.Host])
 	var fetched []mail.Fetched
 	next := cursor
 	baseline := false
@@ -647,7 +649,7 @@ func (rt *Runtime) mailSend(ctx context.Context, org, connector string, s *mailS
 	if err != nil {
 		return nil, nil, bad("%v", err)
 	}
-	opts := rt.mailOptions(connector, domain)
+	opts := rt.mailOptions(connector, domain, s.hosts.anyDomain[srv.Host])
 	if err := mail.Send(ctx, srv, s.cred, s.from.Address, rcpts, raw, opts); err != nil {
 		return nil, nil, err
 	}

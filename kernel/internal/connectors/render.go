@@ -63,7 +63,10 @@ type Rendered struct {
 	stream []bodySeg
 	Secret bool
 	Host   string
-	scrub  *Scrubber
+	// AnyDomain: the host came from an any_domain pattern (contract 0082 §4), so the request dials through the public
+	// egress policy whatever the platform's policy is
+	AnyDomain bool
+	scrub     *Scrubber
 	// cert is the connector's client certificate (auth.tls, contract 0077 §3)
 	cert *clientCertRef
 	// http1: the request is sent over HTTP/1.1 only, because its signature names the version (contract 0085 §3)
@@ -478,8 +481,18 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if v, ok := authVals["access_token"]; ok && out.token == "" {
 		out.token = v // the action names the token itself (Authorization: Zoho-oauthtoken {auth.access_token})
 	}
+	hosts, err := r.hostsFor(ctx, org, connector, c)
+	if err != nil {
+		return nil, err
+	}
+	// a URL that writes an account host pattern goes only to the host the org's value resolves to, secret or not
+	// (contract 0082 §6): a value that fails its pattern sends nothing
+	account := hosts.pattern(meta.URLHost(rawURL))
 	u, err := url.Parse(out.URL)
 	if err != nil || u.Host == "" {
+		if account {
+			return nil, hosts.refuse(connector, action, "")
+		}
 		return nil, fmt.Errorf("url %q does not render to an absolute URL", scrub.String(out.URL))
 	}
 	if body.present && out.Method != "GET" {
@@ -525,12 +538,73 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			return nil, fmt.Errorf("%w: %s.%s runs in environment %s and may not call %s", ErrEnvironmentHost, connector, action, env.Name, out.Host)
 		}
 	}
-	if carries {
-		if u.Scheme != "https" {
+	out.AnyDomain = hosts.anyDomain[out.Host]
+	if carries || account {
+		if carries && u.Scheme != "https" {
 			return nil, fmt.Errorf("%w: %s.%s sends a secret over %s", ErrHostRefused, connector, action, u.Scheme)
 		}
-		if !allowedHosts(c)[out.Host] {
-			return nil, fmt.Errorf("%w: %s.%s may not send a secret to %s", ErrHostRefused, connector, action, out.Host)
+		if !hosts.allowed[out.Host] {
+			return nil, hosts.refuse(connector, action, out.Host)
+		}
+	}
+	return out, nil
+}
+
+// hostSet is where a request of a connector may go for one org (contract 0017 §5, 0082 §6): the fixed hosts, and each
+// account host pattern resolved with the org's value.
+type hostSet struct {
+	allowed   map[string]bool
+	anyDomain map[string]bool // resolved from an any_domain pattern (contract 0082 §4)
+	templates map[string]bool // the patterns' host templates ({auth.subdomain}.zendesk.com)
+	invalid   []string        // why a value did not resolve, for the refusal
+}
+
+// pattern reports whether a URL's host template is one of the connector's account host patterns.
+func (h hostSet) pattern(template string) bool {
+	return strings.Contains(template, "{") && h.templates[template]
+}
+
+func (h hostSet) refuse(connector, action, host string) error {
+	if host == "" {
+		host = "an account host that does not render"
+	}
+	if len(h.invalid) > 0 {
+		return fmt.Errorf("%w: %s.%s may not send to %s (%s)", ErrHostRefused, connector, action, host, strings.Join(h.invalid, "; "))
+	}
+	return fmt.Errorf("%w: %s.%s may not send a secret to %s", ErrHostRefused, connector, action, host)
+}
+
+// hostsFor resolves the connector's hosts: for one org. Without hosts: it is the hosts the connector's own URLs name
+// (allowedHosts). A pattern whose field is unset or whose value fails the pattern adds nothing (contract 0082 §2).
+func (r *Resolver) hostsFor(ctx context.Context, org, connector string, c map[string]any) (hostSet, error) {
+	out := hostSet{allowed: map[string]bool{}, anyDomain: map[string]bool{}, templates: map[string]bool{}}
+	if _, declared := meta.HostsDeclared(c); !declared {
+		out.allowed = allowedHosts(c)
+		return out, nil
+	}
+	for _, rule := range meta.HostRules(c) {
+		switch {
+		case !rule.Usable():
+		case rule.Fixed != "":
+			out.allowed[rule.Fixed] = true
+		default:
+			out.templates[rule.Template()] = true
+			val, have, err := r.authValue(ctx, org, connector, rule.Field)
+			if err != nil {
+				return out, err
+			}
+			if !have {
+				continue
+			}
+			host, err := rule.Resolve(val)
+			if err != nil {
+				out.invalid = append(out.invalid, err.Error())
+				continue
+			}
+			out.allowed[host] = true
+			if rule.AnyDomain {
+				out.anyDomain[host] = true
+			}
 		}
 	}
 	return out, nil
@@ -633,18 +707,15 @@ func fieldRequired(c map[string]any, field string) bool {
 	return true
 }
 
-// allowedHosts is hosts:, else the hosts the connector's own action URLs name after templating with the settings'
-// defaults (an input-templated host is never allowed to carry a secret).
+// allowedHosts is the fixed hosts of hosts: (account host patterns need the org's values: hostsFor), else the hosts
+// the connector's own action URLs name after templating with the settings' defaults (an input- or auth-templated host
+// is never allowed to carry a secret).
 func allowedHosts(c map[string]any) map[string]bool {
 	out := map[string]bool{}
-	declared, ok := c["hosts"].([]any)
-	if !ok {
-		declared, ok = meta.AsMap(c["experimental"])["hosts"].([]any)
-	}
-	if ok {
-		for _, h := range declared {
-			if s, ok := h.(string); ok {
-				out[strings.ToLower(s)] = true
+	if _, ok := meta.HostsDeclared(c); ok {
+		for _, rule := range meta.HostRules(c) {
+			if rule.Usable() && rule.Fixed != "" {
+				out[rule.Fixed] = true
 			}
 		}
 		return out

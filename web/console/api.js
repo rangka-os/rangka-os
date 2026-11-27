@@ -203,9 +203,22 @@
     var keys = Object.keys(l || {}).filter(function (k) { return l[k] != null && l[k] !== ""; });
     return "{" + keys.map(function (k) { return k + ": " + yamlScalar(l[k]); }).join(", ") + "}";
   }
-  /** The text of mappings/<name>.rk for a mapping object {name, label, description, source, target, key, fields}. */
-  function mappingText(m) {
-    var out = ["# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json", "name: " + m.name];
+  /** The comment lines at the top of a .rk text (after the $schema line, before the first key): kept on a rewrite. */
+  function leadingComments(text) {
+    var out = [], lines = String(text || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (/^#\s*yaml-language-server:/.test(l)) continue;
+      if (/^#/.test(l) || (l.trim() === "" && out.length)) { out.push(l); continue; }
+      break;
+    }
+    while (out.length && out[out.length - 1].trim() === "") out.pop();
+    return out;
+  }
+  /** The text of mappings/<name>.rk for a mapping object {name, label, description, source, target, key, fields}.
+   *  opts.comments: comment lines to keep under the $schema line (the file's own header). */
+  function mappingText(m, opts) {
+    var out = ["# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json"].concat((opts && opts.comments) || []).concat(["name: " + m.name]);
     if (m.label && Object.keys(m.label).length) out.push("label: " + yamlLabel(typeof m.label === "string" ? { id: m.label } : m.label));
     if (m.description && Object.keys(m.description).length) out.push("description: " + yamlLabel(typeof m.description === "string" ? { id: m.description } : m.description));
     var src = m.source || {};
@@ -226,7 +239,8 @@
 
   /* Demo mappings: the real kernel serves GET /api/v1/mappings from mappings/*.rk files. */
   var DEMO_MAPPINGS = [
-    { name: "hubspot_deal", label: { id: "Deal HubSpot jadi peluang" }, app: "pipeline", file: "modules/pipeline/mappings/hubspot_deal.rk",
+    { name: "hubspot_deal", label: { id: "Deal HubSpot jadi peluang" }, description: { id: "Deal yang berubah di HubSpot masuk sebagai peluang; tahapnya diterjemahkan." }, app: "pipeline",
+      header: ["# HubSpot deal_modified ke peluang (modul pipeline). Tahap HubSpot per pipeline: cek di Settings > Objects > Deals."], file: "modules/pipeline/mappings/hubspot_deal.rk",
       source: { connector: "hubspot", trigger: "deal_modified" }, connector_label: { id: "HubSpot CRM" }, target: "deal", key: "contact_person",
       source_fields: ["deal_ref", "hubspot_id", "modified_at", "archived", "deal_name", "amount", "stage", "pipeline", "close_date", "probability", "lost_reason", "owner_id"],
       fields: { contact_person: "source.hubspot_id", customer: "'CUST-0012'", deal_name: "source.deal_name", value: "source.amount", expected_close: "source.close_date", lost_reason: "source.lost_reason",
@@ -437,7 +451,7 @@
       if (m && site && site.parsed) { m = Object.assign(clone(m), site.parsed, { app: "site", file: site.path }); }
       return m;
     }
-    function demoMappingEntry(m) { var e = clone(demoMapping(m.name)); delete e.source_fields; delete e.sample; delete e.connector_label; return e; }
+    function demoMappingEntry(m) { var e = clone(demoMapping(m.name)); delete e.source_fields; delete e.sample; delete e.connector_label; delete e.header; return e; }
     function demoTargetFields(model) {
       return (((db.meta.models || {})[model] || {}).fields || []).filter(function (f) { return f.type !== "table" && !f.compute; }).map(function (f) {
         var o = { name: f.name, label: f.label, type: f.type, required: !!f.required && !f["default"], unique: !!f.unique, money: f.type === "currency" || f.money === true || f.stock === true };
@@ -452,7 +466,8 @@
       d.target_label = ((db.meta.models || {})[m.target] || {}).label;
       if (!d.connector_label) d.connector_label = ((db.meta.connectors || {})[m.source.connector] || {}).label || m.source.connector;
       d.site_path = "mappings/" + m.name + ".rk"; d.site_file = !!site;
-      d.text = site ? site.text : mappingText(m); d.sha = site ? site.sha : "demo-" + m.name;
+      d.text = site ? site.text : mappingText(m, { comments: m.header }); d.sha = site ? site.sha : "demo-" + m.name;
+      delete d.header;
       return d;
     }
     function demoMappingPreview(body) {
@@ -890,6 +905,7 @@
 
   RangkaConsoleAPI.layerOf = layerOf;
   RangkaConsoleAPI.mappingText = mappingText;
+  RangkaConsoleAPI.leadingComments = leadingComments;
   RangkaConsoleAPI.computeRisk = computeRisk;
   RangkaConsoleAPI.diffLines = diffLines;
   RangkaConsoleAPI.deriveDark = deriveDark;

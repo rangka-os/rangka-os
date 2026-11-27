@@ -1266,6 +1266,7 @@
   /** The mapping object as the file holds it, from the detail and the edited fields. */
   function mapDoc(d, fields) {
     var out = { name: d.name, label: d.label, source: d.source, target: d.target, fields: fields };
+    if (d.description && (typeof d.description === "string" || Object.keys(d.description).length)) out.description = d.description;
     if (d.key) out.key = d.key;
     return out;
   }
@@ -1409,7 +1410,7 @@
       miniTable(["Kolom " + (L(d.target_label) || d.target), "Nilai"], rows, "Tidak ada kolom yang terisi dari contoh ini."));
   }
   function MappingPropose(p) {
-    var d = p.d, text = API.mappingText(mapDoc(d, p.fields));
+    var d = p.d, comments = API.leadingComments(d.text), text = API.mappingText(mapDoc(d, p.fields), { comments: comments });
     var ts = useState("Ubah pemetaan " + (L(d.label) || d.name)), title = ts[0], setTitle = ts[1], rs = useState(""), reason = rs[0], setReason = rs[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
     function submit() {
@@ -1427,7 +1428,8 @@
         err ? h(R.Alert, { tone: "bad", title: err.title }, (err.items || []).map(function (x) { return (x.field ? x.field + ": " : "") + x.message; }).join(" · ")) : null,
         h(R.Field, { label: "Judul", required: true, value: title, onChange: function (e) { setTitle(e.target.value); } }),
         h(R.Textarea, { label: "Alasan", hint: "Kenapa pemetaan ini diubah. Dibaca penyetuju.", value: reason, onChange: function (e) { setReason(e.target.value); } }),
-        h("p", { className: "cn-note" }, d.site_file ? "Berkas perusahaan " : "Berkas baru ", mono(d.site_path), d.site_file ? " diganti." : " menggantikan pemetaan modul; berkas modul tidak diubah.", " Perubahan berlaku setelah disetujui dan diterapkan."),
+        h("p", { className: "cn-note" }, d.site_file ? "Berkas perusahaan " : "Berkas baru ", mono(d.site_path), d.site_file ? " diganti." : " menggantikan pemetaan modul; berkas modul tidak diubah.", " Perubahan berlaku setelah disetujui dan diterapkan.",
+          " Catatan di awal berkas ikut disimpan; catatan di antara pasangan kolom tidak."),
         h(DiffView, { path: d.site_path, before: d.site_file ? d.text : "", after: text, showPath: true })));
   }
   /* ================================================================ Organisations */

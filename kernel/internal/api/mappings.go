@@ -71,7 +71,7 @@ func mappingEntry(reg *meta.Registry, m *meta.Mapping) map[string]any {
 	if app == "" {
 		app = "site"
 	}
-	return map[string]any{"name": m.Name, "label": m.Label, "file": m.File, "app": app, "source": src, "target": m.Target,
+	return map[string]any{"name": m.Name, "label": m.Label, "description": meta.LabelOf(m.Raw["description"]), "file": m.File, "app": app, "source": src, "target": m.Target,
 		"key": m.Key, "fields": m.Fields, "used_by": mappingUsedBy(reg, m.Name)}
 }
 

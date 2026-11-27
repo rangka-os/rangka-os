@@ -377,8 +377,12 @@ with sync_playwright() as pw:
             fail(f"{width} mapping editor: overflow {ov}")
         page.get_by_role("button", name="Usulkan perubahan").click()
         page.wait_for_selector(".rk-dialog .cn-diff tr.ins", timeout=5000)
-        if "contractsent: won" not in page.locator(".rk-dialog").inner_text():
+        dlg = page.locator(".rk-dialog").inner_text()
+        if "contractsent: won" not in dlg:
             fail(f"{width} mapping propose: the diff does not show the new value")
+        # review M2: the description and the file's header comment survive the rewrite
+        if "description: {id: 'Deal yang berubah di HubSpot" not in dlg or "# HubSpot deal_modified ke peluang" not in dlg:
+            fail(f"{width} mapping propose: the description or the header comment is dropped: {dlg[:600]!r}")
         page.locator(".rk-dialog .rk-btn-primary").click()
         page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
         page.wait_for_selector(".cn-diff tr.ins", timeout=5000)

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
@@ -51,6 +52,8 @@ type Runtime struct {
 	certTransports certCache
 	// http1Transports speak HTTP/1.1 only, one per guarded transport (contract 0085 §3)
 	http1Transports transportCache
+	// flights holds one mutex per org|connector: one OAuth2 token request at a time in this instance (contract 0084 §4)
+	flights sync.Map
 }
 
 // maxResponse is how much of a vendor's answer the kernel reads; stored responses are cut to 4 KB after scrubbing.
@@ -146,30 +149,27 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if mailOp(a) != "" { // a mail action (contract 0068)
 		return rt.callMail(ctx, org, connector, action, c, a, input)
 	}
-	req, err := rt.Render(ctx, org, connector, action, input)
-	if err != nil {
-		return nil, rt.fail(ctx, org, connector, action, nil, err)
-	}
-	hr, cl, err := rt.prepare(ctx, connector, c, req)
-	if err != nil {
-		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the request or transport will not change
-	}
-	start := time.Now()
-	resp, err := cl.Do(hr)
-	if err != nil {
-		if errors.Is(err, ErrRequestFile) {
-			// a file that could not be read while sending, or a file body redirected to another host: request_file,
-			// not retried (contract 0083 §7)
+	oauth := meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2"
+	var req *Rendered
+	var resp *http.Response
+	var start time.Time
+	for attempt := 0; ; attempt++ {
+		if req, err = rt.Render(ctx, org, connector, action, input); err != nil {
+			return nil, rt.fail(ctx, org, connector, action, nil, err)
+		}
+		start = time.Now()
+		if resp, err = rt.send(ctx, connector, c, req); err != nil {
 			return nil, rt.fail(ctx, org, connector, action, req, err)
 		}
-		if errors.Is(err, ErrEnvironmentHost) { // a redirect into another environment (contract 0079 §2), never retried
+		// an OAuth2 token the vendor refuses is replaced once and the request sent again (contract 0084 §4); the
+		// second answer stands
+		if resp.StatusCode != http.StatusUnauthorized || !oauth || attempt > 0 || req.token == "" {
+			break
+		}
+		resp.Body.Close()
+		if err := rt.obtainToken(ctx, org, connector, req.token); err != nil && !errors.Is(err, errNoOAuth) {
 			return nil, rt.fail(ctx, org, connector, action, req, err)
 		}
-		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
-			return nil, rt.fail(ctx, org, connector, action, req, err) // connector_host_private, not retried
-		}
-		return nil, rt.fail(ctx, org, connector, action, req, &CallError{Message: req.scrub.String(err.Error()), Retryable: !errors.Is(err, ErrHostRefused) && !errors.Is(err, ErrEgressRefused),
-			Duration: time.Since(start)})
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
@@ -236,6 +236,31 @@ func (rt *Runtime) prepare(ctx context.Context, connector string, c map[string]a
 		}
 	}
 	return hr, cl, nil
+}
+
+// send prepares and sends a rendered request. A transport failure comes back as the error the queue sees.
+func (rt *Runtime) send(ctx context.Context, connector string, c map[string]any, req *Rendered) (*http.Response, error) {
+	hr, cl, err := rt.prepare(ctx, connector, c, req)
+	if err != nil {
+		return nil, err // not retried: the request or transport will not change
+	}
+	start := time.Now()
+	resp, err := cl.Do(hr)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRequestFile):
+			// a file that could not be read while sending, or a file body redirected to another host: request_file,
+			// not retried (contract 0083 §7)
+			return nil, err
+		case errors.Is(err, ErrEnvironmentHost): // a redirect into another environment (contract 0079 §2), never retried
+			return nil, err
+		case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
+			return nil, err // connector_host_private, not retried
+		}
+		return nil, &CallError{Message: req.scrub.String(err.Error()), Retryable: !errors.Is(err, ErrHostRefused) && !errors.Is(err, ErrEgressRefused),
+			Duration: time.Since(start)}
+	}
+	return resp, nil
 }
 
 // gate runs before anything is sent, once per call. A catalogue connector only refreshes its OAuth2 token when due.
@@ -399,6 +424,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "request_file"
 	case errors.Is(err, ErrRequestBody):
 		code = "request_body"
+	case errors.Is(err, ErrTokenUnavailable):
+		code, permanent = "oauth2_token_unavailable", false
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}

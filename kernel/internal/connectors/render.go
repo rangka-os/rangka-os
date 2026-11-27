@@ -70,6 +70,8 @@ type Rendered struct {
 	http1 bool
 	// Environment is the connector environment the request was rendered for (contract 0079 §2); "" without any.
 	Environment string
+	// token is the OAuth2 access token the request carries, so a 401 refreshes only that token (contract 0084 §4)
+	token string
 }
 
 // Resolver reads a connector's settings and auth values for an org.
@@ -456,6 +458,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			return nil, fmt.Errorf("%w: %s.access_token is not set", ErrNeedsAuth, connector)
 		}
 		out.Headers["Authorization"] = "Bearer " + v
+		out.token = v
 		carries = true
 	}
 	// auth.tls: the client certificate goes on the TLS connection (contract 0077 §3)
@@ -466,6 +469,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 		out.cert = &clientCertRef{cert: cert, id: id, slot: org + "|" + connector}
 		carries = true
+	}
+	if v, ok := authVals["access_token"]; ok && out.token == "" {
+		out.token = v // the action names the token itself (Authorization: Zoho-oauthtoken {auth.access_token})
 	}
 	u, err := url.Parse(out.URL)
 	if err != nil || u.Host == "" {
@@ -583,7 +589,9 @@ func (r *Resolver) renderBasic(ctx context.Context, org, connector string, c, sp
 }
 
 // missingAuth lists the auth fields the connector needs that are not set for the org: every required field, and the
-// access token of an oauth2 connector. Render treats the same fields as ErrNeedsAuth when a request uses them.
+// access token of an oauth2 connector whose owner brings it (grant refresh_token; with client_credentials and
+// jwt_bearer the kernel obtains it, contract 0084 §3). Render treats the same fields as ErrNeedsAuth when a request
+// uses them.
 func (r *Resolver) missingAuth(ctx context.Context, org, connector string, c map[string]any) ([]string, error) {
 	var out []string
 	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
@@ -597,7 +605,7 @@ func (r *Resolver) missingAuth(ctx context.Context, org, connector string, c map
 			out = append(out, n)
 		}
 	}
-	if meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2" {
+	if meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2" && !kernelObtains(c) {
 		if _, have, err := r.authValue(ctx, org, connector, "access_token"); err != nil {
 			return nil, err
 		} else if !have {

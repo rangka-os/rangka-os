@@ -14,6 +14,7 @@ auth:
     - {name: client_id, label: {id: Client ID}}
     - {name: client_secret, label: {id: Client secret}, secret: true}
     - {name: access_token, label: {id: Access token}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}}
 actions:
   - name: me
     label: {id: Saya}

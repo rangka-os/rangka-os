@@ -9,8 +9,9 @@
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:17:5  error  account_host_pattern  hosts/9  any_domain pattern "{auth.site}.example.com" must be exactly {auth.<field>}, without labels: the value is the whole host (contract 0082 §4)
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:18:5  error  account_host_suffix  hosts/10  host pattern "{auth.sub}.pages.github.io" must end in a fixed domain of the vendor (at least two labels ending in a top-level domain, no all-numeric label, not a public or shared suffix such as co.id or github.io, not a private name) (contract 0082 §3)
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:19:5  error  account_host_suffix  hosts/11  host pattern "{auth.sub}.1.2" must end in a fixed domain of the vendor (at least two labels ending in a top-level domain, no all-numeric label, not a public or shared suffix such as co.id or github.io, not a private name) (contract 0082 §3)
+../../broken-account-hosts/connectors/token_bad/connector.rk:17:7  error  oauth2_field_not_secret  auth/fields/5  auth field "refresh_token" of an oauth2 connector must be secret: true: the kernel sends and stores it as a credential (contract 0017 §8, 0082 §5)
 ../../broken-account-hosts/connectors/token_bad/connector.rk:10:14  error  secret_misplaced  auth/token_url  auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)
 ../../broken-account-hosts/connectors/token_bad/connector.rk:10:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.example.org, which is not in hosts ({auth.sub}.example.com) (contract 0017 §5, 0082 §1)
 ../../broken-account-hosts/site/connectors/x_store/connector.rk:7:5  error  account_host_company  hosts/0  company connector "x_store" cannot use any_domain: only a reviewed catalogue connector may send keys to a domain the owner types (contract 0082 §4)
 
-13 error(s), 1 warning(s)
+14 error(s), 1 warning(s)

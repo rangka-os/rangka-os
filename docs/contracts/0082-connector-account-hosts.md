@@ -69,10 +69,13 @@ The kernel checks a value against its pattern before anything is sent, and the A
 | --- | --- | --- |
 | `host_wildcard` | error | a `hosts:` entry has `*` |
 | `account_host_pattern` | error | a malformed pattern: not exactly one `{auth.<field>}` placeholder at the start, a placeholder of another kind (`{input.x}`, `{settings.x}`), bad characters, `labels` outside 1..4, `any_domain` with text around the placeholder or with `labels` |
-| `account_host_suffix` | error | the suffix has fewer than two labels, does not end in a letters-only top-level label, has an all-numeric label (so no value makes an IP-like host such as `10.0.1.2`), is a private name (`HostPrivate`, 0033 §2), is a public suffix (a two-label suffix whose first label is one of `ac co com edu go gov mil ne net or org sch web` under a two-letter country code: `co.id`, `co.uk`, `com.au`), or ends in a shared registrable domain where anyone gets a name of their own (a short list in `meta.sharedSuffixes`: `github.io`, `gitlab.io`, `pages.dev`, `vercel.app`, `herokuapp.com`, `eu.org`, `ltd.uk`, `com.br`, `nip.io`, ...). This is a denylist, not the full Public Suffix List: the suffix is still reviewed like any `hosts:` entry. The value's own labels may be all digits (account numbers such as `1234567.suitetalk.api.netsuite.com`): under a lettered vendor suffix that is never an address |
+| `account_host_suffix` | error | the suffix has fewer than two labels, does not end in a letters-only top-level label, has an all-numeric label (so no value makes an IP-like host such as `10.0.1.2`), is a private name (`HostPrivate`, 0033 §2), is a public suffix (a two-label suffix whose first label is one of `ac co com edu go gov mil ne net or org sch web` under a two-letter country code: `co.id`, `co.uk`, `com.au`), or ends in a shared registrable domain where anyone gets a name of their own (a short list in `meta.sharedSuffixes`: `github.io`, `gitlab.io`, `pages.dev`, `vercel.app`, `herokuapp.com`, `eu.org`, `ltd.uk`, `com.br`, `nip.io`, ...). It also lists cloud hosting where any customer names a site, bucket or distribution (`s3.amazonaws.com`,
+`azurewebsites.net`, `cloudfront.net`, `onrender.com`, `fly.dev`, `trycloudflare.com`, ...); a vendor whose own API
+lives under such a suffix (an S3 connector) uses a fixed regional host and the bucket in the path. This is a denylist, not the full Public Suffix List: the suffix is still reviewed like any `hosts:` entry. The value's own labels may be all digits (account numbers such as `1234567.suitetalk.api.netsuite.com`): under a lettered vendor suffix that is never an address |
 | `account_host_field` | error | the placeholder names no auth field, a secret field, a `generate: true` field or a field with `required: false` |
 | `account_host_company` | error | a company connector (`x_`, 0033) uses `any_domain` |
 | `account_host_any_domain` | warning | `any_domain: true` (kept visible in review, like `secret_in_query`) |
+| `oauth2_field_not_secret` | error | an `oauth2` connector's `access_token`, `refresh_token` or `client_secret` field without `secret: true` (§5: only secrets are bound to the account) |
 | `secret_host_undeclared` | error | (0017, extended) a templated `auth.token_url` whose host is not exactly one of the patterns in `hosts:` (or, for a fixed host with a tenant in the path, not one of the fixed hosts) |
 
 A fixed host in an action URL is matched as before. A templated action host (`{auth.x}`, `{input.x}`) is still left to
@@ -100,7 +103,17 @@ An **account field** is an auth field named by a pattern in `hosts:`, or a non-s
 (a tenant in its path: the host is the vendor's, but the tenant decides whose token endpoint gets the client secret).
 
 **Every secret is bound to the account it was entered for.** Under the `db` driver each `rk_secrets` row carries
-`account`: one `field=value` line per account field (values lower case) at the moment it was written.
+`account`: a JSON list of `[field, value]` pairs of the account fields, values lower case (host names are
+case-insensitive; a `token_url` tenant is compared lower-cased too, so a case-only change of a tenant keeps the
+keys, and a vendor whose tenant path is case-sensitive is not distinguished by case).
+- **A person's key is bound to the account the person saw.** `GET …/auth` answers `account`, an opaque fingerprint
+  (hex SHA-256 of the binding; null for a connector without account fields). `PUT …/auth/<secret field>` of a
+  connector with account fields must send it back as `expect_account`:
+  - without it, `428 account_expected` (an old client cannot skip the check);
+  - when the account changed since the form was read (a person with `connector_auth` re-pointed the host while the
+    owner pasted the key), `409 account_host_changed`, and nothing is stored.
+  The Console sends it with every secret and reloads the keys on either answer, so the owner sees where a key would
+  go now. The check runs under the account lock, against the account read uncached, like the OAuth2 store below.
 - At send time the kernel reads the account fields once per request, uncached, and uses that one snapshot for the
   URL, the allowed hosts and the secrets: a secret whose `account` differs from the snapshot counts as unset, so the
   call is `connector_needs_auth` (permanent) and nothing is sent. The same holds for the OAuth2 refresh (its
@@ -114,10 +127,12 @@ An **account field** is an auth field named by a pattern in `hosts:`, or a non-s
 and read the account fields uncached inside it:
 - `PUT …/auth/<account field>` refuses a value that fails §2 or §4 with `400 account_host_invalid`. When the field
   had a value and the new one differs (compared lower-cased), it deletes every version of the connector's secret
-  fields for that org (not `generate: true` ones) in the same transaction and audits `secret.delete` for each with
+  fields for that org (`generate: true` ones included: they belong to the old account too) in the same transaction and audits `secret.delete` for each with
   `reason: account_host_changed`. Whoever points the connector somewhere else enters the new account's keys.
 - `DELETE …/auth/<account field>` deletes the secret fields the same way.
 - `PUT …/auth/<secret field>` while an account field is unset is `409 account_host_first`.
+- The validators require `secret: true` on an `oauth2` connector's `access_token`, `refresh_token` and
+  `client_secret` (`oauth2_field_not_secret`): only secret fields are bound and dropped.
 
 **Caches and several instances (0040).** Account fields are never cached. Other values stay in the per-instance
 5-minute cache (0017 §6) together with their `account`, and a read that began before a set or delete does not put its

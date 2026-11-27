@@ -22,6 +22,16 @@ func (v *validator) accountHosts(cn string, d *rk.Doc, c map[string]any) {
 			}
 		}
 	}
+	// an OAuth2 connector's credentials are secrets: bound to the account, scrubbed, never shown (contract 0082 §5)
+	if asMap(c["auth"])["type"] == "oauth2" {
+		for i, x := range asList(asMap(c["auth"])["fields"]) {
+			f := asMap(x)
+			n, _ := f["name"].(string)
+			if (n == "access_token" || n == "refresh_token" || n == "client_secret") && f["secret"] != true {
+				v.rep.extra("error", d.Path, fmt.Sprintf("auth/fields/%d", i), "oauth2_field_not_secret", fmt.Sprintf(`auth field "%s" of an oauth2 connector must be secret: true: the kernel sends and stores it as a credential (contract 0017 §8, 0082 §5)`, n))
+			}
+		}
+	}
 	hosts, declared := c["hosts"].([]any)
 	var usable []HostRule
 	for i, x := range hosts {

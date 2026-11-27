@@ -49,7 +49,10 @@ var publicSLD = map[string]bool{"ac": true, "co": true, "com": true, "edu": true
 var sharedSuffixes = []string{"github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app",
 	"herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "glitch.me",
 	"ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org", "nip.io", "sslip.io", "eu.org", "ltd.uk", "plc.uk",
-	"me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id"}
+	"me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id",
+	// cloud hosting where any customer names a site, bucket or distribution (review round 2)
+	"s3.amazonaws.com", "azurewebsites.net", "cloudfront.net", "onrender.com", "fly.dev", "trycloudflare.com",
+	"railway.app", "deno.dev", "repl.co", "surge.sh", "azurestaticapps.net", "elasticbeanstalk.com"}
 
 // sharedSuffix reports whether suffix is, or ends in, a shared registrable domain.
 func sharedSuffix(suffix string) bool {

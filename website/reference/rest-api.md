@@ -498,6 +498,10 @@ non-secret field (a host field):
   `secret.delete` with `reason: account_host_changed`): the keys of one account never go to another.
   `DELETE …/auth/<host field>` deletes them too.
 - `PUT …/auth/<secret field>` while a host field is unset answers `409 account_host_first`.
+- `GET …/auth` answers `account`, a fingerprint of the account the keys are for (null without host fields). A
+  `PUT …/auth/<secret field>` of such a connector sends it back: `{"value": "…", "expect_account": "<account>"}`.
+  Without it the answer is `428 account_expected`; when the host changed since the GET, `409 account_host_changed`
+  and nothing is stored.
 - Each secret is bound to the account it was entered for (the host fields, and a tenant named in `auth.token_url`).
   A call sends it only while those fields still hold the same values, read uncached for each request; otherwise the
   call is `connector_needs_auth`. An OAuth2 refresh that finishes after the account changed stores nothing.

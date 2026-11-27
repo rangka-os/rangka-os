@@ -1745,7 +1745,9 @@ TLD_RE = re.compile(r"[a-z]{2,63}")
 SHARED_SUFFIXES = ["github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app",
                    "herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "glitch.me",
                    "ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org", "nip.io", "sslip.io", "eu.org", "ltd.uk", "plc.uk",
-                   "me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id"]
+                   "me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id",
+                   "s3.amazonaws.com", "azurewebsites.net", "cloudfront.net", "onrender.com", "fly.dev", "trycloudflare.com",
+                   "railway.app", "deno.dev", "repl.co", "surge.sh", "azurestaticapps.net", "elasticbeanstalk.com"]
 
 
 def shared_suffix(suffix):
@@ -1832,6 +1834,12 @@ def check_account_hosts(rep, p, cn, c):
     for f in auth.get("fields") if isinstance(auth.get("fields"), list) else []:
         if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] not in fields:
             fields[f["name"]] = f
+    # an OAuth2 connector's credentials are secrets: bound to the account, scrubbed, never shown (contract 0082 section 5)
+    if auth.get("type") == "oauth2":
+        for i, f in enumerate(auth.get("fields") if isinstance(auth.get("fields"), list) else []):
+            n = f.get("name") if isinstance(f, dict) else None
+            if n in ("access_token", "refresh_token", "client_secret") and f.get("secret") is not True:
+                rep.add("error", p, f"auth/fields/{i}", "oauth2_field_not_secret", f'auth field "{n}" of an oauth2 connector must be secret: true: the kernel sends and stores it as a credential (contract 0017 §8, 0082 §5)')
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
     usable = []
     for i, x in enumerate(hosts or []):

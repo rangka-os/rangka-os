@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: peluang_dari_hubspot
+label: {id: Deal HubSpot jadi peluang}
+on: hubspot.deal_modified
+steps:
+  - {map: hubspot_peluang, as: peluang}
+  - {map: hubspot_peluang_dibaca, from: event, if: "peluang.judul == ''"}
+idempotency: event.deal_ref

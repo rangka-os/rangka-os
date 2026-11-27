@@ -2558,7 +2558,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     conn_origin, conn_dup = {}, set()  # where each connector came from: "shared" directory or "site"
     app_overlays = {}  # <site>/custom/app.<app>.rk by app name (contract 0049)
     app_imports, site_imports, prints, letterheads, processes, screens = [], [], [], {}, [], []
-    portals = []
+    portals, mappings = [], []
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -2578,6 +2578,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_processes(rep, processes, name, a["dir"])
         load_screens(rep, screens, name, a["dir"])
         load_portals(rep, portals, name, a["dir"])
+        load_mappings(rep, mappings, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -2613,6 +2614,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             if d is not None:
                 sdocs["letterheads/" + org + ".rk" if org else "letterhead.rk"] = (p, d)
                 letterheads[org] = (p, d)
+        load_mappings(rep, mappings, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -2636,6 +2638,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                     conns[cn] = (p, d)
                     conn_origin[cn] = "site"
 
+    mapping_by = resolve_mappings(mappings)
     check_module_notices(rep, apps, allmodels, only)  # contract 0066 §1.1
     check_limit_scopes(rep, apps, allmodels, only)  # contract 0057 §5
     # flows
@@ -2664,7 +2667,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                          for t in conns[head][1].get("triggers", [])):
                     rep.add("warn", p, "on", "poll_action_missing", f'poll trigger {on} names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)')
         parens(rep, p, "if", f.get("if"))
-        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns)
+        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "")
         check_flow_notices(rep, p, app, f, apps, allmodels)  # contract 0066 §1.2, §6
 
     # imports
@@ -2717,6 +2720,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_processes(rep, V, allmodels, only, processes)
     check_screens(rep, V, apps, allmodels, only, screens, prints)
     check_portals(rep, V, apps, allmodels, only, portals, prints)
+    check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -2923,7 +2927,7 @@ def check_transition_step(rep, p, at, tr, allmodels):
         rep.add("error", p, f"{at}/to", "workflow_step_unknown", f'no auto transition of {mn} goes to "{to}"')
 
 
-def check_steps(rep, p, at, steps, allmodels, conns):
+def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
     if not isinstance(steps, list):
         return
     for i, st in enumerate(steps):
@@ -2949,7 +2953,8 @@ def check_steps(rep, p, at, steps, allmodels, conns):
                 rep.add("error", p, f"{w}/call", "unknown_connector", f'"{cn}" is not a connector{suggest(cn, conns)}')
             elif act not in [x.get("name") for x in conns[cn][1].get("actions", [])]:
                 rep.add("error", p, f"{w}/call", "unknown_action", f'connector {cn} has no action "{act}"')
-        for k in ("where", "if", "for_each"):
+        check_mapping_step(rep, p, w, st, mappings or {}, on)  # contract 0081 §3
+        for k in ("where", "if", "for_each", "from"):
             parens(rep, p, f"{w}/{k}", st.get(k))
         if isinstance(st.get("approve"), dict):
             parens(rep, p, f"{w}/approve/when", st["approve"].get("when"))
@@ -2957,7 +2962,7 @@ def check_steps(rep, p, at, steps, allmodels, conns):
             for fk in sorted(st["set"]):
                 parens(rep, p, f"{w}/set/{fk}", st["set"][fk])
         for k in ("then", "else", "do"):
-            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns)
+            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on)
         if isinstance(st.get("do"), list):
             no_pause(rep, p, f"{w}/do", st["do"])
 
@@ -5497,6 +5502,224 @@ def check_print_template(rep, p, raw, uroot):
             fh.read()
     except OSError:
         rep.add("error", p, "template", "template_missing", f'template file "{t}" does not exist')
+
+# ---------- connector field mappings (contract 0081 §3); mirrors kernel/internal/meta/validate_mapping.go
+MAPPING_NUMBER = {"int", "float", "currency", "percent", "rating", "money"}
+MAPPING_TEXT = {"data", "text", "select", "link", "date", "datetime", "phone"}
+CEL_TEXT_LIT = re.compile(r"""^(?:'([^'\\]*)'|"([^"\\]*)")$""")
+CEL_NUMBER_LIT = re.compile(r"^-?[0-9]+(?:\.[0-9]+)?$")
+MAPPING_SOURCE_REF = re.compile(r"\bsource\.([A-Za-z_][A-Za-z0-9_]*)")
+LITERAL_WORD = {"text": "text", "number": "a number", "bool": "true/false"}
+
+
+def load_mappings(rep, mappings, app, root):
+    """Mapping files (contract 0081 §1) in <root>/mappings of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "mappings")):
+        d = rep.load(p)
+        if d is not None:
+            mappings.append((app, st, p, d))
+
+
+def resolve_mappings(mappings):
+    """By name: a site mapping replaces a unit's; of two units the first keeps the name."""
+    out = {}
+    for m in mappings:
+        old = out.get(m[1])
+        if old is None or (m[0] == "" and old[0] != ""):
+            out[m[1]] = m
+    return out
+
+
+def mapping_source(d):
+    """(is_trigger, "<connector>.<trigger or action>") of a mapping's source."""
+    src = d.get("source") if isinstance(d, dict) and isinstance(d.get("source"), dict) else {}
+    s = lambda k: src.get(k) if isinstance(src.get(k), str) else ""
+    trig = s("trigger")
+    return trig != "", s("connector") + "." + (trig if trig else s("action"))
+
+
+def connector_source_fields(c, trigger, action):
+    """The declared keys (file order) of a trigger's emit: or an action's output:, or None."""
+    lst, key, name = ("triggers", "emit", trigger) if trigger else ("actions", "output", action)
+    for x in c.get(lst, []) if isinstance(c.get(lst), list) else []:
+        if isinstance(x, dict) and x.get("name") == name:
+            return list(x[key]) if isinstance(x.get(key), dict) else None
+    return None
+
+
+def cel_literal(expr):
+    e = expr.strip()
+    m = CEL_TEXT_LIT.match(e)
+    if m:
+        return "text", (m.group(1) or "") + (m.group(2) or "")
+    if CEL_NUMBER_LIT.match(e):
+        return "number", e
+    if e in ("true", "false"):
+        return "bool", e
+    return None, None
+
+
+def yaml_literal(v):
+    if isinstance(v, str):
+        return "text", v
+    if isinstance(v, bool):
+        return "bool", str(v).lower()
+    if isinstance(v, (int, float)):
+        return "number", str(v)
+    return None, None
+
+
+def mapping_options(target, f, overlays):
+    out = [o["value"] for o in f.get("options", []) if isinstance(o, dict) and isinstance(o.get("value"), str)] if isinstance(f.get("options"), list) else []
+    o = overlays.get(target, (None, None))[1]
+    if isinstance(o, dict) and o.get("model") == target and isinstance(o.get("options"), dict):
+        extra = o["options"].get(f.get("name"))
+        out += [x["value"] for x in extra if isinstance(x, dict) and isinstance(x.get("value"), str)] if isinstance(extra, list) else []
+    return out
+
+
+def check_mappings(rep, V, allmodels, only, mappings, conns, overlays):
+    seen = {}
+    for app, stem, p, d in mappings:
+        first, dup = None, False
+        if app != "":
+            dup = stem in seen
+            first = seen.get(stem)
+            if not dup:
+                seen[stem] = app
+        if only and app not in only:
+            continue
+        if dup:
+            rep.add("error", p, "(root)", "duplicate_mapping", f'mapping "{stem}" is already shipped by {first}; a site file mappings/{stem}.rk may replace it, a second unit may not')
+            continue
+        check_mapping(rep, V, allmodels, stem, p, d, conns, overlays)
+
+
+def check_mapping(rep, V, allmodels, stem, p, d, conns, overlays):
+    schema_errors(rep, V, "mapping", p, d)
+    if not isinstance(d, dict):
+        return
+    if d.get("name") != stem:
+        rep.add("error", p, "name", "name_mismatch", f'mapping name "{d.get("name")}" must match the file name "{stem}"')
+    declared, src = None, d.get("source")
+    if isinstance(src, dict) and conns and isinstance(src.get("connector"), str):
+        cn = src["connector"]
+        trig, act = src.get("trigger"), src.get("action")
+        if cn not in conns:
+            rep.add("error", p, "source/connector", "unknown_connector", f'"{cn}" is not a connector{suggest(cn, sorted(conns))}')
+        elif isinstance(trig, str):
+            c = conns[cn][1]
+            if trig not in [t.get("name") for t in c.get("triggers", []) if isinstance(t, dict)] if isinstance(c, dict) and isinstance(c.get("triggers"), list) else True:
+                rep.add("error", p, "source/trigger", "unknown_trigger", f'connector {cn} has no trigger "{trig}"')
+            else:
+                declared = connector_source_fields(c, trig, "")
+        elif isinstance(act, str):
+            c = conns[cn][1]
+            if act not in [t.get("name") for t in c.get("actions", []) if isinstance(t, dict)] if isinstance(c, dict) and isinstance(c.get("actions"), list) else True:
+                rep.add("error", p, "source/action", "unknown_action", f'connector {cn} has no action "{act}"')
+            else:
+                declared = connector_source_fields(c, "", act)
+    target = d.get("target")
+    if not isinstance(target, str):
+        return
+    if target not in allmodels:
+        rep.add("error", p, "target", "unknown_model", f'"{target}" is not a model{suggest(target, sorted(allmodels))}')
+        return
+    tm = allmodels[target][2]
+    fmap = {}
+    for f in tm.get("fields", []) if isinstance(tm.get("fields"), list) else []:
+        if isinstance(f, dict) and "name" in f:
+            fmap[str(f["name"])] = f
+    fields = d.get("fields") if isinstance(d.get("fields"), dict) else None
+    source_name = mapping_source(d)[1]
+
+    def refs(where, expr):
+        if not isinstance(expr, str):
+            return
+        parens(rep, p, where, expr)
+        if declared is None:
+            return
+        for ref in dict.fromkeys(MAPPING_SOURCE_REF.findall(expr)):
+            if ref not in declared:
+                rep.add("error", p, where, "mapping_source_field", f'"{ref}" is not a field of {source_name}{suggest(ref, sorted(declared))}')
+
+    def literal(where, fk, f, val, expr):
+        kind, lit = yaml_literal(val)
+        if isinstance(val, str) and expr:
+            kind, lit = cel_literal(val)
+        if kind is None:
+            return
+        t = f.get("type") if isinstance(f.get("type"), str) else ""
+        fits = True
+        if t in MAPPING_NUMBER:
+            fits = kind == "number"
+        elif t == "check":
+            fits = kind == "bool"
+        elif t in MAPPING_TEXT:
+            fits = kind == "text"
+        if not fits:
+            rep.add("error", p, where, "mapping_field_type", f'"{fk}" is a {t} field: {LITERAL_WORD[kind]} does not fit')
+            return
+        if kind == "text" and t == "select":
+            opts = mapping_options(target, f, overlays)
+            if opts and lit not in opts:
+                rep.add("error", p, where, "mapping_option", f'"{lit}" is not an option of {fk} ({", ".join(opts)})')
+
+    for fk in sorted(fields or {}):
+        w = "fields/" + fk
+        val = fields[fk]
+        f = fmap.get(fk)
+        writable = f is not None
+        if f is None:
+            rep.add("error", p, w, "unknown_field", f'"{fk}" is not a field of {target}')
+        elif f.get("type") == "table" or f.get("compute"):
+            rep.add("error", p, w, "mapping_field_type", f'"{fk}" is a {"table" if f.get("type") == "table" else "computed"} field: a mapping cannot write it')
+            writable = False
+        if isinstance(val, dict):
+            refs(w + "/from", val.get("from"))
+        else:
+            refs(w, val)
+        if not writable:
+            continue
+        if isinstance(val, dict):
+            values = val.get("values") if isinstance(val.get("values"), dict) else {}
+            for k in sorted(values):
+                literal(f"{w}/values/{k}", fk, f, values[k], False)
+            if "default" in val:
+                literal(w + "/default", fk, f, val["default"], False)
+            continue
+        literal(w, fk, f, val, True)
+    key = d.get("key")
+    if isinstance(key, str):
+        if key not in fmap:
+            rep.add("error", p, "key", "unknown_field", f'"{key}" is not a field of {target}')
+        elif key not in (fields or {}):
+            rep.add("error", p, "key", "mapping_key", f'key "{key}" is not one of the mapped fields')
+        elif fmap[key].get("unique") is not True:
+            rep.add("warn", p, "key", "mapping_key_unique", f'key "{key}" is not unique: true on {target}; two records may share it and the first found is updated')
+    if fields is not None:
+        done = set()
+        for f in tm.get("fields", []) if isinstance(tm.get("fields"), list) else []:
+            n = f.get("name") if isinstance(f, dict) else None
+            if not isinstance(n, str) or n in done:
+                continue
+            done.add(n)
+            if n in fields or f.get("required") is not True or f.get("default") or f.get("compute") or f.get("type") == "table":
+                continue
+            rep.add("error", p, "fields", "mapping_required", f'required field "{n}" of {target} is not mapped: a new record would be refused')
+
+
+def check_mapping_step(rep, p, w, st, mappings, on):
+    name = st.get("map")
+    if not isinstance(name, str):
+        return
+    m = mappings.get(name)
+    if m is None:
+        rep.add("error", p, f"{w}/map", "unknown_mapping", f'"{name}" is not a mapping{suggest(name, sorted(mappings))}')
+        return
+    is_trig, source = mapping_source(m[3])
+    if "from" not in st and (not is_trig or on != source):
+        rep.add("error", p, f"{w}/map", "mapping_source_mismatch", f'mapping {name} reads {source} but this flow runs on {on or "no connector trigger"}; add from: or use a mapping of that trigger')
 
 
 if __name__ == "__main__":

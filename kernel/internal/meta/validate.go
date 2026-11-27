@@ -34,6 +34,7 @@ func ValidateOpts(o Options, only []string, schemas *schema.Set) (*Registry, *Re
 	v.validateProcesses()
 	v.validateScreens()
 	v.validatePortals()
+	v.validateMappings()
 	reg.applyOverlays()
 	reg.applyAppOverlays()
 	return reg, rep
@@ -44,6 +45,8 @@ type validator struct {
 	rep  *Report
 	S    *schema.Set
 	only map[string]bool
+	// flowOn is the on: of the flow whose steps are being checked (a map: step reads its event, contract 0081 §3)
+	flowOn string
 }
 
 func (v *validator) skip(app string) bool { return len(v.only) > 0 && !v.only[app] }

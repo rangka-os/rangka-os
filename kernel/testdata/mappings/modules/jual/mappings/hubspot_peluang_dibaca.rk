@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: hubspot_peluang_dibaca
+label: {id: Deal HubSpot yang dibaca ulang}
+source: {connector: hubspot, action: get_deal}
+target: peluang
+fields:
+  judul: "source.deal_name != null ? source.deal_name : 'Tanpa judul'"
+  catatan: "'Dibaca ulang ' + today()"

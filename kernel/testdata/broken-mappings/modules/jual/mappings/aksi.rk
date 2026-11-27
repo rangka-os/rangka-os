@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: aksi
+source: {connector: hubspot, action: get_nothing}
+target: kesempatan
+fields:
+  judul: source.deal_name

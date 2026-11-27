@@ -250,6 +250,33 @@
         },
         {
           "type": "object",
+          "title": "map",
+          "description": "Apply a mapping (contract 0081): create the target record, or update the one its key finds",
+          "required": [
+            "map"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "map": {
+              "$ref": "model.json#/$defs/name",
+              "description": "A mapping (mappings/<name>.rk)"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "from": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "The source object; event by default"
+            },
+            "as": {
+              "$ref": "model.json#/$defs/name",
+              "description": "Variable that holds the record created or updated"
+            }
+          }
+        },
+        {
+          "type": "object",
           "title": "call",
           "description": "",
           "required": [

@@ -32,6 +32,7 @@ type Registry struct {
 	Processes        map[string]*Process // processes by name (contract 0014); a site process replaces a unit's one
 	Screens          map[string]*Screen  // work screens by name (contract 0030); the first unit that ships a name keeps it
 	Portals          map[string]*Portal  // portal pages by name (contract 0073); the first unit that ships a name keeps it
+	Mappings         map[string]*Mapping // connector field mappings by name (contract 0081); a site mapping replaces a unit's one
 	Orgs             map[string]*OrgDoc  // config.rk orgs: by org id
 	ConnectorsDir    string
 	connectorFiles   map[string]string // connector name -> absolute path of the loaded file
@@ -43,6 +44,7 @@ type Registry struct {
 	processFiles     []*Process // every loaded process file, units first (validation)
 	screenFiles      []*Screen  // every loaded screen file, in unit order (validation)
 	portalFiles      []*Portal  // every loaded portal page file, in unit order (validation)
+	mappingFiles     []*Mapping // every loaded mapping file, units first, then the site (validation)
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
@@ -318,6 +320,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadProcesses(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadScreens(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadPortals(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadMappings(ld, a.Name, a.Dir, a.Prefix+"/")
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -365,6 +368,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 	r.resolveInstalled()
 	r.resolvePrints()
 	r.resolveProcesses()
+	r.resolveMappings()
 	return r
 }
 
@@ -506,6 +510,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadPrints(ld, "", dir, "")
 	r.loadProcesses(ld, "", dir, "")
 	loadLetterheads(dir, ld, s, r)
+	r.loadMappings(ld, "", dir, "")
 	return s
 }
 

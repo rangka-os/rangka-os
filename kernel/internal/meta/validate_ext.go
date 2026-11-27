@@ -126,7 +126,9 @@ func (v *validator) more() {
 			}
 		}
 		v.parens(p, "if", f.Raw["if"])
+		v.flowOn, _ = f.Raw["on"].(string)
 		v.steps(p, "steps", f.Raw["steps"], all)
+		v.flowOn = ""
 		v.flowNotices(p, f, all) // contract 0066 §1.2, §6
 	}
 	v.imports(all, false)
@@ -310,7 +312,8 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.rep.extra("error", p, w+"/call", "unknown_action", fmt.Sprintf(`connector %s has no action "%s"`, cn, act))
 			}
 		}
-		for _, k := range []string{"where", "if", "for_each"} {
+		v.mappingStep(p, w, st) // contract 0081 §3
+		for _, k := range []string{"where", "if", "for_each", "from"} {
 			v.parens(p, w+"/"+k, st[k])
 		}
 		if ap, ok := st["approve"].(map[string]any); ok {

@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: mentah
+source: {connector: hubspot, action: search_deals}
+target: peluang
+fields:
+  judul: source.apa_saja

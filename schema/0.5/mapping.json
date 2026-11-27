@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json",
+  "title": "Rangka connector field mapping",
+  "description": "Which field of a connector's trigger event (or action output) goes into which field of a model, with value maps and an upsert key: mappings/<name>.rk in a module, an app or the site (contract 0081). Flows apply it with a map: step.",
+  "type": "object",
+  "required": ["name", "source", "target", "fields"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "name": {"$ref": "model.json#/$defs/name"},
+    "label": {"$ref": "model.json#/$defs/label"},
+    "description": {"$ref": "model.json#/$defs/description"},
+    "source": {
+      "type": "object",
+      "description": "The connector and its trigger (the event's emit: keys are the source fields) or action (its output: keys)",
+      "required": ["connector"],
+      "additionalProperties": false,
+      "properties": {
+        "connector": {"$ref": "model.json#/$defs/name"},
+        "trigger": {"$ref": "model.json#/$defs/name"},
+        "action": {"$ref": "model.json#/$defs/name"}
+      },
+      "oneOf": [{"required": ["trigger"]}, {"required": ["action"]}]
+    },
+    "target": {"$ref": "model.json#/$defs/name", "description": "The model a record is created or updated in"},
+    "key": {"$ref": "model.json#/$defs/name", "description": "A mapped target field that finds the record again: equal value → update, none → create"},
+    "fields": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "model.json#/$defs/name"},
+      "description": "target field → CEL over source, a literal number or true/false, or a value map",
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "string", "minLength": 1},
+          {"type": ["number", "boolean"]},
+          {"$ref": "#/$defs/value_map"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "value_map": {
+      "type": "object",
+      "required": ["from", "values"],
+      "additionalProperties": false,
+      "description": "The vendor's value (from, CEL) looked up as text in values; no match gives default, else the field is left out",
+      "properties": {
+        "from": {"$ref": "model.json#/$defs/cel"},
+        "values": {"type": "object", "minProperties": 1, "additionalProperties": {"type": ["string", "number", "boolean"]},
+                   "description": "vendor value → Rangka value (an option value for a select field)"},
+        "default": {"type": ["string", "number", "boolean"], "description": "the Rangka value when nothing in values matches"}
+      }
+    }
+  }
+}

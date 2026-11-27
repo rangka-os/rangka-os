@@ -87,8 +87,8 @@ type Engine struct {
 	dashGenAll  atomic.Uint64
 	parentCache sync.Map                      // child *meta.Model → parent *meta.Model
 	wfMigrated  atomic.Pointer[meta.Registry] // the registry whose workflow migration finished (workflow_migrate.go)
-	// connectorNotices remembers the kernel.connector.needs_auth events already raised (org|event id, contract 0080 §8)
-	connectorNotices sync.Map
+	// connectorNotices remembers the kernel.connector.needs_auth events of the current day (contract 0080 §8)
+	connectorNotices dayMemo
 }
 
 // New makes an engine with the built-in hooks.

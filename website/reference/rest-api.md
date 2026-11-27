@@ -469,8 +469,8 @@ the queue and the poll cursors; nothing in the answer holds a secret value
 
 A health is `{connector, label, installed, state, reason, last_success_at, last_error, window_24h, window_7d, webhooks,
 polls, quota, queue}`:
-- `state`: `healthy` (`ok`, `idle`), `degraded` (`errors`, `rate_limited`), `failing` (at least 3 errors in 24 hours,
-  an error rate of 50 % or more, and the newest outcome an error), `needs_auth` (`vendor_refused`: HTTP 401/403 or a
+- `state`: `healthy` (`ok`, `idle`), `degraded` (`errors`, `rate_limited`, `vendor_forbidden`: a 403, check the key's permissions or scopes), `failing` (at least 3 errors in 24 hours,
+  an error rate of 50 % or more, and the newest outcome an error), `needs_auth` (`vendor_refused`: HTTP 401 or a
   refused mail login; `oauth2_refresh_failed`; only while nothing worked and no key changed since), `not_configured` (`keys_missing`) or `disabled` (`not_installed`,
   `host_unavailable`, `untested`, `sandbox`). A refused webhook never changes it.
 - `last_error` and each recent error: `{at, code, action, trigger, status, message}`, the message scrubbed again with
@@ -486,7 +486,7 @@ polls, quota, queue}`:
 
 `connector.call` audit entries carry `duration_ms`; `connector.error` entries carry the vendor's `status` and
 `duration_ms` when a request was sent. When a connector that worked before has its keys refused (a failed OAuth2
-refresh, a vendor 401/403, a refused mail login), the owner gets the notice `kernel.connector.needs_auth`, at most once
+refresh, a vendor 401, a refused mail login), the owner gets the notice `kernel.connector.needs_auth`, at most once
 a day per connector (site time zone). A key that is simply missing raises nothing.
 
 ### Members

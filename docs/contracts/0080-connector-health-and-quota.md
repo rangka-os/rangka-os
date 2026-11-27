@@ -52,10 +52,10 @@ Evaluated in this order; the first that holds wins.
 | State | When | `reason` |
 | --- | --- | --- |
 | `disabled` | the connector cannot run in this org: it is not installed, a host connector this kernel does not serve (0063), a company connector whose current content is not tested (0033 §3), or the ruang coba (0052), where nothing is sent | `not_installed`, `host_unavailable`, `untested`, `sandbox` |
-| `needs_auth` | the stored keys were refused and nothing has worked since: a required key is unset and the newest `connector.needs_auth` is newer than the last success (an OAuth2 refresh failed and the kernel dropped the token); or the keys are set and the newest failed call is a refusal, newer than both the last success and the last key change (the newest `secret.set` of the connector, the owner's or an OAuth2 refresh's). A refusal is `mail_auth`, or HTTP 401 or 403 from a connector that declares auth fields. `connector_needs_auth` is not a refusal: it says a key was missing, which `not_configured` reports while it lasts, so putting the key back ends it | `oauth2_refresh_failed`, `vendor_refused` |
+| `needs_auth` | the stored keys were refused and nothing has worked since: a required key is unset and the newest `connector.needs_auth` is newer than the last success (an OAuth2 refresh failed and the kernel dropped the token); or the keys are set and the newest failed call is a refusal, newer than both the last success and the last key change (the newest `secret.set` of the connector, the owner's or an OAuth2 refresh's). A refusal is `mail_auth`, or HTTP 401 from a connector that declares auth fields. A 403 is not: it usually means a missing scope or a resource the key may not see, so it is an ordinary error (below). `connector_needs_auth` is not a refusal: it says a key was missing, which `not_configured` reports while it lasts, so putting the key back ends it | `oauth2_refresh_failed`, `vendor_refused` |
 | `not_configured` | a required key is unset | `keys_missing` |
-| `failing` | in the last 24 hours at least 3 errors, an error rate of 50 % or more, and the newest outcome is an error | `errors` |
-| `degraded` | in the last 24 hours any error (a 429 is an error with status 429) | `rate_limited` when every one was a 429, else `errors` |
+| `failing` | in the last 24 hours at least 3 errors, an error rate of 50 % or more, and the newest outcome is an error | `vendor_forbidden` when the newest failed call was a 403 (check the key's permissions or scopes), else `errors` |
+| `degraded` | in the last 24 hours any error (a 429 is an error with status 429) | `rate_limited` when every one was a 429, else `vendor_forbidden` or `errors` as for `failing` |
 | `healthy` | otherwise, also when there was no traffic | `ok`, `idle` (no call, error or event in 7 days) |
 
 A refused webhook does not change the state: anyone on the internet can send one. It is shown in `webhooks`.
@@ -110,15 +110,15 @@ back to the `/system/status` counts; any other failure is said above the table:
 The kernel raises `kernel.connector.needs_auth` (severity `warn`, to the owner, link `/console/#/connectors`) when the
 stored keys of a connector are refused:
 - an OAuth2 refresh fails (`refreshIfDue`, for a call and for a poll alike);
-- the vendor answers 401 or 403 to a request that carried a key;
+- the vendor answers 401 to a request that carried a key (a 403 raises nothing: it is a permission or scope, not a dead key);
 - a mail server refuses the login (`mail_auth`).
 
 Only for a connector that has had a successful call or event from the runtime before (`connector.call` or
 `connector.event`, any age): keys that never worked are not news. A key that is simply missing (`connector_needs_auth`,
 the owner removed it or never set it) raises nothing; the Console shows `not_configured`. The test run of 0033 never
 raises it. At most one per connector, org and day in the site's time zone (`config.rk` `timezone`; `id`
-`kernel.connector.needs_auth:<connector>:<YYYY-MM-DD>`). The kernel looks the day's id up (a memo in the process, then
-the inbox) before it builds the notice, so a burst of refused calls takes one slot of the org's per-minute notice
+`kernel.connector.needs_auth:<connector>:<YYYY-MM-DD>`). The kernel looks the day's id up (a memo in the process that holds the current day only, then
+the inbox, then whether the connector ever worked) before it builds the notice, so a burst of refused calls takes one slot of the org's per-minute notice
 budget (0066 §3), not one per call; workers racing on the first refusal may take one each. Title "`<label>` perlu
 disambung ulang", text "Panggilan ke `<label>` ditolak karena kuncinya tidak berlaku lagi." It is listed in Pengaturan ›
 Notifikasi like the other kernel notices (0066 §5). Never in the ruang coba.

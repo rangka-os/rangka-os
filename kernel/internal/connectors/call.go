@@ -395,8 +395,9 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		action+": "+msg, data); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
 	}
-	// the vendor refused the keys a request carried (contract 0080 §8); a key that is simply missing tells no one
-	if ce != nil && (ce.Status == 401 || ce.Status == 403) && req != nil && req.Secret {
+	// the vendor refused the keys a request carried (contract 0080 §8): a 401. A 403 is a missing scope or a
+	// resource the key may not see, and a key that is simply missing tells no one
+	if ce != nil && ce.Status == 401 && req != nil && req.Secret {
 		rt.needsAuthNotice(ctx, org, connector)
 	}
 	out := &CallError{Message: code + ": " + msg}
@@ -409,25 +410,13 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 	return out
 }
 
-// needsAuthNotice calls OnNeedsAuth for a connector that has had a successful call or event before: one whose keys
-// never worked is not news to the owner. The owner's test run never raises it. OnNeedsAuth dedupes per day before
-// it spends the org's notice budget.
+// needsAuthNotice calls OnNeedsAuth (contract 0080 §8), which dedupes per day first and then tells the owner only
+// about a connector that has had a successful call or event before. The owner's test run never raises it.
 func (rt *Runtime) needsAuthNotice(ctx context.Context, org, connector string) {
 	if rt.OnNeedsAuth == nil || isTesting(ctx) || org == "" {
 		return
 	}
-	ever := func(kind string) string {
-		return `exists (select 1 from rk_audit where org_id = $1 and target = $2 and target like 'connector/%' and kind = '` + kind + `' and actor = $3)`
-	}
-	res, err := rt.DB.Query(context.WithoutCancel(ctx), "select "+ever("connector.call")+" or "+ever("connector.event"),
-		org, "connector/"+connector, "connector:"+connector)
-	if err != nil {
-		rt.logf("connectors: needs_auth notice: %v", err)
-		return
-	}
-	if worked, _ := res.Rows[0][0].(bool); worked {
-		rt.OnNeedsAuth(context.WithoutCancel(ctx), org, connector)
-	}
+	rt.OnNeedsAuth(context.WithoutCancel(ctx), org, connector)
 }
 
 func (rt *Runtime) logf(format string, args ...any) {

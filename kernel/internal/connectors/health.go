@@ -150,12 +150,13 @@ var notErrors = []string{"webhook_refused", "connector_untested", "poll_pages_tr
 
 // authRefusal is §3's vendor_refused or oauth2_refresh_failed: the vendor (or the mail server, or the token
 // endpoint) refused the stored keys. connector_needs_auth is not one: it says a key was missing at the time, which
-// keysMissing reports while it lasts.
+// keysMissing reports while it lasts. Nor is a 403: a missing scope or one resource the key may not see
+// (vendor_forbidden, an ordinary error).
 func authRefusal(code string, status int64, hasAuth bool) (string, bool) {
 	switch {
 	case code == "oauth2_refresh_failed":
 		return "oauth2_refresh_failed", true
-	case code == "mail_auth", hasAuth && (status == 401 || status == 403):
+	case code == "mail_auth", hasAuth && status == 401:
 		return "vendor_refused", true
 	}
 	return "", false
@@ -179,13 +180,17 @@ func classify(f healthFacts) (state, reason string) {
 	w := f.w24
 	w.finish()
 	lastIsError := newer(f.lastErrorAt, f.lastSuccess)
+	why := "errors"
+	if f.lastErrorStatus == 403 {
+		why = "vendor_forbidden" // the newest failed call: check the key's permissions or scopes
+	}
 	switch {
 	case w.Errors >= 3 && w.ErrorRate != nil && *w.ErrorRate >= 0.5 && lastIsError:
-		return "failing", "errors"
+		return "failing", why
 	case w.Errors > 0 && w.RateLimited == w.Errors:
 		return "degraded", "rate_limited"
 	case w.Errors > 0:
-		return "degraded", "errors"
+		return "degraded", why
 	case !f.active7d && f.w24.Calls == 0:
 		return "healthy", "idle"
 	}

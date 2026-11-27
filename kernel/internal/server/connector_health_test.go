@@ -166,7 +166,8 @@ func TestConnectorHealthDailyQuota(t *testing.T) {
 	}
 }
 
-// The vendor refusing the stored key makes the connector needs_auth/vendor_refused and tells the owner once a day:
+// A 401 means the vendor refused the stored key: needs_auth/vendor_refused, and the owner is told once a day (a 403
+// is an ordinary error, vendor_forbidden, no notice):
 // a burst of refusals spends one slot of the org's notice budget. Setting the key again clears needs_auth. A key the
 // owner removed (connector_needs_auth) is not_configured, raises no notice, and once set again is not needs_auth.
 func TestConnectorHealthKeysAndNotice(t *testing.T) {
@@ -195,6 +196,17 @@ func TestConnectorHealthKeysAndNotice(t *testing.T) {
 	e.must(204, "PUT", "/api/v1/connectors/whatsapp_business/auth/access_token", map[string]any{"value": waToken})
 	if h := healthOf(t, e, "whatsapp_business"); h["state"] == "needs_auth" || h["state"] == "not_configured" {
 		t.Fatalf("key set again: %v", h)
+	}
+	// a 403 is a missing permission or scope: an ordinary error, vendor_forbidden, no notice
+	v.status, v.answer = 403, `{"error":{"message":"(#10) Application does not have permission for this action"}}`
+	if st, _ := send("f1"); st != "discarded" {
+		t.Fatalf("forbidden call: %s", st)
+	}
+	if h := healthOf(t, e, "whatsapp_business"); h["reason"] != "vendor_forbidden" || (h["state"] != "degraded" && h["state"] != "failing") {
+		t.Fatalf("403: %v", h)
+	}
+	if n := notices("whatsapp_business"); n != "0" {
+		t.Fatalf("a 403 raised %s notices", n)
 	}
 	// the vendor refuses the key: a burst of 401s, one notice, one slot of the budget
 	v.status, v.answer = 401, `{"error":{"message":"Invalid OAuth access token"}}`

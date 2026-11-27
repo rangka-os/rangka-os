@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -486,18 +487,26 @@ const ConnectorNeedsAuthKind = "kernel.connector.needs_auth"
 func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) error {
 	day := e.Now().In(e.Location()).Format("2006-01-02")
 	id := ConnectorNeedsAuthKind + ":" + connector + ":" + day
-	memo := org + "|" + id
-	if _, seen := e.connectorNotices.Load(memo); seen {
+	memo := org + "|" + connector
+	if e.connectorNotices.seen(day, memo) {
 		return nil
 	}
 	ctx = pg.WithOrg(ctx, org)
-	res, err := e.DB.Query(ctx, "select 1 from rk_notices where org_id = $1 and event_id = $2 limit 1", org, id)
+	// already told today (another instance, or before a restart); else only a connector that worked before
+	ever := func(kind string) string {
+		return `exists (select 1 from rk_audit where org_id = $1 and target = $3 and target like 'connector/%' and kind = '` + kind + `' and actor = $4)`
+	}
+	res, err := e.DB.Query(ctx, `select exists (select 1 from rk_notices where org_id = $1 and event_id = $2), `+
+		ever("connector.call")+" or "+ever("connector.event"), org, id, "connector/"+connector, "connector:"+connector)
 	if err != nil {
 		return err
 	}
-	if len(res.Rows) > 0 {
-		e.connectorNotices.Store(memo, true)
+	if told, _ := res.Rows[0][0].(bool); told {
+		e.connectorNotices.mark(day, memo)
 		return nil
+	}
+	if worked, _ := res.Rows[0][1].(bool); !worked {
+		return nil // keys that never worked are not news (§8)
 	}
 	label := connector
 	if c := e.Reg().Connectors[connector]; c != nil {
@@ -514,9 +523,31 @@ func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) 
 		}, noticeOpts{})
 	})
 	if err == nil {
-		e.connectorNotices.Store(memo, true)
+		e.connectorNotices.mark(day, memo)
 	}
 	return err
+}
+
+// dayMemo is a set of keys for one day: a new day starts empty, so it holds at most one day of entries.
+type dayMemo struct {
+	mu   sync.Mutex
+	day  string
+	keys map[string]bool
+}
+
+func (m *dayMemo) seen(day, key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.day == day && m.keys[key]
+}
+
+func (m *dayMemo) mark(day, key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.day != day {
+		m.day, m.keys = day, map[string]bool{}
+	}
+	m.keys[key] = true
 }
 
 // flowNotice is the notice of a notify step (§1.2, §1.3). With notice: it is the module's declaration (kind

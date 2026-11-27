@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/rk"
+	"github.com/rangka-os/rangka-os/kernel/internal/schema"
 )
 
 // Validation of connector field mappings (contract 0081 §3): the same checks, order and messages as
@@ -279,4 +282,16 @@ func sortedStrings(l []string) []string {
 	out := append([]string{}, l...)
 	sort.Strings(out)
 	return out
+}
+
+// CheckMapping validates a mapping draft (the parsed file the Console is editing) against reg with the checks of a
+// file (contract 0081 §5 preview); items name the file mappings/<stem>.rk.
+func CheckMapping(reg *Registry, schemas *schema.Set, raw map[string]any, stem string) (*Mapping, []Item) {
+	path := "mappings/" + stem + ".rk"
+	d := &rk.Doc{Path: path, Data: raw}
+	m := ParseMapping("", stem, path, raw, d)
+	rep := NewReport(".")
+	v := &validator{reg: reg, rep: rep, S: schemas, only: map[string]bool{}}
+	v.mapping(m, v.allModels())
+	return m, rep.All()
 }

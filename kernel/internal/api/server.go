@@ -372,6 +372,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/packages/refresh", a(s.refreshPackages))
 	mux.HandleFunc("POST /api/v1/packages/purge", a(s.purgePackage))
 	mux.HandleFunc("GET /api/v1/packages/detached/{model}", a(s.detachedRows))
+	// connector field mappings (contract 0081 §5)
+	mux.HandleFunc("GET /api/v1/mappings", a(s.listMappings))
+	mux.HandleFunc("GET /api/v1/mappings/{name}", a(s.getMapping))
+	mux.HandleFunc("POST /api/v1/mappings/preview", a(s.previewMapping))
 	// connector secrets, write-only (contract 0017 §3): no answer ever carries a value
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/auth", a(s.getConnectorAuth))
 	mux.HandleFunc("PUT /api/v1/connectors/{connector}/auth/{field}", a(s.putConnectorAuth))

@@ -78,6 +78,7 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	sec := secretFields(c)
 	var lookupErr error
 	never := neverSent(c)
+	privateKey := strings.TrimPrefix(meta.Str(meta.AsMap(meta.AsMap(c["auth"])["assertion"]), "key"), "auth.")
 	lookup := func(name string, _, _ bool) (any, bool) {
 		head, rest, dotted := strings.Cut(name, ".")
 		switch {
@@ -86,6 +87,9 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 			if lookupErr == nil {
 				lookupErr = &jobs.Permanent{Err: fmt.Errorf("%w: mail of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, rest)}
 			}
+			return nil, false
+		case dotted && head == "auth" && privateKey != "" && rest == privateKey:
+			lookupErr = fmt.Errorf("%w: mail of %s would send the assertion key %s", ErrKeySent, connector, rest)
 			return nil, false
 		case dotted && head == "auth":
 			val, have, err := r.authValue(ctx, org, connector, rest)

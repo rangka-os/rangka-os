@@ -64,8 +64,12 @@ func (rt *Runtime) assertion(ctx context.Context, org, connector string, c map[s
 	}
 	header := map[string]any{"alg": "RS256", "typ": "JWT"}
 	if kf := strings.TrimPrefix(meta.Str(as, "key_id"), "auth."); kf != "" {
+		if secretFields(c)[kf] {
+			// the kid goes out in the JWT header: never a secret, never the key itself (contract 0084 §2)
+			return "", fmt.Errorf("%w: auth.assertion.key_id %s is a secret field", ErrKeySent, kf)
+		}
 		if v, ok, err := rt.authValue(ctx, org, connector, kf); err != nil {
-			return "", err
+			return "", storeErr(err)
 		} else if ok && v != "" {
 			header["kid"] = v
 		}

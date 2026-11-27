@@ -2,19 +2,23 @@ package connectors
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -31,6 +35,56 @@ var errNoOAuth = errors.New("not an oauth2 connector")
 // ErrTokenUnavailable is a token endpoint that cannot be reached, times out, or answers 429 or 5xx (contract 0084 §4):
 // retried like a 5xx call, nothing dropped.
 var ErrTokenUnavailable = errors.New("oauth2_token_unavailable")
+
+// ErrConfig is a token request the connector's definition makes impossible (a CR or LF in a header, a field the
+// kernel cannot write): permanent, nothing dropped (contract 0084 §4).
+var ErrConfig = errors.New("connector_config")
+
+// ErrKeySent (render.go) also refuses a request that would carry the assertion's private key (contract 0084 §2).
+
+// maxTokenLife caps a token's lifetime from its answer: a larger or overflowing expires_in counts as a year
+// (contract 0084 §1).
+const maxTokenLife = 365 * 24 * time.Hour
+
+// tokenValue is the charset of a token_url placeholder value (contract 0084 §1): no ':', '@', '/', '%', '?', '#' or
+// '\\', so a value can neither add a port or user info nor leave its path segment.
+var tokenValue = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// storeErr classifies an error of the secrets store met during the token step: a missing key or a field the kernel
+// cannot write is the definition's (permanent), anything else (the database) is transient (contract 0084 §4).
+func storeErr(err error) error {
+	if err == nil || errors.Is(err, ErrNeedsAuth) || errors.Is(err, ErrTokenUnavailable) || errors.Is(err, ErrConfig) {
+		return err
+	}
+	for _, e := range []error{secrets.ErrKeyMissing, secrets.ErrReadOnlyDriver, secrets.ErrUnknownField, secrets.ErrEmptyValue} {
+		if errors.Is(err, e) {
+			return fmt.Errorf("%w: %v", ErrConfig, err)
+		}
+	}
+	return fmt.Errorf("%w: %v", ErrTokenUnavailable, err)
+}
+
+// boundToken is the token this instance obtained and the account it was obtained for (contract 0084 §3).
+type boundToken struct{ token, account string }
+
+// tokenAccount fingerprints what a token belongs to: every auth field of the connector but the ones the kernel writes
+// (access_token, expires_at) and the refresh token, which rotates by itself. A change of tenant, host, client, secret
+// or key changes it, so the token obtained for the old values is due at once. Kept in memory only, as a hash.
+func (rt *Runtime) tokenAccount(ctx context.Context, org, connector string, c map[string]any) (string, error) {
+	h := sha256.New()
+	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
+		n := meta.Str(meta.AsMap(x), "name")
+		if n == "" || n == "access_token" || n == "expires_at" || n == "refresh_token" {
+			continue
+		}
+		v, ok, err := rt.authValue(ctx, org, connector, n)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%d:%s=%v:%d:%s;", len(n), n, ok, len(v), v)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
 
 const refreshMargin = time.Minute
 
@@ -74,20 +128,28 @@ func (rt *Runtime) obtainToken(ctx context.Context, org, connector, refused stri
 	if !ok || meta.Str(auth, "type") != "oauth2" || rt.Secrets == nil {
 		return errNoOAuth
 	}
+	key := org + "|" + connector
+	var account string
 	due := func() (bool, error) {
 		tok, haveTok, err := rt.Secrets.Value(ctx, org, connector, "access_token")
 		if err != nil {
-			return false, err
+			return false, storeErr(err)
 		}
 		if !haveTok {
 			return true, nil
+		}
+		if account, err = rt.tokenAccount(ctx, org, connector, c); err != nil {
+			return false, storeErr(err)
+		}
+		if b, ok := rt.tokens.Load(key); ok && b.(boundToken).token == tok && b.(boundToken).account != account {
+			return true, nil // obtained for another tenant, host, client or key
 		}
 		if refused != "" {
 			return tok == refused, nil
 		}
 		exp, haveExp, err := rt.Secrets.Value(ctx, org, connector, "expires_at")
 		if err != nil {
-			return false, err
+			return false, storeErr(err)
 		}
 		if !haveExp {
 			return false, nil // no expiry known: use the token until the vendor refuses it
@@ -98,7 +160,7 @@ func (rt *Runtime) obtainToken(ctx context.Context, org, connector, refused stri
 	if d, err := due(); err != nil || !d {
 		return err
 	}
-	mu := rt.flight(org + "|" + connector)
+	mu := rt.flight(key)
 	mu.Lock()
 	defer mu.Unlock()
 	rt.Secrets.Forget(org, connector)
@@ -107,18 +169,24 @@ func (rt *Runtime) obtainToken(ctx context.Context, org, connector, refused stri
 	}
 	tx, err := rt.DB.Begin(ctx)
 	if err != nil {
-		return err
+		return storeErr(err)
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 2))", "oauth2|"+org+"|"+connector); err != nil {
-		return err
+		return storeErr(err)
 	}
 	rt.Secrets.Forget(org, connector) // another instance may have stored a token while we waited
 	if d, err := due(); err != nil || !d {
 		return err
 	}
+	account, err = rt.tokenAccount(ctx, org, connector, c)
+	if err != nil {
+		return storeErr(err)
+	}
 	if err := rt.refresh(ctx, org, connector, c); err != nil {
 		switch {
+		case errors.Is(err, ErrConfig), errors.Is(err, ErrKeySent):
+			return err // the definition is wrong: permanent, the token is kept
 		case errors.Is(err, ErrNeedsAuth):
 			return err // a credential is not set: nothing was sent, the owner's setup is missing
 		case errors.Is(err, ErrTokenUnavailable):
@@ -140,7 +208,10 @@ func (rt *Runtime) obtainToken(ctx context.Context, org, connector, refused stri
 		rt.needsAuthNotice(ctx, org, connector) // a call's and a poll's refresh alike (contract 0080 §8)
 		return fmt.Errorf("%w: %s: %v", ErrNeedsAuth, what, err)
 	}
-	return tx.Commit(ctx)
+	if tok, ok, err := rt.Secrets.Value(ctx, org, connector, "access_token"); err == nil && ok {
+		rt.tokens.Store(key, boundToken{token: tok, account: account})
+	}
+	return storeErr(tx.Commit(ctx))
 }
 
 // keepToken reports whether a failed refresh says nothing about the token, so the access token stays: the token_url
@@ -175,17 +246,28 @@ func (rt *Runtime) tokenURL(ctx context.Context, org, connector string, c map[st
 			failed = fmt.Errorf("%w: auth.token_url may not carry the secret %s", ErrHostRefused, field)
 		default:
 			v, have, err := rt.authValue(ctx, org, connector, field)
-			if err != nil {
-				failed = err
-			} else if !have || v == "" {
+			switch {
+			case err != nil:
+				failed = storeErr(err)
+			case !have || v == "":
 				failed = fmt.Errorf("%w: %s.%s is not set", ErrNeedsAuth, connector, field)
+			case !tokenValue.MatchString(v) || v == "." || v == "..":
+				failed = fmt.Errorf("%w: %s.%s is not a token_url value (letters, digits, '-', '.', '_')", ErrHostRefused, connector, field)
 			}
-			return url.PathEscape(v)
+			return v
 		}
 		return ""
 	})
 	if failed != nil {
 		return "", failed
+	}
+	// the rendered URL has no user info, and a literal authority (host and port) stays exactly what the file says
+	u, err := url.Parse(out)
+	if err != nil || u.User != nil {
+		return "", fmt.Errorf("%w: auth.token_url does not render to a URL without user info", ErrHostRefused)
+	}
+	if lit := meta.URLAuthority(raw); !strings.Contains(lit, "{") && !strings.EqualFold(u.Host, lit) {
+		return "", fmt.Errorf("%w: auth.token_url renders to host %s, not %s", ErrHostRefused, u.Host, lit)
 	}
 	return out, nil
 }
@@ -255,14 +337,14 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	scrub, err := rt.Scrubber(ctx, org, connector)
 	if err != nil {
-		return err
+		return storeErr(err)
 	}
 	sec := secretFields(c)
 	set := settings(c)
 	need := func(f string) (string, error) {
 		v, ok, err := rt.authValue(ctx, org, connector, f)
 		if err != nil {
-			return "", err
+			return "", storeErr(err)
 		}
 		if !ok || v == "" {
 			return "", fmt.Errorf("%w: %s.%s is not set", ErrNeedsAuth, connector, f)
@@ -279,7 +361,7 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 			switch head {
 			case "auth":
 				if privateKey != "" && name == privateKey {
-					failed = fmt.Errorf("private_key_sent: the assertion key %s never leaves the kernel", name)
+					failed = fmt.Errorf("%w: the assertion key %s never leaves the kernel", ErrKeySent, name)
 					return ""
 				}
 				if sec[name] && !secretOK {
@@ -416,9 +498,14 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		}
 		headers = out.Headers
 	}
+	for k, v := range headers {
+		if strings.ContainsAny(k+v, "\r\n") {
+			return fmt.Errorf("%w: token request header %s has a line break", ErrConfig, k)
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(string(body)))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -465,31 +552,48 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	const by = "system:oauth2"
 	if err := rt.Secrets.Obtain(ctx, org, connector, "access_token", access, by); err != nil {
-		return err
+		return storeErr(err)
 	}
 	if nr := answerText(answer, path("refresh_token", "refresh_token")); nr != "" && nr != refreshTok && fieldDeclared(c, "refresh_token") {
 		if err := rt.Secrets.Obtain(ctx, org, connector, "refresh_token", nr, by); err != nil {
-			return err
+			return storeErr(err)
+		}
+		if rt.Secrets.Driver() != "db" {
+			// env, file and vault cannot be written: the rotated refresh token lives in this instance's memory and a
+			// restart reads the old one (contract 0084 §3); the owner updates the binding
+			store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.oauth2_rotation_memory_only", "connector/"+connector,
+				"the vendor rotated the refresh token; update its binding for driver "+rt.Secrets.Driver()+" before a restart", map[string]any{"code": "oauth2_rotation_memory_only"})
 		}
 	}
 	var exp time.Time
+	now := rt.now()
 	if p := meta.Str(tr, "expires_at"); p != "" {
-		if t, ok := parseExpiry(answerText(answer, p)); ok {
-			exp = t
+		if t, ok := parseExpiry(answerText(answer, p)); ok && t.After(now) {
+			exp = t // an expiry in the past is unknown: the token is used until the vendor refuses it
 		}
 	}
 	if exp.IsZero() {
 		if n, err := strconv.ParseInt(answerText(answer, path("expires_in", "expires_in")), 10, 64); err == nil && n > 0 {
-			exp = rt.now().Add(time.Duration(n) * time.Second)
+			life := maxTokenLife
+			if n < int64(maxTokenLife/time.Second) {
+				life = time.Duration(n) * time.Second
+			}
+			exp = now.Add(life)
+		} else if err != nil && strings.Trim(answerText(answer, path("expires_in", "expires_in")), "0123456789") == "" &&
+			answerText(answer, path("expires_in", "expires_in")) != "" {
+			exp = now.Add(maxTokenLife) // digits too many for int64: a year
 		}
+	}
+	if exp.After(now.Add(maxTokenLife)) {
+		exp = now.Add(maxTokenLife)
 	}
 	if fieldDeclared(c, "expires_at") {
 		if !exp.IsZero() {
-			return rt.Secrets.Obtain(ctx, org, connector, "expires_at", exp.UTC().Format(time.RFC3339), by)
+			return storeErr(rt.Secrets.Obtain(ctx, org, connector, "expires_at", exp.UTC().Format(time.RFC3339), by))
 		}
 		// an answer without an expiry: the old one belongs to the old token
 		if _, had, _ := rt.Secrets.Value(ctx, org, connector, "expires_at"); had {
-			return rt.Secrets.Discard(ctx, org, connector, "expires_at", by)
+			return storeErr(rt.Secrets.Discard(ctx, org, connector, "expires_at", by))
 		}
 	}
 	return nil

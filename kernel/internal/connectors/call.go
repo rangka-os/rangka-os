@@ -52,6 +52,9 @@ type Runtime struct {
 	certTransports certCache
 	// http1Transports speak HTTP/1.1 only, one per guarded transport (contract 0085 §3)
 	http1Transports transportCache
+	// tokens holds, per org|connector, the OAuth2 token this instance obtained and the account it is for (contract
+	// 0084 §3): a token whose account changed is due at once
+	tokens sync.Map
 	// flights holds one mutex per org|connector: one OAuth2 token request at a time in this instance (contract 0084 §4)
 	flights sync.Map
 }
@@ -424,6 +427,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "request_file"
 	case errors.Is(err, ErrRequestBody):
 		code = "request_body"
+	case errors.Is(err, ErrConfig):
+		code = "connector_config"
 	case errors.Is(err, ErrTokenUnavailable):
 		code, permanent = "oauth2_token_unavailable", false
 	case errors.As(err, &ce):

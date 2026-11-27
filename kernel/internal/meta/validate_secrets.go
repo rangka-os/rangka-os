@@ -443,6 +443,19 @@ func URLHost(u string) string {
 	return strings.ToLower(rest)
 }
 
+// URLAuthority is the authority of a URL as written: after the scheme, before /, ? and #, user info and port included,
+// lower case. A placeholder in it is in the host (contract 0084 §1).
+func URLAuthority(u string) string {
+	rest := u
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.ToLower(rest)
+}
+
 var secretRef = regexp.MustCompile(`^\$\{([A-Z][A-Z0-9_]*)\}$`)
 
 // connectorAuth is contract 0017 §2 (check_connector_auth in rangka_validate.py): system.rk connector_auth binds known

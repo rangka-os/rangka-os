@@ -110,7 +110,11 @@ func oauthRT(t *testing.T, srv *tokenServer, authYAML string, values map[string]
 	conns := t.TempDir()
 	os.MkdirAll(filepath.Join(conns, "oa"), 0o755)
 	host := strings.TrimPrefix(srv.URL, "https://")
-	text := "name: oa\nlabel: {id: OAuth grants}\nsummary: {id: Uji.}\nversion: 1.0.0\nhosts: ['" + strings.Split(host, ":")[0] + "']\n" +
+	hostsLine := "hosts: ['" + strings.Split(host, ":")[0] + "']\n"
+	if strings.HasPrefix(authYAML, "#nohosts\n") {
+		hostsLine = ""
+	}
+	text := "name: oa\nlabel: {id: OAuth grants}\nsummary: {id: Uji.}\nversion: 1.0.0\n" + hostsLine +
 		strings.ReplaceAll(authYAML, "SRV", srv.URL) +
 		"actions:\n  - name: me\n    request: {method: GET, url: '" + srv.URL + "/api/me'}\n"
 	os.WriteFile(filepath.Join(conns, "oa", "connector.rk"), []byte(text), 0o644)
@@ -261,13 +265,13 @@ settings:
 	}
 }
 
-// A tenant in the token_url path (Microsoft app-only): rendered from a field that is not secret, path-escaped; an
+// A tenant in the token_url path (Microsoft app-only): rendered from a field that is not secret; an
 // unset tenant is needs_auth and nothing is sent.
 func TestTokenURLTenant(t *testing.T) {
 	ts := newTokenServer(t)
 	ts.check = func(r *http.Request, body []byte) (int, string) {
 		f, _ := url.ParseQuery(string(body))
-		if r.URL.EscapedPath() != "/contoso%2F1/oauth2/v2.0/token" || f.Get("client_id") != "c-1" || f.Get("client_secret") != ccSecret ||
+		if r.URL.EscapedPath() != "/contoso.onmicrosoft.com/oauth2/v2.0/token" || f.Get("client_id") != "c-1" || f.Get("client_secret") != ccSecret ||
 			f.Get("scope") != "https://graph.microsoft.com/.default" {
 			return 400, `{"error":"path ` + r.URL.EscapedPath() + `"}`
 		}
@@ -280,7 +284,7 @@ func TestTokenURLTenant(t *testing.T) {
   scope: https://graph.microsoft.com/.default
 ` + ccFields + `    - {name: tenant, label: {id: Tenant}}
 `
-	rt := oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "tenant": "contoso/1"}, false)
+	rt := oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "tenant": "contoso.onmicrosoft.com"}, false)
 	if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -681,22 +685,249 @@ func TestRefreshTokenBasic(t *testing.T) {
 // refused before anything is sent.
 func TestTokenURLHostFromHosts(t *testing.T) {
 	ts := newTokenServer(t)
+	host := strings.TrimPrefix(ts.URL, "https://")
 	auth := `auth:
   type: oauth2
   grant: client_credentials
-  token_url: 'https://{auth.api_host}/v1/oauth2/token'
+  token_url: 'https://{auth.api_host}:` + strings.Split(host, ":")[1] + `/v1/oauth2/token'
   client_auth: basic
 ` + ccFields + `    - {name: api_host, label: {id: API host}}
 `
-	host := strings.TrimPrefix(ts.URL, "https://")
-	rt := oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": host}, false)
+	rt := oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": "127.0.0.1"}, false)
 	if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err != nil || ts.tokens.Load() != 1 {
 		t.Fatalf("declared host: %v", err)
 	}
-	evil := "evil.example.com:" + strings.Split(host, ":")[1]
-	rt = oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": evil}, false)
+	rt = oauthRT(t, ts, auth, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "api_host": "evil.example.com"}, false)
 	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
 	if err == nil || ts.tokens.Load() != 1 || strings.Contains(err.Error(), ccSecret) {
 		t.Fatalf("undeclared host: %v (%d token requests)", err, ts.tokens.Load())
+	}
+}
+
+// Fix round 1 (security review of 18.15c).
+
+// P1 (M1): a value in the token_url authority may not add user info or a port: "1@<other host>:<port>" used to send
+// the client secret to the other host of a connector without hosts:. It is refused before anything is sent.
+func TestTokenURLAuthorityValueRefused(t *testing.T) {
+	ts := newTokenServer(t)
+	port := strings.Split(strings.TrimPrefix(ts.URL, "https://"), ":")[1]
+	rt := oauthRT(t, ts, `#nohosts
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://login.vendor.example:{auth.port}/token'
+`+ccFields+`    - {name: port, label: {id: Port}}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "port": "1@127.0.0.1:" + port}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	if err == nil || ts.tokens.Load() != 0 || strings.Contains(err.Error(), ccSecret) {
+		t.Fatalf("re-pointed token request: %v (%d token requests)", err, ts.tokens.Load())
+	}
+}
+
+// A literal authority stays exactly what the file says, and the rendered URL never carries user info.
+func TestTokenURLLiteralAuthority(t *testing.T) {
+	for _, tc := range []struct{ raw, out string }{
+		{"https://login.example.com/{auth.t}/token", "https://login.example.com:8443/x/token"},
+		{"https://login.example.com/{auth.t}/token", "https://u@login.example.com/x/token"},
+	} {
+		u, _ := url.Parse(tc.out)
+		lit := meta.URLAuthority(tc.raw)
+		if u.User == nil && strings.EqualFold(u.Host, lit) {
+			t.Fatalf("%s accepted as %s", tc.out, tc.raw)
+		}
+	}
+}
+
+// P2 (L1): "." and ".." (and anything outside letters, digits, '-', '.', '_') are not token_url values.
+func TestTokenURLDotValuesRefused(t *testing.T) {
+	for _, v := range []string{"..", ".", "a/b", "a%2fb", "a?b", "a#b", `a\b`, "a:b", "a@b"} {
+		ts := newTokenServer(t)
+		rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'SRV/{auth.tenant}/oauth2/v2.0/token'
+`+ccFields+`    - {name: tenant, label: {id: Tenant}}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "tenant": v}, false)
+		if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err == nil || ts.tokens.Load() != 0 {
+			t.Fatalf("tenant %q: %v (%d token requests)", v, err, ts.tokens.Load())
+		}
+	}
+}
+
+// P3 (M2): a key_id naming a secret field (here the assertion key itself) would put it in the JWT header: refused,
+// nothing sent, the key not in the error.
+func TestAssertionKeyIDSecretRefused(t *testing.T) {
+	_, pkcs8, _ := genRSAKey(t)
+	ts := newTokenServer(t)
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: jwt_bearer
+  token_url: SRV/token
+  client_auth: none
+  assertion: {key: private_key, key_id: private_key, iss: svc@example.com}
+  fields:
+    - {name: private_key, label: {id: Private key}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+`, map[string]string{"private_key": pkcs8}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	if !strings.Contains(errText(err), "private_key_sent") || ts.tokens.Load() != 0 || strings.Contains(err.Error(), "PRIVATE KEY") {
+		t.Fatalf("kid: %v (%d token requests)", err, ts.tokens.Load())
+	}
+	var p *jobs.Permanent
+	if !errors.As(err, &p) {
+		t.Fatalf("not permanent: %v", err)
+	}
+}
+
+// L3: the assertion key is refused in an action request and in auth.sign headers at send time.
+func TestAssertionKeyNotRenderedInActions(t *testing.T) {
+	_, pkcs8, _ := genRSAKey(t)
+	for _, extra := range []string{
+		"  sign: {key: sign_key, header: X-Sig, lines: ['{request.target}'], headers: {X-Leak: '{auth.private_key}'}}\n",
+		"",
+	} {
+		ts := newTokenServer(t)
+		auth := `auth:
+  type: oauth2
+  grant: jwt_bearer
+  token_url: SRV/token
+  client_auth: none
+  assertion: {key: private_key, iss: svc@example.com}
+` + extra + `  fields:
+    - {name: private_key, label: {id: Private key}, secret: true}
+    - {name: sign_key, label: {id: Sign key}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+`
+		rt := oauthRT(t, ts, auth, map[string]string{"private_key": pkcs8, "sign_key": "sk-0084-sign-key"}, false)
+		if extra == "" { // the action itself names the key
+			c := rt.Reg().Connectors["oa"].Data.(map[string]any)
+			req := meta.AsMap(meta.AsMap(meta.AsList(c["actions"])[0])["request"])
+			req["headers"] = map[string]any{"X-Leak": "{auth.private_key}"}
+		}
+		_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+		if !strings.Contains(errText(err), "private_key_sent") || len(ts.seen()) != 0 || strings.Contains(err.Error(), "PRIVATE KEY") {
+			t.Fatalf("sent? %v (api requests %d)", err, len(ts.seen()))
+		}
+	}
+}
+
+// P4 (L2): a token obtained for one tenant is not used after the tenant changed (env driver: memory; db driver:
+// secrets): the next call obtains a token for the new tenant.
+func TestTokenBoundToAccount(t *testing.T) {
+	for _, db := range []bool{false, true} {
+		ts := newTokenServer(t)
+		var paths []string
+		var mu sync.Mutex
+		ts.check = func(r *http.Request, _ []byte) (int, string) {
+			mu.Lock()
+			paths = append(paths, r.URL.Path)
+			mu.Unlock()
+			return 0, ""
+		}
+		rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'SRV/{auth.tenant}/token'
+`+ccFields+`    - {name: tenant, label: {id: Tenant}}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "tenant": "victim"}, db)
+		ctx := context.Background()
+		if _, err := rt.Call(ctx, "o1", "oa", "me", nil); err != nil {
+			t.Fatal(err)
+		}
+		if db {
+			if _, err := rt.Secrets.Set(ctx, "o1", "oa", "tenant", "other", "owner"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			ca := rt.Reg().Site.System["connector_auth"].(map[string]any)
+			meta.AsMap(meta.AsMap(meta.AsMap(ca["orgs"])["o1"])["oa"])["tenant"] = "other"
+		}
+		if _, err := rt.Call(ctx, "o1", "oa", "me", nil); err != nil {
+			t.Fatal(err)
+		}
+		if b := ts.seen(); len(paths) != 2 || paths[1] != "/other/token" || b[1] != "at-0084-token-2" {
+			t.Fatalf("db=%v: token paths %v, bearers %v", db, paths, b)
+		}
+	}
+}
+
+// P5a (L5): an absurd expires_in neither overflows into the past nor makes every call fetch a token: it is capped.
+func TestTokenExpiryCapped(t *testing.T) {
+	ts := newTokenServer(t)
+	ts.check = func(*http.Request, []byte) (int, string) {
+		return 200, `{"access_token":"at-0084-huge","expires_in":"9223372036854775807"}`
+	}
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: SRV/token
+`+ccFields, map[string]string{"client_id": "c-1", "client_secret": ccSecret}, false)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	rt.Now = func() time.Time { return now }
+	for i := 0; i < 2; i++ {
+		if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp, _, _ := rt.Secrets.Value(context.Background(), "o1", "oa", "expires_at")
+	if ts.tokens.Load() != 1 || exp != "2027-11-28T10:00:00Z" {
+		t.Fatalf("token requests %d, expires_at %q", ts.tokens.Load(), exp)
+	}
+}
+
+// P5b (L4): a line break in a token header is the definition's error: permanent connector_config, nothing sent, the
+// token kept.
+func TestTokenHeaderLineBreakIsConfig(t *testing.T) {
+	ts := newTokenServer(t)
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: SRV/token
+  token_headers: {X-Org: '{auth.org}'}
+`+ccFields+`    - {name: org, label: {id: Org}}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "org": "a\r\nX-Evil: 1"}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	var p *jobs.Permanent
+	if !errors.As(err, &p) || !strings.Contains(err.Error(), "connector_config") || ts.tokens.Load() != 0 {
+		t.Fatalf("line break: %v (%d token requests)", err, ts.tokens.Load())
+	}
+	if strings.Contains(auditText(t, rt), "connector.needs_auth") {
+		t.Fatal("a definition error audited needs_auth")
+	}
+}
+
+// L4: a database error during the token step is transient: oauth2_token_unavailable, nothing dropped.
+func TestTokenStepDatabaseErrorTransient(t *testing.T) {
+	ts := newTokenServer(t)
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: SRV/token
+`+ccFields, map[string]string{"client_id": "c-1", "client_secret": ccSecret}, false)
+	rt.DB.Close()
+	if err := rt.refreshIfDue(context.Background(), "o1", "oa"); !errors.Is(err, ErrTokenUnavailable) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// L6: under a read-only driver a rotated refresh token lives in memory only, and the owner is told in the audit trail.
+func TestRefreshRotationMemoryOnlyAudited(t *testing.T) {
+	ts := newTokenServer(t)
+	ts.check = func(*http.Request, []byte) (int, string) {
+		return 200, `{"access_token":"at-0084-r","refresh_token":"rt-0084-rotated","expires_in":3600}`
+	}
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  token_url: SRV/token
+`+ccFields+`    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "refresh_token": "rt-0084-old"}, false)
+	if _, err := rt.Call(context.Background(), "o1", "oa", "me", nil); err != nil {
+		t.Fatal(err)
+	}
+	a := auditText(t, rt)
+	if !strings.Contains(a, "oauth2_rotation_memory_only") || strings.Contains(a, "rt-0084-rotated") {
+		t.Fatalf("audit: %s", a)
 	}
 }

@@ -285,6 +285,8 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	sec := secretFields(c)
 	never := neverSent(c)
+	// the assertion's private key never leaves the kernel (contract 0084 §2)
+	privateKey := strings.TrimPrefix(meta.Str(meta.AsMap(meta.AsMap(c["auth"])["assertion"]), "key"), "auth.")
 	authVals := map[string]string{}
 	carries := false
 	var lookupErr error
@@ -295,6 +297,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		switch {
 		case dotted && head == "auth" && never[rest]:
 			lookupErr = fmt.Errorf("%w: auth.%s signs requests and is never sent (%s.%s)", ErrKeySent, rest, connector, action)
+			return nil, false
+		case dotted && head == "auth" && privateKey != "" && rest == privateKey:
+			lookupErr = fmt.Errorf("%w: %s.%s would send the assertion key %s", ErrKeySent, connector, action, rest)
 			return nil, false
 		case dotted && head == "auth":
 			val, have, err := r.authValue(ctx, org, connector, rest)
@@ -494,6 +499,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		spec.never = never
 		spec.secret = sec
 		authFn := func(field string) (string, bool, error) {
+			if privateKey != "" && field == privateKey && field != strings.TrimPrefix(spec.key, "auth.") {
+				return "", false, fmt.Errorf("%w: auth.sign would send the assertion key %s", ErrKeySent, field)
+			}
 			v, have, err := r.authValue(ctx, org, connector, field)
 			if err != nil || !have {
 				return "", false, err

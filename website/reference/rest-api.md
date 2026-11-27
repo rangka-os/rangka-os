@@ -455,6 +455,39 @@ declares is refused with `connector_environment_gone` (not retried). `connector.
 and `connector.event` audit entries carry `environment`. Keys stay one set per connector for now: after a switch, set
 the keys of the new environment.
 
+### Connector health
+
+Whether each installed connector is working, for the org's `owner` and roles named in `config.rk` `connector_auth`
+(others `403 forbidden`, Zafdoz and OIDC helpers `403 ai_forbidden`; API tokens may read). Computed from the audit trail,
+the queue and the poll cursors; nothing in the answer holds a secret value
+([contract 0080](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0080-connector-health-and-quota.md)).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/health` | `{org, at, connectors: [health]}`, one per installed connector, sorted by name |
+| GET | `/connectors/{connector}/health` | One health plus `recent_errors` (the 20 newest `connector.error` entries of the last 7 days). Not installed → `state: disabled`, `reason: not_installed`; unknown → `404` |
+
+A health is `{connector, label, installed, state, reason, last_success_at, last_error, window_24h, window_7d, webhooks,
+polls, quota, queue}`:
+- `state`: `healthy` (`ok`, `idle`), `degraded` (`errors`, `rate_limited`), `failing` (at least 3 errors in 24 hours,
+  an error rate of 50 % or more, and the newest outcome an error), `needs_auth` (`auth_error`, `oauth2_refresh_failed`:
+  it worked and is now refused for its keys), `not_configured` (`keys_missing`) or `disabled` (`not_installed`,
+  `host_unavailable`, `untested`, `sandbox`). A refused webhook never changes it.
+- `last_error` and each recent error: `{at, code, action, trigger, status, message}`, the message scrubbed again with
+  the org's current keys and cut to 300 characters.
+- `window_24h` and `window_7d`: `{calls, errors, error_rate, rate_limited, p50_ms, p95_ms}`. Refused webhooks and
+  untested runs are not errors here; `rate_limited` counts 429s; latency is over successful calls.
+- `webhooks` (null without a `via: webhook` trigger): `{received_24h, refused_24h, last_at}`.
+- `polls`: `[{trigger, every_s, last_run_at, last_state, next_run_at, cursor_at, cursor_age_s}]` for the polled triggers.
+- `quota` (null without `limits:`): `{rate, note, limit, used_peak_24h, near}`. `limit` is `{count, per}` when
+  `limits.rate` starts with a plain limit (`120/minute`, `1 requests/s`, `5000 per day`), else null; `used_peak_24h` is
+  the most calls in one such period over the last 24 hours; `near` from 80 %.
+- `queue`: `{pending, failed_7d}` call and poll jobs still queued, and those dead-lettered in the last 7 days.
+
+`connector.call` audit entries carry `duration_ms`; `connector.error` entries carry the vendor's `status` and
+`duration_ms` when a request was sent. When a connector that worked before is refused for its keys, the owner gets the
+notice `kernel.connector.needs_auth`, at most once a day per connector.
+
 ### Members
 
 For the host that decides who is a member (Rangka Cloud), keyed by the upstream provider's subject

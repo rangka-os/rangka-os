@@ -36,11 +36,12 @@ not. Windows are the last 24 hours and the last 7 days.
 | --- | --- |
 | `state` | §3 |
 | `reason` | why that state, a short code (§3) |
+| `connector`, `label`, `installed` | the name, the connector's label, and whether the org's site installs it |
 | `last_success_at` | newest `connector.call` or `connector.event`, any age |
 | `last_error` | newest `connector.error` other than `webhook_refused`, any age: `{at, code, action, trigger, status, message}`, message scrubbed again with the org's current keys and cut to 300 characters |
 | `window_24h`, `window_7d` | `{calls, errors, error_rate, rate_limited, p50_ms, p95_ms}`. `errors` leaves out `webhook_refused` and `connector_untested`; `error_rate` = errors / (calls + errors), null without either; `rate_limited` counts errors with status 429; `p50_ms`/`p95_ms` over the successful calls that recorded a duration, null without any |
 | `webhooks` | `{received_24h, refused_24h, last_at}` for a connector with a `via: webhook` trigger, else null. `refused` are signature or token failures (`webhook_refused`) |
-| `polls` | per polled trigger (a `via: poll` trigger an installed flow listens to): `{trigger, every_s, last_run_at, last_state, next_run_at, cursor_at, cursor_age_s}`. `next_run_at` is the next scheduler slot (aligned to `every`); `cursor_at` the newest cursor move of the trigger (or of its items for `each:`) |
+| `polls` | per polled trigger (a `via: poll` trigger an installed flow listens to): `{trigger, every_s, last_run_at, last_state, next_run_at, cursor_at, cursor_age_s}`. `last_run_at`/`last_state` are the newest poll job that started in the last 7 days; `next_run_at` is the next scheduler slot (aligned to `every`); `cursor_at` the newest cursor move of the trigger (or of its items for `each:`) |
 | `quota` | §4, or null without `limits:` |
 | `queue` | `{pending, failed_7d}`: `call` and `poll` jobs of the connector still `available`, `retryable` or `running`, and those dead-lettered (`discarded`) that were created in the last 7 days |
 
@@ -50,12 +51,12 @@ Evaluated in this order; the first that holds wins.
 
 | State | When | `reason` |
 | --- | --- | --- |
-| `disabled` | the connector cannot run in this org: a host connector this kernel does not serve (0063), a company connector whose current content is not tested (0033 §3), or the ruang coba (0052), where nothing is sent | `host_unavailable`, `untested`, `sandbox` |
+| `disabled` | the connector cannot run in this org: it is not installed, a host connector this kernel does not serve (0063), a company connector whose current content is not tested (0033 §3), or the ruang coba (0052), where nothing is sent | `not_installed`, `host_unavailable`, `untested`, `sandbox` |
 | `needs_auth` | it worked before and now needs the owner: a required key is unset and the newest `connector.needs_auth` is newer than the last success (an OAuth2 refresh failed and the kernel dropped the token); or the keys are set and the newest error is an auth error (`connector_needs_auth`, `oauth2_refresh_failed`, `mail_auth`) newer than the last success | `oauth2_refresh_failed`, `auth_error` |
 | `not_configured` | a required key is unset | `keys_missing` |
 | `failing` | in the last 24 hours at least 3 errors, an error rate of 50 % or more, and the newest outcome is an error | `errors` |
-| `degraded` | in the last 24 hours any error, or any 429 | `errors`, `rate_limited` |
-| `healthy` | otherwise, also when there was no traffic | `ok`, `idle` (nothing in 7 days) |
+| `degraded` | in the last 24 hours any error (a 429 is an error with status 429) | `rate_limited` when every one was a 429, else `errors` |
+| `healthy` | otherwise, also when there was no traffic | `ok`, `idle` (no call, error or event in 7 days) |
 
 A refused webhook does not change the state: anyone on the internet can send one. It is shown in `webhooks`.
 
@@ -73,7 +74,7 @@ this only shows how close the org came.
 
 ```sql
 create index if not exists rk_audit_connector_idx on rk_audit (org_id, target, kind, at desc) where target like 'connector/%';
-create index if not exists rk_jobs_connector_idx on rk_jobs (org_id, (args->>'connector'), kind, created_at desc) where kind in ('call', 'poll');
+create index if not exists rk_jobs_connector_idx on rk_jobs (org_id, (args->>'connector'), state, created_at desc) where kind in ('call', 'poll');
 ```
 
 Every health query names the org, `target = 'connector/<name>'` with the index's `like` predicate, a kind, and either a
@@ -85,7 +86,7 @@ table (`create … if not exists`); on a large audit table the first boot after 
 | Method | Path | Answer |
 | --- | --- | --- |
 | GET | `/api/v1/connectors/health` | `{org, at, connectors: [health]}` for every installed connector of the org (§2 without `recent_errors`), sorted by name |
-| GET | `/api/v1/connectors/{connector}/health` | one health with `recent_errors`: the 20 newest `connector.error` entries of the last 7 days (refused webhooks included), each `{at, code, action, trigger, status, message}`, scrubbed as `last_error`. A connector that is not installed answers its state (`not_configured` or `disabled`) with empty windows; an unknown name `404` |
+| GET | `/api/v1/connectors/{connector}/health` | one health with `recent_errors`: the 20 newest `connector.error` entries of the last 7 days (refused webhooks included), each `{at, code, action, trigger, status, message}`, scrubbed as `last_error`. A connector that is not installed answers `disabled` (`not_installed`) with what the audit still holds; an unknown name `404` |
 
 Same access as reading connector keys (0017 §3): the org's `owner` and roles named in `config.rk` `connector_auth`;
 others `403 forbidden`, Zafdoz and OIDC helpers `403 ai_forbidden`. API tokens may read. Unlike the keys routes they

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,7 +84,53 @@ func (rt *Runtime) tokenAccount(ctx context.Context, org, connector string, c ma
 		}
 		fmt.Fprintf(h, "%d:%s=%v:%d:%s;", len(n), n, ok, len(v), v)
 	}
+	// and the settings the token request names: a changed scope, audience or host setting is another token too
+	set := settings(c)
+	for _, n := range tokenSettings(c) {
+		v := ""
+		if x, ok := set[n]; ok && x != nil {
+			v = fmt.Sprint(x)
+		}
+		fmt.Fprintf(h, "settings.%d:%s=%d:%s;", len(n), n, len(v), v)
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// tokenSettings lists, sorted and once each, the {settings.x} the token request uses: token_url, scope, audience,
+// resource, token_params, token_headers, token_sign and the assertion.
+func tokenSettings(c map[string]any) []string {
+	auth := meta.AsMap(c["auth"])
+	parts := []any{}
+	for _, k := range []string{"token_url", "scope", "audience", "resource", "token_params", "token_headers", "token_sign", "assertion"} {
+		parts = append(parts, auth[k])
+	}
+	seen := map[string]bool{}
+	var walk func(x any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case string:
+			for _, m := range placeholder.FindAllStringSubmatch(t, -1) {
+				if n, ok := strings.CutPrefix(m[1], "settings."); ok {
+					seen[n] = true
+				}
+			}
+		case map[string]any:
+			for _, v := range t {
+				walk(v)
+			}
+		case []any:
+			for _, v := range t {
+				walk(v)
+			}
+		}
+	}
+	walk(parts)
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 const refreshMargin = time.Minute
@@ -316,7 +363,7 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		declared = true
 	}
 	host := strings.ToLower(u.Hostname())
-	if strings.Contains(meta.URLHost(meta.Str(auth, "token_url")), "{") && !declared {
+	if strings.Contains(meta.URLAuthority(meta.Str(auth, "token_url")), "{") && !declared {
 		return fmt.Errorf("%w: auth.token_url templates its host without hosts:", ErrHostRefused)
 	}
 	if declared || meta.IsCompanyConnector(connector) {
@@ -487,6 +534,9 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	if spec := parseSign(auth["token_sign"]); spec != nil {
 		out := &Rendered{Method: http.MethodPost, URL: u.String(), Headers: headers, BodyBytes: body}
 		authFn := func(field string) (string, bool, error) {
+			if privateKey != "" && field == privateKey && field != strings.TrimPrefix(spec.key, "auth.") {
+				return "", false, fmt.Errorf("%w: auth.token_sign would send the assertion key %s", ErrKeySent, field)
+			}
 			v, have, err := rt.authValue(ctx, org, connector, field)
 			if err != nil || !have {
 				return "", false, err

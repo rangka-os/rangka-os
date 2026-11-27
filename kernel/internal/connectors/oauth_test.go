@@ -931,3 +931,79 @@ func TestRefreshRotationMemoryOnlyAudited(t *testing.T) {
 		t.Fatalf("audit: %s", a)
 	}
 }
+
+// Fix round 2 (re-review of 18.15c).
+
+// L7: token_sign may not send the assertion key in its headers or lines (it may sign with its own key).
+func TestTokenSignRefusesAssertionKey(t *testing.T) {
+	_, pkcs8, _ := testRSAKey(t)
+	ts := newTokenServer(t)
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: jwt_bearer
+  token_url: SRV/token
+  client_auth: none
+  assertion: {key: private_key, iss: svc@example.com}
+  token_sign: {key: sign_key, header: X-Sig, lines: ['{request.target}'], headers: {X-Leak: '{auth.private_key}'}}
+  fields:
+    - {name: private_key, label: {id: Private key}, secret: true}
+    - {name: sign_key, label: {id: Sign key}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+`, map[string]string{"private_key": pkcs8, "sign_key": "sk-0084-sign-key"}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	if !strings.Contains(errText(err), "private_key_sent") || ts.tokens.Load() != 0 || strings.Contains(err.Error(), "PRIVATE KEY") {
+		t.Fatalf("token_sign: %v (%d token requests)", err, ts.tokens.Load())
+	}
+}
+
+// A setting the token request names (here the scope) is part of the token's account: changing it obtains a new token.
+func TestTokenBoundToSettings(t *testing.T) {
+	ts := newTokenServer(t)
+	var scopes []string
+	var mu sync.Mutex
+	ts.check = func(_ *http.Request, body []byte) (int, string) {
+		f, _ := url.ParseQuery(string(body))
+		mu.Lock()
+		scopes = append(scopes, f.Get("scope"))
+		mu.Unlock()
+		return 0, ""
+	}
+	rt := oauthRT(t, ts, `auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: SRV/token
+  scope: '{settings.scope}'
+`+ccFields+`settings:
+  - {name: scope, default: "'orders:read'"}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret}, false)
+	ctx := context.Background()
+	if _, err := rt.Call(ctx, "o1", "oa", "me", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := rt.Reg().Connectors["oa"].Data.(map[string]any)
+	meta.AsMap(meta.AsList(c["settings"])[0])["default"] = "'orders:write'"
+	if _, err := rt.Call(ctx, "o1", "oa", "me", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(scopes) != 2 || scopes[1] != "orders:write" {
+		t.Fatalf("scopes %v", scopes)
+	}
+}
+
+// A template whose only placeholder is the port counts as templated at send time too: without hosts: it is refused.
+func TestTokenURLPortTemplateNeedsHosts(t *testing.T) {
+	ts := newTokenServer(t)
+	port := strings.Split(strings.TrimPrefix(ts.URL, "https://"), ":")[1]
+	rt := oauthRT(t, ts, `#nohosts
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://127.0.0.1:{auth.port}/token'
+`+ccFields+`    - {name: port, label: {id: Port}}
+`, map[string]string{"client_id": "c-1", "client_secret": ccSecret, "port": port}, false)
+	_, err := rt.Call(context.Background(), "o1", "oa", "me", nil)
+	if err == nil || ts.tokens.Load() != 0 {
+		t.Fatalf("port template without hosts: %v (%d token requests)", err, ts.tokens.Load())
+	}
+}

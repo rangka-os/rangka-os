@@ -193,6 +193,29 @@
     db.role = "owner";
 
     var SECRETS_FORBIDDEN = "Kunci penghubung hanya bisa diatur oleh pemilik atau peran yang diberi izin connector_auth";
+    var HEALTH_FORBIDDEN = "Kesehatan penghubung hanya bisa dilihat oleh pemilik atau peran yang diberi izin connector_auth";
+    /** A health answer shaped like GET /connectors/{c}/health (contract 0080 §2), from the simulated status counts. */
+    function demoHealth(name, detail) {
+      var st = (db.status.connectors || []).filter(function (x) { return x.name === name; })[0], cat = demoConnector(name), m = (db.meta.connectors || {})[name] || {};
+      var installed = !!st || !!(cat && cat.installed), calls = st ? st.calls_24h : 0, errs = st ? st.errors_24h : 0;
+      var missing = !!cat && (cat.auth || []).some(function (f) { return f.required && !f.set; });
+      var state = "healthy", reason = calls || errs ? "ok" : "idle";
+      if (!installed) { state = "disabled"; reason = "not_installed"; }
+      else if (missing && !calls) { state = "not_configured"; reason = "keys_missing"; } // the demo site binds its keys in system.rk
+      else if (st && st.ok === false) { state = "failing"; reason = "errors"; }
+      else if (errs) { state = "degraded"; reason = "rate_limited"; }
+      var at = st && st.last_event_at, errAt = at && new Date(Date.parse(at) - 40 * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+      var err = errs ? { at: errAt, code: "call_failed", action: "send_template", status: 429, message: "send_template: HTTP 429: too many requests" } : null;
+      function win(n, e) { return { calls: n, errors: e, error_rate: n + e ? e / (n + e) : null, rate_limited: e, p50_ms: n ? 240 : null, p95_ms: n ? 910 : null }; }
+      var h = { connector: name, label: m.label || (cat && cat.label) || null, installed: installed, state: state, reason: reason,
+        last_success_at: at || null, last_error: err, window_24h: win(calls, errs), window_7d: win(calls * 7, errs * 3),
+        webhooks: (m.triggers || []).length ? { received_24h: st ? st.events_24h : 0, refused_24h: errs ? 1 : 0, last_at: at || null } : null,
+        polls: [], quota: name === "whatsapp_business" ? { rate: "80/s per phone number", note: { id: "Pesan template di luar jendela 24 jam dikenai biaya oleh Meta" },
+          limit: { count: 80, per: "second" }, used_peak_24h: 3, near: false } : null,
+        queue: { pending: installed ? 1 : 0, failed_7d: errs } };
+      if (detail) h.recent_errors = err ? [err, { at: errAt, code: "webhook_refused", trigger: "message_received", message: "message_received: webhook refused (signature mismatch)" }] : [];
+      return h;
+    }
     function demoConnector(name) { return ((db.catalogue || {}).connectors || []).filter(function (c) { return c.name === name; })[0] || null; }
     function demoConnectorState(c) {
       if (!c.installed || c.state === "error") return;
@@ -370,6 +393,16 @@
             purge_at: new Date(now + 4 * day).toISOString(), attachments: 0, can_restore: true, can_purge: true }] });
       },
       catalogue: function () { return reply(clone(db.catalogue || { modules: [], apps: [], connectors: [] })); },
+      /** Connector health in demo mode (contract 0080), made from the simulated /system/status counts. */
+      connectorsHealth: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", HEALTH_FORBIDDEN);
+        return reply({ org: "kopi-senja", at: nowIso(), connectors: (db.status.connectors || []).map(function (c) { return demoHealth(c.name, false); }) });
+      },
+      connectorHealth: function (name) {
+        if (db.role !== "owner") return fail(403, "forbidden", HEALTH_FORBIDDEN);
+        if (!(db.meta.connectors || {})[name] && !demoConnector(name)) return fail(404, "not_found", "no connector " + name);
+        return reply(demoHealth(name, true));
+      },
       /** Connector secrets in demo mode (contract 0017 §3): the db driver, write-only. Only set/hint/version are kept,
        *  never the value. */
       connectorAuth: function (name) {
@@ -653,6 +686,10 @@
       /** GET /api/v1/connectors/{c}/auth → {driver, writable, fields: [{field, label, secret, required, set, hint, version, set_by, set_at}]}.
        *  Write-only API (contract 0017 §3): no answer ever carries a secret value. */
       connectorAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/auth"); }, function (name) { return demo.connectorAuth(name); }),
+      /** GET /api/v1/connectors/health → {org, at, connectors: [health]} (contract 0080 §6); owner or connector_auth roles. */
+      connectorsHealth: pick(function () { return get("/api/v1/connectors/health"); }, function () { return demo.connectorsHealth(); }),
+      /** GET /api/v1/connectors/{c}/health → one health with recent_errors (scrubbed). */
+      connectorHealth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/health"); }, function (name) { return demo.connectorHealth(name); }),
       /** PUT /api/v1/connectors/{c}/auth/{field} {value} → 204. The value goes to the kernel and is never read back. */
       setConnectorAuth: pick(function (name, field, value) { return http("PUT", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field), { value: value }); },
         function (name, field, value) { return demo.setConnectorAuth(name, field, value); }),

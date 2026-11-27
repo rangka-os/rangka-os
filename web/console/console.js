@@ -1053,15 +1053,19 @@
     var catConns = ((cat.data || {}).connectors || []);
     function catOf(n) { return catConns.filter(function (x) { return x.name === n; })[0] || null; }
     function healthOf(n) { var st = (s.connectors || []).filter(function (x) { return x.name === n; })[0]; return st || null; }
+    // health per connector (contract 0080): owner and connector_auth roles; a 403 or an older kernel keeps the status counts
+    var hl = useLoad(function () { return api.connectorsHealth().catch(function () { return null; }); }, [ctx.csRev]);
+    var hsBy = {};
+    (((hl.data || {}).connectors) || []).forEach(function (x) { hsBy[x.connector] = x; });
     var rows = Object.keys(conns).map(function (n) {
       var c = conns[n], st = healthOf(n) || {};
-      return { id: n, name: c.name || n, vendor: c.vendor, version: c.version, lbl: L(c.label) || n, triggers: (c.triggers || []).length, actions: (c.actions || []).length, st: st,
-        installed: true, health: !st.name ? -1 : st.ok === false ? 0 : st.errors_24h ? 1 : 2 };
+      return { id: n, name: c.name || n, vendor: c.vendor, version: c.version, lbl: L(c.label) || n, triggers: (c.triggers || []).length, actions: (c.actions || []).length, st: st, hs: hsBy[n] || null,
+        installed: true, health: hsBy[n] ? HEALTH_ORDER.indexOf(hsBy[n].state) : !st.name ? -1 : st.ok === false ? 0 : st.errors_24h ? 1 : 2 };
     }).concat(catConns.filter(function (x) { return !conns[x.name]; }).map(function (x) {
       return { id: x.name, name: x.name, vendor: x.vendor, version: x.version, lbl: L(x.label) || x.name, triggers: null, actions: null, st: {}, installed: false, health: -2 };
     }));
     var available = rows.filter(function (r) { return !r.installed; }).length;
-    function health(r) { return r && r.health === -2 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === -1 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 1 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
+    function health(r) { return r && r.hs ? h(HealthWord, { h: r.hs }) : r && r.health === -2 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === -1 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 1 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
     var ce = open && catOf(open);
     var c = open && (conns[open] || (ce ? { label: ce.label, version: ce.version, vendor: ce.vendor, triggers: [], actions: [] } : null)), cst = (open && healthOf(open)) || {}, def = (full.data && full.data.parsed) || {};
     var usedBy = open ? Object.keys(meta.flows || {}).filter(function (f) { var fl = meta.flows[f]; return String(fl.on || "").indexOf(open + ".") === 0 || JSON.stringify(fl.steps || []).indexOf('"' + open + ".") >= 0; }) : [];
@@ -1090,8 +1094,8 @@
           ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]]) }),
           miniTable(["Kunci", "Rahasia", "Terisi"], (ce.auth || []).map(function (f) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(f.label) || f.name), h("small", null, mono(f.name))), f.secret ? "Ya" : "Tidak", f.set ? "Terisi" : "Belum"]; }), "Tanpa kunci"),
           h("p", { className: "cn-note" }, ce.provided_by === "host" ? "Kunci konektor ini diisi Rangka Cloud dengan token secrets:host. Memasangnya lewat layanan ◆ di Rangka Cloud." : "Isi kunci di bagian Kunci di bawah. Memasang konektor lewat change set.")) : null,
-        h(R.DrawerSection, { title: "Kesehatan 24 jam" }, h(R.Descriptions, { column: 2, items: [["Status", cst.ok === false ? "Gangguan" : cst.name ? "Sehat" : "Tidak dilaporkan"], ["Peristiwa", num(cst.events_24h)], ["Panggilan", num(cst.calls_24h)],
-          ["Galat", num(cst.errors_24h)], ["Peristiwa terakhir", cst.last_event_at ? dt(cst.last_event_at) : "Belum ada"], ["Batas", (def.limits || {}).rate || "—"]] })),
+        h(HealthPanel, { key: "health-" + open, name: open, csRev: ctx.csRev, fallback: h(R.Descriptions, { column: 2, items: [["Status", cst.ok === false ? "Gangguan" : cst.name ? "Sehat" : "Tidak dilaporkan"], ["Peristiwa 24 jam", num(cst.events_24h)], ["Panggilan 24 jam", num(cst.calls_24h)],
+          ["Galat 24 jam", num(cst.errors_24h)], ["Peristiwa terakhir", cst.last_event_at ? dt(cst.last_event_at) : "Belum ada"], ["Batas", (def.limits || {}).rate || "—"]] }) }),
         h(R.DrawerSection, { title: "Dipakai oleh" }, usedBy.length || (notifyUse && notifyUse.length) ? h("div", { className: "cn-chips" }, usedBy.map(function (f) { return h("a", { key: f, className: "cn-chip cn-link", href: "#/apps/flow/" + f }, "Flow " + f); }),
           (notifyUse || []).map(function (k) { return h("a", { key: k, className: "cn-chip cn-link", href: "#/system/notify" }, "Notifikasi " + k + " (system.rk)"); })) : h("p", { className: "cn-muted" }, "Tidak dipakai.")),
         h(KeysPanel, { key: open, name: open, ctx: ctx, onChanged: cat.reload }),
@@ -1099,6 +1103,63 @@
         h(R.DrawerSection, { title: "Aksi" }, miniTable(["Nama", "Permintaan", "Coba ulang"], (def.actions || (c.actions || []).map(function (n) { return { name: n }; })).map(function (a) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(a.label) || a.name), h("small", null, mono(a.name))), a.request ? mono(((a.request || {}).method || "") + " " + String((a.request || {}).url || "").replace(/^https?:\/\//, "")) : "—", a.retry ? a.retry.max + "× " + (a.retry.backoff || "") : "—"]; }), "Tanpa aksi")),
         h(R.DrawerSection, { title: "Peristiwa terakhir" }, events.loading && !events.data ? h(Loading) : miniTable(["Waktu", "Jenis", "Ringkasan"], evs.map(function (e) { var k = KIND[e.kind] || ["default", e.kind]; return [h("span", { className: "cn-nowrap", title: dt(e.at) }, rel(e.at)), h(R.Lozenge, { tone: k[0] }, k[1]), e.summary]; }), "Belum ada peristiwa")),
         h(R.DrawerSection, { title: "Sumber" }, h(SourcePanel, { path: "connectors/" + open + ".rk", maxHeight: "360px" }))) : null);
+  }
+  /* Kesehatan penghubung (contract 0080): a word and a tone per state, never colour alone; the reason in a sentence. */
+  var HEALTH_ORDER = ["failing", "needs_auth", "degraded", "not_configured", "disabled", "healthy"];
+  var HEALTH_WORD = { healthy: ["ok", "Sehat"], degraded: ["warn", "Terganggu"], failing: ["bad", "Gagal"], needs_auth: ["bad", "Perlu disambung ulang"],
+    not_configured: ["warn", "Belum diatur"], disabled: ["default", "Nonaktif"] };
+  var HEALTH_REASON = {
+    ok: "Panggilan terakhir berhasil dan tidak ada galat dalam 24 jam.",
+    idle: "Belum ada panggilan atau peristiwa dalam 7 hari.",
+    errors: "Ada panggilan yang gagal dalam 24 jam terakhir.",
+    rate_limited: "Penyedia menolak sebagian panggilan karena terlalu sering (HTTP 429). Panggilan itu dicoba ulang.",
+    auth_error: "Penyedia menolak kunci yang tersimpan. Isi ulang kuncinya di bagian Kunci.",
+    oauth2_refresh_failed: "Izin masuk ke penyedia sudah habis dan tidak bisa diperbarui. Sambungkan ulang akunnya.",
+    keys_missing: "Ada kunci wajib yang belum diisi, jadi belum ada yang dikirim.",
+    not_installed: "Konektor ini belum dipasang.",
+    host_unavailable: "Disediakan Rangka Cloud dan tidak dilayani kernel ini.",
+    untested: "Isi file konektor berubah dan belum diuji, jadi tidak ada yang dikirim.",
+    sandbox: "Ruang coba tidak mengirim apa pun ke penyedia."
+  };
+  var PER_WORD = { second: "detik", minute: "menit", hour: "jam", day: "hari" };
+  function healthReason(x) {
+    if (x.state === "failing") return "Sebagian besar panggilan dalam 24 jam terakhir gagal, termasuk yang terakhir.";
+    return HEALTH_REASON[x.reason] || x.reason || "";
+  }
+  function HealthWord(p) { var w = HEALTH_WORD[p.h.state] || ["default", p.h.state]; return h(R.Lozenge, { tone: w[0], bold: p.h.state === "failing" || p.h.state === "needs_auth" }, w[1]); }
+  function ms(v) { return v == null ? "—" : Math.round(v).toLocaleString("id-ID") + " ms"; }
+  function pct(v) { return v == null ? "—" : (Math.round(v * 1000) / 10).toLocaleString("id-ID") + "%"; }
+  function when(iso) { return iso ? h("span", { className: "cn-nowrap", title: dt(iso) }, rel(iso)) : "Belum ada"; }
+  function HealthPanel(p) {
+    var hd = useLoad(function () { return api.connectorHealth(p.name); }, [p.name, p.csRev]);
+    var x = hd.data, body;
+    if (hd.error && (hd.error.status === 403 || hd.error.status === 404 || hd.error.status === 501)) body = h(React.Fragment, null, p.fallback,
+      hd.error.status === 403 ? h("p", { className: "cn-note" }, "Rincian kesehatan hanya bisa dilihat oleh pemilik usaha atau peran yang diberi izin connector_auth.") : null);
+    else if (hd.error) body = h(ErrorBox, { error: hd.error, onRetry: hd.reload });
+    else if (!x) body = h(Loading, { lines: 3 });
+    else {
+      var w1 = x.window_24h || {}, w7 = x.window_7d || {}, le = x.last_error, q = x.quota, wh = x.webhooks;
+      var quota = !q ? "Tidak dicantumkan" : q.limit ? h("span", null, num(q.limit.count) + " per " + (PER_WORD[q.limit.per] || q.limit.per) + " · puncak 24 jam " + num(q.used_peak_24h) + " per " + (PER_WORD[q.limit.per] || q.limit.per) + " ",
+        q.near ? h(R.Lozenge, { tone: "warn" }, "Mendekati batas") : null) : q.rate || "Tidak dicantumkan";
+      body = h("div", { className: "cn-health-body" },
+        h("p", { className: "cn-health-line" }, h(HealthWord, { h: x }), " ", healthReason(x)),
+        h(R.Descriptions, { column: 2, items: [
+          ["Berhasil terakhir", when(x.last_success_at)],
+          ["Galat terakhir", le ? h("span", null, when(le.at), " · ", mono(le.code || "galat"), le.status ? " · HTTP " + le.status : "") : "Belum ada"],
+          ["Antrean", num((x.queue || {}).pending) + " menunggu · " + num((x.queue || {}).failed_7d) + " gagal (7 hari)"],
+          ["Batas penyedia", quota]].concat(q && q.limit && q.rate ? [["Tertulis di konektor", q.rate]] : [])
+          .concat(wh ? [["Webhook 24 jam", num(wh.received_24h) + " diterima · " + num(wh.refused_24h) + " ditolak (tanda tangan salah)"]] : []) }),
+        miniTable(["Rentang", "Panggilan", "Galat", "Tingkat galat", "Ditolak 429", "p50", "p95"], [w1, w7].map(function (w, i) {
+          return [i ? "7 hari" : "24 jam", num(w.calls), num(w.errors), pct(w.error_rate), num(w.rate_limited), ms(w.p50_ms), ms(w.p95_ms)]; }), ""),
+        (x.polls || []).length ? miniTable(["Pemicu poll", "Tiap", "Terakhir jalan", "Berikutnya", "Kursor bergerak"], x.polls.map(function (pl) {
+          return [mono(pl.trigger), Math.round(pl.every_s / 60) + " menit", pl.last_run_at ? h("span", null, when(pl.last_run_at), pl.last_state ? " · " + pl.last_state : "") : "Belum pernah",
+            when(pl.next_run_at), when(pl.cursor_at)]; }), "") : null,
+        x.recent_errors ? h("div", { className: "cn-health-errs" }, h("h4", null, "Galat terbaru (7 hari)"),
+          miniTable(["Waktu", "Kode", "Aksi/pemicu", "Pesan"], x.recent_errors.map(function (e) {
+            return [when(e.at), mono(e.code || "—"), e.action || e.trigger || "—", h("span", { className: "cn-health-msg" }, e.message)]; }), "Tidak ada galat dalam 7 hari.")) : null);
+    }
+    return h(R.DrawerSection, { title: "Kesehatan" }, body,
+      h("p", { className: "cn-note" }, "Dihitung dari jejak audit: panggilan, galat, peristiwa, dan antrean. Pesan galat sudah disamarkan, kunci tidak pernah ditampilkan."));
   }
   /* Kunci: connector secrets, write-only (contract 0017 §3). The Console sends a value once and never gets it back;
      it shows only whether a field is set, its last 4 characters for long values, and who set it. */

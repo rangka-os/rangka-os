@@ -81,6 +81,11 @@ removed on sign-out. Never in demo mode.
   high and the user is not the owner, or the user's role is not in `config.ai.approvers`. **Usulkan perubahan**
   (top bar) proposes a `replace` of any layer 2–6 file.
 - **Konektor**: installed connectors, health, triggers/actions, credentials (secret flags only), used by, recent events.
+  Health comes from `GET /api/v1/connectors/health` and `/connectors/<c>/health` (contract 0080): the Kesehatan column
+  says the state in a word (Sehat, Terganggu, Gagal, Perlu disambung ulang, Belum diatur, Nonaktif), and the drawer's
+  Kesehatan section gives the reason, last success and error, 24-hour and 7-day windows with latency, webhooks, polls,
+  the provider's limit with the 24-hour peak, the queue and the recent errors. A 403 or an older kernel falls back to
+  the `/system/status` counts.
 - **Organisasi & member** (`#/orgs/<id>`): plan from `features.rk` (with `extends`), limit usage bars, capabilities,
   `config.rk` defaults, members with roles and 2FA.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),

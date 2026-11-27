@@ -204,6 +204,17 @@ with sync_playwright() as pw:
     txt = page.locator(".cn-main").inner_text()
     if "Belum dipasang" not in txt or "whatsapp_business" not in txt:
         fail("connectors: not-installed connectors are not listed")
+    # Kesehatan (contract 0080): the health column says the state in a word, the drawer has the reason, the windows,
+    # the provider's limit and the recent errors
+    page.wait_for_function("[...document.querySelectorAll('.rk-table tbody tr')].some(function (r) { return r.innerText.includes('whatsapp_business') && r.innerText.includes('Terganggu'); })", timeout=5000)
+    page.locator(".rk-table tbody tr", has_text="whatsapp_business").first.click()
+    page.wait_for_selector(".rk-drawer .cn-health-line", timeout=5000)
+    hsec = page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Kesehatan")).first.inner_text()
+    for want in ["Terganggu", "HTTP 429", "Batas penyedia", "80 per detik", "24 jam", "7 hari", "Galat terbaru", "webhook_refused", "ditolak (tanda tangan salah)"]:
+        if want not in hsec:
+            fail(f"connectors health: {want!r} missing in {hsec[:400]!r}")
+    page.locator(".rk-drawer").get_by_role("button", name="Tutup", exact=True).click()
+    page.wait_for_selector(".rk-drawer", state="detached", timeout=5000)
     page.locator(".rk-table tbody tr", has_text="xendit").first.click()
     page.wait_for_selector(".rk-drawer", timeout=5000)
     dt_ = page.locator(".rk-drawer").inner_text()

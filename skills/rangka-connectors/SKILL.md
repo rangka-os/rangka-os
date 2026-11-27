@@ -27,6 +27,11 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   client certificate goes in `auth.tls {client_cert, client_key}`. The signing key and the client key are secret
   fields and are never named in a request (`private_key_sent`). A SNAP BI token request or a Google service account
   still cannot be drafted: treat them like OAuth2 below.
+- A signature inside a longer header (Mekari: `Authorization: hmac username="...", ..., signature="..."`, contract
+  0085): `auth.sign.value` is the whole header value with `{signature}` once (no `prefix`, no secret field in it).
+  An HTTP-date is `{request.date_rfc7231}` (send it too: `headers: {Date: '{request.date_rfc7231}'}`), the path with
+  its query is `{request.target_query}`, and a request line's version is `{request.http_version}`, never the
+  literal `HTTP/1.1` (`sign_http_version`): only the placeholder makes the kernel send HTTP/1.1.
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

@@ -13,7 +13,7 @@ Status: proposed (28 Nov 2026) · Owner: rangka-os (kernel, schema, validators) 
 - Most machine-to-machine APIs in the catalogue do not hand the owner a refresh token. They want:
   - **client credentials** (RFC 6749 §4.4): PayPal, VIDA, GoFood, GrabFood, GrabExpress, SATUSEHAT, Ninja Xpress,
     iSeller, Pawoon, Ayoconnect, Shopify (client credentials grant), Microsoft app-only access (Outlook, OneDrive,
-    Teams, Excel Online, Power BI, Business Central, Dynamics 365) with the tenant in the token URL path, and the SNAP
+    Teams, Excel Online, Power BI and the other Microsoft APIs) with the tenant in the token URL path, and the SNAP
     BI B2B access token (BCA, BNI, BRI) whose request is signed instead of carrying a client secret (0077 §2);
   - **a JWT bearer assertion** (RFC 7523) signed RS256 with a service-account private key: Google Cloud Storage,
     BigQuery, Google Business Profile (Google service accounts), Box (JWT app auth);
@@ -57,7 +57,7 @@ None of these keys is allowed for another `auth.type` (`oauth2_grant_invalid`).
 | `jwt_bearer` | `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=<JWT>` | the assertion key (§2) |
 
 `scope`, `audience` and `resource` are added when set. They are text with `{auth.<field>}` (a field that is not secret)
-and `{settings.<name>}` placeholders: `https://{auth.org}.crm.dynamics.com/.default`.
+and `{settings.<name>}` placeholders: `https://{auth.org_host}/.default`.
 
 **`client_auth`**
 - `post` (default, the old behaviour): `client_id` (required) and `client_secret` (when set) in the body.

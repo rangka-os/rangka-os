@@ -176,7 +176,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c *caller) 
 		body.Name = "api"
 	}
 	for _, sc := range body.Scopes {
-		// api: scopes belong to integration keys, minted with their service member (contract 0075 §2)
+		// api: scopes belong to integration keys, minted with their service member (contract 0077 §2)
 		if strings.HasPrefix(sc, auth.APIScopePrefix) {
 			writeError(w, 403, "forbidden", msgKeyViaToken)
 			return

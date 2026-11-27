@@ -120,7 +120,7 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 	if p != nil && p.Via == "dev" && p.User.Org == "" {
 		p.User.Org = s.Org
 	}
-	// an integration key reaches the routes its scopes name and nothing else (contract 0075 §4)
+	// an integration key reaches the routes its scopes name and nothing else (contract 0077 §4)
 	if p != nil && p.IsIntegrationKey() {
 		if err := keyGuard(p, r); err != nil {
 			return nil, err
@@ -314,7 +314,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/files/meta", a(s.listFiles)) // v0 aliases
 	mux.HandleFunc("GET /api/v1/files/meta/{path...}", a(s.getFile))
 	mux.HandleFunc("POST /api/v1/tokens", a(s.createToken))
-	// integration keys (contract 0075 §2) and the Open API document (§6)
+	// integration keys (contract 0077 §2) and the Open API document (§6)
 	mux.HandleFunc("POST /api/v1/integration-keys", a(s.createIntegrationKey))
 	mux.HandleFunc("GET /api/v1/integration-keys", a(s.listIntegrationKeys))
 	mux.HandleFunc("DELETE /api/v1/integration-keys/{id}", a(s.deleteIntegrationKey))
@@ -364,7 +364,7 @@ func (s *Server) Handler() http.Handler {
 	// MCP
 	mcpHandler := &mcp.Handler{
 		Version:   s.Version,
-		Forbidden: func(err error) bool { return errors.Is(err, errKeyLimited) }, // an integration key: 403, not 401 (contract 0075 §4)
+		Forbidden: func(err error) bool { return errors.Is(err, errKeyLimited) }, // an integration key: 403, not 401 (contract 0077 §4)
 		Resolve: func(r *http.Request) (*mcp.Caller, error) {
 			p, err := s.principal(r)
 			// a cashier's PIN session (contract 0058 §2) does not reach MCP: it answers like no credential

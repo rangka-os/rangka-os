@@ -97,7 +97,7 @@ func (s *Server) postTeam(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	org, ctx := c.actor.Org, r.Context()
-	if s.isServiceAccount(ctx, "email", email) { // contract 0075 §2: a key's account never signs in
+	if s.isServiceAccount(ctx, "email", email) { // contract 0077 §2: a key's account never signs in
 		writeError(w, http.StatusUnprocessableEntity, "bad_request", "Alamat e-mail ini dipakai kunci integrasi dan tidak bisa ditambahkan sebagai anggota tim.")
 		return
 	}

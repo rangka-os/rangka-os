@@ -9,7 +9,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 )
 
-// Integration keys (contract 0075): API tokens held by a service member, limited by role and by scopes of the form
+// Integration keys (contract 0077): API tokens held by a service member, limited by role and by scopes of the form
 // api:read:<model>, api:write:<model> and api:read:*.
 
 // APIScopePrefix starts every integration-key scope.
@@ -18,7 +18,7 @@ const APIScopePrefix = "api:"
 var apiScopeRe = regexp.MustCompile(`^api:(read|write):([a-z][a-z0-9_]*|\*)$`)
 
 // IsAPIScope reports whether scope has the integration-key grammar. api:write:* does not exist: write access is
-// listed model by model (contract 0075 §3). Whether the model exists is the caller's check.
+// listed model by model (contract 0077 §3). Whether the model exists is the caller's check.
 func IsAPIScope(scope string) bool {
 	m := apiScopeRe.FindStringSubmatch(scope)
 	return m != nil && !(m[1] == "write" && m[2] == "*")

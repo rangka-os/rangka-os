@@ -8,7 +8,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 )
 
-// IntegrationKeys is the plan limit of integration keys (contract 0075 §7): API keys held by a service member, for
+// IntegrationKeys is the plan limit of integration keys (contract 0077 §7): API keys held by a service member, for
 // other systems. A plan without the limit is unlimited. Requests per day are reported by the key list, not limited.
 const IntegrationKeys = "integration_keys"
 

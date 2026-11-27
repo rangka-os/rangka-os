@@ -290,7 +290,7 @@ const ScopeAssistant = "assistant"
 var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true}
 
 // ValidTokenScope reports whether scope is one an API token may carry: a fixed scope of TokenScopes, or an
-// integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0075 §3).
+// integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0077 §3).
 func ValidTokenScope(scope string) bool { return TokenScopes[scope] || IsAPIScope(scope) }
 
 // RevokeMember deletes a person's sessions and API tokens in one organisation (contract 0043 §4); their sessions and

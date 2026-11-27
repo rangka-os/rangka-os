@@ -60,13 +60,21 @@ func (rt *Runtime) triggerVia(connector, name, via string) (map[string]any, map[
 	return nil, nil, false
 }
 
-// authAccepted reads auth.<field> from a verify expression and returns every accepted version (§8).
+// authAccepted reads auth.<field> from a verify expression and returns every accepted version (§8). An empty value
+// is never accepted: it would match an empty token or key an HMAC anyone can compute.
 func (rt *Runtime) authAccepted(ctx context.Context, org, connector, ref string) ([]string, error) {
 	field := strings.TrimPrefix(strings.TrimSpace(ref), "auth.")
 	if rt.Secrets == nil {
 		return nil, nil
 	}
-	return rt.Secrets.Accepted(ctx, org, connector, field)
+	vals, err := rt.Secrets.Accepted(ctx, org, connector, field)
+	out := vals[:0:0]
+	for _, v := range vals {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out, err
 }
 
 // HandleHook serves POST (and the GET challenge) /hooks/<org>/<connector>/<trigger>. The org's secrets verify the
@@ -93,10 +101,14 @@ func (rt *Runtime) HandleHook(ctx context.Context, org, connector, trigger strin
 	if len(raw) > maxHookBody {
 		return HookResult{Status: 413, Body: "body over 1 MB"}
 	}
-	if res, ok := rt.verify(ctx, org, connector, verify, r, raw); !ok {
-		store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
-			trigger+": webhook refused ("+res.Body+")", map[string]any{"trigger": trigger, "code": "webhook_refused"})
-		return res
+	// a trigger with no verify: key is unverified (the confirm: connectors); a verify: key always runs, and fails
+	// closed when it declares no usable check
+	if _, present := t["verify"]; present {
+		if res, ok := rt.verify(ctx, org, connector, verify, r, raw); !ok {
+			store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
+				trigger+": webhook refused ("+res.Body+")", map[string]any{"trigger": trigger, "code": "webhook_refused"})
+			return res
+		}
 	}
 	// a company connector starts flows only while its current content is tested (contract 0033 §3), as Call and Poll:
 	// the event is audited and answered like the needs_auth refusals, and no flow starts
@@ -232,7 +244,21 @@ func placeholderAuth(expr string) []string {
 // hex with an optional sha256= prefix, or base64 / an explicit prefix: as declared) or
 // verify.header + verify.equals (a shared token), against every accepted version of the secret, in constant time.
 // A signature declared with field: and concat: is carried in the JSON body (verifyBody).
+// It fails closed (contract 0002, refinement of 28 Nov 2026): a block with no recognised check, a signature that is not
+// a map, or a header without equals (or equals without header) refuses every request.
 func (rt *Runtime) verify(ctx context.Context, org, connector string, verify map[string]any, r *http.Request, raw []byte) (HookResult, bool) {
+	if s, has := verify["signature"]; has {
+		if _, ok := s.(map[string]any); !ok {
+			return HookResult{Status: 401, Body: "verify signature incomplete"}, false
+		}
+	}
+	_, hasHeader := verify["header"]
+	_, hasEquals := verify["equals"]
+	if hasHeader || hasEquals {
+		if meta.Str(verify, "header") == "" || meta.Str(verify, "equals") == "" {
+			return HookResult{Status: 401, Body: "verify header incomplete"}, false
+		}
+	}
 	if sig := meta.AsMap(verify["signature"]); sig != nil {
 		if bodySigned(sig) {
 			// the signature is a field of the JSON body (Midtrans): a plain hash of body fields and the key
@@ -315,7 +341,7 @@ func (rt *Runtime) verify(ctx context.Context, org, connector string, verify map
 		}
 		return HookResult{Status: 401, Body: "token does not match"}, false
 	}
-	return HookResult{}, true
+	return HookResult{Status: 401, Body: "verify has no check"}, false
 }
 
 func hashOf(alg string) (func() hash.Hash, error) {

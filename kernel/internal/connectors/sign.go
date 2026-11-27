@@ -57,6 +57,8 @@ type signSpec struct {
 	tsOffset string
 	// aws-sigv4 (contract 0077 §1)
 	service, region, keyID, sessionToken string
+	// secret lists the connector's secret auth fields: none of them is filled into value (contract 0085 §2)
+	secret map[string]bool
 	// never lists auth fields that sign but are never sent: a template naming one is ErrKeySent (contract 0077 §4)
 	never map[string]bool
 }
@@ -327,15 +329,21 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 	value := s.prefix + sig
 	if s.value != "" {
 		// each side of {signature} is filled on its own, so a value that renders the text {signature} stays as it is;
-		// the signing key is never part of it
+		// no secret field (the signing key included) is part of it, and a filled value cannot close a quoted parameter
+		// or add one (contract 0085 §2)
 		noKey := func(scope, name string) (string, bool) {
-			if scope == "auth" && name == s.key {
+			if scope == "auth" && (name == s.key || s.secret[name]) {
 				if *authErr == nil {
-					*authErr = fmt.Errorf("%w: auth.sign.value names auth.%s, the signing key", ErrKeySent, name)
+					*authErr = fmt.Errorf("%w: auth.sign.value names secret auth.%s", ErrKeySent, name)
 				}
 				return "", false
 			}
-			return val(scope, name)
+			v, ok := val(scope, name)
+			if ok && *authErr == nil && strings.ContainsFunc(v, func(r rune) bool { return r == '"' || r == '\\' || r < 0x20 || r == 0x7f }) {
+				*authErr = fmt.Errorf("%w: the value of {%s.%s} holds a quote, a backslash or a control character", ErrSignValueInvalid, scope, name)
+				return "", false
+			}
+			return v, ok
 		}
 		before, after, _ := strings.Cut(s.value, sigPlaceholder)
 		var parts [2]string

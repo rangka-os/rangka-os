@@ -64,7 +64,12 @@ auth:
   (the encoded signature) exactly once. Without `value` the header is `prefix` + signature, as before.
 - `value` and `prefix` do not go together. `{signature}` appears in `value` only (not in `lines` or `headers`).
 - `value` names no secret auth field: the signature is the only thing the key produces that goes out. The kernel
-  refuses `{auth.<key>}` in `value` at send time (`private_key_sent`, the HMAC key included).
+  refuses any `{auth.<secret field>}` in `value` at send time (`private_key_sent`, the HMAC key included), as the
+  validator does.
+- A value filled into `value` (an auth field, a setting, a request value) may not hold `"`, `\` or a control
+  character (below U+0020, or U+007F): it could close a quoted parameter and add another
+  (`username="id", algorithm="none"`). The kernel refuses the call before it is sent (`sign_value_invalid`, not
+  retried).
 - `aws-sigv4` takes no `value` (it builds its own Authorization header, 0077 §1).
 - `value` works with `alg: rsa-sha256` as well (draft-cavage `algorithm="rsa-sha256"`).
 
@@ -89,8 +94,9 @@ Both validators (Go and `tools/rangka_validate.py`), same codes and messages:
   (`HTTP/1.1`) instead of `{request.http_version}`.
 
 ### 6. Failure codes at send time
-Unchanged (0077 §6). A `value` without exactly one `{signature}` fails the call before it is sent; `{auth.<key>}`
-in `value` is `private_key_sent`.
+0077 §6, plus `sign_value_invalid` (a value filled into `auth.sign.value` holds `"`, `\` or a control character;
+not retried). A `value` without exactly one `{signature}` fails the call before it is sent; a secret auth field in
+`value` is `private_key_sent`.
 
 ## Test vector
 Mekari's own example (devcenter-kb `docs/hmac-authentication/php.md` lines 128 and 136 to 140, `ruby.md` lines 80 to

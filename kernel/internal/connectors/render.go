@@ -32,6 +32,8 @@ var (
 	// carry a key that only signs (contract 0077 §4, §6). Neither is retried.
 	ErrKeyInvalid = errors.New("connector_key_invalid")
 	ErrKeySent    = errors.New("private_key_sent")
+	// ErrSignValueInvalid is a value filled into auth.sign.value that would break its quoting (contract 0085 §2)
+	ErrSignValueInvalid = errors.New("sign_value_invalid")
 	// ErrUntested and ErrWritesUnconfirmed are the send-time refusals of contract 0033 §3, §4 (never retried)
 	ErrUntested          = errors.New("Penghubung ini belum diuji untuk isinya yang sekarang. Uji dulu di Pengaturan → Penghubung.")
 	ErrWritesUnconfirmed = errors.New("Penghubung ini menyentuh uang dan pemilik usaha belum mengonfirmasi pengirimannya. Konfirmasi dulu di Pengaturan → Penghubung.")
@@ -334,6 +336,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	// RSA-SHA256, contract 0077
 	if spec := parseSign(meta.AsMap(c["auth"])["sign"]); spec != nil {
 		spec.never = never
+		spec.secret = sec
 		authFn := func(field string) (string, bool, error) {
 			v, have, err := r.authValue(ctx, org, connector, field)
 			if err != nil || !have {

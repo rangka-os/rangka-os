@@ -225,3 +225,36 @@ func TestHTTP1PinTransports(t *testing.T) {
 		t.Fatal("custom transport accepted")
 	}
 }
+
+// A value filled into auth.sign.value cannot close the quoted parameter or add one, and no secret field is filled into
+// it, whether or not it is the signing key (contract 0085 §2).
+func TestComposedValueRefusesQuotesAndSecrets(t *testing.T) {
+	for _, id := range []string{`id", algorithm="none`, `id\`, "id\x01", "id\x7f", "id\ttab"} {
+		r := signedResolver(mekariConn("GET", "https://api.mekari.com/x", nil), map[string]any{"client_id": id, "client_secret": "s"})
+		if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrSignValueInvalid) {
+			t.Errorf("client_id %q: %v", id, err)
+		}
+	}
+	// a settings value too
+	conn := mekariConn("GET", "https://api.mekari.com/x", nil)
+	sg := conn["auth"].(map[string]any)["sign"].(map[string]any)
+	sg["value"] = `hmac realm="{settings.realm}", signature="{signature}"`
+	out := &Rendered{Method: "GET", URL: "https://api.mekari.com/x", Headers: map[string]string{}}
+	if err := signRequest(parseSign(sg), out, "/x", authOf(map[string]string{"client_id": "id", "client_secret": "s"}), map[string]any{"realm": `a"b`}); !errors.Is(err, ErrSignValueInvalid) || out.Headers["Authorization"] != "" {
+		t.Errorf("setting with a quote: %v %v", err, out.Headers)
+	}
+	// plain values pass
+	r := signedResolver(mekariConn("GET", "https://api.mekari.com/x", nil), map[string]any{"client_id": "id-01_ok.2", "client_secret": "s"})
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	// another secret field in value is refused at send time, like the signing key
+	conn = mekariConn("GET", "https://api.mekari.com/x", nil)
+	a := conn["auth"].(map[string]any)
+	a["fields"] = append(a["fields"].([]any), map[string]any{"name": "api_token", "secret": true})
+	a["sign"].(map[string]any)["value"] = `hmac token="{auth.api_token}", signature="{signature}"`
+	r = signedResolver(conn, map[string]any{"client_id": "id", "client_secret": "s", "api_token": "tok"})
+	if _, err := r.Render(context.Background(), "o", "c", "a", nil); !errors.Is(err, ErrKeySent) {
+		t.Fatalf("secret field in value: %v", err)
+	}
+}

@@ -401,6 +401,17 @@ secrets; Rangka Cloud provisioning).
 | PUT | `/connectors/{connector}/auth/{field}` | `{"value": "…"}` → `204`, for the current org. Adds a version; the previous one still verifies inbound webhooks for 24 hours. Audited as `secret.set` |
 | DELETE | `/connectors/{connector}/auth/{field}` | `204`; removes every version. Audited as `secret.delete` |
 
+### Connector field mappings (contract 0081)
+
+For callers who may propose change sets (`meta.changesets.propose`), else `403 permission_denied`. A change to a
+mapping is a change set writing `mappings/<name>.rk` in the site.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/mappings` | `{data: [{name, label, file, app, source: {connector, trigger \| action}, target, key, fields, used_by}]}`; `?connector=` filters |
+| GET | `/mappings/{name}` | the entry plus `source_fields` (the trigger's `emit:` or the action's `output:` keys), `source_declared`, `target_fields` (writable fields: `name, label, type, required, unique, money, options?`), `text`, `sha`, `site_path`, `site_file` and `sample` (`{at, event}` of the newest `connector.event` of that trigger, or `null`) |
+| POST | `/mappings/preview` | `{name?, mapping?, sample?}`: runs an installed mapping (`name`) or a draft (`mapping`, the parsed file) on `sample` (else the last event) as the caller, in a transaction that is rolled back. → `{problems, sample, sample_from, values, unmapped, action, match, record, errors, warnings}`; a draft with validator errors answers only `problems` |
+
 `system.rk` `secrets.driver` decides where values live. `db` keeps them in `rk_secrets`, AES-256-GCM per org with a
 data key wrapped by `RANGKA_MASTER_KEY` (`rangka keygen`); without that key writes answer `409 secrets_key_missing`.
 `RANGKA_MASTER_KEY_VAULT=<transit key>` keeps that key in Vault transit instead.

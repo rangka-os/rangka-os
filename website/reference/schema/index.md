@@ -5,6 +5,7 @@ Every kind of `.rk` file, generated from `schema/0.5`.
 | Kind | Lives in | What it is |
 | --- | --- | --- |
 | [app.rk](./app) | `apps/<app>/app.rk` | What a customer installs (apps/&lt;name&gt;/app.rk): the modules it uses, connectors, roles, menu, dashboards, home and onboarding |
+| [app-overlay.rk](./app-overlay) | `` | Company layer for an app's menu, in &lt;site&gt;/custom/app.&lt;app&gt;.rk (contract 0049): the company's words for the app's menu groups and sub-menus |
 | [changeset.rk](./changeset) | `sent to /api/v1/changesets (not a file on disk)` | A proposed change to metadata: the only way Rangka AI (and the Console) changes a running installation |
 | [config.rk](./config) | `<site>/config.rk` | Layer 4: defaults for an organisation (company) |
 | [connector.rk](./connector) | `<connector>/connector.rk (rangka-connectors)` | Layer 3: an integration (rangka-connectors/&lt;name&gt;/connector.rk): how to authenticate, the events it triggers and the actions flows can call. |
@@ -14,9 +15,11 @@ Every kind of `.rk` file, generated from `schema/0.5`.
 | [import.rk](./import) | `modules/<module>/imports/<name>.rk` | Turns the rows of an uploaded CSV or XLSX file into records of one model (contract 0012). |
 | [layout.rk](./layout) | `<site>/layouts/<name>.rk` | Layer 6: the app shell and pages built from UI blocks |
 | [letterhead.rk](./letterhead) | `<site>/letterhead.rk or <site>/letterheads/<org>.rk` | Rangka letterhead |
+| [mapping.rk](./mapping) | `modules/<module>/mappings/<name>.rk or <site>/mappings/<name>.rk (replaces the module one of that name)` | Which field of a connector's trigger event (or action output) goes into which field of a model, with value maps and an upsert key: mappings/&lt;name&gt;.rk in a module, an app or the site (contract 0081) |
 | [model.rk](./model) | `modules/<module>/models/<model>.rk` | Rangka model |
 | [module.rk](./module) | `modules/<module>/module.rk` | A reusable business unit (modules/&lt;name&gt;/module.rk): models, rules, flows and roles |
 | [overlay.rk](./overlay) | `<site>/custom/<model>.rk` | Company layer (layer 4): fields, rules and view tweaks an organisation adds to an app model, in &lt;site&gt;/custom/&lt;model&gt;.rk |
+| [portal.rk](./portal) | `` | One customer-facing page of a module, portal/&lt;name&gt;.rk (contract 0073) |
 | [print.rk](./print) | `modules/<module>/print/<name>.rk or <site>/print/<name>.rk` | Rangka print format |
 | [process.rk](./process) | `apps/<app>/processes/<name>.rk, modules/<module>/processes/<name>.rk or <site>/processes/<name>.rk` | Rangka process |
 | [role.rk](./role) | `modules/<module>/roles/<role>.rk or apps/<app>/roles/<role>.rk` | A role an app defines (apps/&lt;app&gt;/roles/&lt;role&gt;.rk) |

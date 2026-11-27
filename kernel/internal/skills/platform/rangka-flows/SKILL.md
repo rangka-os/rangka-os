@@ -1,7 +1,7 @@
 ---
 name: rangka-flows
 description: "Design automation on a Rangka site the way a workflow engineer would: pick the lightest tool (a CEL rule, an approval policy, or a site flow on an event or a schedule, with wait and approve steps), write it so it runs once, survives retries and tells the right people, and give it an owner sentence. Use when an owner wants something to happen by itself or to need someone's OK: reminders, alerts, approvals above an amount, scheduled jobs, reacting to a record change, multi-step processes with waits. Example owner phrases: \"ingatkan aku kalau ada faktur telat\", \"PO di atas 5 juta harus aku setujui dulu\", \"kabari kantor pusat kalau stok menipis\", \"tiap pagi kirim rekap\", \"kalau deal menang langsung bikin faktur\", \"jangan bisa diajukan kalau tanggal kirimnya kosong\"."
-metadata: {rangka: {version: 0.5.0, writes: [flows, custom, models], requires: [rangka-concepts, rangka-changesets]}}
+metadata: {rangka: {version: 0.5.0, writes: [flows, mappings, custom, models], requires: [rangka-concepts, rangka-changesets]}}
 ---
 
 # Rangka flows and automation
@@ -45,6 +45,7 @@ Most things owners ask for already run in a shipped module. Writing a second one
 | "Tiap pagi / tiap Senin / tiap tanggal 1 ..." | flow `schedule:` (cron, site timezone) | `flows/<name>.rk` |
 | "3 hari setelah X, kalau belum Y, kabari Z" | event flow with one `wait: 3d`, then re-read the record | `flows/<name>.rk` |
 | a step that needs a person's OK before the flow goes on, not tied to one document | flow `approve:` step | `flows/<name>.rk` |
+| "Data dari [konektor] masuk ke [tabel]", which vendor field goes where, vendor status → Rangka status | a mapping + a flow with one `map:` step | `mappings/<name>.rk` (contract 0081) |
 | a new kind of record to track the process (requests, reminders sent) | company model `models/x_<name>.rk` + its rules, approvals | site `models/` |
 | a field that changes, a hook that posts stock or ledger | model `automations:` / `actions:` with a kernel hook | module authors only; a site cannot add them to app models |
 
@@ -76,6 +77,13 @@ steps: [...]
   `notify`, `call` (`<connector>.<action>`), `if`/`then`/`else`, `for_each` (`as`, `do`, at most 2000 items),
   `wait` (`'3d'` or `{until: ...}`), `approve`. Every step takes `if:`. `wait` and `approve` only at the top level;
   inside `for_each` they are `for_each_pause`.
+- **Connector data into a model: a mapping, not `set:`** (contract 0081). Write `mappings/<name>.rk` (source
+  `{connector, trigger}`, `target`, `key` for create-or-update, `fields:` target field → CEL over `source`, or a value
+  map `{from: source.stage, values: {closedwon: won}, default: prospect}`) and apply it with `- {map: <name>, as: x}`
+  in the flow on that trigger. Source fields the event lacks are null, so no `'x' in event` guards. The owner and
+  implementers then see and adjust it in the Console (Pemetaan data). To change a module's mapping, write the site
+  file `mappings/<name>.rk` with the same name (it replaces the module's). Lookups (`customer` from an email), child
+  rows and outbound `call:` inputs still need `find`/`set`/`with`.
 - **`set:` values are CEL**: text needs inner quotes (`"'Dibuat otomatis'"`), `'false'` is the boolean false.
   CEL dialect, functions and traps: [references/cel.md](references/cel.md).
 - **`description: {id: ...}` is required from Zafdoz** (contract 0060 §1): one or two owner sentences, conditions

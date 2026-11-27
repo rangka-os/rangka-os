@@ -51,6 +51,8 @@ type Rendered struct {
 	scrub     *Scrubber
 	// cert is the connector's client certificate (auth.tls, contract 0077 §3)
 	cert *clientCertRef
+	// http1: the request is sent over HTTP/1.1 only, because its signature names the version (contract 0085 §3)
+	http1 bool
 }
 
 // Resolver reads a connector's settings and auth values for an org.

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -31,6 +33,10 @@ import (
 //	{request.digest}      base64(SHA-256(body bytes)); a line that names it is left out when there is no body
 //	{header.<Name>}       an incoming request header (verify only)
 //
+// Outgoing only (contract 0085): {request.date_rfc7231} (the call's time as an HTTP-date, GMT),
+// {request.target_query} (the path and the query string as sent) and {request.http_version} (HTTP/1.1: a request
+// that names it is sent over HTTP/1.1 only). auth.sign.value composes the signature header around {signature}.
+//
 // The lines are joined with "\n", without a trailing newline. A placeholder without a value fails: an outgoing call
 // is not sent, an incoming webhook is refused (401). Nothing in this path is decided by an LLM.
 
@@ -43,8 +49,10 @@ type signSpec struct {
 	encoding string // base64 | hex
 	header   string // where the signature goes
 	prefix   string // put before the signature (HMACSHA256=)
-	lines    []string
-	headers  map[string]string // extra headers, each a line template ({request.id}, {auth.client_id})
+	// value is the whole header value around {signature} (contract 0085 §2); "" = prefix + signature
+	value   string
+	lines   []string
+	headers map[string]string // extra headers, each a line template ({request.id}, {auth.client_id})
 	// tsOffset is timestamp_offset (+07:00): {request.timestamp} in that offset instead of UTC (contract 0077 §2)
 	tsOffset string
 	// aws-sigv4 (contract 0077 §1)
@@ -60,7 +68,7 @@ func parseSign(v any) *signSpec {
 	}
 	field := func(k string) string { return strings.TrimPrefix(strings.TrimSpace(meta.Str(m, k)), "auth.") }
 	s := &signSpec{alg: meta.Str(m, "alg"), key: field("key"), encoding: meta.Str(m, "encoding"),
-		header: meta.Str(m, "header"), prefix: meta.Str(m, "prefix"), headers: map[string]string{}, tsOffset: meta.Str(m, "timestamp_offset"),
+		header: meta.Str(m, "header"), prefix: meta.Str(m, "prefix"), value: meta.Str(m, "value"), headers: map[string]string{}, tsOffset: meta.Str(m, "timestamp_offset"),
 		service: meta.Str(m, "service"), region: meta.Str(m, "region"), keyID: field("key_id"), sessionToken: field("session_token")}
 	for _, l := range meta.AsList(m["lines"]) {
 		s.lines = append(s.lines, fmt.Sprint(l))
@@ -165,13 +173,22 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		ts = now.In(off).Format("2006-01-02T15:04:05") + s.tsOffset
 	}
 	sum := sha256.Sum256(out.BodyBytes)
+	// the request target as the HTTP client writes it (URL.RequestURI): the path, then ? and the raw query when the
+	// URL has one, so the signed query is byte for byte the one sent (contract 0085 §1)
+	targetQuery := target
+	if u, err := url.Parse(out.URL); err == nil && out.URL != "" && (u.RawQuery != "" || u.ForceQuery) {
+		targetQuery = target + "?" + u.RawQuery
+	}
 	reqVals := map[string]string{
-		"id":         uuid4(),
-		"timestamp":  ts,
-		"method":     out.Method,
-		"target":     target,
-		"digest":     digest(out.BodyBytes),
-		"digest_hex": hex.EncodeToString(sum[:]),
+		"id":           uuid4(),
+		"timestamp":    ts,
+		"method":       out.Method,
+		"target":       target,
+		"digest":       digest(out.BodyBytes),
+		"digest_hex":   hex.EncodeToString(sum[:]),
+		"date_rfc7231": now.UTC().Format(http.TimeFormat),
+		"target_query": targetQuery,
+		"http_version": "HTTP/1.1",
 	}
 	authErr := new(error)
 	val := func(scope, name string) (string, bool) {
@@ -239,6 +256,27 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 	if s.header == "" || s.key == "" || len(s.lines) == 0 {
 		return errors.New("auth.sign needs header, key and lines")
 	}
+	// contract 0085 §2: {signature} once, in value only
+	if s.value != "" && s.prefix != "" {
+		return errors.New("auth.sign takes value or prefix, not both")
+	}
+	if s.value != "" && strings.Count(s.value, sigPlaceholder) != 1 {
+		return errors.New("auth.sign.value must contain {signature} exactly once")
+	}
+	templates := append([]string{s.value}, s.lines...)
+	for _, h := range s.headers {
+		templates = append(templates, h)
+	}
+	for _, tpl := range templates[1:] {
+		if strings.Contains(tpl, sigPlaceholder) {
+			return errors.New("{signature} goes in auth.sign.value only")
+		}
+	}
+	for _, tpl := range templates {
+		if strings.Contains(tpl, "{request.http_version}") {
+			out.http1 = true // the signed version is the one sent (contract 0085 §3)
+		}
+	}
 	if s.tsOffset != "" {
 		if _, ok := parseOffset(s.tsOffset); !ok {
 			return fmt.Errorf("auth.sign.timestamp_offset %q is not +HH:MM", s.tsOffset)
@@ -286,9 +324,39 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 	if err != nil {
 		return err
 	}
-	setHeader(out.Headers, s.header, s.prefix+sig)
+	value := s.prefix + sig
+	if s.value != "" {
+		// each side of {signature} is filled on its own, so a value that renders the text {signature} stays as it is;
+		// the signing key is never part of it
+		noKey := func(scope, name string) (string, bool) {
+			if scope == "auth" && name == s.key {
+				if *authErr == nil {
+					*authErr = fmt.Errorf("%w: auth.sign.value names auth.%s, the signing key", ErrKeySent, name)
+				}
+				return "", false
+			}
+			return val(scope, name)
+		}
+		before, after, _ := strings.Cut(s.value, sigPlaceholder)
+		var parts [2]string
+		for i, tpl := range []string{before, after} {
+			p, _, err := fillLine(tpl, noKey, true)
+			if *authErr != nil {
+				return *authErr
+			}
+			if err != nil {
+				return fmt.Errorf("auth.sign.value: %w", err)
+			}
+			parts[i] = p
+		}
+		value = parts[0] + sig + parts[1]
+	}
+	setHeader(out.Headers, s.header, value)
 	return nil
 }
+
+// sigPlaceholder marks where auth.sign.value puts the encoded signature (contract 0085 §2).
+const sigPlaceholder = "{signature}"
 
 // setHeader sets h, replacing a header of the same name in any case.
 func setHeader(headers map[string]string, name, value string) {

@@ -43,6 +43,8 @@ type Runtime struct {
 	MailTLS *tls.Config
 	// certTransports present a connector's client certificate (auth.tls, contract 0077 §3)
 	certTransports certCache
+	// http1Transports speak HTTP/1.1 only, one per guarded transport (contract 0085 §3)
+	http1Transports transportCache
 }
 
 // maxResponse is how much of a vendor's answer the kernel reads; stored responses are cut to 4 KB after scrubbing.
@@ -71,6 +73,12 @@ func (rt *Runtime) client(company, secret bool, host string) *http.Client {
 // and the certificate is layered on the guarded transport, so the certificate's transport dials through the policy
 // and certTransports is the only cache that holds a certificate.
 func (rt *Runtime) clientCert(company, secret bool, host string, cert *clientCertRef) (*http.Client, error) {
+	return rt.clientFor(company, secret, host, cert, false)
+}
+
+// clientFor is clientCert, and with http1 a transport that speaks HTTP/1.1 only (contract 0085 §3), layered on the
+// guarded (and certificate) transport like the certificate is.
+func (rt *Runtime) clientFor(company, secret bool, host string, cert *clientCertRef, http1 bool) (*http.Client, error) {
 	base := rt.HTTP
 	if base == nil {
 		base = &http.Client{Timeout: 30 * time.Second}
@@ -82,11 +90,17 @@ func (rt *Runtime) clientCert(company, secret bool, host string, cert *clientCer
 		c = *rt.Egress.guard(base, &rt.transports)
 	}
 	if cert != nil {
-		withCert, err := rt.certTransports.with(&c, company, cert)
+		withCert, err := rt.certTransports.with(&c, company, cert, http1)
 		if err != nil {
 			return nil, err
 		}
 		c = *withCert
+	} else if http1 {
+		pinned, err := rt.http1Transports.pin(&c)
+		if err != nil {
+			return nil, err
+		}
+		c = *pinned
 	}
 	// a request that carries a secret follows redirects only to the same host (§5)
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -123,24 +137,9 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if err != nil {
 		return nil, rt.fail(ctx, org, connector, action, nil, err)
 	}
-	var body io.Reader
-	if req.BodyBytes != nil {
-		body = bytes.NewReader(req.BodyBytes)
-	}
-	hr, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
+	hr, cl, err := rt.prepare(ctx, connector, req)
 	if err != nil {
-		return nil, rt.fail(ctx, org, connector, action, req, err)
-	}
-	for k, v := range req.Headers {
-		hr.Header.Set(k, v)
-	}
-	if body != nil {
-		hr.Header.Set("Content-Type", "application/json")
-	}
-	hr.Header.Set("Accept", "application/json")
-	cl, err := rt.clientCert(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert)
-	if err != nil {
-		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the transport will not change
+		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the request or transport will not change
 	}
 	resp, err := cl.Do(hr)
 	if err != nil {
@@ -171,6 +170,30 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 		rt.logf("connectors: audit: %v", err)
 	}
 	return out, nil
+}
+
+// prepare builds the HTTP request of a rendered call and the client that sends it.
+func (rt *Runtime) prepare(ctx context.Context, connector string, req *Rendered) (*http.Request, *http.Client, error) {
+	var body io.Reader
+	if req.BodyBytes != nil {
+		body = bytes.NewReader(req.BodyBytes)
+	}
+	hr, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, v := range req.Headers {
+		hr.Header.Set(k, v)
+	}
+	if body != nil {
+		hr.Header.Set("Content-Type", "application/json")
+	}
+	hr.Header.Set("Accept", "application/json")
+	cl, err := rt.clientFor(meta.IsCompanyConnector(connector), req.Secret, req.Host, req.cert, req.http1)
+	if err != nil {
+		return nil, nil, err
+	}
+	return hr, cl, nil
 }
 
 // gate runs before anything is sent, once per call. A catalogue connector only refreshes its OAuth2 token when due.

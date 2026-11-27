@@ -101,12 +101,14 @@ type certEntry struct {
 	base *http.Transport // the guarded transport it was made from
 	id   string
 	t    *http.Transport
+	// http1: the transport speaks HTTP/1.1 only (contract 0085 §3)
+	http1 bool
 }
 
 const maxCertTransports = 256
 
 // with returns c (already guarded) with a transport that presents cert.
-func (cc *certCache) with(c *http.Client, company bool, cert *clientCertRef) (*http.Client, error) {
+func (cc *certCache) with(c *http.Client, company bool, cert *clientCertRef, http1 bool) (*http.Client, error) {
 	var base *http.Transport
 	switch b := c.Transport.(type) {
 	case nil:
@@ -122,7 +124,8 @@ func (cc *certCache) with(c *http.Client, company bool, cert *clientCertRef) (*h
 	cc.Lock()
 	defer cc.Unlock()
 	e, ok := cc.m[slot]
-	if !ok || e.id != cert.id || e.base != base {
+	// every action of a connector shares its auth.sign, so http1 is the same on every call of a slot
+	if !ok || e.id != cert.id || e.base != base || e.http1 != http1 {
 		if ok {
 			e.t.CloseIdleConnections()
 			delete(cc.m, slot)
@@ -145,7 +148,10 @@ func (cc *certCache) with(c *http.Client, company bool, cert *clientCertRef) (*h
 			cfg.MinVersion = tls.VersionTLS12
 		}
 		t.TLSClientConfig = cfg
-		e = certEntry{base: base, id: cert.id, t: t}
+		if http1 {
+			onlyHTTP1(t)
+		}
+		e = certEntry{base: base, id: cert.id, t: t, http1: http1}
 		cc.m[slot] = e
 	}
 	out := *c

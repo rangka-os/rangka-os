@@ -1054,18 +1054,19 @@
     function catOf(n) { return catConns.filter(function (x) { return x.name === n; })[0] || null; }
     function healthOf(n) { var st = (s.connectors || []).filter(function (x) { return x.name === n; })[0]; return st || null; }
     // health per connector (contract 0080): owner and connector_auth roles; a 403 or an older kernel keeps the status counts
-    var hl = useLoad(function () { return api.connectorsHealth().catch(function () { return null; }); }, [ctx.csRev]);
+    // only a 403 (not the owner) or a 404 (an older kernel) falls back quietly; any other failure is said under the table
+    var hl = useLoad(function () { return api.connectorsHealth().catch(function (e) { if (e && (e.status === 403 || e.status === 404)) return null; throw e; }); }, [ctx.csRev]);
     var hsBy = {};
     (((hl.data || {}).connectors) || []).forEach(function (x) { hsBy[x.connector] = x; });
     var rows = Object.keys(conns).map(function (n) {
       var c = conns[n], st = healthOf(n) || {};
       return { id: n, name: c.name || n, vendor: c.vendor, version: c.version, lbl: L(c.label) || n, triggers: (c.triggers || []).length, actions: (c.actions || []).length, st: st, hs: hsBy[n] || null,
-        installed: true, health: hsBy[n] ? HEALTH_ORDER.indexOf(hsBy[n].state) : !st.name ? -1 : st.ok === false ? 0 : st.errors_24h ? 1 : 2 };
+        installed: true, health: hsBy[n] ? HEALTH_ORDER.indexOf(hsBy[n].state) : !st.name ? 6 : st.ok === false ? 0 : st.errors_24h ? 2 : 5 };
     }).concat(catConns.filter(function (x) { return !conns[x.name]; }).map(function (x) {
-      return { id: x.name, name: x.name, vendor: x.vendor, version: x.version, lbl: L(x.label) || x.name, triggers: null, actions: null, st: {}, installed: false, health: -2 };
+      return { id: x.name, name: x.name, vendor: x.vendor, version: x.version, lbl: L(x.label) || x.name, triggers: null, actions: null, st: {}, installed: false, health: 7 };
     }));
     var available = rows.filter(function (r) { return !r.installed; }).length;
-    function health(r) { return r && r.hs ? h(HealthWord, { h: r.hs }) : r && r.health === -2 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === -1 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 1 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
+    function health(r) { return r && r.hs ? h(HealthWord, { h: r.hs }) : r && r.health === 7 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === 6 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 2 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
     var ce = open && catOf(open);
     var c = open && (conns[open] || (ce ? { label: ce.label, version: ce.version, vendor: ce.vendor, triggers: [], actions: [] } : null)), cst = (open && healthOf(open)) || {}, def = (full.data && full.data.parsed) || {};
     var usedBy = open ? Object.keys(meta.flows || {}).filter(function (f) { var fl = meta.flows[f]; return String(fl.on || "").indexOf(open + ".") === 0 || JSON.stringify(fl.steps || []).indexOf('"' + open + ".") >= 0; }) : [];
@@ -1075,6 +1076,7 @@
     return h(React.Fragment, null,
       h(R.PageHeader, { title: "Konektor", breadcrumb: ["Rangka Console", "Lapis 3", "Konektor"], onNavigate: function () {}, subtitle: "Terpasang: dipicu atau dipanggil flow, dipakai notify di system.rk, atau disebut config.rk connectors" + (available ? " · " + available + " lagi belum dipasang" : "") }),
       h("div", { className: "rk-shell-content" },
+        hl.error ? h("p", { className: "cn-note cn-note-top", role: "status" }, "Kesehatan penghubung tidak bisa dimuat (" + ((hl.error && hl.error.message) || "galat") + "). Kolom Kesehatan memakai hitungan /system/status.") : null,
         rows.length ? h(R.Table, { card: false, searchPlaceholder: "Cari konektor…", rows: rows, onOpen: function (r) { setOpen(r.id); },
           columns: [{ key: "lbl", label: "Konektor", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.id), r.vendor ? " · " + r.vendor : "")); } },
             { key: "version", label: "Versi", render: function (v) { return mono(v || "—"); } },
@@ -1113,7 +1115,7 @@
     idle: "Belum ada panggilan atau peristiwa dalam 7 hari.",
     errors: "Ada panggilan yang gagal dalam 24 jam terakhir.",
     rate_limited: "Penyedia menolak sebagian panggilan karena terlalu sering (HTTP 429). Panggilan itu dicoba ulang.",
-    auth_error: "Penyedia menolak kunci yang tersimpan. Isi ulang kuncinya di bagian Kunci.",
+    vendor_refused: "Penyedia menolak kunci yang tersimpan (HTTP 401 atau 403, atau login surel ditolak). Periksa kuncinya di akun penyedia, lalu isi ulang di bagian Kunci.",
     oauth2_refresh_failed: "Izin masuk ke penyedia sudah habis dan tidak bisa diperbarui. Sambungkan ulang akunnya.",
     keys_missing: "Ada kunci wajib yang belum diisi, jadi belum ada yang dikirim.",
     not_installed: "Konektor ini belum dipasang.",
@@ -1122,6 +1124,8 @@
     sandbox: "Ruang coba tidak mengirim apa pun ke penyedia."
   };
   var PER_WORD = { second: "detik", minute: "menit", hour: "jam", day: "hari" };
+  var JOB_WORD = { completed: "berhasil", discarded: "gagal", running: "berjalan", available: "menunggu", retryable: "dicoba ulang", cancelled: "dibatalkan" };
+  function every(s) { return s < 60 ? s + " detik" : s < 3600 ? Math.round(s / 60) + " menit" : Math.round(s / 3600) + " jam"; }
   function healthReason(x) {
     if (x.state === "failing") return "Sebagian besar panggilan dalam 24 jam terakhir gagal, termasuk yang terakhir.";
     return HEALTH_REASON[x.reason] || x.reason || "";
@@ -1133,7 +1137,7 @@
   function HealthPanel(p) {
     var hd = useLoad(function () { return api.connectorHealth(p.name); }, [p.name, p.csRev]);
     var x = hd.data, body;
-    if (hd.error && (hd.error.status === 403 || hd.error.status === 404 || hd.error.status === 501)) body = h(React.Fragment, null, p.fallback,
+    if (hd.error && (hd.error.status === 403 || hd.error.status === 404)) body = h(React.Fragment, null, p.fallback,
       hd.error.status === 403 ? h("p", { className: "cn-note" }, "Rincian kesehatan hanya bisa dilihat oleh pemilik usaha atau peran yang diberi izin connector_auth.") : null);
     else if (hd.error) body = h(ErrorBox, { error: hd.error, onRetry: hd.reload });
     else if (!x) body = h(Loading, { lines: 3 });
@@ -1148,11 +1152,11 @@
           ["Galat terakhir", le ? h("span", null, when(le.at), " · ", mono(le.code || "galat"), le.status ? " · HTTP " + le.status : "") : "Belum ada"],
           ["Antrean", num((x.queue || {}).pending) + " menunggu · " + num((x.queue || {}).failed_7d) + " gagal (7 hari)"],
           ["Batas penyedia", quota]].concat(q && q.limit && q.rate ? [["Tertulis di konektor", q.rate]] : [])
-          .concat(wh ? [["Webhook 24 jam", num(wh.received_24h) + " diterima · " + num(wh.refused_24h) + " ditolak (tanda tangan salah)"]] : []) }),
+          .concat(wh ? [["Webhook 24 jam", num(wh.received_24h) + " diterima · " + num(wh.refused_24h) + " ditolak (tanda tangan atau token salah)"]] : []) }),
         miniTable(["Rentang", "Panggilan", "Galat", "Tingkat galat", "Ditolak 429", "p50", "p95"], [w1, w7].map(function (w, i) {
           return [i ? "7 hari" : "24 jam", num(w.calls), num(w.errors), pct(w.error_rate), num(w.rate_limited), ms(w.p50_ms), ms(w.p95_ms)]; }), ""),
         (x.polls || []).length ? miniTable(["Pemicu poll", "Tiap", "Terakhir jalan", "Berikutnya", "Kursor bergerak"], x.polls.map(function (pl) {
-          return [mono(pl.trigger), Math.round(pl.every_s / 60) + " menit", pl.last_run_at ? h("span", null, when(pl.last_run_at), pl.last_state ? " · " + pl.last_state : "") : "Belum pernah",
+          return [mono(pl.trigger), every(pl.every_s), pl.last_run_at ? h("span", null, when(pl.last_run_at), pl.last_state ? " · " + (JOB_WORD[pl.last_state] || pl.last_state) : "") : "Belum pernah",
             when(pl.next_run_at), when(pl.cursor_at)]; }), "") : null,
         x.recent_errors ? h("div", { className: "cn-health-errs" }, h("h4", null, "Galat terbaru (7 hari)"),
           miniTable(["Waktu", "Kode", "Aksi/pemicu", "Pesan"], x.recent_errors.map(function (e) {

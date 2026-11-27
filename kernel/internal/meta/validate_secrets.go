@@ -124,19 +124,24 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			u = strings.ReplaceAll(u, "{"+k+"}", defaults[k])
 		}
 		host := URLHost(u)
-		if strings.ContainsAny(host, "{$") {
-			continue
-		}
 		found := false
-		names := []string{}
+		if strings.Contains(host, "{auth.") {
+			// an account host (contract 0082 §3): the URL writes exactly one of the declared patterns
+			var rules []HostRule
+			for _, h := range hostList {
+				rules = append(rules, ParseHostEntry(h))
+			}
+			found = hostTemplateDeclared(host, rules)
+		} else if strings.ContainsAny(host, "{$") {
+			continue // templated with input or settings: the kernel checks the rendered host at send time
+		}
 		for _, h := range hostList {
-			names = append(names, pyStr(h))
 			if s, ok := h.(string); ok && strings.ToLower(s) == host {
 				found = true
 			}
 		}
 		if !found {
-			v.rep.extra("error", d.Path, where, "secret_host_undeclared", fmt.Sprintf(`action "%s" sends a secret to %s, which is not in hosts (%s) (contract 0017 §5)`, name, host, strings.Join(names, ", ")))
+			v.rep.extra("error", d.Path, where, "secret_host_undeclared", fmt.Sprintf(`action "%s" sends a secret to %s, which is not in hosts (%s) (contract 0017 §5)`, name, host, hostNames(hostList)))
 		}
 	}
 }

@@ -166,6 +166,7 @@ func (v *validator) more() {
 			v.environments(d, c)
 			v.secretHosts(d, c)
 			v.oauthGrants(d, c)
+			v.accountHosts(cn, d, c)
 			v.pollTriggers(d, c)
 			v.mail(d, c)
 			v.requestBodies(cn, d, c)

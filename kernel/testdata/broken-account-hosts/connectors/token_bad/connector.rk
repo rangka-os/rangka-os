@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# A templated auth.token_url outside hosts:, and one that carries a secret (contract 0082 §3).
+name: token_bad
+label: {id: Token rusak}
+summary: {id: Penghubung uji dengan token_url yang salah.}
+version: 0.1.0
+hosts: ['{auth.sub}.example.com']
+auth:
+  type: oauth2
+  token_url: https://login.example.org/{auth.client_secret}/{auth.tenant}/token
+  fields:
+    - {name: sub, label: {id: Subdomain}}
+    - {name: tenant, label: {id: Tenant}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true}
+actions:
+  - name: me
+    label: {id: Saya}
+    request:
+      method: GET
+      url: https://{auth.sub}.example.com/v1/me
+      headers: {Authorization: 'Bearer {auth.access_token}'}

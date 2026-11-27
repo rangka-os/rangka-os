@@ -152,6 +152,22 @@ func TestConnectorTiersValid(t *testing.T) {
 	}
 }
 
+// Account hosts (contract 0082 §3): every account host code once, and the token_url codes.
+func TestBrokenAccountHostsMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-account-hosts.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-account-hosts/site", ConnectorsDir: "testdata/broken-account-hosts/connectors"})
+}
+
+// The valid account host fixture has only the any_domain warning (contract 0082 §4).
+func TestAccountHostsValid(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/account-hosts/site", ConnectorsDir: "../../testdata/account-hosts/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	rep.Print(&buf)
+	all := rep.All()
+	if len(all) != 1 || all[0].Code != "account_host_any_domain" || all[0].Level != "warn" {
+		t.Fatalf("expected only the any_domain warning:\n%s", buf.String())
+	}
+}
+
 // The valid host connector fixture has no problems, and its manifest says provided_by: host.
 func TestHostConnectorValid(t *testing.T) {
 	reg, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/host-connector/site", ConnectorsDir: "../../testdata/host-connector/connectors"}, nil, schema.Embedded())

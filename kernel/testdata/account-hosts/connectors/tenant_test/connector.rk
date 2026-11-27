@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# A per-tenant token_url on a fixed host (contract 0082 §1): the tenant is in the path, the host is in hosts:.
+name: tenant_test
+label: {id: Tenant uji}
+summary: {id: Penghubung uji dengan token_url per tenant.}
+version: 0.1.0
+hosts: [login.example.org, '{auth.environment}.crm.example.com']
+auth:
+  type: oauth2
+  token_url: https://login.example.org/{auth.tenant}/oauth2/token
+  fields:
+    - {name: environment, label: {id: Environment}}
+    - {name: tenant, label: {id: Tenant}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true}
+actions:
+  - name: whoami
+    label: {id: Saya}
+    request:
+      method: GET
+      url: https://{auth.environment}.crm.example.com/api/whoami

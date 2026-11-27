@@ -1725,10 +1725,146 @@ def check_secret_hosts(rep, p, c):
         for k in sorted(defaults):
             url = url.replace("{" + k + "}", defaults[k])
         host = url_host(url)
-        if "{" in host or "$" in host:
+        found = False
+        if "{auth." in host:
+            # an account host (contract 0082 section 3): the URL writes exactly one of the declared patterns
+            found = host_template_declared(host, [parse_host_entry(h) for h in hosts])
+        elif "{" in host or "$" in host:
+            continue  # templated with input or settings: the kernel checks the rendered host at send time
+        if host in [h.lower() for h in hosts if isinstance(h, str)]:
+            found = True
+        if not found:
+            rep.add("error", p, f"actions/{i}/request/url", "secret_host_undeclared", f'action "{name}" sends a secret to {host}, which is not in hosts ({host_names(hosts)}) (contract 0017 §5)')
+
+
+# Account hosts (contract 0082); twin of kernel meta/accounthost.go
+HOST_PATTERN_RE = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}([a-z0-9-]*)((?:\.[a-z0-9-]+)*)")
+HOST_LABEL_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+PUBLIC_SLD = {"ac", "co", "com", "edu", "go", "gov", "mil", "ne", "net", "or", "org", "sch", "web"}
+MAX_ACCOUNT_HOST_LABELS = 4
+
+
+def parse_host_entry(x):
+    """kernel meta.ParseHostEntry: a dict with fixed, pattern, field, tail, suffix, labels, any_domain, code, msg."""
+    r = {"fixed": "", "pattern": "", "field": "", "tail": "", "suffix": "", "labels": 0, "any_domain": False, "code": "", "msg": ""}
+    labels, has_labels = 1, False
+    if isinstance(x, str):
+        r["pattern"] = x
+    elif isinstance(x, dict):
+        pat = x.get("pattern")
+        if not isinstance(pat, str):
+            return dict(r, code="schema")
+        r["pattern"] = pat
+        if "labels" in x:
+            n = x["labels"]
+            if isinstance(n, float) and n == int(n):
+                n = int(n)
+            if isinstance(n, bool) or not isinstance(n, int) or n < 1 or n > MAX_ACCOUNT_HOST_LABELS:
+                return dict(r, code="schema")
+            labels, has_labels = n, True
+        if "any_domain" in x:
+            if not isinstance(x["any_domain"], bool):
+                return dict(r, code="schema")
+            r["any_domain"] = x["any_domain"]
+    else:
+        return dict(r, code="schema")
+    p = r["pattern"]
+    if "*" in p:
+        r["code"], r["msg"] = "host_wildcard", f'host "{p}" is a wildcard: a secret would go to any account at the vendor. Write the account\'s part as an auth field, e.g. {{auth.subdomain}}.example.com (contract 0082 §1)'
+        return r
+    if "{" not in p and "}" not in p and not isinstance(x, dict):
+        r["fixed"], r["pattern"] = p.lower(), ""
+        return r
+    m = HOST_PATTERN_RE.fullmatch(p)
+    if not m:
+        r["code"], r["msg"] = "account_host_pattern", f'host pattern "{p}" must start with one {{auth.<field>}} followed by fixed lower-case text, e.g. {{auth.subdomain}}.example.com (contract 0082 §1)'
+        return r
+    r["field"], r["tail"] = m.group(1), m.group(2)
+    if r["any_domain"]:
+        if r["tail"] or m.group(3) or has_labels:
+            r["code"], r["msg"] = "account_host_pattern", f'any_domain pattern "{p}" must be exactly {{auth.<field>}}, without labels: the value is the whole host (contract 0082 §4)'
+        return r
+    r["labels"] = labels
+    if not m.group(3):
+        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" has no fixed suffix: write {{auth.{r["field"]}}}.<vendor domain>, or use any_domain: true for a domain the owner owns (contract 0082 §1, §4)'
+        return r
+    r["suffix"] = m.group(3)[1:]
+    parts = r["suffix"].split(".")
+    for lab in parts:
+        if not HOST_LABEL_RE.fullmatch(lab):
+            r["code"], r["msg"] = "account_host_pattern", f'host pattern "{p}" has an invalid label "{lab}" in its suffix (contract 0082 §1)'
+            return r
+    if len(parts) < 2 or host_private(r["suffix"]) or (len(parts) == 2 and parts[0] in PUBLIC_SLD and len(parts[1]) == 2):
+        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" must end in a fixed domain of the vendor (at least two labels, not a public suffix such as co.id or a private name) (contract 0082 §3)'
+    return r
+
+
+def host_template(r):
+    """kernel HostRule.Template: the host an action URL writes for a pattern."""
+    if not r["field"]:
+        return ""
+    if r["any_domain"]:
+        return "{auth." + r["field"] + "}"
+    return "{auth." + r["field"] + "}" + r["tail"] + "." + r["suffix"]
+
+
+def host_template_declared(host, rules):
+    return any(r["field"] and not r["code"] and host_template(r) == host for r in rules)
+
+
+def host_names(hosts):
+    return ", ".join(h["pattern"] if isinstance(h, dict) and isinstance(h.get("pattern"), str) else pystr(h) for h in hosts)
+
+
+def check_account_hosts(rep, p, cn, c):
+    """Contract 0082 section 3; twin of validator.accountHosts."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    fields = {}
+    for f in auth.get("fields") if isinstance(auth.get("fields"), list) else []:
+        if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] not in fields:
+            fields[f["name"]] = f
+    hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
+    usable = []
+    for i, x in enumerate(hosts or []):
+        r = parse_host_entry(x)
+        where = f"hosts/{i}"
+        if r["code"] == "schema":
             continue
-        if host not in [h.lower() for h in hosts if isinstance(h, str)]:
-            rep.add("error", p, f"actions/{i}/request/url", "secret_host_undeclared", f'action "{name}" sends a secret to {host}, which is not in hosts ({", ".join(str(h) for h in hosts)}) (contract 0017 §5)')
+        if r["code"]:
+            rep.add("error", p, where, r["code"], r["msg"])
+            continue
+        usable.append(r)
+        if not r["field"]:
+            continue
+        f = fields.get(r["field"])
+        pat, fn = r["pattern"], r["field"]
+        if f is None:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names auth field "{fn}", which the connector does not have (contract 0082 §1)')
+        elif f.get("secret") is True:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names secret field "{fn}": a host is not a secret, and a secret never decides where secrets go (contract 0082 §1)')
+        elif f.get("generate") is True:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names generated field "{fn}": the owner enters the account (contract 0082 §1)')
+        elif f.get("required") is False:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names optional field "{fn}": a host field is required (contract 0082 §1)')
+        if r["any_domain"]:
+            if cn.startswith("x_"):
+                rep.add("error", p, where, "account_host_company", f'company connector "{cn}" cannot use any_domain: only a reviewed catalogue connector may send keys to a domain the owner types (contract 0082 §4)')
+            else:
+                rep.add("warn", p, where, "account_host_any_domain", f'host pattern "{pat}" takes the whole host from auth field "{fn}": keys go to any public domain the owner enters (contract 0082 §4)')
+    token_url = auth.get("token_url") if isinstance(auth.get("token_url"), str) else ""
+    if "{" not in token_url and "}" not in token_url:
+        return
+    secret = [n for n, f in fields.items() if f.get("secret") is True]
+    if any("{auth." + n + "}" in token_url for n in secret):
+        rep.add("error", p, "auth/token_url", "secret_misplaced", "auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)")
+    # a templated host must be one of the patterns; a fixed host (a tenant in the path) one of the fixed hosts when
+    # hosts: is declared, as the refresh checks it (contract 0033 section 2)
+    host = url_host(token_url)
+    ok = hosts is not None and host_template_declared(host, usable)
+    if "{" not in host:
+        ok = hosts is None or any(r["fixed"] == host for r in usable)
+    if not ok:
+        rep.add("error", p, "auth/token_url", "secret_host_undeclared", f'auth.token_url sends the client secret and refresh token to {host}, which is not in hosts ({host_names(hosts or [])}) (contract 0017 §5, 0082 §1)')
 
 
 SECRET_REF = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
@@ -2339,6 +2475,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
             check_oauth_grants(rep, p, c)
+            check_account_hosts(rep, p, cn, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
             check_request_bodies(rep, p, cn, c)

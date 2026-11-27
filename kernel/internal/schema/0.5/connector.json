@@ -840,11 +840,40 @@
     "hosts": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9.-]+$"
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.*{}_-]+$",
+            "description": "A fixed host (graph.facebook.com), or an account host whose first label comes from a non-secret auth field: '{auth.subdomain}.zendesk.com' (contract 0082 §1)."
+          },
+          {
+            "type": "object",
+            "required": [
+              "pattern"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.*{}_-]+$",
+                "description": "'{auth.<field>}<fixed text>.<vendor domain>', or '{auth.<field>}' with any_domain (contract 0082 §1)."
+              },
+              "labels": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4,
+                "description": "The most DNS labels the owner's value may have (default 1), e.g. 3 for <id>.<region>.<provider>.clickhouse.cloud (contract 0082 §1)."
+              },
+              "any_domain": {
+                "type": "boolean",
+                "description": "The value is a whole host on a domain the owner owns (a store's own domain): https only, public addresses only, reported as a warning (contract 0082 §4)."
+              }
+            }
+          }
+        ]
       },
       "uniqueItems": true,
-      "description": "Hosts the connector talks to, e.g. [graph.facebook.com]. An action that carries a secret may only send it to these hosts (contract 0017 §5)."
+      "description": "Hosts the connector talks to, e.g. [graph.facebook.com]. An action that carries a secret may only send it to these hosts (contract 0017 §5), or to an account host resolved with the org's own value (contract 0082)."
     },
     "money": {
       "type": "boolean",

@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# An owner domain (contract 0082 §4): the store is on a domain the owner owns. Reported as a warning
+# (account_host_any_domain); the kernel dials it through the public egress policy.
+name: store_test
+label: {id: Toko uji}
+summary: {id: Penghubung uji ke domain toko milik pemilik.}
+version: 0.1.0
+hosts:
+  - {pattern: '{auth.site_host}', any_domain: true}
+auth:
+  type: token
+  fields:
+    - {name: site_host, label: {id: Domain toko}}
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - name: list_orders
+    label: {id: Daftar pesanan}
+    request:
+      method: GET
+      url: https://{auth.site_host}/wp-json/wc/v3/orders
+      headers: {Authorization: 'Bearer {auth.api_key}'}

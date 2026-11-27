@@ -75,6 +75,7 @@ func (rt *Runtime) refreshIfDue(ctx context.Context, org, connector string) erro
 		rt.Secrets.Delete(context.WithoutCancel(ctx), org, connector, "access_token", "system:oauth2")
 		store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.needs_auth", "connector/"+connector,
 			"OAuth2 refresh failed; the owner must connect again", map[string]any{"code": "oauth2_refresh_failed"})
+		rt.needsAuthNotice(ctx, org, connector) // a call's and a poll's refresh alike (contract 0080 §8)
 		return fmt.Errorf("%w: OAuth2 refresh failed: %v", ErrNeedsAuth, err)
 	}
 	return tx.Commit(ctx)

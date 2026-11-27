@@ -237,16 +237,16 @@ func (rt *Runtime) mailOptions(connector, hello string) mail.Options {
 func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, c, a map[string]any, input map[string]any) (map[string]any, error) {
 	setup, err := rt.renderMail(ctx, org, connector, c)
 	if err != nil {
-		return nil, rt.failMail(ctx, org, connector, action, nil, err)
+		return nil, rt.failMail(ctx, org, connector, action, nil, err, 0)
 	}
 	op := mailOp(a)
 	srv, err := setup.server(c, connector, op)
 	if err != nil {
-		return nil, rt.failMail(ctx, org, connector, action, setup, err)
+		return nil, rt.failMail(ctx, org, connector, action, setup, err, 0)
 	}
 	in, err := mailInput(c, a, input)
 	if err != nil {
-		return nil, rt.failMail(ctx, org, connector, action, setup, err)
+		return nil, rt.failMail(ctx, org, connector, action, setup, err, 0)
 	}
 	var out, data map[string]any
 	start := time.Now()
@@ -259,7 +259,7 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 		err = &jobs.Permanent{Err: fmt.Errorf("%w: mail: %q (use fetch or send)", mail.ErrConfig, op)}
 	}
 	if err != nil {
-		return nil, rt.failMail(ctx, org, connector, action, setup, err)
+		return nil, rt.failMail(ctx, org, connector, action, setup, err, time.Since(start))
 	}
 	out = setup.scrub.Value(mapOutput(a, out, nil)).(map[string]any)
 	summary := data["summary"]
@@ -299,7 +299,8 @@ func mailInput(c, a map[string]any, input map[string]any) (map[string]any, error
 
 // failMail turns a mail error into fail's codes: configuration, TLS, login and input errors are never retried; a
 // temporary SMTP reply (4xx) and network errors are.
-func (rt *Runtime) failMail(ctx context.Context, org, connector, action string, setup *mailSetup, err error) error {
+// took is how long the fetch or send ran (0 when nothing was sent).
+func (rt *Runtime) failMail(ctx context.Context, org, connector, action string, setup *mailSetup, err error, took time.Duration) error {
 	var scrub *Scrubber
 	if setup != nil {
 		scrub = setup.scrub
@@ -328,8 +329,12 @@ func (rt *Runtime) failMail(ctx context.Context, org, connector, action string, 
 		code = "call_failed"
 	}
 	msg := scrub.String(err.Error())
+	data := map[string]any{"action": action, "code": code}
+	if took > 0 {
+		data["duration_ms"] = took.Milliseconds()
+	}
 	if aerr := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
-		action+": "+msg, map[string]any{"action": action, "code": code}); aerr != nil {
+		action+": "+msg, data); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
 	}
 	if code == mail.ErrAuth.Error() {

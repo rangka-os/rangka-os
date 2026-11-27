@@ -29,36 +29,33 @@ func (s *Server) connectorHealthGuard(w http.ResponseWriter, c *caller) bool {
 	return true
 }
 
-// healthOpts says whether name is installed and whether this kernel serves it (a host connector, contract 0063).
-func (s *Server) healthOpts(reg *meta.Registry, name string, installed map[string]bool, detail bool) connectors.HealthOpts {
-	c := meta.AsMap(reg.Connectors[name].Data)
-	return connectors.HealthOpts{Installed: installed[name], Detail: detail,
-		HostUnavailable: meta.ProvidedBy(c) == "host" && !s.HostConnectors[name]}
-}
-
-func installedSet(reg *meta.Registry) map[string]bool {
-	out := map[string]bool{}
+// healthOpts says whether a connector is installed and whether this kernel serves it (a host connector, 0063).
+func (s *Server) healthOpts(reg *meta.Registry) func(string) connectors.HealthOpts {
+	installed := map[string]bool{}
 	for _, n := range InstalledConnectors(reg) {
-		out[n] = true
+		installed[n] = true
 	}
-	return out
+	return func(name string) connectors.HealthOpts {
+		c := meta.AsMap(reg.Connectors[name].Data)
+		return connectors.HealthOpts{Installed: installed[name], HostUnavailable: meta.ProvidedBy(c) == "host" && !s.HostConnectors[name]}
+	}
 }
 
-// GET /api/v1/connectors/health: every installed connector of the org.
+// GET /api/v1/connectors/health: every installed connector of the org, in one batch.
 func (s *Server) listConnectorHealth(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !s.connectorHealthGuard(w, c) {
 		return
 	}
 	reg := s.Engine.Reg()
-	installed := installedSet(reg)
-	out := []any{}
-	for _, name := range InstalledConnectors(reg) {
-		h, err := s.Connectors.Health(r.Context(), c.actor.Org, name, s.healthOpts(reg, name, installed, false))
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		out = append(out, h)
+	names := InstalledConnectors(reg)
+	list, err := s.Connectors.HealthMany(r.Context(), c.actor.Org, names, s.healthOpts(reg), false)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]any, len(list))
+	for i, h := range list {
+		out[i] = h
 	}
 	writeJSON(w, 200, map[string]any{"org": c.actor.Org, "at": time.Now().UTC().Format(time.RFC3339), "connectors": out})
 }
@@ -73,7 +70,7 @@ func (s *Server) getConnectorHealth(w http.ResponseWriter, r *http.Request, c *c
 		return
 	}
 	reg := s.Engine.Reg()
-	h, err := s.Connectors.Health(r.Context(), c.actor.Org, name, s.healthOpts(reg, name, installedSet(reg), true))
+	h, err := s.Connectors.Health(r.Context(), c.actor.Org, name, s.healthOpts(reg)(name))
 	if err != nil {
 		fail(w, err)
 		return

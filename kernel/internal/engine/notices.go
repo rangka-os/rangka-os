@@ -479,25 +479,44 @@ func (o *op) approvalNotices(ap *store.Approval, kind string) error {
 // ConnectorNeedsAuthKind is the notice of contract 0080 §8.
 const ConnectorNeedsAuthKind = "kernel.connector.needs_auth"
 
-// ConnectorNeedsAuth tells the owner that a connector which worked before was refused for its keys (contract 0080
-// §8): at most once per connector, org and day (the id carries the date; the inbox keeps one per id and person).
+// ConnectorNeedsAuth tells the owner that a connector which worked before had its keys refused (contract 0080
+// §8): at most once per connector, org and day in the site's time zone. The day's event id is looked up (a process
+// memo, then the inbox) before anything else, so a burst of refused calls spends one slot of the org's per-minute
+// notice budget (§3 of 0066), not one per call.
 func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) error {
+	day := e.Now().In(e.Location()).Format("2006-01-02")
+	id := ConnectorNeedsAuthKind + ":" + connector + ":" + day
+	memo := org + "|" + id
+	if _, seen := e.connectorNotices.Load(memo); seen {
+		return nil
+	}
+	ctx = pg.WithOrg(ctx, org)
+	res, err := e.DB.Query(ctx, "select 1 from rk_notices where org_id = $1 and event_id = $2 limit 1", org, id)
+	if err != nil {
+		return err
+	}
+	if len(res.Rows) > 0 {
+		e.connectorNotices.Store(memo, true)
+		return nil
+	}
 	label := connector
 	if c := e.Reg().Connectors[connector]; c != nil {
 		if l := meta.LabelOf(meta.AsMap(c.Data)["label"]).Text(); l != "" {
 			label = l
 		}
 	}
-	day := e.Now().UTC().Format("2006-01-02")
-	ctx = pg.WithOrg(ctx, org)
-	return e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+	err = e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
 		return o.notice(NoticeEvent{
-			ID: ConnectorNeedsAuthKind + ":" + connector + ":" + day, Kind: ConnectorNeedsAuthKind, Severity: "warn",
+			ID: id, Kind: ConnectorNeedsAuthKind, Severity: "warn",
 			To:    NoticeTo{Owner: true},
-			Title: label + " perlu disambungkan ulang", Text: "Panggilan ke " + label + " ditolak karena kuncinya tidak berlaku lagi.",
+			Title: label + " perlu disambung ulang", Text: "Panggilan ke " + label + " ditolak karena kuncinya tidak berlaku lagi.",
 			Link: "/console/#/connectors", Data: map[string]any{"connector": connector},
 		}, noticeOpts{})
 	})
+	if err == nil {
+		e.connectorNotices.Store(memo, true)
+	}
+	return err
 }
 
 // flowNotice is the notice of a notify step (§1.2, §1.3). With notice: it is the module's declaration (kind
@@ -701,7 +720,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		"kernel.approval.requested": {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
 		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
 		CommentNoticeKind:           {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
-		ConnectorNeedsAuthKind:      {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambungkan ulang", Severity: "warn", Mail: true},
+		ConnectorNeedsAuthKind:      {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

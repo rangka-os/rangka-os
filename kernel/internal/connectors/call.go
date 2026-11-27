@@ -395,7 +395,8 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		action+": "+msg, data); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
 	}
-	if code == "connector_needs_auth" {
+	// the vendor refused the keys a request carried (contract 0080 §8); a key that is simply missing tells no one
+	if ce != nil && (ce.Status == 401 || ce.Status == 403) && req != nil && req.Secret {
 		rt.needsAuthNotice(ctx, org, connector)
 	}
 	out := &CallError{Message: code + ": " + msg}
@@ -408,8 +409,9 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 	return out
 }
 
-// needsAuthNotice calls OnNeedsAuth for a connector that has had a call or an event before: one that was never
-// configured is not news to the owner. The owner's test run never raises it.
+// needsAuthNotice calls OnNeedsAuth for a connector that has had a successful call or event before: one whose keys
+// never worked is not news to the owner. The owner's test run never raises it. OnNeedsAuth dedupes per day before
+// it spends the org's notice budget.
 func (rt *Runtime) needsAuthNotice(ctx context.Context, org, connector string) {
 	if rt.OnNeedsAuth == nil || isTesting(ctx) || org == "" {
 		return

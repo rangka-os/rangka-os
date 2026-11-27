@@ -40,13 +40,19 @@ request:
 ### 2. `form`
 - `body` is a map. Its entries become `name=value` pairs:
   - a top-level key is used as written: `metadata[external_id]` and `src.name` stay literal keys;
-  - a nested map adds `[key]`: `{metadata: {order_id: A1}}` is `metadata[order_id]=A1`;
+  - a nested map adds `[key]`: `{metadata: {order_id: A1}}` is `metadata[order_id]=A1`; a nested key (from the
+    file or from an input's map) that contains `[` or `]` is refused (`request_body`, not retried), so input cannot
+    address another path;
   - a list of scalars follows `arrays`: `indexed` gives `a[0]=x&a[1]=y`, `brackets` gives `a[]=x&a[]=y`, `repeat`
     gives `a=x&a=y` (Twilio `MediaUrl`, Mailgun `to`);
   - a list item that is a map or a list is always indexed: `items[0][price]=p1`;
+  - null items of a list are dropped and the rest numbered without gaps (`[a, null, c]` is `a[0]=a&a[1]=c`);
   - a key in `json_fields` is sent as one compact JSON text instead (Gupshup `message`, Twilio `ContentVariables`).
+    Its value must be a map, a list or a `type: json` input: a `data` input that already holds JSON text would be
+    quoted again (validator `request_encoding`).
 - Scalars: a string as it is; `true` / `false`; a whole number in decimal (a whole float such as `2500.0`, which a
-  job's JSON input gives, is `2500`); other numbers in the shortest decimal form without an exponent. A null or a
+  job's JSON input gives, is `2500`); other numbers in the shortest decimal form without an exponent; a time in RFC
+  3339 UTC. A null or a
   missing value drops the pair; an empty string stays (`a=`); an empty map or list gives no pair.
 - Order is deterministic: map keys sorted (byte order) at every level, list items in order, so the same input always
   gives the same bytes (a signed form signs the same text the vendor reads).
@@ -61,7 +67,9 @@ request:
 - **File parts.** An action input with `type: file` holds an attachment of the org: its id (`att_...`), an object
   with `id` (the items of a mail event's `attachments`, 0068), or for multipart a list of these. A body value that is
   exactly `{input.<file input>}` becomes a file part: `Content-Disposition: form-data; name="<name>";
-  filename="<attachment filename>"` and `Content-Type: <attachment content type>` (sniffed at upload, 0011). A list
+  filename="<attachment filename>"` and `Content-Type: <attachment content type>` (sniffed at upload, 0011; the
+  kernel parses and re-formats it, and an unparsable value is `application/octet-stream`, so a bad row cannot add a
+  header line). A list
   gives one part per file, named by `arrays` (Mailgun: `arrays: repeat`, `attachment: '{input.files}'`).
 - Text parts come first, in flattening order, then the file parts in flattening order (Box reads `attributes`
   before `file`).
@@ -70,8 +78,10 @@ request:
   JSON PATCH for the metadata.
 
 ### 4. `raw`
-- `body` is either exactly `{input.<file input>}` (one attachment: its bytes are the body) or a text template
-  (placeholders filled without escaping, a placeholder without a value is empty text).
+- `body` is either exactly `{input.<file input>}` (one attachment: its bytes are the body) or a text template (a
+  placeholder without a value is empty text). Text placeholders are filled as they are, except when the action
+  declares a JSON Content-Type (each value is escaped for the inside of a JSON string) or an XML one (`*/xml`,
+  `+xml`: XML-escaped), so input cannot change the document's structure. Prefer `json` or `xml` encoding for those.
 - `Content-Type`: the action's `Content-Type` header (it may be a template), else the attachment's content type, else
   `application/octet-stream` for a file and `text/plain; charset=utf-8` for text.
 - Dropbox's `Dropbox-API-Arg` uses a map header (§6).
@@ -79,7 +89,10 @@ request:
 ### 5. `xml`
 - `body` is a text template; every placeholder value is XML-escaped (`&`, `<`, `>`, `"`, `'`, tab, CR and LF as
   character references), so input cannot break out of an element or attribute; a placeholder without a value is
-  empty text.
+  empty text. Do not put placeholders inside `<![CDATA[...]]>`: values are escaped there too, so the vendor would
+  read `&lt;` literally (safe, but not the text meant).
+- In `raw` and `xml` text, a placeholder whose value is a map or a list is refused (`request_body`, not retried):
+  text has no shape for it.
 - `Content-Type`: the action's `Content-Type` header (SOAP 1.1 `text/xml; charset=utf-8`), else
   `application/xml; charset=utf-8`.
 - SOAP itself (envelope helpers, `SOAPAction`, faults, WS-Security) and reading XML answers into fields are left to
@@ -87,7 +100,7 @@ request:
 
 ### 6. Headers, Content-Type and Accept
 - **Map headers.** A header whose value is a map (or a value that is exactly one placeholder holding a map or a list)
-  is sent as compact JSON with every non-ASCII character escaped as `\uXXXX`, so it is safe in an HTTP header and the
+  is sent as compact JSON with every non-ASCII character and DEL (0x7F) escaped as `\uXXXX`, so it is safe in an HTTP header and the
   kernel, not string concatenation, builds the JSON:
   ```yaml
   headers:
@@ -105,13 +118,23 @@ request:
 
 ### 7. Files: where the bytes come from
 - Only attachments of the call's org, looked up by id in `rk_attachments` (0011) and read from the files store by
-  their SHA-256. Never a path, a URL or another org's file. An attachment id is 80 random bits; a flow that passes an
-  id taken from a vendor's event sends that org's file, so flows take ids from their own records or mail events.
-- An unknown id, a value that is not an id, or a site with files off is `request_file` (not retried).
+  their SHA-256. Never a path, a URL or another org's file.
+- **An attachment id is a capability within the org.** The kernel checks the org only, not whether whoever started
+  the flow may read the attachment's record (flow steps are not row-scoped, 0010). Ids are 80 random bits, but a flow
+  that feeds a file input from something a member controls (an event built from a record field a member can edit,
+  a value typed into a manual run, a vendor's event) lets that member send any org attachment whose id they know to
+  the vendor. Flows take file ids from the record the flow is about (its own attachments) or from a mail event, never
+  from free input. A validator or flow warning for a file input fed from such values is a follow-up: today every
+  source is an `event.*` expression, so the validator cannot tell a safe one from an unsafe one.
+- An unknown id, a value that is not an id, or a site with files off is `request_file` (not retried). A body the
+  kernel will not encode (§2, §5) is `request_body` (not retried).
 - At most **50 MB** of file bytes per request (each attachment is already within `files.max_upload_mb`); more is
   `request_file`.
 - The bytes are streamed from the store, never held whole in memory; `Content-Length` is exact. A redirect that
-  resends the body (307/308) re-opens the files.
+  resends the body (307/308) re-opens the files, on the same host only: a file body is never sent on to another
+  host, with or without a secret (`request_file`).
+- A file that cannot be read while the body is sent (a blob missing after a restore) is `request_file` too, not a
+  retried network error.
 - File bytes never reach the audit trail, a job, a log or a stored response; the audit keeps the action and status as
   today.
 
@@ -124,11 +147,23 @@ request:
 - Secrets: unchanged. `{auth.<secret field>}` in a body is `secret_misplaced` under every encoding (0017 §5); a map
   header is a header and may carry one. Rendered bodies are never stored; errors are scrubbed as today.
 
+### Merging with 0077
+0077 (`feat/connector-signing`) hashes `out.BodyBytes` for `{request.digest}`, `{request.digest_hex}` and the SigV4
+payload hash, and treats `BodyBytes != nil` as "has a body". A multipart or raw-file body is streamed and has no
+`BodyBytes`, so after both land it would be signed as an empty payload. Whichever branch merges second:
+- routes every body hash through `Rendered.bodySum()` (`bodyDigest()` base64, `bodyDigestHex()` hex) and every
+  "has a body" test through `HasBody()`;
+- considers `UNSIGNED-PAYLOAD` (or streaming SigV4) for large S3-style uploads instead of reading the file twice;
+- adds a test: a SigV4-signed raw file upload whose payload hash equals the hash of the bytes sent (this branch's
+  `TestStreamedBodyDigestIsHashOfSentBytes` is the target for the digest itself).
+
 ### 9. Validator (Go and Python, identical reports)
 - `request_encoding` (error): an encoding other than `json` on a GET; `arrays` or `json_fields` without `form` or
   `multipart`; a `form` or `multipart` body that is not a map; a `raw` or `xml` body that is not text; a `json_fields`
-  entry that is not a body key.
-- `request_content_type` (error): a literal Content-Type header that contradicts the encoding (§6).
+  entry that is not a body key, or whose value is an input of a type other than `json`.
+- `request_content_type` (error): a literal Content-Type header that contradicts the encoding (§6). Before this
+  contract such a header on a JSON body was silently replaced, so on a company connector (`x_...`) it is a warning
+  for one release, then an error; release notes say so.
 - `file_input_misplaced` (error): a `{input.<file input>}` placeholder anywhere but a `multipart` body value (top
   level or a top-level list item) or a whole `raw` body: the URL, query, headers, a `json`, `form` or `xml` body, a
   nested map, or inside other text.

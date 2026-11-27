@@ -53,11 +53,16 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   `request.encoding` and let the kernel set `Content-Type` (do not declare one that contradicts it,
   `request_content_type`):
   - `form` (`application/x-www-form-urlencoded`): body is a map; nested maps go out as `a[b]`, lists by
-    `arrays: indexed | brackets | repeat`, keys in `json_fields` as one JSON text.
+    `arrays: indexed | brackets | repeat`, keys in `json_fields` as one JSON text (their input must be
+    `type: json`; a `data` input holding JSON text is sent as a plain field instead).
   - `multipart`: the same map, plus file parts. A file is an action input with `type: file` (an attachment id of
     the org) used as a whole body value: `file: '{input.file}'`. Anywhere else it is `file_input_misplaced`.
-  - `raw`: the body is `'{input.file}'` (the file's bytes, its own Content-Type) or a text template.
-  - `xml`: a text template; every value is XML-escaped. SOAP answers are not read into fields yet.
+  - `raw`: the body is `'{input.file}'` (the file's bytes, its own Content-Type) or a text template. For a JSON
+    or XML document use `json` or `xml` instead.
+  - `xml`: a text template; every value is XML-escaped (do not wrap placeholders in CDATA). SOAP answers are not
+    read into fields yet.
+  - Take file inputs from the record the flow is about or from a mail event, never from free input: an attachment
+    id sends that file to the vendor without a record permission check.
   - A header may be a map (`Dropbox-API-Arg: {path: '{input.path}', mode: add}`): the kernel sends it as JSON.
   - Never on a GET (`request_encoding`). Secrets stay out of every body (`secret_misplaced`).
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research

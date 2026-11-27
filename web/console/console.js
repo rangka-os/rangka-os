@@ -1092,7 +1092,7 @@
           ["Status", ce.provided_by === "host" && ce.state === "needs_auth" ? "Menunggu Rangka Cloud" : { available: "Belum dipasang", needs_auth: "Perlu kunci", untested: "Belum diuji", ready: "Siap", error: "Gangguan", host_unavailable: "Tidak tersedia di kernel ini" }[ce.state] || ce.state],
           ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"]].concat(tierEnvRows(ce), [
           ["Ringkasan", L(ce.summary) || "Belum ada ringkasan"], ["Uang", ce.money ? "Menyentuh uang" : "Tidak"],
-          ["Host", (ce.hosts || []).length ? mono(ce.hosts.join(", ")) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
+          ["Host", (ce.hosts || []).length ? h(React.Fragment, null, mono(ce.hosts.join(", ")), ce.host_risk === "any_domain" ? h("small", null, " · kunci dikirim ke domain yang diketik pemilik (hanya https, hanya alamat publik)") : null) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
           ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]]) }),
           miniTable(["Kunci", "Rahasia", "Terisi"], (ce.auth || []).map(function (f) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(f.label) || f.name), h("small", null, mono(f.name))), f.secret ? "Ya" : "Tidak", f.set ? "Terisi" : "Belum"]; }), "Tanpa kunci"),
           h("p", { className: "cn-note" }, ce.provided_by === "host" ? "Kunci konektor ini diisi Rangka Cloud dengan token secrets:host. Memasangnya lewat layanan ◆ di Rangka Cloud." : "Isi kunci di bagian Kunci di bawah. Memasang konektor lewat change set.")) : null,
@@ -1178,7 +1178,7 @@
     function done(msg, field) { setBusy(false); setEditing(null); setValue(""); auth.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", msg, field); }
     function failed(e) {
       setBusy(false);
-      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
+      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.code === "account_host_invalid" ? "Alamat akun tidak sah" : e.code === "account_host_first" ? "Isi alamat akun dulu" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
     }
     function save(f) {
       if (!value) return;

@@ -53,6 +53,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
 | [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |
+| [0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md) | Connector account hosts: a host per customer account | proposed |
 | [0084](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0084-connector-oauth-grants.md) | Connector OAuth2 grants: client credentials, JWT bearer, scopes and token request shapes | proposed |
 | [0085](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0085-connector-composed-signatures.md) | Connector composed signatures (HTTP-date, query in the target, signature inside a header) | proposed |
 | [0086](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0086-connector-webhook-bodies-and-verify.md) | Connector webhook bodies, signed messages, freshness, replay and handshakes | proposed |

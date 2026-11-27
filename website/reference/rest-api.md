@@ -489,6 +489,18 @@ polls, quota, queue}`:
 refresh, a vendor 401, a refused mail login), the owner gets the notice `kernel.connector.needs_auth`, at most once
 a day per connector (site time zone). A key that is simply missing raises nothing.
 
+**Account hosts** ([contract 0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md) §5).
+A connector whose `hosts:` has a pattern such as `'{auth.subdomain}.zendesk.com'` takes the account part from that
+non-secret field (a host field):
+- `PUT …/auth/<host field>` checks the value against the pattern (one DNS label unless the pattern allows `labels: 2..4`;
+  letters, digits and `-`; no `xn--`; a whole public host name for `any_domain`) and answers `400 account_host_invalid`
+  otherwise. A different value than the one stored deletes every secret field of the connector for the org (audited
+  `secret.delete` with `reason: account_host_changed`): the keys of one account never go to another.
+  `DELETE …/auth/<host field>` deletes them too.
+- `PUT …/auth/<secret field>` while a host field is unset answers `409 account_host_first`.
+- `/catalogue` connectors list `hosts` with the patterns as text, and `host_risk: "any_domain"` when keys may go to a
+  domain the owner types.
+
 ### Members
 
 For the host that decides who is a member (Rangka Cloud), keyed by the upstream provider's subject
@@ -528,8 +540,13 @@ A flow's `call: <connector>.<action>` (or a port such as `payment.qris.create`, 
 queues a `call` job holding the action, input, org and connector, never the rendered request. The job renders the
 request in memory, sends it and maps `output:`; it retries per the action's `retry:` and is discarded (dead letter)
 when retries run out or the status is not retried. A request that carries a secret goes only over https to a host in
-`hosts:` (else the hosts the connector's own URLs name) and follows redirects only to the same host; anything else
-fails with `secret_host_refused` and nothing is sent. Without its keys a call fails with `connector_needs_auth`, at
+`hosts:` (else the hosts the connector's own URLs name), or to an account host pattern resolved with the org's own
+value ([contract 0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md)),
+and follows redirects only to the same host; anything else fails with `secret_host_refused` and nothing is sent. A URL
+that writes a pattern is refused the same way when the org's value does not fit it, secret or not. A host from an
+`any_domain` pattern is dialled through the public egress policy whatever `RANGKA_CONNECTOR_EGRESS` says
+(`connector_host_private` when it resolves to an internal address). `connector.call` and `connector.error` audit
+entries carry `host`, the resolved host. Without its keys a call fails with `connector_needs_auth`, at
 once. Before audit entries, job errors and stored responses are written, every active secret value of that org and
 connector (plain, base64, URL-encoded) is replaced with `[redacted:<field>]`; stored responses are cut to 4 KB.
 A failed call can be sent again with `POST /api/v1/system/jobs/{id}/replay` (above).

@@ -229,13 +229,21 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 			}
 		}
 		sort.Strings(selected)
-		hostsAny := c["hosts"]
-		if hostsAny == nil {
-			hostsAny = exp["hosts"]
-		}
-		hosts := meta.StrList(hostsAny)
-		if hosts == nil {
+		// hosts as text: fixed hosts and account host patterns ({auth.subdomain}.zendesk.com, contract 0082 §7)
+		var hosts []string
+		if _, declared := meta.HostsDeclared(c); declared {
+			hosts = []string{}
+			for _, r := range meta.HostRules(c) {
+				if t := r.Text(); t != "" {
+					hosts = append(hosts, t)
+				}
+			}
+		} else {
 			hosts = requestHosts(c)
+		}
+		var hostRisk any
+		if meta.AnyDomainHosts(c) {
+			hostRisk = "any_domain" // the keys go to a domain the owner types (contract 0082 §4)
 		}
 		money := c["money"] == true || exp["money"] == true
 		usedBy := users[name]
@@ -267,7 +275,7 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 			"vendor": c["vendor"], "docs": c["docs"], "version": c["version"], "company": strings.HasPrefix(name, "x_"),
 			"money": money, "hosts": hosts, "provides": provides, "ports_selected": selected, "used_by": usedBy,
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
-			"provided_by": providedBy,
+			"provided_by": providedBy, "host_risk": hostRisk,
 		}
 		if risk := meta.ConnectorRisk(c); risk != nil { // an unofficial API the vendor may ban (contract 0079 §1)
 			entry["risk"] = risk

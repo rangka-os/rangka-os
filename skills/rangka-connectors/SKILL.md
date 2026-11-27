@@ -23,6 +23,13 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   {api_host: …}}, {name: production, label, values: {api_host: …}}]`, the action URLs use `{env.api_host}`, and
   `hosts:` lists every host of every environment (`environment_*` codes). Never an `api_host` auth field the owner
   types. A new install runs in the test environment; the owner switches it (`PUT /api/v1/connectors/{c}/environment`).
+- When every customer has their own host under the vendor's domain (`<subdomain>.zendesk.com`), declare the account
+  part as a required, non-secret auth field and write the pattern in `hosts:` and in the URLs:
+  `hosts: ['{auth.subdomain}.zendesk.com']`, `url: https://{auth.subdomain}.zendesk.com/api/v2/...`. More than one
+  label: `{pattern: '{auth.service}.clickhouse.cloud', labels: 3}`. Never a wildcard (`host_wildcard`), never a
+  pattern without a vendor domain after it (`account_host_suffix`), never a secret field (`account_host_field`). A
+  company connector cannot use `any_domain` (a domain the owner types; `account_host_company`). Tell the owner to fill
+  the account field first: changing it later deletes the keys (contract 0082).
 - Credentials are fields with `secret: true` and no `default:`. Never put a value in the file (`secret_literal`),
   never put a secret anywhere but a declared field (`secret_misplaced`), and use https only (`secret_plain_http`,
   `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`.

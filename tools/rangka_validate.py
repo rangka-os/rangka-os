@@ -1725,12 +1725,10 @@ def check_secret_hosts(rep, p, c):
         for k in sorted(defaults):
             url = url.replace("{" + k + "}", defaults[k])
         host = url_host(url)
+        if "{" in host or "$" in host:
+            # templated with auth, input or settings: the kernel checks the rendered host at send time (contract 0082 section 6)
+            continue
         found = False
-        if "{auth." in host:
-            # an account host (contract 0082 section 3): the URL writes exactly one of the declared patterns
-            found = host_template_declared(host, [parse_host_entry(h) for h in hosts])
-        elif "{" in host or "$" in host:
-            continue  # templated with input or settings: the kernel checks the rendered host at send time
         if host in [h.lower() for h in hosts if isinstance(h, str)]:
             found = True
         if not found:

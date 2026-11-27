@@ -70,10 +70,12 @@ The kernel checks a value against its pattern before anything is sent, and the A
 | `account_host_field` | error | the placeholder names no auth field, a secret field, a `generate: true` field or a field with `required: false` |
 | `account_host_company` | error | a company connector (`x_`, 0033) uses `any_domain` |
 | `account_host_any_domain` | warning | `any_domain: true` (kept visible in review, like `secret_in_query`) |
-| `secret_host_undeclared` | error | (0017, extended) an action that carries a secret, or a templated `auth.token_url`, has a host template with `{auth.x}` that is not exactly one of the patterns in `hosts:` |
+| `secret_host_undeclared` | error | (0017, extended) a templated `auth.token_url` whose host is not exactly one of the patterns in `hosts:` (or, for a fixed host with a tenant in the path, not one of the fixed hosts) |
 
-A fixed host in a URL is matched as before. A host templated with `{input.x}` is still left to the kernel, which
-refuses it unless it renders to a fixed host.
+A fixed host in an action URL is matched as before. A templated action host (`{auth.x}`, `{input.x}`) is still left to
+the kernel: catalogue connectors already write `https://{auth.api_host}/…` or `{auth.location}-documentai.googleapis.com`
+to pick one of several fixed regional hosts, and the kernel sends a secret only when the rendered host is a fixed host
+or the org's resolved account host (§6). A URL that writes a pattern exactly is checked against the org's value.
 
 ### 4. Owner domains (`any_domain: true`): supported, as a separate and riskier mechanism
 For a store on its own domain (WooCommerce), a self-hosted service, or a tenant host with no stable vendor suffix.
@@ -115,7 +117,7 @@ A **host field** is an auth field named by a pattern in `hosts:` (the token_url'
 - Scrubbing, health and the job record are unchanged: a job stores the action and input, never the host or request.
 
 ### 7. Catalogue and Console
-- The catalogue (`GET /api/v1/catalogue/connectors`) lists `hosts` as text (`{auth.subdomain}.zendesk.com`) and, for an
+- The catalogue (`GET /api/v1/catalogue`) lists `hosts` as text (`{auth.subdomain}.zendesk.com`) and, for an
   `any_domain` connector, `host_risk: any_domain`; the Console shows a note next to the hosts.
 
 ## Consequences

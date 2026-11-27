@@ -29,9 +29,3 @@ actions:
       method: GET
       url: https://{auth.sub}.example.com/v1/me
       headers: {Authorization: 'Bearer {auth.api_key}'}
-  - name: undeclared
-    label: {id: Host tidak terdaftar}
-    request:
-      method: GET
-      url: https://{auth.sub}.other.example.net/v1/me
-      headers: {Authorization: 'Bearer {auth.api_key}'}

@@ -124,17 +124,12 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			u = strings.ReplaceAll(u, "{"+k+"}", defaults[k])
 		}
 		host := URLHost(u)
-		found := false
-		if strings.Contains(host, "{auth.") {
-			// an account host (contract 0082 §3): the URL writes exactly one of the declared patterns
-			var rules []HostRule
-			for _, h := range hostList {
-				rules = append(rules, ParseHostEntry(h))
-			}
-			found = hostTemplateDeclared(host, rules)
-		} else if strings.ContainsAny(host, "{$") {
-			continue // templated with input or settings: the kernel checks the rendered host at send time
+		if strings.ContainsAny(host, "{$") {
+			// templated with auth, input or settings: the kernel checks the rendered host at send time, against the
+			// fixed hosts and the org's resolved account hosts (contract 0082 §6)
+			continue
 		}
+		found := false
 		for _, h := range hostList {
 			if s, ok := h.(string); ok && strings.ToLower(s) == host {
 				found = true

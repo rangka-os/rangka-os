@@ -1,4 +1,3 @@
-../../broken-account-hosts/connectors/hosts_bad/connector.rk:36:12  error  secret_host_undeclared  actions/1/request/url  action "undeclared" sends a secret to {auth.sub}.other.example.net, which is not in hosts (*.zendesk.com, {input.sub}.example.com, {auth.sub}, {auth.sub}.co.id, {auth.api_key}.example.com, {auth.nope}.example.com, {auth.optional}.example.com, {auth.sub}.example.com, {auth.site}, {auth.site}.example.com) (contract 0017 §5)
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:8:5  error  host_wildcard  hosts/0  host "*.zendesk.com" is a wildcard: a secret would go to any account at the vendor. Write the account's part as an auth field, e.g. {auth.subdomain}.example.com (contract 0082 §1)
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:9:5  error  account_host_pattern  hosts/1  host pattern "{input.sub}.example.com" must start with one {auth.<field>} followed by fixed lower-case text, e.g. {auth.subdomain}.example.com (contract 0082 §1)
 ../../broken-account-hosts/connectors/hosts_bad/connector.rk:10:5  error  account_host_suffix  hosts/2  host pattern "{auth.sub}" has no fixed suffix: write {auth.sub}.<vendor domain>, or use any_domain: true for a domain the owner owns (contract 0082 §1, §4)
@@ -12,4 +11,4 @@
 ../../broken-account-hosts/connectors/token_bad/connector.rk:10:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.example.org, which is not in hosts ({auth.sub}.example.com) (contract 0017 §5, 0082 §1)
 ../../broken-account-hosts/site/connectors/x_store/connector.rk:7:5  error  account_host_company  hosts/0  company connector "x_store" cannot use any_domain: only a reviewed catalogue connector may send keys to a domain the owner types (contract 0082 §4)
 
-12 error(s), 1 warning(s)
+11 error(s), 1 warning(s)

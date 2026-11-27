@@ -691,7 +691,12 @@
       /** GET /api/v1/connectors/{c}/health → one health with recent_errors (scrubbed). */
       connectorHealth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/health"); }, function (name) { return demo.connectorHealth(name); }),
       /** PUT /api/v1/connectors/{c}/auth/{field} {value} → 204. The value goes to the kernel and is never read back. */
-      setConnectorAuth: pick(function (name, field, value) { return http("PUT", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field), { value: value }); },
+      /** expectAccount: the account GET …/auth answered, sent with a secret of a connector with account hosts
+       *  (contract 0082 §5): the kernel stores the key only while the connector still points at that account. */
+      setConnectorAuth: pick(function (name, field, value, expectAccount) {
+        var body = { value: value };
+        if (expectAccount) body.expect_account = expectAccount;
+        return http("PUT", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field), body); },
         function (name, field, value) { return demo.setConnectorAuth(name, field, value); }),
       /** DELETE /api/v1/connectors/{c}/auth/{field} → 204. */
       clearConnectorAuth: pick(function (name, field) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field)); },

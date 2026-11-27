@@ -1178,14 +1178,16 @@
     function done(msg, field) { setBusy(false); setEditing(null); setValue(""); auth.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", msg, field); }
     function failed(e) {
       setBusy(false);
-      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.code === "account_host_invalid" ? "Alamat akun tidak sah" : e.code === "account_host_first" ? "Isi alamat akun dulu" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
+      if (e && (e.code === "account_host_changed" || e.code === "account_expected")) auth.reload(); // show the account the key would go to now
+      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.code === "account_host_invalid" ? "Alamat akun tidak sah" : e.code === "account_host_first" ? "Isi alamat akun dulu" : e.code === "account_host_changed" ? "Alamat akun berubah: periksa lalu isi lagi" : e.code === "account_expected" ? "Muat ulang lalu simpan lagi" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
     }
     function save(f) {
       if (!value) return;
       setBusy(true);
       var v = value;
       setValue(""); // the value leaves the page state as soon as it is sent
-      api.setConnectorAuth(p.name, f.field, v).then(function () { done("Kunci tersimpan", f.field); }, failed);
+      // a secret names the account shown in this form (contract 0082 §5): a host changed meanwhile refuses the key
+      api.setConnectorAuth(p.name, f.field, v, f.secret ? d.account : undefined).then(function () { done("Kunci tersimpan", f.field); }, failed);
     }
     function clear(f) { setBusy(true); api.clearConnectorAuth(p.name, f.field).then(function () { done("Kunci dihapus", f.field); }, failed); }
     var body;

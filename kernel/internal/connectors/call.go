@@ -31,7 +31,10 @@ type Runtime struct {
 	// companyTransports is the guarded pool of company connectors, kept apart from transports: its policy differs
 	companyTransports transportCache
 	Now               func() time.Time
-	Log               func(format string, args ...any)
+	// PublicURL is the site's public address (system.rk auth.issuer): {request.url} of a signed webhook message is
+	// PublicURL + the path and query as received (contract 0086 §3); "" = the request's own scheme and host.
+	PublicURL string
+	Log       func(format string, args ...any)
 	// StartFlow queues a flow with an event in qr (the transaction that records the event key; the server wires the
 	// queue); nil = events are only audited.
 	StartFlow func(ctx context.Context, qr pg.Querier, org, flow string, event map[string]any, uniqueKey string) error

@@ -2,21 +2,20 @@ package connectors
 
 import (
 	"context"
-	"crypto/hmac"
+	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hash"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -34,6 +33,9 @@ type HookResult struct {
 	Dupes  int    // events dropped as duplicates
 	// RetryAfter, in seconds, is sent as the Retry-After header when set (an untested company connector).
 	RetryAfter int
+	// ContentType and Headers are a handshake's answer (contract 0086 §6); empty = text/plain.
+	ContentType string
+	Headers     http.Header
 }
 
 // untestedRetryAfter is the Retry-After hint for a webhook of an untested company connector: long enough for the
@@ -77,23 +79,20 @@ func (rt *Runtime) authAccepted(ctx context.Context, org, connector, ref string)
 	return out, err
 }
 
-// HandleHook serves POST (and the GET challenge) /hooks/<org>/<connector>/<trigger>. The org's secrets verify the
-// request; the signature is computed over the raw body bytes and compared in constant time. A declared check that
-// fails or a missing signature is 401. Each emitted event starts the flows with on: <connector>.<trigger> once:
-// a duplicate (same event body) creates nothing. A company connector whose current content is not tested starts
-// nothing (503 connector_untested with Retry-After, so the vendor retries and the event arrives after the test);
-// the GET challenge is answered regardless, so the vendor subscription can be set
-// up before the test.
+// HandleHook serves POST (and GET) /hooks/<org>/<connector>/<trigger>. The body is read once under the 1 MB limit
+// as the trigger's body: declares (json, form, text, none: contract 0086 §1). A declared handshake is answered first
+// (0086 §6; verify.challenge is the GET shape of Meta). The org's secrets verify the request: a signature over the raw
+// body, canonical lines or a message, a token, or a body value, against every accepted key in constant time; a
+// declared check that fails is 401. Each emitted event starts the flows with on: <connector>.<trigger> once: a
+// duplicate (the same emitted event) creates nothing. A company connector whose current content is not tested starts
+// nothing (503 connector_untested with Retry-After, so the vendor retries and the event arrives after the test); a
+// handshake is answered regardless, so the vendor subscription can be set up before the test.
 func (rt *Runtime) HandleHook(ctx context.Context, org, connector, trigger string, r *http.Request) HookResult {
-	c, t, ok := rt.trigger(connector, trigger)
+	_, t, ok := rt.trigger(connector, trigger)
 	if !ok {
 		return HookResult{Status: 404, Body: "no webhook trigger " + connector + "." + trigger}
 	}
-	_ = c
 	verify := meta.AsMap(t["verify"])
-	if r.Method == http.MethodGet {
-		return rt.challenge(ctx, org, connector, verify, r)
-	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxHookBody+1))
 	if err != nil {
 		return HookResult{Status: 400, Body: "could not read the body"}
@@ -101,13 +100,47 @@ func (rt *Runtime) HandleHook(ctx context.Context, org, connector, trigger strin
 	if len(raw) > maxHookBody {
 		return HookResult{Status: 413, Body: "body over 1 MB"}
 	}
+	h := newHookReq(r, raw, bodyKind(t), rt.PublicURL, rt.now())
+	hs := meta.AsMap(t["handshake"])
+	onMethod := hs != nil && handshakeMethod(hs) == r.Method
+	if onMethod && hs["signed"] != true {
+		res, matched, needsAuth := rt.handshake(ctx, org, connector, hs, h, nil)
+		if needsAuth && r.Method == http.MethodGet {
+			return HookResult{Status: 401, Body: "connector_needs_auth"}
+		}
+		if matched {
+			return res
+		}
+	}
+	if r.Method == http.MethodGet {
+		if onMethod {
+			return HookResult{Status: 401, Body: "handshake refused"}
+		}
+		return rt.challenge(ctx, org, connector, verify, r)
+	}
+	refused := func(res HookResult) HookResult {
+		store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
+			trigger+": webhook refused ("+res.Body+")", map[string]any{"trigger": trigger, "code": "webhook_refused"})
+		return res
+	}
 	// a trigger with no verify: key is unverified (the confirm: connectors); a verify: key always runs, and fails
 	// closed when it declares no usable check
 	if _, present := t["verify"]; present {
-		if res, ok := rt.verify(ctx, org, connector, verify, r, raw); !ok {
-			store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
-				trigger+": webhook refused ("+res.Body+")", map[string]any{"trigger": trigger, "code": "webhook_refused"})
+		if res, ok := rt.verify(ctx, org, connector, trigger, verify, h); !ok {
+			return refused(res)
+		}
+	}
+	body, err := h.data()
+	if err != nil && !(onMethod && hs["signed"] == true) {
+		return HookResult{Status: 400, Body: err.Error()}
+	}
+	if onMethod && hs["signed"] == true {
+		// a signed handshake (Slack url_verification) is verified first and may read the body
+		if res, matched, _ := rt.handshake(ctx, org, connector, hs, h, body); matched {
 			return res
+		}
+		if err != nil {
+			return HookResult{Status: 400, Body: err.Error()}
 		}
 	}
 	// a company connector starts flows only while its current content is tested (contract 0033 §3), as Call and Poll:
@@ -123,18 +156,15 @@ func (rt *Runtime) HandleHook(ctx context.Context, org, connector, trigger strin
 			return HookResult{Status: 503, Body: "connector_untested", RetryAfter: untestedRetryAfter}
 		}
 	}
-	var body any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return HookResult{Status: 400, Body: "body is not JSON"}
-	}
-	var extra map[string]any
+	// emit sees the request's headers, query and the time it was read next to the body (0086 §2)
+	extra := map[string]any{"headers": h.headerMap(), "query": h.queryMap(), "received_at": h.received.UTC().Format(time.RFC3339Nano)}
 	if _, _, ok := confirmSpec(t); ok {
 		// the vendor's own answer, read after the signature matched (Midtrans): emit takes what flows act on from it
 		out, res := rt.confirm(ctx, org, connector, trigger, t, body)
 		if res != nil {
 			return *res
 		}
-		extra = map[string]any{"confirmed": out}
+		extra["confirmed"] = out
 	}
 	ev, dupes, err := rt.dispatch(ctx, org, connector, trigger, t, body, extra)
 	if err != nil {
@@ -240,110 +270,6 @@ func placeholderAuth(expr string) []string {
 	return out
 }
 
-// verify checks verify.signature (HMAC over the raw body, or over canonical lines when lines: is set; the header value
-// hex with an optional sha256= prefix, or base64 / an explicit prefix: as declared) or
-// verify.header + verify.equals (a shared token), against every accepted version of the secret, in constant time.
-// A signature declared with field: and concat: is carried in the JSON body (verifyBody).
-// It fails closed (contract 0002, refinement of 28 Nov 2026): a block with no recognised check, a signature that is not
-// a map, or a header without equals (or equals without header) refuses every request.
-func (rt *Runtime) verify(ctx context.Context, org, connector string, verify map[string]any, r *http.Request, raw []byte) (HookResult, bool) {
-	if s, has := verify["signature"]; has {
-		if _, ok := s.(map[string]any); !ok {
-			return HookResult{Status: 401, Body: "verify signature incomplete"}, false
-		}
-	}
-	_, hasHeader := verify["header"]
-	_, hasEquals := verify["equals"]
-	if hasHeader || hasEquals {
-		if meta.Str(verify, "header") == "" || meta.Str(verify, "equals") == "" {
-			return HookResult{Status: 401, Body: "verify header incomplete"}, false
-		}
-	}
-	if sig := meta.AsMap(verify["signature"]); sig != nil {
-		if bodySigned(sig) {
-			// the signature is a field of the JSON body (Midtrans): a plain hash of body fields and the key
-			return rt.verifyBody(ctx, org, connector, sig, raw)
-		}
-		got := strings.TrimSpace(r.Header.Get(meta.Str(sig, "header")))
-		if got == "" {
-			return HookResult{Status: 401, Body: "signature missing"}, false
-		}
-		if p := meta.Str(sig, "prefix"); p != "" {
-			if !strings.HasPrefix(got, p) {
-				return HookResult{Status: 401, Body: "signature prefix missing"}, false
-			}
-			got = got[len(p):]
-		} else if i := strings.Index(got, "="); i > 0 && i < 10 && meta.Str(sig, "encoding") != "base64" {
-			got = got[i+1:]
-		}
-		want, err := decodeSig(got, meta.Str(sig, "encoding"))
-		if err != nil {
-			return HookResult{Status: 401, Body: "signature is not " + strings.ToLower(orDefault(meta.Str(sig, "encoding"), "hex"))}, false
-		}
-		newHash, err := hashOf(meta.Str(sig, "alg"))
-		if err != nil {
-			return HookResult{Status: 500, Body: err.Error()}, false
-		}
-		keys, err := rt.authAccepted(ctx, org, connector, meta.Str(sig, "key"))
-		if err != nil || len(keys) == 0 {
-			return HookResult{Status: 401, Body: "connector_needs_auth"}, false
-		}
-		msg := raw
-		if lines := meta.AsList(sig["lines"]); len(lines) > 0 {
-			// canonical lines (DOKU Non-SNAP): headers of this request, the hook's path, a digest of the raw body
-			tpl := make([]string, len(lines))
-			for i, l := range lines {
-				tpl[i] = fmt.Sprint(l)
-			}
-			reqVals := map[string]string{"method": r.Method, "target": r.URL.EscapedPath(), "digest": digest(raw)}
-			val := func(scope, name string) (string, bool) {
-				switch scope {
-				case "request":
-					v, ok := reqVals[name]
-					return v, ok
-				case "header":
-					v := r.Header.Get(name)
-					return v, v != ""
-				case "auth":
-					v, ok, err := rt.authValue(ctx, org, connector, name)
-					return v, ok && err == nil && v != ""
-				}
-				return "", false
-			}
-			text, err := canonical(tpl, val, len(raw) > 0)
-			if err != nil {
-				return HookResult{Status: 401, Body: "signature lines incomplete"}, false
-			}
-			msg = []byte(text)
-		}
-		for _, k := range keys {
-			m := hmac.New(newHash, []byte(k))
-			m.Write(msg)
-			if hmac.Equal(m.Sum(nil), want) {
-				return HookResult{}, true
-			}
-		}
-		return HookResult{Status: 401, Body: "signature does not match"}, false
-	}
-	if h, eq := meta.Str(verify, "header"), meta.Str(verify, "equals"); h != "" && eq != "" {
-		got := r.Header.Get(h)
-		if got == "" {
-			return HookResult{Status: 401, Body: "token missing"}, false
-		}
-		keys, err := rt.authAccepted(ctx, org, connector, eq)
-		if err != nil || len(keys) == 0 {
-			return HookResult{Status: 401, Body: "connector_needs_auth"}, false
-		}
-		for _, k := range keys {
-			if subtle.ConstantTimeCompare([]byte(got), []byte(k)) == 1 {
-				return HookResult{}, true
-			}
-		}
-		return HookResult{Status: 401, Body: "token does not match"}, false
-	}
-	return HookResult{Status: 401, Body: "verify has no check"}, false
-}
-
 func hashOf(alg string) (func() hash.Hash, error) {
 	switch strings.ToLower(alg) {
 	case "", "hmac-sha256", "sha256":
@@ -352,6 +278,9 @@ func hashOf(alg string) (func() hash.Hash, error) {
 		return sha1.New, nil
 	case "hmac-sha512", "sha512":
 		return sha512.New, nil
+	case "md5":
+		// a body-field plain hash only (Shipper, contract 0086 §8): a per-org constant, as strong as a shared token
+		return md5.New, nil
 	}
 	return nil, errors.New("unsupported signature alg " + alg)
 }
@@ -363,7 +292,8 @@ type item struct {
 }
 
 // forEach walks a path such as entry[].changes[].value.messages[]: each [] flattens a list, and every segment's
-// object is bound by its name (entry, changes, value, messages) for emit. An empty path is the body itself.
+// object is bound by its name (entry, changes, value, messages) for emit. An empty path is the body itself; a first
+// segment [] walks a top-level array (contract 0086 §2).
 func forEach(body any, path string) []item {
 	if strings.TrimSpace(path) == "" {
 		return []item{{value: body, scope: map[string]any{}}}
@@ -374,13 +304,22 @@ func forEach(body any, path string) []item {
 		name := strings.TrimSuffix(seg, "[]")
 		next := []item{}
 		for _, it := range cur {
-			v := meta.AsMap(it.value)[name]
+			v := it.value
+			if name != "" {
+				v = meta.AsMap(it.value)[name]
+			}
+			bind := func(x any) map[string]any {
+				if name == "" {
+					return it.scope
+				}
+				return with(it.scope, name, x)
+			}
 			if flat {
 				for _, x := range meta.AsList(v) {
-					next = append(next, item{value: x, scope: with(it.scope, name, x)})
+					next = append(next, item{value: x, scope: bind(x)})
 				}
 			} else if v != nil {
-				next = append(next, item{value: v, scope: with(it.scope, name, v)})
+				next = append(next, item{value: v, scope: bind(v)})
 			}
 		}
 		cur = next

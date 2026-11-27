@@ -30,7 +30,20 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := pg.WithOrg(r.Context(), org)
 	out := s.Connectors.HandleHook(ctx, org, r.PathValue("connector"), r.PathValue("trigger"), r)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// a handshake answers with its own content type and headers (contract 0086 §6); every answer is nosniff and
+	// not cached, since a handshake echoes a value the caller chose
+	for k, vs := range out.Headers {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	ct := "text/plain; charset=utf-8"
+	if out.ContentType != "" && out.ContentType != "text/plain" {
+		ct = out.ContentType
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	if out.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfter))
 	}

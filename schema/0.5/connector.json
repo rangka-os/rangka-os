@@ -283,15 +283,208 @@
             "type": "string",
             "description": "poll: CEL over the answer giving the next page (a next_url or /path on the action's host, or a page value bound as page for input:); null or empty stops. At most 50 pages per poll; a cut poll keeps its cursor"
           },
+          "body": {
+            "enum": [
+              "json",
+              "form",
+              "text",
+              "none"
+            ],
+            "description": "webhook: how the body is read: json (default; an object or an array), form (urlencoded or multipart text fields), text (a string), none (headers only) (contract 0086 §1)"
+          },
+          "handshake": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when"
+            ],
+            "description": "webhook: a subscription check answered with its own body, status and content type, starting nothing (contract 0086 §6)",
+            "properties": {
+              "method": {
+                "enum": [
+                  "GET",
+                  "POST"
+                ],
+                "description": "GET (default) or POST"
+              },
+              "when": {
+                "type": "string",
+                "description": "CEL over query, headers, empty, auth.<field>, and body with signed: true; true makes the request the handshake"
+              },
+              "signed": {
+                "type": "boolean",
+                "description": "true: the request is verified (verify:) before when is evaluated, and when and respond may read body (Slack url_verification)"
+              },
+              "respond": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 299
+                  },
+                  "content_type": {
+                    "enum": [
+                      "text/plain",
+                      "application/json"
+                    ]
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "a template over {query.<name>}, {header.<Name>} and, signed, {body.<path>}; never {auth.*}"
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "verify": {
             "type": "object",
-            "description": "webhook: signature (an HMAC of the raw body or of canonical lines in a header; or, with field and concat, a plain hash carried in the body: contract 0002), or header + equals (a shared token), or challenge. A verify block with no usable check refuses every request (contract 0002, refinement of 28 Nov 2026)",
+            "description": "webhook: signature (an HMAC or ECDSA signature of the raw body, canonical lines or a message, in a header or a body field; or, with field and concat, a plain hash carried in the body: contracts 0002, 0086), header + equals (a shared token), field + equals (a body value that equals a secret), or challenge. A verify block with no usable check refuses every request (contract 0002, refinement of 28 Nov 2026)",
             "additionalProperties": false,
             "properties": {
-              "signature": {"type": "object"},
-              "header": {"type": "string"},
-              "equals": {"type": "string"},
-              "challenge": {"type": "string"}
+              "header": {
+                "type": "string"
+              },
+              "equals": {
+                "type": "string",
+                "description": "the secret auth field a header or body value equals"
+              },
+              "field": {
+                "type": "string",
+                "description": "with equals: a body path ([] walks a list; every value must equal) (contract 0086 §7)"
+              },
+              "challenge": {
+                "type": "string",
+                "description": "CEL over the GET query and auth.<field>: true echoes hub.challenge (Meta)"
+              },
+              "signature": {
+                "type": "object",
+                "properties": {
+                  "header": {
+                    "type": "string",
+                    "description": "the header carrying the signature"
+                  },
+                  "field": {
+                    "type": "string",
+                    "description": "a body path carrying the signature (with concat: a plain hash; with message: an HMAC or ECDSA signature)"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "description": "exact text before the signature (v0=, sha256=)"
+                  },
+                  "parse": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "keys"
+                    ],
+                    "description": "a composite header such as t=<ts>,v1=<sig>[,v1=...] (contract 0086 §3)",
+                    "properties": {
+                      "separator": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "between items, default ','"
+                      },
+                      "pair": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "between a name and its value, default '='"
+                      },
+                      "keys": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "enum": [
+                            "signature",
+                            "timestamp"
+                          ]
+                        },
+                        "description": "vendor name -> role"
+                      }
+                    }
+                  },
+                  "alg": {
+                    "enum": [
+                      "hmac-sha256",
+                      "hmac-sha1",
+                      "hmac-sha512",
+                      "sha1",
+                      "sha256",
+                      "sha512",
+                      "md5",
+                      "ecdsa-sha256",
+                      "rsa-sha256"
+                    ],
+                    "description": "hmac-* (default hmac-sha256), or ecdsa-sha256 / rsa-sha256 with a public key; with concat a plain hash sha1, sha256, sha512 or md5"
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "the auth field of the key (a secret; a public key for ecdsa-sha256 and rsa-sha256)"
+                  },
+                  "key_encoding": {
+                    "enum": [
+                      "text",
+                      "hex",
+                      "base64"
+                    ],
+                    "description": "how the key text becomes bytes, after key_prefix is removed"
+                  },
+                  "key_prefix": {
+                    "type": "string",
+                    "description": "removed from the key before key_encoding (whsec_)"
+                  },
+                  "encoding": {
+                    "enum": [
+                      "hex",
+                      "base64"
+                    ]
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "canonical lines joined with \\n (contract 0002)"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "a template over {body.raw}, {body.<path>}, {header.<Name>}, {request.method}, {request.url}, {request.target}, {request.body_sha256_hex}, {form.sorted}, {timestamp} and {auth.<field>} (contract 0086 §3)"
+                  },
+                  "concat": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "a plain hash of body fields and the key (contract 0002)"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "description": "exactly one placeholder giving the request's timestamp ({header.X}, {body.<path>}), unless parse has a timestamp role"
+                  },
+                  "timestamp_format": {
+                    "enum": [
+                      "unix",
+                      "unix_ms",
+                      "rfc3339"
+                    ]
+                  },
+                  "max_age": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(s|m|h)$",
+                    "description": "refuse a timestamp older (or further in the future) than this, at most 24h (contract 0086 §4)"
+                  },
+                  "replay": {
+                    "type": "string",
+                    "description": "a template (message placeholders and {signature}) naming what a genuine delivery uses once; the same value with another body is refused (needs max_age)"
+                  }
+                }
+              }
             }
           },
           "confirm": {

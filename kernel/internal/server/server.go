@@ -471,7 +471,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		cfg.Logf("secrets: driver vault without VAULT_ADDR; connector secrets read as unset")
 	}
 	// the connector runtime (contract 0002 §A): calls run as "call" jobs, webhooks start flows
-	s.Connectors = &connectors.Runtime{Resolver: connectors.Resolver{Reg: e.Reg, Secrets: s.API.Secrets, ActiveEnv: activeEnv(db)}, DB: db, Now: cfg.Now, Log: logFor(logx.CompConnector), Egress: egress,
+	s.Connectors = &connectors.Runtime{Resolver: connectors.Resolver{Reg: e.Reg, Secrets: s.API.Secrets, ActiveEnv: activeEnv(db)}, DB: db, Now: cfg.Now, Log: logFor(logx.CompConnector), Egress: egress, PublicURL: strCfg(reg, "auth.issuer", ""),
 		StartFlow: func(ctx context.Context, qr pg.Querier, org, flow string, event map[string]any, key string) error {
 			_, err := s.Queue.Enqueue(ctx, qr, "flow", org, map[string]any{"flow": flow, "event": event}, engine.EnqueueOpts{UniqueKey: key})
 			return err

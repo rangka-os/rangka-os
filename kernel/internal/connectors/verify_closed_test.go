@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A verify: block that declares no usable check refuses every request (contract 0002, refinement of 28 Nov 2026):
@@ -30,17 +31,17 @@ func TestVerifyWithoutACheckRefuses(t *testing.T) {
 		r := httptest.NewRequest("POST", "/x", strings.NewReader(`{}`))
 		r.Header.Set("X-Token", "anything")
 		r.Header.Set("X-Sig", "anything")
-		if res, ok := rt.verify(context.Background(), "o", "c", v, r, raw); ok || res.Status != 401 {
+		if res, ok := rt.verify(context.Background(), "o", "c", "t", v, newHookReq(r, raw, "json", "", time.Now())); ok || res.Status != 401 {
 			t.Fatalf("%s: accepted (%+v)", name, res)
 		}
 	}
 	// a header check with no secret set, or an empty header, is refused before any compare
 	r := httptest.NewRequest("POST", "/x", strings.NewReader(`{}`))
-	if res, ok := rt.verify(context.Background(), "o", "c", map[string]any{"header": "X-Token", "equals": "t"}, r, raw); ok || res.Body != "token missing" {
+	if res, ok := rt.verify(context.Background(), "o", "c", "t", map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "token missing" {
 		t.Fatalf("empty header: %v %+v", ok, res)
 	}
 	r.Header.Set("X-Token", "x")
-	if res, ok := rt.verify(context.Background(), "o", "c", map[string]any{"header": "X-Token", "equals": "t"}, r, raw); ok || res.Body != "connector_needs_auth" {
+	if res, ok := rt.verify(context.Background(), "o", "c", "t", map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "connector_needs_auth" {
 		t.Fatalf("no secret: %v %+v", ok, res)
 	}
 }

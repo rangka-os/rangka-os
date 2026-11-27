@@ -487,6 +487,12 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		r := e.Reg()
 		return e.Plan.Peek(db, r, e.Now(), cfg.Logf).CheckUpload(r, true) != nil
 	}
+	// the owner hears when a connector that worked is refused for its keys (contract 0080 §8)
+	s.Connectors.OnNeedsAuth = func(ctx context.Context, org, connector string) {
+		if err := e.ConnectorNeedsAuth(ctx, org, connector); err != nil {
+			cfg.Logf("connectors: needs_auth notice: %v", err)
+		}
+	}
 	s.API.Connectors = s.Connectors
 	s.Changes.ConnectorState = func(ctx context.Context, org, connector string) (string, error) {
 		if e.Reg().Connectors[connector] == nil { // added by the same change set: never tested

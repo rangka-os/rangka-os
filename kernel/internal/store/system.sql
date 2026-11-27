@@ -159,6 +159,10 @@ create table if not exists rk_jobs (
 );
 create index if not exists rk_jobs_fetch_idx on rk_jobs (state, scheduled_at) where state in ('available', 'retryable');
 create unique index if not exists rk_jobs_unique_idx on rk_jobs (unique_key) where unique_key is not null;
+-- connector health (contract 0080 §5): every health query names the org, the connector and a kind, and is bounded by
+-- a time window or limit 1
+create index if not exists rk_audit_connector_idx on rk_audit (org_id, target, kind, at desc) where target like 'connector/%';
+create index if not exists rk_jobs_connector_idx on rk_jobs (org_id, (args->>'connector'), state, created_at desc) where kind in ('call', 'poll');
 create table if not exists rk_changesets (
   id         text primary key,
   org_id     text not null default '',

@@ -249,6 +249,7 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 		return nil, rt.failMail(ctx, org, connector, action, setup, err)
 	}
 	var out, data map[string]any
+	start := time.Now()
 	switch op {
 	case "fetch":
 		out, data, err = rt.mailFetch(ctx, org, connector, setup, srv, in)
@@ -264,6 +265,7 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 	summary := data["summary"]
 	delete(data, "summary")
 	data["action"] = action
+	data["duration_ms"] = time.Since(start).Milliseconds()
 	if err := store.Audit(ctx, rt.DB, org, "connector:"+connector, "connector.call", "connector/"+connector,
 		fmt.Sprintf("%s → %s", action, summary), setup.scrub.Value(data)); err != nil {
 		rt.logf("connectors: audit: %v", err)
@@ -329,6 +331,9 @@ func (rt *Runtime) failMail(ctx context.Context, org, connector, action string, 
 	if aerr := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
 		action+": "+msg, map[string]any{"action": action, "code": code}); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
+	}
+	if code == mail.ErrAuth.Error() {
+		rt.needsAuthNotice(ctx, org, connector)
 	}
 	out := &CallError{Message: code + ": " + msg, Retryable: retry}
 	if !retry {

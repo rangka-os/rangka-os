@@ -476,6 +476,30 @@ func (o *op) approvalNotices(ap *store.Approval, kind string) error {
 	return nil
 }
 
+// ConnectorNeedsAuthKind is the notice of contract 0080 §8.
+const ConnectorNeedsAuthKind = "kernel.connector.needs_auth"
+
+// ConnectorNeedsAuth tells the owner that a connector which worked before was refused for its keys (contract 0080
+// §8): at most once per connector, org and day (the id carries the date; the inbox keeps one per id and person).
+func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) error {
+	label := connector
+	if c := e.Reg().Connectors[connector]; c != nil {
+		if l := meta.LabelOf(meta.AsMap(c.Data)["label"]).Text(); l != "" {
+			label = l
+		}
+	}
+	day := e.Now().UTC().Format("2006-01-02")
+	ctx = pg.WithOrg(ctx, org)
+	return e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+		return o.notice(NoticeEvent{
+			ID: ConnectorNeedsAuthKind + ":" + connector + ":" + day, Kind: ConnectorNeedsAuthKind, Severity: "warn",
+			To:    NoticeTo{Owner: true},
+			Title: label + " perlu disambungkan ulang", Text: "Panggilan ke " + label + " ditolak karena kuncinya tidak berlaku lagi.",
+			Link: "/console/#/connectors", Data: map[string]any{"connector": connector},
+		}, noticeOpts{})
+	})
+}
+
 // flowNotice is the notice of a notify step (§1.2, §1.3). With notice: it is the module's declaration (kind
 // app.<module>.<notice>, its severity, roles, can: and label) plus the step's own target; without, the implicit kind
 // of the flow. A role target (or owner) tells that role; a target that resolved to field values tells the members
@@ -677,6 +701,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		"kernel.approval.requested": {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
 		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
 		CommentNoticeKind:           {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
+		ConnectorNeedsAuthKind:      {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambungkan ulang", Severity: "warn", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

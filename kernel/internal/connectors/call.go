@@ -39,6 +39,9 @@ type Runtime struct {
 	Files files.Store
 	// FilesFull says the plan's file storage is full (contract 0057 §1): received attachments are then listed, not kept.
 	FilesFull func() bool
+	// OnNeedsAuth tells the owner that a connector which worked before was refused for its keys (contract 0080 §8);
+	// nil = no notice. It runs after the error is audited and must not fail the call.
+	OnNeedsAuth func(ctx context.Context, org, connector string)
 	// MailTLS is the base TLS configuration of mail connections (tests trust their own certificate); nil = system roots.
 	MailTLS *tls.Config
 	// certTransports present a connector's client certificate (auth.tls, contract 0077 §3)
@@ -58,6 +61,8 @@ type CallError struct {
 	Status    int
 	Message   string
 	Retryable bool
+	// Duration is how long the request took when one was sent (audited as duration_ms, contract 0080 §1)
+	Duration time.Duration
 }
 
 func (e *CallError) Error() string { return e.Message }
@@ -146,6 +151,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if err != nil {
 		return nil, rt.fail(ctx, org, connector, action, req, err) // not retried: the request or transport will not change
 	}
+	start := time.Now()
 	resp, err := cl.Do(hr)
 	if err != nil {
 		if errors.Is(err, ErrEnvironmentHost) { // a redirect into another environment (contract 0079 §2), never retried
@@ -154,14 +160,16 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 		if errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector) {
 			return nil, rt.fail(ctx, org, connector, action, req, err) // connector_host_private, not retried
 		}
-		return nil, rt.fail(ctx, org, connector, action, req, &CallError{Message: req.scrub.String(err.Error()), Retryable: !errors.Is(err, ErrHostRefused) && !errors.Is(err, ErrEgressRefused)})
+		return nil, rt.fail(ctx, org, connector, action, req, &CallError{Message: req.scrub.String(err.Error()), Retryable: !errors.Is(err, ErrHostRefused) && !errors.Is(err, ErrEgressRefused),
+			Duration: time.Since(start)})
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	took := time.Since(start)
 	text := req.scrub.String(string(raw))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, rt.fail(ctx, org, connector, action, req, &CallError{Status: resp.StatusCode, Retryable: retryable(a, resp.StatusCode),
-			Message: fmt.Sprintf("%s.%s: HTTP %d: %s", connector, action, resp.StatusCode, cut(text))})
+			Message: fmt.Sprintf("%s.%s: HTTP %d: %s", connector, action, resp.StatusCode, cut(text)), Duration: took})
 	}
 	var parsed any
 	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &parsed) != nil {
@@ -169,7 +177,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	}
 	out := mapOutput(a, parsed, answerMeta(resp.StatusCode, resp.Header, resp.Request.URL))
 	out = req.scrub.Value(out).(map[string]any)
-	data := map[string]any{"action": action, "status": resp.StatusCode, "output": out}
+	data := map[string]any{"action": action, "status": resp.StatusCode, "output": out, "duration_ms": took.Milliseconds()}
 	if req.Environment != "" { // contract 0079 §2: the audit says which environment the call went to
 		data["environment"] = req.Environment
 	}
@@ -377,9 +385,18 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 	if env != "" {
 		data["environment"] = env
 	}
+	if ce != nil && ce.Status != 0 {
+		data["status"] = ce.Status
+	}
+	if ce != nil && ce.Duration > 0 {
+		data["duration_ms"] = ce.Duration.Milliseconds()
+	}
 	if aerr := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
 		action+": "+msg, data); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
+	}
+	if code == "connector_needs_auth" {
+		rt.needsAuthNotice(ctx, org, connector)
 	}
 	out := &CallError{Message: code + ": " + msg}
 	if ce != nil {
@@ -389,6 +406,26 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		return &jobs.Permanent{Err: out}
 	}
 	return out
+}
+
+// needsAuthNotice calls OnNeedsAuth for a connector that has had a call or an event before: one that was never
+// configured is not news to the owner. The owner's test run never raises it.
+func (rt *Runtime) needsAuthNotice(ctx context.Context, org, connector string) {
+	if rt.OnNeedsAuth == nil || isTesting(ctx) || org == "" {
+		return
+	}
+	ever := func(kind string) string {
+		return `exists (select 1 from rk_audit where org_id = $1 and target = $2 and target like 'connector/%' and kind = '` + kind + `' and actor = $3)`
+	}
+	res, err := rt.DB.Query(context.WithoutCancel(ctx), "select "+ever("connector.call")+" or "+ever("connector.event"),
+		org, "connector/"+connector, "connector:"+connector)
+	if err != nil {
+		rt.logf("connectors: needs_auth notice: %v", err)
+		return
+	}
+	if worked, _ := res.Rows[0][0].(bool); worked {
+		rt.OnNeedsAuth(context.WithoutCancel(ctx), org, connector)
+	}
 }
 
 func (rt *Runtime) logf(format string, args ...any) {

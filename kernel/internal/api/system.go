@@ -155,7 +155,7 @@ func (s *Server) connectorHealth(ctx context.Context) []any {
 		c := map[string]any{"name": name, "ok": true, "events_24h": int64(0), "calls_24h": int64(0), "errors_24h": int64(0), "last_event_at": nil}
 		res, err := s.DB.Query(ctx, `select count(*) filter (where kind = 'connector.event'), count(*) filter (where kind = 'connector.call'),
 			count(*) filter (where kind = 'connector.error'), max(at) filter (where kind = 'connector.event')
-			from rk_audit where target = $1 and at > now() - interval '24 hours'`, "connector/"+name)
+			from rk_audit where target = $1 and target like 'connector/%' and at > now() - interval '24 hours'`, "connector/"+name)
 		if err == nil && len(res.Rows) > 0 {
 			r := res.Rows[0]
 			c["events_24h"], c["calls_24h"], c["errors_24h"] = r[0], r[1], r[2]

@@ -564,8 +564,29 @@ triggers:
     cursor: "size(payments) > 0 ? max(payments.map(p, p.created_at)) : null"
 ```
 
-`auth.type: basic` sends the first secret field as the user name; `auth.type: oauth2` refreshes `access_token` at
-`auth.token_url` a minute before `expires_at`, and a failed refresh removes it so the connector needs auth again.
+`auth.type: basic` sends the first secret field as the user name. `auth.type: oauth2` obtains `access_token` at
+`auth.token_url` when it is missing or a minute before `expires_at`, and once more when the vendor answers 401
+(contract 0084). `auth.grant` is `refresh_token` (the default: the owner's refresh token), `client_credentials` or
+`jwt_bearer` (an RS256 assertion signed with a service-account key); `scope`, `audience`, `resource`, `client_auth`
+(`post`, `basic`, `none`), `token_body` (`form`, `json`), `token_params`, `token_headers`, `token_sign` and
+`token_response` shape the token request and read its answer. A token the endpoint refuses is removed, so the
+connector needs auth again (`connector.needs_auth` in the audit trail); an endpoint that is down or answers 429 or 5xx
+fails the call with `oauth2_token_unavailable`, retried, and keeps the token. Under the `env`, `file` and `vault`
+drivers the token lives in the kernel's memory only.
+
+```yaml
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://login.microsoftonline.com/{auth.tenant}/oauth2/v2.0/token'
+  scope: https://graph.microsoft.com/.default
+  fields:
+    - {name: tenant, label: {id: Tenant ID}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+```
 
 ## AI chat
 

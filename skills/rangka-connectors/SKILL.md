@@ -75,9 +75,17 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   owner the reason in plain words before installing it. The older `experimental.risk` still works but warns
   `experimental_risk_deprecated`. A company connector is never `tier: verified` (`certification_company`); without
   `certification:` it is community.
-- OAuth2 (client credentials or authorization code) cannot be drafted: the kernel cannot obtain a token
-  (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in method
-  Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.
+- OAuth2 client credentials can be drafted (contract 0084): `auth.type: oauth2`, `grant: client_credentials`,
+  `token_url` on a host in `hosts:` (a tenant in its path as `{auth.tenant}`, a field that is not secret), `scope` when
+  the docs name one, `client_auth: basic` when the docs send the client as HTTP Basic, `token_body: json` when the
+  token request is JSON, `token_response: {access_token: data.accessToken}` when the answer uses other names. Declare
+  `client_id`, `client_secret` (secret), `access_token` (secret, `required: false`) and `expires_at`
+  (`required: false`): the owner enters the client id and secret only; the kernel gets the token, renews it before it
+  expires and once on a 401. A service-account key works the same way with `grant: jwt_bearer` and `assertion:`
+  (the key field is secret and appears in no request).
+- The authorization code flow (a person signing in at the vendor's page) cannot be drafted: the kernel cannot obtain
+  that token (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in
+  method Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.
 - Do not put `requires:` in the change set (the schema has no such key: 422). The kernel lists the missing keys under
   `preview.requires` once you preview it; name them in the change-set summary so the owner sees what to fill in. Ask
   for the key where the owner enters it (the connector setup form), not in chat: it would sit in the conversation

@@ -1780,7 +1780,53 @@ def _hook_duration(s):
     return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
 
 
+HOOK_OTHER_INDEX = re.compile(r"\.([1-9][0-9]*|0[0-9]+)(\.|\})")
+HOOK_RESP_HEADER = re.compile(r"[Xx]-[A-Za-z0-9-]+")
+
+
+def hook_resp_header(name):
+    """connectors.RespondHeaderAllowed: a custom X- header that does not change how a browser treats the answer."""
+    if not HOOK_RESP_HEADER.fullmatch(name):
+        return False
+    n = name.lower()
+    if n in ("x-frame-options", "x-xss-protection", "x-content-type-options", "x-permitted-cross-domain-policies", "x-dns-prefetch-control", "x-download-options", "x-real-ip"):
+        return False
+    return not n.startswith("x-forwarded-")
+
+
+def hook_has(tpl, ph):
+    for x in re.findall(r"\{[^{}]+\}", tpl):
+        if x == ph or (ph.startswith("{header.") and x.lower() == ph.lower()):
+            return True
+    return False
+
+
+def hook_covered(sg, ph):
+    """connectors.Covered: whether a placeholder's value is signed by the signature (contract 0086 §4)."""
+    if ph == "{signature}":
+        return True
+    msg = sg.get("message") if isinstance(sg.get("message"), str) else ""
+    lines = [x for x in sg.get("lines") if isinstance(x, str)] if isinstance(sg.get("lines"), list) else []
+    if ph == "{timestamp}":
+        if hook_has(msg, "{timestamp}"):
+            return True
+        src = (sg.get("timestamp") if isinstance(sg.get("timestamp"), str) else "").strip()
+        return bool(src) and src != "{timestamp}" and hook_covered(sg, src)
+    body = ph.startswith("{body.")
+    if "concat" in sg:
+        return False
+    if msg:
+        return hook_has(msg, ph) or (body and hook_has(msg, "{body.raw}"))
+    if lines:
+        return any(hook_has(x, ph) or (body and hook_has(x, "{request.digest}")) for x in lines)
+    return body
+
+
 def check_webhook_signature(rep, p, where, sg, kind):
+    if "concat" not in sg and sg.get("alg") == "md5":
+        rep.add("error", p, f"{where}/alg", "verify_body_signature", "alg md5 is only a body-field plain hash (concat), never an HMAC (contract 0086 §8)")
+    if isinstance(sg.get("message"), str) and hook_has(sg["message"], "{request.url}"):
+        rep.add("warn", p, f"{where}/message", "verify_request_url", "{request.url} signs the site's public address: set system.rk auth.issuer to the https origin the vendor calls, else the request's Host header is used (contract 0086 §3)")
     if "message" in sg and "lines" in sg:
         rep.add("error", p, f"{where}/message", "verify_message", "message and lines do not go together (contract 0086 §3)")
     if "message" in sg and "concat" in sg:
@@ -1796,6 +1842,11 @@ def check_webhook_signature(rep, p, where, sg, kind):
                 rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} reads a field: body: {kind} has none (contract 0086 §3)")
             elif ph == "{signature}" and k != "replay":
                 rep.add("error", p, f"{where}/{k}", "verify_message", "{signature} is for replay only (contract 0086 §4)")
+            elif ph.startswith("{body.") and HOOK_OTHER_INDEX.search(ph):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)")
+    f = sg.get("field") if isinstance(sg.get("field"), str) else ""
+    if HOOK_OTHER_INDEX.search("{body." + f + "}"):
+        rep.add("error", p, f"{where}/field", "verify_message", f"{{body.{f}}} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)")
     parse_ts = False
     if "parse" in sg:
         pm = sg["parse"] if isinstance(sg["parse"], dict) else {}
@@ -1828,8 +1879,14 @@ def check_webhook_signature(rep, p, where, sg, kind):
             rep.add("error", p, f"{where}/max_age", "verify_timestamp", f'max_age "{pystr(sg["max_age"])}" is a duration from 1s to 24h (contract 0086 §4)')
         if not ts and not parse_ts:
             rep.add("error", p, f"{where}/max_age", "verify_timestamp", "max_age needs a timestamp (timestamp: or a parse timestamp role) (contract 0086 §4)")
+        elif not hook_covered(sg, "{timestamp}"):
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", "max_age needs a signed timestamp: the message must name {timestamp} or the timestamp's placeholder (contract 0086 §4)")
     if "replay" in sg and "max_age" not in sg:
         rep.add("error", p, f"{where}/replay", "verify_timestamp", "replay needs max_age: seen values are kept for a bounded time (contract 0086 §4)")
+    rs = sg.get("replay") if isinstance(sg.get("replay"), str) else ""
+    for ph in re.findall(r"\{[^{}]*\}", rs):
+        if HOOK_KNOWN.fullmatch(ph) and not hook_covered(sg, ph):
+            rep.add("error", p, f"{where}/replay", "verify_timestamp", f'replay placeholder "{ph}" is not signed: use {{signature}} or a value the message signs (contract 0086 §4)')
 
 
 def check_webhook_handshake(rep, p, where, t, hs, vf):
@@ -1845,7 +1902,11 @@ def check_webhook_handshake(rep, p, where, t, hs, vf):
     resp = hs.get("respond") if isinstance(hs.get("respond"), dict) else {}
     tpls = [resp["body"]] if isinstance(resp.get("body"), str) else []
     hdrs = resp.get("headers") if isinstance(resp.get("headers"), dict) else {}
-    tpls += [hdrs[k] for k in sorted(hdrs) if isinstance(hdrs[k], str)]
+    for k in sorted(hdrs):
+        if not hook_resp_header(k):
+            rep.add("error", p, f"{where}/respond/headers/{k}", "verify_handshake", f'respond header "{k}" is not allowed: a handshake sets custom X- headers only (contract 0086 §6)')
+        if isinstance(hdrs[k], str):
+            tpls.append(hdrs[k])
     for s in tpls:
         for ph in re.findall(r"\{[^{}]*\}", s):
             if ph.startswith("{auth."):
@@ -1871,6 +1932,16 @@ def check_webhook_verify(rep, p, c):
         vf = t.get("verify") if isinstance(t.get("verify"), dict) else {}
         if isinstance(vf.get("signature"), dict):
             check_webhook_signature(rep, p, f"{where}/verify/signature", vf["signature"], kind)
+        if "verify" in t:
+            hd = vf.get("header") if isinstance(vf.get("header"), str) else ""
+            fd = vf.get("field") if isinstance(vf.get("field"), str) else ""
+            eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
+            if hd and not eq:
+                rep.add("error", p, f"{where}/verify/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0086 §7)")
+            if eq and not hd and not fd:
+                rep.add("error", p, f"{where}/verify/equals", "verify_field", "verify.equals needs header or field (contract 0086 §7)")
+            if not isinstance(vf.get("signature"), dict) and (not eq or (not hd and not fd)):
+                rep.add("error", p, f"{where}/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
         if "field" in vf:
             eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
             if not eq:

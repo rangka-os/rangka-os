@@ -108,6 +108,26 @@ triggers:
     emit:
       event: item.event
       recipient: item.recipient
+  - name: mail_route
+    via: webhook
+    verify:
+      signature:
+        field: signature.signature
+        message: '{body.signature.timestamp}{body.signature.token}'
+        key: signing_secret
+        timestamp: '{body.signature.timestamp}'
+        max_age: 15m
+        replay: '{body.signature.token}'
+    emit:
+      ref: signature.token
+  - name: both
+    via: webhook
+    verify:
+      signature: {header: X-Signature, key: signing_secret}
+      header: X-Token
+      equals: client_state
+    emit:
+      ref: id
   - name: folder
     via: webhook
     handshake:
@@ -338,6 +358,24 @@ func TestWebhookBodiesAndVerify(t *testing.T) {
 	}
 	if ev := events("mail"); strings.Count(ev, `"delivered"`) != 1 || strings.Contains(ev, "complained") {
 		t.Fatalf("mail events: %s", ev)
+	}
+	// review F5: a token one trigger has seen cannot be spent on a sibling trigger with the same key
+	if a := send("POST", "mail_route", "application/json", mail("tok-1", "bounced"), nil); a.status != 401 || a.body != "replayed" {
+		t.Fatalf("token reused on a sibling trigger: %+v", a)
+	}
+	if a := send("POST", "mail_route", "application/json", mail("tok-2", "bounced"), nil); a.status != 200 {
+		t.Fatalf("mail_route fresh token: %+v", a)
+	}
+	// review F7: a signature and a header token on one trigger are both enforced
+	both := `{"id":"b1"}`
+	if a := send("POST", "both", "application/json", both, map[string]string{"X-Signature": hmacHex(hbSecret, both)}); a.status != 401 || a.body != "token missing" {
+		t.Fatalf("signature without the token: %+v", a)
+	}
+	if a := send("POST", "both", "application/json", both, map[string]string{"X-Signature": hmacHex(hbSecret, both), "X-Token": hbState}); a.status != 200 {
+		t.Fatalf("signature and token: %+v", a)
+	}
+	if a := send("POST", "both", "application/json", both, map[string]string{"X-Signature": hmacHex(hbSecret, "x"), "X-Token": hbState}); a.status != 401 {
+		t.Fatalf("token without the signature: %+v", a)
 	}
 
 	// GET handshake: echoed with extra headers; without the marker 401; a control character 400

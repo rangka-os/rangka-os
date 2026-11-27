@@ -123,12 +123,9 @@ func (rt *Runtime) HandleHook(ctx context.Context, org, connector, trigger strin
 			trigger+": webhook refused ("+res.Body+")", map[string]any{"trigger": trigger, "code": "webhook_refused"})
 		return res
 	}
-	// a trigger with no verify: key is unverified (the confirm: connectors); a verify: key always runs, and fails
-	// closed when it declares no usable check
-	if _, present := t["verify"]; present {
-		if res, ok := rt.verify(ctx, org, connector, trigger, verify, h); !ok {
-			return refused(res)
-		}
+	_, present := t["verify"]
+	if res, ok := rt.verify(ctx, org, connector, present, verify, h); !ok {
+		return refused(res)
 	}
 	body, err := h.data()
 	if err != nil && !(onMethod && hs["signed"] == true) {

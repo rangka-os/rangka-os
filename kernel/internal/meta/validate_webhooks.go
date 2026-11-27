@@ -40,9 +40,24 @@ func (v *validator) webhookVerify(d *rk.Doc, c map[string]any) {
 		if kind == "" {
 			kind = "json"
 		}
-		vf := asMap(t["verify"])
+		vraw, hasVerify := t["verify"]
+		vf := asMap(vraw)
 		if sg := asMap(vf["signature"]); sg != nil {
 			v.hookSignature(d, where+"/verify/signature", sg, kind)
+		}
+		if hasVerify {
+			hd, _ := vf["header"].(string)
+			fd, _ := vf["field"].(string)
+			eq, _ := vf["equals"].(string)
+			if hd != "" && eq == "" {
+				v.rep.extra("error", d.Path, where+"/verify/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0086 §7)")
+			}
+			if eq != "" && hd == "" && fd == "" {
+				v.rep.extra("error", d.Path, where+"/verify/equals", "verify_field", "verify.equals needs header or field (contract 0086 §7)")
+			}
+			if asMap(vf["signature"]) == nil && (eq == "" || (hd == "" && fd == "")) {
+				v.rep.extra("error", d.Path, where+"/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
+			}
 		}
 		if _, has := vf["field"]; has {
 			eq, _ := vf["equals"].(string)
@@ -63,6 +78,12 @@ func (v *validator) webhookVerify(d *rk.Doc, c map[string]any) {
 
 func (v *validator) hookSignature(d *rk.Doc, where string, sg map[string]any, kind string) {
 	_, hasMsg := sg["message"]
+	if _, cc := sg["concat"]; !cc && sg["alg"] == "md5" {
+		v.rep.extra("error", d.Path, where+"/alg", "verify_body_signature", "alg md5 is only a body-field plain hash (concat), never an HMAC (contract 0086 §8)")
+	}
+	if m, _ := sg["message"].(string); hookHas(m, "{request.url}") {
+		v.rep.extra("warn", d.Path, where+"/message", "verify_request_url", "{request.url} signs the site's public address: set system.rk auth.issuer to the https origin the vendor calls, else the request's Host header is used (contract 0086 §3)")
+	}
 	if _, l := sg["lines"]; hasMsg && l {
 		v.rep.extra("error", d.Path, where+"/message", "verify_message", "message and lines do not go together (contract 0086 §3)")
 	}
@@ -81,8 +102,13 @@ func (v *validator) hookSignature(d *rk.Doc, where string, sg map[string]any, ki
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", fmt.Sprintf("%s reads a field: body: %s has none (contract 0086 §3)", ph, kind))
 			case ph == "{signature}" && k != "replay":
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", "{signature} is for replay only (contract 0086 §4)")
+			case strings.HasPrefix(ph, "{body.") && hookOtherIndex.MatchString(ph):
+				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", fmt.Sprintf("%s indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)", ph))
 			}
 		}
+	}
+	if f, _ := sg["field"].(string); hookOtherIndex.MatchString("{body."+f+"}") {
+		v.rep.extra("error", d.Path, where+"/field", "verify_message", fmt.Sprintf("{body.%s} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)", f))
 	}
 	parseTS := false
 	if ps, has := sg["parse"]; has {
@@ -135,11 +161,87 @@ func (v *validator) hookSignature(d *rk.Doc, where string, sg map[string]any, ki
 		}
 		if ts == "" && !parseTS {
 			v.rep.extra("error", d.Path, where+"/max_age", "verify_timestamp", "max_age needs a timestamp (timestamp: or a parse timestamp role) (contract 0086 §4)")
+		} else if !hookCovered(sg, "{timestamp}") {
+			v.rep.extra("error", d.Path, where+"/max_age", "verify_timestamp", "max_age needs a signed timestamp: the message must name {timestamp} or the timestamp's placeholder (contract 0086 §4)")
 		}
 	}
 	if _, rp := sg["replay"]; rp && !hasMax {
 		v.rep.extra("error", d.Path, where+"/replay", "verify_timestamp", "replay needs max_age: seen values are kept for a bounded time (contract 0086 §4)")
 	}
+	rs, _ := sg["replay"].(string)
+	for _, ph := range hookBrace.FindAllString(rs, -1) {
+		if hookKnown.MatchString(ph) && !hookCovered(sg, ph) {
+			v.rep.extra("error", d.Path, where+"/replay", "verify_timestamp", fmt.Sprintf(`replay placeholder "%s" is not signed: use {signature} or a value the message signs (contract 0086 §4)`, ph))
+		}
+	}
+}
+
+var (
+	hookOtherIndex  = regexp.MustCompile(`\.([1-9][0-9]*|0[0-9]+)(\.|\})`)
+	hookRespHeaderR = regexp.MustCompile(`^[Xx]-[A-Za-z0-9-]+$`)
+	hookPlaceholder = regexp.MustCompile(`\{[^{}]+\}`)
+)
+
+// hookRespHeader is connectors.RespondHeaderAllowed: a custom X- header that does not change how a browser treats
+// the answer.
+func hookRespHeader(name string) bool {
+	if !hookRespHeaderR.MatchString(name) {
+		return false
+	}
+	n := strings.ToLower(name)
+	switch n {
+	case "x-frame-options", "x-xss-protection", "x-content-type-options", "x-permitted-cross-domain-policies", "x-dns-prefetch-control", "x-download-options", "x-real-ip":
+		return false
+	}
+	return !strings.HasPrefix(n, "x-forwarded-")
+}
+
+// hookHas reports whether tpl names ph; header names compare without case (connectors.hasPlaceholder).
+func hookHas(tpl, ph string) bool {
+	for _, p := range hookPlaceholder.FindAllString(tpl, -1) {
+		if p == ph || (strings.HasPrefix(ph, "{header.") && strings.EqualFold(p, ph)) {
+			return true
+		}
+	}
+	return false
+}
+
+// hookCovered is connectors.Covered: whether a placeholder's value is signed by the signature (contract 0086 §4).
+func hookCovered(sg map[string]any, ph string) bool {
+	if ph == "{signature}" {
+		return true
+	}
+	msg, _ := sg["message"].(string)
+	lines := []string{}
+	for _, l := range asList(sg["lines"]) {
+		if s, ok := l.(string); ok {
+			lines = append(lines, s)
+		}
+	}
+	if ph == "{timestamp}" {
+		if hookHas(msg, "{timestamp}") {
+			return true
+		}
+		src, _ := sg["timestamp"].(string)
+		src = strings.TrimSpace(src)
+		return src != "" && src != "{timestamp}" && hookCovered(sg, src)
+	}
+	body := strings.HasPrefix(ph, "{body.")
+	if _, concat := sg["concat"]; concat {
+		return false
+	}
+	switch {
+	case msg != "":
+		return hookHas(msg, ph) || (body && hookHas(msg, "{body.raw}"))
+	case len(lines) > 0:
+		for _, l := range lines {
+			if hookHas(l, ph) || (body && hookHas(l, "{request.digest}")) {
+				return true
+			}
+		}
+		return false
+	}
+	return body
 }
 
 func (v *validator) hookHandshake(d *rk.Doc, where string, t, hs, vf map[string]any) {
@@ -165,6 +267,9 @@ func (v *validator) hookHandshake(d *rk.Doc, where string, t, hs, vf map[string]
 	}
 	sort.Strings(hk)
 	for _, k := range hk {
+		if !hookRespHeader(k) {
+			v.rep.extra("error", d.Path, where+"/respond/headers/"+k, "verify_handshake", fmt.Sprintf(`respond header "%s" is not allowed: a handshake sets custom X- headers only (contract 0086 §6)`, k))
+		}
 		if s, ok := hdrs[k].(string); ok {
 			tpls = append(tpls, s)
 		}

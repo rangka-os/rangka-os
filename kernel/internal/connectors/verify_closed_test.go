@@ -31,17 +31,17 @@ func TestVerifyWithoutACheckRefuses(t *testing.T) {
 		r := httptest.NewRequest("POST", "/x", strings.NewReader(`{}`))
 		r.Header.Set("X-Token", "anything")
 		r.Header.Set("X-Sig", "anything")
-		if res, ok := rt.verify(context.Background(), "o", "c", "t", v, newHookReq(r, raw, "json", "", time.Now())); ok || res.Status != 401 {
+		if res, ok := rt.verify(context.Background(), "o", "c", true, v, newHookReq(r, raw, "json", "", time.Now())); ok || res.Status != 401 {
 			t.Fatalf("%s: accepted (%+v)", name, res)
 		}
 	}
 	// a header check with no secret set, or an empty header, is refused before any compare
 	r := httptest.NewRequest("POST", "/x", strings.NewReader(`{}`))
-	if res, ok := rt.verify(context.Background(), "o", "c", "t", map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "token missing" {
+	if res, ok := rt.verify(context.Background(), "o", "c", true, map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "token missing" {
 		t.Fatalf("empty header: %v %+v", ok, res)
 	}
 	r.Header.Set("X-Token", "x")
-	if res, ok := rt.verify(context.Background(), "o", "c", "t", map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "connector_needs_auth" {
+	if res, ok := rt.verify(context.Background(), "o", "c", true, map[string]any{"header": "X-Token", "equals": "t"}, newHookReq(r, raw, "json", "", time.Now())); ok || res.Body != "connector_needs_auth" {
 		t.Fatalf("no secret: %v %+v", ok, res)
 	}
 }

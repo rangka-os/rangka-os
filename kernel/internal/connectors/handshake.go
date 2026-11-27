@@ -75,10 +75,36 @@ func (rt *Runtime) handshake(ctx context.Context, org, connector string, hs map[
 	return HookResult{}, false, false
 }
 
-// respond fills a handshake's answer.
+// RespondHeaderAllowed reports whether a handshake may set a response header: a custom X- header, but none that
+// changes how a browser treats the answer (contract 0086 §6). The validators apply the same rule.
+func RespondHeaderAllowed(name string) bool {
+	if !respondHeaderName.MatchString(name) {
+		return false
+	}
+	n := strings.ToLower(name)
+	for _, d := range []string{"x-frame-options", "x-xss-protection", "x-content-type-options", "x-permitted-cross-domain-policies", "x-dns-prefetch-control", "x-download-options", "x-real-ip"} {
+		if n == d {
+			return false
+		}
+	}
+	return !strings.HasPrefix(n, "x-forwarded-")
+}
+
+var respondHeaderName = regexp.MustCompile(`^[Xx]-[A-Za-z0-9-]+$`)
+
+// respond fills a handshake's answer. Only text/plain and application/json answer, and only allowed headers are set,
+// whatever the connector file says: the body echoes values the caller chose.
 func respond(spec map[string]any, h *hookReq) HookResult {
 	ct := orDefault(meta.Str(spec, "content_type"), "text/plain")
-	isJSON := strings.HasPrefix(ct, "application/json")
+	if ct != "text/plain" && ct != "application/json" {
+		return HookResult{Status: 500, Body: "handshake content type not allowed"}
+	}
+	for k := range meta.AsMap(spec["headers"]) {
+		if !RespondHeaderAllowed(k) {
+			return HookResult{Status: 500, Body: "handshake header not allowed"}
+		}
+	}
+	isJSON := ct == "application/json"
 	status := 200
 	switch n := spec["status"].(type) {
 	case int:

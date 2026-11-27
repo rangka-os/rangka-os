@@ -327,16 +327,16 @@ create table if not exists rk_hook_events (
 );
 create index if not exists rk_hook_events_at on rk_hook_events (at);
 -- webhook values a genuine delivery uses once (contract 0086 §4, verify.signature.replay): the hash of the value and
--- of the raw body. The same value with the same body is a vendor retry; with another body it is refused. Rows older
--- than 48 hours (twice the longest max_age) are pruned.
+-- of the raw body, per org and connector (not per trigger: a token is spent once across the connector's triggers).
+-- The same value with the same body is a vendor retry; with another body it is refused. Rows older than 48 hours
+-- (twice the longest max_age) are pruned.
 create table if not exists rk_hook_replays (
   org_id     text not null,
   connector  text not null,
-  trigger    text not null,
   value_hash text not null,
   body_hash  text not null,
   at         timestamptz not null default now(),
-  primary key (org_id, connector, trigger, value_hash)
+  primary key (org_id, connector, value_hash)
 );
 create index if not exists rk_hook_replays_at on rk_hook_replays (at);
 -- flows with idempotency: (contract 0002 §A.2): one row per (org, flow, key) a run of the flow committed. A later

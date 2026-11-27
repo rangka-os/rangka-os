@@ -152,7 +152,8 @@ func decodeSig(s, encoding string) ([]byte, error) {
 	case "", "hex":
 		return hex.DecodeString(strings.ToLower(s))
 	case "base64":
-		return base64.StdEncoding.DecodeString(s)
+		// strict: one text per byte string (no stray padding bits), so a signature has one spelling
+		return base64.StdEncoding.Strict().DecodeString(s)
 	}
 	return nil, fmt.Errorf("unsupported signature encoding %q", encoding)
 }

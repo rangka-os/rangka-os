@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,10 +10,12 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -128,7 +131,7 @@ func TestVerifySvixPublishedExamples(t *testing.T) {
 	// signatures in one header, the first one wrong
 	a := svixVec("whsec_plJ3nmyCDGBKInavdOK15jsl", "msg_loFOjxBNrRLzqYUf", "1731705121", `{"event_type":"ping","data":{"success":true}}`, "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=")
 	a.now = time.Unix(1731705121, 0)
-	if h := a.pass(t); h.signature != "rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=" {
+	if h := a.pass(t); h.signature != "ac0bdf5b7749fd7feac61b1a5cf3b2c821a644ab1a29672c35c70a5e5224b43d" { // canonical: hex of the bytes
 		t.Fatalf("matched signature: %s", h.signature)
 	}
 	b := svixVec("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_p5jXN8AQM9LWM0D4loKWxJek", "1614265330", `{"test": 2432232314}`, "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=")
@@ -298,4 +301,167 @@ func TestVerifyRSA(t *testing.T) {
 	v.pass(t)
 	v.body = strings.Replace(body, "INV-1", "INV-2", 1)
 	v.fail(t, "signature does not match")
+}
+
+// Security review of 18.15e, probes P1 to P4, P7, P8 and F7, as regression tests.
+
+func TestReviewP1UnsignedTimestampIsRefused(t *testing.T) {
+	// the window would rest on a header the signature does not cover: a year-old body with X-Ts rewritten to now
+	body := `{"id":"evt_old"}`
+	v := vec{name: "p1", target: "/x", body: body, now: time.Unix(1700000000, 0), keys: []string{"k"},
+		headers: map[string]string{"X-Sig": hmacHexT("k", body), "X-Ts": "1700000000", "X-Id": "a"},
+		spec:    map[string]any{"header": "X-Sig", "key": "k", "timestamp": "{header.X-Ts}", "max_age": "5m"}}
+	if res, ok, _ := v.check(t); ok || res.Status != 500 || res.Body != "verify.signature timestamp is not signed" {
+		t.Fatalf("unsigned timestamp: %v %+v", ok, res)
+	}
+	// a replay value from an unsigned header is refused the same way
+	v.spec = map[string]any{"header": "X-Sig", "key": "k", "message": "{header.X-Ts}.{body.raw}", "timestamp": "{header.X-Ts}", "max_age": "5m", "replay": "{header.X-Id}"}
+	v.headers["X-Sig"] = hmacHexT("k", "1700000000."+body)
+	if res, ok, _ := v.check(t); ok || res.Body != "verify.signature replay value is not signed" {
+		t.Fatalf("unsigned replay: %v %+v", ok, res)
+	}
+	// covered: the same header in the message
+	v.spec = map[string]any{"header": "X-Sig", "key": "k", "message": "{header.x-ts}.{body.raw}", "timestamp": "{header.X-Ts}", "max_age": "5m", "replay": "{signature}"}
+	v.pass(t)
+	// a body timestamp is covered by the raw body when there is no message
+	if !Covered(map[string]any{"timestamp": "{body.ts}"}, "{timestamp}") || Covered(map[string]any{"timestamp": "{header.X-Ts}"}, "{timestamp}") {
+		t.Fatal("raw-body coverage")
+	}
+}
+
+func hmacHexT(key, msg string) string {
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(msg))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func TestReviewP2ReplayValueIsCanonical(t *testing.T) {
+	body := `{"a":1}`
+	sig := hmacHexT("k", body)
+	spec := map[string]any{"header": "X-Sig", "key": "k"}
+	lower := vec{name: "lower", target: "/x", body: body, keys: []string{"k"}, headers: map[string]string{"X-Sig": sig}, spec: spec}
+	upper := lower
+	upper.headers = map[string]string{"X-Sig": strings.ToUpper(sig)}
+	if a, b := lower.pass(t).signature, upper.pass(t).signature; a != b || a != sig {
+		t.Fatalf("hex spellings: %s %s", a, b)
+	}
+	// base64 with non-canonical trailing bits is not a second spelling
+	raw, _ := hex.DecodeString(sig)
+	b64 := base64.StdEncoding.EncodeToString(raw) // 44 chars, one padding '=': the last char before it carries 2 spare bits
+	alt := []byte(b64)
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	alt[42] = alphabet[strings.IndexByte(alphabet, alt[42])^1]
+	if dec, err := base64.StdEncoding.DecodeString(string(alt)); err != nil || hex.EncodeToString(dec) != sig {
+		t.Fatalf("probe premise: the lax decoder reads both spellings alike")
+	}
+	s64 := map[string]any{"header": "X-Sig", "key": "k", "encoding": "base64"}
+	good := vec{name: "b64", target: "/x", body: body, keys: []string{"k"}, headers: map[string]string{"X-Sig": b64}, spec: s64}
+	if good.pass(t).signature != sig {
+		t.Fatal("base64 canonical")
+	}
+	bad := good
+	bad.headers = map[string]string{"X-Sig": string(alt)}
+	bad.fail(t, "signature is not base64")
+
+	// ECDSA: s and n-s verify alike and give one replay value
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	sum := sha256.Sum256([]byte(body))
+	r, s, _ := ecdsa.Sign(rand.Reader, priv, sum[:])
+	enc := func(r, s *big.Int) string {
+		b, _ := asn1.Marshal(struct{ R, S *big.Int }{r, s})
+		return base64.StdEncoding.EncodeToString(b)
+	}
+	es := map[string]any{"header": "X-Sig", "alg": "ecdsa-sha256", "key": "pk"}
+	one := vec{name: "ecdsa s", target: "/x", body: body, keys: []string{base64.StdEncoding.EncodeToString(der)}, headers: map[string]string{"X-Sig": enc(r, s)}, spec: es}
+	two := one
+	two.headers = map[string]string{"X-Sig": enc(r, new(big.Int).Sub(elliptic.P256().Params().N, s))}
+	if a, b := one.pass(t).signature, two.pass(t).signature; a != b {
+		t.Fatalf("ecdsa s / n-s: %s %s", a, b)
+	}
+}
+
+func TestReviewP3VerifyWithoutACheckRefuses(t *testing.T) {
+	rt := &Runtime{}
+	r := httptest.NewRequest("POST", "/x", strings.NewReader(`{}`))
+	r.Header.Set("X-Token", "anything")
+	h := newHookReq(r, []byte(`{}`), "json", "", time.Now())
+	for name, v := range map[string]map[string]any{
+		"unknown keys":        {"token_header": "X-Token", "secret": "webhook_token"},
+		"header alone":        {"header": "X-Token"},
+		"equals alone":        {"equals": "webhook_token"},
+		"field alone":         {"field": "token"},
+		"empty":               {},
+		"challenge only":      {"challenge": "hub.verify_token == auth.t"},
+		"typo":                {"signatur": map[string]any{"header": "X-Sig", "key": "k"}},
+		"signature not a map": {"signature": "X-Sig"},
+	} {
+		if res, ok := rt.verify(context.Background(), "o", "c", true, v, h); ok || res.Status != 401 {
+			t.Fatalf("%s: accepted (%+v)", name, res)
+		}
+	}
+	if _, ok := rt.verify(context.Background(), "o", "c", false, nil, h); !ok {
+		t.Fatal("no verify: block at all is an unverified trigger (confirm-based), accepted")
+	}
+}
+
+func TestReviewP4SignedListItemMustBeTheOnlyItem(t *testing.T) {
+	item := `{"additionalData":{"hmacSignature":"NuEkADFmlCC6VgX+wcoPAegIWxVPNBPCuKlM4Hzo5qc="},"amount":{"currency":"EUR","value":0},` +
+		`"eventCode":"REPORT_AVAILABLE","merchantAccountCode":"Magento2Rik","merchantReference":"testMerchantRef1",` +
+		`"pspReference":"test_REPORT_AVAILABLE","success":"true"}`
+	forged := `{"eventCode":"AUTHORISATION","merchantReference":"ORDER-FORGED","pspReference":"X","success":"true","amount":{"currency":"EUR","value":99900}}`
+	p := "{body.notificationItems.0.NotificationRequestItem."
+	spec := map[string]any{"field": "notificationItems.0.NotificationRequestItem.additionalData.hmacSignature", "encoding": "base64", "key_encoding": "hex", "key": "hmac_key",
+		"message": p + "pspReference}:" + p + "originalReference}:" + p + "merchantAccountCode}:" + p + "merchantReference}:" + p + "amount.value}:" + p + "amount.currency}:" + p + "eventCode}:" + p + "success}"}
+	v := vec{name: "adyen one", target: "/x", body: `{"notificationItems":[{"NotificationRequestItem":` + item + `}]}`, spec: spec,
+		keys: []string{"9064450A8892A093D9E97EFCC9639DE31B74F3A7803135555A3C96F5A57915D6"}}
+	v.pass(t)
+	v.body = `{"notificationItems":[{"NotificationRequestItem":` + item + `},{"NotificationRequestItem":` + forged + `}]}`
+	v.fail(t, "signed list holds more than one item")
+}
+
+func TestReviewP7SignedFormFieldOnce(t *testing.T) {
+	// signing reads the first amount, emit would see both: a signed field sent twice is refused
+	form := "amount=10&token=t1&amount=99999"
+	v := vec{name: "form dup", target: "/x", kind: "form", body: form, keys: []string{"k"},
+		headers: map[string]string{"Content-Type": "application/x-www-form-urlencoded", "X-Sig": hmacHexT("k", "10t1")},
+		spec:    map[string]any{"header": "X-Sig", "key": "k", "message": "{body.amount}{body.token}"}}
+	v.fail(t, "signed field sent more than once")
+	v.body = "amount=10&token=t1"
+	v.pass(t)
+}
+
+func TestReviewF7AlgsAndCandidates(t *testing.T) {
+	body := `{}`
+	m := vec{name: "md5", target: "/x", body: body, keys: []string{"k"}, headers: map[string]string{"X-Sig": "00"}, spec: map[string]any{"header": "X-Sig", "key": "k", "alg": "md5"}}
+	if res, ok, _ := m.check(t); ok || res.Status != 500 {
+		t.Fatalf("hmac-md5: %v %+v", ok, res)
+	}
+	many := []string{}
+	for i := 0; i < 6; i++ {
+		many = append(many, "v1=AAAA")
+	}
+	e := vec{name: "many", target: "/x", body: body, keys: []string{"pk"}, headers: map[string]string{"X-Sig": strings.Join(many, ",")},
+		spec: map[string]any{"header": "X-Sig", "alg": "ecdsa-sha256", "key": "pk", "parse": map[string]any{"keys": map[string]any{"v1": "signature"}}}}
+	e.fail(t, "too many signatures")
+}
+
+func TestReviewP8HandshakeAnswersOnlyPlainOrJSON(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x?challenge=%3Cscript%3Ealert(1)%3C/script%3E", nil)
+	r.Header.Set("Origin", "https://evil.example")
+	h := newHookReq(r, nil, "json", "", time.Now())
+	for name, spec := range map[string]map[string]any{
+		"text/html":  {"content_type": "text/html", "body": "{query.challenge}"},
+		"cors":       {"body": "{query.challenge}", "headers": map[string]any{"Access-Control-Allow-Origin": "{header.Origin}"}},
+		"set-cookie": {"body": "ok", "headers": map[string]any{"Set-Cookie": "a={query.challenge}"}},
+		"x-frame":    {"body": "ok", "headers": map[string]any{"X-Frame-Options": "ALLOW"}},
+		"forwarded":  {"body": "ok", "headers": map[string]any{"X-Forwarded-Host": "x"}},
+	} {
+		if res := respond(spec, h); res.Status != 500 {
+			t.Fatalf("%s: %+v", name, res)
+		}
+	}
+	if res := respond(map[string]any{"body": "{query.challenge}", "headers": map[string]any{"X-Hook-Secret": "{query.challenge}"}}, h); res.Status != 200 || res.ContentType != "text/plain" {
+		t.Fatalf("allowed: %+v", res)
+	}
 }

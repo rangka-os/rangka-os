@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"regexp"
 	"strconv"
@@ -269,6 +270,17 @@ func candidates(sig map[string]any, h *hookReq) ([]string, string) {
 // a message) against the accepted keys, then the freshness window. auth reads other auth fields. It sets
 // h.signature to the matched candidate.
 func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(string) (string, bool), now time.Time) (HookResult, bool) {
+	alg := strings.ToLower(meta.Str(sig, "alg"))
+	if alg == "md5" {
+		// md5 is a body-field plain hash only (concat, contract 0086 §8), never an HMAC
+		return HookResult{Status: 500, Body: "verify.signature alg md5 is only for concat"}, false
+	}
+	if res, ok := signedConfig(sig); !ok {
+		return res, false
+	}
+	if res, ok := signedItems(sig, h); !ok {
+		return res, false
+	}
 	cands, missing := candidates(sig, h)
 	if missing != "" {
 		return refuse(missing)
@@ -278,11 +290,14 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 			h.timestamp = strings.TrimSpace(v)
 		}
 	}
-	alg := strings.ToLower(meta.Str(sig, "alg"))
 	enc := meta.Str(sig, "encoding")
 	public := alg == "ecdsa-sha256" || alg == "rsa-sha256"
 	if public && enc == "" {
 		enc = "base64"
+	}
+	if public && len(cands) > maxPublicCandidates {
+		// each candidate is a public-key verify per key version: bound the work one request can cause
+		return refuse("too many signatures")
 	}
 	type cand struct {
 		text string
@@ -334,6 +349,8 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 		msg = []byte(text)
 	}
 	matched := ""
+	var matchedSum []byte
+	var curveN *big.Int
 	if alg == "rsa-sha256" {
 		sum := sha256.Sum256(msg)
 		for _, k := range keys {
@@ -343,7 +360,7 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 			}
 			for _, c := range decoded {
 				if rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], c.sum) == nil {
-					matched = c.text
+					matched, matchedSum = c.text, c.sum
 				}
 			}
 		}
@@ -356,7 +373,7 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 			}
 			for _, c := range decoded {
 				if ecdsa.VerifyASN1(pub, sum[:], c.sum) {
-					matched = c.text
+					matched, matchedSum, curveN = c.text, c.sum, pub.Curve.Params().N
 				}
 			}
 		}
@@ -375,7 +392,7 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 			sum := m.Sum(nil)
 			for _, c := range decoded {
 				if hmac.Equal(sum, c.sum) && matched == "" {
-					matched = c.text
+					matched, matchedSum = c.text, c.sum
 				}
 			}
 		}
@@ -383,7 +400,9 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 	if matched == "" {
 		return refuse("signature does not match")
 	}
-	h.signature = matched
+	// {signature} in replay is the canonical form of the matched signature, never its spelling: hex case, base64
+	// padding bits and ECDSA's s / n-s give one value per signature (contract 0086 §4)
+	h.signature = canonicalSig(matchedSum, curveN)
 	if ma := meta.Str(sig, "max_age"); ma != "" {
 		d, err := time.ParseDuration(ma)
 		if err != nil || d <= 0 {
@@ -398,48 +417,40 @@ func checkSignature(sig map[string]any, h *hookReq, keys []string, auth func(str
 }
 
 // verify checks a trigger's verify: block (0002, 0017 §7, 0086): signature (header, body field, concat), header +
-// equals, or field + equals. A signature with replay: records the delivery's value (replay).
-// It fails closed (contract 0002, refinement of 28 Nov 2026): a block with no recognised check, a signature that is not
-// a map, or a header or field without equals (or equals without header or field) refuses every request.
-func (rt *Runtime) verify(ctx context.Context, org, connector, trigger string, verify map[string]any, h *hookReq) (HookResult, bool) {
-	if s, has := verify["signature"]; has {
-		if _, ok := s.(map[string]any); !ok {
-			return refuse("verify signature incomplete")
-		}
-	}
-	_, hasHeader := verify["header"]
-	_, hasField := verify["field"]
-	_, hasEquals := verify["equals"]
-	if hasHeader || hasField || hasEquals {
-		if meta.Str(verify, "equals") == "" || (meta.Str(verify, "header") == "" && meta.Str(verify, "field") == "") {
-			return refuse("verify header incomplete")
-		}
-	}
-	if sig := meta.AsMap(verify["signature"]); sig != nil {
-		if _, concat := sig["concat"]; concat {
-			// the signature is a plain hash of body fields and the key (Midtrans)
-			return rt.verifyBody(ctx, org, connector, sig, h.raw)
-		}
-		keys, err := rt.authAccepted(ctx, org, connector, meta.Str(sig, "key"))
-		if err != nil || len(keys) == 0 {
-			return refuse("connector_needs_auth")
-		}
-		auth := func(name string) (string, bool) {
-			v, ok, err := rt.authValue(ctx, org, connector, name)
-			return v, ok && err == nil && v != ""
-		}
-		if res, ok := checkSignature(sig, h, keys, auth, rt.now()); !ok {
-			return res, false
-		}
-		if tpl := meta.Str(sig, "replay"); tpl != "" {
-			return rt.replay(ctx, org, connector, trigger, tpl, h, auth)
-		}
+// equals, field + equals. Every check the block declares must pass; a block that declares none, or a half check
+// (header or field without equals, equals alone, an unknown key), refuses every request: a typo never turns a webhook
+// into an unauthenticated one. A signature with replay: records the delivery's value (replay).
+func (rt *Runtime) verify(ctx context.Context, org, connector string, present bool, verify map[string]any, h *hookReq) (HookResult, bool) {
+	if !present {
 		return HookResult{}, true
 	}
-	if f, eq := meta.Str(verify, "field"), meta.Str(verify, "equals"); f != "" && eq != "" {
-		return rt.verifyField(ctx, org, connector, f, eq, h)
+	for k := range verify {
+		switch k {
+		case "signature", "header", "equals", "field", "challenge":
+		default:
+			return refuse("verify has an unknown check " + k)
+		}
 	}
-	if hd, eq := meta.Str(verify, "header"), meta.Str(verify, "equals"); hd != "" && eq != "" {
+	hd, fd, eq := meta.Str(verify, "header"), meta.Str(verify, "field"), meta.Str(verify, "equals")
+	_, hasSig := verify["signature"]
+	sig := meta.AsMap(verify["signature"])
+	switch {
+	case hasSig && sig == nil, hd != "" && eq == "", fd != "" && eq == "", eq != "" && hd == "" && fd == "":
+		return refuse("verify has an incomplete check")
+	case sig == nil && eq == "":
+		return refuse("verify has no check")
+	}
+	if sig != nil {
+		if res, ok := rt.verifySignature(ctx, org, connector, sig, h); !ok {
+			return res, false
+		}
+	}
+	if fd != "" {
+		if res, ok := rt.verifyField(ctx, org, connector, fd, eq, h); !ok {
+			return res, false
+		}
+	}
+	if hd != "" {
 		got := h.r.Header.Get(hd)
 		if got == "" {
 			return refuse("token missing")
@@ -448,14 +459,40 @@ func (rt *Runtime) verify(ctx context.Context, org, connector, trigger string, v
 		if err != nil || len(keys) == 0 {
 			return refuse("connector_needs_auth")
 		}
+		match := false
 		for _, k := range keys {
 			if subtle.ConstantTimeCompare([]byte(got), []byte(k)) == 1 {
-				return HookResult{}, true
+				match = true
 			}
 		}
-		return refuse("token does not match")
+		if !match {
+			return refuse("token does not match")
+		}
 	}
-	return refuse("verify has no check")
+	return HookResult{}, true
+}
+
+// verifySignature checks verify.signature and records its replay value.
+func (rt *Runtime) verifySignature(ctx context.Context, org, connector string, sig map[string]any, h *hookReq) (HookResult, bool) {
+	if _, concat := sig["concat"]; concat {
+		// the signature is a plain hash of body fields and the key (Midtrans)
+		return rt.verifyBody(ctx, org, connector, sig, h.raw)
+	}
+	keys, err := rt.authAccepted(ctx, org, connector, meta.Str(sig, "key"))
+	if err != nil || len(keys) == 0 {
+		return refuse("connector_needs_auth")
+	}
+	auth := func(name string) (string, bool) {
+		v, ok, err := rt.authValue(ctx, org, connector, name)
+		return v, ok && err == nil && v != ""
+	}
+	if res, ok := checkSignature(sig, h, keys, auth, rt.now()); !ok {
+		return res, false
+	}
+	if tpl := meta.Str(sig, "replay"); tpl != "" {
+		return rt.replay(ctx, org, connector, tpl, h, auth)
+	}
+	return HookResult{}, true
 }
 
 // fieldValues collects a body path's values; a segment ending in [] walks a list. A form body names one field.
@@ -528,8 +565,9 @@ func (rt *Runtime) verifyField(ctx context.Context, org, connector, path, equals
 const replayKeep = "48 hours"
 
 // replay records what a genuine delivery uses once (0086 §4): the same value with the same raw body is a vendor retry
-// and goes on; with another body it is refused.
-func (rt *Runtime) replay(ctx context.Context, org, connector, trigger, tpl string, h *hookReq, auth func(string) (string, bool)) (HookResult, bool) {
+// and goes on; with another body it is refused. Values are kept per org and connector, not per trigger: a token one
+// trigger has seen cannot be spent on a sibling trigger with the same key.
+func (rt *Runtime) replay(ctx context.Context, org, connector, tpl string, h *hookReq, auth func(string) (string, bool)) (HookResult, bool) {
 	v, err := fillMessage(tpl, h, auth, true)
 	if err != nil || v == "" {
 		return refuse("replay value missing")
@@ -537,8 +575,8 @@ func (rt *Runtime) replay(ctx context.Context, org, connector, trigger, tpl stri
 	vh := sha256.Sum256([]byte(v))
 	bh := sha256.Sum256(h.raw)
 	vk, bk := hex.EncodeToString(vh[:]), hex.EncodeToString(bh[:])
-	res, err := rt.DB.Query(ctx, `insert into rk_hook_replays (org_id, connector, trigger, value_hash, body_hash) values ($1, $2, $3, $4, $5)
-		on conflict do nothing returning value_hash`, org, connector, trigger, vk, bk)
+	res, err := rt.DB.Query(ctx, `insert into rk_hook_replays (org_id, connector, value_hash, body_hash) values ($1, $2, $3, $4)
+		on conflict do nothing returning value_hash`, org, connector, vk, bk)
 	if err != nil {
 		rt.logf("connectors: replay: %v", err)
 		return HookResult{Status: 500, Body: "could not record the delivery"}, false
@@ -549,8 +587,8 @@ func (rt *Runtime) replay(ctx context.Context, org, connector, trigger, tpl stri
 	if len(res.Rows) == 1 {
 		return HookResult{}, true
 	}
-	seen, err := rt.DB.Query(ctx, `select body_hash from rk_hook_replays where org_id = $1 and connector = $2 and trigger = $3 and value_hash = $4`,
-		org, connector, trigger, vk)
+	seen, err := rt.DB.Query(ctx, `select body_hash from rk_hook_replays where org_id = $1 and connector = $2 and value_hash = $3`,
+		org, connector, vk)
 	if err != nil || len(seen.Rows) != 1 {
 		return HookResult{Status: 500, Body: "could not record the delivery"}, false
 	}

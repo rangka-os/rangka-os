@@ -81,6 +81,34 @@ triggers:
     via: poll
     action: ping
     handshake: {when: 'true'}
+  # security review of 18.15e: a window and a replay value the signature does not cover (F2)
+  - name: unsigned_ts
+    via: webhook
+    verify:
+      signature: {header: X-Sig, key: signing_secret, timestamp: '{header.X-Ts}', max_age: 5m, replay: '{header.X-Id}'}
+  # a verify: with no usable check (F1): a typo, a header without equals, equals alone
+  - name: typo
+    via: webhook
+    verify:
+      signatur: {header: X-Sig, key: signing_secret}
+  - name: header_only
+    via: webhook
+    verify: {header: X-Token}
+  - name: equals_only
+    via: webhook
+    verify: {equals: signing_secret}
+  # HMAC-MD5, a list item other than 0, and {request.url} (a warning: auth.issuer) (F4, F7, F8)
+  - name: md5_hmac
+    via: webhook
+    verify:
+      signature: {header: X-Sig, alg: md5, key: signing_secret, message: '{request.url}{body.items.1.id}'}
+  # a handshake header that changes how a browser treats the answer (F6)
+  - name: cors_handshake
+    via: webhook
+    handshake:
+      when: has(query.challenge)
+      respond: {body: '{query.challenge}', headers: {Access-Control-Allow-Origin: '{header.Origin}', X-Hook-Secret: '{query.challenge}'}}
+    verify: {header: X-Token, equals: signing_secret}
 actions:
   - name: ping
     request: {method: GET, url: https://api.example.com/ping}

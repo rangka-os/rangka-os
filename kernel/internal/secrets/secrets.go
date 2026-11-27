@@ -396,7 +396,8 @@ func Hint(v string) string {
 }
 
 // Set stores a new version of a field for one org (db driver only) and audits secret.set without the value.
-// The previous version stays valid for inbound verification until its retire_at.
+// The previous version stays valid for inbound verification until its retire_at. A secret of a connector with
+// account fields needs SetExpect (contract 0082 §5).
 func (s *Service) Set(ctx context.Context, org, connector, field, value, actor string) (Status, error) {
 	return s.SetFrom(ctx, org, connector, field, value, actor, "")
 }
@@ -417,8 +418,8 @@ func (s *Service) SetBound(ctx context.Context, org, connector, field, value, ac
 
 // SetExpect is SetFrom for a person or a token that saw the connector's account (GET …/auth answers its
 // fingerprint): a secret is stored only while that is still the account (ErrAccountChanged), so a host changed
-// between reading the form and saving the key never receives it (contract 0082 §5). expectFP "" is no precondition;
-// the API requires one where ExpectRequired says so.
+// between reading the form and saving the key never receives it (contract 0082 §5). expectFP "" is no precondition,
+// which a secret of a connector with account fields refuses (ErrAccountExpected).
 func (s *Service) SetExpect(ctx context.Context, org, connector, field, value, actor, source, expectFP string) (Status, error) {
 	if expectFP == "" {
 		return s.set(ctx, org, connector, field, value, actor, source, nil)
@@ -449,6 +450,11 @@ func Fingerprint(account string) string {
 func (s *Service) set(ctx context.Context, org, connector, field, value, actor, source string, expect *string) (Status, error) {
 	if !s.Writable() {
 		return Status{}, ErrReadOnlyDriver
+	}
+	// every writer of a secret of a connector with account fields says which account it is for, the API and any
+	// future caller alike (contract 0082 §5)
+	if expect == nil && s.ExpectRequired(connector, field) {
+		return Status{}, fmt.Errorf("%w: %s.%s", ErrAccountExpected, connector, field)
 	}
 	f, err := s.checkField(connector, field)
 	if err != nil {

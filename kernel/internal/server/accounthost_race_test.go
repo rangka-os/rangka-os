@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -113,7 +114,7 @@ func TestAccountHostRefreshRace(t *testing.T) {
 	ctx := context.Background()
 	sv := e.s.API.Secrets
 	for _, kv := range [][2]string{{"subdomain", "victim"}, {"client_id", "cid"}, {"client_secret", "victim-client-secret-zzzz"}, {"refresh_token", "victim-old-refresh-zzzzzz"}} {
-		if _, err := sv.Set(ctx, "kopi-senja", "oauthdesk_test", kv[0], kv[1], "u"); err != nil {
+		if _, err := setFor(ctx, sv, "kopi-senja", "oauthdesk_test", kv[0], kv[1], "u"); err != nil {
 			t.Fatal(kv[0], err)
 		}
 	}
@@ -151,7 +152,9 @@ func TestAccountHostCrossInstanceCache(t *testing.T) {
 	ctx := context.Background()
 	a := e.s.API.Secrets
 	a.Set(ctx, "kopi-senja", "mixed_test", "subdomain", "victim", "u")
-	a.Set(ctx, "kopi-senja", "mixed_test", "api_key", "victim-api-key-zzzzzzzzzz", "u")
+	if _, err := setFor(ctx, a, "kopi-senja", "mixed_test", "api_key", "victim-api-key-zzzzzzzzzz", "u"); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	b := &secrets.Service{DB: a.DB, Reg: a.Reg, KEK: a.KEK, Now: func() time.Time { return now }, Platform: a.Platform}
 	rb := connectors.Resolver{Reg: a.Reg, Secrets: b}
@@ -187,7 +190,9 @@ func TestAccountHostStalePrev(t *testing.T) {
 	b := &secrets.Service{DB: a.DB, Reg: a.Reg, KEK: a.KEK, Now: time.Now, Platform: a.Platform}
 	b.Value(ctx, "kopi-senja", "mixed_test", "subdomain") // B caches "attacker"
 	a.Set(ctx, "kopi-senja", "mixed_test", "subdomain", "victim", "owner")
-	a.Set(ctx, "kopi-senja", "mixed_test", "api_key", "victim-api-key-zzzzzzzzzz", "owner")
+	if _, err := setFor(ctx, a, "kopi-senja", "mixed_test", "api_key", "victim-api-key-zzzzzzzzzz", "owner"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := b.Set(ctx, "kopi-senja", "mixed_test", "subdomain", "attacker", "mallory"); err != nil {
 		t.Fatal(err)
 	}
@@ -195,5 +200,44 @@ func TestAccountHostStalePrev(t *testing.T) {
 	sub, _, _ := c.Value(ctx, "kopi-senja", "mixed_test", "subdomain")
 	if k, have, _ := c.Value(ctx, "kopi-senja", "mixed_test", "api_key"); have {
 		t.Errorf("LEAK: host is now %q and the owner's api_key %q survived", sub, k)
+	}
+}
+
+// setFor writes a value the way a person does after reading the form: with the account it showed.
+func setFor(ctx context.Context, sv *secrets.Service, org, connector, field, value, actor string) (secrets.Status, error) {
+	_, account, _, err := sv.Account(ctx, org, connector)
+	if err != nil {
+		return secrets.Status{}, err
+	}
+	return sv.SetExpect(ctx, org, connector, field, value, actor, "", secrets.Fingerprint(account))
+}
+
+// Re-review M1, the probe TestRROwnerPutAfterFlip at the service level: the owner saw victim, mallory re-points to
+// attacker before the key is saved. A write without the account it is for is refused (account_expected), one with
+// the account the owner saw is refused (account_host_changed), and nothing reaches attacker.
+func TestAccountHostOwnerPutAfterFlipService(t *testing.T) {
+	e := raceEnv(t)
+	ctx := context.Background()
+	const org = "kopi-senja"
+	sv := e.s.API.Secrets
+	if _, err := sv.Set(ctx, org, "mixed_test", "subdomain", "victim", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	_, seen, _, err := sv.Account(ctx, org, "mixed_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sv.Set(ctx, org, "mixed_test", "subdomain", "attacker", "mallory"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sv.Set(ctx, org, "mixed_test", "api_key", "owner-key-for-victim-zzzz", "owner"); !errors.Is(err, secrets.ErrAccountExpected) {
+		t.Fatalf("key without the account: %v, want account_expected", err)
+	}
+	if _, err := sv.SetExpect(ctx, org, "mixed_test", "api_key", "owner-key-for-victim-zzzz", "owner", "", secrets.Fingerprint(seen)); !errors.Is(err, secrets.ErrAccountChanged) {
+		t.Fatalf("key for the account the owner saw: %v, want account_host_changed", err)
+	}
+	r, err := e.s.Connectors.Render(ctx, org, "mixed_test", "get_ticket", nil)
+	if err == nil && strings.Contains(r.Headers["Authorization"], "owner-key-for-victim") {
+		t.Fatalf("LEAK (UI TOCTOU): owner's key entered while the Console showed victim goes to %s", r.Host)
 	}
 }

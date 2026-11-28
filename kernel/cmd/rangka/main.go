@@ -56,7 +56,7 @@ Usage:
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
     (Rangka skills for AI agents, contract 0035: list, install into a harness's folder, pack the zip, lint)
   rangka connector new <name> [--auth token|oauth2|basic|hmac|none] [--category <group>] [-o <dir>]
-  rangka connector test <dir> [<dir> ...] [--fixture <file>] [--json] [-q]
+  rangka connector test <dir> [<dir> ...] [--fixture <file>] [--auth <field>=<value>] [--json] [-q]
   rangka connector pack <dir> [-o <file.tar.gz>] | pack --verify <file.tar.gz>
     (connector SDK, contract 0089: scaffold a connector, check its fixtures with the kernel's own code, archive it)
   rangka keygen

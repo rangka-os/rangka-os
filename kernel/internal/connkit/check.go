@@ -21,6 +21,8 @@ import (
 // TestOptions are the choices of `rangka connector test`.
 type TestOptions struct {
 	Fixture string // only this fixture file (its base name); validation, references and requests still run
+	// Auth replaces the placeholder of auth fields when requests are rendered (--auth name=value)
+	Auth map[string]string
 }
 
 // Result is what `rangka connector test` found in one folder.
@@ -80,7 +82,7 @@ func Test(dir string, o TestOptions) (*Result, error) {
 	if err := checkFixtures(l, o, res); err != nil {
 		return nil, err
 	}
-	renderRequests(l, res)
+	renderRequests(l, o.Auth, res)
 	return res, nil
 }
 
@@ -317,7 +319,7 @@ func checkFixtures(l *Loaded, o TestOptions, res *Result) error {
 			}
 			if len(meta.AsMap(a.def["output"])) > 0 {
 				checkAction(a, f, doc, expect[f], res)
-			} else if _, pinned := expect[f]; pinned {
+			} else if pin, _ := expect[f].(map[string]any); len(pin) > 0 {
 				res.Checks++
 				res.fail("%s: expect.json pins values, but action %s has no output:", f, a.name)
 			}
@@ -352,9 +354,20 @@ func checkTrigger(t unit, confirmAction string, confirmOutputs map[string]bool, 
 	}
 	spec := meta.AsMap(t.def["emit"])
 	var events []connectors.Event
-	if m := meta.AsMap(body); meta.Str(t.def, "for_each") != "" && m != nil && hasKey(m, "item") {
+	m := meta.AsMap(body)
+	if meta.Str(t.def, "for_each") != "" && m != nil && hasKey(m, "item") {
 		// one event as for_each binds it: item, and the scope names next to it
 		v, errs := connectors.EmitChecked(spec, body, m["item"], nil, extra)
+		events = []connectors.Event{{Values: v, Errs: errs}}
+	} else if as := meta.Str(meta.AsMap(t.def["each"]), "as"); as != "" && meta.Str(t.def, "for_each") == "" && m != nil &&
+		hasKey(m, "item") && hasKey(m, as) && len(m) == 2 {
+		// a per-item poll without for_each, written as its bindings: the answer is the body and the item, the each:
+		// item is bound next to it under its name
+		x := map[string]any{as: m[as]}
+		for k, v := range extra {
+			x[k] = v
+		}
+		v, errs := connectors.EmitChecked(spec, m["item"], m["item"], nil, x)
 		events = []connectors.Event{{Values: v, Errs: errs}}
 	} else {
 		events = connectors.Events(t.def, body, extra)
@@ -576,19 +589,40 @@ func checkMailFetch(c map[string]any, action, file string, doc any, res *Result)
 var errMissing = &struct{ missing bool }{true}
 
 // renderRequests renders each action as the kernel would send it, with placeholder keys and inputs (§3.5).
-func renderRequests(l *Loaded, res *Result) {
+func renderRequests(l *Loaded, override map[string]string, res *Result) {
 	c := l.Data
 	fields := map[string]any{}
+	hostVals := hostPlaceholders(c)
+	mailVals := mailPlaceholders(c)
 	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
 		f := meta.AsMap(x)
 		n := meta.Str(f, "name")
 		if n == "" {
 			continue
 		}
-		fields[n] = placeholderAuth(n, f["secret"] == true)
+		secret := f["secret"] == true
+		switch {
+		case override[n] != "":
+			fields[n] = override[n]
+		case secret:
+			fields[n] = placeholderAuth(n, true)
+		case hostVals[n] != "":
+			fields[n] = hostVals[n]
+		case mailVals[n] != "":
+			fields[n] = mailVals[n]
+		case f["required"] == false:
+			// an optional field stays unset: the request shows what an owner who left it empty sends
+		default:
+			fields[n] = placeholderAuthTyped(n, meta.Str(f, "type"))
+		}
 	}
 	if meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2" && fields["access_token"] == nil {
 		fields["access_token"] = placeholderAuth("access_token", true)
+	}
+	for _, k := range sortedKeys(override) {
+		if _, ok := fields[k]; !ok {
+			res.warn("--auth %s: the connector declares no such auth field", k)
+		}
 	}
 	reg := l.Reg
 	if reg.Site == nil {
@@ -644,11 +678,84 @@ func renderRequests(l *Loaded, res *Result) {
 	}
 }
 
+// hostPlaceholders picks a value for an auth field that names the host of an action URL ({auth.api_host},
+// {auth.store}.vendor.com), so that the host is one of hosts: as when an owner fills it in. A field with no
+// matching declared host keeps its placeholder, and the kernel refuses the secret (as it would).
+func hostPlaceholders(c map[string]any) map[string]string {
+	var declared []string
+	for _, h := range meta.AsList(c["hosts"]) {
+		if s, ok := h.(string); ok && !strings.ContainsAny(s, "*{") {
+			declared = append(declared, strings.ToLower(s))
+		}
+	}
+	out := map[string]string{}
+	field := regexp.MustCompile(`^\{auth\.([a-z_][a-z0-9_]*)\}(.*)$`)
+	for _, x := range meta.AsList(c["actions"]) {
+		u := meta.Str(meta.AsMap(meta.AsMap(x)["request"]), "url")
+		_, rest, ok := strings.Cut(u, "://")
+		if !ok {
+			continue
+		}
+		authority := rest
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			authority = rest[:i]
+		}
+		m := field.FindStringSubmatch(authority)
+		if m == nil || out[m[1]] != "" {
+			continue
+		}
+		suffix := strings.ToLower(m[2])
+		for _, h := range declared {
+			if suffix == "" {
+				out[m[1]] = h
+				break
+			}
+			if strings.HasSuffix(h, suffix) && len(h) > len(suffix) && strings.ContainsAny(suffix[:1], ".-") {
+				out[m[1]] = strings.TrimSuffix(h, suffix)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// mailPlaceholders gives the auth fields a mail: block reads (contract 0068) values of the right shape: a server name,
+// a port, true/false and a protocol.
+func mailPlaceholders(c map[string]any) map[string]string {
+	out := map[string]string{}
+	field := regexp.MustCompile(`^\{auth\.([a-z_][a-z0-9_]*)\}$`)
+	shape := map[string]string{"host": "mail.example.com", "port": "993", "tls": "tls", "mark_seen": "false", "protocol": "imap"}
+	var walk func(k string, v any)
+	walk = func(k string, v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			for kk, vv := range t {
+				walk(kk, vv)
+			}
+		case string:
+			if m := field.FindStringSubmatch(t); m != nil && shape[k] != "" {
+				out[m[1]] = shape[k]
+			}
+		}
+	}
+	walk("", c["mail"])
+	return out
+}
+
 func placeholderAuth(field string, secret bool) string {
 	if secret {
 		return "rk-placeholder-" + field + "-0123456789"
 	}
 	return "auth." + field
+}
+
+// placeholderAuthTyped is the text an auth field that is not secret gets: auth values are texts.
+func placeholderAuthTyped(field, typ string) string {
+	switch v := placeholderInput(field, typ).(type) {
+	case bool, int64:
+		return fmt.Sprint(v)
+	}
+	return placeholderAuth(field, false)
 }
 
 func placeholderInput(name, typ string) any {

@@ -16,7 +16,7 @@ import (
 )
 
 const connectorSDKUsage = `usage: rangka connector new <name> [--auth token|oauth2|basic|hmac|none] [--category <group>] [--vendor <text>] [-o <dir>]
-       rangka connector test <dir> [<dir> ...] [--fixture <file>] [--json] [-q]
+       rangka connector test <dir> [<dir> ...] [--fixture <file>] [--auth <field>=<value> ...] [--json] [-q]
        rangka connector pack <dir> [-o <file.tar.gz>]
        rangka connector pack --verify <file.tar.gz>
        rangka connector import-openapi ...   (contract 0078)
@@ -141,6 +141,17 @@ func cmdConnectorTest(args []string) int {
 	var o connkit.TestOptions
 	var asJSON, quiet bool
 	fs.StringVar(&o.Fixture, "fixture", "", "")
+	fs.Func("auth", "", func(v string) error {
+		k, val, ok := strings.Cut(v, "=")
+		if !ok || k == "" {
+			return errors.New("--auth takes <field>=<value>")
+		}
+		if o.Auth == nil {
+			o.Auth = map[string]string{}
+		}
+		o.Auth[k] = val
+		return nil
+	})
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&quiet, "q", false, "")
 	if err := fs.Parse(sdkArgs(args, "json", "q")); err != nil || fs.NArg() == 0 {

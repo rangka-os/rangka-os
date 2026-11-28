@@ -326,3 +326,61 @@ actions:
 		t.Fatalf("failures %v", res.Failures)
 	}
 }
+
+func TestRequestHostsFromAuthFields(t *testing.T) {
+	rk := strings.Replace(head, "hosts: [api.example.com]", "hosts: [api-sandbox.example.com, api.example.com, shop1.example.org]", 1)
+	rk = strings.Replace(rk, "    - {name: hook_secret, secret: true, required: true}\n", `    - {name: hook_secret, secret: true, required: true}
+    - {name: api_host, required: true}
+    - {name: shop, required: true}
+    - {name: region, required: false}
+    - {name: nowhere, required: true}
+`, 1)
+	dir := filepath.Join(t.TempDir(), "demo")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "connector.rk"), []byte(rk+`actions:
+  - name: a
+    request: {method: GET, url: 'https://{auth.api_host}/v1/x', query: {region: '{auth.region}'}, headers: {Authorization: 'Bearer {auth.api_key}'}}
+  - name: b
+    request: {method: GET, url: 'https://{auth.shop}.example.org/x', headers: {Authorization: 'Bearer {auth.api_key}'}}
+  - name: c
+    request: {method: GET, url: 'https://{auth.nowhere}.vendor.net/x', headers: {Authorization: 'Bearer {auth.api_key}'}}
+`), 0o644)
+	res := run(t, dir, TestOptions{})
+	if res.Requests[0].URL != "https://api-sandbox.example.com/v1/x" || res.Requests[1].URL != "https://shop1.example.org/x" {
+		t.Fatalf("requests %+v", res.Requests)
+	}
+	if !strings.Contains(res.Requests[2].Error, "secret_host_refused") {
+		t.Fatalf("a host no declared entry matches is refused, as by the kernel: %+v", res.Requests[2])
+	}
+	res = run(t, dir, TestOptions{Auth: map[string]string{"api_host": "api.example.com", "region": "eu", "ghost": "x"}})
+	if res.Requests[0].URL != "https://api.example.com/v1/x?region=eu" {
+		t.Fatalf("override: %+v", res.Requests[0])
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "--auth ghost") {
+		t.Fatalf("warnings %v", res.Warnings)
+	}
+}
+
+func TestPerItemPollWithoutForEach(t *testing.T) {
+	dir := connector(t, `triggers:
+  - name: changed
+    via: poll
+    action: get_order
+    each: {action: list_orders, items: orders, as: row, key: row.id}
+    input: {id: row.id}
+    emit: {no: item.no, listed: row.id, whole: "'no' in body"}
+actions:
+  - name: list_orders
+    request: {method: GET, url: 'https://api.example.com/orders', headers: {Authorization: 'Bearer {auth.api_key}'}}
+    output: {orders: data}
+  - name: get_order
+    request: {method: GET, url: 'https://api.example.com/orders/{input.id}', headers: {Authorization: 'Bearer {auth.api_key}'}}
+    input: [{name: id, required: true}]
+`, map[string]string{
+		"changed.json":     `{"row": {"id": 7}, "item": {"no": "SO-7"}}`,
+		"list_orders.json": `{"data": []}`,
+		"get_order.json":   `{"no": "SO-7"}`,
+		"expect.json":      `{"changed.json": {"no": "SO-7", "listed": 7, "whole": true}, "get_order.json": {}}`,
+	})
+	wantFailures(t, run(t, dir, TestOptions{}))
+}

@@ -97,3 +97,19 @@ func TestConnectorSDKRouting(t *testing.T) {
 		t.Fatalf("a folder without connector.rk: %d", code)
 	}
 }
+
+func TestConnectorTestAuthFlag(t *testing.T) {
+	dir := t.TempDir()
+	capture(t)
+	connectorSDK([]string{"connector", "new", "acme", "--auth", "hmac", "-o", dir})
+	b := capture(t)
+	if code, _ := connectorSDK([]string{"connector", "test", filepath.Join(dir, "acme"), "--auth", "client_id=C-1"}); code != 0 {
+		t.Fatalf("%d %s", code, b.String())
+	}
+	if !strings.Contains(b.String(), "Client-Id: C-1") {
+		t.Fatal(b.String())
+	}
+	if code, _ := connectorSDK([]string{"connector", "test", filepath.Join(dir, "acme"), "--auth", "novalue"}); code != 2 {
+		t.Fatalf("bad --auth: %d", code)
+	}
+}

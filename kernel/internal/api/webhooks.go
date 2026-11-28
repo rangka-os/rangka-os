@@ -43,6 +43,30 @@ func (s *Server) webhookJobLive(ctx context.Context, org, id string) (bool, erro
 	return len(res.Rows) > 0, nil
 }
 
+// expectDeclaration reads expect_declaration, the declaration_hash the owner's view of a declared subscription
+// showed, and returns the current hash when they are the same. Activation and confirmation bind to what the owner
+// reviewed, never to a declaration a change set swapped in meanwhile (re-review 18.9): missing → 400
+// expect_declaration_required, different → 409 declaration_changed with the current hash, so the Console reloads.
+func (s *Server) expectDeclaration(w http.ResponseWriter, r *http.Request, row webhookRow) (string, bool) {
+	body, ok := readObject(w, r)
+	if !ok {
+		return "", false
+	}
+	want, _ := body["expect_declaration"].(string)
+	if want == "" {
+		writeError(w, 400, "expect_declaration_required", `send {"expect_declaration": "<declaration_hash from GET /webhooks/`+row.ID+`>"}`)
+		return "", false
+	}
+	h := engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))
+	if want != h {
+		writeJSON(w, 409, map[string]any{"error": map[string]any{"code": "declaration_changed",
+			"message": "Deklarasi webhook ini di system.rk berubah sejak halaman ini dimuat. Muat ulang, periksa pengaturannya, lalu coba lagi."},
+			"declaration_hash": h})
+		return "", false
+	}
+	return h, true
+}
+
 // confirmWebhook re-binds a declared subscription to the declaration system.rk holds now (§1): after a change set
 // changed it, the subscription sends nothing in this org until its owner confirms here.
 func (s *Server) confirmWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -59,7 +83,10 @@ func (s *Server) confirmWebhook(w http.ResponseWriter, r *http.Request, c *calle
 		writeError(w, 404, "not_found", "no activated declared webhook "+r.PathValue("id"))
 		return
 	}
-	h := engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))
+	h, ok := s.expectDeclaration(w, r, *row)
+	if !ok {
+		return
+	}
 	if _, err := s.DB.Exec(ctx, "update rk_webhooks set decl_hash = $3, decl_notified = '', updated_at = $4 where org_id = $1 and id = $2",
 		org, row.ID, h, s.Engine.Now()); err != nil {
 		fail(w, err)
@@ -229,6 +256,7 @@ func (s *Server) webhookOut(ctx context.Context, org string, row webhookRow) map
 		"last_delivery": nil, "created_by": row.CreatedBy, "created_at": ts(row.CreatedAt)}
 	if row.Source == "site" {
 		out["declared"], out["declaration_changed"] = row.Declared, row.Changed
+		out["declaration_hash"] = engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))
 	}
 	if row.HasRow {
 		res, err := s.DB.Query(ctx, `select id, status, created_at from rk_webhook_deliveries where org_id = $1 and webhook_id = $2
@@ -743,6 +771,14 @@ func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *
 		writeError(w, 409, "webhook_declaration_changed", msgDeclarationChanged)
 		return
 	}
+	activating := row.Source == "site" && !row.HasSecret
+	var declHash string
+	if activating { // the declaration the owner was looking at is the one this org is bound to (§1)
+		var ok bool
+		if declHash, ok = s.expectDeclaration(w, r, *row); !ok {
+			return
+		}
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		fail(w, err)
@@ -765,9 +801,9 @@ func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *
 		webhookSecretFail(w, err)
 		return
 	}
-	if row.Source == "site" && !had { // activation binds the org to the declaration it saw (§1)
+	if activating && !had { // activation binds the org to the declaration it saw (§1)
 		if _, err := tx.Exec(ctx, "update rk_webhooks set decl_hash = $3, decl_notified = '' where org_id = $1 and id = $2",
-			org, row.ID, engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))); err != nil {
+			org, row.ID, declHash); err != nil {
 			fail(w, err)
 			return
 		}

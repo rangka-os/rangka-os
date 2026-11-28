@@ -416,7 +416,7 @@ func TestWebhooksDeclaredInSystem(t *testing.T) {
 	if len(rc.requests()) != 0 {
 		t.Fatal("an inactive declaration delivered")
 	}
-	secret := e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", nil).JSON["secret_value"].(string)
+	secret := e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", expectDecl(w)).JSON["secret_value"].(string)
 	if w = e.must(200, "GET", "/api/v1/webhooks/site.gudang", nil).JSON; w["active"] != true {
 		t.Fatalf("activated %v", w)
 	}
@@ -448,4 +448,9 @@ func TestWebhooksNeedMasterKey(t *testing.T) {
 	if n := len(e.must(200, "GET", "/api/v1/webhooks", nil).JSON["data"].([]any)); n != 0 {
 		t.Fatalf("%d webhooks stored", n)
 	}
+}
+
+// expectDecl is the body that binds an activation or a confirmation to the declaration the owner was viewing.
+func expectDecl(w map[string]any) map[string]any {
+	return map[string]any{"expect_declaration": w["declaration_hash"]}
 }

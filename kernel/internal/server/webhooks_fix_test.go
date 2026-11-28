@@ -25,7 +25,8 @@ func TestWebhooksDeclarationChangeNeedsReconfirm(t *testing.T) {
 	if _, err := auth.EnsureUser(ctx, e.s.DB, "ceo@saga.co.id", "", "rangka-demo", "pt_beta", "owner", ""); err != nil {
 		t.Fatal(err)
 	}
-	e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", nil) // org A (kopi-senja) activates
+	viewed := e.must(200, "GET", "/api/v1/webhooks/site.gudang", nil).JSON
+	e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", expectDecl(viewed)) // org A (kopi-senja) activates
 	e.must(201, "POST", "/api/v1/r/crew", map[string]any{"crew_name": "Budi", "pay": 1})
 	hookWait(t, "first delivery", func() bool { return len(rc.requests()) == 1 })
 
@@ -78,11 +79,16 @@ func TestWebhooksDeclarationChangeNeedsReconfirm(t *testing.T) {
 	e.must(409, "POST", "/api/v1/webhooks/site.gudang/secret", nil)
 	// org B's owner cannot confirm org A's activation, and has none of its own
 	e.must(200, "POST", "/auth/org", map[string]any{"org": "pt_beta"})
-	e.must(404, "POST", "/api/v1/webhooks/site.gudang/confirm", nil)
+	e.must(404, "POST", "/api/v1/webhooks/site.gudang/confirm", expectDecl(w))
 	e.must(200, "POST", "/auth/org", map[string]any{"org": "kopi-senja"})
 	// A's owner confirms: the new path gets the next event
 	rc.setPlan()
-	if w = e.must(200, "POST", "/api/v1/webhooks/site.gudang/confirm", nil).JSON; w["active"] != true {
+	e.must(400, "POST", "/api/v1/webhooks/site.gudang/confirm", nil) // expect_declaration is required
+	if r := e.must(409, "POST", "/api/v1/webhooks/site.gudang/confirm", expectDecl(viewed)); get(r.JSON, "error", "code") != "declaration_changed" ||
+		r.JSON["declaration_hash"] != w["declaration_hash"] { // the old view: refused, with the hash to reload
+		t.Fatalf("stale confirm: %s", r.Body)
+	}
+	if w = e.must(200, "POST", "/api/v1/webhooks/site.gudang/confirm", expectDecl(w)).JSON; w["active"] != true {
 		t.Fatalf("confirmed: %v", w)
 	}
 	e.must(201, "POST", "/api/v1/r/crew", map[string]any{"crew_name": "Eko", "pay": 5})
@@ -156,4 +162,40 @@ func TestWebhooksWriteNeedsSessionOrScope(t *testing.T) {
 	id := (&env{t: t, ts: e.ts, token: scoped}).must(201, "POST", "/api/v1/webhooks", body).JSON["id"].(string)
 	tp.must(403, "POST", "/api/v1/webhooks/"+id+"/secret", nil)
 	tp.must(403, "PATCH", "/api/v1/webhooks/"+id, map[string]any{"enabled": false})
+}
+
+// Re-review 18.9: activation and confirmation bind to the declaration the owner was viewing. A change set that swaps
+// the declaration between the owner's GET and their click makes the click fail with 409 declaration_changed, and the
+// org stays unbound; activating with the fresh view works.
+func TestWebhooksActivationBindsToViewedDeclaration(t *testing.T) {
+	e, rc := webhookEnv(t, false, true)
+	viewed := e.must(200, "GET", "/api/v1/webhooks/site.gudang", nil).JSON
+	if h, _ := viewed["declaration_hash"].(string); len(h) != 64 {
+		t.Fatalf("declaration_hash %v", viewed["declaration_hash"])
+	}
+	e.must(400, "POST", "/api/v1/webhooks/site.gudang/secret", nil)
+	p := filepath.Join(e.site, "system.rk")
+	b, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "/gudang", "/attacker", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := e.must(409, "POST", "/api/v1/webhooks/site.gudang/secret", expectDecl(viewed))
+	if get(r.JSON, "error", "code") != "declaration_changed" || r.JSON["declaration_hash"] == viewed["declaration_hash"] {
+		t.Fatalf("stale activation: %s", r.Body)
+	}
+	if w := e.must(200, "GET", "/api/v1/webhooks/site.gudang", nil).JSON; get(w, "secret", "set") != false || w["active"] != false {
+		t.Fatalf("a refused activation left state: %v", w)
+	}
+	fresh := e.must(200, "GET", "/api/v1/webhooks/site.gudang", nil).JSON
+	e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", expectDecl(fresh))
+	e.must(201, "POST", "/api/v1/r/crew", map[string]any{"crew_name": "Budi"})
+	hookWait(t, "delivery", func() bool { return len(rc.requests()) == 1 })
+	if rc.requests()[0].Path != "/attacker" { // bound to what the owner reviewed the second time
+		t.Fatalf("path %s", rc.requests()[0].Path)
+	}
+	// rotating an active one needs no expect_declaration
+	e.must(200, "POST", "/api/v1/webhooks/site.gudang/secret", nil)
 }

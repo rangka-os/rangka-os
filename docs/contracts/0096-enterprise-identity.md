@@ -119,8 +119,8 @@ page with the error of §8, opens no session and writes nothing but the audit en
    time). The person is resolved (§3), a session is opened (§3.5) and the browser is redirected (303) to `to`. A session
    cookie that came with the request is ended first (no session fixation; a new value is always issued).
 
-The ACS is outside the JSON API: it answers HTML. It is rate limited per client address (10 per minute, burst 20) and
-per organisation (5 per second, burst 20) before any XML is parsed.
+The ACS is outside the JSON API: it answers HTML. It is rate limited per client address (1 per second, burst 60, so an
+office behind one address can sign in at nine) and per organisation (5 per second, burst 50) before any XML is parsed.
 
 ### 3. Who the person is
 

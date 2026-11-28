@@ -184,3 +184,13 @@ func TestResultRetryAfter(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestKeyID(t *testing.T) {
+	pub, priv := testVAPID(t)
+	pub2, priv2 := testVAPID(t)
+	a := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:a@b.c"})
+	b := New(Config{VAPIDPublic: pub2, VAPIDPrivate: NewSecret(priv2), Subject: "mailto:a@b.c"})
+	if len(a.KeyID()) != 16 || a.KeyID() == b.KeyID() || New(Config{}).KeyID() != "" {
+		t.Fatalf("%q %q", a.KeyID(), b.KeyID())
+	}
+}

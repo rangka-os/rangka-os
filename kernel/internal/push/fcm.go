@@ -62,7 +62,7 @@ func newFCM(cred Secret, project string) (*fcmClient, error) {
 		return nil, fmt.Errorf("%s is not a service account JSON", EnvFCMCredentials)
 	}
 	if sa.Type != "" && sa.Type != "service_account" {
-		return nil, fmt.Errorf("%s: type %q, want service_account", EnvFCMCredentials, sa.Type)
+		return nil, fmt.Errorf("%s: not a service account (type)", EnvFCMCredentials)
 	}
 	if sa.ClientEmail == "" || sa.PrivateKey == "" {
 		return nil, fmt.Errorf("%s needs client_email and private_key", EnvFCMCredentials)

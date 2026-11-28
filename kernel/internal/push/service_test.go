@@ -406,17 +406,20 @@ func TestWebPushSend(t *testing.T) {
 			t.Fatalf("%d: %+v", code, r)
 		}
 	}
-	// 401 and 403 refuse the kernel's VAPID key: the device is not to blame, the transport turns unhealthy
-	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-		f.n.Store(0)
-		f.script = []func(http.ResponseWriter){status(code)}
-		if r := s.Send(ctx, f.device(), p); r.Outcome != Unavailable || r.Tries != 1 || s.Healthy(KindWebPush) {
-			t.Fatalf("%d: %+v healthy=%v", code, r, s.Healthy(KindWebPush))
-		}
+	// a 401 counts against this endpoint; a 403 (RFC 8292 §4.2: made with another VAPID key) never recovers: gone.
+	// Neither is the transport's health: one member's bad subscription must not mark Web Push unhealthy for all
+	f.n.Store(0)
+	f.script = []func(http.ResponseWriter){status(http.StatusUnauthorized)}
+	if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || !s.Healthy(KindWebPush) {
+		t.Fatalf("401: %+v healthy=%v", r, s.Healthy(KindWebPush))
+	}
+	f.script = []func(http.ResponseWriter){status(http.StatusForbidden)}
+	if r := s.Send(ctx, f.device(), p); r.Outcome != Gone || r.Code != "vapid_key_mismatch" || !s.Healthy(KindWebPush) {
+		t.Fatalf("403: %+v healthy=%v", r, s.Healthy(KindWebPush))
 	}
 	f.script = nil
 	if r := s.Send(ctx, f.device(), p); r.Outcome != Sent || !s.Healthy(KindWebPush) {
-		t.Fatalf("recovered: %+v", r)
+		t.Fatalf("after: %+v", r)
 	}
 	// a redirect is never followed
 	f.n.Store(0)
@@ -637,6 +640,28 @@ func TestEgressRefusalIsFinal(t *testing.T) {
 	r := s.Send(context.Background(), Device{Kind: KindWebPush, Endpoint: "https://10.0.0.5/push", P256dh: ua.PublicKey().Bytes(), Auth: make([]byte, 16)}, Payload{Title: "x", URL: "/app/"})
 	if r.Outcome != Refused || r.Code != "egress_refused" || r.Tries != 1 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// Re-review N2: an egress refusal of a listed push service or of FCM is the kernel's side (DNS or policy changed):
+// unavailable, the device is kept. Only with the host list off (above) is it the device's.
+func TestEgressRefusalOperatorSide(t *testing.T) {
+	pub, priv := testVAPID(t)
+	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:a@b.c", EndpointHosts: []string{"fcm.googleapis.com"}})
+	s.PushHTTP = &http.Client{Transport: refuser{}}
+	ua, _ := ecdh.P256().GenerateKey(rand.Reader)
+	r := s.Send(context.Background(), Device{Kind: KindWebPush, Endpoint: "https://fcm.googleapis.com/fcm/send/x", P256dh: ua.PublicKey().Bytes(), Auth: make([]byte, 16)}, Payload{Title: "x", URL: "/app/"})
+	if r.Outcome != Unavailable || r.Code != "egress_refused" {
+		t.Fatalf("web push, listed host: %+v", r)
+	}
+	f := New(Config{FCMCredentials: NewSecret(fcmCredentials(t, "https://oauth2.example/token"))})
+	f.FCMHTTP = &http.Client{Transport: refuser{}}
+	if r := f.Send(context.Background(), Device{Kind: KindFCM, Endpoint: "tok"}, Payload{Title: "x", URL: "/app/"}); r.Outcome != Unavailable || r.Code != "egress_refused" {
+		t.Fatalf("fcm token endpoint: %+v", r)
+	}
+	f.fcm.token, f.fcm.expires = NewSecret("ya29.x"), time.Now().Add(time.Hour)
+	if r := f.Send(context.Background(), Device{Kind: KindFCM, Endpoint: "tok"}, Payload{Title: "x", URL: "/app/"}); r.Outcome != Unavailable || r.Code != "egress_refused" {
+		t.Fatalf("fcm send: %+v", r)
 	}
 }
 

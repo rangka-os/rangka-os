@@ -3,6 +3,8 @@ package push
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,6 +108,16 @@ func (s *Service) PublicKey() string {
 		return ""
 	}
 	return s.vapid.public
+}
+
+// KeyID is a fingerprint of the VAPID public key ("" without Web Push): each Web Push subscription records the key
+// it was made with, and one made with another key is never sent to (re-review 18.14b N3).
+func (s *Service) KeyID() string {
+	if !s.WebPush() {
+		return ""
+	}
+	h := sha256.Sum256([]byte(s.vapid.public))
+	return hex.EncodeToString(h[:8])
 }
 
 // Hosts is the push-service host list in force (nil = any host).
@@ -378,7 +390,13 @@ func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 	}
 	res, err := c.Do(req)
 	if err != nil {
-		return netError(err)
+		se := netError(err)
+		// a known push service (the host list) that the egress policy now refuses: its DNS answer or the policy
+		// changed, the kernel's side; only with the list off can a member's endpoint point at a refused address
+		if se.code == "egress_refused" && !s.cfg.AnyHost {
+			se.operator = true
+		}
+		return se
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
@@ -387,10 +405,10 @@ func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 		return nil
 	case st == http.StatusNotFound || st == http.StatusGone:
 		return &sendError{status: st, code: http.StatusText(st), gone: true, retryAfter: -1}
-	case st == http.StatusUnauthorized || st == http.StatusForbidden:
-		// the VAPID JWT or key is refused: the kernel's key, not the device (after a key rotation every device
-		// answers so; the browsers subscribe again from the menu)
-		return &sendError{status: st, code: http.StatusText(st), operator: true, retryAfter: -1}
+	case st == http.StatusForbidden:
+		// RFC 8292 §4.2: the VAPID key is not the one this subscription was made with (a rotated key, or a
+		// subscription made for another server); it never recovers, the browser subscribes again from the menu
+		return &sendError{status: st, code: "vapid_key_mismatch", gone: true, retryAfter: -1}
 	default:
 		return &sendError{status: st, code: http.StatusText(st), transient: retryable(st), retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}
 	}
@@ -415,7 +433,9 @@ func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) 
 		var se *sendError
 		if errors.As(err, &se) {
 			if se.err != nil {
-				return netError(se.err)
+				ne := netError(se.err)
+				ne.operator = ne.code == "egress_refused"
+				return ne
 			}
 			se.operator = !se.transient // a refused service account (invalid_grant, a revoked key, clock skew)
 			return se
@@ -449,7 +469,9 @@ func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) 
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	res, err := c.Do(req)
 	if err != nil {
-		return netError(err)
+		se := netError(err)
+		se.operator = se.code == "egress_refused" // FCM is the operator's configuration, never the device's
+		return se
 	}
 	defer res.Body.Close()
 	rb, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))

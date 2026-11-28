@@ -1,0 +1,214 @@
+package files
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/s3"
+)
+
+// Environment of the attachment store (contract 0097 §1).
+const (
+	EnvDriver      = "RANGKA_FILES_DRIVER"
+	EnvFilesPrefix = "RANGKA_S3_FILES_PREFIX"
+)
+
+// S3 stores blobs in a bucket under <prefix><orgdir>/<sum[0:2]>/<sum>, the local layout (contract 0097 §3).
+type S3 struct {
+	c       *s3.Client
+	prefix  string
+	timeout time.Duration
+}
+
+// NewS3 returns a store for the client's bucket; prefix is "" or ends with "/" (S3FromEnv: files/ by default).
+func NewS3(c *s3.Client, prefix string) (*S3, error) {
+	if prefix != "" && (!strings.HasSuffix(prefix, "/") || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..")) {
+		return nil, fmt.Errorf("files: %s %q must be empty or end with / (and not start with /)", EnvFilesPrefix, prefix)
+	}
+	return &S3{c: c, prefix: prefix, timeout: 10 * time.Minute}, nil
+}
+
+// S3FromEnv opens the bucket the operator configured: RANGKA_S3_* and RANGKA_S3_FILES_PREFIX (default files/).
+func S3FromEnv(getenv func(string) string, o s3.Options) (*S3, error) {
+	cfg, err := s3.FromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s3.New(cfg, o)
+	if err != nil {
+		return nil, err
+	}
+	prefix := "files/"
+	if v := strings.TrimSpace(getenv(EnvFilesPrefix)); v != "" {
+		prefix = v
+	}
+	return NewS3(c, prefix)
+}
+
+// Client is the store's S3 client.
+func (s *S3) Client() *s3.Client { return s.c }
+
+// Check proves the endpoint, bucket and credentials by listing one key under the prefix.
+func (s *S3) Check(ctx context.Context) error { return s.c.Check(ctx, s.prefix) }
+
+func (s *S3) key(org, sum string) (string, error) {
+	rel, err := BlobRel(org, sum)
+	if err != nil {
+		return "", err
+	}
+	return s.prefix + rel, nil
+}
+
+// Root implements Store.
+func (s *S3) Root() string { return "s3://" + s.c.Bucket() + "/" + s.prefix }
+
+// Driver implements Store.
+func (s *S3) Driver() string { return "s3" }
+
+// Put implements Store: the bytes are spooled to a temp file while hashed, then sent with their SHA-256 signed
+// (contract 0097 §3). A blob already stored with the same size is not sent again.
+func (s *S3) Put(org string, r io.Reader) (string, int64, error) {
+	if _, err := orgDir(org); err != nil {
+		return "", 0, err
+	}
+	f, err := os.CreateTemp("", "rangka-up-*")
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() {
+		f.Close()
+		os.Remove(f.Name())
+	}()
+	h := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, h), r)
+	if err != nil {
+		return "", 0, err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	key, err := s.key(org, sum)
+	if err != nil {
+		return "", 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	if o, err := s.c.Head(ctx, key); err == nil && o.Size == size {
+		return sum, size, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", 0, err
+	}
+	// never shown inline by the bucket itself, should it ever be reachable (contract 0097 §3)
+	err = s.c.Put(ctx, key, f, size, sum, s3.PutHeaders{ContentType: "application/octet-stream", ContentDisposition: "attachment"})
+	if err != nil {
+		return "", 0, err
+	}
+	return sum, size, nil
+}
+
+// Stat implements Store.
+func (s *S3) Stat(org, sum string) (int64, error) {
+	key, err := s.key(org, sum)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	o, err := s.c.Head(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	return o.Size, nil
+}
+
+// Open implements Store: the size comes from a HEAD, the bytes from ranged GETs as they are read, so a Seek (an
+// HTTP Range request served with http.ServeContent) never downloads what it skips.
+func (s *S3) Open(org, sum string) (io.ReadSeekCloser, error) {
+	key, err := s.key(org, sum)
+	if err != nil {
+		return nil, err
+	}
+	size, err := s.Stat(org, sum)
+	if err != nil {
+		return nil, err
+	}
+	return &object{c: s.c, key: key, size: size}, nil
+}
+
+// Delete implements Store.
+func (s *S3) Delete(org, sum string) error {
+	key, err := s.key(org, sum)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return s.c.Delete(ctx, key)
+}
+
+// object reads an S3 object from its current offset.
+type object struct {
+	c         *s3.Client
+	key       string
+	size, off int64
+	body      io.ReadCloser
+}
+
+func (o *object) Read(p []byte) (int, error) {
+	if o.off >= o.size {
+		return 0, io.EOF
+	}
+	if o.body == nil {
+		b, err := o.c.Get(context.Background(), o.key, o.off)
+		if err != nil {
+			return 0, err
+		}
+		o.body = b
+	}
+	if rest := o.size - o.off; int64(len(p)) > rest {
+		p = p[:rest]
+	}
+	n, err := o.body.Read(p)
+	o.off += int64(n)
+	if err == io.EOF && o.off < o.size {
+		err = fmt.Errorf("files: %s ended at %d of %d bytes: %w", o.key, o.off, o.size, io.ErrUnexpectedEOF)
+	}
+	return n, err
+}
+
+func (o *object) Seek(offset int64, whence int) (int64, error) {
+	var to int64
+	switch whence {
+	case io.SeekStart:
+		to = offset
+	case io.SeekCurrent:
+		to = o.off + offset
+	case io.SeekEnd:
+		to = o.size + offset
+	default:
+		return 0, errors.New("files: bad whence")
+	}
+	if to < 0 {
+		return 0, errors.New("files: negative position")
+	}
+	if to != o.off && o.body != nil {
+		o.body.Close()
+		o.body = nil
+	}
+	o.off = to
+	return to, nil
+}
+
+func (o *object) Close() error {
+	if o.body != nil {
+		err := o.body.Close()
+		o.body = nil
+		return err
+	}
+	return nil
+}

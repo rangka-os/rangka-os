@@ -1,5 +1,5 @@
-// Package files is the kernel's blob store for attachments: content-addressed files on local disk,
-// one area per organisation (contract 0011).
+// Package files is the kernel's blob store for attachments: content-addressed blobs, one area per organisation
+// (contract 0011), on local disk or in an S3-compatible bucket (contract 0097).
 package files
 
 import (
@@ -27,7 +27,12 @@ type Store interface {
 	Open(org, sum string) (io.ReadSeekCloser, error)
 	// Delete removes the blob; a missing blob is not an error.
 	Delete(org, sum string) error
+	// Stat returns the blob's size; the error satisfies errors.Is(err, os.ErrNotExist) when it is missing.
+	Stat(org, sum string) (int64, error)
+	// Root is where the blobs are: the absolute directory, or s3://<bucket>/<prefix>.
 	Root() string
+	// Driver is local or s3.
+	Driver() string
 }
 
 var (
@@ -135,6 +140,25 @@ func (l *Local) Put(org string, r io.Reader) (string, int64, error) {
 	}
 	done = true
 	return sum, size, nil
+}
+
+// Driver implements Store.
+func (l *Local) Driver() string { return "local" }
+
+// Stat implements Store.
+func (l *Local) Stat(org, sum string) (int64, error) {
+	p, err := l.blobPath(org, sum)
+	if err != nil {
+		return 0, err
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return 0, err
+	}
+	if !st.Mode().IsRegular() {
+		return 0, fmt.Errorf("files: %s is not a regular file", p)
+	}
+	return st.Size(), nil
 }
 
 // Open implements Store.

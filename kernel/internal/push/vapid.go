@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -85,7 +86,18 @@ func audience(endpoint string) (string, error) {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", errors.New("push: endpoint is not an absolute URL")
 	}
-	return u.Scheme + "://" + u.Host, nil
+	// the serialized origin: lower-case host, no default port, brackets around an IPv6 literal
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == "443" {
+		port = ""
+	}
+	if port != "" {
+		return u.Scheme + "://" + net.JoinHostPort(host, port), nil
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return u.Scheme + "://" + host, nil
 }
 
 // authorization is the Authorization header value for a push to endpoint: vapid t=<ES256 JWT>, k=<public key>.

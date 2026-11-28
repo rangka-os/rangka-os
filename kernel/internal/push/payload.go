@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,9 +29,7 @@ type Payload struct {
 // NewPayload builds a payload from a notice: title and text cut to 80 and 300 runes, the link kept only when it is a
 // path of the web app (else /app/), the tag cut to 64 bytes.
 func NewPayload(title, text, link, tag, severity string) Payload {
-	if !strings.HasPrefix(link, "/app/") || strings.HasPrefix(link, "//") || strings.ContainsAny(link, "\\ \t\r\n") {
-		link = "/app/"
-	}
+	link = appLink(link)
 	if len(tag) > MaxTag {
 		tag = tag[:MaxTag]
 		for !utf8.ValidString(tag) {
@@ -37,6 +37,33 @@ func NewPayload(title, text, link, tag, severity string) Payload {
 		}
 	}
 	return Payload{Title: cut(strings.TrimSpace(title), MaxTitle), Body: cut(strings.TrimSpace(text), MaxBody), URL: link, Tag: tag, Severity: severity}
+}
+
+// appLink keeps a link only when it is a path of the web app after resolving dot segments, escaped ones included
+// ("/app/../x" and "/app/%2e%2e/x" are not): the cleaned path with the query and fragment, else "/app/".
+func appLink(link string) string {
+	if !strings.HasPrefix(link, "/app/") || strings.HasPrefix(link, "//") || strings.ContainsAny(link, "\\ \t\r\n") {
+		return "/app/"
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return "/app/"
+	}
+	clean := path.Clean(u.Path) // u.Path is unescaped, so %2e%2e is ".." here
+	if strings.HasSuffix(u.Path, "/") && clean != "/" {
+		clean += "/"
+	}
+	if !strings.HasPrefix(clean, "/app/") {
+		return "/app/"
+	}
+	out := (&url.URL{Path: clean}).EscapedPath()
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	if u.Fragment != "" {
+		out += "#" + u.EscapedFragment()
+	}
+	return out
 }
 
 // cut shortens s to at most n runes, ending in "…" when it cut.

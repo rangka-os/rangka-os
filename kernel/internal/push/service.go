@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,13 +50,18 @@ type Service struct {
 	// Now and Sleep are the clock and the wait between tries (tests replace them).
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Log receives operator-side problems in detail (the status shows only that a transport is unhealthy).
+	Log func(format string, args ...any)
+
+	healthMu sync.Mutex
+	down     map[string]string // transport -> the last operator-side code, until a delivery on it succeeds
 }
 
 // New builds the service from the configuration. A transport whose configuration is wrong stays off, with the
 // reason in WebPushErr or FCMErr; a transport with no configuration stays off silently.
 func New(cfg Config) *Service {
-	s := &Service{cfg: cfg}
-	if cfg.VAPIDPublic != "" || !cfg.VAPIDPrivate.Empty() || cfg.Subject != "" {
+	s := &Service{cfg: cfg, WebPushErr: cfg.webPushProblem, FCMErr: cfg.fcmProblem}
+	if cfg.webPushProblem == "" && (cfg.VAPIDPublic != "" || !cfg.VAPIDPrivate.Empty() || cfg.Subject != "") {
 		v, err := newVAPID(cfg.VAPIDPublic, cfg.VAPIDPrivate, cfg.Subject)
 		if err != nil {
 			s.WebPushErr = err.Error()
@@ -63,7 +69,7 @@ func New(cfg Config) *Service {
 			s.vapid = v
 		}
 	}
-	if !cfg.FCMCredentials.Empty() {
+	if cfg.fcmProblem == "" && !cfg.FCMCredentials.Empty() {
 		f, err := newFCM(cfg.FCMCredentials, cfg.FCMProject)
 		if err != nil {
 			s.FCMErr = err.Error()
@@ -123,6 +129,53 @@ func (s *Service) Problem() string {
 	return strings.Join(why, "; ")
 }
 
+// StatusError is what /system/status may show to every member (contract 0098 §1): "" when a transport is on,
+// "not configured" when nothing is set, else "misconfigured: see the server log". Detail is in Problem only.
+func (s *Service) StatusError() string {
+	switch {
+	case s.Configured():
+		return ""
+	case s == nil || (s.WebPushErr == "" && s.FCMErr == ""):
+		return "not configured"
+	}
+	return "misconfigured: see the server log"
+}
+
+// Healthy reports whether a transport delivered since its last operator-side failure (a revoked FCM key, a VAPID
+// key the push service refuses, a host the list no longer allows). A transport that is off is not healthy.
+func (s *Service) Healthy(kind string) bool {
+	if (kind == KindWebPush && !s.WebPush()) || (kind == KindFCM && !s.FCM()) {
+		return false
+	}
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	_, bad := s.down[kind]
+	return !bad
+}
+
+func (s *Service) markDown(kind, code string) {
+	s.healthMu.Lock()
+	if s.down == nil {
+		s.down = map[string]string{}
+	}
+	prev, was := s.down[kind]
+	s.down[kind] = code
+	s.healthMu.Unlock()
+	if s.Log != nil && (!was || prev != code) {
+		s.Log("push: %s is failing on the server side: %s (devices are kept; fix the configuration)", kind, code)
+	}
+}
+
+func (s *Service) markUp(kind string) {
+	s.healthMu.Lock()
+	_, was := s.down[kind]
+	delete(s.down, kind)
+	s.healthMu.Unlock()
+	if was && s.Log != nil {
+		s.Log("push: %s delivers again", kind)
+	}
+}
+
 // Device is one subscription to send to.
 type Device struct {
 	ID       string
@@ -140,6 +193,9 @@ const (
 	Gone    Outcome = "gone"    // the subscription no longer exists: delete it
 	Refused Outcome = "refused" // refused for a reason a retry cannot fix
 	Failed  Outcome = "failed"  // retryable answers until the tries ran out
+	// Unavailable is a failure on the kernel's side (the transport is off or misconfigured, the host list changed,
+	// the FCM key is refused, a wrong project): never counted against the device (contract 0098 §3).
+	Unavailable Outcome = "unavailable"
 )
 
 // Result is one device's outcome. Code is the status and the service's error code, never a payload or a key.
@@ -148,6 +204,8 @@ type Result struct {
 	Status  int
 	Code    string
 	Tries   int
+	// RetryAfter is the push service's Retry-After when the tries ran out on it (0 = none).
+	RetryAfter time.Duration
 }
 
 // sendError is one try's failure.
@@ -156,6 +214,7 @@ type sendError struct {
 	code       string
 	transient  bool
 	gone       bool
+	operator   bool // a failure on the kernel's side, not the device's
 	retryAfter time.Duration // -1: none given
 	err        error
 }
@@ -203,6 +262,7 @@ func (s *Service) Send(ctx context.Context, d Device, p Payload) Result {
 			err = &sendError{code: "unknown kind " + d.Kind}
 		}
 		if err == nil {
+			s.markUp(d.Kind)
 			return Result{Outcome: Sent, Status: http.StatusCreated, Tries: try}
 		}
 		var se *sendError
@@ -217,10 +277,13 @@ func (s *Service) Send(ctx context.Context, d Device, p Payload) Result {
 		switch {
 		case se.gone:
 			return Result{Outcome: Gone, Status: se.status, Code: code, Tries: try}
+		case se.operator:
+			s.markDown(d.Kind, code)
+			return Result{Outcome: Unavailable, Status: se.status, Code: code, Tries: try}
 		case !se.transient:
 			return Result{Outcome: Refused, Status: se.status, Code: code, Tries: try}
 		case try >= MaxTries || ctx.Err() != nil:
-			return Result{Outcome: Failed, Status: se.status, Code: code, Tries: try}
+			return Result{Outcome: Failed, Status: se.status, Code: code, Tries: try, RetryAfter: max(se.retryAfter, 0)}
 		}
 		wait := se.retryAfter
 		if wait < 0 {
@@ -228,7 +291,7 @@ func (s *Service) Send(ctx context.Context, d Device, p Payload) Result {
 			wait = base + time.Duration(rand.Int64N(int64(base/4)+1))
 		}
 		if wait > MaxRetryAfter {
-			return Result{Outcome: Failed, Status: last.status, Code: code + " (Retry-After " + wait.String() + ")", Tries: try}
+			return Result{Outcome: Failed, Status: last.status, Code: code + " (Retry-After " + wait.String() + ")", Tries: try, RetryAfter: wait}
 		}
 		if err := s.sleep(ctx, wait); err != nil {
 			return Result{Outcome: Failed, Status: last.status, Code: code, Tries: try}
@@ -276,14 +339,14 @@ func netError(err error) *sendError {
 
 func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 	if s.vapid == nil {
-		return &sendError{code: "web push not configured", retryAfter: -1}
+		return &sendError{code: "webpush_off", operator: true, retryAfter: -1}
 	}
-	if _, err := endpointURL(d.Endpoint, s.cfg.Hosts()); err != nil {
-		return &sendError{code: "endpoint_host", retryAfter: -1}
+	if _, err := endpointURL(d.Endpoint, s.cfg.Hosts(), s.cfg.AnyHost); err != nil { // the operator narrowed the list
+		return &sendError{code: "endpoint_host", operator: true, retryAfter: -1}
 	}
 	body, _, ok := p.Encode(MaxPlaintext)
 	if !ok {
-		return &sendError{code: "payload_too_large", retryAfter: -1}
+		return &sendError{code: "payload_too_large", operator: true, retryAfter: -1}
 	}
 	enc, err := Encrypt(body, d.P256dh, d.Auth)
 	if err != nil {
@@ -324,6 +387,10 @@ func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 		return nil
 	case st == http.StatusNotFound || st == http.StatusGone:
 		return &sendError{status: st, code: http.StatusText(st), gone: true, retryAfter: -1}
+	case st == http.StatusUnauthorized || st == http.StatusForbidden:
+		// the VAPID JWT or key is refused: the kernel's key, not the device (after a key rotation every device
+		// answers so; the browsers subscribe again from the menu)
+		return &sendError{status: st, code: http.StatusText(st), operator: true, retryAfter: -1}
 	default:
 		return &sendError{status: st, code: http.StatusText(st), transient: retryable(st), retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}
 	}
@@ -337,7 +404,7 @@ var NoRedirect = noRedirect
 
 func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) error {
 	if s.fcm == nil {
-		return &sendError{code: errNoFCM.Error(), retryAfter: -1}
+		return &sendError{code: "fcm_off", operator: true, retryAfter: -1}
 	}
 	c := s.FCMHTTP
 	if c == nil {
@@ -350,21 +417,25 @@ func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) 
 			if se.err != nil {
 				return netError(se.err)
 			}
+			se.operator = !se.transient // a refused service account (invalid_grant, a revoked key, clock skew)
 			return se
 		}
-		return &sendError{code: "token", retryAfter: -1}
+		return &sendError{code: "token", operator: true, retryAfter: -1}
+	}
+	if !s.cfg.FCMFull { // FCM messages are readable by Google: the title and the link only (contract 0098 §3)
+		p.Body = ""
 	}
 	b, _, ok := p.Encode(MaxPlaintext)
 	if !ok {
-		return &sendError{code: "payload_too_large", retryAfter: -1}
+		return &sendError{code: "payload_too_large", operator: true, retryAfter: -1}
 	}
 	var trimmed Payload
 	if err := json.Unmarshal(b, &trimmed); err != nil {
-		return &sendError{code: "payload", retryAfter: -1}
+		return &sendError{code: "payload", operator: true, retryAfter: -1}
 	}
 	body, err := fcmMessage(d.Endpoint, trimmed)
 	if err != nil {
-		return &sendError{code: "payload", retryAfter: -1}
+		return &sendError{code: "payload", operator: true, retryAfter: -1}
 	}
 	base := s.FCMBase
 	if base == "" {
@@ -372,7 +443,7 @@ func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/projects/"+s.fcm.project+"/messages:send", bytes.NewReader(body))
 	if err != nil {
-		return &sendError{code: "request", retryAfter: -1}
+		return &sendError{code: "request", operator: true, retryAfter: -1}
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
@@ -396,8 +467,13 @@ func (s *Service) sendFCM(ctx context.Context, d Device, p Payload, again bool) 
 	if code == "" {
 		code = http.StatusText(st)
 	}
-	if dead || (st == http.StatusNotFound && code == "NOT_FOUND") {
+	if dead { // only an answer about this token (UNREGISTERED, SENDER_ID_MISMATCH, INVALID_ARGUMENT naming the token)
 		return &sendError{status: st, code: code, gone: true, retryAfter: -1}
 	}
-	return &sendError{status: st, code: code, transient: retryable(st), retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}
+	if retryable(st) {
+		return &sendError{status: st, code: code, transient: true, retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}
+	}
+	// anything else is the project's (a second 401, 403 PERMISSION_DENIED or THIRD_PARTY_AUTH_ERROR, a bare 404 for
+	// a wrong project, INVALID_ARGUMENT about the payload): the device stays
+	return &sendError{status: st, code: code, operator: true, retryAfter: -1}
 }

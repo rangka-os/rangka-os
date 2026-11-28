@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -224,5 +223,3 @@ func fcmMessage(token string, p Payload) ([]byte, error) {
 	}
 	return json.Marshal(map[string]any{"message": msg})
 }
-
-var errNoFCM = errors.New("push: FCM is not configured")

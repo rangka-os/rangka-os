@@ -335,7 +335,8 @@ func status(code int, hdr ...string) func(w http.ResponseWriter) {
 }
 
 func webPushService(t *testing.T, f *webPushFake, pub, priv string) (*Service, *[]time.Duration) {
-	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:ops@kopisenja.id", AnyHost: true})
+	host := strings.TrimPrefix(f.srv.URL, "https://") // 127.0.0.1:<port>: a port other than 443 must be listed
+	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:ops@kopisenja.id", EndpointHosts: []string{host}})
 	if !s.WebPush() {
 		t.Fatal(s.WebPushErr)
 	}
@@ -397,13 +398,25 @@ func TestWebPushSend(t *testing.T) {
 	if r := s.Send(ctx, f.device(), p); r.Outcome != Sent || len(*waits) != 1 || (*waits)[0] < 4*time.Second || (*waits)[0] > 6*time.Second {
 		t.Fatalf("date retry-after: %+v %v", r, *waits)
 	}
-	// 403 (a VAPID key the service does not know for this subscription) and 413: refused, no retry
-	for _, code := range []int{http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusBadRequest} {
+	// 413 and 400 are about this endpoint: refused, no retry
+	for _, code := range []int{http.StatusRequestEntityTooLarge, http.StatusBadRequest} {
 		f.n.Store(0)
 		f.script = []func(http.ResponseWriter){status(code)}
 		if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || r.Tries != 1 {
 			t.Fatalf("%d: %+v", code, r)
 		}
+	}
+	// 401 and 403 refuse the kernel's VAPID key: the device is not to blame, the transport turns unhealthy
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		f.n.Store(0)
+		f.script = []func(http.ResponseWriter){status(code)}
+		if r := s.Send(ctx, f.device(), p); r.Outcome != Unavailable || r.Tries != 1 || s.Healthy(KindWebPush) {
+			t.Fatalf("%d: %+v healthy=%v", code, r, s.Healthy(KindWebPush))
+		}
+	}
+	f.script = nil
+	if r := s.Send(ctx, f.device(), p); r.Outcome != Sent || !s.Healthy(KindWebPush) {
+		t.Fatalf("recovered: %+v", r)
 	}
 	// a redirect is never followed
 	f.n.Store(0)
@@ -412,11 +425,15 @@ func TestWebPushSend(t *testing.T) {
 	if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || f.n.Load() != 1 {
 		t.Fatalf("redirect: %+v", r)
 	}
-	// a host outside the list is refused at send time without a request
-	s.cfg.AnyHost = false
+	// a host the operator took off the list: unavailable (the device stays) and no request
+	s.cfg.EndpointHosts = []string{"fcm.googleapis.com"}
 	f.n.Store(0)
-	if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || r.Code != "endpoint_host" || f.n.Load() != 0 {
+	if r := s.Send(ctx, f.device(), p); r.Outcome != Unavailable || r.Code != "endpoint_host" || f.n.Load() != 0 {
 		t.Fatalf("host list: %+v", r)
+	}
+	// web push off while the job runs: unavailable, never refused
+	if r := New(Config{}).Send(ctx, f.device(), p); r.Outcome != Unavailable || r.Code != "webpush_off" {
+		t.Fatalf("off: %+v", r)
 	}
 }
 
@@ -552,11 +569,27 @@ func TestFCMTokenAndSend(t *testing.T) {
 			t.Fatalf("%s: %+v", name, r)
 		}
 	}
-	// INVALID_ARGUMENT about the payload keeps the token
-	f.sends.Store(0)
-	f.sendReply = []func(http.ResponseWriter){fcmReply(400, `{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Invalid JSON payload","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data"}]}]}}`)}
-	if r := s.Send(ctx, d, p); r.Outcome != Refused || r.Code != "INVALID_ARGUMENT" {
-		t.Fatalf("payload error: %+v", r)
+	// project-level answers keep the token and are not counted against it: INVALID_ARGUMENT about the payload,
+	// a bare 404 (a wrong project), 403 PERMISSION_DENIED / THIRD_PARTY_AUTH_ERROR, a 401 after a fresh token
+	for name, rep := range map[string][]func(http.ResponseWriter){
+		"payload":   {fcmReply(400, `{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Invalid JSON payload","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data"}]}]}}`)},
+		"bare 404":  {fcmReply(404, `{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}`)},
+		"403":       {fcmReply(403, `{"error":{"code":403,"status":"PERMISSION_DENIED","message":"SenderId mismatch? no: permission denied"}}`)},
+		"auth":      {fcmReply(401, `{"error":{"code":401,"status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}`)},
+		"401 twice": {fcmReply(401, `{"error":{"code":401,"status":"UNAUTHENTICATED"}}`)},
+	} {
+		f.sends.Store(0)
+		f.sendReply = rep
+		if r := s.Send(ctx, d, p); r.Outcome != Unavailable {
+			t.Fatalf("%s: %+v", name, r)
+		}
+		if s.Healthy(KindFCM) {
+			t.Fatalf("%s: fcm still healthy", name)
+		}
+	}
+	f.sendReply = nil
+	if r := s.Send(ctx, d, p); r.Outcome != Sent || !s.Healthy(KindFCM) {
+		t.Fatalf("recovered: %+v", r)
 	}
 	// QUOTA_EXCEEDED 429 with Retry-After, then UNAVAILABLE 503, then success
 	f.sends.Store(0)
@@ -584,7 +617,7 @@ func TestFCMTokenRefused(t *testing.T) {
 	s := New(Config{FCMCredentials: NewSecret(fcmCredentials(t, srv.URL+"/token"))})
 	s.FCMHTTP, s.FCMBase = srv.Client(), srv.URL
 	r := s.Send(context.Background(), Device{Kind: KindFCM, Endpoint: "tok"}, NewPayload("t", "b", "", "", ""))
-	if r.Outcome != Refused || r.Code != "token:invalid_grant" {
+	if r.Outcome != Unavailable || r.Code != "token:invalid_grant" {
 		t.Fatalf("%+v", r)
 	}
 	// credentials whose token_uri is not https are refused at start

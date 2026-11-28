@@ -5,7 +5,11 @@
 package push
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 )
@@ -19,6 +23,7 @@ const (
 	EnvFCMCredentials   = "RANGKA_FCM_CREDENTIALS"
 	EnvFCMProject       = "RANGKA_FCM_PROJECT"
 	EnvEndpointHosts    = "RANGKA_PUSH_ENDPOINT_HOSTS"
+	EnvFCMPayload       = "RANGKA_FCM_PAYLOAD"
 )
 
 // SecretEnv names the variables whose values never appear in a log line.
@@ -45,42 +50,67 @@ type Config struct {
 	EndpointHosts []string
 	// AnyHost switches the host list off (RANGKA_PUSH_ENDPOINT_HOSTS=any); the public-address check stays.
 	AnyHost bool
-	// CredentialsFile is where FCMCredentials came from ("" = inline JSON), for messages.
+	// CredentialsFile is where FCMCredentials came from ("" = inline JSON). Never printed.
 	CredentialsFile string
+	// FCMFull sends the notice text in FCM messages (RANGKA_FCM_PAYLOAD=full); the default sends the title and the
+	// link only, since FCM messages are readable by Google (contract 0098 §3).
+	FCMFull bool
+
+	webPushProblem, fcmProblem string // set by FromEnv: why that transport's value cannot be used
 }
 
-// FromEnv reads the RANGKA_VAPID_*, RANGKA_FCM_* and RANGKA_PUSH_* variables. readFile is os.ReadFile when nil. An
-// unreadable key or credentials file is an error; missing variables are not (that transport is off).
+// FromEnv reads the RANGKA_VAPID_*, RANGKA_FCM_* and RANGKA_PUSH_* variables. readFile is os.ReadFile when nil.
+// Values are cleaned of surrounding whitespace, quotes (an env file that keeps them) and a byte order mark. A
+// transport whose value cannot be used is cleared and its problem kept for New, so the other transport still works;
+// the returned error joins the problems. No problem ever quotes a value or a path (contract 0098 §1): they name the
+// variable and the kind of problem only.
 func FromEnv(getenv func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
 	if readFile == nil {
 		readFile = os.ReadFile
 	}
 	c := Config{
-		VAPIDPublic: strings.TrimSpace(getenv(EnvVAPIDPublic)),
-		Subject:     strings.TrimSpace(getenv(EnvVAPIDSubject)),
-		FCMProject:  strings.TrimSpace(getenv(EnvFCMProject)),
+		VAPIDPublic: clean(getenv(EnvVAPIDPublic)),
+		Subject:     clean(getenv(EnvVAPIDSubject)),
+		FCMProject:  clean(getenv(EnvFCMProject)),
+		FCMFull:     strings.EqualFold(clean(getenv(EnvFCMPayload)), "full"),
 	}
-	priv := strings.TrimSpace(getenv(EnvVAPIDPrivate))
-	if f := strings.TrimSpace(getenv(EnvVAPIDPrivateFile)); f != "" && priv == "" {
-		b, err := readFile(f)
-		if err != nil {
-			return c, fmt.Errorf("%s: %v", EnvVAPIDPrivateFile, err)
+	priv := clean(getenv(EnvVAPIDPrivate))
+	if f := clean(getenv(EnvVAPIDPrivateFile)); f != "" && priv == "" {
+		if !looksLikePath(f) {
+			c.webPushProblem = EnvVAPIDPrivateFile + ": not a file path"
+		} else if b, err := readFile(f); err != nil {
+			c.webPushProblem = EnvVAPIDPrivateFile + ": cannot read the key file (" + fileProblem(err) + ")"
+		} else {
+			priv = clean(string(b))
 		}
-		priv = strings.TrimSpace(string(b))
 	}
-	c.VAPIDPrivate = NewSecret(priv)
-	if cred := strings.TrimSpace(getenv(EnvFCMCredentials)); cred != "" {
-		if !strings.HasPrefix(cred, "{") {
+	if c.webPushProblem == "" {
+		c.VAPIDPrivate = NewSecret(priv)
+	}
+	if cred := clean(getenv(EnvFCMCredentials)); cred != "" {
+		switch {
+		case strings.HasPrefix(cred, "{"):
+			c.FCMCredentials = NewSecret(cred)
+		case base64JSON(cred) != "":
+			c.FCMCredentials = NewSecret(base64JSON(cred))
+		case looksLikePath(cred):
 			b, err := readFile(cred)
 			if err != nil {
-				return c, fmt.Errorf("%s: %v", EnvFCMCredentials, err)
+				c.fcmProblem = EnvFCMCredentials + ": cannot read the credentials file (" + fileProblem(err) + ")"
+				break
+			}
+			body := clean(string(b))
+			if !strings.HasPrefix(body, "{") {
+				c.fcmProblem = EnvFCMCredentials + ": the credentials file is not JSON"
+				break
 			}
 			c.CredentialsFile = cred
-			cred = strings.TrimSpace(string(b))
+			c.FCMCredentials = NewSecret(body)
+		default:
+			c.fcmProblem = EnvFCMCredentials + ": not a readable file and not JSON"
 		}
-		c.FCMCredentials = NewSecret(cred)
 	}
-	if h := strings.TrimSpace(getenv(EnvEndpointHosts)); h != "" {
+	if h := clean(getenv(EnvEndpointHosts)); h != "" {
 		if strings.EqualFold(h, "any") {
 			c.AnyHost = true
 		} else {
@@ -92,7 +122,74 @@ func FromEnv(getenv func(string) string, readFile func(string) ([]byte, error)) 
 			}
 		}
 	}
-	return c, nil
+	var errs []error
+	for _, p := range []string{c.webPushProblem, c.fcmProblem} {
+		if p != "" {
+			errs = append(errs, errors.New(p))
+		}
+	}
+	return c, errors.Join(errs...)
+}
+
+// clean trims whitespace, a UTF-8 byte order mark and one pair of surrounding quotes.
+func clean(v string) string {
+	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "\ufeff"))
+	if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
+		v = strings.TrimSpace(v[1 : len(v)-1])
+	}
+	return strings.TrimPrefix(v, "\ufeff")
+}
+
+// looksLikePath is a value that can be a file path: short, one line, no JSON.
+func looksLikePath(v string) bool {
+	return len(v) < 512 && !strings.ContainsAny(v, "{}\"\n\r")
+}
+
+// base64JSON decodes a base64 (standard or URL, padded or not) value whose content is a JSON object; "" otherwise.
+func base64JSON(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+			return -1
+		}
+		return r
+	}, v)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(v); err == nil {
+			if s := clean(string(b)); strings.HasPrefix(s, "{") {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// fileProblem is the kind of a file error, without the path.
+func fileProblem(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "not found"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	}
+	return "unreadable"
+}
+
+// SecretValues are the credential strings this configuration holds (the VAPID private key, the service account
+// JSON and its private key PEM), for the log redactor.
+func (c Config) SecretValues() []string {
+	out := []string{c.VAPIDPrivate.Reveal(), c.FCMCredentials.Reveal()}
+	var sa struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if json.Unmarshal([]byte(c.FCMCredentials.Reveal()), &sa) == nil && sa.PrivateKey != "" {
+		out = append(out, sa.PrivateKey)
+		for _, line := range strings.Split(sa.PrivateKey, "\n") {
+			if len(line) >= 32 && !strings.HasPrefix(line, "-----") {
+				out = append(out, line)
+			}
+		}
+	}
+	return out
 }
 
 // Hosts is the push-service host list in force (nil with AnyHost).

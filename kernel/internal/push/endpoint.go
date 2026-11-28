@@ -15,14 +15,24 @@ const MaxEndpoint = 1024
 // ErrBadEndpoint is a Web Push endpoint the kernel will not send to.
 var ErrBadEndpoint = errors.New("bad_endpoint")
 
-// hostAllowed reports whether host is in the list (the host itself or a subdomain); nil allows every host.
-func hostAllowed(host string, list []string) bool {
-	if list == nil {
-		return true
-	}
+// hostAllowed reports whether host (with port, "" for the default) is in the list: the host itself or a subdomain,
+// on port 443; an entry "host:port" also allows that port on that exact host. With anyHost, every host on port 443.
+func hostAllowed(host, port string, list []string, anyHost bool) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if port == "" || port == "443" {
+		if anyHost {
+			return true
+		}
+		for _, h := range list {
+			if host == h || strings.HasSuffix(host, "."+h) {
+				return true
+			}
+		}
+		return false
+	}
+	hp := net.JoinHostPort(host, port)
 	for _, h := range list {
-		if host == h || strings.HasSuffix(host, "."+h) {
+		if h == hp {
 			return true
 		}
 	}
@@ -30,8 +40,8 @@ func hostAllowed(host string, list []string) bool {
 }
 
 // endpointURL checks an endpoint's shape and host against the list: https, no user info or fragment, at most
-// MaxEndpoint bytes. It does not resolve the host.
-func endpointURL(raw string, hosts []string) (*url.URL, error) {
+// MaxEndpoint bytes, port 443 unless the list names host:port. It does not resolve the host.
+func endpointURL(raw string, hosts []string, anyHost bool) (*url.URL, error) {
 	if raw == "" || len(raw) > MaxEndpoint {
 		return nil, fmt.Errorf("%w: endpoint must be 1-%d bytes", ErrBadEndpoint, MaxEndpoint)
 	}
@@ -42,8 +52,8 @@ func endpointURL(raw string, hosts []string) (*url.URL, error) {
 	if u.User != nil || u.Fragment != "" || strings.ContainsAny(raw, " \t\r\n\\") {
 		return nil, fmt.Errorf("%w: endpoint must not carry user info, a fragment or spaces", ErrBadEndpoint)
 	}
-	if !hostAllowed(u.Hostname(), hosts) {
-		return nil, fmt.Errorf("%w: %s is not a known push service (%s)", ErrBadEndpoint, u.Hostname(), EnvEndpointHosts)
+	if !hostAllowed(u.Hostname(), u.Port(), hosts, anyHost) {
+		return nil, fmt.Errorf("%w: not a known push service (%s)", ErrBadEndpoint, EnvEndpointHosts)
 	}
 	return u, nil
 }
@@ -52,7 +62,7 @@ func endpointURL(raw string, hosts []string) (*url.URL, error) {
 // and every address the host resolves to must be one the egress policy for client-supplied URLs allows. The send
 // still dials through that policy, so a name that later resolves elsewhere is refused then.
 func (s *Service) CheckEndpoint(ctx context.Context, raw string) error {
-	u, err := endpointURL(raw, s.cfg.Hosts())
+	u, err := endpointURL(raw, s.cfg.Hosts(), s.cfg.AnyHost)
 	if err != nil {
 		return err
 	}

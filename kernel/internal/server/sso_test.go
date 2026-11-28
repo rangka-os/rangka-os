@@ -105,8 +105,14 @@ func (se *samlEnv) start(org, query string, cookies ...*http.Cookie) flight {
 
 // startLink asks to link the session's account (POST /auth/saml/{org}/link) and returns the flight.
 func (se *samlEnv) startLink(org string, sess *http.Cookie) flight {
+	return se.startLinkPw(org, sess, "")
+}
+
+// linkTry posts a link request and returns the status and error code without failing.
+func (se *samlEnv) linkTry(org string, sess *http.Cookie, password string) (int, string, *http.Response, string) {
 	se.t.Helper()
-	req, _ := http.NewRequest("POST", se.ts.URL+"/auth/saml/"+org+"/link", strings.NewReader(`{"to":"/console/"}`))
+	b, _ := json.Marshal(map[string]any{"to": "/console/", "password": password})
+	req, _ := http.NewRequest("POST", se.ts.URL+"/auth/saml/"+org+"/link", strings.NewReader(string(b)))
 	req.Header.Set("Content-Type", "application/json")
 	if sess != nil {
 		req.AddCookie(sess)
@@ -115,12 +121,22 @@ func (se *samlEnv) startLink(org string, sess *http.Cookie) flight {
 	if err != nil {
 		se.t.Fatal(err)
 	}
-	var b struct{ Location string }
-	json.NewDecoder(res.Body).Decode(&b)
-	res.Body.Close()
-	if res.StatusCode != 200 {
-		se.t.Fatalf("link: %d", res.StatusCode)
+	var out struct {
+		Location string
+		Error    struct{ Code string }
 	}
+	json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	return res.StatusCode, out.Error.Code, res, out.Location
+}
+
+func (se *samlEnv) startLinkPw(org string, sess *http.Cookie, password string) flight {
+	se.t.Helper()
+	st, code, res, location := se.linkTry(org, sess, password)
+	if st != 200 {
+		se.t.Fatalf("link: %d %s", st, code)
+	}
+	b := struct{ Location string }{location}
 	loc, _ := url.Parse(b.Location)
 	f := flight{org: org, relay: loc.Query().Get("RelayState"), bind: resCookie(res, "rk_saml")}
 	f.requestID = dbOne(se.env, "select request_id from rk_saml_requests where org_id = $1 and relay_hash = $2", org, auth.HashToken(f.relay)).(string)
@@ -383,9 +399,13 @@ func TestSAMLJITAndRoles(t *testing.T) {
 		t.Fatal("role from groups")
 	}
 	tok.must(401, "GET", "/auth/me", nil)
-	// the owner is never changed by a sign-in
+	// the owner is never changed by a sign-in (linked explicitly: owners are never linked by e-mail)
 	se.must(200, "PUT", "/api/v1/sso", map[string]any{"enabled": true, "idp_entity_id": ssoEntity, "idp_sso_url": se.idp.SSOURL, "idp_certs": []any{se.idp.CertPEM},
 		"domains": []any{"corp.example", "saga.co.id"}, "attr_groups": "groups", "role_map": []any{map[string]any{"group": "staff", "role": "sales_rep"}}})
+	ceo := dbOne(se.env, "select id from rk_users where email = 'ceo@saga.co.id'").(int64)
+	if err := auth.LinkIdentity(context.Background(), se.s.DB, sso.Issuer("kopi-senja", ssoEntity), "ceo@saga.co.id", ceo); err != nil {
+		t.Fatal(err)
+	}
 	if res := se.signIn("ceo@saga.co.id", map[string][]string{"groups": {"staff"}}); res.StatusCode != 303 {
 		t.Fatalf("owner: %d %s", res.StatusCode, bodyOf(res))
 	}

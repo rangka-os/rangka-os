@@ -74,7 +74,8 @@ steps: [...]
   `on: <connector>.<trigger>`, or `schedule:` (5-field cron or `@daily`, in `system.scheduler.timezone`). Neither:
   `never_runs`.
 - **Steps**: `find` / `find_all` (`where`, `sort`, `limit`, `as`), `create` / `update` (`set:` field → CEL),
-  `notify`, `call` (`<connector>.<action>`), `if`/`then`/`else`, `for_each` (`as`, `do`, at most 2000 items),
+  `notify`, `call` (`<connector>.<action>`), `emit` (a custom outbound webhook event), `if`/`then`/`else`,
+  `for_each` (`as`, `do`, at most 2000 items),
   `wait` (`'3d'` or `{until: ...}`), `approve`. Every step takes `if:`. `wait` and `approve` only at the top level;
   inside `for_each` they are `for_each_pause`.
 - **Connector data into a model: a mapping, not `set:`** (contract 0081). Write `mappings/<name>.rk` (source
@@ -130,6 +131,7 @@ approvals:
 | Email to members | same step; mailed when `notify.email` is `smtp` or the host mails | `channel: email` turns mail on by default for that notice; people change it in Pengaturan → Notifikasi |
 | WhatsApp, push, SMS | `channel: whatsapp`/`push` only log today | real WhatsApp needs a connector `call:` (check `rangka_catalogue`, `connectors_run`) |
 | Customer messages | a person sends (print "Pesan tagihan WA") or a connector action | never a notice: notices go to members only |
+| Another system the business runs (warehouse, accounting, a script) | an outbound webhook the owner makes in Console → Webhook keluar, or `webhooks:` in `system.rk`; a flow adds a custom event with `emit:` | contract 0092; see below |
 
 - When the owner wants customers messaged (WA reminders, tagihan), say plainly: a notice reaches the business's own
   members only, never customers; customers get a message a person sends or a connector, and customer phone numbers
@@ -141,6 +143,22 @@ approvals:
   (`notice_personal_field`): details stay behind the link.
 - Prefer `channel: in_app` on frequent or per-record notices: on an SMTP kernel `channel: email` also queues an
   older direct mail on every run, without the dedupe id.
+
+**Outbound webhooks (contract 0092).** When the owner wants another system told about records ("kirim faktur yang
+diajukan ke sistem gudang"), no connector and no flow is needed: the owner makes a webhook in Console → Webhook keluar
+(URL, events such as `sales_invoice.submitted`, the role whose permissions shape the payload). It is signed, retried
+and logged by the kernel. Write a flow only for an event that is not a record write:
+
+```yaml
+- emit: pesanan_siap                 # subscriptions name it custom:pesanan_siap
+  if: "event.status == 'Siap'"
+  values: {order: event.name, table: event.table, total: event.grand_total}
+```
+
+- `values:` are CEL like `with:`; they leave the kernel as written, so never put a field there that some members may
+  not see (the role redaction of record events does not apply to them). A flow with `emit` is a high-risk change set.
+- Never write `webhooks:` in `system.rk` unless the owner asks for a site-wide declaration; it is high risk, and each
+  org's owner still has to activate it (create its secret) in the Console. Never put a token in its URL.
 
 ## 6. Runs once, survives failure
 

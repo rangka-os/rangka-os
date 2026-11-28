@@ -656,6 +656,48 @@ again; a second refusal drops the token, audits `connector.needs_auth` with code
 `connector_needs_auth`. The validator reports `mail_oauth_invalid` for a connector that is not oauth2, lacks a secret
 `access_token` or `mail.username`, or still sets `mail.password`.
 
+## Outbound webhooks
+
+Signed POSTs of record events to a system the business runs, without a connector
+([contract 0092](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0092-outbound-webhooks.md)). Only the
+org's owner reaches these routes (session or an owner's API token); Zafdoz and OIDC helpers get `403 ai_forbidden`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/webhooks` | `{data, catalogue, roles, secrets_ready}`: every subscription (owner-made `wh_…` and the `site.<name>` ones `system.rk` declares), what can be subscribed, the roles a payload can follow |
+| POST | `/api/v1/webhooks` | `{label?, url, events, role, filter?, rate_per_minute?}` → `201` with `secret_value`, the only time the secret is shown. `409 secrets_key_missing` without `RANGKA_MASTER_KEY`; `422 {errors: [{field, code, message}]}` |
+| GET, PATCH, DELETE | `/api/v1/webhooks/{id}` | A declared one changes only `enabled` (`409 webhook_declared`). Turning one back on resets its failure count |
+| POST | `/api/v1/webhooks/{id}/secret` | New secret (`secret_value`); the old one still signs for 24 hours. For a declared one, the first call activates it |
+| POST | `/api/v1/webhooks/{id}/test` | Queues one `webhook:test` delivery → `202` |
+| GET | `/api/v1/webhooks/{id}/deliveries` | The log, newest first (`?status=`, `?limit=` ≤ 200); `/deliveries/{msg}` adds the body, attempts and the first 1 KB of the last answer (scrubbed) |
+| POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | Sends the same body again with the same `webhook-id` |
+
+- **Events**: `<model>.created|updated|submitted|cancelled|deleted`, `<model>.*`, and `custom:<name>` from a flow's
+  `emit:` step. Every write is offered in its own transaction, including writes made by flows and imports. Ordering is
+  not guaranteed.
+- **Payload**: `{id, type, timestamp, org, webhook, data: {model, name, op, record}}`. `id` is the idempotency key and
+  equals the `webhook-id` header. The record is redacted for the subscription's `role` (an event that role may not read
+  is not sent; fields hidden from it are dropped), and over 256 KB the record is `null` with `truncated: true`. The
+  optional `filter` is CEL over that record without function calls.
+- **Signature** ([Standard Webhooks](https://www.standardwebhooks.com/) v1): `webhook-id`, `webhook-timestamp`,
+  `webhook-signature: v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed with the base64 bytes after `whsec_`.
+  Refuse timestamps more than 5 minutes off and ids you have processed.
+- **Delivery**: https to a DNS name only; the address is checked when the connection is dialled (loopback, private,
+  link-local and metadata addresses are refused, DNS rebinding included; `RANGKA_CONNECTOR_EGRESS_ALLOW` opens a CIDR);
+  no redirects; 10 s timeout. 8 attempts over about 11 hours (30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h), at most
+  `rate_per_minute` per minute. 10 failed deliveries in a row disable the subscription and tell the owner
+  (`kernel.webhook.disabled`). In a ruang coba nothing is sent (`simulated`).
+
+`system.rk` may declare subscriptions for the site; each stays inactive in an org until its owner creates the secret:
+
+```yaml
+webhooks:
+  - name: gudang_pusat
+    url: https://wms.contoh.id/rangka/events
+    events: [sales_invoice.submitted, sales_invoice.cancelled]
+    role: gudang
+```
+
 ## AI chat
 
 The embedded assistant Zafdoz (contract 0020). The kernel relays the chat to the rangka-ai sidecar set with

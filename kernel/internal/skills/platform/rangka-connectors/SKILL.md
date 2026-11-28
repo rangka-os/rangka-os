@@ -6,6 +6,10 @@ metadata: {rangka: {version: 0.5.0, writes: [connectors, models, flows, mappings
 
 # Drafting a company connector
 
+Sending Rangka's own records **out** to a system that accepts HTTP posts (a warehouse, an accounting package, a
+script) needs no connector: that is an outbound webhook the owner makes in Console → Webhook keluar (contract 0092;
+`rangka-flows` section 5). Draft a connector only to call the other system's API or to bring its data in.
+
 A catalogue connector (from `rangka_catalogue`) is used as is. For a system the catalogue does not cover, you may
 draft a **company connector**: a connector whose name starts with `x_`. Research comes first (`rangka-consult`
 section 5a: spec, docs, the owner's material); this skill is the drafting and what happens after. Contracts 0033, 0062.

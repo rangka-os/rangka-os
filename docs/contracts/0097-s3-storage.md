@@ -33,6 +33,7 @@ The S3 settings are environment variables of the process (`.env`, a container's 
 | `RANGKA_S3_SSE` | server-side encryption of every object written: `AES256` or `aws:kms` (`RANGKA_S3_SSE_KMS_KEY_ID` optional) |
 | `RANGKA_S3_CA_FILE` | PEM certificates trusted besides the system roots (a private MinIO) |
 | `RANGKA_S3_ALLOW_HTTP` | `true` lets the endpoint be `http://`; otherwise only https is accepted |
+| `RANGKA_S3_ADOPT` | `1` lets `serve` take over a prefix whose owner marker names another database (§6); unset it after that start |
 
 Why installation-wide and operator-owned:
 - **One bucket holds every org's files.** Orgs never share blobs (0011 §1), but where bytes are stored, how much they
@@ -101,7 +102,7 @@ The cost is the kernel's bandwidth; a presigned mode can be added later behind t
 
 ### 5. Moving files: `rangka files migrate`
 ```
-rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source]
+rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source] [--adopt-bucket]
 ```
 - Copies every blob that an `rk_attachments` row points at (distinct org and sha256) from the other driver to the
   named one. The source for `--to s3` is the local files directory (resolved as `serve` does), and for `--to local`
@@ -111,7 +112,12 @@ rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--ve
 - **Checksums**: every copied blob is hashed while read and must equal its name; the S3 write also carries the hash
   (§3). A mismatch, or a source blob that is missing, is reported and the run exits non-zero after trying the rest.
 - `--delete-source` removes a source blob only after its copy is verified, and only on a run with every `serve` of
-  the database stopped: it refuses while a connection listens for the kernel's events.
+  the database stopped. As a best-effort guard it refuses while another connection listens for the kernel's events;
+  it does not see a request-only kernel (which never listens) or a `serve` connected as a role whose
+  `pg_stat_activity` rows it may not read, so stopping them stays the operator's job.
+- A run that writes the bucket (`--to s3`) or deletes from it (`--to local --delete-source`) first claims the prefix
+  for this database (§6) and refuses one another database owns, unless `--adopt-bucket`. A plain `--to local` only
+  reads, and claims nothing.
 - The switch: run it while the old driver serves, stop the kernel, run it again (copies only what arrived since), set
   `RANGKA_FILES_DRIVER`, start.
 
@@ -119,7 +125,7 @@ rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--ve
 ```
 rangka backup --to s3 [--org id] [--keep N] [--keep-days D] [--part-mb 16]
 rangka backup list [--org id]
-rangka restore --s3 <archive name> --db <url> [--into dir]
+rangka restore --s3 <archive name> --db <url> [--into dir] [--into-live-bucket]
 ```
 - The archive (0005 §2, unchanged format) is streamed into a **multipart upload**: one part (16 MiB by default, 5 MiB
   at least) is in memory at a time, each part signed with its SHA-256. The object exists only after
@@ -138,6 +144,40 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
   objects unless `--into-live-bucket` says this database replaces the one that wrote it (the bucket survived, the
   database did not); a restored copy gets its own `RANGKA_S3_FILES_PREFIX`. `--files` is refused with the s3 driver.
   "Several kernels can share one bucket" means several kernels of one database.
+- **The prefix names its owner** (review 18.14a N1). `<prefix>.rangka-owner` is a small JSON object
+  `{"installation", "database", "claimed_at"}`. `installation` is the database's random id: 16 random bytes in hex,
+  the one row of `rk_installation`, made on first use under an advisory lock. Only `installation` is compared;
+  `database` (`current_database()`) and the time are for the reader.
+  - **Not in any archive.** `backup` leaves `rk_installation` out of org and whole-database archives (listed in
+    `excluded`), and `restore` never loads it, even from an archive written before it was left out. So a database
+    restored from an archive is always another installation.
+  - **Claim.** With no marker, the first write or delete writes one with `If-None-Match: *`, so of two databases
+    claiming a new prefix at once exactly one wins; the loser reads the winner's marker and is refused. A marker
+    that names this database: nothing to do. An install from before markers (blobs, no marker) is claimed the same
+    way at its next start, so an upgrade keeps working.
+  - **Refuse.** A marker that names another database, or that cannot be parsed, is refused with an error that names
+    the marker, the other installation and the override:
+    - `serve`: at start (`RANGKA_S3_ADOPT=1`). When the store does not answer at start, the kernel starts, and its
+      first upload or delete claims the prefix or is refused.
+    - `files migrate`: when it writes or deletes there (`--adopt-bucket`).
+    - `restore`: any marker at all, since the target is a new database (`--into-live-bucket`). A new prefix is
+      claimed for the restored database after its rows are loaded, which also settles two restores into one new
+      prefix: the second stops there.
+  - **Adopt.** The override rewrites the marker to name this database. From then on the replaced database's `serve`
+    is refused at its next start, or at its first write if it was not yet claimed. A `serve` already running keeps
+    its claim until restarted.
+  - **Residuals.**
+    - A copy made outside `rangka backup` (`pg_dump`, a disk or volume snapshot, a physical replica) carries
+      `rk_installation` and passes for the original. Give it its own prefix before it starts.
+    - A store that ignores `If-None-Match` (rather than refusing it with 501, which falls back to a plain write)
+      lets two first claims at the very same moment both succeed: the later write wins the marker.
+    - Before production has started once on this version, its prefix has no marker, and whichever database starts
+      first claims it.
+    - `RANGKA_S3_ADOPT=1` left set re-adopts on every start, so unset it.
+    - Reads are never refused: a copy may still read (`--to local`, downloads) another database's prefix.
+  - Rejected alternative: `pg_control_system().system_identifier` with the database oid. It needs `pg_monitor` or
+    superuser on most hosts and may be withheld on managed Postgres. It changes on `pg_upgrade` (a new cluster), so
+    production would refuse its own prefix after a major upgrade. A physical replica shares it as well.
 - With the s3 files driver, `backup` reads blobs from the bucket (each hashed while archived and compared with its
   name) and `restore` writes them into the bucket; the archive format does not change, so an archive moves between
   drivers.
@@ -152,7 +192,8 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
 
 ### 8. Permissions the key pair needs
 `s3:ListBucket` on the bucket (the start check, and so that a missing object answers 404, not 403), and
-`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` on the prefix. With SSE-KMS also
+`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` on the prefix (the owner marker of §6
+is an object under the prefix, read and written with the same permissions). With SSE-KMS also
 `kms:GenerateDataKey` and `kms:Decrypt` on the key. A backup-only key pair (a separate backup bucket) needs no
 `DeleteObject` when retention is off and the bucket's own lifecycle rules expire archives.
 
@@ -216,3 +257,11 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
 - M2: §6 "two databases never share one prefix"; `restore` checks the prefix before writing the database.
 - L1-L9 and I1-I4, I6 as described in §1-§6 above. I5 (a retry may re-read a body the transport still holds) is kept:
   the signed payload hash refuses a corrupted retry.
+
+### Fix round 2 (re-review, 28 Nov 2026)
+- N1: the owner marker of §6 (`files.S3.Claim`, `store.InstallationID`, `s3.Client.PutIfAbsent`). `serve`, `files
+  migrate` and `restore` refuse another database's prefix. The overrides are `RANGKA_S3_ADOPT=1`, `--adopt-bucket`
+  and `--into-live-bucket`. `rk_installation` is in no archive. The s3test fake honours `If-None-Match: *` and can
+  answer it with 501.
+- L8: §5 calls the `--delete-source` guard best effort.
+- N2-N6 and L7 (429 at the start check starts) landed before this round, as described in §1-§6.

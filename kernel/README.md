@@ -104,8 +104,8 @@ rangka validate --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir
 rangka migrate  --apps <dir> [--site <dir>] --db <url> [--dry-run] [--allow-destructive] [--rollback n] [--files-dir <dir>]
 rangka backup   --db <url> [--apps <dir>] [--site <dir>] [--out <file> | --to s3 [--keep N] [--keep-days D]] [--org <id>] [--files <dir>]
 rangka backup list [--org <id>] [--json]
-rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir>]
-rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source]
+rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir> | --into-live-bucket]
+rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source] [--adopt-bucket]
 rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--templates <dir>] [--connectors <dir>]
                 [--deploy-target dev] [--files-dir <dir>] [--dev-open] [--ai-url <url>] [--ai-callback-url <url>]
@@ -237,7 +237,9 @@ DELETE /api/v1/attachments/{id}               → 204
   (`<root>/<orgdir>/<sha[0:2]>/<sha>`, where `<orgdir>` is the org id, or `_` + 16 hex of its sha256 when the id is not a plain slug); metadata is in `rk_attachments`. Back up the root together with the database.
 * With `RANGKA_FILES_DRIVER=s3` the blobs live in an S3-compatible bucket instead (same layout under
   `RANGKA_S3_FILES_PREFIX`, contract [0097](../docs/contracts/0097-s3-storage.md)); `rangka files migrate` moves
-  them either way. The bucket settings are environment variables only (`RANGKA_S3_*`).
+  them either way. The bucket settings are environment variables only (`RANGKA_S3_*`). The prefix names the
+  database that owns it (`<prefix>.rangka-owner`, the `rk_installation` id that no archive carries): `serve`,
+  `files migrate` and `restore` refuse another database's prefix unless told to adopt it.
 * Limit `files.max_upload_mb` (default 20): larger uploads get 413 `too_large`. `files: {enabled: false}` answers
   501 `files_disabled`; `system.rk` `driver: s3` needs `RANGKA_FILES_DRIVER=s3`.
 * Reading needs `read` on the record (org, row scope and model permissions), upload and delete need `write`. Upload works in any docstatus; delete

@@ -12,8 +12,8 @@ rangka migrate  --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir
                 [--allow-destructive] [--rollback n] [--files-dir <dir>]
 rangka backup   --db <url> [--apps <dir>] [--modules <dir>] [--site <dir>] [--connectors <dir>] [--out <file> | --to s3 [--keep N] [--keep-days D] [--part-mb 16]] [--org <id>] [--files-dir <dir>]
 rangka backup list [--org <id>] [--json]
-rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir>]
-rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source] [--quiet]
+rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir> | --into-live-bucket]
+rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source] [--adopt-bucket] [--quiet]
 rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
                 [--email <owner>] [--password <p>] [--user-record USR-001]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--org <id>] [--web <dir>] [--templates <dir>]
@@ -223,7 +223,9 @@ rangka restore rangka-all-20261103-020000.tar.gz --db <url-of-an-empty-database>
   `excluded` field, except `rk_meta_files` and `rk_migrations`. Today that is `rk_keys`, so a restored org archive
   makes a fresh OIDC signing key on first use (OIDC clients fetch the new JWKS). Rows of the installation itself
   (`org_id` empty) are left out as well, so schedule whole-database backups for disaster recovery. Without `--org` the
-  whole database is archived.
+  whole database is archived, except `rk_installation`: this database's random id is in no archive, so a restored
+  database is always a new installation (it names the owner of the S3 attachments prefix, see
+  [Object storage (S3)](#object-storage-s3)).
 - `--files-dir` (`--files` also works for backup and restore) resolves like `serve`: `$RANGKA_FILES_DIR`, else `files.path`
   of `system.rk`, else `./data/files`. Relative paths are relative to the working directory; set `RANGKA_FILES_DIR` in
   deployments. A symlinked file inside the tree is copied as its content; a symlinked directory inside the tree is an
@@ -282,6 +284,7 @@ key pair is in no table and in no archive.
 | `RANGKA_S3_SSE` | `AES256` or `aws:kms` (with `RANGKA_S3_SSE_KMS_KEY_ID`): server-side encryption of every object |
 | `RANGKA_S3_CA_FILE` | PEM certificates to trust besides the system's (a MinIO with its own CA) |
 | `RANGKA_S3_ALLOW_HTTP` | `true` accepts an `http://` endpoint (a MinIO on loopback); otherwise https only |
+| `RANGKA_S3_ADOPT` | `1` lets `serve` take over a prefix whose owner marker names another database (see below); unset it after that start |
 
 Examples:
 
@@ -315,7 +318,9 @@ RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca
   limits it to one organisation. Switch over: run it while `serve` still runs, stop `serve`, run it again, set
   `RANGKA_FILES_DRIVER=s3`, start. `--delete-source` removes a source blob after its copy checks out; use it only
   on a run with every `serve` of the database stopped (a kernel still on the source driver would lose those files).
-  It refuses while a `serve` is connected and listening for events.
+  As a best-effort guard it refuses while a `serve` is connected and listening for events; it cannot see a
+  request-only kernel, or a `serve` connected as a role whose sessions it may not read, so stopping them is still
+  yours to do.
 - **Backups.** `rangka backup --to s3` streams the archive into a multipart upload (one `--part-mb` part in memory,
   16 MiB by default) at `<backup prefix>rangka-<org>-<YYYYMMDD-HHMMSS>.tar.gz`, or `rangka-_all-<…>` for the whole
   database (`all` and ids starting with `_` cannot name an organisation, so the two never mix); a failure aborts
@@ -328,8 +333,25 @@ RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca
   references it, so a restored copy on the live prefix would delete the live installation's files. `restore` with
   the s3 driver therefore refuses a prefix that already holds blobs: give the copy its own
   `RANGKA_S3_FILES_PREFIX` (or bucket). Pass `--into-live-bucket` only when the restored database replaces the one
-  that wrote the prefix (the bucket survived, the database did not). `--files` is refused with the s3 driver. Use a separate backup bucket with object lock
-  against ransomware, and a lifecycle rule that clears incomplete multipart uploads.
+  that wrote the prefix (the bucket survived, the database did not). `--files` is refused with the s3 driver. Use a
+  separate backup bucket with object lock against ransomware, and a lifecycle rule that clears incomplete multipart
+  uploads.
+- **The prefix names its owner.** The first write or delete of a database marks the prefix with
+  `<prefix>.rangka-owner`, which holds that database's random installation id (table `rk_installation`, in no
+  archive, so a restored copy always has an id of its own). A prefix from before this marker is claimed on the next
+  start, blobs and all. The marker is written with `If-None-Match: *`, so of two databases claiming a new prefix at
+  once only one wins. Then:
+  - `serve` refuses to start on a prefix that names another database, unless `RANGKA_S3_ADOPT=1`; unset it again
+    after that start;
+  - `files migrate --to s3`, and `--to local --delete-source`, refuse it unless `--adopt-bucket`; a plain
+    `--to local` only reads and claims nothing;
+  - `restore` refuses any claimed prefix unless `--into-live-bucket`.
+
+  Each override rewrites the marker to name this database, after which the old database's `serve` is refused. Use
+  them only when this database replaces the one that wrote the prefix. A copy made outside `rangka backup` (a
+  `pg_dump` or a disk snapshot) carries the id with it, so it passes for the original: give it its own prefix
+  before it starts. The key pair must be allowed to read and write the marker object (`s3:GetObject` and
+  `s3:PutObject` on the prefix, as for blobs).
 - A site's `.env` files are never archived.
 - The key pair needs `s3:ListBucket` on the bucket and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`,
   `s3:AbortMultipartUpload` on the prefix (plus `kms:GenerateDataKey` and `kms:Decrypt` with SSE-KMS). On

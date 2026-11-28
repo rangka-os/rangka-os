@@ -861,6 +861,28 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			r.out.Calls = append(r.out.Calls, call)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: call %s (recorded)", i, call))
+		case st["emit"] != nil:
+			// emit: <name>, values: {field: CEL}: offers custom:<name> to the org's outbound webhook subscriptions in the
+			// flow's transaction (contract 0092 §6); it sends nothing itself
+			name := str(st["emit"])
+			values := map[string]any{}
+			vals := meta.AsMap(st["values"])
+			for _, k := range sortedKeys(vals) {
+				if src, ok := vals[k].(string); ok {
+					v, err := cel.Eval(src, r.env())
+					if err != nil {
+						return fmt.Errorf("step %s values %s: %w", i, k, err)
+					}
+					values[k] = cel.Unwrap(v)
+				} else {
+					values[k] = vals[k]
+				}
+			}
+			n, err := o.webhookCustom(name, r.f.Name, values)
+			if err != nil {
+				return fmt.Errorf("step %s emit %s: %w", i, name, err)
+			}
+			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: emit %s → %d deliveries", i, name, n))
 		case st["for_each"] != nil:
 			// for_each: <list expression>, as: <var>, do: [steps]. The steps run once per item with the item in the
 			// variable, in the flow's one transaction (a failing item rolls the whole run back); wait and approve are

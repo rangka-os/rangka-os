@@ -365,6 +365,12 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	return sent, o.noticeDeliver(ev)
 }
 
+// KernelNotice raises a kernel notice outside any write (the outbound webhook job's automatic disable, contract
+// 0092 §8), in a transaction of its own, as the kernel.
+func (e *Engine) KernelNotice(ctx context.Context, org string, ev NoticeEvent) error {
+	return e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error { return o.notice(ev, noticeOpts{}) })
+}
+
 // noticeDeliver queues what leaves the kernel: the host call (§3).
 func (o *op) noticeDeliver(ev NoticeEvent) error {
 	if !o.e.Notices.Host || o.e.Queue == nil {
@@ -755,6 +761,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
 		CommentNoticeKind:           {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
 		ConnectorNeedsAuthKind:      {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
+		"kernel.webhook.disabled":   {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

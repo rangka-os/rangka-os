@@ -74,6 +74,9 @@ type Engine struct {
 	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)
 	OnWrite         func(org, model string)
 	Log             func(format string, args ...any)
+	// Webhooks offers record events and emit steps to the org's outbound webhook subscriptions (contract 0092); the
+	// server turns it on. Off: no subscription is read and no delivery is made.
+	Webhooks bool
 
 	// TolerateMissingTables makes a dashboard widget over a table that does not exist yet carry an error
 	// instead of failing the dashboard (live preview of a change set, contract 0015 §4).
@@ -262,6 +265,8 @@ type op struct {
 	overlay        *verbOverlay
 	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
 	noticeDrops store.NoticeDrops
+	// hooks are the org's active outbound webhook subscriptions, read once per unit of work (contract 0092)
+	hooks *[]WebhookSub
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -480,7 +485,10 @@ func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error
 		m["via"], m["device"] = "device", d.Code
 		data = m
 	}
-	return store.Audit(o.ctx, o.tx, o.actor.Org, o.actor.ID, "record."+opName, m.Name+"/"+fmt.Sprint(rec["name"]), summary, data)
+	if err := store.Audit(o.ctx, o.tx, o.actor.Org, o.actor.ID, "record."+opName, m.Name+"/"+fmt.Sprint(rec["name"]), summary, data); err != nil {
+		return err
+	}
+	return o.webhookRecord(m, rec, opName) // outbound webhooks (contract 0092 §2)
 }
 
 func (e *Engine) model(name string) (*meta.Model, error) {

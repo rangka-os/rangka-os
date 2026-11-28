@@ -171,8 +171,9 @@ step is high risk for that reason (§11).
 
 ### 5. Filter
 
-`filter` is CEL over the redacted record's fields (top level), `record`, `op`, `model`, and for custom events `event`
-and `values`. It is a **restricted subset**: literals, field and member access, lists, `!`, `-`, the comparison and
+`filter` is CEL over the redacted record's fields (top level), `record`, `op` and `model`. It applies to record events
+only: a custom event is named explicitly, and its `emit` step's `if:` decides when it fires. It is a **restricted
+subset**: literals, field and member access, lists, `!`, `-`, the comparison and
 arithmetic operators, `&&`, `||`, `in`, `? :` and `has()`. No function or method calls and no macros (`all`, `exists`,
 `map`, `filter`), at most **1,000 characters**. The cost of such an expression is linear in its length and the record,
 so it can run inside every write. A filter that fails at run time (a missing field) does not match.
@@ -228,16 +229,16 @@ Only the org's owner reaches these routes, by session or by an API token of an o
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/v1/webhooks` | `{data: [subscription], events: [{event, label}]}`: both sources; `events` lists what can be subscribed (installed models × ops, custom events of installed flows) |
-| POST | `/api/v1/webhooks` | `{label, url, events, filter?, role, rate_per_minute?}` → 201 `{…subscription, secret}`; the only time the secret is shown |
+| GET | `/api/v1/webhooks` | `{data: [subscription], catalogue: {models: [{name, label, ops}], custom: [{name, event, flows}]}, roles, secrets_ready}`: both sources; `catalogue` is what can be subscribed (installed models with their ops, the `emit` names of installed flows) |
+| POST | `/api/v1/webhooks` | `{label?, url, events, filter?, role, rate_per_minute?, enabled?}` → 201 `{…subscription, secret_value}`; the only time the secret is shown |
 | GET | `/api/v1/webhooks/{id}` | one subscription |
 | PATCH | `/api/v1/webhooks/{id}` | any of `label, url, events, filter, role, rate_per_minute, enabled`; a declared one takes only `enabled` (else 409 `webhook_declared`) |
-| DELETE | `/api/v1/webhooks/{id}` | 204; a declared one: 409 `webhook_declared`. Its queued deliveries end `skipped` |
-| POST | `/api/v1/webhooks/{id}/secret` | rotate (or, for a declared one, activate) → `{secret, previous_valid_until}` |
-| POST | `/api/v1/webhooks/{id}/test` | queues a `webhook:test` delivery → 202 `{delivery}` |
+| DELETE | `/api/v1/webhooks/{id}` | 204; removes its log too, and jobs still queued for it do nothing. A declared one: 409 `webhook_declared` |
+| POST | `/api/v1/webhooks/{id}/secret` | rotate (or, for a declared one, activate) → `{id, secret_value, previous_valid_until}` |
+| POST | `/api/v1/webhooks/{id}/test` | queues a `webhook:test` delivery → 202 `{delivery}`. One attempt, sent even while the subscription is disabled (to check a receiver before turning it on), never counted for §8. Needs a secret (409 `webhook_no_secret`) |
 | GET | `/api/v1/webhooks/{id}/deliveries` | newest first, `?status=&limit=` (≤ 200) |
 | GET | `/api/v1/webhooks/{id}/deliveries/{msg}` | one delivery with its payload and attempts |
-| POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | queues the same payload again with the same `id` → 202 |
+| POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | queues the same payload again with the same `id` and 8 fresh attempts → 202; 409 `webhook_delivery_pending` while it still runs, 409 `webhook_inactive` when the subscription is not active |
 
 A subscription: `{id, source: api|site, name, label, url (query values ***), events, filter, role, rate_per_minute,
 enabled, active, disabled_reason, consecutive_failures, secret: {set, created_at, previous_valid_until}, last_delivery:

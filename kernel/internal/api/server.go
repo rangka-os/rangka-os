@@ -397,6 +397,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/test", a(s.getConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/test", a(s.postConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/confirm-writes", a(s.postConnectorConfirmWrites))
+	// outbound webhooks (contract 0092 §9): owner only
+	mux.HandleFunc("GET /api/v1/webhooks", a(s.listWebhooks))
+	mux.HandleFunc("POST /api/v1/webhooks", a(s.createWebhook))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}", a(s.getWebhook))
+	mux.HandleFunc("PATCH /api/v1/webhooks/{id}", a(s.patchWebhook))
+	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", a(s.deleteWebhook))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/secret", a(s.rotateWebhookSecret))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", a(s.testWebhook))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries", a(s.listWebhookDeliveries))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries/{msg}", a(s.getWebhookDelivery))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/deliveries/{msg}/redeliver", a(s.redeliverWebhook))
 	// member API (contract 0043): API tokens with members:write only
 	mux.HandleFunc("GET /api/v1/members/options", a(s.memberOptions)) // contract 0056 §3
 	mux.HandleFunc("PUT /api/v1/members/{upstream}/{subject}", a(s.putMember))

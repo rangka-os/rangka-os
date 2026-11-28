@@ -97,6 +97,10 @@ type Server struct {
 	API      *api.Server
 	// Connectors runs connector actions and webhooks (contract 0002 §A).
 	Connectors *connectors.Runtime
+	// webhookClients dial outbound webhooks through the owner egress policy (contract 0092 §7); webhookPolicy holds
+	// the attempts, the automatic disable and the waits (tests shorten them).
+	webhookClients *connectors.OwnerClients
+	webhookPolicy  WebhookPolicy
 	// mailControl is the egress policy's dial hook for notify.email SMTP connections (nil: open).
 	mailControl func(network, address string, c syscall.RawConn) error
 	// NoticeHost posts notices to the host that runs this kernel (contract 0066 §3); nil without
@@ -526,6 +530,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers[engine.NotifyEmailJob] = s.runNotifyEmailJob
 	s.mailControl = egress.Control()
 	s.Queue.Handlers["poll"] = s.runPollJob
+	// outbound webhooks (contract 0092): record events and emit steps queue "webhook" jobs
+	s.webhookClients, s.webhookPolicy = egress.ForOwner(), defaultWebhookPolicy()
+	s.Queue.Handlers[engine.WebhookJob] = s.runWebhookJob
+	e.Webhooks = true
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
 	e.CallEnvironment = callEnvironment

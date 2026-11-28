@@ -541,7 +541,7 @@ func stepModel(st map[string]any, vars map[string]string) string {
 	return ""
 }
 
-var stepVerbs = []string{"find", "find_all", "create", "update", "notify", "call"}
+var stepVerbs = []string{"find", "find_all", "create", "update", "notify", "call", "emit"}
 
 func stepDetail(st map[string]any) string {
 	for _, v := range stepVerbs {

@@ -922,3 +922,81 @@ alter table rk_oauth_connections enable row level security;
 alter table rk_oauth_connections force row level security;
 drop policy if exists rk_org on rk_oauth_connections;
 create policy rk_org on rk_oauth_connections using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- outbound webhooks (contract 0092): one row per subscription and org. Owner-created ones (wh_<hex>) hold their
+-- settings; a declared one (site.<name>, system.rk webhooks) gets its row when the org's owner activates it and reads
+-- its settings from system.rk. The signing secret is sealed with the org's data key (rk_org_keys), never in the clear;
+-- prev_* is the replaced secret, which still signs until prev_until (§3).
+create table if not exists rk_webhooks (
+  id                   text not null,
+  org_id               text not null,
+  source               text not null default 'api',   -- api | site
+  name                 text not null default '',      -- a declared one's name
+  label                text not null default '',
+  url                  text not null default '',
+  events               jsonb not null default '[]',
+  filter               text not null default '',
+  role                 text not null default '',
+  rate_per_minute      int not null default 60,
+  enabled              boolean not null default true,
+  disabled_reason      text not null default '',      -- '' | owner | failures
+  consecutive_failures int not null default 0,
+  secret_ct            bytea,
+  secret_nonce         bytea,
+  secret_dek           text,
+  secret_version       int not null default 0,
+  secret_at            timestamptz,
+  prev_ct              bytea,
+  prev_nonce           bytea,
+  prev_dek             text,
+  prev_version         int,
+  prev_until           timestamptz,
+  created_by           text not null default '',
+  created_at           timestamptz not null default now(),
+  updated_at           timestamptz not null default now(),
+  primary key (org_id, id)
+);
+-- one row per delivery (msg_<hex>, the webhook-id header): the body exactly as signed, the state and the scrubbed
+-- attempts (§10). Rows older than 30 days are removed by the delivery job.
+create table if not exists rk_webhook_deliveries (
+  id            text not null,
+  org_id        text not null,
+  webhook_id    text not null,
+  type          text not null,
+  model         text not null default '',
+  record        text not null default '',
+  body          text not null,
+  status        text not null default 'pending',   -- pending, retrying, delivered, failed, skipped, simulated
+  attempts      int not null default 0,
+  attempt_log   jsonb not null default '[]',
+  last_code     int,
+  last_error    text not null default '',
+  last_response text not null default '',
+  test          boolean not null default false,
+  event_at      timestamptz not null,
+  created_at    timestamptz not null default now(),
+  next_at       timestamptz,
+  finished_at   timestamptz,
+  primary key (org_id, id)
+);
+create index if not exists rk_webhook_deliveries_wh_idx on rk_webhook_deliveries (org_id, webhook_id, created_at desc);
+create index if not exists rk_webhook_deliveries_at_idx on rk_webhook_deliveries (created_at);
+-- attempts per subscription and minute (§8)
+create table if not exists rk_webhook_rate (
+  org_id     text not null,
+  webhook_id text not null,
+  minute     timestamptz not null,
+  n          int not null default 0,
+  primary key (org_id, webhook_id, minute)
+);
+alter table rk_webhooks enable row level security;
+alter table rk_webhooks force row level security;
+drop policy if exists rk_org on rk_webhooks;
+create policy rk_org on rk_webhooks using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_webhook_deliveries enable row level security;
+alter table rk_webhook_deliveries force row level security;
+drop policy if exists rk_org on rk_webhook_deliveries;
+create policy rk_org on rk_webhook_deliveries using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_webhook_rate enable row level security;
+alter table rk_webhook_rate force row level security;
+drop policy if exists rk_org on rk_webhook_rate;
+create policy rk_org on rk_webhook_rate using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

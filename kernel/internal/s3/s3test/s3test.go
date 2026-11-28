@@ -1,5 +1,6 @@
 // Package s3test is an in-process S3-compatible server for tests: path-style and virtual-host addressing, SigV4
-// header signatures and payload hashes checked, PUT, ranged GET, HEAD, DELETE, ListObjectsV2 and multipart uploads.
+// header signatures and payload hashes checked, PUT (with If-None-Match: *), ranged GET, HEAD, DELETE,
+// ListObjectsV2 and multipart uploads.
 // It needs no network beyond loopback and no container (contract 0097 §7).
 //
 // Its signature check is written apart from the client's signer (from the wire request, with its own encoding), so
@@ -43,6 +44,9 @@ type Server struct {
 	LoseReply func(r *http.Request) bool
 	// Stall, when it returns a channel, sends the first 10 bytes of a GET body and then waits for the channel.
 	Stall func(r *http.Request) <-chan struct{}
+	// NoConditional answers 501 NotImplemented to a PUT with If-None-Match, as a store without conditional writes
+	// does; otherwise If-None-Match: * on an existing key answers 412 PreconditionFailed.
+	NoConditional bool
 
 	mu      sync.Mutex
 	buckets map[string]map[string]*Object
@@ -246,6 +250,16 @@ func (s *Server) serveReal(rw http.ResponseWriter, r *http.Request) {
 		delete(s.uploads, q.Get("uploadId"))
 		w.WriteHeader(204)
 	case r.Method == http.MethodPut:
+		if inm := r.Header.Get("If-None-Match"); inm != "" {
+			if s.NoConditional {
+				xmlError(w, 501, "NotImplemented", "A header you provided implies functionality that is not implemented")
+				return
+			}
+			if _, ok := objs[key]; ok && inm == "*" {
+				xmlError(w, 412, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+				return
+			}
+		}
 		objs[key] = &Object{Data: body, Header: objectHeader(r.Header), Modified: time.Now().UTC()}
 		sum := md5.Sum(body)
 		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)

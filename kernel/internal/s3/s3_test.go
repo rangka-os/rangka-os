@@ -444,3 +444,42 @@ func TestUploadCompleteReplyLost(t *testing.T) {
 		t.Fatal("object missing")
 	}
 }
+
+func TestPutIfAbsent(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	c := client(t, srv, "path")
+	ctx := context.Background()
+	put := func(data string) error {
+		return c.PutIfAbsent(ctx, "files/.rangka-owner", strings.NewReader(data), int64(len(data)), hexsum([]byte(data)), s3.PutHeaders{})
+	}
+	if err := put("first"); err != nil {
+		t.Fatal(err)
+	}
+	if log := srv.Log(); log[0].Header.Get("If-None-Match") != "*" {
+		t.Fatalf("no If-None-Match: %v", log[0].Header)
+	}
+	err := put("second")
+	if !errors.Is(err, s3.ErrExists) || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second put: %v", err)
+	}
+	if o, _ := srv.Object("rangka", "files/.rangka-owner"); string(o.Data) != "first" {
+		t.Fatalf("overwritten: %q", o.Data)
+	}
+	// a reply lost after the write: the retry finds the key taken, which the caller resolves by reading it
+	lost := false
+	srv.LoseReply = func(r *http.Request) bool {
+		if r.Method != http.MethodPut || lost {
+			return false
+		}
+		lost = true
+		return true
+	}
+	if err := c.PutIfAbsent(ctx, "files/other", strings.NewReader("x"), 1, hexsum([]byte("x")), s3.PutHeaders{}); !errors.Is(err, s3.ErrExists) {
+		t.Fatalf("lost reply: %v", err)
+	}
+	srv.LoseReply = nil
+	srv.NoConditional = true
+	if err := put("third"); !errors.Is(err, s3.ErrConditionalUnsupported) {
+		t.Fatalf("no conditional writes: %v", err)
+	}
+}

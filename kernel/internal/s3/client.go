@@ -77,9 +77,18 @@ func (e *Error) Error() string {
 	return s
 }
 
-// Is makes a missing object match fs.ErrNotExist (os.ErrNotExist); a missing bucket does not.
+// Is makes a missing object match fs.ErrNotExist (os.ErrNotExist), a missing bucket does not; a refused
+// conditional write matches ErrExists, an unsupported one ErrConditionalUnsupported.
 func (e *Error) Is(target error) bool {
-	return target == fs.ErrNotExist && e.Status == http.StatusNotFound && (e.Code == "" || e.Code == "NoSuchKey" || e.Code == "NotFound")
+	switch target {
+	case fs.ErrNotExist:
+		return e.Status == http.StatusNotFound && (e.Code == "" || e.Code == "NoSuchKey" || e.Code == "NotFound")
+	case ErrExists:
+		return e.Status == http.StatusPreconditionFailed || e.Status == http.StatusConflict && e.Code == "ConditionalRequestConflict"
+	case ErrConditionalUnsupported:
+		return e.Status == http.StatusNotImplemented
+	}
+	return false
 }
 
 // Auth reports whether the store refused the credentials or the signature.
@@ -328,10 +337,32 @@ func (c *Client) putHeaders(h PutHeaders) http.Header {
 // Put writes size bytes of body under key. sum is the hex SHA-256 of those bytes: it is signed, so the store
 // refuses bytes that do not match it.
 func (c *Client) Put(ctx context.Context, key string, body io.ReadSeeker, size int64, sum string, h PutHeaders) error {
+	return c.put(ctx, key, body, size, sum, h, false)
+}
+
+// ErrExists matches the error of PutIfAbsent when the key already holds an object (412 PreconditionFailed, or 409
+// ConditionalRequestConflict when another conditional write of the key is in flight).
+var ErrExists = errors.New("s3: the object already exists")
+
+// ErrConditionalUnsupported matches the error of PutIfAbsent when the store does not implement conditional writes
+// (501 NotImplemented).
+var ErrConditionalUnsupported = errors.New("s3: the store does not support conditional writes")
+
+// PutIfAbsent is Put with If-None-Match: *: the store writes the object only when the key holds none, atomically
+// (AWS S3 since 2024, MinIO, R2). Otherwise the error matches ErrExists. A store that ignores the header writes
+// anyway; one that refuses it answers an error matching ErrConditionalUnsupported.
+func (c *Client) PutIfAbsent(ctx context.Context, key string, body io.ReadSeeker, size int64, sum string, h PutHeaders) error {
+	return c.put(ctx, key, body, size, sum, h, true)
+}
+
+func (c *Client) put(ctx context.Context, key string, body io.ReadSeeker, size int64, sum string, h PutHeaders, ifAbsent bool) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
 	hdr := c.putHeaders(h)
+	if ifAbsent {
+		hdr.Set("If-None-Match", "*")
+	}
 	resp, err := c.do(ctx, "PUT", key, func() (*http.Request, error) {
 		return c.request(ctx, http.MethodPut, key, nil, body, size, sum, hdr)
 	}, http.StatusOK)

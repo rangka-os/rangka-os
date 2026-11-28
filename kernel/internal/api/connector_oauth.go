@@ -160,6 +160,12 @@ func (s *Server) connectorOAuthCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor := Actor(p)
+	// the person must still be allowed to manage the connector's keys (owner or connector_auth, with the roles they hold now):
+	// someone who lost the right after pressing Sambungkan cannot finish. The state stays unconsumed, as for signed_out.
+	if !s.mayManageSecrets(&caller{p: p, actor: actor}) {
+		redirect("", "", "forbidden")
+		return
+	}
 	ctx := pg.WithOrg(r.Context(), actor.Org)
 	res := s.Connectors.ConsentCallback(ctx, r.URL.Query(), actor.Org, actor.ID, s.Auth.Issuer)
 	if res.Err != nil {

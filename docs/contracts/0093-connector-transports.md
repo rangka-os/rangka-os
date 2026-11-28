@@ -62,7 +62,8 @@ blob as for many. CEL reads odd names with brackets: `response.EnumerationResult
 - **Safety.** A document with a `<!DOCTYPE` (or any other `<!` declaration) is refused: there are no DTDs, so no
   external entities (XXE) and no entity expansion (billion laughs). Only the five predefined entities and character
   references are decoded. The declared encoding must be UTF-8, US-ASCII or ISO-8859-1. At most 1 MiB of answer is
-  read (as today), 64 levels of nesting and 20,000 elements and attributes in all; more is `response_xml`.
+  read (as today), 64 levels of nesting and 20,000 elements and attributes in all; more is `response_xml`. One leading
+  UTF-8 byte order mark is skipped (some SOAP stacks send one).
 
 ### 3. SOAP
 ```yaml
@@ -93,8 +94,11 @@ blob as for many. CEL reads odd names with brackets: `response.EnumerationResult
 - With `soap`, `request.body` and `request.encoding` are not allowed, the method is POST, and `response` is `soap`
   (implied; anything else is `soap_invalid`). `response: soap` also works without `request.soap`, for an envelope
   written whole with 0083's `encoding: xml`.
-- **The answer** must be an `Envelope`; `response` is the map of `Body`'s child elements.
-- **Faults.** A `Body` holding a `Fault`, at any HTTP status, fails the call with `soap_fault: <code>: <reason>`
+- **The answer** must be an `Envelope` in a SOAP envelope namespace (`http://schemas.xmlsoap.org/soap/envelope/`
+  for 1.1, `http://www.w3.org/2003/05/soap-envelope` for 1.2; the declared version's when the action has
+  `request.soap`), with exactly one `Body` in the same namespace; `response` is the map of `Body`'s child elements.
+- **Faults.** A `Body` holding a `Fault` in the envelope's namespace as a direct child (a vendor's own `Fault`
+  element, one nested in data or in the Header is data), at any HTTP status, fails the call with `soap_fault: <code>: <reason>`
   (scrubbed, cut to 4 KB). The code is SOAP 1.1 `faultcode`, or SOAP 1.2 `Code/Value` with its `Subcode/Value`s
   joined with `/`; the reason is `faultstring` or the first `Reason/Text`; the text of `detail` (`Detail`) follows,
   cut to 500 characters. A fault is retried, within the action's `retry.max`, when its code's local name is
@@ -149,8 +153,11 @@ triggers:
   today (`retry.on`).
 - **Pages.** A poll's `next:` over a GraphQL action is always a page value bound as `page` for `input:`: never read
   as a URL or path, never turned into a number (a cursor such as `/xyz=` or `12` stays text).
-- **Reads and writes.** For 0033 §4 a GraphQL action is a read when its document has no `mutation` operation, and a
-  write otherwise (a SOAP action is always a write).
+- **Reads and writes.** For 0033 §4 a GraphQL action is a read only when every top-level operation of its document is
+  clearly a `query` (named, or the `{...}` shorthand; fragments may sit beside them). A mutation, a subscription, or
+  anything the scanner cannot read with certainty (an unterminated string, unbalanced brackets, a type definition,
+  an empty document) is a write: the scanner fails closed. Comments end at LF or CR, as GraphQL's line terminators
+  do, so `# list\rmutation {...}` is a mutation. A SOAP action is always a write.
 - Persisted queries, batching, subscriptions and the multipart upload spec are out of scope.
 
 ### 5. `retry.codes`
@@ -211,12 +218,13 @@ Every value of `sftp:` is a template over `{auth.x}` and `{settings.x}`, or a li
   12-hex SHA-256 prefixes of `name|size|modified` of the files seen that are still there, so a file replaced with new
   content is new again. With `baseline: true` and no cursor the first poll records what is there and gives nothing.
   `min_age` skips files modified less than that many seconds ago (a vendor still writing). A folder with more than
-  5,000 entries is `sftp_too_large`: move processed files away (`move` after `get`).
+  5,000 entries, or whose listing is over 8 MiB, is `sftp_too_large`: the listing is read as it streams and cut
+  off there, never read to the end. Move processed files away (`move` after `get`).
 - **move** fails when `to` exists (`sftp_exists`); when `from` is gone and `to` exists the answer is
   `already: true` (a retry). **delete** removes one file; a missing file answers `already: true`.
 
 **Paths.** An input path is relative to `root` (the login folder when `root` is empty): 1–1024 bytes of text, no
-NUL or control character, no `\`, not starting with `/`, no `..` segment; `.` only as a `list` folder. Anything else
+control character (C0, DEL, C1) or bidi control (U+200E/F, U+202A–U+202E, U+2066–U+2069, U+061C), no `\`, not starting with `/`, no `..` segment; `.` only as a `list` folder. Anything else
 is `sftp_path` (not retried). `root` comes from the connector, may be absolute, and may not hold `..`. The account's
 chroot on the server is the real fence: the kernel cannot see the server's links. An attachment's file name is the
 remote base name made safe (`files.SafeFilename`).
@@ -235,12 +243,16 @@ remote base name made safe (`files.SafeFilename`).
   `connector_needs_auth`.
 - **Credentials.** Exactly one of `password` and `private_key`, each exactly `{auth.<secret field>}`; `passphrase`
   (same form) only with `private_key`. Keys are PEM (OpenSSH, PKCS#1, PKCS#8, SEC1): Ed25519, ECDSA, RSA of 2048
-  bits or more. A key that does not parse is `sftp_config`; a refused login is `sftp_auth` (not retried). A secret
+  bits or more. A key that does not parse is `sftp_config`. A refused login is `connector_needs_auth` with
+  `sftp_auth` in the message, never retried (repeated wrong logins lock bank accounts): x/crypto gives no error type
+  for it, so once the pinned host key was accepted, any failure of the handshake counts as the login.
+  Keyboard-interactive is answered only when every prompt asks for a password with echo off; another prompt (a
+  one-time code) is refused and never gets the password. A secret
   field anywhere else in `sftp:` is `secret_misplaced`.
 - `hosts:` is optional, as for mail: when it is declared (a company connector must, 0033 §2) the rendered `host` must
   be in it, else `secret_host_refused`.
 
-**Errors and retries.** `connector_needs_auth`, `sftp_config`, `sftp_host_key`, `sftp_auth`, `sftp_path`,
+**Errors and retries.** `connector_needs_auth` (also a refused login), `sftp_config`, `sftp_host_key`, `sftp_path`,
 `sftp_input`, `sftp_not_found`, `sftp_exists`, `sftp_permission`, `sftp_too_large`, `egress_refused` and
 `secret_host_refused` are not retried. Network errors, timeouts and other server failures are `call_failed`,
 retried by `retry:`. `put`, `move` and `delete` answer `already: true` on a retry that finds the work done, so a job
@@ -272,6 +284,7 @@ nothing: calls are simulated.
   `{auth.<secret field>}`; `passphrase` without `private_key`.
 - `sftp_host_key` (error): no `host_key`; a literal entry that is neither `SHA256:<43 base64 characters>` nor a
   public key line of a known type.
+- `sftp_root` (error): a `..` segment in `sftp.root`.
 
 ### 8. Merging with 0083 and 0087
 Merge order: 0083 (`feat/connector-request-bodies`), 0087 (`feat/connector-small-gaps`), then this branch, rebased.

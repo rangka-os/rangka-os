@@ -83,4 +83,4 @@ triggers:
 ```
 
 Validator codes: `response_format`, `soap_invalid`, `graphql_invalid`, `sftp_missing`, `sftp_auth`,
-`sftp_host_key`, and `secret_misplaced` for a secret anywhere but the credential fields.
+`sftp_host_key`, `sftp_root`, and `secret_misplaced` for a secret anywhere but the credential fields.

@@ -41,6 +41,8 @@ type Server struct {
 	// LoseReply, when it returns true, serves the request and then answers 500 instead of the real reply (a reply
 	// lost on the way back).
 	LoseReply func(r *http.Request) bool
+	// Stall, when it returns a channel, sends the first 10 bytes of a GET body and then waits for the channel.
+	Stall func(r *http.Request) <-chan struct{}
 
 	mu      sync.Mutex
 	buckets map[string]map[string]*Object
@@ -276,9 +278,24 @@ func (s *Server) serveReal(rw http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		// stored data is never changed in place: send it without the lock, so a slow reader blocks no one
+		var stall <-chan struct{}
+		if s.Stall != nil && r.Method == http.MethodGet {
+			stall = s.Stall(r)
+		}
 		s.mu.Unlock()
 		w.WriteHeader(status)
 		if r.Method == http.MethodGet {
+			if stall != nil && len(data) > 10 {
+				w.Write(data[:10])
+				if f, ok := w.ResponseWriter.(http.Flusher); ok {
+					f.Flush()
+				}
+				select {
+				case <-stall:
+				case <-r.Context().Done():
+				}
+				data = data[10:]
+			}
 			w.Write(data)
 		}
 		s.mu.Lock()

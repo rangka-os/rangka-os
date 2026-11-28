@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0093 §6: sftp_auth (both credentials, a plain password field), sftp_host_key
+# (an MD5 fingerprint), secret_misplaced (the secret in the user name) and response on an sftp action
+name: sftp_bad
+label: {id: SFTP bad}
+summary: {id: Server SFTP dengan kunci dan kata sandi yang salah tempat.}
+version: 1.0.0
+auth:
+  type: basic
+  fields:
+    - {name: host}
+    - {name: plain_pw}
+    - {name: key, secret: true}
+sftp:
+  host: '{auth.host}'
+  username: 'u-{auth.key}'
+  password: '{auth.plain_pw}'
+  private_key: '{auth.key}'
+  host_key: 'MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48, SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU'
+actions:
+  - {name: list_files, sftp: list, response: xml}

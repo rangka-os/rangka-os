@@ -2015,6 +2015,165 @@ def check_request_bodies(rep, p, cn, c):
             misplaced("body", "the body", uses(body))
 
 
+def graphql_operations(doc):
+    """The operation keywords at the top level of a GraphQL document (kernel meta.GraphQLOperations): query, mutation,
+    subscription; a bare selection set is a query. Comments and strings are skipped."""
+    out, depth, i, n = set(), 0, 0, len(doc)
+    while i < n:
+        c = doc[i]
+        if c == "#":
+            while i < n and doc[i] != "\n":
+                i += 1
+        elif doc.startswith('"""', i):
+            end = doc.find('"""', i + 3)
+            if end < 0:
+                return out
+            i = end + 3
+        elif c == '"':
+            i += 1
+            while i < n and doc[i] != '"' and doc[i] != "\n":
+                if doc[i] == "\\":
+                    i += 1
+                i += 1
+            i += 1
+        elif c in "{([":
+            if c == "{" and depth == 0 and not out:
+                out.add("query")
+            depth += 1
+            i += 1
+        elif c in "})]":
+            depth -= 1
+            i += 1
+        elif c == "_" or "a" <= c <= "z" or "A" <= c <= "Z":
+            j = i
+            while j < n and (doc[j] == "_" or "a" <= doc[j] <= "z" or "A" <= doc[j] <= "Z" or "0" <= doc[j] <= "9"):
+                j += 1
+            if depth == 0 and doc[i:j] in ("query", "mutation", "subscription"):
+                out.add(doc[i:j])
+            i = j
+        else:
+            i += 1
+    return out
+
+
+EXACT_AUTH = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}")
+ANY_PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\}")
+GQL_PLACEHOLDER = re.compile(r"\{(input|auth|settings)\.[a-z_][a-z0-9_]*\}")
+XML_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*")
+NS_PREFIX = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+HOST_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}=?")
+HOST_KEY_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,2}( .*)?", re.S)
+
+
+def check_transports(rep, p, c):
+    """Contract 0093 §7: response:, request.soap, request.graphql and the sftp: block with its actions."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
+
+    def used(x):
+        return [n for n in secret if any("{auth." + n + "}" in t for t in _strings(x))]
+
+    def exact_secret(x):
+        m = EXACT_AUTH.fullmatch(x) if isinstance(x, str) else None
+        return bool(m and m.group(1) in secret)
+    block = c.get("sftp") if isinstance(c.get("sftp"), dict) else None
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict):
+            continue
+        name, base = pystr_opt(a.get("name")), f"actions/{i}"
+        is_sftp = isinstance(a.get("sftp"), str)
+        if is_sftp and block is None:
+            rep.add("error", p, base + "/sftp", "sftp_missing", f'action "{name}" is an sftp action but connector {pystr_opt(c.get("name"))} has no sftp: block (contract 0093 §6)')
+        req = a.get("request") if isinstance(a.get("request"), dict) else {}
+        soap = req.get("soap") if isinstance(req.get("soap"), dict) else None
+        gql = req.get("graphql") if isinstance(req.get("graphql"), dict) else None
+        if "response" in a:
+            r = a["response"]
+            fmt, lists = "", []
+            if isinstance(r, str):
+                fmt = r
+            elif isinstance(r, dict):
+                fmt = r.get("format") if isinstance(r.get("format"), str) else ""
+                lists = r.get("lists") if isinstance(r.get("lists"), list) else []
+            if isinstance(a.get("mail"), str) or is_sftp:
+                rep.add("error", p, base + "/response", "response_format", f'action "{name}" is not an HTTP action: response applies to request: actions (contract 0093 §1)')
+            elif soap is not None and fmt != "soap":
+                rep.add("error", p, base + "/response", "response_format", f'action "{name}" has request.soap: its response is soap, not "{fmt}" (contract 0093 §3)')
+            elif lists and fmt == "json":
+                rep.add("error", p, base + "/response/lists", "response_format", f'action "{name}": lists go with response xml or soap (contract 0093 §1)')
+            for j, entry in enumerate(lists):
+                if not (isinstance(entry, str) and XML_PATH.fullmatch(entry)):
+                    rep.add("error", p, f"{base}/response/lists/{j}", "response_format", f'action "{name}": lists entry "{pystr_opt(entry)}" is not a dotted path of element names (contract 0093 §2)')
+        method = req.get("method") if isinstance(req.get("method"), str) else ""
+        has_body_or_enc = "body" in req or "encoding" in req
+        if soap is not None:
+            at = base + "/request/soap"
+            if method.upper() != "POST":
+                rep.add("error", p, base + "/request/method", "soap_invalid", f'action "{name}" sends SOAP: its method must be POST (contract 0093 §3)')
+            if has_body_or_enc:
+                rep.add("error", p, at, "soap_invalid", f'action "{name}" has request.soap: leave out request.body and request.encoding (contract 0093 §3)')
+            nss = soap.get("namespaces") if isinstance(soap.get("namespaces"), dict) else {}
+            for k in sorted(nss):
+                val = nss[k] if isinstance(nss[k], str) else ""
+                if not NS_PREFIX.fullmatch(k) or k in ("soap", "wsse", "wsu") or k.lower().startswith("xml"):
+                    rep.add("error", p, f"{at}/namespaces/{k}", "soap_invalid", f'action "{name}": namespace prefix "{k}" is reserved or malformed (contract 0093 §3)')
+                elif ANY_PLACEHOLDER.search(val):
+                    rep.add("error", p, f"{at}/namespaces/{k}", "soap_invalid", f'action "{name}": namespace {k} is a literal URI, without placeholders (contract 0093 §3)')
+            act = soap.get("action")
+            if isinstance(act, str):
+                bad = '"' in act or any(not re.fullmatch(r"settings\.[a-z_][a-z0-9_]*", m) for m in ANY_PLACEHOLDER.findall(act))
+                if bad:
+                    rep.add("error", p, at + "/action", "soap_invalid", f'action "{name}": soap.action is a literal or {{settings.x}}, without a quote (contract 0093 §3)')
+            sec = soap.get("security") if isinstance(soap.get("security"), dict) else {}
+            if "password" in sec and not exact_secret(sec["password"]):
+                rep.add("error", p, at + "/security/password", "soap_invalid", f'action "{name}": soap.security.password must be {{auth.<field>}} of a secret auth field, not "{pystr_opt(sec["password"])}" (contract 0093 §3)')
+            for k in ("action", "namespaces", "header", "body"):
+                if used(soap.get(k)):
+                    rep.add("error", p, f"{at}/{k}", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(soap.get(k)))} in soap.{k}: only soap.security.password may carry it (contract 0093 §3)')
+            if used(sec.get("username")):
+                rep.add("error", p, at + "/security/username", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(sec.get("username")))} in soap.security.username: only soap.security.password may carry it (contract 0093 §3)')
+        if gql is not None:
+            at = base + "/request/graphql"
+            if method.upper() != "POST":
+                rep.add("error", p, base + "/request/method", "graphql_invalid", f'action "{name}" sends GraphQL: its method must be POST (contract 0093 §4)')
+            if has_body_or_enc:
+                rep.add("error", p, at, "graphql_invalid", f'action "{name}" has request.graphql: leave out request.body and request.encoding (contract 0093 §4)')
+            q = gql.get("query") if isinstance(gql.get("query"), str) else ""
+            if not q.strip():
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": graphql.query is empty (contract 0093 §4)')
+            elif GQL_PLACEHOLDER.search(q):
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": graphql.query is sent as written; pass {GQL_PLACEHOLDER.search(q).group(0)} in variables (contract 0093 §4)')
+            elif "subscription" in graphql_operations(q):
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": a subscription is not supported; poll a query instead (contract 0093 §4)')
+            for k in ("query", "variables"):
+                if used(gql.get(k)):
+                    rep.add("error", p, f"{at}/{k}", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(gql.get(k)))} in graphql.{k}: send it in a header (contract 0093 §4)')
+    if block is None:
+        return
+    has_pw, has_key, has_pass = "password" in block, "private_key" in block, "passphrase" in block
+    if not has_pw and not has_key:
+        rep.add("error", p, "sftp", "sftp_auth", "sftp needs password or private_key (contract 0093 §6)")
+    elif has_pw and has_key:
+        rep.add("error", p, "sftp", "sftp_auth", "sftp has both password and private_key: use one (contract 0093 §6)")
+    if has_pass and not has_key:
+        rep.add("error", p, "sftp/passphrase", "sftp_auth", "sftp.passphrase goes with private_key (contract 0093 §6)")
+    for k in ("password", "private_key", "passphrase"):
+        if k in block and not exact_secret(block[k]):
+            rep.add("error", p, "sftp/" + k, "sftp_auth", f'sftp.{k} must be {{auth.<field>}} of a secret auth field, not "{pystr_opt(block[k])}" (contract 0093 §6)')
+    if "host_key" not in block:
+        rep.add("error", p, "sftp", "sftp_host_key", "sftp.host_key is required: pin the server's key, there is no trust on first use (contract 0093 §6)")
+    elif isinstance(block["host_key"], str) and not ANY_PLACEHOLDER.search(block["host_key"]):
+        for e in re.split(r"[,\n\r]", block["host_key"]):
+            e = e.strip()
+            if e and not HOST_FINGERPRINT.fullmatch(e) and not HOST_KEY_LINE.fullmatch(e):
+                rep.add("error", p, "sftp/host_key", "sftp_host_key", f'sftp.host_key entry "{e}" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)')
+    for k in sorted(block):
+        if k in ("password", "private_key", "passphrase"):
+            continue
+        if used(block[k]):
+            rep.add("error", p, "sftp/" + k, "secret_misplaced", f'sftp.{k} names secret {", ".join(used(block[k]))}: only sftp.password, private_key and passphrase may carry it (contract 0093 §6)')
+
+
 def check_poll_triggers(rep, p, c):
     """Contract 0002 §A.1: a trigger with via: poll names one of the connector's actions."""
     actions = [a.get("name") for a in c.get("actions") or [] if isinstance(a, dict)]
@@ -2511,6 +2670,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
             check_request_bodies(rep, p, cn, c)
+            check_transports(rep, p, c)
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)

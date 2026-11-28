@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# sftp_missing: an sftp action in a connector without an sftp: block (contract 0093 §6)
+name: sftp_orphan
+label: {id: SFTP orphan}
+summary: {id: Aksi SFTP tanpa server.}
+version: 1.0.0
+auth:
+  type: basic
+  fields:
+    - {name: password, secret: true}
+actions:
+  - {name: put_file, sftp: put}

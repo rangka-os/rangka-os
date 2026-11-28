@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0093: response_format, soap_invalid, graphql_invalid and secret_misplaced on SOAP and GraphQL actions
+name: transports_bad
+label: {id: Transports bad}
+summary: {id: Aksi SOAP dan GraphQL yang salah bentuk.}
+version: 1.0.0
+hosts: [erp.example.com]
+auth:
+  type: token
+  fields:
+    - {name: username}
+    - {name: password, secret: true}
+    - {name: plain_pw}
+actions:
+  - name: soap_get
+    request:
+      method: GET
+      url: https://erp.example.com/soap
+      body: {a: 1}
+      soap:
+        action: 'urn:{input.op}"'
+        namespaces: {soap: 'urn:x', wsse2: 'urn:{settings.ns}', xmlfoo: 'urn:y'}
+        body: '<a>{auth.password}</a>'
+        security: {username: 'u-{auth.password}', password: '{auth.plain_pw}'}
+    response: xml
+  - name: gql_get
+    request:
+      method: GET
+      url: https://erp.example.com/graphql
+      body: {x: 1}
+      graphql:
+        query: 'query { order(id: "{input.id}") { id } }'
+        variables: {token: '{auth.password}'}
+  - name: gql_empty
+    request:
+      method: POST
+      url: https://erp.example.com/graphql
+      graphql: {query: '  '}
+  - name: gql_sub
+    request:
+      method: POST
+      url: https://erp.example.com/graphql
+      graphql: {query: 'subscription S { orderCreated { id } }'}
+  - name: lists_json
+    request: {method: GET, url: https://erp.example.com/x}
+    response: {format: json, lists: [a.b, 'bad path!']}
+  - name: soap_ok
+    request:
+      method: POST
+      url: https://erp.example.com/soap
+      soap:
+        version: 1.2
+        action: '{settings.soap_action}'
+        namespaces: {m: 'urn:m'}
+        body: '<m:Ping>{input.text}</m:Ping>'
+        security: {username: '{auth.username}', password: '{auth.password}', password_type: digest}
+    response: {format: soap, lists: [PingResponse.Item]}
+  - name: gql_ok
+    request:
+      method: POST
+      url: https://erp.example.com/graphql
+      graphql:
+        query: 'query Q($id: ID!) {order(id: $id) {id}}'
+        variables: {id: '{input.id}'}
+        partial: allow
+    retry: {max: 2, codes: [THROTTLED]}
+settings:
+  - {name: soap_action, default: "'urn:ping'"}

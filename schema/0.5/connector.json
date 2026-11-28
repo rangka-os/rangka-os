@@ -768,7 +768,9 @@
                   "version": {
                     "enum": [
                       "1.1",
-                      "1.2"
+                      "1.2",
+                      1.1,
+                      1.2
                     ],
                     "description": "1.1 (default): text/xml and SOAPAction; 1.2: application/soap+xml with action="
                   },

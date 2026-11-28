@@ -170,6 +170,7 @@ func (v *validator) more() {
 			v.pollTriggers(d, c)
 			v.mail(d, c)
 			v.requestBodies(cn, d, c)
+			v.transports(d, c)
 		}
 	}
 	if v.reg.Site != nil {

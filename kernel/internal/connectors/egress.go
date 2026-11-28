@@ -217,3 +217,39 @@ func (e Egress) Transport() http.RoundTripper {
 func (e Egress) forCompany() Egress {
 	return Egress{Public: true, Allow: e.Allow, Private: e.Private, lookup: e.lookup}
 }
+
+// WithLookup returns e with host names resolved by f instead of DNS (tests: a name that resolves, or re-resolves, to
+// an internal address). The resolved address is still checked on the connection.
+func (e Egress) WithLookup(f func(ctx context.Context, host string) ([]string, error)) Egress {
+	e.lookup = f
+	return e
+}
+
+// OwnerClients makes HTTP clients for addresses an organisation's owner chose (outbound webhooks, contract 0092 §7):
+// always the public policy with the platform's allow-list, as for a company connector, whatever
+// RANGKA_CONNECTOR_EGRESS says; no proxy; redirects are never followed. One pool per base transport.
+type OwnerClients struct {
+	e     Egress
+	cache transportCache
+}
+
+// ForOwner is the policy of e for addresses an organisation's owner chose.
+func (e Egress) ForOwner() *OwnerClients { return &OwnerClients{e: e.forCompany()} }
+
+// Allowed reports whether the policy lets a connection reach ip.
+func (o *OwnerClients) Allowed(ip net.IP) bool { return o.e.Allowed(ip) }
+
+// Client returns base (nil = the default transport) dialling through the policy, with timeout (0 = base's) and
+// without following redirects: a 3xx answer is returned as it is.
+func (o *OwnerClients) Client(base *http.Client, timeout time.Duration) *http.Client {
+	if base == nil {
+		base = &http.Client{}
+	}
+	c := *o.e.guard(base, &o.cache)
+	if timeout > 0 {
+		c.Timeout = timeout
+	}
+	c.Jar = nil
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}

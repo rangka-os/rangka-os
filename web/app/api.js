@@ -622,6 +622,11 @@
     api.pushSubscribe = function (body) { return json("POST", "/api/v1/me/push/devices", body); };
     /** POST /api/v1/me/push/devices/remove {endpoint} → {removed}: forget this browser's subscription. */
     api.pushRemove = function (endpoint) { return json("POST", "/api/v1/me/push/devices/remove", { endpoint: endpoint }); };
+    /** POST /api/v1/me/push/devices/check {endpoint} → {mine}: whether this browser's subscription is the person's here
+     *  (and, when it is, ties it to the current session). */
+    api.pushCheck = function (endpoint) { return json("POST", "/api/v1/me/push/devices/check", { endpoint: endpoint }); };
+    /** DELETE /api/v1/me/push/devices/{id}: remove one of the person's devices. */
+    api.pushDelete = function (id) { return json("DELETE", "/api/v1/me/push/devices/" + encodeURIComponent(id)); };
 
     /* ----- Pengaturan → Tim (contract 0056 §4): the owner's browser session only; 403 for everyone else */
     /** GET /api/v1/team → {managed_by: "kernel" | "host", members: [{user_id, email, full_name, role, outlets, record, access}]}. */

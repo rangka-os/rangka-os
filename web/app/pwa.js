@@ -24,7 +24,10 @@
  *                                start() got the api, the worker is registered, the browser has PushManager and
  *                                Notification, and GET /api/v1/me/push says enabled with webpush available:
  *                                enable asks permission, subscribes with the kernel's VAPID key and registers the
- *                                device; disable unsubscribes and removes it. Otherwise "unsupported".
+ *                                device; disable unsubscribes and removes it. Otherwise "unsupported". The state
+ *                                is "on" only when the kernel confirms this browser's subscription is this person's
+ *                                in this organisation (POST …/devices/check). push.signOut() removes and
+ *                                unsubscribes before the app signs out.
  *
  * The worker is not registered inside a frame (Rangka Cloud embeds the app; the outer page owns that origin's
  * install), without navigator.serviceWorker (plain HTTP on a LAN address, old browsers), or when the page asks
@@ -227,7 +230,12 @@
       if (!info || !info.enabled || !info.webpush || !info.webpush.available || !vapidKey(info.webpush.public_key)) return "unsupported";
       pushKey = info.webpush.public_key;
       if (global.Notification.permission === "denied") return "blocked";
-      return swReg.pushManager.getSubscription().then(function (sub) { return sub && global.Notification.permission === "granted" ? "on" : "off"; });
+      // "on" only when the kernel holds this browser's subscription for this person in this organisation: a shared
+      // browser that someone else subscribed shows "off" (review 18.14b M4)
+      return swReg.pushManager.getSubscription().then(function (sub) {
+        if (!sub || global.Notification.permission !== "granted") return "off";
+        return kernel.pushCheck(sub.endpoint).then(function (r) { return r && r.mine ? "on" : "off"; }, function () { return "off"; });
+      });
     }, function () { return "unsupported"; });
   }
 
@@ -258,6 +266,17 @@
         return kernel.pushRemove(ep).then(function () { return "off"; }, function () { return "off"; });
       });
     }).then(null, function () { return "off"; });
+  }
+
+  /** Before signing out: forget this browser's subscription on the kernel and in the browser, so the next person on
+   *  this browser never gets the previous person's notices (review 18.14b M4). Resolves either way. */
+  function nativeSignOut() {
+    if (framed() || !kernel || !swReg || !swReg.pushManager) return Promise.resolve();
+    return swReg.pushManager.getSubscription().then(function (sub) {
+      if (!sub) return;
+      var ep = sub.endpoint;
+      return kernel.pushRemove(ep).then(null, function () {}).then(function () { return sub.unsubscribe(); });
+    }).then(function () { pushState = null; changed(); }, function () {});
   }
 
   function pushOp(op) {
@@ -327,7 +346,8 @@
   var push = {
     refresh: function () { return pushOp("state"); },
     enable: function () { return pushOp("enable"); },
-    disable: function () { return pushOp("disable"); }
+    disable: function () { return pushOp("disable"); },
+    signOut: nativeSignOut
   };
 
   RA.pwa = { start: start, state: state, install: install, applyUpdate: applyUpdate, themeColor: themeColor, push: push,

@@ -1366,7 +1366,9 @@
     function logout() {
       onExpired = null;
       if (RA.readCache) RA.readCache.clear();
-      api.logout().then(null, function () {}).then(function () { p.onSignedOut(); });
+      // this browser's push subscription goes first, while the session can still remove it (contract 0098 §5)
+      var forget = RA.pwa && RA.pwa.push && RA.pwa.push.signOut ? RA.pwa.push.signOut() : Promise.resolve();
+      forget.then(null, function () {}).then(function () { return api.logout(); }).then(null, function () {}).then(function () { p.onSignedOut(); });
     }
 
     /* ---------------------------------------------------------------- Ubah (contract 0015) */

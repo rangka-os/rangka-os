@@ -207,6 +207,18 @@
       api.setNoticePrefs(body).then(function (d) { set({ loading: false, data: d, error: null }); ctx.toast("ok", "Pilihan notifikasi disimpan"); },
         function (e) { ctx.toast("bad", "Tidak bisa menyimpan", (e && e.message) || ""); });
     }
+    var ps = useState(null), push = ps[0], setPush = ps[1]; // GET /api/v1/me/push: the person's devices
+    useEffect(function () {
+      var live = true;
+      if (api.pushInfo) api.pushInfo().then(function (x) { if (live) setPush(x); }, function () {});
+      return function () { live = false; };
+    }, []);
+    function removeDevice(id) {
+      api.pushDelete(id).then(function () {
+        setPush(Object.assign({}, push, { devices: (push.devices || []).filter(function (x) { return x.id !== id; }) }));
+        ctx.toast("ok", "Perangkat dihapus", "Notifikasi push tidak lagi dikirim ke perangkat itu.");
+      }, function (e) { ctx.toast("bad", "Tidak bisa menghapus", (e && e.message) || ""); });
+    }
     var d = s.data || { mail: {}, kinds: [] }, mail = d.mail || {};
     var note = mail.managed_by === "host" ? "Email notifikasi dikirim dan diatur oleh layanan yang menjalankan usaha ini. Semua notifikasi tetap muncul di lonceng aplikasi."
       : !mail.available ? "Email belum disiapkan untuk usaha ini, jadi notifikasi hanya muncul di lonceng aplikasi."
@@ -218,7 +230,22 @@
         h("p", { className: "ap-notice-prefs-note" }, note),
         mail.available && mail.managed_by !== "host" ? d.kinds.map(function (k) {
           return h(R.Switch, { key: k.kind, label: k.label || k.kind, description: "Kirim ke email", checked: !!k.mail, onChange: function (on) { save(k.kind, on); } });
-        }) : null));
+        }) : null),
+      push && push.devices && push.devices.length ? h("section", { className: "ap-card ap-push-devices" },
+        h("h3", null, "Perangkat untuk notifikasi push"),
+        h("p", { className: "ap-notice-prefs-note" }, "Notifikasi push dikirim ke perangkat ini. Hapus perangkat yang tidak kamu kenal atau tidak kamu pakai lagi."),
+        push.devices.map(function (x) { return h(PushDeviceRow, { key: x.id, device: x, onRemove: removeDevice }); })) : null);
+  }
+
+  /** One device of the person (label, where it came from, last delivery) with "Hapus". */
+  function PushDeviceRow(p) {
+    var x = p.device, when = x.last_used_at || x.created_at;
+    var day = global.RangkaAppAPI && global.RangkaAppAPI.tanggal ? global.RangkaAppAPI.tanggal(when) : String(when || "").slice(0, 10);
+    var what = x.kind === "fcm" ? "Aplikasi " + (x.platform || "") : x.host || "Browser";
+    return h("div", { className: "ap-push-device" },
+      h("div", null, h("b", null, x.label || what), h("div", { className: "ap-notice-prefs-note" },
+        what + (x.last_used_at ? " · terakhir terkirim " : " · didaftarkan ") + day + (x.failing ? " · gagal terkirim" : ""))),
+      h(R.Button, { variant: "quiet", onClick: function () { p.onRemove(x.id); } }, "Hapus"));
   }
 
   RA.NoticePrefsPage = NoticePrefsPage;

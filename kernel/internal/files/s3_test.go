@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -313,4 +314,21 @@ func TestS3ReadIdleContextAndHash(t *testing.T) {
 		t.Fatalf("cancelled: %v after %v", err, time.Since(start))
 	}
 	f.Close()
+}
+
+// the store prints no credential in any verb or shape (review 18.14a N2)
+func TestS3StorePrintsNoSecret(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	st := newS3(t, srv)
+	var store files.Store = st
+	type holder struct{ s files.Store }
+	deref := *st
+	for i, v := range []any{st, deref, store, holder{store}, &holder{store}, struct{ S files.Store }{store}} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d", "%t", "%e", "%f", "%U"} {
+			out := fmt.Sprintf(verb, v)
+			if strings.Contains(out, srv.SecretKey) || strings.Contains(out, hex.EncodeToString([]byte(srv.SecretKey))) {
+				t.Fatalf("shape %d %s: %s", i, verb, out)
+			}
+		}
+	}
 }

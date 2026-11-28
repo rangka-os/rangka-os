@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ import (
 func client(t *testing.T, srv *s3test.Server, addressing string, mod ...func(*s3.Config)) *s3.Client {
 	t.Helper()
 	cfg := s3.Config{Endpoint: srv.Endpoint(), Region: srv.Region, Bucket: "rangka", AccessKey: srv.AccessKey,
-		SecretKey: srv.SecretKey, Addressing: addressing, AllowHTTP: true}
+		SecretKey: s3.NewSecret(srv.SecretKey), Addressing: addressing, AllowHTTP: true}
 	for _, m := range mod {
 		m(&cfg)
 	}
@@ -132,7 +133,7 @@ func TestBadCredentials(t *testing.T) {
 	srv := s3test.New(t, "rangka")
 	ctx := context.Background()
 	for name, mod := range map[string]func(*s3.Config){
-		"secret":    func(c *s3.Config) { c.SecretKey = "wrong-secret-value" },
+		"secret":    func(c *s3.Config) { c.SecretKey = s3.NewSecret("wrong-secret-value") },
 		"key id":    func(c *s3.Config) { c.AccessKey = "AKIAWRONG" },
 		"region":    func(c *s3.Config) { c.Region = "ap-southeast-3" },
 		"no bucket": func(c *s3.Config) { c.Bucket = "missing" },
@@ -259,7 +260,7 @@ func TestGuardRefusesOwnAddresses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		cfg := s3.Config{Endpoint: srv.Endpoint(), Region: srv.Region, Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+		cfg := s3.Config{Endpoint: srv.Endpoint(), Region: srv.Region, Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: s3.NewSecret(srv.SecretKey), AllowHTTP: true}
 		c, err := s3.New(cfg, s3.Options{Dial: srv.Dial, Guard: guard})
 		if err != nil {
 			t.Fatal(err)
@@ -276,7 +277,7 @@ func TestGuardRefusesOwnAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := s3.Config{Endpoint: srv.Endpoint(), Region: srv.Region, Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+	cfg := s3.Config{Endpoint: srv.Endpoint(), Region: srv.Region, Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: s3.NewSecret(srv.SecretKey), AllowHTTP: true}
 	c, _ := s3.New(cfg, s3.Options{Dial: srv.Dial, Guard: guard})
 	if err := c.Check(context.Background(), ""); err != nil {
 		t.Fatal(err)
@@ -305,44 +306,66 @@ func TestConfig(t *testing.T) {
 	if got := c.Config(); got.Addressing != "path" || got.Region != "us-east-1" {
 		t.Fatalf("defaults: %v", got)
 	}
-	aws, err := s3.New(s3.Config{Region: "ap-southeast-3", Bucket: "rangka-files", AccessKey: "a", SecretKey: "b"}, s3.Options{})
+	aws, err := s3.New(s3.Config{Region: "ap-southeast-3", Bucket: "rangka-files", AccessKey: "a", SecretKey: s3.NewSecret("b")}, s3.Options{})
 	if err != nil || aws.Config().Endpoint != "https://s3.ap-southeast-3.amazonaws.com" || aws.Config().Addressing != "virtual" {
 		t.Fatalf("aws defaults: %v %v", aws.Config(), err)
 	}
 	dir := t.TempDir()
 	os.WriteFile(dir+"/secret", []byte("from-file\n"), 0o600)
 	env2 := map[string]string{"RANGKA_S3_SECRET_ACCESS_KEY_FILE": dir + "/secret"}
-	if c, err := s3.FromEnv(func(k string) string { return env2[k] }); err != nil || c.SecretKey != "from-file" {
-		t.Fatalf("file: %q %v", c.SecretKey, err)
+	if c, err := s3.FromEnv(func(k string) string { return env2[k] }); err != nil || c.SecretKey.Reveal() != "from-file" {
+		t.Fatalf("file: %q %v", c.SecretKey.Reveal(), err)
 	}
 	for name, bad := range map[string]s3.Config{
-		"http":            {Endpoint: "http://minio:9000", Bucket: "b-1", AccessKey: "a", SecretKey: "b"},
-		"path in url":     {Endpoint: "https://minio/x", Bucket: "b-1", AccessKey: "a", SecretKey: "b"},
-		"user in url":     {Endpoint: "https://u:p@minio", Bucket: "b-1", AccessKey: "a", SecretKey: "b"},
-		"no bucket":       {Endpoint: "https://minio", AccessKey: "a", SecretKey: "b"},
-		"bad bucket":      {Endpoint: "https://minio", Bucket: "Bad_Bucket", AccessKey: "a", SecretKey: "b"},
+		"http":            {Endpoint: "http://minio:9000", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b")},
+		"path in url":     {Endpoint: "https://minio/x", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b")},
+		"user in url":     {Endpoint: "https://u:p@minio", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b")},
+		"no bucket":       {Endpoint: "https://minio", AccessKey: "a", SecretKey: s3.NewSecret("b")},
+		"bad bucket":      {Endpoint: "https://minio", Bucket: "Bad_Bucket", AccessKey: "a", SecretKey: s3.NewSecret("b")},
 		"no secret":       {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a"},
-		"addressing":      {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: "b", Addressing: "dns"},
-		"dots virtual":    {Endpoint: "https://minio", Bucket: "b.1", AccessKey: "a", SecretKey: "b", Addressing: "virtual"},
-		"ip virtual":      {Endpoint: "https://10.0.0.1", Bucket: "b-1", AccessKey: "a", SecretKey: "b", Addressing: "virtual"},
-		"sse":             {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: "b", SSE: "aes"},
-		"kms without sse": {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: "b", SSEKMSKeyID: "k"},
-		"ftp":             {Endpoint: "ftp://minio", Bucket: "b-1", AccessKey: "a", SecretKey: "b"},
+		"addressing":      {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b"), Addressing: "dns"},
+		"dots virtual":    {Endpoint: "https://minio", Bucket: "b.1", AccessKey: "a", SecretKey: s3.NewSecret("b"), Addressing: "virtual"},
+		"ip virtual":      {Endpoint: "https://10.0.0.1", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b"), Addressing: "virtual"},
+		"sse":             {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b"), SSE: "aes"},
+		"kms without sse": {Endpoint: "https://minio", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b"), SSEKMSKeyID: "k"},
+		"ftp":             {Endpoint: "ftp://minio", Bucket: "b-1", AccessKey: "a", SecretKey: s3.NewSecret("b")},
 	} {
 		if _, err := s3.New(bad, s3.Options{}); err == nil {
 			t.Errorf("%s: accepted", name)
-		} else if strings.Contains(err.Error(), bad.SecretKey+"x") {
+		} else if strings.Contains(err.Error(), bad.SecretKey.Reveal()+"x") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
 
+// every verb, every shape (review 18.14a N2)
 func TestClientPrintsNoSecret(t *testing.T) {
 	srv := s3test.New(t, "rangka")
-	c := client(t, srv, "path", func(c *s3.Config) { c.SessionToken = "session-token-value" })
-	for _, s := range []string{fmt.Sprintf("%v %+v %#v %s", c, c, c, c), fmt.Sprint(struct{ C *s3.Client }{c})} {
-		if strings.Contains(s, srv.SecretKey) || strings.Contains(s, "session-token-value") {
-			t.Fatalf("printed a secret: %s", s)
+	c := client(t, srv, "path", func(c *s3.Config) { c.SessionToken = s3.NewSecret("session-token-value") })
+	cfg := c.Config()
+	type hidden struct {
+		c   *s3.Client
+		cfg s3.Config
+		p   *s3.Config
+	}
+	type shown struct {
+		C   *s3.Client
+		Cfg s3.Config
+		P   *s3.Config
+	}
+	deref := *c
+	shapes := []any{c, deref, &deref, cfg, &cfg, hidden{c, cfg, &cfg}, &hidden{c, cfg, &cfg}, shown{c, cfg, &cfg},
+		[]any{c, cfg}, map[string]any{"c": c, "cfg": cfg}, cfg.SecretKey, &cfg.SecretKey}
+	for i, v := range shapes {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%e", "%o", "%b", "%c", "%f", "%U", "%p", "%T"} {
+			out := fmt.Sprintf(verb, v)
+			if strings.Contains(out, srv.SecretKey) || strings.Contains(out, "session-token-value") ||
+				strings.Contains(out, hex.EncodeToString([]byte(srv.SecretKey))) || strings.Contains(out, strings.ToUpper(hex.EncodeToString([]byte(srv.SecretKey)))) {
+				t.Fatalf("shape %d %s printed a secret: %s", i, verb, out)
+			}
+		}
+		if b, err := json.Marshal(v); err == nil && (bytes.Contains(b, []byte(srv.SecretKey)) || bytes.Contains(b, []byte("session-token-value"))) {
+			t.Fatalf("shape %d JSON printed a secret: %s", i, b)
 		}
 	}
 }
@@ -352,7 +375,7 @@ func TestListStopsOnRepeatedToken(t *testing.T) {
 		fmt.Fprint(w, `<ListBucketResult><Contents><Key>k</Key><Size>1</Size></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>same</NextContinuationToken></ListBucketResult>`)
 	}))
 	defer ts.Close()
-	c, err := s3.New(s3.Config{Endpoint: ts.URL, Bucket: "rangka", AccessKey: "a", SecretKey: "b", AllowHTTP: true}, s3.Options{})
+	c, err := s3.New(s3.Config{Endpoint: ts.URL, Bucket: "rangka", AccessKey: "a", SecretKey: s3.NewSecret("b"), AllowHTTP: true}, s3.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +388,7 @@ func TestListStopsOnRepeatedToken(t *testing.T) {
 
 func TestPlainHTTPOnlyToPrivateAddresses(t *testing.T) {
 	srv := s3test.New(t, "rangka")
-	cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+	cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: s3.NewSecret(srv.SecretKey), AllowHTTP: true}
 	public := func(ctx context.Context, network, _ string) (net.Conn, error) {
 		// a connection whose remote address is public: the fake behind a lying address
 		c, err := srv.Dial(ctx, network, "")
@@ -400,7 +423,7 @@ func TestGuardLoopbackAliases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+		cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: s3.NewSecret(srv.SecretKey), AllowHTTP: true}
 		c, _ := s3.New(cfg, s3.Options{Guard: g})
 		if err := c.Check(context.Background(), ""); !errors.Is(err, s3.ErrOwnAddress) {
 			t.Fatalf("%s: %v", db, err)

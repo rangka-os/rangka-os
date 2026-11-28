@@ -602,8 +602,8 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 			return nil, fmt.Errorf("files: %w", err)
 		}
 		// also when the secret came from RANGKA_S3_SECRET_ACCESS_KEY_FILE: never in a log line
-		logx.RegisterSecret(st.Client().Config().SecretKey)
-		logx.RegisterSecret(st.Client().Config().SessionToken)
+		logx.RegisterSecret(st.Client().Config().SecretKey.Reveal())
+		logx.RegisterSecret(st.Client().Config().SessionToken.Reveal())
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if err := st.Check(cctx); err != nil {

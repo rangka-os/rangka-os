@@ -20,8 +20,8 @@ type Config struct {
 	Region       string
 	Bucket       string
 	AccessKey    string
-	SecretKey    string
-	SessionToken string
+	SecretKey    Secret
+	SessionToken Secret
 	Addressing   string // auto, path or virtual
 	SSE          string // "", AES256 or aws:kms
 	SSEKMSKeyID  string
@@ -55,8 +55,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		Region:       strings.TrimSpace(getenv(EnvRegion)),
 		Bucket:       strings.TrimSpace(getenv(EnvBucket)),
 		AccessKey:    strings.TrimSpace(getenv(EnvAccessKey)),
-		SecretKey:    getenv(EnvSecretKey),
-		SessionToken: getenv(EnvSessionToken),
+		SecretKey:    NewSecret(strings.TrimSpace(getenv(EnvSecretKey))),
+		SessionToken: NewSecret(strings.TrimSpace(getenv(EnvSessionToken))),
 		Addressing:   strings.ToLower(strings.TrimSpace(getenv(EnvAddressing))),
 		SSE:          strings.TrimSpace(getenv(EnvSSE)),
 		SSEKMSKeyID:  strings.TrimSpace(getenv(EnvSSEKMSKeyID)),
@@ -67,34 +67,29 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		c.AllowHTTP = true
 	}
 	if f := strings.TrimSpace(getenv(EnvSecretKeyFile)); f != "" {
-		if c.SecretKey != "" {
+		if !c.SecretKey.Empty() {
 			return c, fmt.Errorf("s3: set %s or %s, not both", EnvSecretKey, EnvSecretKeyFile)
 		}
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return c, fmt.Errorf("s3: %s: %w", EnvSecretKeyFile, err)
 		}
-		c.SecretKey = strings.TrimSpace(string(b))
+		c.SecretKey = NewSecret(strings.TrimSpace(string(b)))
 	}
-	c.SecretKey = strings.TrimSpace(c.SecretKey)
-	c.SessionToken = strings.TrimSpace(c.SessionToken)
 	return c, nil
 }
 
 // String prints the configuration with the secret key and session token masked.
 func (c Config) String() string {
-	mask := func(s string) string {
-		if s == "" {
-			return ""
-		}
-		return "***"
-	}
 	return fmt.Sprintf("s3{endpoint=%s region=%s bucket=%s access_key=%s secret_key=%s session_token=%s addressing=%s sse=%s}",
-		c.Endpoint, c.Region, c.Bucket, c.AccessKey, mask(c.SecretKey), mask(c.SessionToken), c.Addressing, c.SSE)
+		c.Endpoint, c.Region, c.Bucket, c.AccessKey, c.SecretKey.mask(), c.SessionToken.mask(), c.Addressing, c.SSE)
 }
 
 // GoString keeps %#v from printing the secret.
 func (c Config) GoString() string { return c.String() }
+
+// Format prints String for every verb.
+func (c Config) Format(f fmt.State, _ rune) { fmt.Fprint(f, c.String()) }
 
 // bucketRe is the S3 bucket naming rule (3-63 characters, lower case, digits, dots and hyphens).
 var bucketRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -133,7 +128,7 @@ func (c *Config) normalize() (*url.URL, error) {
 	if !bucketRe.MatchString(c.Bucket) || strings.Contains(c.Bucket, "..") || net.ParseIP(c.Bucket) != nil {
 		return nil, fmt.Errorf("s3: bucket %q is not a valid bucket name", c.Bucket)
 	}
-	if c.AccessKey == "" || c.SecretKey == "" {
+	if c.AccessKey == "" || c.SecretKey.Empty() {
 		return nil, fmt.Errorf("s3: set %s and %s (or %s)", EnvAccessKey, EnvSecretKey, EnvSecretKeyFile)
 	}
 	if strings.ContainsAny(c.AccessKey, "/, \t\r\n") {

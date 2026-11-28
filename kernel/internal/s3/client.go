@@ -159,6 +159,9 @@ func (c *Client) String() string { return "s3.Client(" + c.cfg.String() + ")" }
 // GoString keeps %#v from printing the secrets.
 func (c *Client) GoString() string { return c.String() }
 
+// Format prints String for every verb.
+func (c *Client) Format(f fmt.State, _ rune) { fmt.Fprint(f, c.String()) }
+
 // plainHTTPAllowed limits an http:// endpoint to loopback and private addresses: on any other network the session
 // token and the object bytes would cross it in clear.
 func plainHTTPAllowed(addr string) error {

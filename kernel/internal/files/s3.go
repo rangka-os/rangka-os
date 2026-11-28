@@ -53,6 +53,9 @@ func S3FromEnv(getenv func(string) string, o s3.Options) (*S3, error) {
 	return NewS3(c, prefix)
 }
 
+// String names the store without its credentials.
+func (s *S3) String() string { return "files.S3(" + s.Root() + ")" }
+
 // Client is the store's S3 client.
 func (s *S3) Client() *s3.Client { return s.c }
 

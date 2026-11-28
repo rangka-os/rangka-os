@@ -33,8 +33,8 @@ func sign(req *http.Request, cfg *Config, payloadHash string, now time.Time) {
 	day := amzDate[:8]
 	req.Header.Set("X-Amz-Date", amzDate)
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
-	if cfg.SessionToken != "" {
-		req.Header.Set("X-Amz-Security-Token", cfg.SessionToken)
+	if !cfg.SessionToken.Empty() {
+		req.Header.Set("X-Amz-Security-Token", cfg.SessionToken.Reveal())
 	}
 	host := req.Host
 	if host == "" {
@@ -43,7 +43,7 @@ func sign(req *http.Request, cfg *Config, payloadHash string, now time.Time) {
 	creq, signed := canonicalRequest(req.Method, req.URL.EscapedPath(), req.URL.RawQuery, host, req.Header, payloadHash)
 	scope := day + "/" + cfg.Region + "/s3/aws4_request"
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+cfg.AccessKey+"/"+scope+", SignedHeaders="+signed+
-		", Signature="+signature(cfg.SecretKey, day, cfg.Region, amzDate, scope, creq))
+		", Signature="+signature(cfg.SecretKey.Reveal(), day, cfg.Region, amzDate, scope, creq))
 }
 
 // canonicalRequest is AWS's canonical request and the signed header list: host plus every header of h that is not

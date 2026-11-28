@@ -75,7 +75,7 @@ func ArchiveName(org string, t time.Time) string {
 // parseArchive reads an archive name; ok is false for other objects.
 func parseArchive(name string) (Archive, bool) {
 	m := archiveRe.FindStringSubmatch(name)
-	if m == nil {
+	if m == nil || strings.ContainsAny(name, "/\\") {
 		return Archive{}, false
 	}
 	at, err := time.Parse("20060102-150405", m[2])

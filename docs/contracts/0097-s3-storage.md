@@ -1,6 +1,6 @@
 # 0097: S3-compatible storage for attachments and backups
 
-Status: proposed (28 Nov 2026) · Owner: rangka-os (kernel, CLI) · Affects: operators (environment), backup (0005 §2),
+Status: proposed, built (28 Nov 2026; see "As built") · Owner: rangka-os (kernel, CLI) · Affects: operators (environment), backup (0005 §2),
 attachments (0011) · Builds on: 0005 (backup and restore), 0011 (attachments), 0017 (secrets, platform variables)
 
 ## Context
@@ -135,6 +135,12 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
 - `internal/s3/s3test` is an in-process S3 server that checks signatures and payload hashes, used by the tests of
   files, backup, api and the CLI; no network or container is needed.
 
+### 8. Permissions the key pair needs
+`s3:ListBucket` on the bucket (the start check, and so that a missing object answers 404, not 403), and
+`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` on the prefix. With SSE-KMS also
+`kms:GenerateDataKey` and `kms:Decrypt` on the key. A backup-only key pair (a separate backup bucket) needs no
+`DeleteObject` when retention is off and the bucket's own lifecycle rules expire archives.
+
 ## Not in this contract
 - Per-org buckets; presigned downloads; SSE-C; client-side encryption of archives; scheduled backups (still cron);
   lifecycle rules (set them on the bucket); moving blobs that no `rk_attachments` row points at.
@@ -142,3 +148,47 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
 ## Consequences
 - A kernel can run without a persistent disk for attachments, and several kernels can share one bucket.
 - The operator has one more set of credentials to rotate; rotating is a restart with new variables.
+
+## As built (28 Nov 2026, branch feat/drivers-s3)
+- **Packages.** `internal/s3` (config from the environment, SigV4 signer, client, own-address guard),
+  `internal/s3/s3test` (the fake), `files.S3` and `files.Migrate`, `backup.S3Target`, `server.FilesDriver`, and the
+  CLI commands of §5-6. No new module dependency (`go.mod` unchanged; `pgconn` from pgx parses the database URL).
+- **Signing.** Header SigV4 with `x-amz-content-sha256` always the real payload hash (never `UNSIGNED-PAYLOAD`).
+  Signed headers: host and every request header except Authorization, User-Agent, Content-Length,
+  Accept-Encoding, Connection, Expect, Transfer-Encoding. `Accept-Encoding: identity` turns Go's transparent gzip off.
+  `TestSignatureKnownAnswers` reproduces AWS's four published examples (GET object with Range, PUT with
+  `x-amz-storage-class`, GET `?lifecycle`, GET `?max-keys=2&prefix=J`). The connector signer on
+  `feat/connector-signing` (contract 0077) has its own `awsEncode`/`hmacSHA256`; merge them when both land.
+- **Retries.** Network errors and 500/502/503/504 are retried twice (300 ms, 1.2 s) with the body re-read from the
+  start (a temp file, or the part buffer); a refused own address and a cancelled context are not.
+- **Transport.** No proxy from the environment (the guard must see the endpoint's address), redirects not followed,
+  TLS 1.2+, response headers within 2 minutes, no overall timeout on a body (archives are large).
+- **Guard** (`s3.NewGuard`): `DATABASE_URL` hosts and fallbacks resolved at start (a name that does not resolve is
+  skipped), the listen address; an unspecified listen host covers loopback and every interface address on that
+  port. `serve` passes `--addr`; the CLI passes `RANGKA_ADDR` (default `:8080`, serve's default). The check runs on
+  the connection's remote address, so a name resolving to the database, or a rebinding, is refused too.
+  `feat/connector-db-bus` (contract 0094) has `connectors.OwnAddresses` for the same pairs: one helper after merge.
+- **Start-up** (`openFiles`): `system.rk` `files.bucket|endpoint|access_key|secret_key` set → error; `files.driver:
+  s3` without `RANGKA_FILES_DRIVER=s3` → error; an unknown `RANGKA_FILES_DRIVER` → error; an `s3.Error` answer or an
+  own address → error; any other failure of the check (network) → logged, the kernel starts. The secret and session
+  token are registered with the log redactor also when read from `RANGKA_S3_SECRET_ACCESS_KEY_FILE`.
+- **Status.** `/system/status` `capabilities.files.driver` is the store in use and `path` is `s3://<bucket>/<prefix>`.
+- **Backups.** The pre-migrate backup (`RANGKA_ENV=production`) of a kernel on the s3 driver reads every blob from the
+  bucket into the archive, as a manual backup does: correct, but slow for a large bucket. An archive name with `/`
+  (an org id with a slash) is refused for `--to s3`.
+- **`.env`.** `backup` skips files named `.env` or `.env.*` anywhere in the site tree (§1: the operator's secrets).
+- **Cloudflare R2** encrypts every object itself: leave `RANGKA_S3_SSE` unset there.
+- **Not built** besides "Not in this contract": deprecating the `system.rk` `files.bucket|endpoint|access_key|secret_key`
+  keys in the schema (they stay valid in schema 0.5 and are refused at start; drop them in the next schema version);
+  parallel copies in `files migrate` (one blob at a time).
+- **Tests** (no network, no container): `internal/s3` (known answers, both addressing styles, paging, payload hash
+  refused, bad key id / secret / region / bucket, multipart sizes around the part size with SSE-KMS headers, abort
+  on a reader error, retries, the guard for database, fallback host, listen and unspecified listen addresses, config
+  validation and masking); `internal/files` (s3 driver, dedupe, ranged reads, org isolation, bad key pair, migrate:
+  cut-off run resumed, idempotent, `--verify` repairs a damaged copy, damaged source refused with no stray object,
+  move back with `--delete-source`); `internal/backup` (round trip through the bucket with multipart and SSE, restore
+  into another bucket and into a files dir, failures leave no archive or open upload, missing and damaged blobs,
+  bad key pair, retention by count and age per scope, `.env` not archived); `internal/server` (upload, download,
+  Range, SVG/HTML headers, a refused download never reads the bucket, delete removes the object, status, every
+  start-up refusal); `cmd/rangka` (`files migrate` both ways and resumed, `backup --to s3 --keep`, `backup list`,
+  `restore --s3`, flag conflicts).

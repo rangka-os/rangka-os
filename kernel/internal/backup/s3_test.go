@@ -266,6 +266,9 @@ func TestS3Retention(t *testing.T) {
 			t.Fatalf("retention removed %s", k)
 		}
 	}
+	if _, _, err := tg.Write(ctx, nil, backup.ArchiveName("a/b", now), backup.Options{}, 5); err == nil {
+		t.Fatal("an org id with a slash made a nested key")
+	}
 	if _, err := tg.Retain(ctx, "all", -1, 0, now, ""); err == nil {
 		t.Fatal("negative keep accepted")
 	}

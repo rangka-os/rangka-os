@@ -317,6 +317,9 @@ RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca
   them back into it; the archive format is the same either way. Use a separate backup bucket with object lock
   against ransomware, and a lifecycle rule that clears incomplete multipart uploads.
 - A site's `.env` files are never archived.
+- The key pair needs `s3:ListBucket` on the bucket and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`,
+  `s3:AbortMultipartUpload` on the prefix (plus `kms:GenerateDataKey` and `kms:Decrypt` with SSE-KMS). On
+  Cloudflare R2 leave `RANGKA_S3_SSE` unset: R2 encrypts every object itself.
 
 ## Permissions
 

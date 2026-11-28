@@ -27,7 +27,7 @@ func TestEgressAllowed(t *testing.T) {
 		"::7f00:1": false, "::a9fe:a9fe": false, "fec0::1": false, "2001::1": false, "2001:0:4136:e378:8000:63bf:3fff:fdd2": false,
 		"2001:db8::1": false, "100::1": false, "3fff::1": false, "5f00::1": false, "64:ff9b::7f00:1": false, "2002:7f00:1::1": false,
 		"192.0.2.10": false, "198.51.100.7": false, "203.0.113.9": false, "192.88.99.1": false, "255.255.255.255": false,
-		"240.0.0.1": false, "192.31.196.1": false, "192.175.48.1": false, "fd00:ec2::254": false, "ff02::1": false,
+		"240.0.0.1": false, "192.31.196.1": false, "192.175.48.1": false, "fd00:ec2::254": false, "ff02::1": false, "::ffff:0:7f00:1": false, "::ffff:0:a9fe:a9fe": false,
 		"2001:4860:4860::8888": true, "2a00:1450::1": true, "1.1.1.1": true,
 	} {
 		if got := pub.Allowed(net.ParseIP(addr)); got != want {

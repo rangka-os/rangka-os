@@ -67,7 +67,7 @@ func EgressFromEnv(getenv func(string) string) (Egress, error) {
 }
 
 // blocked are the IANA special-purpose address registries (IPv4 RFC 6890 and iana-ipv4-special-registry, IPv6
-// iana-ipv6-special-registry) plus the deprecated site-local and documentation prefixes: every range that is not a
+// iana-ipv6-special-registry) plus the deprecated site-local and documentation prefixes and SIIT ::ffff:0:0:0/96: every range that is not a
 // plain public unicast destination. The net.IP predicates in Allowed cover some of them again; the list is the
 // reference. IPv4-compatible ::/96 (::7f00:1 is 127.0.0.1), Teredo (in 2001::/23), NAT64 and 6to4 embed an IPv4
 // address a gateway would reach, so they are refused too (audit 18.9 L1). IPv4-mapped ::ffff:0:0/96 is not listed:
@@ -80,7 +80,7 @@ var blocked = func() []*net.IPNet {
 		"192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.168.0.0/16", "192.175.48.0/24",
 		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
 		// IPv6
-		"::/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16",
+		"::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16",
 		"3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
 	} {
 		_, n, _ := net.ParseCIDR(c)

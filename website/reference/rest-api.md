@@ -569,6 +569,31 @@ never created, changed or removed here), `422 unknown_role` (also `owner`), `422
 (body or e-mail), `409 identity_conflict` (the e-mail's account is linked to another subject at that provider), `409 account_elsewhere` (the e-mail's account has a membership in another organisation, or an e-mail change for an account another organisation also holds),
 `409 email_taken`, `403 plan_limit` (a new person past the plan's `users` limit).
 
+## Company SSO and SCIM
+
+[Contract 0096](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0096-enterprise-identity.md). The settings
+routes take the organisation owner's browser session only (any token: `403 forbidden`).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`), `scim.url`, the SCIM tokens (never their values) and the roles to map |
+| PUT | `/sso` | `{enabled, label, idp_entity_id, idp_sso_url, idp_certs[], metadata_url, attr_email, attr_name, attr_groups, role_map[{group, role}], jit, jit_role, domains[], sso_required, scim_role}`; `422 bad_request` names the `field`. Turning `sso_required` on ends the password sessions of non-owners. Audited as `sso.updated` (key names, never certificates) |
+| DELETE | `/sso` | Settings and SCIM tokens go; identity links stay |
+| POST | `/sso/metadata` | `{xml}` or `{url}` (https, public addresses only) → `{idp_entity_id, idp_sso_url, idp_certs}`; saves nothing |
+| POST | `/sso/scim-tokens` | `{name, expires_in_days?}` → `201 {id, token}` (`rks_…`, shown once) |
+| DELETE | `/sso/scim-tokens/{id}` | Revoke |
+
+Browser routes (not under `/api/v1`): `GET /auth/saml/{org}/metadata` (SP metadata XML), `GET /auth/saml/{org}/login?to=`
+(SP-initiated sign-in), `POST /auth/saml/{org}/acs` (HTTP-POST binding; IdP-initiated responses are refused),
+`POST /auth/saml/{org}/link {to}` → `{location}` (a signed-in member links their account). `GET /auth/providers` lists
+`saml: [{org, label, href}]`.
+
+SCIM 2.0 at `/scim/v2` with `Authorization: Bearer rks_…`: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`,
+`Users` (GET with `filter` `userName|externalId|emails.value eq "…"`, POST, GET/PUT/PATCH/DELETE `/{id}`) and `Groups`
+(one per role except `owner`; GET, PATCH and PUT members). `active: false` and DELETE end the membership and revoke the
+person's sessions and tokens there. Owners and other organisations' people are invisible; rate limit 10 per second per
+token (`429` with `Retry-After`).
+
 ## Connector webhooks and calls
 
 The connector runtime ([contract 0002](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0002-connector-runtime-and-ports.md)).
@@ -739,8 +764,9 @@ data: {}
 
 `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (user with outlets, every org membership, the current org),
 `POST /auth/org {"org": "<id>"}` (switch a browser session to another org of the user; tokens have a fixed org: 400
-`org_fixed`; a password session into an org whose `auth.password` refuses this member's password: 403 `password_disabled`;
-a password session without the second step into an org where the role must use two-factor: 403 `two_factor_required`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
+`org_fixed`; a password session into an org whose `auth.password` or SSO-required setting refuses this member's password: 403 `password_disabled`;
+a password session without the second step into an org where the role must use two-factor: 403 `two_factor_required`;
+a SAML session: 403 `sso_session_pinned`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
 
 ### Password policy and login protection
 

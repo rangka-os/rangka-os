@@ -99,7 +99,8 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 Auth: `POST /auth/login {email,password}` → `rk_session` cookie; `POST /auth/logout`; `GET /auth/me`;
 `POST /api/v1/tokens` → `rk_…` bearer token. Rangka ID OIDC provider: `/.well-known/openid-configuration`,
 `/oauth/authorize` (code + PKCE S256), `/oauth/token`, `/oauth/userinfo`, `/oauth/jwks` (RS256). Clients come from
-`system.rk auth.clients`. Seed user: `ceo@saga.co.id` / `rangka-demo` (owner of org `kopi-senja`).
+`system.rk auth.clients`. Per organisation SAML 2.0 sign-in (`/auth/saml/{org}/…`), SSO required and SCIM 2.0
+(`/scim/v2`, `rks_…` tokens): contract 0096. Seed user: `ceo@saga.co.id` / `rangka-demo` (owner of org `kopi-senja`).
 
 ## MCP (`POST /mcp`, JSON-RPC 2.0, Streamable HTTP, bearer token)
 

@@ -98,6 +98,11 @@ removed on sign-out. Never in demo mode.
   redeliverWebhook`.
 - **Organisasi & member** (`#/orgs/<id>`): plan from `features.rk` (with `extends`), limit usage bars, capabilities,
   `config.rk` defaults, members with roles and 2FA.
+- **Masuk dengan SSO** (`#/sso`, owner; contract 0096): the SP values to give the identity provider (entityID, ACS
+  URL, metadata URL, certificate, each with Salin), provider metadata by URL, pasted XML or file, the provider fields,
+  attribute names, group → role rows, e-mail domains, "Buat anggota otomatis", "Peran bawaan SCIM", "Aktifkan" and
+  "Wajibkan SSO" (owners keep their password as the way in), "Coba masuk", "Hubungkan akun SSO saya", and **Token SCIM**
+  (base URL, create with the value shown once, list, revoke). Demo mode keeps the settings in memory.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),
   layout settings and a shell preview painted with the theme's tokens.
 - **Audit log**: filter by kind, actor, organisation; paginated.

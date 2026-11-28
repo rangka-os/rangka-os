@@ -26,6 +26,7 @@ func (s *Server) pushRoutes(mux *http.ServeMux, a func(func(http.ResponseWriter,
 	mux.HandleFunc("GET /api/v1/me/push", a(s.getPush))
 	mux.HandleFunc("POST /api/v1/me/push/devices", a(s.subscribePush))
 	mux.HandleFunc("POST /api/v1/me/push/devices/remove", a(s.removePushEndpoint))
+	mux.HandleFunc("POST /api/v1/me/push/devices/check", a(s.checkPushEndpoint))
 	mux.HandleFunc("DELETE /api/v1/me/push/devices/{id}", a(s.deletePushDevice))
 }
 
@@ -41,6 +42,26 @@ func pushCaller(w http.ResponseWriter, c *caller) bool {
 	}
 	return true
 }
+
+// pushCredential is the credential a device is tied to (contract 0098 §2): a person's own browser session, or a
+// personal API token without scopes. PIN sessions, sessions on a paired (shared) device, system sessions, OIDC
+// access tokens (no revocable row in the kernel), the assistant and dev-open cannot register a device: 403
+// push_credential.
+func pushCredential(w http.ResponseWriter, c *caller) (session string, token int64, ok bool) {
+	p := c.p
+	switch {
+	case p.Via == "session" && p.Session != "" && p.Device == nil && !p.System:
+		return p.Session, 0, true
+	case p.Via == "token" && p.TokenID != 0 && p.Scope == "":
+		return "", p.TokenID, true
+	}
+	writeError(w, http.StatusForbidden, "push_credential",
+		"Notifikasi push hanya bisa dinyalakan dari sesi masuk pribadimu (bukan PIN atau perangkat bersama) atau token API pribadi.")
+	return "", 0, false
+}
+
+// badEndpointMessage is the one answer for every endpoint the kernel refuses (review 18.14b I3: no DNS oracle).
+const badEndpointMessage = "endpoint is not accepted: it must be an https URL of a known push service on a public address"
 
 // pushDevice is a device as its owner sees it: never the endpoint or the token.
 func pushDevice(d store.PushSubscription) map[string]any {
@@ -116,20 +137,36 @@ func (s *Server) subscribePush(w http.ResponseWriter, r *http.Request, c *caller
 		writeError(w, http.StatusConflict, "push_unavailable", "Notifikasi push belum diatur di server ini.")
 		return
 	}
-	// the bucket is taken before the checks, so probing endpoints costs the same as subscribing
-	if _, err := s.pushSubs.Wait(r.Context(), "push:"+c.actor.Org+":"+strconv.FormatInt(c.p.User.ID, 10), pushSubscribeRate); err != nil {
-		var refused *ratelimit.Refused
-		if errors.As(err, &refused) {
-			w.Header().Set("Retry-After", strconv.Itoa(refused.RetrySeconds()))
-		}
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "Terlalu sering mendaftarkan perangkat. Coba lagi sebentar lagi.")
+	session, token, ok := pushCredential(w, c)
+	if !ok {
 		return
 	}
-	sub := store.PushSubscription{Org: c.actor.Org, User: c.p.User.ID, Kind: in.Kind, Label: in.Label}
+	key := in.Endpoint
+	if in.Kind == push.KindFCM {
+		key = in.Token
+	}
+	// re-registering a device the member already holds (the app opening, a refreshed subscription) is free; a new
+	// one takes the bucket before the checks, so probing endpoints costs the same as subscribing
+	known, err := store.OwnsPushEndpoint(r.Context(), s.DB, c.actor.Org, c.p.User.ID, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !known {
+		if _, err := s.pushSubs.Wait(r.Context(), "push:"+c.actor.Org+":"+strconv.FormatInt(c.p.User.ID, 10), pushSubscribeRate); err != nil {
+			var refused *ratelimit.Refused
+			if errors.As(err, &refused) {
+				w.Header().Set("Retry-After", strconv.Itoa(refused.RetrySeconds()))
+			}
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "Terlalu sering mendaftarkan perangkat. Coba lagi sebentar lagi.")
+			return
+		}
+	}
+	sub := store.PushSubscription{Org: c.actor.Org, User: c.p.User.ID, Kind: in.Kind, Label: in.Label, Session: session, TokenID: token}
 	switch in.Kind {
 	case push.KindWebPush:
 		if err := s.Push.CheckEndpoint(r.Context(), in.Endpoint); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_endpoint", err.Error())
+			writeError(w, http.StatusBadRequest, "bad_endpoint", badEndpointMessage)
 			return
 		}
 		pub, auth, err := push.ParseKeys(in.Keys.P256dh, in.Keys.Auth)
@@ -212,6 +249,40 @@ func (s *Server) removePushEndpoint(w http.ResponseWriter, r *http.Request, c *c
 	writeJSON(w, 200, map[string]any{"removed": len(ids)})
 }
 
+// checkPushEndpoint is POST /api/v1/me/push/devices/check {endpoint} or {token} → {mine}: whether this browser's
+// subscription is the caller's in this organisation (the menu shows "on" only then, contract 0098 §5). When it is,
+// it is tied to the caller's current credential, so a device stays registered while its person keeps using it.
+func (s *Server) checkPushEndpoint(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !pushCaller(w, c) {
+		return
+	}
+	var in struct {
+		Endpoint string `json:"endpoint"`
+		Token    string `json:"token"`
+	}
+	if err := readJSON(r, &in); err != nil || (in.Endpoint == "") == (in.Token == "") {
+		writeError(w, http.StatusBadRequest, "bad_json", "body must be {endpoint} or {token}")
+		return
+	}
+	key := in.Endpoint + in.Token
+	p := c.p
+	var mine bool
+	var err error
+	switch {
+	case p.Via == "session" && p.Session != "" && p.Device == nil && !p.System:
+		mine, err = store.TouchPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, p.Session, 0)
+	case p.Via == "token" && p.TokenID != 0 && p.Scope == "":
+		mine, err = store.TouchPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, "", p.TokenID)
+	default:
+		mine, err = store.OwnsPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"mine": mine})
+}
+
 func (s *Server) auditUnsubscribe(r *http.Request, c *caller, ids []string) {
 	for _, id := range ids {
 		if err := store.Audit(r.Context(), s.DB, c.actor.Org, c.actor.ID, "push.unsubscribed", "push/"+id, "perangkat dihapus",
@@ -227,10 +298,12 @@ func (s *Server) pushStatus(ctx context.Context, org string) map[string]any {
 	site := engine.PushSiteOn(s.Engine.Reg())
 	out := map[string]any{"driver": "log", "ok": false, "webpush": ps.WebPush(), "fcm": ps.FCM(), "enabled": site}
 	if ps == nil {
-		out["error"] = "push is not available in this kernel"
+		out["error"] = "not configured"
 		return out
 	}
-	if why := ps.Problem(); why != "" {
+	// every member reads the status (and the assistant, over MCP): a fixed text, the detail is in the server log
+	out["webpush_healthy"], out["fcm_healthy"] = ps.Healthy(push.KindWebPush), ps.Healthy(push.KindFCM)
+	if why := ps.StatusError(); why != "" {
 		out["error"] = why
 	} else {
 		out["ok"] = true

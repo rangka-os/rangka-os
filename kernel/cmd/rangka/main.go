@@ -55,6 +55,10 @@ Usage:
     (drafts a connector.rk from an OpenAPI 3.0/3.1 document, contract 0078; review it, then the owner tests it)
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
     (Rangka skills for AI agents, contract 0035: list, install into a harness's folder, pack the zip, lint)
+  rangka connector new <name> [--auth token|oauth2|basic|hmac|none] [--category <group>] [-o <dir>]
+  rangka connector test <dir> [<dir> ...] [--fixture <file>] [--json] [-q]
+  rangka connector pack <dir> [-o <file.tar.gz>] | pack --verify <file.tar.gz>
+    (connector SDK, contract 0089: scaffold a connector, check its fixtures with the kernel's own code, archive it)
   rangka keygen
     (prints a new key-encryption key for RANGKA_MASTER_KEY: the db secrets driver, contract 0017)
   rangka secrets rewrap --new-key-file <file> [--db <url>]
@@ -76,6 +80,10 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
+	}
+	// rangka connector new|test|pack (contract 0089); import-openapi (contract 0078) goes on to the switch
+	if code, ok := connectorSDK(os.Args[1:]); ok {
+		os.Exit(code)
 	}
 	var code int
 	switch os.Args[1] {

@@ -48,20 +48,29 @@ func (e *Error) Error() string {
 	return b.String()
 }
 
-// Limits bound what Parse reads (contract 0095 §2).
+// Limits bound what Parse reads and what Render accepts (contract 0095 §2). The per-interchange totals bound the
+// memory a tree takes, whatever its shape: every element and every value costs a slice header and a string.
 type Limits struct {
-	MaxBytes        int
-	MaxSegments     int
-	MaxMessages     int
-	MaxSegmentBytes int
-	MaxElements     int
-	MaxComponents   int
-	MaxRepeats      int
+	MaxBytes         int
+	MaxSegments      int
+	MaxMessages      int
+	MaxSegmentBytes  int
+	MaxElements      int // per segment
+	MaxSegmentValues int // components over all elements and repetitions of one segment
+	MaxComponents    int // per repetition of an element
+	MaxRepeats       int // per element
+	MaxTotalElements int // per interchange
+	MaxTotalValues   int // per interchange
 }
 
-// DefaultLimits are the contract's limits.
+// DefaultLimits are the contract's limits for a file (an SFTP get, the library entry point).
 var DefaultLimits = Limits{MaxBytes: 8 << 20, MaxSegments: 100000, MaxMessages: 10000, MaxSegmentBytes: 64 << 10,
-	MaxElements: 999, MaxComponents: 99, MaxRepeats: 99}
+	MaxElements: 512, MaxSegmentValues: 2048, MaxComponents: 99, MaxRepeats: 99, MaxTotalElements: 200000,
+	MaxTotalValues: 400000}
+
+// TextLimits are DefaultLimits with the 1 MiB input of a webhook body (contract 0017 §7) and of a CEL text argument:
+// edi_parse and body: edi read at most this much.
+var TextLimits = func() Limits { l := DefaultLimits; l.MaxBytes = 1 << 20; return l }()
 
 // Separators are the service characters. Repetition 0 means none. Suffix is what follows each segment terminator
 // (a line break or nothing).

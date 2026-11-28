@@ -16,11 +16,19 @@ type charset struct {
 	allow func(r rune) bool
 }
 
-const levelA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,-()/='+:?!\"%&*;<>"
+// levelA and levelB are the ISO 9735 repertoires of syntax levels A and B: level B is level A plus the lower case
+// letters. Real traffic sometimes sends lower case under UNOA; it is refused (contract 0095 §2).
+const (
+	levelA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,-()/='+:?!\"%&*;<>"
+	levelB = levelA + "abcdefghijklmnopqrstuvwxyz"
+)
 
 var charsets = map[string]*charset{
 	"UNOA": {name: "UNOA", allow: func(r rune) bool { return r < 0x80 && strings.ContainsRune(levelA, r) }},
-	"UNOB": {name: "UNOB", allow: func(r rune) bool { return r >= 0x20 && r < 0x7f }},
+	"UNOB": {name: "UNOB", allow: func(r rune) bool { return r < 0x80 && strings.ContainsRune(levelB, r) }},
+	// the IATA syntax identifiers carry the same repertoires (the IATA PAORES example uses IATB)
+	"IATA": {name: "IATA", allow: func(r rune) bool { return r < 0x80 && strings.ContainsRune(levelA, r) }},
+	"IATB": {name: "IATB", allow: func(r rune) bool { return r < 0x80 && strings.ContainsRune(levelB, r) }},
 	"UNOC": {name: "UNOC", cm: charmap.ISO8859_1},
 	"UNOD": {name: "UNOD", cm: charmap.ISO8859_2},
 	"UNOE": {name: "UNOE", cm: charmap.ISO8859_5},
@@ -35,8 +43,11 @@ var charsets = map[string]*charset{
 	"UNOY": {name: "UNOY"},
 }
 
-// charsetFor returns the set for a syntax identifier: a known UNOx, or UTF-8 for any other identifier (IATB) and
-// for X12. UNOX (ISO 2022 code extension) is refused.
+// x12Charset is X12's: UTF-8, control characters refused.
+var x12Charset = &charset{name: "X12"}
+
+// charsetFor returns the set of an EDIFACT syntax identifier. UNOX (ISO 2022 code extension) and identifiers the
+// kernel does not know are refused: guessing a character set would decode a partner's bytes wrongly.
 func charsetFor(id string) (*charset, error) {
 	if id == "UNOX" {
 		return nil, fmt.Errorf("character set UNOX (ISO 2022 code extension) is not supported")
@@ -44,7 +55,7 @@ func charsetFor(id string) (*charset, error) {
 	if c, ok := charsets[id]; ok {
 		return c, nil
 	}
-	return &charset{name: id}, nil
+	return nil, fmt.Errorf("the syntax identifier is not a known character set (UNOA..UNOL, UNOW, UNOY, IATA, IATB)")
 }
 
 // control reports a C0 or C1 control character or DEL.

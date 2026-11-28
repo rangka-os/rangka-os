@@ -256,7 +256,8 @@ func parseX12(data []byte, lim Limits, text bool) (*Tree, error) {
 	p := 3
 	for i, w := range isaWidths {
 		if data[p] != el {
-			return nil, &Error{Code: CodeSyntax, Seg: 1, Tag: "ISA", Msg: fmt.Sprintf("ISA%02d is not %d characters wide", i, isaWidths[max(i-1, 0)])}
+			// the separator before ISA(i+1) is missing, so ISA(i) has the wrong width (data[3] is the first separator)
+			return nil, &Error{Code: CodeSyntax, Seg: 1, Tag: "ISA", Msg: fmt.Sprintf("ISA%02d is not %d characters wide", i, isaWidths[i-1])}
 		}
 		isa.Elements = append(isa.Elements, elem(string(data[p+1:p+1+w])))
 		p += 1 + w
@@ -286,7 +287,7 @@ func parseX12(data []byte, lim Limits, text bool) (*Tree, error) {
 	if strings.TrimSpace(isa.comp(6, 1)) == "" || strings.TrimSpace(isa.comp(8, 1)) == "" {
 		return nil, &Error{Code: CodeEnvelope, Seg: 1, Tag: "ISA", Msg: "ISA needs a sender and a receiver"}
 	}
-	cs, _ := charsetFor("")
+	cs := x12Charset
 	first := &rawSeg{Segment: isa, n: 1}
 	if err := convert(first, cs, text); err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -436,7 +437,7 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("bytes: %v", err)
 	}
 	long := "UNB+UNOB:3+S+R+1:1+1'UNH+1+X:D:96A:UN'FTX" + strings.Repeat("+a", 1000) + "'UNT+3+1'UNZ+1+1'"
-	if _, err := ParseText(long, DefaultLimits); code(err) != CodeLimit || !strings.Contains(err.Error(), "999 elements") {
+	if _, err := ParseText(long, DefaultLimits); code(err) != CodeLimit || !strings.Contains(err.Error(), "512 elements") {
 		t.Fatalf("elements: %v", err)
 	}
 	comps := "UNB+UNOB:3+S+R+1:1+1'UNH+1+X:D:96A:UN'FTX+" + strings.Repeat("a:", 100) + "'UNT+3+1'UNZ+1+1'"
@@ -482,5 +483,139 @@ func TestQueryHelpers(t *testing.T) {
 	}
 	if _, err := Segments(ToMap(mustParse(t, sample(t, "orderful_850.edi"))), "BEG"); err == nil {
 		t.Fatal("the whole tree is not a message")
+	}
+}
+
+// Review fix round 1, item 4: the reviewer's 8 MB of segments with 998 empty elements each is refused at the first
+// segment, and segments under the per-segment cap stop at the interchange totals; neither allocates the tree.
+func TestAllocationBounded(t *testing.T) {
+	head := "ISA*00*          *00*          *ZZ*S              *ZZ*R              *261128*0930*U*00401*000000001*0*P*>~GS*PO*S*R*20261128*0930*1*X*004010~ST*850*0001~"
+	build := func(elems int) []byte {
+		seg := "REF" + strings.Repeat("*", elems) + "~"
+		var b strings.Builder
+		b.WriteString(head)
+		for b.Len() < 8<<20-len(seg)-100 {
+			b.WriteString(seg)
+		}
+		return []byte(b.String())
+	}
+	for _, c := range []struct {
+		elems int
+		msg   string
+	}{{998, "more than 512 elements"}, {511, "elements in the interchange"}} {
+		in := build(c.elems)
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, err := Parse(in, DefaultLimits)
+		runtime.ReadMemStats(&after)
+		if code(err) != CodeLimit || !strings.Contains(err.Error(), c.msg) {
+			t.Fatalf("%d elements: %v", c.elems, err)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+			t.Fatalf("%d elements: %d MB allocated before the refusal", c.elems, got>>20)
+		}
+	}
+	// values are capped too: one segment of 2049 components
+	many := "UNB+UNOB:3+S+R+1:1+1'UNH+1+X:D:96A:UN'FTX+" + strings.TrimSuffix(strings.Repeat(strings.Repeat("a:", 98)+"a+", 21), "+") + "'UNT+3+1'UNZ+1+1'"
+	if _, err := ParseText(many, DefaultLimits); code(err) != CodeLimit || !strings.Contains(err.Error(), "values in one segment") {
+		t.Fatalf("segment values: %v", err)
+	}
+}
+
+// Review fix round 1, item 1: an escaped ':' inside a UNH S009 or UNG S008 component stays a character.
+func TestEscapedColonInHeaderVersions(t *testing.T) {
+	for _, in := range []string{
+		"UNB+0:0+0+0+0:0+9'UNH+1+0:?:'A00'UNT+3+1'UNZ+1+9'", // the reviewer's fuzz input (syntax identifier 0 is now refused)
+		"UNB+UNOB:3+S+R+1:1+9'UNH+1+ORDERS:D:96A?:X:UN'BGM+220'UNT+3+1'UNZ+1+9'",
+		"UNB+UNOB:3+S+R+1:1+9'UNG+ORDERS+S+R+1:1+G1+UN+D?:1:96A'UNH+1+ORDERS:D:96A:UN'BGM+220'UNT+3+1'UNE+1+G1'UNZ+1+9'",
+	} {
+		tr, err := ParseText(in, DefaultLimits)
+		if err != nil {
+			if code(err) == CodeCharset {
+				continue
+			}
+			t.Fatalf("%s: %v", in, err)
+		}
+		out, err := RenderText(tr, clock)
+		if err != nil || out != in {
+			t.Fatalf("round trip:\n%s\n%s %v", in, out, err)
+		}
+		back, err := FromMap(ToMap(tr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := RenderText(back, clock); err != nil || out != in {
+			t.Fatalf("map round trip:\n%s\n%s %v", in, out, err)
+		}
+	}
+	// a changed version is still written over the header
+	tr, _ := ParseText("UNB+UNOB:3+S+R+1:1+9'UNH+1+ORDERS:D:96A?:X:UN'BGM+220'UNT+3+1'UNZ+1+9'", DefaultLimits)
+	tr.Messages[0].Version = "D:01B:UN"
+	if out, _ := RenderText(tr, clock); !strings.Contains(out, "UNH+1+ORDERS:D:01B:UN'") {
+		t.Fatalf("version override: %s", out)
+	}
+}
+
+// Review fix round 1, item 2: shapes that used to panic are render errors.
+func TestRenderShapeErrors(t *testing.T) {
+	for _, tree := range []map[string]any{
+		{"standard": "edifact", "interchange": map[string]any{"sender": "S", "receiver": "R", "control": "1"},
+			"messages": []any{map[string]any{"ref": "1", "version": "D:96A", "segments": []any{}}}},
+		{"standard": "edifact", "interchange": map[string]any{"sender": "S", "receiver": "R", "control": "1"},
+			"groups":   []any{map[string]any{"version": "D:96A"}},
+			"messages": []any{map[string]any{"group": int64(0), "type": "ORDERS", "version": "D:96A:UN"}}},
+		{"standard": "x12", "interchange": map[string]any{"sender": "S", "receiver": "R", "control": "1"},
+			"messages": []any{map[string]any{"version": "005010X222"}}},
+	} {
+		tr, err := FromMap(tree)
+		if err != nil {
+			continue
+		}
+		if _, err := RenderText(tr, clock); err == nil && tree["groups"] == nil {
+			t.Fatalf("rendered %v", tree)
+		}
+	}
+	tr, _ := FromMap(map[string]any{"standard": "edifact", "interchange": map[string]any{"sender": "S", "receiver": "R", "control": "1"},
+		"messages": []any{map[string]any{"ref": "1", "version": "D:96A", "segments": []any{}}}})
+	if _, err := RenderText(tr, clock); code(err) != CodeRender || !strings.Contains(err.Error(), "needs a type") {
+		t.Fatalf("version without type: %v", err)
+	}
+}
+
+// Review fix round 1, minors.
+func TestReviewMinors(t *testing.T) {
+	// FromMap refuses what Parse would refuse for size
+	big := make([]any, 513)
+	for i := range big {
+		big[i] = "x"
+	}
+	_, err := FromMap(map[string]any{"standard": "edifact", "messages": []any{map[string]any{"type": "X", "segments": []any{map[string]any{"tag": "FTX", "elements": big}}}}})
+	if code(err) != CodeLimit {
+		t.Fatalf("FromMap elements: %v", err)
+	}
+	msgs := make([]any, 10001)
+	for i := range msgs {
+		msgs[i] = map[string]any{"type": "X"}
+	}
+	if _, err := FromMap(map[string]any{"standard": "edifact", "messages": msgs}); code(err) != CodeLimit {
+		t.Fatalf("FromMap messages: %v", err)
+	}
+	// the ISA width error names the element that is too short
+	in := string(sample(t, "orderful_850.edi"))
+	_, err = ParseText(strings.Replace(in, "ISA*00*          *", "ISA*00*         *", 1), DefaultLimits)
+	if err == nil || !strings.Contains(err.Error(), "ISA02 is not 10 characters wide") {
+		t.Fatalf("ISA width message: %v", err)
+	}
+	// UNOB is level B: letters of both cases, no @ or #
+	if _, err := ParseText("UNB+UNOB:3+S+R+1:1+1'UNH+1+X:D:96A:UN'FTX+abc'UNT+3+1'UNZ+1+1'", DefaultLimits); err != nil {
+		t.Fatalf("UNOB lower case: %v", err)
+	}
+	if _, err := ParseText("UNB+UNOB:3+S+R+1:1+1'UNH+1+X:D:96A:UN'FTX+a@b'UNT+3+1'UNZ+1+1'", DefaultLimits); code(err) != CodeCharset {
+		t.Fatalf("UNOB @: %v", err)
+	}
+	// an unknown syntax identifier is refused, not read as UTF-8
+	if _, err := ParseText("UNB+UNOZ:3+S+R+1:1+1'UNH+1+X:D:96A:UN'UNT+2+1'UNZ+1+1'", DefaultLimits); code(err) != CodeCharset || strings.Contains(err.Error(), "UNOZ") {
+		t.Fatalf("UNOZ: %v", err)
 	}
 }

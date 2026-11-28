@@ -356,5 +356,69 @@ func FromMap(v any) (*Tree, error) {
 		}
 		t.Messages = append(t.Messages, msg)
 	}
+	if err := checkShape(t, DefaultLimits); err != nil {
+		return nil, err
+	}
 	return t, nil
+}
+
+// checkShape refuses a tree Parse would refuse for its size, so whatever Render writes reads back
+// (contract 0095 §3).
+func checkShape(t *Tree, lim Limits) error {
+	if len(t.Messages) > lim.MaxMessages {
+		return &Error{Code: CodeLimit, Msg: fmt.Sprintf("more than %d messages", lim.MaxMessages)}
+	}
+	elems, values, segs := 0, 0, 0
+	one := func(path string, s *Segment) error {
+		if s == nil {
+			return nil
+		}
+		if segs++; segs > lim.MaxSegments {
+			return &Error{Code: CodeLimit, Msg: fmt.Sprintf("more than %d segments", lim.MaxSegments)}
+		}
+		if len(s.Elements) > lim.MaxElements {
+			return &Error{Code: CodeLimit, Msg: fmt.Sprintf("%s: more than %d elements", path, lim.MaxElements)}
+		}
+		segValues := 0
+		for _, el := range s.Elements {
+			if len(el) > lim.MaxRepeats {
+				return &Error{Code: CodeLimit, Msg: fmt.Sprintf("%s: more than %d repetitions", path, lim.MaxRepeats)}
+			}
+			for _, rep := range el {
+				if len(rep) > lim.MaxComponents {
+					return &Error{Code: CodeLimit, Msg: fmt.Sprintf("%s: more than %d components", path, lim.MaxComponents)}
+				}
+				segValues += len(rep)
+			}
+		}
+		if segValues > lim.MaxSegmentValues {
+			return &Error{Code: CodeLimit, Msg: fmt.Sprintf("%s: more than %d values", path, lim.MaxSegmentValues)}
+		}
+		elems += len(s.Elements)
+		values += segValues
+		if elems > lim.MaxTotalElements || values > lim.MaxTotalValues {
+			return &Error{Code: CodeLimit, Msg: fmt.Sprintf("more than %d elements or %d values in the interchange", lim.MaxTotalElements, lim.MaxTotalValues)}
+		}
+		return nil
+	}
+	if err := one("interchange.segment", t.Interchange.Segment); err != nil {
+		return err
+	}
+	for i := range t.Groups {
+		if err := one(fmt.Sprintf("groups[%d].segment", i), t.Groups[i].Segment); err != nil {
+			return err
+		}
+	}
+	for i := range t.Messages {
+		m := &t.Messages[i]
+		if err := one(fmt.Sprintf("messages[%d].segment", i), m.Segment); err != nil {
+			return err
+		}
+		for k := range m.Segments {
+			if err := one(fmt.Sprintf("messages[%d].segments[%d]", i, k), &m.Segments[k]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

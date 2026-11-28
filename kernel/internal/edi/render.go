@@ -108,6 +108,9 @@ func render(t *Tree, now time.Time) (string, *charset, error) {
 	if t == nil {
 		return "", nil, renderErr("no tree")
 	}
+	if err := checkShape(t, DefaultLimits); err != nil {
+		return "", nil, err
+	}
 	switch t.Standard {
 	case EDIFACT:
 		return renderEDIFACT(t, now)
@@ -264,12 +267,15 @@ func renderEDIFACT(t *Tree, now time.Time) (string, *charset, error) {
 			if m.Type != "" {
 				h.setComp(2, 1, m.Type)
 			}
-			if m.Version != "" {
-				typ := h.comp(2, 1)
-				h.Elements[1][0] = append([]string{typ}, strings.Split(m.Version, ":")...)
-			}
-			if h.comp(2, 1) == "" {
+			typ := h.comp(2, 1)
+			if typ == "" {
 				return renderErr("message %d needs a type", seq)
+			}
+			// the version is written only when it differs from the header's own components: a parsed header keeps
+			// its components as received (an escaped ':' inside one stays a character, contract 0095 §3)
+			if m.Version != "" && m.Version != joinFrom(h, 2, 2) {
+				h.setComp(2, 1, typ)
+				h.Elements[1][0] = append([]string{typ}, strings.Split(m.Version, ":")...)
 			}
 			if err := w.segment(h); err != nil {
 				return err
@@ -312,7 +318,7 @@ func renderEDIFACT(t *Tree, now time.Time) (string, *charset, error) {
 				ctl = strconv.Itoa(gi + 1)
 			}
 			gset(5, 1, ctl)
-			if g.Version != "" {
+			if g.Version != "" && g.Version != joinFrom(gh, 7, 1) {
 				gh.setComp(7, 1, "")
 				gh.Elements[6][0] = strings.Split(g.Version, ":")
 			}
@@ -406,7 +412,7 @@ func renderX12(t *Tree, now time.Time) (string, *charset, error) {
 	if strings.TrimSpace(hdr.comp(13, 1)) == "" {
 		return "", nil, renderErr("the interchange needs a control number (interchange.control)")
 	}
-	cs, _ := charsetFor("")
+	cs := x12Charset
 	w := &writer{sep: sep, std: X12, cs: cs}
 	w.b.WriteString("ISA")
 	for i := 0; i < 16; i++ {

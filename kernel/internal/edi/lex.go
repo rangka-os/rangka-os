@@ -12,6 +12,8 @@ type lexer struct {
 	lim    Limits
 	n      int  // segments read
 	suffix bool // the first suffix was recorded
+	elems  int  // elements read in the interchange
+	values int  // values (components) read in the interchange
 }
 
 // rawSeg is a lexed segment and where it started.
@@ -76,34 +78,45 @@ func (l *lexer) next() (*rawSeg, error) {
 		comp []string
 		buf  []byte
 	)
+	segValues := 0
 	endComp := func() error {
-		comp = append(comp, string(buf))
-		buf = buf[:0]
-		if len(comp) > l.lim.MaxComponents {
+		// every limit is checked before the value is kept
+		if len(comp) >= l.lim.MaxComponents {
 			return l.fail(CodeLimit, n, off, s.Tag, "more than %d components in element %d", l.lim.MaxComponents, len(s.Elements)+1)
 		}
+		if segValues++; segValues > l.lim.MaxSegmentValues {
+			return l.fail(CodeLimit, n, off, s.Tag, "more than %d values in one segment", l.lim.MaxSegmentValues)
+		}
+		if l.values++; l.values > l.lim.MaxTotalValues {
+			return l.fail(CodeLimit, n, off, s.Tag, "more than %d values in the interchange", l.lim.MaxTotalValues)
+		}
+		comp = append(comp, string(buf))
+		buf = buf[:0]
 		return nil
 	}
 	endRep := func() error {
 		if err := endComp(); err != nil {
 			return err
 		}
-		el = append(el, comp)
-		comp = nil
-		if len(el) > l.lim.MaxRepeats {
+		if len(el) >= l.lim.MaxRepeats {
 			return l.fail(CodeLimit, n, off, s.Tag, "more than %d repetitions in element %d", l.lim.MaxRepeats, len(s.Elements)+1)
 		}
+		el = append(el, comp)
+		comp = nil
 		return nil
 	}
 	endElem := func() error {
 		if err := endRep(); err != nil {
 			return err
 		}
-		s.Elements = append(s.Elements, el)
-		el = nil
-		if len(s.Elements) > l.lim.MaxElements {
+		if len(s.Elements) >= l.lim.MaxElements {
 			return l.fail(CodeLimit, n, off, s.Tag, "more than %d elements", l.lim.MaxElements)
 		}
+		if l.elems++; l.elems > l.lim.MaxTotalElements {
+			return l.fail(CodeLimit, n, off, s.Tag, "more than %d elements in the interchange", l.lim.MaxTotalElements)
+		}
+		s.Elements = append(s.Elements, el)
+		el = nil
 		return nil
 	}
 	l.pos++ // the element separator after the tag

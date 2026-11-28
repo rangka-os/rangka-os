@@ -71,7 +71,7 @@ func TestPushOperatorFailuresKeepDevices(t *testing.T) {
 		if kind == "fcm" {
 			return http.StatusNotFound, `{"error":{"code":404,"status":"NOT_FOUND","message":"Requested entity was not found."}}`
 		}
-		return http.StatusForbidden, "" // the VAPID key is refused
+		return http.StatusServiceUnavailable, "" // the push service is down: retried, the device is kept
 	}
 	r := e.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "x"}}).JSON
 	jid := get(r, "notifications", 0, "jobs", 0).(float64)
@@ -91,7 +91,7 @@ func TestPushOperatorFailuresKeepDevices(t *testing.T) {
 		t.Fatalf("devices touched by operator failures: %v", res.Rows)
 	}
 	st := get(e.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push")
-	if get(st, "fcm_healthy") != false || get(st, "webpush_healthy") != false {
+	if get(st, "fcm_healthy") != false || get(st, "webpush_healthy") != true {
 		t.Fatalf("status: %v", st)
 	}
 	// the operator fixes it: the retry delivers and the transports are healthy again
@@ -127,6 +127,23 @@ func TestPushOperatorFailuresKeepDevices(t *testing.T) {
 	}
 	if res, _ := e.s.DB.Query(ctx, "select kind from rk_push_subscriptions"); len(res.Rows) != 1 || res.Rows[0][0] != "webpush" {
 		t.Fatalf("devices: %v", res.Rows)
+	}
+
+	// re-review N3: a Web Push 403 (RFC 8292 §4.2, made with another VAPID key) never recovers: the device goes,
+	// and one member's bad subscription leaves Web Push healthy for everybody
+	f.reply = func(kind, id string) (int, string) { return http.StatusForbidden, "" }
+	e.s.DB.Exec(context.Background(), "update rk_jobs set scheduled_at = now() where id = $1", int64(jid))
+	for i := 0; i < 400; i++ {
+		if countRows(e, "select 1 from rk_push_subscriptions") == 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 0 {
+		t.Fatalf("a 403 device stays: %d", n)
+	}
+	if st := get(e.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push"); get(st, "webpush_healthy") != true {
+		t.Fatalf("status after a 403: %v", st)
 	}
 }
 

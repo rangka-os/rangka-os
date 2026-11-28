@@ -9,7 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -174,7 +176,7 @@ func (s *Server) subscribePush(w http.ResponseWriter, r *http.Request, c *caller
 			writeError(w, http.StatusBadRequest, "bad_subscription", err.Error())
 			return
 		}
-		sub.Endpoint, sub.P256dh, sub.Auth, sub.Platform = in.Endpoint, pub, auth, "web"
+		sub.Endpoint, sub.P256dh, sub.Auth, sub.Platform, sub.VAPIDKey = in.Endpoint, pub, auth, "web", s.Push.KeyID()
 	case push.KindFCM:
 		if err := push.CheckToken(in.Token); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_subscription", err.Error())
@@ -189,6 +191,10 @@ func (s *Server) subscribePush(w http.ResponseWriter, r *http.Request, c *caller
 		sub.Endpoint, sub.Platform = in.Token, in.Platform
 	}
 	d, created, moved, err := store.SavePushSubscription(r.Context(), s.DB, sub)
+	if pg.IsCode(err, "23503") { // the session or token went (a sign-out racing this request) or the membership did
+		writeError(w, http.StatusUnauthorized, "unauthenticated", auth.ErrUnauthenticated.Error())
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -249,9 +255,11 @@ func (s *Server) removePushEndpoint(w http.ResponseWriter, r *http.Request, c *c
 	writeJSON(w, 200, map[string]any{"removed": len(ids)})
 }
 
-// checkPushEndpoint is POST /api/v1/me/push/devices/check {endpoint} or {token} → {mine}: whether this browser's
-// subscription is the caller's in this organisation (the menu shows "on" only then, contract 0098 §5). When it is,
-// it is tied to the caller's current credential, so a device stays registered while its person keeps using it.
+// checkPushEndpoint is POST /api/v1/me/push/devices/check {endpoint} or {token} → {mine, stale}: whether this
+// browser's subscription is the caller's in this organisation, made with the current VAPID key (the menu shows "on"
+// only then, contract 0098 §5). Other people's rows for the same browser are removed in every organisation (a
+// shared browser, re-review N4), a row of the caller's made with another key is removed (stale: subscribe again),
+// and the caller's row is tied to the current session (a token re-attaches only token devices).
 func (s *Server) checkPushEndpoint(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !pushCaller(w, c) {
 		return
@@ -266,21 +274,34 @@ func (s *Server) checkPushEndpoint(w http.ResponseWriter, r *http.Request, c *ca
 	}
 	key := in.Endpoint + in.Token
 	p := c.p
-	var mine bool
-	var err error
+	session, token := "", int64(0)
 	switch {
 	case p.Via == "session" && p.Session != "" && p.Device == nil && !p.System:
-		mine, err = store.TouchPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, p.Session, 0)
+		session = p.Session
 	case p.Via == "token" && p.TokenID != 0 && p.Scope == "":
-		mine, err = store.TouchPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, "", p.TokenID)
-	default:
-		mine, err = store.OwnsPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key)
+		token = p.TokenID
 	}
+	keyID := ""
+	if s.Push != nil {
+		keyID = s.Push.KeyID()
+	}
+	chk, err := store.CheckPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, keyID, session, token)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"mine": mine})
+	for org, n := range chk.Others {
+		// in the caller's org the caller is the actor; in another org the caller is nobody there, so the kernel is
+		actor := "system"
+		if org == c.actor.Org {
+			actor = c.actor.ID
+		}
+		if aerr := store.Audit(pg.WithOrg(r.Context(), org), s.DB, org, actor, "push.unsubscribed", "push/shared",
+			"perangkat bersama: orang lain masuk di peramban ini, langganannya dihapus", map[string]any{"removed": n}); aerr != nil && s.Log != nil {
+			s.Log("push: audit: %v", aerr)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"mine": chk.Mine, "stale": chk.Stale})
 }
 
 func (s *Server) auditUnsubscribe(r *http.Request, c *caller, ids []string) {

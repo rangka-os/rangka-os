@@ -40,7 +40,8 @@ func (o *op) noticePush(ev NoticeEvent, m noticeMember, t *pushTally) error {
 		return nil
 	}
 	// most members have no device: no job for them (review 18.14b L3); the job still loads the devices at send time
-	if has, err := store.HasPushDevice(o.ctx, o.tx, ev.Org, m.user); err != nil || !has {
+	n := o.e.Notices
+	if has, err := store.HasPushDevice(o.ctx, o.tx, ev.Org, m.user, o.e.Now(), n.PushKinds, n.PushKey); err != nil || !has {
 		return err
 	}
 	if len(t.jobs) >= PushMaxRecipients {

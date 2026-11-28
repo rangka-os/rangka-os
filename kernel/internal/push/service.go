@@ -110,6 +110,18 @@ func (s *Service) PublicKey() string {
 	return s.vapid.public
 }
 
+// Kinds are the transports that are on.
+func (s *Service) Kinds() []string {
+	out := []string{}
+	if s.WebPush() {
+		out = append(out, KindWebPush)
+	}
+	if s.FCM() {
+		out = append(out, KindFCM)
+	}
+	return out
+}
+
 // KeyID is a fingerprint of the VAPID public key ("" without Web Push): each Web Push subscription records the key
 // it was made with, and one made with another key is never sent to (re-review 18.14b N3).
 func (s *Service) KeyID() string {

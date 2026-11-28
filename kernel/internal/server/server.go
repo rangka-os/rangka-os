@@ -543,6 +543,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Push = newPush(cfg, reg, egress) // contract 0098
 	s.API.Push = s.Push
 	e.Notices.Push = s.Push.Configured()
+	e.Notices.PushKinds, e.Notices.PushKey = s.Push.Kinds(), s.Push.KeyID()
 	s.Queue.Handlers[engine.NoticePushJob] = s.runNoticePushJob
 	s.Queue.Handlers["poll"] = s.runPollJob
 	// outbound webhooks (contract 0092): record events and emit steps queue "webhook" jobs

@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -397,7 +398,9 @@ func TestPushSubscribeChecks(t *testing.T) {
 			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
-	// a subscription that got in before the policy changed is refused when sent to, never dialled
+	// a subscription that got in before the policy changed is never dialled; the host is on the list, so the refusal
+	// is the kernel's side (re-review N2: the egress policy or the service's DNS changed): the device is kept and the
+	// job retried
 	var uid int64
 	res, _ := e.s.DB.Query(context.Background(), "select id from rk_users where email = 'ceo@saga.co.id'")
 	uid = res.Rows[0][0].(int64)
@@ -406,19 +409,29 @@ func TestPushSubscribeChecks(t *testing.T) {
 	ctx := pg.WithOrg(context.Background(), "kopi-senja")
 	sres, _ := e.s.DB.Query(ctx, "select id from rk_sessions where user_id = $1 order by created_at desc limit 1", uid)
 	if _, _, _, err := store.SavePushSubscription(ctx, e.s.DB, store.PushSubscription{Org: "kopi-senja", User: uid, Kind: "webpush",
-		Endpoint: sub["endpoint"].(string), P256dh: p, Auth: a, Platform: "web", Session: sres.Rows[0][0].(string)}); err != nil {
+		Endpoint: sub["endpoint"].(string), P256dh: p, Auth: a, Platform: "web", Session: sres.Rows[0][0].(string), VAPIDKey: e.s.Push.KeyID()}); err != nil {
 		t.Fatal(err)
 	}
 	before := f.n.Load()
 	out := e.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "x"}}).JSON
-	job := waitJobDone(t, e, get(out, "notifications", 0, "jobs", 0).(float64))
-	if get(job, "result", "refused") != 1.0 || f.n.Load() != before {
+	jid := get(out, "notifications", 0, "jobs", 0).(float64)
+	var job map[string]any
+	for i := 0; i < 400; i++ {
+		job = e.must(200, "GET", "/api/v1/system/jobs/"+strconv.Itoa(int(jid)), nil).JSON
+		if job["state"] != "available" && job["state"] != "running" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if job["state"] != "retryable" || !strings.Contains(fmt.Sprint(job["error"]), "unavailable:egress_refused") || f.n.Load() != before {
 		t.Fatalf("private endpoint at send time: %v (%d requests)", job, f.n.Load()-before)
 	}
-	if res, _ := e.s.DB.Query(ctx, "select failures, last_error from rk_push_subscriptions"); res.Rows[0][0] != int64(1) || !strings.Contains(res.Rows[0][1].(string), "egress_refused") {
-		t.Fatalf("refusal not recorded: %v", res.Rows)
+	if res, _ := e.s.DB.Query(ctx, "select failures from rk_push_subscriptions"); res.Rows[0][0] != int32(0) && res.Rows[0][0] != int64(0) {
+		t.Fatalf("an operator-side refusal counted against the device: %v", res.Rows)
 	}
 	e.s.DB.Exec(ctx, "delete from rk_push_subscriptions")
+	e.s.DB.Exec(context.Background(), "update rk_jobs set scheduled_at = now() where id = $1", int64(jid))
+	waitJobDone(t, e, jid) // no device left: done
 
 	// FCM tokens (no endpoint to check): the bucket refuses past its burst of 10, the cap keeps the 10 most recent
 	e.s.API.ResetPushLimiter() // the refused requests above took tokens too

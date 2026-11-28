@@ -64,7 +64,12 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 		s.Cfg.Logf("notify[push/log] user %d: %s (push is off)", user, kind)
 		return map[string]any{"driver": "log"}, nil
 	}
-	devs, err := store.DeliverablePushSubscriptions(ctx, s.DB, j.Org, user, s.Engine.Now())
+	// subscriptions made with another VAPID key never recover; devices of a transport that is off are skipped,
+	// neither retried nor counted (re-review N3)
+	if _, err := store.DeleteStalePush(ctx, s.DB, j.Org, user, s.Push.KeyID()); err != nil {
+		return nil, err
+	}
+	devs, err := store.DeliverablePushSubscriptions(ctx, s.DB, j.Org, user, s.Engine.Now(), s.Push.Kinds(), s.Push.KeyID())
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +111,9 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 			err = store.PushGone(bg, s.DB, d.ID)
 		case push.Refused:
 			refused++
+			if j.Attempt > 1 { // a refusal counts once per notice, not once per retry of the job (re-review N2)
+				break
+			}
 			var gone bool
 			gone, err = store.PushRefused(bg, s.DB, d.ID, fmt.Sprintf("%d %s", r.Status, r.Code))
 			if gone {

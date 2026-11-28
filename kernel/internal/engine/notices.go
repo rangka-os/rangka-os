@@ -52,6 +52,10 @@ type NoticeConfig struct {
 	// Push is true when the operator configured a push transport (contract 0098 §1: RANGKA_VAPID_* or
 	// RANGKA_FCM_CREDENTIALS); system.rk notify.push can still turn it off for the site.
 	Push bool
+	// PushKinds are the transports that are on (webpush, fcm) and PushKey the VAPID KeyID: a notice_push job is queued
+	// only for a member with a device they can deliver to.
+	PushKinds []string
+	PushKey   string
 	// Host is true when RANGKA_HOST_NOTICES_URL and RANGKA_HOST_NOTICES_SECRET are both set: every event is posted
 	// to the host by a notice_host job (§3).
 	Host bool

@@ -54,11 +54,11 @@ func Scaffold(name string, o NewOptions) (map[string]string, error) {
 	}
 	s := scaffoldParts(name, o)
 	files := map[string]string{
-		"connector.rk":  s.connector(),
-		"README.md":     s.readme(),
+		"connector.rk":                    s.connector(),
+		"README.md":                       s.readme(),
 		"fixtures/" + s.trigger + ".json": s.triggerFixture(),
-		"fixtures/get_item.json":           getItemFixture,
-		"fixtures/expect.json":             s.expect(),
+		"fixtures/get_item.json":          getItemFixture,
+		"fixtures/expect.json":            s.expect(),
 	}
 	if o.Auth == "none" {
 		files["fixtures/list_items.json"] = listItemsFixture

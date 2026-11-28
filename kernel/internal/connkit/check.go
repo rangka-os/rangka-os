@@ -46,8 +46,12 @@ type Request struct {
 // OK reports whether nothing failed.
 func (r *Result) OK() bool { return len(r.Failures) == 0 }
 
-func (r *Result) fail(format string, a ...any) { r.Failures = append(r.Failures, fmt.Sprintf(format, a...)) }
-func (r *Result) warn(format string, a ...any) { r.Warnings = append(r.Warnings, fmt.Sprintf(format, a...)) }
+func (r *Result) fail(format string, a ...any) {
+	r.Failures = append(r.Failures, fmt.Sprintf(format, a...))
+}
+func (r *Result) warn(format string, a ...any) {
+	r.Warnings = append(r.Warnings, fmt.Sprintf(format, a...))
+}
 
 // Test checks one connector folder (contract 0089 §3). An error means the folder could not be read at all.
 func Test(dir string, o TestOptions) (*Result, error) {

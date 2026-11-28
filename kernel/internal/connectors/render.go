@@ -347,8 +347,13 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	// auth.sign: an HMAC over canonical lines (DOKU Non-SNAP), contract 0002 refinement of 11 Nov 2026; AWS SigV4 and
 	// RSA-SHA256, contract 0077
-	// an action with sign: false is not signed (contract 0087 §4)
-	if spec := parseSign(meta.AsMap(c["auth"])["sign"]); spec != nil && a["sign"] != false {
+	// an action with sign: false is not signed (contract 0087 §4), but a connector with auth.sign keeps https and its
+	// declared hosts on every action, signed or not
+	spec := parseSign(meta.AsMap(c["auth"])["sign"])
+	if spec != nil {
+		carries = true
+	}
+	if spec != nil && a["sign"] != false {
 		spec.never = never
 		spec.secret = sec
 		authFn := func(field string) (string, bool, error) {

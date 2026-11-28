@@ -373,8 +373,11 @@ Put both lines in the server's environment with `RANGKA_VAPID_SUBJECT` (a `mailt
 services may contact) and restart. For native apps (Android, iOS through FCM) also set `RANGKA_FCM_CREDENTIALS` to a
 Firebase service account JSON file (or the JSON itself). Either transport works alone.
 
-- People turn push on in the web app's account menu ("Nyalakan notifikasi"); each device is listed under their own
-  account and organisation (`GET /api/v1/me/push`). At most 10 devices per person per organisation.
+- People turn push on in the web app's account menu ("Nyalakan notifikasi") and see and remove their devices in
+  Pengaturan › Notifikasi (`GET /api/v1/me/push`). At most 10 devices per person per organisation. A device follows
+  the session or personal API token that registered it: signing out, revoking the paired device or the member's
+  tokens, or setting a new password removes it. PIN sessions, shared (paired) devices and OIDC tokens cannot
+  register one. Signing out of the web app also unsubscribes the browser.
 - Each person who gets the notice gets one `notice_push` job; it sends to their devices with Web Push (RFC 8030,
   payload encrypted per RFC 8291, VAPID per RFC 8292) or FCM HTTP v1. A device the push service no longer knows (404
   or 410, FCM `UNREGISTERED`) is deleted; 429 and 5xx are retried up to 3 times per device, honouring
@@ -387,6 +390,16 @@ Firebase service account JSON file (or the JSON itself). Either transport works 
   `push.apple.com` and their subdomains. `RANGKA_PUSH_ENDPOINT_HOSTS` replaces the list (comma separated) or turns
   it off (`any`).
 - A new key pair invalidates every browser subscription: people turn notifications on again.
+- FCM messages are readable by Google, so they carry the title and the link only; `RANGKA_FCM_PAYLOAD=full` adds
+  the text. Web Push is encrypted end to end and always carries the text.
+- `RANGKA_FCM_CREDENTIALS` may be the JSON (quoted or not), base64 of it, or a file path. A value the kernel cannot
+  use turns only FCM off; the server log says why without printing the value, and `/system/status` says
+  `misconfigured: see the server log`. Failures on the server's side (a revoked service account key, a wrong
+  project, a refused VAPID key) never remove people's devices: the transport shows as unhealthy
+  (`fcm_healthy` / `webpush_healthy`) until it delivers again.
+- With `RANGKA_PUSH_ENDPOINT_HOSTS=any`, members can make the kernel send to any public host on port 443 and to the
+  private ranges in `RANGKA_CONNECTOR_EGRESS_ALLOW`: keep that list narrow. Ports other than 443 need a
+  `host:port` entry.
 - `system.rk` `notify.push` `enabled: false` or `driver: log` keeps a site's push steps on the log. `/system/status`
   `capabilities.notify.push` says whether push works, why not, and counts devices and the last day's sends.
 
@@ -490,6 +503,7 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_VAPID_PUBLIC_KEY`, `RANGKA_VAPID_PRIVATE_KEY`, `RANGKA_VAPID_SUBJECT` | none: Web Push ([push notifications](#push-notifications)); `rangka push keys` prints a pair. `RANGKA_VAPID_PRIVATE_KEY_FILE` reads the private key from a file |
 | `RANGKA_FCM_CREDENTIALS`, `RANGKA_FCM_PROJECT` | none: FCM for native apps: a service account JSON file path (or the JSON), and the project when it is not the file's `project_id` |
 | `RANGKA_PUSH_ENDPOINT_HOSTS` | none: the push services a browser subscription may name (default the known ones; `any` for no list) |
+| `RANGKA_FCM_PAYLOAD` | none: `minimal` (default, title and link) or `full` (also the text) for FCM messages |
 | `RANGKA_CHROMIUM`, `RANGKA_PDF_CONCURRENCY` | none: the browser for PDF print (`off` disables PDF) and how many run at once (default 2) |
 
 Makefile shortcuts in `kernel/`: `make build`, `make test` (throwaway Postgres), `make test-unit` (no database),

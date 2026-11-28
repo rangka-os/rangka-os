@@ -236,10 +236,13 @@ removes another person's devices, and a device belongs to one organisation.
 | GET | `/me/push` | `{enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices: [{id, kind, platform, label, host, created_at, last_used_at, failing}]}`; `public_key` is the VAPID key for `pushManager.subscribe` |
 | POST | `/me/push/devices` | `{kind: "webpush", endpoint, keys: {p256dh, auth}, label?}` or `{kind: "fcm", token, platform: android\|ios\|web, label?}` → 201 new, 200 known. 400 `bad_endpoint` (not https, not a known push service, not a public address) or `bad_subscription`; 409 `push_unavailable` when the server has no push configured; 429 past 10 in a burst, then one a minute |
 | POST | `/me/push/devices/remove` | `{endpoint}` or `{token}` → `{removed}`: a browser forgets its own subscription |
+| POST | `/me/push/devices/check` | `{endpoint}` or `{token}` → `{mine}`: whether this browser's subscription is the caller's here; when it is, it is tied to the caller's current session |
 | DELETE | `/me/push/devices/{id}` | 204; 404 for an id that is not the caller's in this organisation |
 
 At most 10 devices per person per organisation (a new one replaces the least recently used). The same browser
-subscribed by another member of the organisation moves to them.
+subscribed by another member of the organisation moves to them. Only a person's own browser session or an unscoped
+personal API token registers a device (`403 push_credential` for PIN sessions, paired devices, OIDC and scoped
+tokens); the device is deleted with that session or token, and when a new password is set.
 
 ## Imports
 

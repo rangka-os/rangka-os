@@ -30,18 +30,25 @@ not `system.rk` keys, never in the database and so never in a backup archive. `R
 | `RANGKA_FCM_CREDENTIALS` | a Google service account: a path to its JSON file, or the JSON itself (starts with `{`) |
 | `RANGKA_FCM_PROJECT` | the Firebase project id; default the credentials' `project_id` |
 | `RANGKA_PUSH_ENDPOINT_HOSTS` | which Web Push hosts subscriptions may name (§4); default the known push services, `any` for no list |
+| `RANGKA_FCM_PAYLOAD` | `minimal` (default): FCM messages carry the title and the link only; `full` adds the text (§3) |
 
 - Web Push is available when the three VAPID variables are set and the key pair matches; FCM when the credentials
   parse (`client_email`, an RSA `private_key`, a project). Either can be on alone.
-- A bad value (a key that is not on the curve, a public key that does not match the private key, unparseable
-  credentials) is logged at start and that transport stays off; the kernel still starts. Nothing crashes on a
+- Values are cleaned of surrounding whitespace, one pair of quotes (env files that keep them) and a byte order mark;
+  `RANGKA_FCM_CREDENTIALS` may also be base64 of the JSON. A bad value (a key that is not on the curve, a public key
+  that does not match the private key, unparseable credentials, an unreadable file) is logged at start and only that
+  transport stays off; the other one keeps working and the kernel still starts. **No message ever quotes a value or a
+  path**: it names the variable and the kind of problem ("RANGKA_FCM_CREDENTIALS: not a readable file and not
+  JSON"). `/system/status` (read by every member and by the assistant's `rangka_system_status`) shows only `not
+  configured` or `misconfigured: see the server log`. Nothing crashes on a
   missing configuration: `notify` steps with `channel: push` stay on the log driver and the status says why.
 - `rangka push keys` prints a new VAPID key pair as the two `RANGKA_VAPID_*` lines (the operator's terminal, the
   same as `rangka keygen`). Rotating the pair invalidates every Web Push subscription (push services refuse the new
   key for old subscriptions); browsers subscribe again from the menu.
 - Secrets never print: the private key and the service account key are held in a `push.Secret` that masks for
   every fmt verb, `%#v`, nesting and JSON (the model is 0097's `s3.Secret`); errors carry only status codes and the
-  push service's error code; the JSON log redacts `RANGKA_VAPID_PRIVATE_KEY` and `RANGKA_FCM_CREDENTIALS` values.
+  push service's error code; the log redactor knows the private key, the credentials JSON and its PEM, also when
+  they were read from a file.
 - `system.rk` `notify.push` keeps a narrower meaning: `enabled: false` or `driver: log` turns push delivery off for
   the site (steps log only); `driver: fcm` or no `notify.push` delivers with whatever the environment configures.
   `project` and `credentials` are never read; `serve` logs a warning when they are set.
@@ -64,10 +71,19 @@ create table if not exists rk_push_subscriptions (
   last_used_at timestamptz,                    -- last successful delivery
   failures     int not null default 0,         -- consecutive refused deliveries
   last_error   text not null default '',
+  session_id   text references rk_sessions (id) on delete cascade,  -- the credential that registered or
+  token_id     bigint references rk_tokens (id) on delete cascade,  -- last confirmed it (exactly one is set)
   foreign key (org_id, user_id) references rk_members (org_id, user_id) on delete cascade,
   unique (org_id, key_hash)
 );
 ```
+
+- **A device follows its credential.** Only a person's own browser session or an unscoped personal API token
+  registers a device; PIN sessions and sessions on a paired (shared) device, system sessions, OIDC access tokens
+  (no revocable row in the kernel), the assistant and dev-open get `403 push_credential`. Signing out of that
+  session, revoking the paired device or the member's tokens (0043 §4), and setting a new password with a sign-in
+  link delete the device. A device whose session or token expired more than 30 days ago gets nothing; the web app
+  re-attaches its subscription to the current session each time it opens (`…/devices/check`).
 
 - Scoped to the member: removing the membership (`rangka user remove`, 0043 revocation) or the user deletes the
   rows by the foreign key. RLS like the model tables (0010 §4).
@@ -89,9 +105,14 @@ takes a user id, so nobody can target or read another person's devices.
   token, platform: "android" | "ios" | "web", label?}` → `201` (new) or `200` (known) with the device. `409
   push_unavailable` when that transport is not configured; `400 bad_subscription` / `bad_endpoint` with the reason.
 - `DELETE /api/v1/me/push/devices/{id}` → `204`; another person's or org's id is `404`.
+- `POST /api/v1/me/push/devices/check` `{endpoint}` or `{token}` → `{mine}`: whether the browser's subscription is
+  the caller's in this organisation; when it is (and the caller may register), it is re-attached to the caller's
+  credential.
 - `POST /api/v1/me/push/devices/remove` `{endpoint}` or `{token}` → `{removed: n}`: the browser forgets its own
   subscription without knowing the id (sign-out, "Matikan notifikasi").
-- Subscribing is rate limited per member: a burst of 10, then one a minute; past it `429` with `Retry-After`.
+- Subscribing a new device is rate limited per member: a burst of 10, then one a minute; past it `429` with
+  `Retry-After`. Re-registering a device the member already holds is free.
+- Every refused endpoint gets the same `bad_endpoint` message (no DNS oracle).
 - Audit: `push.subscribed` and `push.unsubscribed` with the device id and kind, never the endpoint or token.
 
 ### 3. Delivery
@@ -108,7 +129,9 @@ takes a user id, so nobody can target or read another person's devices.
   undelivered one), `Content-Encoding: aes128gcm` and the payload encrypted per RFC 8291 (ECDH P-256 + HKDF-SHA256,
   AES-128-GCM, one record, a fresh key and salt per message), `Authorization: vapid t=<JWT>, k=<public key>` (RFC
   8292: ES256, `aud` the endpoint's origin, `exp` 12 hours, `sub` the subject).
-- **FCM** (HTTP v1): a service-account JWT (RS256, scope `https://www.googleapis.com/auth/firebase.messaging`)
+- **FCM** (HTTP v1): FCM messages are readable by Google (unlike Web Push, which is encrypted end to end), so by
+  default they carry the title and the link only (`RANGKA_FCM_PAYLOAD=minimal`); `full` adds the text. The link
+  names the record (`/app/#/r/<model>/<name>`). A service-account JWT (RS256, scope `https://www.googleapis.com/auth/firebase.messaging`)
   exchanged at the credentials' `token_uri` for an OAuth2 access token, cached until a minute before it expires and
   shared by every job; `POST https://fcm.googleapis.com/v1/projects/<project>/messages:send` with `notification:
   {title, body}`, `data: {url, tag, severity}` and `android.priority: high` for a `high` notice. A 401 drops the
@@ -125,18 +148,20 @@ takes a user id, so nobody can target or read another person's devices.
 | --- | --- |
 | 2xx | delivered; `last_used_at` set, `failures` reset |
 | Web Push 404 or 410 | the subscription is gone: the row is deleted |
-| FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, or `INVALID_ARGUMENT` about the token | the token is dead: the row is deleted |
+| FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, or `INVALID_ARGUMENT` naming the token | the token is dead: the row is deleted |
 | 429, 5xx, timeout, connection error | retried in the job: at most 3 tries per device, backoff 1 s then 2 s (with jitter), or the `Retry-After` seconds or date when given; a `Retry-After` over 30 s ends the tries |
-| any other 4xx (a bad VAPID key, 413) | refused: `failures` + 1 and `last_error` (the status and the service's code); the row is deleted at 5 consecutive refusals |
-| egress refused (§4) | refused as above; the address is never dialled |
+| Web Push 400, 413 and other 4xx about the endpoint; bad keys; egress refused (§4, never dialled) | refused: `failures` + 1 and `last_error`; the row is deleted at 5 consecutive refusals |
+| the kernel's side: the transport is off, the host was taken off the list, Web Push 401/403 (the VAPID key), the FCM token endpoint refuses the service account, FCM 401 twice, 403, a bare 404 (a wrong project), `INVALID_ARGUMENT` about the payload | **unavailable**: the device is not touched; the transport is marked unhealthy in the status until a delivery on it succeeds, and the server log says why |
 
-- The job ends `completed` with counts `{devices, sent, removed, failed}`. Only when every device failed with a
-  retryable error does it fail and the queue retries it (`queue.retries`): nobody can get the same push twice from a
-  retry. It audits `notify.push.sent` when anything was delivered and `notify.push.failed` when nothing was, with
+- The job ends `completed` with counts `{devices, sent, removed, refused, failed, unavailable}`. When nothing was
+  delivered and some device failed retryably or was unavailable, the job fails and the queue retries it (with the
+  push service's longest `Retry-After` when one was given): nobody can get the same push twice from a retry. A
+  member without a device gets no job. It audits `notify.push.sent` when anything was delivered and `notify.push.failed` when nothing was, with
   the counts, never an endpoint, token or payload.
-- `/system/status` `capabilities.notify.push`: `{driver: "push" | "log", ok, webpush, fcm, enabled, error?,
-  endpoint_hosts, sent_24h, failed_24h, devices}` (`devices` counts the org's subscriptions). Without configuration
-  `driver` is `log`, `ok` false and `error` says which variables are missing.
+- `/system/status` `capabilities.notify.push`: `{driver: "push" | "log", ok, webpush, fcm, webpush_healthy,
+  fcm_healthy, enabled, error?, endpoint_hosts, sent_24h, failed_24h, devices}` (`devices` counts the org's
+  subscriptions). Without configuration `driver` is `log`, `ok` false and `error` is `not configured` or
+  `misconfigured: see the server log`.
 
 ### 4. Egress
 - Web Push endpoints come from browsers, so from people: they are treated like a company connector's URLs (0033
@@ -149,10 +174,13 @@ takes a user id, so nobody can target or read another person's devices.
 - The list (`RANGKA_PUSH_ENDPOINT_HOSTS`): by default the browsers' push services, matched as the host or a
   subdomain: `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `push.services.mozilla.com`,
   `notify.windows.com`, `push.apple.com`. An operator can replace it (comma separated) or switch it off with `any`;
-  it is checked on subscribe and again at send time. Why default on: a subscription is the only user-supplied URL
+  it is checked on subscribe and again at send time. The port must be 443 (or absent) unless an entry names
+  `host:port` exactly, `any` included. Why default on: a subscription is the only user-supplied URL
   the kernel POSTs to on its own schedule, every real browser uses one of these few services, and the list turns
   "public address" (still checked) into "a push service". A browser with another push service needs the operator to
-  add it.
+  add it. With `any`, members can make the kernel POST (encrypted bodies) to any public host on port 443, and to the
+  private ranges the operator put in `RANGKA_CONNECTOR_EGRESS_ALLOW`: keep that list narrow on a kernel with `any`.
+- The VAPID `aud` is the endpoint's serialized origin (lower-case host, no default port).
 - FCM (`oauth2.googleapis.com` or the credentials' `token_uri`, `fcm.googleapis.com`) is operator configuration:
   it goes through the platform egress policy (`RANGKA_CONNECTOR_EGRESS`) like the OIDC upstream issuers.
 - `p256dh` must be a valid uncompressed P-256 point, `auth` exactly 16 bytes; an FCM token 1–4096 printable ASCII
@@ -165,9 +193,13 @@ takes a user id, so nobody can target or read another person's devices.
   true, applicationServerKey})`, `POST /api/v1/me/push/devices` → "on"; "on" → `subscription.unsubscribe()` and
   `POST …/remove` → "off"; a denied permission is "blocked". The existing account-menu entries and toasts are used
   as they are.
-- `sw.js` keeps its `push` and `notificationclick` handlers (the kernel sends the shape they read).
-- Signing out does not unsubscribe (the browser keeps the subscription); the next person who subscribes that browser
-  in that organisation takes it over (§2).
+- The menu shows "on" only when `…/devices/check` says the browser's subscription is this person's in this
+  organisation (a shared browser someone else subscribed shows "off").
+- Signing out removes the subscription from the kernel and unsubscribes the browser before the session ends.
+- Pengaturan › Notifikasi lists the person's devices (label, push service or app, last delivery, failing) with
+  "Hapus".
+- `sw.js` keeps its `push` and `notificationclick` handlers (the kernel sends the shape they read); the kernel also
+  resolves links in Go, so only `/app/` paths after dot segments are sent.
 
 ## Not in this contract
 - Push for the built-in approval notices (`kernel.approval.*`) and for notices raised outside flows: they keep the
@@ -229,3 +261,22 @@ takes a user id, so nobody can target or read another person's devices.
   checks, Web Push and FCM against TLS fakes: retries, Retry-After, dead tokens, 401 refresh, egress refusal),
   `internal/connectors` (`TestEgressStrictGuard`), `cmd/rangka` (`TestPushKeys`), `internal/server`
   (`TestNotifyPushReachesDevices`, `TestPushDeviceIsolation`, `TestPushSubscribeChecks`, `TestPushNotConfigured`).
+
+### Fix round 1 (security review, 28 Nov 2026)
+
+- H1: `FromEnv` never echoes a value or a path (quoted, BOM-prefixed and base64 values accepted; a non-path value is
+  "not a readable file and not JSON"); `/system/status` shows a fixed text; tested for every misparse path against
+  `FromEnv`, `Problem`, the status JSON and MCP `rangka_system_status`.
+- M1, M2: the `unavailable` outcome for the kernel's own failures (table in §3); a bare FCM 404 is one of them.
+  Per-transport health in the status, detail in the log.
+- M3: devices tied to `rk_sessions` / `rk_tokens` by foreign keys with cascade; the 30-day grace after expiry;
+  sign-in link passwords delete a person's devices (under row-level security, those of the link's organisation);
+  `push_credential` for PIN, paired-device, system, OIDC and scoped principals; the devices list in Pengaturan ›
+  Notifikasi.
+- M4: sign-out removes and unsubscribes; `…/devices/check` before showing "on".
+- L1 per-transport problems; L2 retry while anything may still be delivered, `Retry-After` at queue level; L3 no
+  job without a device; L4 serialized `aud`, port 443 unless listed; L5 file-read keys registered with the redactor.
+- I1 `RANGKA_FCM_PAYLOAD` (default minimal); I2 documented next to `any`; I3 one `bad_endpoint` message; I4 links
+  resolved in Go (`/app/%2e%2e/x` becomes `/app/`).
+- Not changed (pre-existing on main, listed in the report): `/api/v1/system/jobs` shows job args (the notice title
+  and text of `notice_mail` and `notice_push` jobs) to members; `Egress.Allowed` misses a few special ranges.

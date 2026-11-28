@@ -1823,6 +1823,8 @@
     var ts = useState({ name: "", days: "" }), tk = ts[0], setTk = ts[1];
     var ns = useState(null), fresh = ns[0], setFresh = ns[1];
     var ds = useState(false), confirmDel = ds[0], setConfirmDel = ds[1];
+    var rs = useState(null), confirmRevoke = rs[0], setConfirmRevoke = rs[1];
+    var ls = useState(null), linkPw = ls[0], setLinkPw = ls[1];
     useEffect(function () {
       if (!v.data) return;
       var st = v.data.settings || {};
@@ -1864,7 +1866,7 @@
     }
     function link() {
       setBusy("link");
-      api.linkSSO(ctx.me && ctx.me.org || "", "/console/#/sso").then(function (r) { window.location.href = r.location; },
+      api.linkSSO(ctx.me && ctx.me.org || "", "/console/#/sso", linkPw || "").then(function (r) { window.location.href = r.location; },
         function (e) { setBusy(null); ctx.toast("bad", "Belum bisa menghubungkan", e.message); });
     }
     function mint() {
@@ -1873,6 +1875,7 @@
         function (e) { setBusy(null); ctx.toast("bad", "Token belum dibuat", e.message); });
     }
     function revoke(id) {
+      setConfirmRevoke(null);
       api.revokeSCIMToken(id).then(function () { ctx.toast("ok", "Token dicabut"); v.reload(); }, function (e) { ctx.toast("bad", "Token belum dicabut", e.message); });
     }
     function remove() {
@@ -1931,7 +1934,7 @@
             h("div", { className: "cn-actions" },
               h(R.Button, { variant: "primary", onClick: save, loading: busy === "save" }, "Simpan"),
               d.saved && d.settings.enabled ? h("a", { className: "rk-btn", href: (sp.login_url || "") + "?to=" + encodeURIComponent("/console/#/sso") }, "Coba masuk") : null,
-              d.saved && d.settings.enabled ? h(R.Button, { onClick: link, loading: busy === "link" }, "Hubungkan akun SSO saya") : null,
+              d.saved && d.settings.enabled ? h(R.Button, { onClick: function () { setLinkPw(""); }, loading: busy === "link" }, "Hubungkan akun SSO saya") : null,
               d.saved ? h(R.Button, { variant: "danger", onClick: function () { setConfirmDel(true); } }, "Hapus pengaturan") : null)))),
         h(Section, { title: "Token SCIM", description: "Untuk sinkronisasi anggota dari direktori (Entra ID, Okta, JumpCloud). Satu token per aplikasi direktori." },
           h(R.Card, null, h("div", { className: "cn-stackv" },
@@ -1942,14 +1945,19 @@
                 { key: "created_at", label: "Dibuat", render: function (val, r) { return h("span", { title: dt(val) }, rel(val) + " · " + (r.created_by || "")); } },
                 { key: "last_used_at", label: "Terakhir dipakai", render: function (val) { return val ? h("span", { title: dt(val) }, rel(val)) : "Belum pernah"; } },
                 { key: "expires_at", label: "Berlaku sampai", render: function (val) { return val ? dt(val) : "Tanpa batas"; } },
-                { key: "tid", label: "", render: function (val) { return h(R.Button, { size: "sm", variant: "danger", onClick: function () { revoke(val); } }, "Cabut"); } }] }),
+                { key: "tid", label: "", render: function (val) { return h(R.Button, { size: "sm", variant: "danger", onClick: function () { setConfirmRevoke(val); } }, "Cabut"); } }] }),
             h("div", { className: "cn-maprow" },
               h(R.Field, { label: "Nama token", value: tk.name, placeholder: "Entra ID", onChange: function (e) { setTk({ name: e.target.value, days: tk.days }); } }),
               h(R.Field, { label: "Berlaku (hari, kosong = tanpa batas)", numeric: true, value: tk.days, onChange: function (e) { setTk({ name: tk.name, days: e.target.value.replace(/[^0-9]/g, "") }); } }),
               h(R.Button, { icon: "key", onClick: mint, loading: busy === "mint", disabled: !d.saved }, "Buat token")),
             !d.saved ? h("p", { className: "cn-muted" }, "Simpan pengaturan di atas dulu sebelum membuat token.") : null)))),
       confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus pengaturan SSO?", confirmLabel: "Hapus", cancelLabel: "Batal", onClose: function () { setConfirmDel(false); }, onConfirm: remove },
-        "Tombol masuk dengan SSO hilang, kewajiban SSO berakhir, dan semua token SCIM dicabut. Akun dan keanggotaan tetap ada.") : null);
+        "Tombol masuk dengan SSO hilang, kewajiban SSO berakhir, dan semua token SCIM dicabut. Akun dan keanggotaan tetap ada.") : null,
+      confirmRevoke != null ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Cabut token SCIM?", confirmLabel: "Cabut", cancelLabel: "Batal", onClose: function () { setConfirmRevoke(null); }, onConfirm: function () { revoke(confirmRevoke); } },
+        "Direktori yang memakai token ini berhenti menyinkronkan anggota sampai diberi token baru.") : null,
+      linkPw != null ? h(R.Dialog, { title: "Hubungkan akun SSO", confirmLabel: "Lanjut ke penyedia", cancelLabel: "Batal", onClose: function () { setLinkPw(null); }, onConfirm: function () { link(); } },
+        h("p", null, "Ketik kata sandimu untuk memastikan ini memang akunmu. Setelah itu kamu masuk di penyedia identitas, dan akun SSO itu terhubung ke akun ini."),
+        h(R.Field, { label: "Kata sandi", type: "password", autoComplete: "current-password", value: linkPw, onChange: function (e) { setLinkPw(e.target.value); } })) : null);
   }
   /* ================================================================ Appearance */
   var SWATCH_GROUPS = [["Aksi dan pilihan", ["primary", "primary-hover", "link", "selected", "selected-ink", "focus"]], ["Permukaan", ["app", "surface", "soft", "line", "line-strong", "border"]],

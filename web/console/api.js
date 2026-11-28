@@ -1123,7 +1123,7 @@
       createSCIMToken: pick(function (body) { return post("/api/v1/sso/scim-tokens", body); }, function (body) { return demo.createSCIMToken(body); }),
       revokeSCIMToken: pick(function (id) { return http("DELETE", "/api/v1/sso/scim-tokens/" + encodeURIComponent(id)); }, function (id) { return demo.revokeSCIMToken(id); }),
       /** POST /auth/saml/{org}/link (contract 0096 §3.2): {location} to navigate to. */
-      linkSSO: pick(function (org, to) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to }); }, function () { return demo.linkSSO(); }),
+      linkSSO: pick(function (org, to, password) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to, password: password }); }, function () { return demo.linkSSO(); }),
 
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),

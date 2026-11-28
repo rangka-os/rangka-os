@@ -47,8 +47,12 @@ certificate body, a private key or a token.
 | `scim_role` | Role given to a person SCIM creates without a role (§5.4). Default: none, so such a create is refused. |
 
 The kernel also keeps, per organisation, the SP key pair (RSA 2048, self-signed certificate valid 10 years) it creates
-the first time the settings are saved. The private key decrypts encrypted assertions and signs AuthnRequests; it never
-leaves the kernel (stored like the OIDC signing key in `rk_keys`: in the database, outside the record tables).
+the first time the settings are saved. The private key decrypts encrypted assertions and signs AuthnRequests. It is
+stored in plain PEM in `rk_sso_keys`, a table without an `org_id` column on purpose: like the OIDC signing key in
+`rk_keys`, it is in a whole-database backup but never in an organisation's archive (0028 backups). When the pair is
+missing (an organisation restored from its archive) the kernel makes a new one at the next read; the owner then gives
+the provider the new SP certificate if the provider encrypts assertions. Encrypting the key under the organisation key
+of the secrets store (0017) is a follow-up.
 
 Routes (JSON, owner with a browser session):
 
@@ -113,7 +117,10 @@ page with the error of §8, opens no session and writes nothing but the audit en
      with 180 s clock skew;
    - **status**: `Success`;
    - **encryption** (optional): an `EncryptedAssertion` is decrypted with the SP key (RSA-OAEP, AES-GCM or AES-CBC) and
-     then checked like a plain one, including its own signature when the Response is unsigned.
+     then checked like a plain one, including its own signature when the Response is unsigned. AES-CBC (unauthenticated
+     encryption, padding-oracle prone) is decrypted only inside a Response the provider signed; AES-GCM is accepted
+     either way;
+   - **no DTD**: a `<!DOCTYPE` or `<!ENTITY` anywhere in the message refuses it, used or not.
 4. **Replay**: the Assertion ID is recorded in `rk_saml_assertions` (organisation, ID, until the assertion's latest
    `NotOnOrAfter`); an ID already recorded for the organisation refuses the message.
 5. The NameID must be present and its format must not be `transient` (a transient ID cannot identify the person next
@@ -121,7 +128,9 @@ page with the error of §8, opens no session and writes nothing but the audit en
    cookie that came with the request is ended first (no session fixation; a new value is always issued).
 
 The ACS is outside the JSON API: it answers HTML. It is rate limited per client address (1 per second, burst 60, so an
-office behind one address can sign in at nine) and per organisation (5 per second, burst 50) before any XML is parsed.
+office behind one address can sign in at nine) before anything else, and per organisation (5 per second, burst 50)
+only once the one-use request of step 1 matched, so junk posts from strangers cannot use up an organisation's
+sign-ins. Both limits apply before any XML is parsed.
 
 ### 3. Who the person is
 
@@ -136,23 +145,33 @@ Resolution at the ACS, in order:
    else `403 no_membership`.
 2. **Link requested** by a signed-in person (§3.2): the NameID is linked to that account, unless the NameID is already
    linked to another account (`409 sso_identity_conflict`).
-3. **Provisioned by this organisation's SCIM** (§5): a member of this organisation whose SCIM `userName` equals the
-   NameID (case-insensitive), or whose SCIM `userName` equals the e-mail attribute, is linked. SCIM and SAML settings
-   are both the owner's, so the directory that provisioned the person vouches for them.
+3. **Provisioned by this organisation's SCIM** (§5): a non-owner member of this organisation whose SCIM `userName`
+   equals the NameID (case-insensitive), or whose SCIM `userName` equals the e-mail attribute, is linked, **only when
+   the account has no membership in any other organisation** (checked at sign-in, as rule 4). SCIM and SAML settings
+   are both the owner's, so the directory that provisioned the person vouches for them inside this organisation, never
+   for an account another organisation shares (that one gets `403 sso_link_required`).
 4. **Matched by e-mail**, only when all hold: `domains` is not empty and the e-mail's domain is in it; an account with
-   that e-mail is a member of this organisation; that account has **no membership in any other organisation**; and it
-   has no link yet at this issuer. Otherwise the account is not linked by e-mail and the person gets
+   that e-mail is a member of this organisation and **not its owner**; that account has **no membership in any other
+   organisation**; and it has no link yet at this issuer. An owner is the break-glass way in and links only
+   explicitly (§3.2). Otherwise the account is not linked by e-mail and the person gets
    `403 sso_link_required` ("Akunmu sudah ada. Masuk dulu dengan cara biasa, lalu hubungkan SSO."). SAML has no
    "verified e-mail" claim, so an e-mail from the provider never reaches an account another organisation shares.
 5. **Created** when `jit` is on (§3.4).
 6. Otherwise `403 sso_not_member` ("Kamu belum terdaftar di usaha ini. Minta pemilik usaha menambahkanmu.").
 
-**3.2 Linking an existing account.** `POST /auth/saml/{org}/link {to}` from a person with a full browser session
-(not a PIN session, not a token) who is a member of `{org}` stores that account with the request and answers
-`{location}`, the provider URL the page navigates to. It is a POST, not a link, so a cross-site page cannot start it
-(the session cookie is `SameSite=Lax`) and attach an attacker's provider account to the victim's. The session may be in
-another organisation, so a person blocked from password sign-in in `{org}` by §4 can link from an organisation where
-they still sign in with a password. Linking is audited (`auth.identity_linked`, via `saml`).
+**3.2 Linking an existing account.** `POST /auth/saml/{org}/link {to, password?}` from a person who is a member of
+`{org}` stores that account with the request and answers `{location}`, the provider URL the page navigates to. The
+caller must prove control of the account itself:
+
+- the session was opened with a password, a sign-in link (0056) or an upstream provider (0042): **never a SAML
+  session** (`403 reauth_required`), because another organisation's provider vouched for that one and must not be able
+  to attach an identity of this organisation's provider to the person; PIN sessions and tokens are refused too;
+- and either that session is at most 10 minutes old, or `password` is the account's password (a wrong one is
+  `401 bad_login` and audited as `auth.sso_link_refused`). An **owner always gives the password**.
+
+It is a POST, not a link, so a cross-site page cannot start it (the session cookie is `SameSite=Lax`). The session may
+be in another organisation, so a person blocked from password sign-in in `{org}` by §4 can link from an organisation
+where they still sign in with a password. Linking is audited (`auth.identity_linked`, via `saml`).
 
 **3.3 Roles from groups.** When `attr_groups` and `role_map` are set, every SAML sign-in computes the role from the
 first matching `role_map` entry. A different role than the member's is written as a member change (0043: revokes the
@@ -217,13 +236,18 @@ stored and returned. Writes go through the member API's checked write (0043 §2)
 or that has a membership in another organisation, is never taken over by e-mail (`409 uniqueness`, detail "account
 elsewhere"); a new person past the plan's `users` limit is `403` with the 0028 copy; a role change revokes (0043 §4).
 
-**5.4 Visibility.** SCIM sees the organisation's non-owner members and the users it deactivated. Owners are invisible:
-a filter for an owner's address finds nothing, and creating one is `409 uniqueness`. Another organisation's people are
-never listed.
+**5.4 Visibility.** SCIM sees the people this organisation's SCIM provisioned (active or deactivated) and the
+organisation's non-owner members that belong to no other organisation. A member another organisation shares, added
+here by Tim or the member API, is invisible to SCIM (`404`), so a directory cannot claim them. Owners are invisible: a
+filter for an owner's address finds nothing, and creating one is `409 uniqueness`. Another organisation's people are
+never listed. A SCIM-provisioned person who later joined another organisation stays visible, but SCIM can no longer
+change their `userName` or e-mail, nor reactivate them once deactivated (`409 uniqueness`, detail "account
+elsewhere"); role changes while they are a member here still work.
 
 **5.5 Deprovisioning.** `active: false` ends the membership like a removal (0043 §2): the person's sessions and API
 tokens in this organisation are deleted in the same transaction, the cashier PIN and unused sign-in links go, and the
-SCIM record stays with `active: false` and the last role, so `active: true` brings the person back with that role.
+SCIM record stays with `active: false` and the last role, so `active: true` brings the person back with that role
+(unless they joined another organisation meanwhile, §5.4).
 `DELETE` does the same and forgets the record. Neither touches the account or other organisations. Audit:
 `member.upsert` / `member.remove` with via `scim` and the token's id.
 
@@ -239,11 +263,14 @@ echoed in an answer.
 - **Console → Organisasi & member → Masuk dengan SSO** (owner): the SP values to copy (entityID, ACS URL, metadata
   URL, certificate), metadata by file or URL, the provider fields, attribute names, group → role rows, `domains`,
   "Buat anggota otomatis" with its role, "Wajibkan SSO" (with the owner break-glass note), a "Coba masuk" link
-  (`/auth/saml/{org}/login`), and **Token SCIM** (base URL, create with the value shown once, list, revoke). Copy is
+  (`/auth/saml/{org}/login`), and **Token SCIM** (base URL, create with the value shown once, list, revoke after a
+  confirmation). Copy is
   Bahasa Indonesia, design system components only.
-- **Sign-in**: `GET /auth/providers` gains `saml: [{org, label, href}]` for organisations with `enabled` on. The web
-  app shows them as "Masuk dengan <label>" buttons before the password form. A signed-in owner's Console offers
-  "Hubungkan akun SSO" (§3.2).
+- **Sign-in**: `GET /auth/providers` gains `saml: [{org, label, href}]` with **at most one** organisation: the one
+  named by `?org=`, else the last-used organisation (`rk_org` cookie), else the site's own; and only when its settings
+  are `enabled`. It never lists every organisation, so the sign-in page reveals no tenant list. The web app shows the
+  button as "Masuk dengan <label>" before the password form. The Console offers "Hubungkan akun SSO" (§3.2), asking
+  for the password.
 
 ### 8. Errors
 
@@ -259,6 +286,7 @@ where RFC 7644 has one).
 | 403 | `sso_link_required` | Akunmu sudah ada. Masuk dulu dengan cara biasa, lalu hubungkan SSO. | §3.1 rule 4 refused, §3.4 existing account |
 | 403 | `sso_not_member` | Kamu belum terdaftar di usaha ini. Minta pemilik usaha menambahkanmu. | §3.1 rule 6 |
 | 403 | `no_membership` | (existing copy) | known link, membership removed |
+| 403 | `reauth_required` | Konfirmasi kata sandimu (atau masuk lagi dengan kata sandi) untuk menghubungkan SSO. | §3.2: a SAML session, a stale session without the password, an owner without the password |
 | 409 | `sso_identity_conflict` | Akun SSO ini sudah terhubung ke akun lain. | §3.1 rule 2 |
 | 403 | `sso_session_pinned` | Sesi SSO hanya berlaku di usaha tempatmu masuk. Masuk lagi di usaha lain. | `POST /auth/org` from a SAML session |
 | 403 | `password_disabled` | Usaha ini mewajibkan masuk dengan SSO perusahaan. | §4 |
@@ -291,7 +319,8 @@ A later contract can add it as a provider kind beside SAML if a customer needs i
   (BSD-2-Clause). Past advisories were fixed long before these versions (crewjam: CVE-2020-27846 signature bypass,
   0.4.3; CVE-2022-41912 multiple assertions, 0.4.9; CVE-2023-28119 deflate bomb, 0.4.13; CVE-2023-45683 ACS URL
   scheme, 0.4.14. goxmldsig: CVE-2020-15216 signature validation bypass, 1.1.0; CVE-2020-7711 nil dereference on a
-  malformed signature, 1.1.1). The kernel uses only the SP side
+  malformed signature, 1.1.1; CVE-2026-33487 / GHSA-479m-364c-43vc signature bypass through loop-variable capture,
+  1.6.0. crewjam: GO-2026-6909 nil dereference and namespace-blind NameID, 0.5.2). The kernel uses only the SP side
   (`ParseXMLResponse`), never the IdP side or the artifact binding.
 - No LDAP or SCIM library: SCIM is plain JSON over the member writes the kernel already has.
 
@@ -305,12 +334,15 @@ A later contract can add it as a provider kind beside SAML if a customer needs i
 - SCIM bulk, sorting, ETags, `/Me`, password changes, Groups create/delete, and filters beyond §5.2.
 - Gating by the plan capability `sso` (features.rk lists it; the kernel does not enforce capabilities today).
 - `config.rk sso` (domains, upstream, required) stays as it is and is not read by this contract.
-- Encrypting the SP private key with the organisation key of the secrets store (0017) instead of the database.
+- Encrypting the SP private key with the organisation key of the secrets store (0017); today it is plain PEM in
+  `rk_sso_keys`, kept out of organisation archives (§1).
+- Keeping `/api/v1/sso*` and token minting away from SAML sessions (today an owner signs in through SAML only after an
+  explicit, password-confirmed link).
 - LDAP and Active Directory bind (§9).
 
 ## Compatibility
 
-- Additive: new tables (`rk_org_sso`, `rk_saml_requests`, `rk_saml_assertions`, `rk_scim_tokens`, `rk_scim_users`),
+- Additive: new tables (`rk_org_sso`, `rk_sso_keys`, `rk_saml_requests`, `rk_saml_assertions`, `rk_scim_tokens`, `rk_scim_users`),
   new routes, a new session method `saml`, a new key in `GET /auth/providers`. An organisation without settings behaves
   exactly as before.
 - 0042 is unchanged: `auth.upstream` and `auth.password` stay site-wide; `sso_required` is checked after them.
@@ -326,8 +358,10 @@ A later contract can add it as a provider kind beside SAML if a customer needs i
 - Replay: one-use request rows, InResponseTo binding and the assertion ID cache. Login CSRF: the `rk_saml` cookie and
   no unsolicited responses. Session fixation: a fresh session value, the old one ended.
 - Provider mix-up: an SP entityID, ACS URL, settings row and issuer string per organisation; sessions pinned to it.
-- Account takeover: no link by e-mail to an account another organisation shares, `domains` required, never a link
-  across issuers, transient NameIDs refused, owners never changed by SAML or SCIM.
+- Account takeover: no link by e-mail or SCIM to an account another organisation shares, `domains` required, never a
+  link across issuers, transient NameIDs refused, owners never linked by e-mail and never changed by SAML or SCIM.
+- Cross-organisation pivot: a SAML session can neither switch organisation nor start a link; linking needs a fresh
+  non-SAML sign-in or the password.
 - SCIM tokens: per organisation, hashed, scoped to `/scim/v2`, rate limited, revocable, audited; SCIM cannot see or
   touch owners or other organisations' people.
 - Outbound: the only outbound call is the owner's metadata URL, through the public-only egress guard.

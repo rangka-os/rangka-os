@@ -136,7 +136,7 @@ func (h *hookReq) data() (any, error) {
 	case "edi":
 		// an EDIFACT or X12 interchange parsed into its tree (contract 0095 §5); an error names the code, segment and
 		// offset, never the body
-		tree, err := edi.Parse(h.raw, edi.DefaultLimits)
+		tree, err := edi.Parse(h.raw, edi.TextLimits)
 		if err != nil {
 			return nil, errors.New("body is not an EDI interchange: " + err.Error())
 		}

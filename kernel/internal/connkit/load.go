@@ -1,6 +1,7 @@
 package connkit
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
 )
+
+// ErrNoConnector is returned for a folder without connector.rk.
+var ErrNoConnector = errors.New("no connector.rk")
 
 // Loaded is one connector folder as the kernel reads it, with the validator's report for it alone.
 type Loaded struct {
@@ -41,7 +45,7 @@ func Load(dir string) (*Loaded, error) {
 	src := filepath.Join(abs, "connector.rk")
 	st, err := os.Stat(src)
 	if err != nil {
-		return nil, fmt.Errorf("%s: no connector.rk", dir)
+		return nil, fmt.Errorf("%s: %w", dir, ErrNoConnector)
 	}
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: connector.rk is not a regular file", dir)

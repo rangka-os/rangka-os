@@ -687,6 +687,12 @@ func renderRequests(l *Loaded, override map[string]string, res *Result) {
 		}
 		res.Checks++
 		r, err := rv.Render(context.Background(), "org", l.Name, name, input)
+		if err != nil && accountHostPending(c, a, err) {
+			// temporary until contract 0082 (account hosts) merges: the connector already says it needs it
+			res.warn("action %s: the request does not render until the kernel has account hosts (experimental.hosts_needed, contract 0082): %v", name, err)
+			res.Requests = append(res.Requests, Request{Action: name, Error: err.Error()})
+			continue
+		}
 		if err != nil {
 			res.fail("action %s: the request does not render: %v", name, err)
 			res.Requests = append(res.Requests, Request{Action: name, Error: err.Error()})
@@ -709,6 +715,23 @@ func renderRequests(l *Loaded, override map[string]string, res *Result) {
 		}
 		res.Requests = append(res.Requests, req)
 	}
+}
+
+// accountHostPending reports a secret_host_refused for an action whose URL host comes from an auth field, in a
+// connector that lists experimental.hosts_needed: a known kernel gap (contract 0082), not a mistake in the file.
+func accountHostPending(c, a map[string]any, err error) bool {
+	if !errors.Is(err, connectors.ErrHostRefused) || meta.AsMap(c["experimental"])["hosts_needed"] == nil {
+		return false
+	}
+	u := meta.Str(meta.AsMap(a["request"]), "url")
+	_, rest, ok := strings.Cut(u, "://")
+	if !ok {
+		return false
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.Contains(rest, "{auth.")
 }
 
 // hostPlaceholders picks a value for an auth field that names the host of an action URL ({auth.api_host},

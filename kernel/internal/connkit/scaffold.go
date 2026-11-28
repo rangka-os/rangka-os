@@ -24,6 +24,19 @@ var Auths = []string{"token", "oauth2", "basic", "hmac", "none"}
 // Categories are the catalogue groups (schema 0.5 catalogue_category).
 var Categories = []string{"sales", "purchasing", "stock", "finance", "tax", "people", "operations", "messaging", "payments", "marketplace", "other"}
 
+// reserved are names a connector folder may not take: Windows device names, and words of the CLI and its layout.
+var reserved = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range []string{"con", "aux", "nul", "prn", "clock", "test", "tests", "new", "pack", "help", "import_openapi",
+		"connector", "connectors", "fixtures", "docs", "rangka", "kernel"} {
+		m[n] = true
+	}
+	for i := 1; i <= 9; i++ {
+		m[fmt.Sprintf("com%d", i)], m[fmt.Sprintf("lpt%d", i)] = true, true
+	}
+	return m
+}()
+
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // ErrExists is returned when the scaffold's folder already holds files: nothing is overwritten.
@@ -33,6 +46,9 @@ var ErrExists = errors.New("folder exists and is not empty")
 func Scaffold(name string, o NewOptions) (map[string]string, error) {
 	if !nameRe.MatchString(name) || strings.Contains(name, "__") || strings.HasSuffix(name, "_") {
 		return nil, fmt.Errorf("name %q: use lower case letters, digits and single underscores, starting with a letter, at most 40 characters", name)
+	}
+	if reserved[name] {
+		return nil, fmt.Errorf("name %q is reserved (a device name on Windows, or a word of the CLI): pick another", name)
 	}
 	if o.Auth == "" {
 		o.Auth = "token"

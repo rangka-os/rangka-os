@@ -135,3 +135,14 @@ func TestScaffoldCompanyConnector(t *testing.T) {
 		t.Fatalf("a company connector is validated as a site's: %v %v", res.Failures, res.Warnings)
 	}
 }
+
+func TestScaffoldReservedNames(t *testing.T) {
+	for _, n := range []string{"con", "aux", "nul", "prn", "com1", "lpt9", "test", "new", "pack", "help", "connector"} {
+		if _, err := Scaffold(n, NewOptions{}); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("%s: err = %v", n, err)
+		}
+	}
+	if _, err := Scaffold("com10", NewOptions{}); err != nil {
+		t.Fatalf("com10 is not a device name: %v", err)
+	}
+}

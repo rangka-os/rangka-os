@@ -410,3 +410,32 @@ func TestResultRecordsValues(t *testing.T) {
 		t.Fatalf("errors %+v", res.Fixtures[1])
 	}
 }
+
+func TestAccountHostPendingIsAWarning(t *testing.T) {
+	rk := strings.Replace(head, "hosts: [api.example.com]\n", "", 1)
+	rk = strings.Replace(rk, "    - {name: hook_secret, secret: true, required: true}\n", "    - {name: hook_secret, secret: true, required: true}\n    - {name: shop, required: true}\n", 1)
+	write := func(extra string) string {
+		dir := filepath.Join(t.TempDir(), "demo")
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "connector.rk"), []byte(rk+`actions:
+  - name: a
+    request: {method: GET, url: 'https://{auth.shop}.example.org/x', headers: {Authorization: 'Bearer {auth.api_key}'}}
+  - name: b
+    request: {method: GET, url: 'https://{input.host}/x', headers: {Authorization: 'Bearer {auth.api_key}'}}
+    input: [{name: host, required: true}]
+`+extra), 0o644)
+		return dir
+	}
+	res := run(t, write("experimental:\n  hosts_needed: a wildcard (*.example.org) in hosts\n"), TestOptions{})
+	// a: the shop's own host, a known kernel gap; b: a host from an input, never allowed a secret: still a failure
+	wantFailures(t, res, "action b: the request does not render: secret_host_refused")
+	found := false
+	for _, w := range res.Warnings {
+		found = found || strings.Contains(w, "action a: the request does not render until the kernel has account hosts")
+	}
+	if !found || res.Requests[0].Error == "" {
+		t.Fatalf("warnings %v", res.Warnings)
+	}
+	res = run(t, write(""), TestOptions{})
+	wantFailures(t, res, "action a: the request does not render", "action b: the request does not render")
+}

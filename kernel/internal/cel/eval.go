@@ -1462,6 +1462,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 	if out, ok, err := textFunc(n.Fn, args); ok {
 		return out, err
 	}
+	if strings.HasPrefix(n.Fn, "edi_") {
+		return e.ediCall(n.Fn, args)
+	}
 	return nil, errf("unknown function %s()", n.Fn)
 }
 

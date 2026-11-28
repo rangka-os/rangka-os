@@ -33,6 +33,11 @@ func filterTooCostly(budget int64) error {
 		" evaluation steps a row and " + formatInt(budget) + " for this request; texts up to 1 MB, lists up to 100,000 items)"}
 }
 
+// requestCancelled is the error of a filter whose request context is done (the caller went away, or a deadline).
+func requestCancelled() error {
+	return &StatusError{503, "request_cancelled", "filter: the request was cancelled or ran past its deadline"}
+}
+
 // ListOpts are list query options (GET /r/{model}).
 type ListOpts struct {
 	Filter   string // CEL
@@ -104,14 +109,20 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 	if !readable.maybe() {
 		return nil, e.Deny(m.Name, "read")
 	}
+	var prog *cel.Program // parsed once for every row (a filter over cel.CacheMaxSource is not cached)
 	if opts.Filter != "" {
-		if _, err := cel.Compile(opts.Filter); err != nil {
+		p, err := cel.Compile(opts.Filter)
+		if err != nil {
 			return nil, badRequest("filter: " + err.Error())
 		}
+		prog = p
 	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")
 	all, err := store.All(ctx, e.DB, e.Reg(), a.Org, m, children)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, requestCancelled()
+		}
 		return nil, err
 	}
 	links := map[string]map[string]any{}
@@ -125,7 +136,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 	for _, r := range all {
 		if opts.Filter != "" {
 			if err := ctx.Err(); err != nil { // the request is gone or past its deadline
-				return nil, err
+				return nil, requestCancelled()
 			}
 		}
 		if !rs.Visible(m, r) {
@@ -139,7 +150,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		if opts.Filter != "" {
 			sc := e.newClientScope(ctx, a, m, r, rs, links)
 			sc.maxSteps, sc.steps = min(budget, spent+FilterBudget), &spent
-			v, err := sc.eval(opts.Filter)
+			v, err := sc.evalProgram(prog)
 			if err != nil {
 				if _, ok := err.(*cel.SyntaxError); ok {
 					return nil, badRequest(err.Error())
@@ -147,8 +158,8 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 				if errors.Is(err, cel.ErrBudget) {
 					return nil, filterTooCostly(budget)
 				}
-				if err := ctx.Err(); err != nil {
-					return nil, err
+				if ctx.Err() != nil {
+					return nil, requestCancelled()
 				}
 				continue
 			}

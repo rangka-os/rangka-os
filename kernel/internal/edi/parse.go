@@ -51,6 +51,9 @@ func checkSeparators(s Separators) error {
 		}
 		seen[c] = x.name
 	}
+	if s.Decimal != 0 && s.Decimal != '.' && s.Decimal != ',' {
+		return fmt.Errorf("the decimal mark must be . or ,")
+	}
 	if s.Element == 0 || s.Segment == 0 || s.Component == 0 {
 		return fmt.Errorf("the component, element and segment separators are required")
 	}

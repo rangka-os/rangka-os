@@ -64,7 +64,7 @@ syntax version 4. The release character makes the next character literal; a rele
 `edi_syntax`. Whitespace (CR, LF) right after a terminator is the line suffix and is kept in `separators.suffix`
 (first one seen). `UNB` must come first, `UNZ` last; `UNH`...`UNT` frame each message, optionally inside
 `UNG`...`UNE`. Service characters must be six different characters, none a letter, digit or space (except the
-repetition position).
+repetition position); the decimal mark is `.` or `,`.
 
 **Character sets** (UNB S001 0001). `UNOA` (level A: `A-Z 0-9 space . , - ( ) / = ' + : ? ! " % & * ; < >`) and
 `UNOB` (level B: level A plus `a-z`) are checked character by character, strictly: lower case under `UNOA`, which

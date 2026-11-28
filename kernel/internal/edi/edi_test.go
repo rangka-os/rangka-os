@@ -267,6 +267,7 @@ func TestEnvelopeRefusals(t *testing.T) {
 		{"short UNA", "UNA:+", CodeSyntax, "six service"},
 		{"bad UNA", "UNA:+.?  'UNB'", CodeSyntax, ""},
 		{"duplicate seps", "UNA++.? 'UNB+UNOA'", CodeSyntax, "same character"},
+		{"decimal mark", "UNA:+\xb0  'UNB+UNOA:0+0+0+0:0+1'UNH+1+0'A00'UNT+3+1'UNZ+1+1'", CodeSyntax, "decimal mark"},
 		{"negative count", strings.Replace(base, "UNT+3", "UNT+-3", 1), CodeEnvelope, ""},
 	}
 	for _, c := range cases {

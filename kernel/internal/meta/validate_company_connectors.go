@@ -45,7 +45,9 @@ func (v *validator) companyConnector(cn string, d *rk.Doc, c map[string]any, all
 		v.rep.extra("error", d.Path, "(root)", "hosts_required", fmt.Sprintf(`company connector "%s" must declare hosts: the domains it may call (contract 0033 §2)`, cn))
 	}
 	for i, h := range hosts {
-		if s, ok := h.(string); ok && HostPrivate(s) {
+		if s, ok := h.(string); ok && HostPrivate(s) && PrivateNetwork(c) {
+			v.rep.extra("warn", d.Path, fmt.Sprintf("hosts/%d", i), "private_network", fmt.Sprintf(`host "%s" is on a private network: reachable only when the kernel's operator lists that network in RANGKA_CONNECTOR_PRIVATE_NETS, and every connection is audited (contract 0094 §3)`, s))
+		} else if s, ok := h.(string); ok && HostPrivate(s) {
 			v.rep.extra("error", d.Path, fmt.Sprintf("hosts/%d", i), "connector_host_private", fmt.Sprintf(`host "%s" is an IP address, localhost or a private name: a connector may only call public domains (contract 0033 §2)`, s))
 		}
 	}

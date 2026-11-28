@@ -216,7 +216,8 @@ func (r *Registry) sensitiveModel(name string) bool {
 }
 
 // WriteActions are the names of a connector's actions whose request method is not GET, in file order (contract 0033 §4).
-// A mail action is a write when it sends (mail: send) and a read when it fetches (contract 0068 §1).
+// A mail action is a write when it sends (mail: send) and a read when it fetches (contract 0068 §1); a db: action is a
+// read and an mqtt: publish a write (contract 0094).
 func WriteActions(c map[string]any) []string {
 	out := []string{}
 	for _, a := range AsList(c["actions"]) {
@@ -238,6 +239,15 @@ func WriteActions(c map[string]any) []string {
 			if GraphQLReadOnly(q) {
 				continue
 			}
+		}
+		if _, ok := am["db"].(map[string]any); ok { // a database read (contract 0094 §1.7)
+			continue
+		}
+		if _, ok := am["mqtt"].(map[string]any); ok { // an MQTT publish (contract 0094 §2.2)
+			if n, _ := am["name"].(string); n != "" {
+				out = append(out, n)
+			}
+			continue
 		}
 		if m, _ := AsMap(am["request"])["method"].(string); strings.ToUpper(m) != "GET" {
 			if n, _ := am["name"].(string); n != "" {

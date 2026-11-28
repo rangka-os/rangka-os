@@ -432,8 +432,20 @@
           "via": {
             "enum": [
               "webhook",
-              "poll"
+              "poll",
+              "mqtt"
             ]
+          },
+          "topic": {
+            "type": "string",
+            "description": "mqtt: the topic filter to subscribe to: literal levels, + and a trailing #, and {settings.x} placeholders (contract 0094 §2.3)"
+          },
+          "qos": {
+            "enum": [
+              0,
+              1
+            ],
+            "description": "mqtt: the subscription's QoS, 1 by default; a QoS 1 message is acknowledged only after its events are stored (contract 0094 §2.4)"
           },
           "every": {
             "type": "string",
@@ -732,6 +744,16 @@
             "required": [
               "sftp"
             ]
+          },
+          {
+            "required": [
+              "db"
+            ]
+          },
+          {
+            "required": [
+              "mqtt"
+            ]
           }
         ],
         "additionalProperties": false,
@@ -793,6 +815,57 @@
                 }
               }
             ]
+          },
+          "db": {
+            "type": "object",
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false,
+            "description": "A database read instead of request: (contract 0094 §1): one fixed SELECT with :name parameters bound from the action's inputs, run in a read-only transaction. Answers {rows, count, truncated}. Needs the connector's db: block",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "one SELECT (or WITH ... SELECT): no ;, comments, writes, locks or INTO; values only as :name parameters (validator db_query, db_param)"
+              },
+              "max_rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5000,
+                "description": "500 by default; more rows set truncated: true and come on the next poll"
+              },
+              "timeout": {
+                "type": "string",
+                "description": "1s-60s, 10s by default"
+              }
+            }
+          },
+          "mqtt": {
+            "type": "object",
+            "required": [
+              "publish"
+            ],
+            "additionalProperties": false,
+            "description": "An MQTT publish instead of request: (contract 0094 §2.2). The message is the action's payload:. Needs the connector's mqtt: block",
+            "properties": {
+              "publish": {
+                "type": "string",
+                "description": "the topic, a template over {input.x} and {settings.x} (each filled value is one level); no wildcards"
+              },
+              "qos": {
+                "enum": [
+                  0,
+                  1
+                ],
+                "description": "1 by default: the call succeeds when the broker acknowledged the message"
+              },
+              "retain": {
+                "type": "boolean"
+              }
+            }
+          },
+          "payload": {
+            "description": "mqtt: the message, a JSON template like a request body, or a text template (contract 0094 §2.2)"
           },
           "request": {
             "type": "object",
@@ -1113,6 +1186,105 @@
         "root": {
           "type": "string",
           "description": "The folder every path is inside (the login folder when empty); no .."
+        }
+      }
+    },
+    "db": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "driver",
+        "password"
+      ],
+      "description": "The database of a db connector (contract 0094 §1): read-only, over TLS. Every value but driver, tls and network a template over {auth.x} and {settings.x}, or a literal. Its actions say db: {query}",
+      "properties": {
+        "driver": {
+          "enum": [
+            "postgres",
+            "mysql"
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string",
+          "description": "5432 (postgres) or 3306 (mysql) when empty"
+        },
+        "database": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field (validator db_password_not_secret)"
+        },
+        "tls": {
+          "enum": [
+            "verify-full",
+            "verify-ca"
+          ],
+          "description": "verify-full (default) checks the chain and the server's name; verify-ca the chain only and needs ca. There is no plain-text mode"
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM of the CA (or CAs) to trust instead of the system roots"
+        },
+        "server_name": {
+          "type": "string",
+          "description": "the name in the server's certificate when host is an address"
+        },
+        "network": {
+          "enum": [
+            "public",
+            "private"
+          ],
+          "description": "private: a company connector's server on the company's network, reachable only when the kernel's operator lists it in RANGKA_CONNECTOR_PRIVATE_NETS (contract 0094 §3)"
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broker"
+      ],
+      "description": "The MQTT 3.1.1 broker of a bus connector (contract 0094 §2), over TLS. Every value but tls and network a template over {auth.x} and {settings.x}, or a literal. Actions say mqtt: {publish}, triggers via: mqtt",
+      "properties": {
+        "broker": {
+          "type": "string",
+          "description": "the broker's host name"
+        },
+        "port": {
+          "type": "string",
+          "description": "8883 when empty"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field (validator mqtt_password_not_secret)"
+        },
+        "tls": {
+          "enum": [
+            "verify-full",
+            "verify-ca"
+          ]
+        },
+        "ca": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "network": {
+          "enum": [
+            "public",
+            "private"
+          ]
         }
       }
     },

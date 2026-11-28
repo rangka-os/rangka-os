@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0094: db_missing and mqtt_missing (actions and a trigger without their block)
+name: bus_orphan
+label: {id: Bus orphan}
+summary: {id: Aksi basis data dan MQTT tanpa bloknya.}
+version: 1.0.0
+actions:
+  - {name: rows, db: {query: 'SELECT 1'}}
+  - {name: send, mqtt: {publish: 'a/b'}, payload: hi}
+triggers:
+  - {name: heard, via: mqtt, topic: 'a/#'}

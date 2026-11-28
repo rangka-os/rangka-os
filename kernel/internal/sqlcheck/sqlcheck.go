@@ -104,6 +104,18 @@ func isWordStart(c byte) bool {
 
 func isWordChar(c byte) bool { return isWordStart(c) || (c >= '0' && c <= '9') }
 
+// asciiUpper upper-cases ASCII letters only: strings.ToUpper would read "ſelect" (long s) as SELECT, which no
+// database does, and the Python twin must agree byte for byte.
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 32
+		}
+	}
+	return string(b)
+}
+
 func fail(format string, args ...any) error { return &Error{Reason: fmt.Sprintf(format, args...)} }
 
 // Check reads a statement and returns it with its parameters, or the first rule it breaks.
@@ -119,7 +131,7 @@ func Check(sql string) (*Statement, error) {
 		if tokens > 1 {
 			return nil
 		}
-		first = strings.ToUpper(word)
+		first = asciiUpper(word)
 		if first != "SELECT" && first != "WITH" {
 			return fail("it must start with SELECT or WITH")
 		}
@@ -220,7 +232,7 @@ func Check(sql string) (*Statement, error) {
 			if err := start(w); err != nil {
 				return nil, err
 			}
-			u := strings.ToUpper(w)
+			u := asciiUpper(w)
 			if deniedWords[u] {
 				return nil, fail("the word %s is not allowed (writes, locks, INTO and session changes): quote a column with that name", u)
 			}

@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0094 §2: mqtt_password_not_secret, secret_misplaced, mqtt_tls, mqtt_topic (wildcards in a publish topic, a
+# # in the middle of a filter, an {input.x} in a filter, a $ topic), mqtt_payload; QoS 2 fails the schema
+name: mqtt_bad
+label: {id: MQTT bad}
+summary: {id: Broker MQTT dengan topik yang salah.}
+version: 1.0.0
+auth:
+  type: basic
+  fields:
+    - {name: broker}
+    - {name: password}
+    - {name: key, secret: true}
+mqtt:
+  broker: '{auth.broker}'
+  username: 'u-{auth.key}'
+  password: '{auth.password}'
+  tls: verify-ca
+actions:
+  - name: wild
+    mqtt: {publish: 'plant/+/cmd'}
+    payload: {key: '{auth.key}'}
+  - name: empty_level
+    mqtt: {publish: 'plant//cmd', qos: 2}
+  - name: secret_topic
+    mqtt: {publish: 'plant/{auth.key}/cmd'}
+  - name: not_mqtt
+    request: {method: GET, url: https://api.example.com/ping}
+    payload: {a: b}
+triggers:
+  - {name: middle, via: mqtt, topic: 'plant/#/temp'}
+  - {name: by_input, via: mqtt, topic: 'plant/{input.line}/temp'}
+  - {name: system, via: mqtt, topic: '$SYS/broker/load'}
+  - {name: ok, via: mqtt, topic: 'plant/+/temp', qos: 1}

@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0094: a company connector reading the company's own warehouse database on its private network (warning
+# private_network for the private host) and listening to its factory broker
+name: x_gudang
+label: {id: Gudang lama}
+summary: {id: Membaca stok dari basis data gudang lama.}
+version: 0.1.0
+hosts: [db.gudang.internal, mqtt.pabrik.example.co.id]
+experimental:
+  source: {kind: docs, url: https://wiki.example.co.id/gudang}
+auth:
+  type: basic
+  fields:
+    - {name: host}
+    - {name: database}
+    - {name: username}
+    - {name: password, secret: true}
+    - {name: ca_cert, required: false}
+    - {name: broker}
+    - {name: broker_password, secret: true}
+settings:
+  - {name: site, default: "'pabrik-1'"}
+db:
+  driver: postgres
+  host: '{auth.host}'
+  database: '{auth.database}'
+  username: '{auth.username}'
+  password: '{auth.password}'
+  ca: '{auth.ca_cert}'
+  tls: verify-ca
+  network: private
+mqtt:
+  broker: '{auth.broker}'
+  username: rangka
+  password: '{auth.broker_password}'
+actions:
+  - name: changed_items
+    db:
+      query: >-
+        SELECT id, sku, "name", price, updated_at FROM items
+        WHERE updated_at > :since ORDER BY updated_at, id
+      max_rows: 500
+      timeout: 10s
+    input: [{name: since, default: "'1970-01-01T00:00:00Z'"}]
+  - name: publish_setpoint
+    mqtt: {publish: 'rangka/{settings.site}/setpoint/{input.line}', qos: 1}
+    input: [{name: line, required: true}, {name: celsius, required: true}]
+    payload: {line: '{input.line}', celsius: '{input.celsius}'}
+triggers:
+  - {name: item_changed, via: poll, every: 5m, action: changed_items, input: {since: cursor},
+     cursor: 'rows.size() > 0 ? rows[rows.size() - 1].updated_at : null',
+     for_each: 'rows[]', emit: {item_id: item.id, sku: item.sku, updated_at: item.updated_at}}
+  - {name: reading_received, via: mqtt, topic: 'factory/{settings.site}/+/temperature', qos: 1,
+     emit: {topic: topic, celsius: body.celsius, read_at: body.ts}}

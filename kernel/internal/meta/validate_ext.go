@@ -174,6 +174,7 @@ func (v *validator) more() {
 			v.mail(d, c)
 			v.requestBodies(cn, d, c)
 			v.transports(d, c)
+			v.dbBus(cn, d, c)
 		}
 	}
 	if v.reg.Site != nil {

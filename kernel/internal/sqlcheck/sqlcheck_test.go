@@ -41,6 +41,7 @@ func TestRefused(t *testing.T) {
 		{"DELETE FROM items", "must start with SELECT or WITH"},
 		{"UPDATE items SET x = 1", "must start with SELECT or WITH"},
 		{"(SELECT 1)", "must start with SELECT or WITH"},
+		{"ſelect 1", "must start with SELECT or WITH"},
 		{"SELECT 1; DROP TABLE items", "one statement only"},
 		{"SELECT 1;", "one statement only"},
 		{"SELECT 1 -- hi", "comments"},

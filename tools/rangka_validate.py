@@ -1276,7 +1276,9 @@ def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=No
     if not hosts:
         rep.add("error", p, "(root)", "hosts_required", f'company connector "{cn}" must declare hosts: the domains it may call (contract 0033 §2)')
     for i, h in enumerate(hosts):
-        if isinstance(h, str) and host_private(h):
+        if isinstance(h, str) and host_private(h) and private_network(c):
+            rep.add("warn", p, f"hosts/{i}", "private_network", f'host "{h}" is on a private network: reachable only when the kernel\'s operator lists that network in RANGKA_CONNECTOR_PRIVATE_NETS, and every connection is audited (contract 0094 §3)')
+        elif isinstance(h, str) and host_private(h):
             rep.add("error", p, f"hosts/{i}", "connector_host_private", f'host "{h}" is an IP address, localhost or a private name: a connector may only call public domains (contract 0033 §2)')
     exp = c.get("experimental")
     if not (isinstance(exp, dict) and isinstance(exp.get("source"), dict)):
@@ -2364,6 +2366,291 @@ def check_transports(rep, p, c):
             rep.add("error", p, "sftp/" + k, "secret_misplaced", f'sftp.{k} names secret {", ".join(used(block[k]))}: only sftp.password, private_key and passphrase may carry it (contract 0093 §6)')
 
 
+SQL_MAX_LEN = 16384
+SQL_DENIED_WORDS = set("""INSERT UPDATE DELETE MERGE TRUNCATE CREATE DROP ALTER RENAME GRANT REVOKE COPY CALL
+    DO EXEC EXECUTE PREPARE DEALLOCATE LOCK UNLOCK SET RESET VACUUM REINDEX CLUSTER REFRESH LOAD HANDLER INTO OUTFILE
+    DUMPFILE LISTEN NOTIFY UNLISTEN SHARE COMMIT ROLLBACK SAVEPOINT KILL SHUTDOWN""".split())
+SQL_DENIED_FUNCS = set("""PG_SLEEP SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL PG_TERMINATE_BACKEND
+    PG_CANCEL_BACKEND PG_READ_FILE PG_READ_BINARY_FILE PG_LS_DIR LO_IMPORT LO_EXPORT LOAD_FILE DBLINK DBLINK_EXEC""".split())
+
+
+def _sql_word_start(c):
+    return c == "_" or ("a" <= c <= "z") or ("A" <= c <= "Z") or ord(c) >= 0x80
+
+
+def _sql_word_char(c):
+    return _sql_word_start(c) or ("0" <= c <= "9")
+
+
+def check_db_query(sql):
+    """Twin of kernel internal/sqlcheck.Check (contract 0094 §1.2): (reason, None) for a refused statement, else
+    (None, [parameter names in order of first appearance]). Works on UTF-8 bytes as the kernel does."""
+    b = sql.encode("utf-8")
+    if len(b) > SQL_MAX_LEN:
+        return f"it is longer than {SQL_MAX_LEN} bytes", None
+    s = b.decode("latin-1")  # one character per byte, so indexes match the kernel's
+    n = len(s)
+    state = {"tokens": 0, "first": ""}
+    params, saw_select = [], False
+
+    def start(word):
+        state["tokens"] += 1
+        if state["tokens"] > 1:
+            return None
+        state["first"] = word.upper()
+        if state["first"] not in ("SELECT", "WITH"):
+            return "it must start with SELECT or WITH"
+        return None
+
+    i = 0
+    while i < n:
+        c = s[i]
+        nx = s[i + 1] if i + 1 < n else ""
+        if c in " \t\n\r\f\v":
+            i += 1
+        elif c == "'":
+            j = i + 1
+            while True:
+                if j >= n:
+                    return "an unterminated string or quoted name", None
+                if s[j] == "\\":
+                    return "a backslash in a string is read differently by MySQL and Postgres", None
+                if s[j] == "'":
+                    if j + 1 < n and s[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            i = j + 1
+        elif c in "\"`":
+            j = i + 1
+            while True:
+                if j >= n:
+                    return "an unterminated string or quoted name", None
+                if s[j] == "\\":
+                    return "a backslash in a string is read differently by MySQL and Postgres", None
+                if s[j] == c:
+                    if j + 1 < n and s[j + 1] == c:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            i = j + 1
+        elif (c == "-" and nx == "-") or (c == "/" and nx == "*") or c == "#":
+            return "comments are not allowed", None
+        elif c == ";":
+            return "a ; ends the statement: one statement only", None
+        elif c == "$":
+            return "$ is not allowed (dollar quotes, $1 parameters): use :name parameters", None
+        elif c == "?":
+            return "? is not allowed (a MySQL parameter marker): use :name parameters", None
+        elif c in "{}":
+            return "{ or } is not allowed: the statement is fixed, use :name parameters", None
+        elif c == "\\":
+            return "a backslash is not allowed", None
+        elif c == ":":
+            if nx == ":":
+                e = start("")
+                if e:
+                    return e, None
+                i += 2
+                continue
+            if nx and _sql_word_start(nx) and ord(nx) < 0x80:
+                j = i + 1
+                while j < n and _sql_word_char(s[j]) and ord(s[j]) < 0x80:
+                    j += 1
+                e = start("")
+                if e:
+                    return e, None
+                params.append(s[i + 1:j])
+                i = j
+                continue
+            e = start("")
+            if e:
+                return e, None
+            i += 1
+        elif _sql_word_start(c):
+            j = i
+            while j < n and _sql_word_char(s[j]):
+                j += 1
+            w = s[i:j]
+            e = start(w)
+            if e:
+                return e, None
+            u = w.upper() if w.isascii() else "".join(ch.upper() if ch.isascii() else ch for ch in w)
+            if u in SQL_DENIED_WORDS:
+                return f"the word {u} is not allowed (writes, locks, INTO and session changes): quote a column with that name", None
+            if u in SQL_DENIED_FUNCS:
+                return f"the function {u} is not allowed", None
+            if u == "SELECT":
+                saw_select = True
+            i = j
+        elif "0" <= c <= "9":
+            j = i
+            while j < n and (_sql_word_char(s[j]) or s[j] == "."):
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            i = j
+        else:
+            e = start("")
+            if e:
+                return e, None
+            i += 1
+    if state["tokens"] == 0:
+        return "it is empty", None
+    if state["first"] == "WITH" and not saw_select:
+        return "a WITH must end in a SELECT", None
+    names = []
+    for x in params:
+        if x not in names:
+            names.append(x)
+    return None, names
+
+
+MAX_MQTT_FILTERS = 10
+TOPIC_HOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\}")
+
+
+def db_timeout_ok(t):
+    m = re.fullmatch(r"([0-9]+)(s|m)", t) if isinstance(t, str) else None
+    if not m:
+        return False
+    n = int(m.group(1)) * (60 if m.group(2) == "m" else 1)
+    return 1 <= n <= 60
+
+
+def topic_problem(topic, publish):
+    """Twin of kernel meta.TopicProblem (contract 0094 §2.2, §2.3)."""
+    if not isinstance(topic, str) or not topic.strip():
+        return "it is empty"
+    if topic.startswith("$"):
+        return "a topic starting with $ is the broker's own"
+    bare = TOPIC_HOLDER.sub(lambda m: "x" * len(m.group(0)), topic)
+    for m in TOPIC_HOLDER.finditer(topic):
+        head, dot, _ = m.group(1).partition(".")
+        if not dot or (publish and head not in ("input", "settings")) or (not publish and head != "settings"):
+            if publish:
+                return "{" + m.group(1) + "} is not allowed: a topic takes {input.x} and {settings.x}"
+            return "{" + m.group(1) + "} is not allowed: a filter takes {settings.x}"
+    if "{" in bare or "}" in bare:
+        return "a { or } that is not a placeholder"
+    levels = bare.split("/")
+    for i, l in enumerate(levels):
+        if l == "":
+            return "an empty level"
+        if publish and ("+" in l or "#" in l):
+            return "wildcards (+, #) are for subscriptions"
+        if "+" in l and l != "+":
+            return "+ must be a whole level"
+        if "#" in l and (l != "#" or i != len(levels) - 1):
+            return "# must be the last level"
+    return ""
+
+
+def private_network(c):
+    """Twin of kernel meta.PrivateNetwork (contract 0094 §3)."""
+    return any(isinstance(c.get(k), dict) and c[k].get("network") == "private" for k in ("db", "mqtt"))
+
+
+def check_db_bus(rep, p, cn, c):
+    """Contract 0094 §1, §2, §4: database reads (db:) and MQTT (mqtt:)."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
+
+    def used(x):
+        return [n for n in secret if any("{auth." + n + "}" in t for t in _strings(x))]
+
+    db = c.get("db") if isinstance(c.get("db"), dict) else None
+    mq = c.get("mqtt") if isinstance(c.get("mqtt"), dict) else None
+
+    def block(kind, b):
+        if "password" in b:
+            pw = b["password"]
+            m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
+            if not (m and m.group(1) in secret):
+                rep.add("error", p, f"{kind}/password", f"{kind}_password_not_secret", f'{kind}.password must be {{auth.<field>}} of a secret auth field, not "{pystr(pw)}" (contract 0094)')
+        for k in sorted(b):
+            if k == "password":
+                continue
+            u = used(b[k])
+            if u:
+                rep.add("error", p, f"{kind}/{k}", "secret_misplaced", f'{kind}.{k} names secret {", ".join(u)}: only {kind}.password may carry it (contract 0094)')
+        ca = b.get("ca") if isinstance(b.get("ca"), str) else ""
+        if b.get("tls") == "verify-ca" and not ca.strip():
+            rep.add("error", p, f"{kind}/tls", f"{kind}_tls", f"{kind}.tls verify-ca checks the chain only, so it needs ca: the CA to trust (contract 0094)")
+        if b.get("network") == "private" and not cn.startswith("x_"):
+            rep.add("error", p, f"{kind}/network", "private_network_catalogue", f'connector "{cn}" is a catalogue connector: only a company connector (x_) may reach a private network (contract 0094 §3)')
+
+    if db is not None:
+        block("db", db)
+    if mq is not None:
+        block("mqtt", mq)
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict):
+            continue
+        name = pystr(a.get("name"))
+        d = a.get("db")
+        if isinstance(d, dict):
+            if db is None:
+                rep.add("error", p, f"actions/{i}/db", "db_missing", f'action "{name}" reads a database but connector {pystr(c.get("name"))} has no db: block (contract 0094)')
+            q = d.get("query")
+            if isinstance(q, str):
+                reason, names = check_db_query(q)
+                if reason:
+                    rep.add("error", p, f"actions/{i}/db/query", "db_query", f'the statement of action "{name}" is not allowed: {reason} (contract 0094 §1.2)')
+                else:
+                    inputs = {f.get("name") for f in (a.get("input") if isinstance(a.get("input"), list) else []) if isinstance(f, dict) and isinstance(f.get("name"), str)}
+                    for x in names:
+                        if x not in inputs:
+                            rep.add("error", p, f"actions/{i}/db/query", "db_param", f'parameter :{x} of action "{name}" is not one of its inputs (contract 0094 §1.1)')
+            if "timeout" in d and not db_timeout_ok(d["timeout"]):
+                rep.add("error", p, f"actions/{i}/db/timeout", "db_limits", f'timeout "{pystr(d["timeout"])}" of action "{name}" must be 1s to 60s (contract 0094 §1)')
+        m = a.get("mqtt")
+        is_mq = isinstance(m, dict)
+        if is_mq:
+            if mq is None:
+                rep.add("error", p, f"actions/{i}/mqtt", "mqtt_missing", f'action "{name}" publishes over MQTT but connector {pystr(c.get("name"))} has no mqtt: block (contract 0094)')
+            t = m.get("publish")
+            if isinstance(t, str):
+                prob = topic_problem(t, True)
+                if prob:
+                    rep.add("error", p, f"actions/{i}/mqtt/publish", "mqtt_topic", f'topic of action "{name}": {prob} (contract 0094 §2.2)')
+                u = used(t)
+                if u:
+                    rep.add("error", p, f"actions/{i}/mqtt/publish", "secret_misplaced", f'action "{name}" puts secret {", ".join(u)} in a topic (contract 0094)')
+        if "payload" in a:
+            if not is_mq:
+                rep.add("error", p, f"actions/{i}/payload", "mqtt_payload", f'action "{name}" has a payload but is not an MQTT publish (contract 0094 §2.2)')
+            u = used(a["payload"])
+            if u:
+                rep.add("error", p, f"actions/{i}/payload", "secret_misplaced", f'action "{name}" puts secret {", ".join(u)} in a payload (contract 0094)')
+    filters = 0
+    for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
+        if not isinstance(t, dict) or t.get("via") != "mqtt":
+            continue
+        name = pystr(t.get("name"))
+        if mq is None:
+            rep.add("error", p, f"triggers/{i}/via", "mqtt_missing", f'trigger "{name}" subscribes over MQTT but connector {pystr(c.get("name"))} has no mqtt: block (contract 0094)')
+        filters += 1
+        topic = t.get("topic") if isinstance(t.get("topic"), str) else ""
+        prob = topic_problem(topic, False)
+        if filters > MAX_MQTT_FILTERS:
+            prob = f"more than {MAX_MQTT_FILTERS} MQTT triggers in one connector"
+        if prob:
+            rep.add("error", p, f"triggers/{i}/topic", "mqtt_topic", f'topic of trigger "{name}": {prob} (contract 0094 §2.3)')
+        u = used(t.get("topic"))
+        if u:
+            rep.add("error", p, f"triggers/{i}/topic", "secret_misplaced", f'trigger "{name}" puts secret {", ".join(u)} in a topic (contract 0094)')
+
+
 def check_poll_triggers(rep, p, c):
     """Contract 0002 §A.1: a trigger with via: poll names one of the connector's actions."""
     actions = [a.get("name") for a in c.get("actions") or [] if isinstance(a, dict)]
@@ -2892,6 +3179,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_mail(rep, p, c)
             check_request_bodies(rep, p, cn, c)
             check_transports(rep, p, c)
+            check_db_bus(rep, p, cn, c)
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)

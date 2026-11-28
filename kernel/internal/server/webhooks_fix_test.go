@@ -58,12 +58,11 @@ func TestWebhooksDeclarationChangeNeedsReconfirm(t *testing.T) {
 	}
 	e.must(201, "POST", "/api/v1/r/crew", map[string]any{"crew_name": "Dewi", "pay": 4})
 	ds := waitDeliveries(t, e, "site.gudang", 2, true)
-	for _, d := range ds {
-		if d["record"] == "CRW-0003" && d["status"] != "skipped" {
-			t.Fatalf("the queued delivery went on: %v", d)
-		}
-	}
 	time.Sleep(300 * time.Millisecond)
+	// Budi delivered before the change; Citra's retry skipped; Dewi (after the change) never offered
+	if ds = deliveries(e, "site.gudang"); len(ds) != 2 || ds[0]["status"] != "skipped" || ds[1]["status"] != "delivered" {
+		t.Fatalf("deliveries after the change: %v", ds)
+	}
 	for _, r := range rc.requests() {
 		if r.Path != "/gudang" {
 			t.Fatalf("a delivery reached %s", r.Path)

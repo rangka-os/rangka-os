@@ -80,19 +80,17 @@ type Program struct {
 	Root Expr
 }
 
-var cache sync.Map
-
-// Compile parses src (memoised).
+// Compile parses src (memoised in a bounded cache, see CacheSize).
 func Compile(src string) (*Program, error) {
-	if p, ok := cache.Load(src); ok {
-		return p.(*Program), nil
+	if p, ok := cache.get(src); ok {
+		return p, nil
 	}
 	e, err := Parse(src)
 	if err != nil {
 		return nil, err
 	}
 	p := &Program{Src: src, Root: e}
-	cache.Store(src, p)
+	cache.put(p)
 	return p, nil
 }
 

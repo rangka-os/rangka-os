@@ -50,8 +50,18 @@ An evaluation without a budget (rules, computes, flows, permissions: expressions
 - Past the budget the request is **400 `filter_too_costly`**, with the numbers in the message. Before, a row whose
   filter failed was only left out; a budget failure is not a row's failure, so the whole request fails.
 - The evaluation stops when the request's context is done (the caller went away, or a deadline set by a proxy or
-  the host), and the row loop checks it before each row.
+  the host), and the row loop checks it before each row. There is no separate timer: the step budget already bounds
+  the work, and a timer would also cut legitimate slow lists (link loads on a slow database).
 - A syntax error, including §1's limits, stays a 400 `bad_request` as before.
+
+### 4. A bounded parse cache (28 Nov 2026)
+
+- The kernel memoises parsed expressions. The cache keeps at most **4,096** programs whose sources total at most
+  **1 MB**, evicting the least recently used, and never keeps an expression longer than **8,192 characters** (it is
+  parsed again each time). A parsed tree takes at most about 45 bytes per source byte, so the cache holds at most
+  about 45 MB, however many distinct filters callers send. Before, it kept every distinct expression forever.
+- App expressions are unaffected: the longest in rangka-apps is under 4 kB, and all of their definitions together
+  are about 2 MB of text, of which expressions are a fraction.
 
 ## Consequences
 
@@ -63,7 +73,5 @@ An evaluation without a budget (rules, computes, flows, permissions: expressions
 
 ## Later
 
-- The parse cache in `cel` keeps every distinct expression it has seen, client filters included. It should be
-  bounded (an LRU) so that many distinct filters cannot grow it without limit.
 - A CEL→SQL translation of simple filters (named in `engine.List`) would make large tables cheaper; the budget then
   applies to what is still evaluated in memory.

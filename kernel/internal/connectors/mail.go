@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,32 +247,7 @@ func (s *mailSetup) server(c map[string]any, connector, op string) (mail.Server,
 // mailOptions dials through the egress policy (a company connector, and a server from an any_domain pattern, always as
 // public: contract 0082 §4), with the test TLS roots.
 func (rt *Runtime) mailOptions(connector, hello string, anyDomain bool) mail.Options {
-	e := rt.Egress
-	if meta.IsCompanyConnector(connector) || anyDomain {
-		e = e.forCompany()
-	}
-	d := &net.Dialer{Timeout: 30 * time.Second}
-	if e.Public {
-		d.Control = e.control
-	}
-	dial := d.DialContext
-	if e.lookup != nil {
-		dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			if net.ParseIP(host) == nil {
-				addrs, err := e.lookup(ctx, host)
-				if err != nil || len(addrs) == 0 {
-					return nil, fmt.Errorf("lookup %s: %v", host, err)
-				}
-				addr = net.JoinHostPort(addrs[0], port)
-			}
-			return d.DialContext(ctx, network, addr)
-		}
-	}
-	return mail.Options{Dial: dial, TLS: rt.MailTLS, Hello: hello}
+	return mail.Options{Dial: rt.dialerFor(meta.IsCompanyConnector(connector) || anyDomain, 30*time.Second), TLS: rt.MailTLS, Hello: hello}
 }
 
 // callMail runs a mail action after Call's gate (contract 0068 §2, §3).
@@ -351,6 +325,11 @@ func (rt *Runtime) mailOAuthRefused(ctx context.Context, org, connector string, 
 
 // mailInput applies the action's input defaults (CEL over settings and input), as Render does for a request.
 func mailInput(c, a map[string]any, input map[string]any) (map[string]any, error) {
+	return actionInput(c, a, input, ErrMailInput)
+}
+
+// actionInput applies the input defaults of a mail or sftp action; a missing required input is kind, not retried.
+func actionInput(c, a map[string]any, input map[string]any, kind error) (map[string]any, error) {
 	set := settings(c)
 	in := map[string]any{}
 	for k, v := range input {
@@ -367,7 +346,7 @@ func mailInput(c, a map[string]any, input map[string]any) (map[string]any, error
 				in[n] = cel.Unwrap(v)
 			}
 		} else if f["required"] == true {
-			return nil, &jobs.Permanent{Err: fmt.Errorf("%w: input %s is required", ErrMailInput, n)}
+			return nil, &jobs.Permanent{Err: fmt.Errorf("%w: input %s is required", kind, n)}
 		}
 	}
 	return in, nil

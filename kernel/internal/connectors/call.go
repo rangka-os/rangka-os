@@ -154,6 +154,9 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if mailOp(a) != "" { // a mail action (contract 0068)
 		return rt.callMail(ctx, org, connector, action, c, a, input)
 	}
+	if sftpOp(a) != "" { // an sftp action (contract 0093 §6)
+		return rt.callSFTP(ctx, org, connector, action, c, a, input)
+	}
 	oauth := meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2"
 	var req *Rendered
 	var resp *http.Response

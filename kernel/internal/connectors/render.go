@@ -260,6 +260,14 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 		return &Rendered{Method: "MAIL", URL: srv.Addr(), Headers: map[string]string{}, Secret: true, Host: srv.Host, scrub: setup.scrub}, nil
 	}
+	if sftpOp(a) != "" {
+		// an sftp action (contract 0093 §6): the server and the credential, checked as Call will use them
+		setup, err := r.renderSFTP(ctx, org, connector, c)
+		if err != nil {
+			return nil, err
+		}
+		return &Rendered{Method: "SFTP", URL: setup.addr(), Headers: map[string]string{}, Secret: true, Host: setup.host, scrub: setup.scrub}, nil
+	}
 	req := meta.AsMap(a["request"])
 	set := settings(c)
 	in := map[string]any{}

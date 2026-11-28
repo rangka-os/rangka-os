@@ -89,8 +89,9 @@ For each folder (a folder of connectors is not walked: pass each, `rangka connec
 
 ### 4. `pack`: a deterministic archive
 - `pack <dir>` writes `<name>-<version>.tar.gz` (or `-o`): every regular file of the folder under `<name>/`, sorted
-  by path, mode 0644 (0755 for directories), uid/gid 0, no owner names, mtime 1 Jan 2000 UTC, and a gzip header
-  without name or time. The same folder packs to the same bytes on any machine.
+  by path, as file entries only (no directory entries), mode 0644, uid/gid 0, no owner names, mtime 1 Jan 2000 UTC,
+  gzip at best compression with a header without name or time. The same folder packs to the same bytes with the same
+  kernel build on any machine.
 - The first entry is `<name>/rangka-connector.json`: `{"name", "version", "schema": "0.5", "files": [{"path",
   "size", "sha256"}]}` (paths relative to the folder, sorted).
 - Refused (exit 1, nothing written): a folder whose connector does not validate (errors), a symlink or any file that

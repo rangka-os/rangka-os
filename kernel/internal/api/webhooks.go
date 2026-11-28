@@ -42,10 +42,10 @@ func (s *Server) webhookGuard(w http.ResponseWriter, c *caller) bool {
 // webhookRow is one rk_webhooks row (or a declaration without one).
 type webhookRow struct {
 	ID, Source, Name, Label, URL, Filter, Role, DisabledReason, CreatedBy string
-	Events                                                              []string
-	Rate, Failures, SecretVersion                                       int
-	Enabled, HasRow, HasSecret, Declared                                bool
-	SecretAt, PrevUntil, CreatedAt                                      *time.Time
+	Events                                                                []string
+	Rate, Failures, SecretVersion                                         int
+	Enabled, HasRow, HasSecret, Declared                                  bool
+	SecretAt, PrevUntil, CreatedAt                                        *time.Time
 }
 
 const webhookCols = `id, source, name, label, url, events, filter, role, rate_per_minute, enabled, disabled_reason,

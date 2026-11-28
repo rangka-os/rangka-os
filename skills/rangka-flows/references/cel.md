@@ -55,6 +55,9 @@ computes. A records list filter (`?filter=`) refuses `split()`. Contract 0087. `
 | `sha256(s)`, `sha512(s)`, `sha1(s)`, `md5(s)` | lower-case hex hash of the text; `sha256(s, 'base64')`; null for null or `''` | `sha256(email.trim().lowerAscii())` before an ads API |
 | `base64_encode(s)`, `base64url_encode(s)`, `base64_decode(s)` | base64 (padded), URL-safe base64 (no padding), and back | |
 | `url_encode(s)`, `url_decode(s)`, `url_query(url, name)` | a query component (space is `+`), and back; one query parameter of a URL, null when absent | `url_query(delta_link, '$deltatoken')` |
+| `edi_parse(text)`, `edi_render(tree)` | an EDIFACT or X12 interchange as a tree and back (contract 0095); connectors and flows only (`flow_only_function` in a model) | `edi_parse(event.text).messages` |
+| `edi_segments(msg, 'TAG')`, `edi_loops(msg, 'LIN')`, `edi_value(seg, e, c?, r?)` | segments by tag, line-item loops, element `e` component `c` (1-based, null when empty) | `edi_value(edi_segments(m, 'BGM')[0], 2)` |
+| `edi_ack(tree, control)` | the CONTRL / 997 acknowledgement tree | `edi_render(edi_ack(t, 'ACK1'))` |
 
 Globals: `user` (`user.name`, `user.roles`, `user.outlets`), `org`, `tax`, `event`, `true`, `false`, `null`.
 

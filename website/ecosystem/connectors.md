@@ -84,3 +84,29 @@ triggers:
 
 Validator codes: `response_format`, `soap_invalid`, `graphql_invalid`, `sftp_missing`, `sftp_auth`,
 `sftp_host_key`, `sftp_root`, and `secret_misplaced` for a secret anywhere but the credential fields.
+
+## EDI: EDIFACT and X12
+
+Retail chains, distributors and 3PLs exchange orders, dispatch advices and invoices as EDI (EDIFACT `ORDERS`,
+`DESADV`, `INVOIC`; X12 `850`, `856`, `810`). The kernel reads and writes both standards itself
+([contract 0095](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0095-connector-edi.md)): one tree of
+segments, elements and components, envelopes checked (UNT/SE counts, every control reference), character sets
+UNOA to UNOY, and the renderer computes trailers and escapes values.
+
+```yaml
+triggers:
+  - name: order_received
+    via: webhook
+    body: edi                          # the raw interchange, parsed after the signature check
+    verify:
+      signature: {header: X-Signature, alg: sha256, key: hook_secret}
+    for_each: 'messages[]'             # one event per ORDERS / 850
+    emit:
+      order_ref: edi_value(edi_segments(item, 'BGM')[0], 2)
+      buyer_gln: "edi_segments(item, 'NAD').filter(s, edi_value(s, 1) == 'BY').map(s, edi_value(s, 2, 1))[0]"
+      lines: "edi_loops(item, 'LIN').map(l, {'gtin': edi_value(edi_segments(l, 'LIN')[0], 3, 1), 'qty': edi_value(edi_segments(l, 'QTY')[0], 1, 2)})"
+```
+
+Flows build outbound messages with `edi_render(tree)` and acknowledgements with `edi_ack(tree, control)` (CONTRL,
+997). EDI files over SFTP, `response: edi` and EDI request bodies arrive with the SFTP and request-body transports.
+Validator codes: `trigger_body`, and `flow_only_function` for an EDI helper in a model.

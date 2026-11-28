@@ -87,6 +87,12 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
     `'{auth.<secret>}'`, `host_key`, `root`) and actions `sftp: put | get | list | move | delete`. `host_key` is
     required: ask the owner for the fingerprint their provider publishes (`SHA256:...`); never accept whatever the
     server shows. Poll a folder with a `list` action (`for_each: 'files[]'`), then `get` and `move` it away.
+- EDI (EDIFACT `ORDERS`/`DESADV`/`INVOIC`, X12 `850`/`856`/`810`, contract 0095): a partner posting the raw
+  interchange gets a webhook trigger with `body: edi` and `for_each: 'messages[]'`; `emit` reads each message with
+  `edi_segments(item, 'BGM')`, `edi_value(seg, e, c)` (1-based, as the partner's guide numbers them: `BGM02`,
+  `DTM01-2`) and `edi_loops(item, 'LIN')` for lines. Sign the raw body with `verify.signature.header` (never a
+  `field`: `trigger_body`). Emit the order or document number so a resent interchange is a duplicate. EDI over SFTP,
+  AS2 or as an outbound body waits for the transports of 0093/0083: say so to the owner.
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

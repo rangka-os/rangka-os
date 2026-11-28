@@ -131,6 +131,25 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   host is a guess. `oauth2_first_token` (authorization code: `auth.type: oauth2`, the owner pastes the first access
   and refresh token, the kernel refreshes them) and `auth_unsupported` fall under the OAuth2 rules above: propose such
   a draft only when the owner's developer can paste those tokens. Do not invent actions for skipped operations.
+- Company databases and message buses (contract 0094):
+  - Reading the company's own database: a top-level `db:` block (`driver: postgres | mysql`, `host`, `port`,
+    `database`, `username`, `password: '{auth.<secret>}'`, `ca`, `tls: verify-full` or `verify-ca` with `ca`) and
+    actions `db: {query, max_rows, timeout}`. Write one `SELECT` only: no `;`, comments, writes, `FOR UPDATE` or
+    `INTO` (`db_query`). Values only as `:name` parameters, each an input of the action (`db_param`); never build SQL
+    from input. Quote a column named like a keyword (`"update"`). Change capture is a poll over a cursor column:
+    `WHERE updated_at > :since ORDER BY updated_at, id` with `input: {since: cursor}` and
+    `cursor: 'rows.size() > 0 ? rows[rows.size() - 1].updated_at : null'`. Money (`numeric`/`decimal`) comes as
+    text. Tell the owner to create a database user with `SELECT` on the needed tables only, for example
+    `CREATE ROLE rangka_reader LOGIN PASSWORD '...'; GRANT SELECT ON items TO rangka_reader;` (Postgres) or
+    `CREATE USER 'rangka_reader'@'%' IDENTIFIED BY '...'; GRANT SELECT ON gudang.items TO 'rangka_reader'@'%';`
+    (MySQL), and to give you the server's CA certificate when it is not from a public CA.
+  - MQTT: a top-level `mqtt:` block (`broker`, `port`, `username`, `password: '{auth.<secret>}'`, `ca`) over TLS;
+    actions `mqtt: {publish: 'plant/{settings.site}/cmd/{input.line}', qos: 1}` with `payload:` (a JSON template),
+    and triggers `via: mqtt` with `topic: 'plant/{settings.site}/+/temperature'` and `emit` over `body` and `topic`.
+    Emit the reading's id or time: two identical events are one.
+  - A database or broker on the company's network: `network: private` in the block and its name in `hosts:` (a
+    warning, `private_network`). It works only when whoever runs the kernel allows that network
+    (`RANGKA_CONNECTOR_PRIVATE_NETS`); never on Rangka Cloud. Say so to the owner before drafting.
 - Do not put `requires:` in the change set (the schema has no such key: 422). The kernel lists the missing keys under
   `preview.requires` once you preview it; name them in the change-set summary so the owner sees what to fill in. Ask
   for the key where the owner enters it (the connector setup form), not in chat: it would sit in the conversation

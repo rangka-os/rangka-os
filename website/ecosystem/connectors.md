@@ -110,3 +110,42 @@ triggers:
 Flows build outbound messages with `edi_render(tree)` and acknowledgements with `edi_ack(tree, control)` (CONTRL,
 997). EDI files over SFTP, `response: edi` and EDI request bodies arrive with the SFTP and request-body transports.
 Validator codes: `trigger_body`, and `flow_only_function` for an EDI helper in a model.
+
+## Company databases and MQTT
+
+A connector can read rows from a company's own Postgres or MySQL/MariaDB database, and publish and receive MQTT
+messages ([contract 0094](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0094-connector-db-and-bus.md)).
+
+| Need | Write | The kernel |
+| --- | --- | --- |
+| Read rows | a top-level `db:` block and actions `db: {query, max_rows, timeout}` | checks the one `SELECT` again before every call, binds `:name` inputs as parameters, runs it in a read-only transaction over verified TLS, and answers `{rows, count, truncated}` |
+| Changed rows | a `poll` trigger over that action with a cursor column (`updated_at > :since ORDER BY updated_at, id`) | stores the last row's cursor, drops events it has seen |
+| Publish | a top-level `mqtt:` block and actions `mqtt: {publish, qos, retain}` with `payload:` | MQTT 3.1.1 over TLS; a QoS 1 call succeeds once the broker acknowledged the message; a value cannot add topic levels |
+| Subscribe | triggers `via: mqtt` with `topic` (`+`, `#`, `{settings.x}`) | keeps one connection per connector while a flow listens, acknowledges a message only after its event is stored, reconnects with backoff, 256 KiB per message |
+
+```yaml
+db:
+  driver: postgres
+  host: '{auth.host}'
+  database: '{auth.database}'
+  username: '{auth.username}'
+  password: '{auth.password}'
+  ca: '{auth.ca_cert}'
+actions:
+  - name: changed_items
+    db: {query: 'SELECT id, sku, price, updated_at FROM items WHERE updated_at > :since ORDER BY updated_at, id', max_rows: 500}
+    input: [{name: since, default: "'1970-01-01T00:00:00Z'"}]
+triggers:
+  - {name: item_changed, via: poll, every: 5m, action: changed_items, input: {since: cursor},
+     cursor: 'rows.size() > 0 ? rows[rows.size() - 1].updated_at : null',
+     for_each: 'rows[]', emit: {item_id: item.id, price: item.price, updated_at: item.updated_at}}
+```
+
+The database user should hold `SELECT` on the needed tables only: the statement checker and the read-only transaction
+are two fences, the grants the third. A company connector (`x_`) may reach a database or broker on the company's
+network only with `network: private` and when the kernel's operator lists that network in
+`RANGKA_CONNECTOR_PRIVATE_NETS`; every such connection is audited, and Rangka Cloud never sets it.
+
+Validator codes: `db_missing`, `db_password_not_secret`, `db_tls`, `db_query`, `db_param`, `db_limits`,
+`mqtt_missing`, `mqtt_password_not_secret`, `mqtt_tls`, `mqtt_topic`, `mqtt_payload`, `private_network` (warning),
+`private_network_catalogue`, and `secret_misplaced` for a secret anywhere but `password`.

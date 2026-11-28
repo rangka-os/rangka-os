@@ -260,8 +260,9 @@ only the delivery id, so `GET /system/jobs` shows no payload.
 ### 11. Change sets
 
 - `system.rk` is already high risk; `webhooks:` adds nothing to that rule.
-- A flow that adds or changes an `emit` step is **high** ("flow emits a webhook event: its values leave the kernel
-  through the org's subscriptions"), in an app, module or site flow.
+- A change set that creates or edits a flow holding an `emit` step (nested ones included) is **high** ("flow … emits
+  webhook event …: its values leave the kernel through the org's outbound webhooks"), for a site flow and a new app or
+  module flow alike (an edit of an existing app or module file is high already).
 
 ### 12. Validators (Go and `tools/rangka_validate.py`, same codes and messages)
 

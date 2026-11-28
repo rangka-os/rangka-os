@@ -773,6 +773,25 @@ func assessCompanyFlow(a *Assessment, p string, flow map[string]any, env Env) {
 		}
 	}
 	walkFlowSteps(a, p, meta.AsList(flow["steps"]), vars, env)
+	if name := firstEmit(meta.AsList(flow["steps"])); name != "" {
+		a.raise("high", "flow "+p+" emits webhook event "+name+": its values leave the kernel through the org's outbound webhooks (contract 0092 §11)")
+	}
+}
+
+// firstEmit is the name of the first emit step in steps, nested ones included ("" when none).
+func firstEmit(steps []any) string {
+	for _, x := range steps {
+		st := meta.AsMap(x)
+		if n := meta.Str(st, "emit"); n != "" {
+			return n
+		}
+		for _, k := range []string{"then", "else", "do"} {
+			if n := firstEmit(meta.AsList(st[k])); n != "" {
+				return n
+			}
+		}
+	}
+	return ""
 }
 
 // copyVars is a deep copy of a flow's variable bindings.

@@ -770,11 +770,16 @@
     "mail": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "password"
-      ],
       "description": "The mail servers of a mail connector (contract 0068): every value a template over {auth.x} and {settings.x}, or a literal. Its actions say mail: fetch or mail: send",
       "properties": {
+        "auth": {
+          "enum": [
+            "password",
+            "xoauth2",
+            "oauthbearer"
+          ],
+          "description": "How the kernel logs in (contract 0091): password (default) sends mail.password; xoauth2 or oauthbearer send the connector's OAuth2 access_token over SASL (auth.type oauth2, mail.username set, no mail.password; validator mail_oauth_invalid)"
+        },
         "receive": {
           "type": "object",
           "additionalProperties": false,
@@ -826,7 +831,7 @@
         },
         "password": {
           "type": "string",
-          "description": "exactly {auth.<field>} of a secret auth field (validator mail_password_not_secret)"
+          "description": "exactly {auth.<field>} of a secret auth field (validator mail_password_not_secret); required with auth: password, absent with xoauth2 or oauthbearer"
         },
         "from": {
           "type": "string",

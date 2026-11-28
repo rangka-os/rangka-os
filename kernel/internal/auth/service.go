@@ -189,8 +189,22 @@ func (s *Service) SignIn(ctx context.Context, in SignIn) (*SignInResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkPasswordPolicy(u); err != nil {
-		return nil, err
+	if err := s.checkPasswordPolicy(ctx, u); err != nil {
+		// an organisation that requires SSO (contract 0096 §4) refuses this member there; another of their
+		// organisations that allows a password is entered instead
+		var pd *ErrPasswordDisabled
+		if !errors.As(err, &pd) || !pd.SSO {
+			return nil, err
+		}
+		alt, aerr := s.passwordOrg(ctx, u)
+		if aerr != nil {
+			return nil, aerr
+		}
+		if alt == nil {
+			store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login_failed", "user/"+u.Email, "password sign-in refused: the organisation requires SSO", nil)
+			return nil, err
+		}
+		u = alt
 	}
 	return s.openSignIn(ctx, u, SessionPassword, in.System, att)
 }
@@ -211,8 +225,46 @@ func (s *Service) RequestIP(r *http.Request) string {
 const (
 	SessionPassword = "password"
 	SessionUpstream = "upstream"
-	SessionPin      = "pin" // a cashier PIN on a paired device (contract 0058 §2)
+	SessionPin      = "pin"  // a cashier PIN on a paired device (contract 0058 §2)
+	SessionSAML     = "saml" // an organisation's SAML provider (contract 0096 §3.5): pinned to that organisation
 )
+
+// SAMLSessionTTL is the longest a SAML session lasts (contract 0096 §3.5); the assertion's SessionNotOnOrAfter may
+// shorten it.
+const SAMLSessionTTL = 12 * time.Hour
+
+// ErrSSOSessionPinned refuses moving a SAML session to another organisation (contract 0096 §3.5).
+var ErrSSOSessionPinned = errors.New("Sesi SSO hanya berlaku di usaha tempatmu masuk. Masuk lagi di usaha lain.")
+
+// OpenSAMLSession opens a session for u in u.Org after a verified SAML sign-in (contract 0096 §3.5). ttl is capped
+// at SAMLSessionTTL.
+func (s *Service) OpenSAMLSession(ctx context.Context, u *User, ttl time.Duration) (string, error) {
+	if ttl <= 0 || ttl > SAMLSessionTTL {
+		ttl = SAMLSessionTTL
+	}
+	return s.openSession(ctx, u, ttl, SessionSAML, false, "")
+}
+
+// passwordOrg is another membership of u where a password sign-in is allowed (contract 0096 §4); nil when none.
+func (s *Service) passwordOrg(ctx context.Context, u *User) (*User, error) {
+	ms, err := Memberships(ctx, s.DB, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if m.ID == u.Org || m.Sandbox {
+			continue
+		}
+		alt, err := LoadUser(ctx, s.DB, u.ID, m.ID)
+		if err != nil {
+			continue
+		}
+		if s.checkPasswordPolicy(ctx, alt) == nil {
+			return alt, nil
+		}
+	}
+	return nil, nil
+}
 
 // openSession stores a session for u in its organisation and returns the cookie value. Password sessions last
 // auth.session_ttl; upstream sessions UpstreamSessionTTL; PIN sessions at most PinSessionTTL. method is SessionPassword,
@@ -281,6 +333,9 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 	if res.Rows[0][1].(string) == SessionPin { // a PIN session belongs to its device's organisation (contract 0058 §2)
 		return nil, ErrNoMembership
 	}
+	if res.Rows[0][1].(string) == SessionSAML { // one organisation's provider vouches for nobody elsewhere (contract 0096 §3.5)
+		return nil, ErrSSOSessionPinned
+	}
 	u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), org)
 	if err != nil {
 		return nil, err
@@ -289,7 +344,7 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 		return nil, ErrNoMembership
 	}
 	if res.Rows[0][1].(string) != SessionUpstream {
-		if err := s.checkPasswordPolicy(u); err != nil {
+		if err := s.checkPasswordPolicy(ctx, u); err != nil {
 			return nil, err
 		}
 		// a password session without the second step does not enter an organisation where the role must have it

@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/sso"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -142,13 +143,38 @@ func (s *Service) PasswordSetting() any {
 
 // ErrPasswordDisabled is returned by Login when auth.password does not let this member sign in with a password
 // (contract 0042 §6). Message is the copy to show.
-type ErrPasswordDisabled struct{ Message string }
+type ErrPasswordDisabled struct {
+	Message string
+	SSO     bool // refused by the organisation's sso_required (contract 0096 §4), not by auth.password
+}
 
 func (e *ErrPasswordDisabled) Error() string { return e.Message }
 
+// MsgSSORequired is the copy of a password sign-in an organisation's sso_required refuses (contract 0096 §4).
+const MsgSSORequired = "Usaha ini mewajibkan masuk dengan SSO perusahaan."
+
 // checkPasswordPolicy applies auth.password to a member whose password has verified: false refuses everyone,
-// "owners" refuses every role but owner.
-func (s *Service) checkPasswordPolicy(u *User) error {
+// "owners" refuses every role but owner. Then the organisation's own sso_required (contract 0096 §4) refuses every
+// role but owner there.
+func (s *Service) checkPasswordPolicy(ctx context.Context, u *User) error {
+	if err := s.checkSitePasswordPolicy(u); err != nil {
+		return err
+	}
+	if u.Org == "" || u.HasRole("owner") {
+		return nil
+	}
+	req, err := sso.Required(ctx, s.DB, u.Org)
+	if err != nil {
+		return err
+	}
+	if req {
+		return &ErrPasswordDisabled{Message: MsgSSORequired, SSO: true}
+	}
+	return nil
+}
+
+// checkSitePasswordPolicy is auth.password alone (contract 0042 §6).
+func (s *Service) checkSitePasswordPolicy(u *User) error {
 	switch s.PasswordSetting() {
 	case false:
 	case "owners":
@@ -174,7 +200,20 @@ func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 	for _, u := range s.Upstreams {
 		ups = append(ups, map[string]string{"id": u.ID, "label": u.Label})
 	}
-	writeJSON(w, 200, map[string]any{"password": s.PasswordSetting(), "upstream": ups, "password_min_length": s.MinPasswordLength()})
+	// organisations with SAML sign-in on (contract 0096 §7): the button label and where it starts; the ruang coba never
+	saml := []map[string]string{}
+	if s.DB != nil {
+		res, err := s.DB.Query(r.Context(), `select o.id, o.name, x.label from rk_org_sso x join rk_orgs o on o.id = x.org_id
+			where x.enabled and not o.sandbox order by o.id`)
+		if err == nil {
+			for _, row := range res.Rows {
+				st := &sso.Settings{Org: row[0].(string), Label: row[2].(string)}
+				saml = append(saml, map[string]string{"org": st.Org, "label": st.ButtonLabel(row[1].(string)),
+					"href": "/auth/saml/" + url.PathEscape(st.Org) + "/login"})
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{"password": s.PasswordSetting(), "upstream": ups, "saml": saml, "password_min_length": s.MinPasswordLength()})
 }
 
 // SafePath keeps a post-sign-in target on this site: a path that starts with one "/", with no scheme, no
@@ -801,4 +840,18 @@ func (s *Service) verifyIDToken(ctx context.Context, up *Upstream, raw, nonceHas
 		return nil, errUpstreamInvalid(up, "no sub")
 	}
 	return claims, nil
+}
+
+// SignInError answers a refused browser sign-in that is not an upstream one (contract 0096 §8, SAML): the sign-in
+// page with the copy for a browser, the error body for a JSON client. Nothing the provider sent is echoed.
+func (s *Service) SignInError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	w.Header().Set("Cache-Control", "no-store")
+	accept := r.Header.Get("Accept")
+	if strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html") {
+		writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": message}})
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	loginPage.Execute(w, map[string]any{"Error": message, "Back": upstreamDefaultTo})
 }

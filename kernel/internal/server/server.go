@@ -519,6 +519,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		}
 	}
 	s.API.Connectors = s.Connectors
+	s.API.MetadataHTTP = &http.Client{Transport: egress.PublicTransport()} // an owner's SAML metadata URL: public addresses only (contract 0096 §1.1)
 	s.Changes.ConnectorState = func(ctx context.Context, org, connector string) (string, error) {
 		if e.Reg().Connectors[connector] == nil { // added by the same change set: never tested
 			return "untested", nil

@@ -222,6 +222,13 @@ func (e Egress) Transport() http.RoundTripper {
 	return e.guard(&http.Client{}, &transportCache{}).Transport
 }
 
+// PublicTransport dials public addresses only, whatever the platform's policy says (with its allow-list still
+// honoured), for outbound calls an organisation's owner steers from the browser: the SAML metadata URL (contract
+// 0096 §1.1).
+func (e Egress) PublicTransport() http.RoundTripper {
+	return e.forCompany().guard(&http.Client{}, &transportCache{}).Transport
+}
+
 // forCompany is the policy for a company connector (contract 0033 §2): always public addresses only, whatever the
 // platform's RANGKA_CONNECTOR_EGRESS says, with the platform's allow-list (RANGKA_CONNECTOR_EGRESS_ALLOW) still honoured.
 func (e Egress) forCompany() Egress {

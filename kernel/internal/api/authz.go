@@ -170,6 +170,9 @@ func (s *Server) switchOrg(w http.ResponseWriter, r *http.Request, c *caller) {
 	case errors.Is(err, auth.ErrSwitchNeedsTwoFactor): // contract 0100 §4
 		writeError(w, 403, "two_factor_required", err.Error())
 		return
+	case errors.Is(err, auth.ErrSSOSessionPinned):
+		writeError(w, 403, "sso_session_pinned", err.Error())
+		return
 	case errors.Is(err, auth.ErrUnauthenticated):
 		writeError(w, 401, "unauthenticated", err.Error())
 		return

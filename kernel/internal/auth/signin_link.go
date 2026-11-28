@@ -104,7 +104,7 @@ func (s *Service) UseSigninLink(ctx context.Context, token, password, ip string)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkPasswordPolicy(u); err != nil {
+	if err := s.checkPasswordPolicy(ctx, u); err != nil {
 		return nil, err
 	}
 	hash, err := HashPassword(password)

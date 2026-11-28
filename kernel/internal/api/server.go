@@ -86,6 +86,8 @@ type Server struct {
 	proxies  trustedProxies    // RANGKA_TRUSTED_PROXIES: whose X-Forwarded-For names the client (shape_verified.go)
 	pairs    pairTries         // device pairing tries per address (devices_api.go, contract 0058 §2)
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
+	samlLim  ratelimit.Limiter // SAML assertion consumer per address and per organisation (saml.go, contract 0096 §2.2)
+	scimLim  ratelimit.Limiter // SCIM requests per token (scim.go, contract 0096 §5.1)
 
 	formKeyMu sync.Mutex // guards formKey
 	formKey   []byte     // open pages' form token key, read once from rk_keys (portal_guard.go, contract 0109 §5)
@@ -94,6 +96,9 @@ type Server struct {
 
 	// connector OAuth consent starts per person and callbacks per address (connector_oauth.go, contract 0090 §4)
 	consentStart, consentCallback ratelimit.Limiter
+
+	// MetadataHTTP fetches an owner's SAML metadata URL (contract 0096 §1.1); nil dials public addresses only.
+	MetadataHTTP *http.Client
 }
 
 type ctxKey struct{}
@@ -483,6 +488,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/providers", s.Auth.Providers)
 	mux.HandleFunc("GET /auth/upstream/{id}/start", s.Auth.UpstreamStart)
 	mux.HandleFunc("GET /auth/upstream/{id}/callback", s.Auth.UpstreamCallback)
+	// SAML sign-in per organisation (contract 0096 §2): the kernel as service provider of the organisation's IdP
+	mux.HandleFunc("GET /auth/saml/{org}/metadata", s.samlMetadata)
+	mux.HandleFunc("GET /auth/saml/{org}/login", s.samlLogin)
+	mux.HandleFunc("POST /auth/saml/{org}/acs", s.samlACS)
+	// identity settings and SCIM tokens of the organisation (contract 0096 §1): its owner with a browser session
+	mux.HandleFunc("GET /api/v1/sso", a(s.getSSO))
+	mux.HandleFunc("PUT /api/v1/sso", a(s.putSSO))
+	mux.HandleFunc("DELETE /api/v1/sso", a(s.deleteSSO))
+	mux.HandleFunc("POST /api/v1/sso/metadata", a(s.postSSOMetadata))
+	mux.HandleFunc("POST /api/v1/sso/scim-tokens", a(s.postSCIMToken))
+	mux.HandleFunc("DELETE /api/v1/sso/scim-tokens/{id}", a(s.deleteSCIMToken))
+	// SCIM 2.0 (contract 0096 §5): SCIM tokens only
+	s.scimRoutes(mux)
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.Auth.Discovery)
 	mux.HandleFunc("GET /oauth/authorize", s.Auth.Authorize)
 	mux.HandleFunc("POST /oauth/authorize", s.Auth.Authorize)
@@ -655,10 +673,10 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		h.ServeHTTP(sw, r)
-		if s.Log != nil && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/")) {
+		if s.Log != nil && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/") || strings.HasPrefix(r.URL.Path, "/scim/")) {
 			target := r.URL.RequestURI()
-			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") || r.URL.Path == connectors.ConsentCallbackPath {
-				target = r.URL.EscapedPath() // the callback's query carries the provider's code and our state
+			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") || r.URL.Path == connectors.ConsentCallbackPath || strings.HasPrefix(r.URL.Path, "/scim/") {
+				target = r.URL.EscapedPath() // the callback's query carries the provider's code and our state; a SCIM filter names a person
 			}
 			s.Log("%s %s %d %s", r.Method, target, sw.status, time.Since(start).Round(time.Millisecond))
 		}

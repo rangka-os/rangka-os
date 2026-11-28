@@ -79,7 +79,7 @@ func TestUpstreamsConfigRefused(t *testing.T) {
 func TestProvidersWithoutUpstream(t *testing.T) {
 	e := newEnv(t, false, nil)
 	r := e.do("GET", "/auth/providers", nil)
-	if r.Status != 200 || strings.TrimSpace(string(r.Body)) != `{"password":true,"password_min_length":12,"upstream":[]}` {
+	if r.Status != 200 || strings.TrimSpace(string(r.Body)) != `{"password":true,"password_min_length":12,"saml":[],"upstream":[]}` {
 		t.Fatalf("providers: %d %s", r.Status, r.Body)
 	}
 	if r := e.do("GET", "/auth/upstream/kantor/start", nil); r.Status != 404 || !strings.Contains(string(r.Body), "Penyedia akun tidak ditemukan.") {

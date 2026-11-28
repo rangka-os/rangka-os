@@ -177,9 +177,9 @@ func (rt *Runtime) dispatch(ctx context.Context, org, connector, trigger string,
 	scrub, _ := rt.Scrubber(ctx, org, connector)
 	flows := rt.flowsOn(connector + "." + trigger)
 	events, dupes := 0, 0
-	for _, it := range forEach(body, meta.Str(t, "for_each")) {
-		ev := emit(meta.AsMap(t["emit"]), body, it, extra)
-		ev = scrub.Value(ev).(map[string]any)
+	// the same walk and emit `rangka connector test` checks fixtures with (contract 0089)
+	for _, e := range Events(t, body, extra) {
+		ev := scrub.Value(e.Values).(map[string]any)
 		key := eventKey(org, connector, trigger, ev)
 		fresh, err := rt.record(ctx, org, connector, trigger, key, ev, flows)
 		if err != nil {
@@ -330,13 +330,6 @@ func with(m map[string]any, k string, v any) map[string]any {
 		out[a] = b
 	}
 	out[k] = v
-	return out
-}
-
-// emit evaluates each emit expression (CEL) over the body's fields, the for_each scope and item (EmitChecked keeps
-// each expression's error; here a failed one is null).
-func emit(spec map[string]any, body any, it item, extra map[string]any) map[string]any {
-	out, _ := EmitChecked(spec, body, it.value, it.scope, extra)
 	return out
 }
 

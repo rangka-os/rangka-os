@@ -91,9 +91,4 @@ func TestEmitCheckedBoundItem(t *testing.T) {
 	if out["id"] != float64(7) || out["outlet"] != "Braga" || out["gone"] != nil || errs["gone"] == nil {
 		t.Fatalf("out = %#v errs = %v", out, errs)
 	}
-	// emit (the runtime's) gives the same values
-	plain := emit(spec, doc, item{value: doc["item"], scope: map[string]any{}}, nil)
-	if plain["id"] != float64(7) || plain["outlet"] != "Braga" {
-		t.Fatalf("emit = %#v", plain)
-	}
 }

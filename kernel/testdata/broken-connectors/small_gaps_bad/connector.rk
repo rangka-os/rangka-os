@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087: sign_invalid ({request.body} in headers and value), basic_invalid (auth.basic without type basic),
+# schema (sign: true on an action, auth.basic without a password)
+name: small_gaps_bad
+label: {id: Small gaps bad}
+summary: {id: Celah kecil yang salah.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: hmac
+  fields:
+    - {name: api_key, label: {id: API key}}
+    - {name: api_secret, label: {id: API secret}, secret: true}
+  basic: {username: '{auth.api_key}'}
+  sign:
+    alg: hmac-sha256
+    key: api_secret
+    header: Authorization
+    value: 'hmac {request.body}:{signature}'
+    headers: {X-Body: '{request.body}'}
+    lines: ['{request.body}']
+actions:
+  - name: ping
+    sign: true
+    request: {method: GET, url: https://api.vendor.example.com/ping}

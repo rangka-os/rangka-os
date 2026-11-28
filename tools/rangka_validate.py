@@ -1384,7 +1384,10 @@ def check_signing_keys(rep, p, c, secret):
         req = a.get("request") if isinstance(a, dict) else None
         if isinstance(req, dict) and used(req):
             rep.add("error", p, f"actions/{i}/request", "private_key_sent", f'action "{pystr(a.get("name"))}" sends {used(req)}: a key that only signs is never sent (contract 0077)')
-    if auth.get("type") == "basic":
+    if isinstance(auth.get("basic"), dict):
+        if used(auth.get("basic")):
+            rep.add("error", p, "auth/basic", "private_key_sent", f"auth.basic names {used(auth.get('basic'))}: a key that only signs is never sent (contract 0077)")
+    elif auth.get("type") == "basic":
         for i, f in enumerate(fields):
             if isinstance(f, dict) and f.get("secret") is True:
                 if f.get("name") in never:
@@ -1392,6 +1395,43 @@ def check_signing_keys(rep, p, c, secret):
                 break
     if isinstance(c.get("mail"), dict) and used(c.get("mail")):
         rep.add("error", p, "mail", "private_key_sent", f"mail names {used(c.get('mail'))}: a key that only signs is never sent (contract 0077)")
+
+
+def check_small_gaps(rep, p, c, secret):
+    """Contract 0087: {request.body} is signed, never sent; an action that turns signing off needs an auth.sign to turn
+    off; auth.basic goes with type basic, fills {auth.<field>} and {settings.<field>} only, names a secret field and has
+    no literal ':' in the user name."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    if sg is not None:
+        for k in ("headers", "value"):
+            if any("{request.body}" in t for t in _strings(sg.get(k))):
+                rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"{{request.body}} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.{k} (contract 0087)")
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if isinstance(a, dict) and a.get("sign") is False and sg is None:
+            rep.add("error", p, f"actions/{i}/sign", "sign_invalid", f'action "{pystr(a.get("name"))}" sets sign: false, but the connector has no auth.sign (contract 0087)')
+    bs = auth.get("basic")
+    if not isinstance(bs, dict):
+        return
+    if auth.get("type") != "basic":
+        rep.add("error", p, "auth/basic", "basic_invalid", f'auth.basic goes with auth.type basic, not "{pystr(auth.get("type"))}" (contract 0087)')
+    fields = {f.get("name") for f in (auth.get("fields") if isinstance(auth.get("fields"), list) else []) if isinstance(f, dict) and isinstance(f.get("name"), str)}
+    named_secret = False
+    for k in ("username", "password"):
+        tpl = bs.get(k) if isinstance(bs.get(k), str) else ""
+        for ph in re.findall(r"\{[^{}]*\}", tpl):
+            m = re.fullmatch(r"\{(auth|settings)\.([A-Za-z0-9_-]+)\}", ph)
+            if m is None:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f'unknown placeholder "{ph}" in auth.basic.{k}: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0087)')
+            elif m.group(1) == "auth" and m.group(2) not in fields:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f"auth.basic.{k} names auth.{m.group(2)}, which is not an auth field (contract 0087)")
+            elif m.group(1) == "auth" and m.group(2) in secret:
+                named_secret = True
+    if not named_secret:
+        rep.add("error", p, "auth/basic", "basic_invalid", "auth.basic names no secret auth field: a Basic credential needs one (contract 0087)")
+    u = bs.get("username") if isinstance(bs.get("username"), str) else ""
+    if ":" in re.sub(r"\{[^{}]*\}", "", u):
+        rep.add("error", p, "auth/basic/username", "basic_invalid", "auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)")
 
 
 def check_secret_hosts(rep, p, c):
@@ -1415,6 +1455,7 @@ def check_secret_hosts(rep, p, c):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
         check_verify_none(rep, p, i, t)
     check_signing_keys(rep, p, c, secret)
+    check_small_gaps(rep, p, c, secret)
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None

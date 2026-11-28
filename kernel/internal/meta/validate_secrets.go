@@ -50,6 +50,7 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 		v.verifyNone(d, i, asMap(x))
 	}
 	v.signingKeys(d, c, isSecret)
+	v.smallGaps(d, c, isSecret)
 	if len(secret) == 0 {
 		return
 	}
@@ -203,7 +204,65 @@ func stringsIn(x any) []string {
 	return nil
 }
 
+// smallGaps is contract 0087 (check_small_gaps in rangka_validate.py): {request.body} is signed, never sent; an action
+// that turns signing off needs an auth.sign to turn off; auth.basic goes with type basic, fills {auth.<field>} and
+// {settings.<field>} only, names a secret field and has no literal ':' in the user name.
+func (v *validator) smallGaps(d *rk.Doc, c map[string]any, isSecret func(string) bool) {
+	auth := asMap(c["auth"])
+	sg, hasSign := auth["sign"].(map[string]any)
+	if hasSign {
+		for _, k := range []string{"headers", "value"} {
+			for _, s := range stringsIn(sg[k]) {
+				if strings.Contains(s, "{request.body}") {
+					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("{request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.%s (contract 0087)", k))
+					break
+				}
+			}
+		}
+	}
+	for i, x := range asList(c["actions"]) {
+		if a, ok := x.(map[string]any); ok && a["sign"] == false && !hasSign {
+			v.rep.extra("error", d.Path, fmt.Sprintf("actions/%d/sign", i), "sign_invalid", fmt.Sprintf(`action "%s" sets sign: false, but the connector has no auth.sign (contract 0087)`, pyStr(a["name"])))
+		}
+	}
+	bs, ok := auth["basic"].(map[string]any)
+	if !ok {
+		return
+	}
+	if auth["type"] != "basic" {
+		v.rep.extra("error", d.Path, "auth/basic", "basic_invalid", fmt.Sprintf(`auth.basic goes with auth.type basic, not "%s" (contract 0087)`, pyStr(auth["type"])))
+	}
+	fields := map[string]bool{}
+	for _, x := range asList(auth["fields"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			fields[n] = true
+		}
+	}
+	namedSecret := false
+	for _, k := range []string{"username", "password"} {
+		tpl, _ := bs[k].(string)
+		for _, ph := range regionBrace.FindAllString(tpl, -1) {
+			m := basicKnown.FindStringSubmatch(ph)
+			switch {
+			case m == nil:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.basic.%s: it takes {auth.<field>} and {settings.<field>} (contract 0087)`, ph, k))
+			case m[1] == "auth" && !fields[m[2]]:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`auth.basic.%s names auth.%s, which is not an auth field (contract 0087)`, k, m[2]))
+			case m[1] == "auth" && isSecret(m[2]):
+				namedSecret = true
+			}
+		}
+	}
+	if !namedSecret {
+		v.rep.extra("error", d.Path, "auth/basic", "basic_invalid", "auth.basic names no secret auth field: a Basic credential needs one (contract 0087)")
+	}
+	if u, _ := bs["username"].(string); strings.Contains(regionBrace.ReplaceAllString(u, ""), ":") {
+		v.rep.extra("error", d.Path, "auth/basic/username", "basic_invalid", "auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)")
+	}
+}
+
 var (
+	basicKnown   = regexp.MustCompile(`^\{(auth|settings)\.([A-Za-z0-9_-]+)\}$`)
 	signatureRef = regexp.MustCompile(`\{signature\}`)
 	httpVersion  = regexp.MustCompile(`HTTP/[0-9]`)
 	regionBrace  = regexp.MustCompile(`\{[^{}]*\}`)
@@ -306,7 +365,11 @@ func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(strin
 			}
 		}
 	}
-	if auth["type"] == "basic" {
+	if bs, ok := auth["basic"].(map[string]any); ok {
+		if u := used(bs); u != "" {
+			v.rep.extra("error", d.Path, "auth/basic", "private_key_sent", fmt.Sprintf("auth.basic names %s: a key that only signs is never sent (contract 0077)", u))
+		}
+	} else if auth["type"] == "basic" {
 		fields, _ := auth["fields"].([]any)
 		for i, x := range fields {
 			if f, ok := x.(map[string]any); ok && f["secret"] == true {

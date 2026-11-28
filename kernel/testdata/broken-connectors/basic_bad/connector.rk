@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087: basic_invalid (unknown placeholder, a field that is not an auth field, no secret field named,
+# ':' in the user name)
+name: basic_bad
+label: {id: Basic bad}
+summary: {id: Basic dengan kata sandi yang salah.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: basic
+  fields:
+    - {name: account, label: {id: Akun}}
+    - {name: token, label: {id: Token}, secret: true}
+  basic: {username: 'user:{auth.account}{input.who}', password: '{auth.passwd}{settings.suffix}'}
+actions:
+  - name: ping
+    request: {method: GET, url: https://api.vendor.example.com/ping}

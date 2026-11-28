@@ -126,6 +126,11 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope field "wilayah" is not a field of any installed model
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
+../broken-connectors/basic_bad/connector.rk:14:21  error  basic_invalid  auth/basic/username  unknown placeholder "{input.who}" in auth.basic.username: it takes {auth.<field>} and {settings.<field>} (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:65  error  basic_invalid  auth/basic/password  auth.basic.password names auth.passwd, which is not an auth field (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:21  error  basic_invalid  auth/basic/username  auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)
+../broken-connectors/basic_leak_bad/connector.rk:13:10  error  private_key_sent  auth/basic  auth.basic names auth.private_key: a key that only signs is never sent (contract 0077)
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  schema  triggers/4/confirm/input/amount  5 is not of type 'string'
 ../broken-connectors/bodysig_bad/connector.rk:19:79  error  verify_concat_no_key  triggers/0/verify/signature/concat  verify.signature.concat must use {auth.server_key}: a hash without the secret can be computed by anyone (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:25:18  error  verify_body_signature  triggers/1/verify/signature  a body signature needs field, concat (a list of text parts) and key (contract 0002)
@@ -164,6 +169,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/mail_bad/connector.rk:18:13  error  mail_password_not_secret  mail/password  mail.password must be {auth.<field>} of a secret auth field, not "{auth.password}" (contract 0068)
 ../broken-connectors/mail_bad/connector.rk:17:13  error  secret_misplaced  mail/username  mail.username names secret token: only mail.password may carry it (contract 0068)
 ../broken-connectors/mail_orphan/connector.rk:8:30  error  mail_missing  actions/0/mail  action "send_email" is a mail action but connector mail_orphan has no mail: block (contract 0068)
+../broken-connectors/sign_off_bad/connector.rk:14:11  error  sign_invalid  actions/0/sign  action "ping" sets sign: false, but the connector has no auth.sign (contract 0087)
 ../broken-connectors/signed_bad/connector.rk:14:10  error  sign_key_not_secret  auth/sign/key  auth.sign.key "secret_key" must name a secret auth field (contract 0002)
 ../broken-connectors/signed_bad/connector.rk:21:43  error  sign_key_not_secret  triggers/0/verify/signature/key  verify.signature.key "auth.client_id" must name a secret auth field (contract 0002)
 ../broken-connectors/signing_bad/connector.rk:22:20  error  sign_key_not_secret  auth/sign/session_token  auth.sign.session_token "session_token" must name a secret auth field (contract 0077)
@@ -185,6 +191,12 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/signing_shape_bad/connector.rk:14:8  error  schema  auth/tls  'client_key' is a required property
 ../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'service' is a required property
 ../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'key_id' is a required property
+../broken-connectors/small_gaps_bad/connector.rk:24:11  error  schema  actions/0/sign  False was expected
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  schema  auth/basic  'password' is a required property
+../broken-connectors/small_gaps_bad/connector.rk:20:14  error  sign_invalid  auth/sign/headers  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.headers (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:19:12  error  sign_invalid  auth/sign/value  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.value (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic goes with auth.type basic, not "hmac" (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
 ../broken-connectors/verify_none/connector.rk:20:7  error  schema  triggers/1/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/verify_none/connector.rk:32:25  error  schema  triggers/4/verify/signature  'X-Sig' is not of type 'object'
 ../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
@@ -274,4 +286,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-243 error(s), 32 warning(s)
+255 error(s), 32 warning(s)

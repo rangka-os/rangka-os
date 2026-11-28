@@ -100,7 +100,7 @@
               }
             }
           ],
-          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.target_query} (path and query string as sent, contract 0085), {request.date_rfc7231} (HTTP-date, GMT), {request.http_version} (HTTP/1.1; the request is then sent over HTTP/1.1), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one)",
+          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.target_query} (path and query string as sent, contract 0085), {request.date_rfc7231} (HTTP-date, GMT), {request.http_version} (HTTP/1.1; the request is then sent over HTTP/1.1), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one), and (contract 0087) {request.epoch} (Unix seconds), {request.epoch_ms} (Unix milliseconds), {request.timestamp_compact} (YYYYMMDDHHmmss, in timestamp_offset or UTC), {request.body} (the body as sent, in lines only, at most 1 MiB)",
           "properties": {
             "alg": {
               "enum": [
@@ -194,6 +194,16 @@
               "type": "string",
               "description": "secret auth field holding the certificate's PEM private key; never sent"
             }
+          }
+        },
+        "basic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["username", "password"],
+          "description": "type basic: the user name and password of the Basic credential, templates over {auth.<field>}, {settings.<field>} and literal text naming at least one secret auth field (Twilio: {username: '{auth.account_sid}', password: '{auth.auth_token}'}); without it the first secret field is the user name with an empty password (contract 0087)",
+          "properties": {
+            "username": {"type": "string", "description": "no ':' (RFC 7617)"},
+            "password": {"type": "string"}
           }
         }
       }
@@ -406,6 +416,10 @@
           },
           "idempotency": {
             "type": "string"
+          },
+          "sign": {
+            "const": false,
+            "description": "false: auth.sign does not sign this action (contract 0087); Basic, OAuth2 and the action's own headers still apply"
           },
           "allow_secret_in": {
             "type": "array",

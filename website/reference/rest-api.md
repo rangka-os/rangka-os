@@ -585,12 +585,14 @@ routes take the organisation owner's browser session only (any token: `403 forbi
 
 Browser routes (not under `/api/v1`): `GET /auth/saml/{org}/metadata` (SP metadata XML), `GET /auth/saml/{org}/login?to=`
 (SP-initiated sign-in), `POST /auth/saml/{org}/acs` (HTTP-POST binding; IdP-initiated responses are refused),
-`POST /auth/saml/{org}/link {to}` → `{location}` (a signed-in member links their account). `GET /auth/providers` lists
-`saml: [{org, label, href}]`.
+`POST /auth/saml/{org}/link {to, password?}` → `{location}` (a member links their account from a password, sign-in-link
+or upstream session at most 10 minutes old, or with their password; never from a SAML session; owners always give the
+password: else `403 reauth_required`). `GET /auth/providers?org=` lists `saml: [{org, label, href}]` for that one
+organisation (default: the last-used one, else the site's), never every organisation.
 
 SCIM 2.0 at `/scim/v2` with `Authorization: Bearer rks_…`: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`,
 `Users` (GET with `filter` `userName|externalId|emails.value eq "…"`, POST, GET/PUT/PATCH/DELETE `/{id}`) and `Groups`
-(one per role except `owner`; GET, PATCH and PUT members). `active: false` and DELETE end the membership and revoke the
+(one per role except `owner`; GET, PATCH and PUT members). SCIM sees only the people it provisioned and members no other organisation holds. `active: false` and DELETE end the membership and revoke the
 person's sessions and tokens there. Owners and other organisations' people are invisible; rate limit 10 per second per
 token (`429` with `Retry-After`).
 

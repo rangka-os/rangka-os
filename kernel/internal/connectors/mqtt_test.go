@@ -164,7 +164,7 @@ func TestMQTTPublish(t *testing.T) {
 		t.Fatalf("published %s %s", pk.TopicName, pk.Payload)
 	}
 	var perm *jobs.Permanent
-	for _, bad := range []string{"L1/../x", "+", "#", ""} {
+	for _, bad := range []string{"L1/../x", "+", "#", "", "a\x00b", "a\x02", "a\nb"} {
 		if _, err := rt.Call(ctx, "o1", "pabrik_mqtt", "publish_setpoint", map[string]any{"line": bad, "celsius": 1}); !errors.As(err, &perm) || !strings.Contains(err.Error(), "mqtt_input") {
 			t.Fatalf("line %q: %v", bad, err)
 		}
@@ -369,4 +369,42 @@ func TestMQTTOversizePacket(t *testing.T) {
 	waitUntil(t, "the refusal", func() bool {
 		return countRows(t, rt, "select count(*) from rk_audit where kind = 'connector.error' and data->>'code' = 'mqtt_too_large'") == 1
 	})
+}
+
+// Review L4: a value cannot make a publish topic start with $; review L3: nor a filter level a wildcard.
+func TestMQTTTopicValues(t *testing.T) {
+	set := map[string]any{"site": "\x02"}
+	if _, err := mqttTopic("{input.d}/cmd", nil, map[string]any{"d": "$SYS"}); !errors.Is(err, ErrMQTTInput) {
+		t.Errorf("$ topic: %v", err)
+	}
+	if _, err := mqttTopic("a/{settings.site}", set, nil); !errors.Is(err, ErrMQTTInput) {
+		t.Errorf("control character in a filter value: %v", err)
+	}
+	if got, err := mqttTopic("a/{settings.site}/b", map[string]any{"site": "pabrik-1"}, nil); err != nil || got != "a/pabrik-1/b" {
+		t.Errorf("good value: %q %v", got, err)
+	}
+}
+
+// Review L1: client ids carry the installation's random id, so two installations with the same org and connector
+// never share a session; one installation keeps its id.
+func TestMQTTClientIDPerInstallation(t *testing.T) {
+	a := transportRT(t, map[string]string{"pabrik_mqtt": mqttConnector}, nil)
+	b := transportRT(t, map[string]string{"pabrik_mqtt": mqttConnector}, nil)
+	ctx := context.Background()
+	ia, err := a.installationID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib, _ := b.installationID(ctx)
+	a.install = "" // read again from the database
+	if again, _ := a.installationID(ctx); again != ia || ia == ib || len(ia) != 32 {
+		t.Fatalf("installation ids %q %q %q", ia, again, ib)
+	}
+	s := &mqttSetup{host: "broker", port: 8883, user: "u"}
+	if mqttClientID(ia, "demo", "pabrik_mqtt", "subscribe", s) == mqttClientID(ib, "demo", "pabrik_mqtt", "subscribe", s) {
+		t.Fatal("two installations share a client id")
+	}
+	if id := mqttClientID(ia, "demo", "pabrik_mqtt", "subscribe", s); len(id) != 23 || id != mqttClientID(ia, "demo", "pabrik_mqtt", "subscribe", s) {
+		t.Fatalf("client id %q", id)
+	}
 }

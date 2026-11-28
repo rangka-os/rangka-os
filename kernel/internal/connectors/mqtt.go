@@ -96,11 +96,32 @@ func (r *Resolver) renderMQTT(ctx context.Context, org, connector string, c map[
 	return s, nil
 }
 
-// mqttClientID is rk- and 20 hex of SHA-256 over org, connector and role: a subscriber's id is stable, so the broker
-// keeps its session across reconnects, and differs per org, so two orgs never share one.
-func mqttClientID(org, connector, role string) string {
-	sum := sha256.Sum256([]byte(org + "|" + connector + "|" + role))
+// mqttClientID is rk- and 20 hex of SHA-256 over the installation's random id, the org, the connector, the role, the
+// broker and the user name: a subscriber's id is stable, so the broker keeps its session across reconnects, and two
+// installations or orgs never share one, even when their org ids are the same (review L1).
+func mqttClientID(install, org, connector, role string, s *mqttSetup) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{install, org, connector, role, s.host, strconv.Itoa(s.port), s.user}, "\x00")))
 	return "rk-" + hex.EncodeToString(sum[:10])
+}
+
+// installationID is this installation's random id, made once and kept in rk_installation.
+func (rt *Runtime) installationID(ctx context.Context) (string, error) {
+	rt.installMu.Lock()
+	defer rt.installMu.Unlock()
+	if rt.install != "" {
+		return rt.install, nil
+	}
+	b := make([]byte, 16)
+	rand.Read(b) //nolint:errcheck // crypto/rand does not fail
+	if _, err := rt.DB.Exec(ctx, `insert into rk_installation (id) select $1 where not exists (select 1 from rk_installation)`, hex.EncodeToString(b)); err != nil {
+		return "", fmt.Errorf("installation id: %w", err)
+	}
+	res, err := rt.DB.Query(ctx, `select id from rk_installation order by created_at, id limit 1`)
+	if err != nil || len(res.Rows) == 0 {
+		return "", fmt.Errorf("installation id: %v", err)
+	}
+	rt.install, _ = res.Rows[0][0].(string)
+	return rt.install, nil
 }
 
 // mqttClient builds a client that dials through the egress policy and speaks MQTT 3.1.1 over TLS. Reconnects are
@@ -156,7 +177,8 @@ func mqttConnectErr(err error) error {
 	return err
 }
 
-// mqttTopic fills a publish topic: each value is one level, so a value holding /, +, # or NUL is refused.
+// mqttTopic fills a publish topic: each value is one level, so a value holding /, +, # or a control character is
+// refused, and so is a topic that would start with $.
 func mqttTopic(tmpl string, set, in map[string]any) (string, error) {
 	if p := meta.TopicProblem(tmpl, true); p != "" {
 		return "", &jobs.Permanent{Err: fmt.Errorf("%w: %s", ErrMQTTTopic, p)}
@@ -175,13 +197,16 @@ func mqttTopic(tmpl string, set, in map[string]any) (string, error) {
 		if v != nil {
 			t = fmt.Sprint(dbParam(v))
 		}
-		if t == "" || strings.ContainsAny(t, "/+#\x00") {
+		if t == "" || strings.ContainsAny(t, "/+#") || strings.IndexFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 			bad = fmt.Errorf("%w: %s fills a topic level with %q", ErrMQTTInput, h, t)
 		}
 		return t
 	})
 	if bad != nil {
 		return "", &jobs.Permanent{Err: bad}
+	}
+	if strings.HasPrefix(out, "$") { // a value may not turn it into a broker topic ($SYS/...)
+		return "", &jobs.Permanent{Err: fmt.Errorf("%w: the topic would start with $", ErrMQTTInput)}
 	}
 	if len(out) > mqttMaxTopic || !utf8.ValidString(out) {
 		return "", &jobs.Permanent{Err: fmt.Errorf("%w: the topic is longer than %d bytes", ErrMQTTInput, mqttMaxTopic)}
@@ -253,7 +278,11 @@ func (rt *Runtime) callMQTT(ctx context.Context, org, connector, action string, 
 	nonce := make([]byte, 3)
 	rand.Read(nonce) //nolint:errcheck // crypto/rand does not fail
 	rec := &dialRecord{}
-	o, err := rt.mqttClient(connector, s, mqttClientID(org, connector, "publish")+"-"+hex.EncodeToString(nonce), true, rec, &atomic.Bool{})
+	install, err := rt.installationID(ctx)
+	if err != nil {
+		return nil, rt.failCoded(ctx, org, connector, action, s.scrub, err, mqttCodes, true)
+	}
+	o, err := rt.mqttClient(connector, s, mqttClientID(install, org, connector, "publish", s)+"-"+hex.EncodeToString(nonce), true, rec, &atomic.Bool{})
 	if err != nil {
 		return nil, rt.failCoded(ctx, org, connector, action, s.scrub, err, mqttCodes, false)
 	}
@@ -565,7 +594,11 @@ func (rt *Runtime) subscribeOnce(ctx context.Context, org string, s Subscription
 	}
 	rec := &dialRecord{}
 	over := &atomic.Bool{}
-	o, err := rt.mqttClient(s.Connector, setup, mqttClientID(org, s.Connector, "subscribe"), false, rec, over)
+	install, err := rt.installationID(ctx)
+	if err != nil {
+		return err
+	}
+	o, err := rt.mqttClient(s.Connector, setup, mqttClientID(install, org, s.Connector, "subscribe", setup), false, rec, over)
 	if err != nil {
 		return err
 	}

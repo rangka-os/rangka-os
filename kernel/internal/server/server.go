@@ -897,6 +897,7 @@ func (s *Server) Wait() {
 	s.wg.Wait()
 	s.API.WaitCleanups()
 	s.Queue.Wait()
+	s.Connectors.StopSubscriptions() // before the pool closes: no dispatch runs on a closing pool (review L7)
 }
 
 // Reload re-reads the metadata directories, migrates the database and swaps the registry live.

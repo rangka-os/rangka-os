@@ -4,6 +4,7 @@
 # `npm create @rangka-os`.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY rangka /usr/local/bin/rangka
+COPY docs/third-party.md /usr/share/doc/rangka/third-party.md
 WORKDIR /srv
 ENV RANGKA_ADDR=:8080
 EXPOSE 8080

@@ -61,6 +61,9 @@ type Runtime struct {
 	Apps OAuthApps
 	// Own are the kernel's own database and listening addresses: db: and mqtt: connections never reach them
 	Own []netip.AddrPort
+	// install is this installation's random id (rk_installation), read once
+	install   string
+	installMu sync.Mutex
 	// subs are the MQTT subscriptions the kernel keeps open (contract 0094 §2.4)
 	subs subs
 }

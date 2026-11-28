@@ -105,6 +105,11 @@ create table if not exists rk_keys (
   private_pem text not null,
   created_at  timestamptz not null default now()
 );
+-- one row: this installation's random id, so MQTT client ids differ between installations (contract 0094 §2.1)
+create table if not exists rk_installation (
+  id         text primary key,
+  created_at timestamptz not null default now()
+);
 create table if not exists rk_oauth_codes (
   code_hash    text primary key,
   client_id    text not null,

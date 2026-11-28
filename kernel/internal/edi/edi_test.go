@@ -631,3 +631,15 @@ func TestBlankLinesBetweenSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Fuzz finding: an X12 interchange without groups (IEA*0) parses, so it renders.
+func TestX12EmptyInterchange(t *testing.T) {
+	in := "ISA*00*          *00*          *ZZ*S              *ZZ*R              *261128*0930*U*00401*000000001*0*P*>~IEA*0*000000001~"
+	tr, err := ParseText(in, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := RenderText(tr, clock); err != nil || out != in {
+		t.Fatalf("%v %s", err, out)
+	}
+}

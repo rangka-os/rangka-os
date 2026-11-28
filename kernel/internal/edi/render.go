@@ -450,10 +450,7 @@ func renderX12(t *Tree, now time.Time) (string, *charset, error) {
 		return "", nil, err
 	}
 	groups := t.Groups
-	if len(groups) == 0 {
-		if len(t.Messages) == 0 {
-			return "", nil, renderErr("an X12 interchange needs at least one transaction set")
-		}
+	if len(groups) == 0 && len(t.Messages) > 0 {
 		fid := functionalIDs[t.Messages[0].Type]
 		if fid == "" {
 			return "", nil, renderErr("no functional group id is known for transaction set %q: give the group", t.Messages[0].Type)

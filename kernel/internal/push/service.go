@@ -214,7 +214,7 @@ type sendError struct {
 	code       string
 	transient  bool
 	gone       bool
-	operator   bool // a failure on the kernel's side, not the device's
+	operator   bool          // a failure on the kernel's side, not the device's
 	retryAfter time.Duration // -1: none given
 	err        error
 }

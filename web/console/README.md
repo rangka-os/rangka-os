@@ -92,7 +92,7 @@ removed on sign-out. Never in demo mode.
   last delivery. **Buat webhook**: name, https URL, events (searchable list of model × op and the flows' `emit`
   events), the role whose permissions shape the payload, an optional filter and a rate; the signing secret is shown
   once, with Salin. Per subscription: settings, Kirim uji, Nyalakan/Matikan, Ganti rahasia (or Aktifkan for a declared
-  one), Hapus, the delivery log (attempts, codes, the body sent, the scrubbed answer, Kirim ulang) and a Python
+  one), Konfirmasi ulang when a declaration changed since this org activated it, Hapus, the delivery log (attempts, codes, the body sent, the scrubbed answer, Kirim ulang) and a Python
   verification snippet. Demo mode simulates two subscriptions and a receiver. Adapter: `api.webhooks / createWebhook /
   patchWebhook / deleteWebhook / rotateWebhookSecret / testWebhook / webhookDeliveries / webhookDelivery /
   redeliverWebhook`.

@@ -1526,6 +1526,7 @@
   function deliveryLoz(s) { var x = DELIVERY[s] || ["default", s]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
   function hookState(w) {
     if (w.source === "site" && w.declared === false) return ["default", "Deklarasi dihapus"];
+    if (w.declaration_changed) return ["bad", "Deklarasi berubah"];
     if (!w.secret || !w.secret.set) return ["warn", w.source === "site" ? "Belum diaktifkan" : "Belum ada rahasia"];
     if (!w.enabled) return w.disabled_reason === "failures" ? ["bad", "Dimatikan otomatis"] : ["default", "Mati"];
     return ["ok", "Aktif"];
@@ -1555,15 +1556,20 @@
 
   /* The secret, once: a code block, a copy button and the warning. */
   function SecretOnce(p) {
-    var cs = useState(false), copied = cs[0], setCopied = cs[1];
+    var cs = useState(null), copied = cs[0], setCopied = cs[1], ref = useRef(null); // null, "ok" or "manual"
+    function manual() { // the clipboard refused: select the text so the person copies it themselves
+      setCopied("manual");
+      var el = ref.current, sel = window.getSelection && window.getSelection();
+      if (el && sel && document.createRange) { var rg = document.createRange(); rg.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(rg); }
+    }
     function copy() {
-      var done = function () { setCopied(true); };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p.secret).then(done, done); else done();
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p.secret).then(function () { setCopied("ok"); }, manual); else manual();
     }
     return h(R.Alert, { tone: "warn", title: "Simpan rahasia ini sekarang" },
       "Rahasia penanda tangan hanya ditampilkan sekali. Simpan di sistem penerima untuk memeriksa header webhook-signature. Kalau hilang, buat rahasia baru.",
-      h("div", { className: "cn-secret" }, h("code", { "aria-label": "Rahasia webhook" }, p.secret),
-        h(R.Button, { size: "sm", icon: copied ? "check" : "copy", onClick: copy }, copied ? "Tersalin" : "Salin")),
+      h("div", { className: "cn-secret" }, h("code", { ref: ref, "aria-label": "Rahasia webhook" }, p.secret),
+        h(R.Button, { size: "sm", icon: copied === "ok" ? "check" : "copy", onClick: copy }, copied === "ok" ? "Tersalin" : "Salin")),
+      copied === "manual" ? h("p", { className: "cn-err", role: "alert" }, "Salin gagal. Teksnya sudah dipilih: salin manual (Ctrl+C atau tahan lalu Salin).") : null,
       p.previous ? h("p", { className: "cn-note" }, "Rahasia lama masih ikut menandatangani sampai " + dt(p.previous) + ", jadi penerima sempat berganti.") : null);
   }
 
@@ -1584,11 +1590,11 @@
       general ? h(R.Alert, { tone: "bad", title: "Webhook belum dibuat" }, general) : null,
       h(R.Field, { label: "Nama", value: label, maxLength: 80, placeholder: "Gudang pusat", hint: "Untuk dikenali di daftar. Kosong: nama host penerima.", onChange: function (e) { setLabel(e.target.value); } }),
       h(R.Field, { label: "Alamat penerima", required: true, type: "url", inputMode: "url", value: url, placeholder: "https://sistem-anda.contoh.id/rangka", error: fieldError(err, "url"),
-        hint: "Wajib https dan nama domain (bukan alamat IP). Isi query (?token=…) disembunyikan di log.", onChange: function (e) { setUrl(e.target.value); } }),
+        hint: "Wajib https dan nama domain (bukan alamat IP). Taruh token di query (?token=…), jangan di path: isi query disembunyikan di log.", onChange: function (e) { setUrl(e.target.value); } }),
       h(R.MultiSelect, { label: "Kejadian", value: events, options: eventOptions(cat), placeholder: "Pilih kejadian yang dikirim…", onChange: setEvents }),
       fieldError(err, "events") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "events")) : null,
       h(R.NativeSelect, { label: "Izin data", value: role, options: roleOpts, onChange: function (e) { setRole(e.target.value); } }),
-      h("p", { className: "cn-note" }, "Webhook hanya mengirim record yang boleh dibaca peran ini, tanpa field yang disembunyikan darinya."),
+      h("p", { className: "cn-note" }, "Webhook hanya mengirim record yang boleh dibaca peran ini, tanpa field yang disembunyikan darinya. Record semua outlet ikut terkirim; batasi dengan filter, mis. outlet == 'OUT-01'. Isi kejadian flow (custom:…) ditentukan flow-nya dan tidak disaring izin data."),
       fieldError(err, "role") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "role")) : null,
       h(R.Field, { label: "Filter (opsional)", value: filter, placeholder: "outlet == 'OUT-01' && grand_total >= 1000000", error: fieldError(err, "filter"),
         hint: "Ekspresi atas field record. Tanpa pemanggilan fungsi, paling panjang 1.000 karakter.", onChange: function (e) { setFilter(e.target.value); } }),
@@ -1662,6 +1668,9 @@
     var deliveries = dl.data || [];
     return h(R.Drawer, { title: w.label || w.name || w.id, subtitle: hookHost(w.url) + (declared ? " · system.rk" : ""), icon: "send", wide: true, onClose: p.onClose, headerActions: hookLoz(w) },
       secret ? h(R.DrawerSection, null, h(SecretOnce, { secret: secret.value, previous: secret.previous })) : null,
+      w.declaration_changed ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Deklarasi di system.rk berubah sejak diaktifkan",
+        actions: h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.confirmWebhook(w.id), "Deklarasi dikonfirmasi ulang"); } }, "Konfirmasi ulang") },
+        "Webhook ini berhenti mengirim untuk usaha ini sampai pemilik memeriksa pengaturan di bawah (alamat, kejadian, filter, izin data) dan mengonfirmasi ulang.")) : null,
       st[1] === "Dimatikan otomatis" ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Dimatikan setelah " + num(w.consecutive_failures) + " pengiriman gagal berturut-turut" },
         "Periksa alamat penerima dan jawabannya di log di bawah, lalu nyalakan lagi. Pengiriman yang gagal bisa dikirim ulang.")) : null,
       h(R.DrawerSection, { title: "Pengaturan" },

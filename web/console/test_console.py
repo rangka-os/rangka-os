@@ -39,7 +39,7 @@ BASE = f"http://127.0.0.1:{port}/console/index.html"
 
 REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.production.min.js"),
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
-ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
+ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []
@@ -449,6 +449,11 @@ with sync_playwright() as pw:
             fail(f"{width} webhooks: secret {secret!r}")
         if "token=abc" in page.locator(".rk-drawer").inner_text():
             fail(f"{width} webhooks: URL query shown in the clear")
+        # Salin: "Tersalin" only when the clipboard took it; else the text is selected and the person copies it (L6)
+        page.get_by_role("button", name="Salin").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.match(/Tersalin|salin manual/)", timeout=5000)
+        if "salin manual" in page.locator(".rk-drawer").inner_text() and page.evaluate("String(window.getSelection())") != secret:
+            fail(f"{width} webhooks: copy failed and the secret is not selected")
         page.get_by_role("button", name="Kirim uji").click()
         page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('Terkirim')", timeout=8000)
         page.locator(".rk-drawer .rk-table tbody tr").first.click()
@@ -461,6 +466,12 @@ with sync_playwright() as pw:
         page.wait_for_selector(".rk-drawer", timeout=5000)
         if page.locator(".cn-secret code").count():
             fail(f"{width} webhooks: the secret shows twice")
+        page.get_by_role("button", name="Tutup").first.click()
+        # a declaration changed since activation: it says so and sends again only after Konfirmasi ulang (H1)
+        page.locator(".rk-table tbody tr", has_text="Laporan harian").first.click()
+        page.wait_for_selector(".rk-drawer .rk-alert:has-text('berubah sejak diaktifkan')", timeout=5000)
+        page.get_by_role("button", name="Konfirmasi ulang").click()
+        page.wait_for_function("!document.querySelector('.rk-drawer').innerText.includes('berubah sejak diaktifkan')", timeout=5000)
         page.get_by_role("button", name="Tutup").first.click()
         page.locator(".rk-table tbody tr", has_text="Gudang data harian").first.click()
         page.get_by_role("button", name="Aktifkan (buat rahasia)").click()

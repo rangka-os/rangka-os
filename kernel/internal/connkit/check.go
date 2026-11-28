@@ -195,11 +195,12 @@ type unit struct {
 	def  map[string]any
 }
 
-// owners finds what a fixture file belongs to: a trigger or an action of exactly that name, else the trigger whose
-// name is the longest prefix before _<case>.
+// owners finds what a fixture file belongs to: a trigger or an action of exactly that name, else the trigger or action
+// whose name is the longest prefix before _<case> (get_status_pending.json is a case of get_status).
 func owners(stem string, triggers, actions []unit) []unit {
+	all := append(append([]unit{}, triggers...), actions...)
 	var out []unit
-	for _, u := range append(append([]unit{}, triggers...), actions...) {
+	for _, u := range all {
 		if u.name == stem {
 			out = append(out, u)
 		}
@@ -207,16 +208,16 @@ func owners(stem string, triggers, actions []unit) []unit {
 	if len(out) > 0 {
 		return out
 	}
-	var best *unit
-	for i, t := range triggers {
-		if strings.HasPrefix(stem, t.name+"_") && (best == nil || len(t.name) > len(best.name)) {
-			best = &triggers[i]
+	best := 0
+	for _, u := range all {
+		if strings.HasPrefix(stem, u.name+"_") && len(u.name) >= best {
+			if len(u.name) > best {
+				out, best = nil, len(u.name)
+			}
+			out = append(out, u)
 		}
 	}
-	if best != nil {
-		return []unit{*best}
-	}
-	return nil
+	return out
 }
 
 func readJSON(path string) (any, error) {

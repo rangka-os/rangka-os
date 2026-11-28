@@ -46,10 +46,12 @@ For each folder (a folder of connectors is not walked: pass each, `rangka connec
 1. **Validate**: the kernel validator over this connector alone. Errors fail the test; warnings are printed.
 2. **Declared references** (as `check_fixtures.py`): every `input.x`, `auth.x`, `settings.x` an action's request,
    `idempotency` or input defaults read is declared; the same for `auth.x` in `mail:` and in a trigger's `verify`.
-3. **Fixtures.** Each `fixtures/*.json` belongs to the trigger named `<trigger>.json` or `<trigger>_<case>.json`
-   (the longest matching name wins, so `order_settled.json` is not a case of `order`), else to the action named
-   `<action>.json`. Every trigger needs at least one fixture, every action with `output:` one. A file that belongs to
-   nothing (other than `expect.json`) is a warning.
+3. **Fixtures.** Each `fixtures/*.json` belongs to the trigger or action it names: `<name>.json`, or
+   `<name>_<case>.json` for the trigger or action with the longest matching name (`order_settled.json` is not a case
+   of `order`, `get_status_pending.json` is a case of `get_status`). `check_fixtures.py` read action cases as nothing,
+   so their `expect.json` pins were never compared. Every trigger needs at least one fixture, every action with
+   `output:` one. A file that belongs to nothing (other than `expect.json`; for example a fixture of an
+   `experimental.actions` entry) is a warning.
    - **Trigger fixture**: what emit sees. The kernel's `emit` binding runs (`internal/connectors`, shared with the
      webhook route and polls): `body`, the body's fields, `item`, the for_each scope and `confirmed`.
      - With `for_each:` a fixture that has `item` is one bound event (its other keys are the scope: `outlet`,

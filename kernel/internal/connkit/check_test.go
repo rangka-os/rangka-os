@@ -198,7 +198,14 @@ func TestOwnersLongestTriggerAndOrphans(t *testing.T) {
     via: webhook
     verify: {signature: {header: X-Sig, alg: hmac-sha256, key: hook_secret}}
     emit: {net: net}
+actions:
+  - name: get_status
+    request: {method: GET, url: 'https://api.example.com/s', headers: {Authorization: 'Bearer {auth.api_key}'}}
+    output: {state: state}
 `, map[string]string{
+		"get_status.json":         `{"state": "paid"}`,
+		"get_status_pending.json": `{"state": "pending"}`,
+		"expect.json":             `{"get_status_pending.json": {"state": "pending"}}`,
 		"order.json":           `{"id": 1}`,
 		"order_settled.json":   `{"net": 5}`,
 		"order_settled_x.json": `{"net": 6}`,
@@ -206,6 +213,10 @@ func TestOwnersLongestTriggerAndOrphans(t *testing.T) {
 	})
 	res := run(t, dir, TestOptions{})
 	wantFailures(t, res)
+	if len(res.Fixtures) != 5 || res.Fixtures[4].File != "get_status_pending.json" || res.Fixtures[4].Unit != "action get_status" ||
+		res.Fixtures[1].File != "order_settled.json" || res.Fixtures[1].Unit != "trigger order_settled" {
+		t.Fatalf("fixtures %+v", res.Fixtures)
+	}
 	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "fixtures/notes.json belongs to no trigger or action") {
 		t.Fatalf("warnings %v", res.Warnings)
 	}

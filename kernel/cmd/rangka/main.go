@@ -67,6 +67,8 @@ Usage:
     (prints a new key-encryption key for RANGKA_MASTER_KEY: the db secrets driver, contract 0017)
   rangka secrets rewrap --new-key-file <file> [--db <url>]
     (re-wraps every org data key under a new key-encryption key; the values stay as they are)
+  rangka push keys
+    (prints a new VAPID key pair for Web Push: RANGKA_VAPID_PUBLIC_KEY and RANGKA_VAPID_PRIVATE_KEY, contract 0098)
   rangka version
 
 Settings can also come from the environment or a .env file in the current directory:
@@ -74,7 +76,8 @@ Settings can also come from the environment or a .env file in the current direct
   RANGKA_OWNER_EMAIL, RANGKA_OWNER_PASSWORD (seed), RANGKA_USER_PASSWORD (user add: new accounts or --reset-password),
   RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver),
   RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups),
-  RANGKA_FILES_DRIVER (local or s3) and RANGKA_S3_* (the bucket, endpoint and key pair, contract 0097). Values already set in the environment win.
+  RANGKA_FILES_DRIVER (local or s3) and RANGKA_S3_* (the bucket, endpoint and key pair, contract 0097),
+  RANGKA_VAPID_PUBLIC_KEY, RANGKA_VAPID_PRIVATE_KEY, RANGKA_VAPID_SUBJECT, RANGKA_FCM_CREDENTIALS (serve: push notifications). Values already set in the environment win.
 
 Start a new project: npm create @rangka-os@latest my-shop
 `)
@@ -140,6 +143,8 @@ func main() {
 		code = cmdKeygen(os.Args[2:])
 	case "secrets":
 		code = cmdSecrets(os.Args[2:])
+	case "push":
+		code = cmdPush(os.Args[2:])
 	case "version", "--version":
 		fmt.Println("rangka", Version)
 	case "help", "-h", "--help":

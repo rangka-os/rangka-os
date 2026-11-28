@@ -17,6 +17,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/api"
 	"github.com/rangka-os/rangka-os/kernel/internal/bundle"
 	"github.com/rangka-os/rangka-os/kernel/internal/logx"
+	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
 )
 
@@ -138,7 +139,7 @@ func registerLogSecrets(dbURL string) {
 			logx.RegisterSecret(pw)
 		}
 	}
-	for _, name := range logSecretEnv {
+	for _, name := range append(logSecretEnv, push.SecretEnv...) {
 		logx.RegisterSecret(os.Getenv(name))
 	}
 }

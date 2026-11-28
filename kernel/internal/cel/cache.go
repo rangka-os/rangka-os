@@ -16,57 +16,78 @@ const (
 	CacheMaxSource = 8192
 )
 
-type programCache struct {
-	mu    sync.Mutex
-	lru   *list.List // front: most recently used; values are *Program
-	at    map[string]*list.Element
-	bytes int // total length of the cached sources
+// lru is a string-keyed cache of at most size entries whose keys total at most bytes, least recently used evicted
+// first. It is safe for concurrent use.
+type lru[V any] struct {
+	mu          sync.Mutex
+	size, limit int
+	l           *list.List // front: most recently used; values are *entry[V]
+	at          map[string]*list.Element
+	bytes       int // total length of the keys
 }
 
-var cache = &programCache{lru: list.New(), at: map[string]*list.Element{}}
+type entry[V any] struct {
+	key string
+	v   V
+}
 
-func (c *programCache) get(src string) (*Program, bool) {
+func newLRU[V any](size, bytes int) *lru[V] {
+	return &lru[V]{size: size, limit: bytes, l: list.New(), at: map[string]*list.Element{}}
+}
+
+func (c *lru[V]) get(key string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	el, ok := c.at[src]
+	el, ok := c.at[key]
 	if !ok {
-		return nil, false
+		var zero V
+		return zero, false
 	}
-	c.lru.MoveToFront(el)
-	return el.Value.(*Program), true
+	c.l.MoveToFront(el)
+	return el.Value.(*entry[V]).v, true
 }
 
-func (c *programCache) put(p *Program) {
-	if len(p.Src) > CacheMaxSource {
-		return
-	}
+func (c *lru[V]) put(key string, v V) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, ok := c.at[p.Src]; ok {
-		c.lru.MoveToFront(el)
+	if el, ok := c.at[key]; ok {
+		c.l.MoveToFront(el)
 		return
 	}
-	c.at[p.Src] = c.lru.PushFront(p)
-	c.bytes += len(p.Src)
-	for c.lru.Len() > CacheSize || c.bytes > CacheBytes {
-		old := c.lru.Back()
-		c.lru.Remove(old)
-		src := old.Value.(*Program).Src
-		delete(c.at, src)
-		c.bytes -= len(src)
+	c.at[key] = c.l.PushFront(&entry[V]{key, v})
+	c.bytes += len(key)
+	for c.l.Len() > c.size || c.bytes > c.limit {
+		old := c.l.Back()
+		c.l.Remove(old)
+		k := old.Value.(*entry[V]).key
+		delete(c.at, k)
+		c.bytes -= len(k)
+	}
+}
+
+func (c *lru[V]) stats() (entries, bytes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.l.Len(), c.bytes
+}
+
+func (c *lru[V]) has(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.at[key]
+	return ok
+}
+
+var cache = newLRU[*Program](CacheSize, CacheBytes)
+
+func cachedProgram(src string) (*Program, bool) { return cache.get(src) }
+
+func cacheProgram(p *Program) {
+	if len(p.Src) <= CacheMaxSource {
+		cache.put(p.Src, p)
 	}
 }
 
 // cacheLen and cached are for tests.
-func cacheLen() (programs, bytes int) {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	return cache.lru.Len(), cache.bytes
-}
-
-func cached(src string) bool {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	_, ok := cache.at[src]
-	return ok
-}
+func cacheLen() (programs, bytes int) { return cache.stats() }
+func cached(src string) bool          { return cache.has(src) }

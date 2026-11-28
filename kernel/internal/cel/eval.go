@@ -82,7 +82,7 @@ type Program struct {
 
 // Compile parses src (memoised in a bounded cache, see CacheSize).
 func Compile(src string) (*Program, error) {
-	if p, ok := cache.get(src); ok {
+	if p, ok := cachedProgram(src); ok {
 		return p, nil
 	}
 	e, err := Parse(src)
@@ -90,7 +90,7 @@ func Compile(src string) (*Program, error) {
 		return nil, err
 	}
 	p := &Program{Src: src, Root: e}
-	cache.put(p)
+	cacheProgram(p)
 	return p, nil
 }
 
@@ -1088,6 +1088,11 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 			return nil, err
 		}
 		t = Unwrap(t)
+		if s, ok := t.(string); ok && n.Fn == "matches" && len(args) == 1 {
+			if p, ok := Unwrap(args[0]).(string); ok {
+				return e.matches(s, p)
+			}
+		}
 		if e.env.MaxSteps > 0 {
 			if err := e.methodSize(n.Fn, t, args); err != nil {
 				return nil, err

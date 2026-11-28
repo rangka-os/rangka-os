@@ -438,6 +438,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 				if e, ok := x.(string); ok && randomCodeRe.MatchString(e) {
 					v.rep.add("error", p, fmt.Sprintf("fields/%d/%s", i, key), "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
 				}
+				v.ediModelCall(p, fmt.Sprintf("fields/%d/%s", i, key), x)
 			}
 		}
 		v.money(p, m, i, f, fields, visible)
@@ -453,6 +454,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			chk = ""
 		}
 		v.expr(p, fmt.Sprintf("rules/%d/check", i), chk, fields, visible)
+		v.ediModelCall(p, fmt.Sprintf("rules/%d/check", i), chk)
 	}
 	for i, av := range asList(m.Raw["actions"]) {
 		ac := asMap(av)
@@ -666,6 +668,21 @@ var funcSet = func() map[string]bool {
 // expr ports check_expr: balanced parentheses, known functions, fields and link members, option() targets.
 func (v *validator) expr(p, where string, x any, fields map[string]map[string]any, visible map[string]vis) {
 	v.exprTo(false, p, where, x, fields, visible)
+}
+
+// ediCallRe finds a call of an EDI helper (contract 0095 §4: connectors and flows only).
+var ediCallRe = regexp.MustCompile(`\b(edi_[a-z]+)\s*\(`)
+
+// ediModelCall refuses an EDI helper in a model expression: devices compute model fields and rules offline with
+// engine.js, which does not carry EDI (ediModelCall in rangka_validate.py: check_edi_model_call).
+func (v *validator) ediModelCall(p, where string, x any) {
+	e, ok := x.(string)
+	if !ok {
+		return
+	}
+	if m := ediCallRe.FindStringSubmatch(e); m != nil && funcSet[m[1]] {
+		v.rep.add("error", p, where, "flow_only_function", fmt.Sprintf("`%s()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)", m[1]))
+	}
 }
 
 // randomCodeRe finds a call of random_code() (contract 0069 §3: flows only).

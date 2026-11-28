@@ -7,7 +7,7 @@ core/app.rk:4:9  error  schema  hooks/0  'Bad Hook' does not match '^[a-z_]+\\.[
 core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must match the file name "item"
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'dynamic_link', 'table', 'date', …
-crm/models/deal.rk:142:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
+crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {note.x}: field "note" is not a link
@@ -29,17 +29,19 @@ crm/models/activity.rk:42:18  error  unknown_field  fields/4/relative_to  "start
 crm/models/activity.rk:41:14  error  unknown_function  fields/4/default  `todays()` is not a CEL or Rangka function; did you mean "today"?
 crm/models/deal.rk:16:9  error  unknown_model  fields/1/to  "customr" is not a model in this app or its dependencies; did you mean "customer"?
 crm/models/deal.rk:60:14  error  bad_option  fields/5/compute  option() needs a select field; "value" is not one
-crm/models/deal.rk:84:5  error  duplicate_field  fields/12  "notes" is declared twice
+crm/models/deal.rk:68:14  error  flow_only_function  fields/7/compute  `edi_value()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:88:5  error  duplicate_field  fields/13  "notes" is declared twice
 crm/models/deal.rk:6:14  error  unknown_field  title_field  "deal_title" is not a field; did you mean "deal_name"?
-crm/models/deal.rk:89:12  error  unknown_field  rules/0/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
-crm/models/deal.rk:94:12  error  cel_syntax  rules/1/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
-crm/models/deal.rk:107:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
-crm/models/deal.rk:148:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
-crm/models/deal.rk:122:9  error  unknown_field  views/list/columns/6  "amount" is not a field
-crm/models/deal.rk:125:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
-crm/models/deal.rk:128:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
-crm/models/deal.rk:140:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
-crm/models/deal.rk:140:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
+crm/models/deal.rk:93:12  error  flow_only_function  rules/0/check  `edi_parse()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:97:12  error  unknown_field  rules/1/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
+crm/models/deal.rk:102:12  error  cel_syntax  rules/2/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
+crm/models/deal.rk:115:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
+crm/models/deal.rk:156:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
+crm/models/deal.rk:130:9  error  unknown_field  views/list/columns/6  "amount" is not a field
+crm/models/deal.rk:133:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
+crm/models/deal.rk:136:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
+crm/models/deal.rk:148:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
+crm/models/deal.rk:148:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
 crm/models/deal.rk:9:3  error  compute_cycle  fields/probability/compute  probability → weighted_value → probability
 crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
 crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
@@ -172,6 +174,8 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/composed_sign_version_bad/connector.rk:18:12  error  sign_invalid  auth/sign/value  auth.sign.value must contain {signature} exactly once (contract 0085)
 ../broken-connectors/composed_sign_version_bad/connector.rk:19:14  warn   sign_http_version  auth/sign/headers  auth.sign.headers spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/composed_sign_version_bad/connector.rk:18:12  warn   sign_http_version  auth/sign/value  auth.sign.value spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/edi_bad/connector.rk:18:11  error  trigger_body  triggers/0/body  body: is for a webhook trigger: a poll reads its action's answer (contract 0095)
+../broken-connectors/edi_bad/connector.rk:23:11  error  trigger_body  triggers/1/body  body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)
 ../broken-connectors/hookverify_bad/connector.rk:93:7  error  schema  triggers/13/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/hookverify_bad/connector.rk:119:5  error  schema  triggers/20  Additional properties are not allowed ('verfy' was unexpected)
 ../broken-connectors/hookverify_bad/connector.rk:66:45  error  verify_body_signature  triggers/8/verify/signature/header  a body signature (field) takes no header (contract 0086)
@@ -413,4 +417,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-380 error(s), 34 warning(s)
+384 error(s), 34 warning(s)

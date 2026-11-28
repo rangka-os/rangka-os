@@ -677,6 +677,32 @@ func (v *validator) pollTriggers(d *rk.Doc, c map[string]any) {
 	}
 	v.confirmTriggers(d, c)
 	v.webhookVerify(d, c)
+	v.bodyTriggers(d, c)
+}
+
+// bodyTriggers is contract 0095 §6 (check_body_triggers in rangka_validate.py): body: is read on a webhook only, and
+// body: edi has no JSON fields for a body-carried signature.
+func (v *validator) bodyTriggers(d *rk.Doc, c map[string]any) {
+	for i, x := range asList(c["triggers"]) {
+		t := asMap(x)
+		if t == nil {
+			continue
+		}
+		b, has := t["body"]
+		if !has {
+			continue
+		}
+		where := fmt.Sprintf("triggers/%d/body", i)
+		if t["via"] != "webhook" {
+			v.rep.extra("error", d.Path, where, "trigger_body", "body: is for a webhook trigger: a poll reads its action's answer (contract 0095)")
+			continue
+		}
+		if b == "edi" {
+			if _, field := asMap(asMap(t["verify"])["signature"])["field"]; field {
+				v.rep.extra("error", d.Path, where, "trigger_body", "body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)")
+			}
+		}
+	}
 }
 
 // confirmTriggers (contract 0002, refinement of 19 Nov 2026; check_confirm_triggers in rangka_validate.py): a webhook

@@ -293,7 +293,7 @@ def check_workflow(rep, p, m, fields, visible=None):
 
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
 METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"]
-FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query"}
+FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack"}
 GLOBALS = {"user", "org", "tax", "true", "false", "null", "event"}  # org, tax: contract 0010 §8
 CORE_HOOKS = {"stock.post_moves", "ledger.post_receivable", "tax.efaktur_queue"}
 # documents stock.post_moves has a built-in rule for; they may not declare stock: (contract 0021)
@@ -782,11 +782,13 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                         check_expr(rep, p, f"fields/{i}/{key}", f[key], m, with_parent(mname, m, fields, visible), visible)
                         if isinstance(f[key], str) and re.search(r"\brandom_code\s*\(", f[key]):
                             rep.add("error", p, f"fields/{i}/{key}", "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
+                        check_edi_model_call(rep, p, f"fields/{i}/{key}", f[key])
                 check_money(rep, p, mname, m, i, f, fields, visible)
             if m.get("title_field") and m["title_field"] not in fields:
                 rep.add("error", p, "title_field", "unknown_field", f'"{m["title_field"]}" is not a field{suggest(m["title_field"], fields)}')
             for i, r in enumerate(m.get("rules", [])):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, fields, visible)
+                check_edi_model_call(rep, p, f"rules/{i}/check", r.get("check", ""))
             for i, ac in enumerate(m.get("actions", [])):
                 if ac.get("hook") not in hooks:
                     rep.add("error", p, f"actions/{i}/hook", "unknown_hook", f'"{ac.get("hook")}" is not declared in app.rk hooks or core')
@@ -2379,6 +2381,32 @@ def check_poll_triggers(rep, p, c):
             rep.add("error", p, f"triggers/{i}/each/action", "unknown_action", f'connector {c.get("name")} has no action "{each["action"]}"{suggest(each["action"], names)}')
     check_confirm_triggers(rep, p, c)
     check_webhook_verify(rep, p, c)
+    check_body_triggers(rep, p, c)
+
+
+def check_body_triggers(rep, p, c):
+    """Contract 0095 §6: body: is read on a webhook only, and body: edi has no JSON fields for a body-carried signature."""
+    for i, t in enumerate(c.get("triggers") or []):
+        if not isinstance(t, dict) or "body" not in t:
+            continue
+        where = f"triggers/{i}/body"
+        if t.get("via") != "webhook":
+            rep.add("error", p, where, "trigger_body", "body: is for a webhook trigger: a poll reads its action's answer (contract 0095)")
+            continue
+        if t["body"] == "edi":
+            v = t.get("verify") if isinstance(t.get("verify"), dict) else {}
+            sig = v.get("signature") if isinstance(v.get("signature"), dict) else {}
+            if "field" in sig:
+                rep.add("error", p, where, "trigger_body", "body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)")
+
+
+def check_edi_model_call(rep, p, where, x):
+    """Contract 0095 §4: an EDI helper in a model expression is refused (devices compute model expressions offline)."""
+    if not isinstance(x, str):
+        return
+    m = re.search(r"\b(edi_[a-z]+)\s*\(", x)
+    if m and m.group(1) in FUNCTIONS:
+        rep.add("error", p, where, "flow_only_function", f"`{m.group(1)}()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)")
 
 
 def check_confirm_triggers(rep, p, c):

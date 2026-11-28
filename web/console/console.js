@@ -1200,6 +1200,7 @@
     app_changed: "Aplikasi OAuth berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
     account_changed: "Kunci akun konektor berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
     secret_host_refused: "Alamat token penyedia tidak terdaftar di konektor ini.",
+    forbidden: "Kamu tidak lagi punya izin mengatur kunci konektor ini. Minta pemilik usaha menyambungkannya.",
     rate_limited: "Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi.",
     "default": "Persetujuan belum berhasil. Coba lagi."
   };
@@ -1215,7 +1216,10 @@
     function connect() {
       setBusy(true);
       api.startConnectorOAuth(p.name, "/console/#/connectors").then(function (r) {
-        if (r && r.authorize_url) { window.location.assign(r.authorize_url); return; } // to the vendor; the callback brings us back
+        if (r && r.authorize_url) { // to the vendor over https only; the callback brings us back
+          if (!/^https:\/\//.test(r.authorize_url)) { failed({ message: CONSENT_ERROR.default }); return; }
+          window.location.assign(r.authorize_url); return;
+        }
         setBusy(false); st.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", "Akun tersambung", p.name);
       }, failed);
     }
@@ -1241,7 +1245,7 @@
         ? h("div", { className: "cn-consent-confirm", role: "group", "aria-label": "Konfirmasi putuskan" },
             h("p", null, d.revocable ? "Putuskan sambungan? Izin di " + p.vendor + " ikut dicabut, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi." : "Putuskan sambungan? Token dihapus dari Rangka, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi."),
             h("div", { className: "cn-chips" },
-              h(R.Button, { size: "sm", variant: "danger", onClick: disconnect, disabled: busy }, "Ya, putuskan"),
+              h(R.Button, { size: "sm", variant: "danger", onClick: disconnect, disabled: busy, autoFocus: true }, "Ya, putuskan"),
               h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setConfirming(false); } }, "Batal")))
         : h("div", { className: "cn-chips" },
             h(R.Button, { size: "sm", onClick: connect, disabled: busy }, "Sambungkan ulang"),

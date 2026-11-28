@@ -245,6 +245,7 @@ with sync_playwright() as pw:
     if "Terisi" not in page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Kunci")).first.locator("tr", has_text="refresh_token").inner_text():
         fail("Sambungkan: Kunci does not show refresh_token as set")
     consent.get_by_role("button", name="Putuskan", exact=True).click()
+    page.wait_for_function("document.activeElement && document.activeElement.innerText === 'Ya, putuskan'", timeout=5000)  # focus moves into the confirmation
     consent.get_by_role("button", name="Ya, putuskan", exact=True).click()
     consent.get_by_role("button", name="Sambungkan", exact=True).wait_for(timeout=5000)
     if errs:

@@ -279,8 +279,17 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
-	// auth.type basic: the first secret field is the user name (Xendit: the secret key, empty password)
-	if meta.Str(meta.AsMap(c["auth"]), "type") == "basic" && out.Headers["Authorization"] == "" {
+	// auth.type basic: auth.basic's user name and password (contract 0087 §5); without it, the first secret field is
+	// the user name (Xendit: the secret key, empty password)
+	if bs := meta.AsMap(meta.AsMap(c["auth"])["basic"]); bs != nil && meta.Str(meta.AsMap(c["auth"]), "type") == "basic" && out.Headers["Authorization"] == "" {
+		cred, err := r.renderBasic(ctx, org, connector, c, bs, set, never, scrub)
+		if err != nil {
+			return nil, err
+		}
+		out.Headers["Authorization"] = "Basic " + cred
+		scrub.Add("basic", cred)
+		carries = true
+	} else if meta.Str(meta.AsMap(c["auth"]), "type") == "basic" && out.Headers["Authorization"] == "" {
 		for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
 			f := meta.AsMap(x)
 			if f["secret"] != true {
@@ -369,6 +378,66 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 	}
 	return out, nil
+}
+
+// basicPlaceholder is any {...} in an auth.basic template; only {auth.<field>} and {settings.<field>} fill.
+var basicPlaceholder = regexp.MustCompile(`\{[^{}]*\}`)
+
+// renderBasic is base64(username ":" password) of auth.basic (contract 0087 §5). An unset field is ErrNeedsAuth, a key
+// that only signs is ErrKeySent, and a user name with ':' or a control character (or a password with a control
+// character) is ErrBasicInvalid: it would change the credential or the header.
+func (r *Resolver) renderBasic(ctx context.Context, org, connector string, c, spec, set map[string]any, never map[string]bool, scrub *Scrubber) (string, error) {
+	sec := secretFields(c)
+	var parts [2]string
+	for i, k := range []string{"username", "password"} {
+		tpl, ok := spec[k].(string)
+		if !ok {
+			return "", fmt.Errorf("%w: auth.basic.%s is not text (%s)", ErrBasicInvalid, k, connector)
+		}
+		var ferr error
+		parts[i] = basicPlaceholder.ReplaceAllStringFunc(tpl, func(ph string) string {
+			if ferr != nil {
+				return ""
+			}
+			scope, name, _ := strings.Cut(ph[1:len(ph)-1], ".")
+			switch scope {
+			case "auth":
+				if never[name] {
+					ferr = fmt.Errorf("%w: auth.basic names auth.%s, which signs requests and is never sent (%s)", ErrKeySent, name, connector)
+					return ""
+				}
+				v, have, err := r.authValue(ctx, org, connector, name)
+				if err != nil {
+					ferr = err
+					return ""
+				}
+				if !have || v == "" {
+					ferr = fmt.Errorf("%w: %s.%s is not set", ErrNeedsAuth, connector, name)
+					return ""
+				}
+				if sec[name] {
+					scrub.Add(name, v)
+				}
+				return v
+			case "settings":
+				if v, ok := set[name]; ok && v != nil {
+					return fmt.Sprint(v)
+				}
+				ferr = fmt.Errorf("%w: auth.basic names %s, which has no value (%s)", ErrBasicInvalid, ph, connector)
+				return ""
+			}
+			ferr = fmt.Errorf("%w: auth.basic takes {auth.<field>} and {settings.<field>}, not %s (%s)", ErrBasicInvalid, ph, connector)
+			return ""
+		})
+		if ferr != nil {
+			return "", ferr
+		}
+	}
+	ctl := func(r rune) bool { return r < 0x20 || r == 0x7f }
+	if strings.ContainsRune(parts[0], ':') || strings.ContainsFunc(parts[0], ctl) || strings.ContainsFunc(parts[1], ctl) {
+		return "", fmt.Errorf("%w: the user name holds ':' or a control character, or the password a control character (%s)", ErrBasicInvalid, connector)
+	}
+	return base64.StdEncoding.EncodeToString([]byte(parts[0] + ":" + parts[1])), nil
 }
 
 // missingAuth lists the auth fields the connector needs that are not set for the org: every required field, and the

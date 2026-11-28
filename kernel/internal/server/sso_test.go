@@ -103,6 +103,30 @@ func (se *samlEnv) start(org, query string, cookies ...*http.Cookie) flight {
 	return f
 }
 
+// startLink asks to link the session's account (POST /auth/saml/{org}/link) and returns the flight.
+func (se *samlEnv) startLink(org string, sess *http.Cookie) flight {
+	se.t.Helper()
+	req, _ := http.NewRequest("POST", se.ts.URL+"/auth/saml/"+org+"/link", strings.NewReader(`{"to":"/console/"}`))
+	req.Header.Set("Content-Type", "application/json")
+	if sess != nil {
+		req.AddCookie(sess)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		se.t.Fatal(err)
+	}
+	var b struct{ Location string }
+	json.NewDecoder(res.Body).Decode(&b)
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		se.t.Fatalf("link: %d", res.StatusCode)
+	}
+	loc, _ := url.Parse(b.Location)
+	f := flight{org: org, relay: loc.Query().Get("RelayState"), bind: resCookie(res, "rk_saml")}
+	f.requestID = dbOne(se.env, "select request_id from rk_saml_requests where org_id = $1 and relay_hash = $2", org, auth.HashToken(f.relay)).(string)
+	return f
+}
+
 func (se *samlEnv) opts(f flight, nameID string) ssotest.Opts {
 	return ssotest.Opts{Destination: sso.ACSURL(se.base, f.org), Audience: sso.EntityID(se.base, f.org), InResponseTo: f.requestID,
 		NameID: nameID, IssueInstant: fixedNow().Add(-5 * time.Second)}
@@ -295,7 +319,7 @@ func TestSAMLLinkingRules(t *testing.T) {
 	// budi links explicitly from a session (here in toko-lain, where he signs in with a password)
 	sess := personSession(se.env, "budi@corp.example", "toko-lain")
 	ck := &http.Cookie{Name: auth.CookieName, Value: strings.TrimPrefix(sess.hdr.Get("Cookie"), auth.CookieName+"=")}
-	f := se.start("kopi-senja", "?link=1", ck)
+	f := se.startLink("kopi-senja", ck)
 	if dbOne(se.env, "select link_user from rk_saml_requests where request_id = $1", f.requestID) != shared {
 		t.Fatal("link request not stored")
 	}
@@ -314,12 +338,19 @@ func TestSAMLLinkingRules(t *testing.T) {
 	sari := addMember(se.env, "sari@corp.example", "kopi-senja", "sales_rep")
 	s2 := personSession(se.env, "sari@corp.example", "kopi-senja")
 	ck2 := &http.Cookie{Name: auth.CookieName, Value: strings.TrimPrefix(s2.hdr.Get("Cookie"), auth.CookieName+"=")}
-	g := se.start("kopi-senja", "?link=1", ck2)
+	g := se.startLink("kopi-senja", ck2)
 	wantRefused(t, "link conflict", se.acs(g, se.idp.SignedAssertionResponse(se.opts(g, "budi-persistent-id"))), 409, "sso_identity_conflict")
 	_ = sari
 	// link without a session is refused at start
-	if r := se.raw("GET", "/auth/saml/kopi-senja/login?link=1", nil); r.StatusCode != 401 {
+	// link without a session, or by GET (a link a cross-site page could start), links nobody
+	if r := se.raw("POST", "/auth/saml/kopi-senja/link", url.Values{}); r.StatusCode != 401 {
 		t.Fatalf("link without session: %d", r.StatusCode)
+	}
+	if r := se.raw("GET", "/auth/saml/kopi-senja/login?link=1", nil, ck2); r.StatusCode != 302 {
+		t.Fatalf("login: %d", r.StatusCode)
+	}
+	if n := countRows(se.env, "select 1 from rk_saml_requests where link_user is not null and expires_at > $1", fixedNow()); n != 0 {
+		t.Fatalf("a GET stored a link request (%d)", n)
 	}
 }
 

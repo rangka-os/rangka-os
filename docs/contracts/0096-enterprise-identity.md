@@ -76,6 +76,7 @@ Each organisation is its own service provider, so an assertion meant for one nev
 | SP entityID and metadata | `{issuer}/auth/saml/{org}/metadata` (GET, public, XML) |
 | AssertionConsumerService | `{issuer}/auth/saml/{org}/acs` (HTTP-POST only) |
 | Start | `GET /auth/saml/{org}/login?to=<path>` (public) |
+| Link (§3.2) | `POST /auth/saml/{org}/link` (browser session) |
 
 `{issuer}` is the kernel's Rangka ID issuer. `{org}` is the organisation id.
 
@@ -146,8 +147,10 @@ Resolution at the ACS, in order:
 5. **Created** when `jit` is on (§3.4).
 6. Otherwise `403 sso_not_member` ("Kamu belum terdaftar di usaha ini. Minta pemilik usaha menambahkanmu.").
 
-**3.2 Linking an existing account.** `GET /auth/saml/{org}/login?link=1` from a person with a full browser session
-(not a PIN session, not a token) who is a member of `{org}` stores that account with the request. The session may be in
+**3.2 Linking an existing account.** `POST /auth/saml/{org}/link {to}` from a person with a full browser session
+(not a PIN session, not a token) who is a member of `{org}` stores that account with the request and answers
+`{location}`, the provider URL the page navigates to. It is a POST, not a link, so a cross-site page cannot start it
+(the session cookie is `SameSite=Lax`) and attach an attacker's provider account to the victim's. The session may be in
 another organisation, so a person blocked from password sign-in in `{org}` by §4 can link from an organisation where
 they still sign in with a password. Linking is audited (`auth.identity_linked`, via `saml`).
 

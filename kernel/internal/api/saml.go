@@ -130,52 +130,75 @@ func (s *Server) samlBindCookie(r *http.Request, org, value string, maxAge int) 
 	return &http.Cookie{Name: samlCookie, Value: value, Path: "/auth/saml/" + org + "/", HttpOnly: true, Secure: secure, SameSite: same, MaxAge: maxAge}
 }
 
-// samlLogin is GET /auth/saml/{org}/login?to=<path>[&link=1] (contract 0096 §2.1, §3.2).
+// samlLogin is GET /auth/saml/{org}/login?to=<path> (contract 0096 §2.1).
 func (s *Server) samlLogin(w http.ResponseWriter, r *http.Request) {
-	org, ctx := r.PathValue("org"), r.Context()
-	st, f := s.samlSettings(ctx, org, true)
+	org := r.PathValue("org")
+	to, f := s.samlBegin(w, r, org, nil)
 	if f != nil {
 		s.samlRefuse(w, r, org, f)
 		return
 	}
-	var linkUser any
-	if r.URL.Query().Get("link") == "1" {
-		p, err := s.Auth.Resolve(r)
-		if err != nil || p == nil || p.Via != "session" || p.User == nil {
-			s.samlRefuse(w, r, org, &samlFail{http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn, "link without a session"})
-			return
-		}
-		m, err := loadMembership(ctx, s.DB, org, p.User.ID)
-		if err != nil {
-			s.samlRefuse(w, r, org, failInternal(err))
-			return
-		}
-		if !m.member {
-			s.samlRefuse(w, r, org, &samlFail{http.StatusForbidden, "no_membership", msgSSOLinkSignIn, "link by a non-member"})
-			return
-		}
-		linkUser = p.User.ID
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+// samlLink is POST /auth/saml/{org}/link {to}: a signed-in member asks to link their account to the provider
+// (contract 0096 §3.2). It is a POST so a cross-site page cannot start it (the session cookie is SameSite=Lax), and
+// it answers {location} for the page to navigate to.
+func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
+	org, ctx := r.PathValue("org"), r.Context()
+	p, err := s.Auth.Resolve(r)
+	if err != nil || p == nil || p.Via != "session" || p.User == nil {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
+		return
+	}
+	m, err := loadMembership(ctx, s.DB, org, p.User.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !m.member {
+		writeError(w, http.StatusForbidden, "no_membership", msgSSOLinkSignIn)
+		return
+	}
+	var body struct {
+		To string `json:"to"`
+	}
+	readJSON(r, &body)
+	q := r.URL.Query()
+	q.Set("to", body.To)
+	r.URL.RawQuery = q.Encode()
+	to, f := s.samlBegin(w, r, org, p.User.ID)
+	if f != nil {
+		writeError(w, f.status, f.code, f.message)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"location": to})
+}
+
+// samlBegin stores a one-use request bound to this browser (cookie set on w) and returns the provider URL.
+func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org string, linkUser any) (string, *samlFail) {
+	ctx := r.Context()
+	st, f := s.samlSettings(ctx, org, true)
+	if f != nil {
+		return "", f
 	}
 	now := s.samlNow()
 	relay, browser := auth.RandomToken("", 32), auth.RandomToken("", 32)
 	id, to, err := st.AuthnRequest(s.samlBase(), now, relay)
 	if err != nil {
-		s.samlRefuse(w, r, org, failInternal(err))
-		return
+		return "", failInternal(err)
 	}
 	if _, err := s.DB.Query(ctx, "delete from rk_saml_requests where expires_at < $1", now); err != nil {
-		s.samlRefuse(w, r, org, failInternal(err))
-		return
+		return "", failInternal(err)
 	}
 	if _, err := s.DB.Query(ctx, `insert into rk_saml_requests (request_id, org_id, relay_hash, browser_hash, to_path, link_user, expires_at)
 		values ($1, $2, $3, $4, $5, $6, $7)`, id, org, auth.HashToken(relay), auth.HashToken(browser), auth.SafePath(r.URL.Query().Get("to")),
 		linkUser, now.Add(samlRequestTTL)); err != nil {
-		s.samlRefuse(w, r, org, failInternal(err))
-		return
+		return "", failInternal(err)
 	}
 	http.SetCookie(w, s.samlBindCookie(r, org, browser, int(samlRequestTTL.Seconds())))
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, to.String(), http.StatusFound)
+	return to.String(), nil
 }
 
 // samlACS is POST /auth/saml/{org}/acs (contract 0096 §2.2).

@@ -492,6 +492,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/saml/{org}/metadata", s.samlMetadata)
 	mux.HandleFunc("GET /auth/saml/{org}/login", s.samlLogin)
 	mux.HandleFunc("POST /auth/saml/{org}/acs", s.samlACS)
+	mux.HandleFunc("POST /auth/saml/{org}/link", s.samlLink)
 	// identity settings and SCIM tokens of the organisation (contract 0096 §1): its owner with a browser session
 	mux.HandleFunc("GET /api/v1/sso", a(s.getSSO))
 	mux.HandleFunc("PUT /api/v1/sso", a(s.putSSO))

@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,4 +90,36 @@ func TestClientFilterBudget(t *testing.T) {
 	}
 	engine.FilterBudget, engine.FilterRowSteps = old, oldRow
 	owner.must(200, "GET", "/api/v1/r/voucher?filter="+url.QueryEscape(cheap), nil)
+}
+
+// Review M2: a filter over the parse cache's length limit is parsed once per request, not once per row; review nit:
+// a done context is a clear status, not a 500.
+func TestClientFilterParsedOnce(t *testing.T) {
+	e := newPermEnv(t)
+	owner, _ := e.clients(permPeople[0])
+	for i := 0; i < 60; i++ {
+		owner.must(201, "POST", "/api/v1/r/voucher", map[string]any{"title": "T" + strconv.Itoa(i), "owner": "USR-001", "amount": i + 1})
+	}
+	long := "amount > 0 || " + strings.TrimSuffix(strings.Repeat("1+", 45_000), "+") + " > 0" // ~90 kB, short-circuits
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	r := owner.must(200, "GET", "/api/v1/r/voucher?limit=1&filter="+url.QueryEscape(long), nil)
+	runtime.ReadMemStats(&after)
+	if r.JSON["total"] != 62.0 {
+		t.Fatalf("total %v", r.JSON["total"])
+	}
+	// one parse is some 30 MB; one per row would be about 2 GB
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 300<<20 {
+		t.Fatalf("a long filter over 62 rows allocated %d MB", alloc>>20)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	owners := engine.Actor{Org: "perm-site", ID: "system", System: true}
+	_, _, err := e.s.Engine.List(ctx, owners, "voucher", engine.ListOpts{Filter: "amount > 0"})
+	var se *engine.StatusError
+	if !errors.As(err, &se) || se.Status != 503 || se.Code != "request_cancelled" {
+		t.Fatalf("a done context: %#v", err)
+	}
 }

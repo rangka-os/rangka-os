@@ -305,6 +305,9 @@ func (s *scope) clientRows(f *meta.Field, l []any) []any {
 // eval evaluates src in this scope.
 func (s *scope) eval(src string) (any, error) { return cel.Eval(src, s.env()) }
 
+// evalProgram evaluates a program compiled once (a client filter over every row of a request).
+func (s *scope) evalProgram(p *cel.Program) (any, error) { return p.Eval(s.env()) }
+
 // loadError is a database error while an expression loads a linked record. It is not an expression error:
 // callers that read a failed expression as false (a grant's if:, a clock compute) pass it on instead, so a
 // client filter fails rather than reading the record as missing (contract 0010 §5).

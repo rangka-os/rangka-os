@@ -17,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,8 +149,37 @@ func transportRT(t *testing.T, files map[string]string, auth map[string]map[stri
 		orgs[o] = m
 	}
 	reg.Site.System["connector_auth"] = map[string]any{"orgs": orgs}
-	get := func() *meta.Registry { return reg }
-	return &Runtime{Resolver: Resolver{Reg: get, Secrets: &secrets.Service{Reg: get, DB: db}}, DB: db}
+	cur := &atomic.Pointer[meta.Registry]{}
+	cur.Store(reg)
+	get := func() *meta.Registry { return cur.Load() }
+	rt := &Runtime{Resolver: Resolver{Reg: get, Secrets: &secrets.Service{Reg: get, DB: db}}, DB: db}
+	testRegs.Store(rt, cur)
+	return rt
+}
+
+// testRegs holds each test runtime's registry, so a test can swap the auth values while subscriptions read them.
+var testRegs sync.Map
+
+// setTestAuth replaces org's auth values of a transportRT runtime (a key rotated through system.rk).
+func setTestAuth(t *testing.T, rt *Runtime, auth map[string]map[string]any) {
+	t.Helper()
+	v, _ := testRegs.Load(rt)
+	cur := v.(*atomic.Pointer[meta.Registry])
+	old := cur.Load()
+	reg := *old
+	site := *old.Site
+	sys := map[string]any{}
+	for k, x := range old.Site.System {
+		sys[k] = x
+	}
+	orgs := map[string]any{}
+	for o, m := range auth {
+		orgs[o] = m
+	}
+	sys["connector_auth"] = map[string]any{"orgs": orgs}
+	site.System = sys
+	reg.Site = &site
+	cur.Store(&reg)
 }
 
 func TestParsePrivateNets(t *testing.T) {

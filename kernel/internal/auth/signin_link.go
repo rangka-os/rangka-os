@@ -122,7 +122,7 @@ func (s *Service) UseSigninLink(ctx context.Context, token, password, ip string)
 	}
 	// a new password ends the devices registered before it (contract 0098 §2: someone who had the account's
 	// credentials keeps no push device)
-	if err := store.DeletePushForUser(ctx, tx, u.ID); err != nil {
+	if err := store.DeletePushForUser(ctx, tx, u.ID, u.Email, "kata sandi diatur dengan tautan masuk: perangkat push dihapus"); err != nil {
 		return nil, err
 	}
 	if err := store.Audit(ctx, tx, u.Org, u.Email, "auth.link_used", "user/"+u.Email, "password set with a sign-in link", nil); err != nil {

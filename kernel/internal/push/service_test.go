@@ -406,16 +406,14 @@ func TestWebPushSend(t *testing.T) {
 			t.Fatalf("%d: %+v", code, r)
 		}
 	}
-	// a 401 counts against this endpoint; a 403 (RFC 8292 §4.2: made with another VAPID key) never recovers: gone.
-	// Neither is the transport's health: one member's bad subscription must not mark Web Push unhealthy for all
+	// a 401 or 403 (RFC 8292: the VAPID authorization is refused, by a mismatched subscription or the kernel's own
+	// JWT) is a refusal, never gone, and alone never the transport's health (re-review 2 R1)
 	f.n.Store(0)
-	f.script = []func(http.ResponseWriter){status(http.StatusUnauthorized)}
-	if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || !s.Healthy(KindWebPush) {
-		t.Fatalf("401: %+v healthy=%v", r, s.Healthy(KindWebPush))
-	}
-	f.script = []func(http.ResponseWriter){status(http.StatusForbidden)}
-	if r := s.Send(ctx, f.device(), p); r.Outcome != Gone || r.Code != "vapid_key_mismatch" || !s.Healthy(KindWebPush) {
-		t.Fatalf("403: %+v healthy=%v", r, s.Healthy(KindWebPush))
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		f.script = []func(http.ResponseWriter){status(code)}
+		if r := s.Send(ctx, f.device(), p); r.Outcome != Refused || r.Code != CodeVAPIDRefused || r.Tries != 1 || !s.Healthy(KindWebPush) {
+			t.Fatalf("%d: %+v healthy=%v", code, r, s.Healthy(KindWebPush))
+		}
 	}
 	f.script = nil
 	if r := s.Send(ctx, f.device(), p); r.Outcome != Sent || !s.Healthy(KindWebPush) {
@@ -669,4 +667,35 @@ type refuser struct{}
 
 func (refuser) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, errors.New("egress_refused: 10.0.0.5 is not a public address")
+}
+
+// Re-review 2 R1: one member's refusals never mark Web Push unhealthy; a second member's within the window do, until
+// a delivery succeeds; refusals older than the window do not count.
+func TestNoteVAPIDRefused(t *testing.T) {
+	pub, priv := testVAPID(t)
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	var logs []string
+	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:a@b.c"})
+	s.Now = func() time.Time { return now }
+	s.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	for i := 0; i < 5; i++ {
+		if s.NoteVAPIDRefused("1") || !s.Healthy(KindWebPush) {
+			t.Fatal("one member turned Web Push unhealthy")
+		}
+	}
+	now = now.Add(VAPIDRefusedWindow + time.Minute)
+	if s.NoteVAPIDRefused("2") || !s.Healthy(KindWebPush) {
+		t.Fatal("a refusal outside the window counted")
+	}
+	now = now.Add(time.Minute)
+	if !s.NoteVAPIDRefused("3") || s.Healthy(KindWebPush) || !s.VAPIDRefusedDown() {
+		t.Fatal("two members within the window: still healthy")
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], "RANGKA_VAPID_SUBJECT") || strings.Contains(logs[0], priv) {
+		t.Fatalf("log: %v", logs)
+	}
+	s.markUp(KindWebPush)
+	if s.VAPIDRefusedDown() || s.NoteVAPIDRefused("4") {
+		t.Fatal("a delivery did not start the count again")
+	}
 }

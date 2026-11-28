@@ -328,7 +328,7 @@ func runUser(args []string) error {
 			}
 			// a new password ends the push devices registered before it (contract 0098 §2); its sessions and tokens
 			// stay, as they always have
-			if err := store.DeletePushForUser(ctx, pool, id); err != nil {
+			if err := store.DeletePushForUser(ctx, pool, id, "system", "kata sandi diatur ulang (rangka user add --reset-password): perangkat push dihapus"); err != nil {
 				return err
 			}
 			fmt.Fprintf(userOut, "account %s exists; password reset\n", ua.Email)

@@ -56,7 +56,54 @@ type Service struct {
 	Log func(format string, args ...any)
 
 	healthMu sync.Mutex
-	down     map[string]string // transport -> the last operator-side code, until a delivery on it succeeds
+	down     map[string]string    // transport -> the last operator-side code, until a delivery on it succeeds
+	vapidBad map[string]time.Time // member -> when their push service last refused the VAPID authorization
+}
+
+// CodeVAPIDRefused is the Result.Code of a Web Push 401 or 403: the push service refused the VAPID authorization.
+const CodeVAPIDRefused = "vapid_refused"
+
+// VAPIDRefusedMembers members whose push services refuse the VAPID authorization within VAPIDRefusedWindow mark Web
+// Push unhealthy: one member (who can register a subscription made for another server) never does, a fault in the
+// kernel's JWT (every member's push service refuses it) does at the second member's notice.
+const (
+	VAPIDRefusedMembers = 2
+	VAPIDRefusedWindow  = time.Hour
+)
+
+// vapidRefusedCode is the fixed reason of that state: the server log names what to check, never a value.
+const vapidRefusedCode = "vapid_refused: push services of several members refused the VAPID authorization (check the server clock and RANGKA_VAPID_SUBJECT)"
+
+// NoteVAPIDRefused records that member's push service answered a Web Push with 401 or 403; at VAPIDRefusedMembers
+// distinct members within VAPIDRefusedWindow Web Push is marked unhealthy and the server log says why. It reports
+// whether Web Push is now unhealthy for this reason (the caller then keeps the devices untouched).
+func (s *Service) NoteVAPIDRefused(member string) bool {
+	now := s.now()
+	s.healthMu.Lock()
+	if s.vapidBad == nil {
+		s.vapidBad = map[string]time.Time{}
+	}
+	s.vapidBad[member] = now
+	n := 0
+	for m, at := range s.vapidBad {
+		if now.Sub(at) > VAPIDRefusedWindow {
+			delete(s.vapidBad, m)
+			continue
+		}
+		n++
+	}
+	s.healthMu.Unlock()
+	if n >= VAPIDRefusedMembers {
+		s.markDown(KindWebPush, vapidRefusedCode)
+	}
+	return s.VAPIDRefusedDown()
+}
+
+// VAPIDRefusedDown reports whether Web Push is unhealthy because of refused VAPID authorizations.
+func (s *Service) VAPIDRefusedDown() bool {
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	return s.down[KindWebPush] == vapidRefusedCode
 }
 
 // New builds the service from the configuration. A transport whose configuration is wrong stays off, with the
@@ -194,6 +241,9 @@ func (s *Service) markUp(kind string) {
 	s.healthMu.Lock()
 	_, was := s.down[kind]
 	delete(s.down, kind)
+	if kind == KindWebPush && was {
+		s.vapidBad = nil // a delivery proves the JWT works for some service: counting starts again
+	}
 	s.healthMu.Unlock()
 	if was && s.Log != nil {
 		s.Log("push: %s delivers again", kind)
@@ -417,10 +467,14 @@ func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 		return nil
 	case st == http.StatusNotFound || st == http.StatusGone:
 		return &sendError{status: st, code: http.StatusText(st), gone: true, retryAfter: -1}
-	case st == http.StatusForbidden:
-		// RFC 8292 §4.2: the VAPID key is not the one this subscription was made with (a rotated key, or a
-		// subscription made for another server); it never recovers, the browser subscribes again from the menu
-		return &sendError{status: st, code: "vapid_key_mismatch", gone: true, retryAfter: -1}
+	case st == http.StatusUnauthorized || st == http.StatusForbidden:
+		// RFC 8292 §2, §4.2: the push service refuses the VAPID authorization. That is a subscription made with
+		// another key (rows made with an older key of this kernel are never sent to, so only a client that
+		// registered someone else's subscription), or the kernel's own JWT: a clock off by hours, a subject the
+		// service rejects, a signing fault (Mozilla answers 401, Apple and Google 403). The device cannot tell
+		// which, so it is a refusal, never gone; NoteVAPIDRefused turns the transport unhealthy when several
+		// members see it (re-review 2 R1)
+		return &sendError{status: st, code: CodeVAPIDRefused, retryAfter: -1}
 	default:
 		return &sendError{status: st, code: http.StatusText(st), transient: retryable(st), retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}
 	}

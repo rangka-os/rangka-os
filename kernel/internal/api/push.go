@@ -255,40 +255,52 @@ func (s *Server) removePushEndpoint(w http.ResponseWriter, r *http.Request, c *c
 	writeJSON(w, 200, map[string]any{"removed": len(ids)})
 }
 
-// checkPushEndpoint is POST /api/v1/me/push/devices/check {endpoint} or {token} → {mine, stale}: whether this
-// browser's subscription is the caller's in this organisation, made with the current VAPID key (the menu shows "on"
-// only then, contract 0098 §5). Other people's rows for the same browser are removed in every organisation (a
-// shared browser, re-review N4), a row of the caller's made with another key is removed (stale: subscribe again),
-// and the caller's row is tied to the current session (a token re-attaches only token devices).
+// checkPushEndpoint is POST /api/v1/me/push/devices/check {endpoint, auth?} or {token} → {mine, expired, stale}:
+// whether this browser's subscription is the caller's in this organisation and delivered to now (the menu shows
+// "on" only then, contract 0098 §5). For a caller that may register a device, other people's rows for the same
+// browser are removed: in this organisation always, in other organisations only Web Push rows whose auth secret
+// matches the one sent (re-review 2 R2). A row of the caller's made with another key is removed (stale: subscribe
+// again); one past its grace is expired; the caller's row is tied to the current session (a token re-attaches only
+// token devices).
 func (s *Server) checkPushEndpoint(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !pushCaller(w, c) {
 		return
 	}
 	var in struct {
 		Endpoint string `json:"endpoint"`
+		Auth     string `json:"auth"`
 		Token    string `json:"token"`
 	}
 	if err := readJSON(r, &in); err != nil || (in.Endpoint == "") == (in.Token == "") {
-		writeError(w, http.StatusBadRequest, "bad_json", "body must be {endpoint} or {token}")
+		writeError(w, http.StatusBadRequest, "bad_json", "body must be {endpoint, auth} or {token}")
 		return
 	}
-	key := in.Endpoint + in.Token
 	p := c.p
-	session, token := "", int64(0)
+	q := store.PushCheckIn{Org: c.actor.Org, User: p.User.ID, Endpoint: in.Endpoint + in.Token, Now: s.Engine.Now()}
 	switch {
 	case p.Via == "session" && p.Session != "" && p.Device == nil && !p.System:
-		session = p.Session
+		q.Session, q.MayEnd = p.Session, true
 	case p.Via == "token" && p.TokenID != 0 && p.Scope == "":
-		token = p.TokenID
+		q.Token, q.MayEnd = p.TokenID, true
 	}
-	keyID := ""
+	if in.Endpoint != "" && in.Auth != "" {
+		q.Auth, _ = push.ParseAuth(in.Auth) // unreadable: no proof, so nothing of another organisation ends
+	}
 	if s.Push != nil {
-		keyID = s.Push.KeyID()
+		q.KeyID, q.Kinds = s.Push.KeyID(), s.Push.Kinds()
 	}
-	chk, err := store.CheckPushEndpoint(r.Context(), s.DB, c.actor.Org, p.User.ID, key, keyID, session, token)
+	chk, err := store.CheckPushEndpoint(r.Context(), s.DB, q)
+	if pg.IsCode(err, "23503") { // the session or token went meanwhile (a sign-out racing this request)
+		writeError(w, http.StatusUnauthorized, "unauthenticated", auth.ErrUnauthenticated.Error())
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if len(chk.Others) > 0 && s.Log != nil {
+		// who ended other people's subscriptions, for the operator (the other organisations' audits say system)
+		s.Log("push: devices/check by user %d in %s removed other people's subscriptions of this browser: %v", p.User.ID, c.actor.Org, chk.Others)
 	}
 	for org, n := range chk.Others {
 		// in the caller's org the caller is the actor; in another org the caller is nobody there, so the kernel is
@@ -301,7 +313,7 @@ func (s *Server) checkPushEndpoint(w http.ResponseWriter, r *http.Request, c *ca
 			s.Log("push: audit: %v", aerr)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"mine": chk.Mine, "stale": chk.Stale})
+	writeJSON(w, 200, map[string]any{"mine": chk.Mine, "expired": chk.Expired, "stale": chk.Stale})
 }
 
 func (s *Server) auditUnsubscribe(r *http.Request, c *caller, ids []string) {

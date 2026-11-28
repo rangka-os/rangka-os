@@ -1103,6 +1103,7 @@ create table if not exists rk_push_subscriptions (
   session_id   text references rk_sessions (id) on delete cascade,
   token_id     bigint references rk_tokens (id) on delete cascade,
   vapid_key    text not null default '',      -- webpush: KeyID of the VAPID key it was made with (never sent to under another)
+  failing_since timestamptz,                  -- the first of the current run of refusals (deleted at 5 spanning 24 h)
   foreign key (org_id, user_id) references rk_members (org_id, user_id) on delete cascade,
   unique (org_id, key_hash),
   constraint rk_push_subscriptions_credential check ((session_id is null) <> (token_id is null))
@@ -1110,6 +1111,7 @@ create table if not exists rk_push_subscriptions (
 alter table rk_push_subscriptions add column if not exists session_id text references rk_sessions (id) on delete cascade;
 alter table rk_push_subscriptions add column if not exists token_id bigint references rk_tokens (id) on delete cascade;
 alter table rk_push_subscriptions add column if not exists vapid_key text not null default '';
+alter table rk_push_subscriptions add column if not exists failing_since timestamptz;
 -- a database made before the credential link: rows without one are never delivered, so they go, and the check holds
 delete from rk_push_subscriptions where session_id is null and token_id is null;
 alter table rk_push_subscriptions drop constraint if exists rk_push_subscriptions_check; -- its unnamed first form

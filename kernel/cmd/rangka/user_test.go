@@ -234,6 +234,10 @@ func TestUserAdd(t *testing.T) {
 	if r, err := db.Query(ctx, "select count(*) from rk_push_subscriptions"); err != nil || r.Rows[0][0] != int64(0) {
 		t.Fatalf("push devices after a password reset: %v %v", r, err)
 	}
+	// re-review 2 R6: audited in the organisation that had them
+	if r, err := db.Query(ctx, "select count(*) from rk_audit where org_id = 't' and kind = 'push.unsubscribed' and target = 'push/password'"); err != nil || r.Rows[0][0] != int64(1) {
+		t.Fatalf("push.unsubscribed audits after a password reset: %v %v", r, err)
+	}
 
 	_, err = runUserOut(t, "add", "--db", url, "--org", "t", "--email", "r@x.test", "--password", "pw-123456")
 	if err == nil || !strings.Contains(err.Error(), "--role") {

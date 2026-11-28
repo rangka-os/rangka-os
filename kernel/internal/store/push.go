@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"time"
 
@@ -14,8 +15,13 @@ import (
 // replaces the least recently used.
 const MaxPushDevices = 10
 
-// PushRemoveAfter is how many consecutive refused deliveries delete a subscription (contract 0098 §3).
-const PushRemoveAfter = 5
+// PushRemoveAfter is how many consecutive refused deliveries delete a subscription, once they span at least
+// PushRemoveSpan (contract 0098 §3): a fault on the kernel's side that no health rule caught (one member, a clock
+// off for an evening) costs the devices nothing for a day.
+const (
+	PushRemoveAfter = 5
+	PushRemoveSpan  = 24 * time.Hour
+)
 
 // PushSubscription is one device of a member (rk_push_subscriptions). Endpoint is the Web Push URL or the FCM token.
 type PushSubscription struct {
@@ -123,7 +129,7 @@ func SavePushSubscription(ctx context.Context, db *pg.Pool, sub PushSubscription
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		on conflict (org_id, key_hash) do update set user_id = excluded.user_id, kind = excluded.kind, endpoint = excluded.endpoint,
 			p256dh = excluded.p256dh, auth = excluded.auth, platform = excluded.platform, label = excluded.label,
-			session_id = excluded.session_id, token_id = excluded.token_id, vapid_key = excluded.vapid_key, failures = 0, last_error = '',
+			session_id = excluded.session_id, token_id = excluded.token_id, vapid_key = excluded.vapid_key, failures = 0, last_error = '', failing_since = null,
 			created_at = case when rk_push_subscriptions.user_id = excluded.user_id then rk_push_subscriptions.created_at else now() end,
 			last_used_at = case when rk_push_subscriptions.user_id = excluded.user_id then rk_push_subscriptions.last_used_at end
 		returning `+pushCols,
@@ -202,27 +208,71 @@ func DeleteStalePush(ctx context.Context, q pg.Querier, org string, user int64, 
 
 // PushCheck is what CheckPushEndpoint found.
 type PushCheck struct {
-	Mine   bool             // the caller holds it, made with the current key
-	Stale  bool             // the caller held it under another VAPID key: removed, the browser must subscribe again
-	Others map[string]int64 // per org, the rows of other people for the same browser that were removed (a shared browser)
+	Mine    bool             // the caller holds it and it is deliverable now (the grace, the transport on, the key)
+	Expired bool             // the caller holds it but nothing is delivered to it (credential past its grace, or transport off)
+	Stale   bool             // the caller held it under another VAPID key: removed, the browser must subscribe again
+	Others  map[string]int64 // per org, the rows of other people for the same browser that were removed (a shared browser)
 }
 
-// CheckPushEndpoint answers whether this browser's endpoint (or token) is the member's in the org. Holding the
-// endpoint proves the caller uses that browser now, so other people's rows for it, in every organisation, are
-// removed: the previous person's notices stop at the next person's sign-in, even when that person's session
-// expired without signing out and the next one works in another organisation (re-review 18.14b N4). A row of the
+// PushCheckIn is what CheckPushEndpoint is asked.
+type PushCheckIn struct {
+	Org      string
+	User     int64
+	Endpoint string    // the Web Push endpoint or the FCM token
+	Auth     []byte    // Web Push: the subscription's keys.auth, the proof of holding the browser (nil = none)
+	KeyID    string    // the current VAPID KeyID ("" without Web Push)
+	Kinds    []string  // the transports that are on
+	Now      time.Time // for the grace
+	// Session or Token: the caller's credential the row is tied to (none for a caller that cannot register)
+	Session string
+	Token   int64
+	// MayEnd: the caller may end other people's rows for this browser (a caller that may register a device)
+	MayEnd bool
+}
+
+// CheckPushEndpoint answers whether this browser's endpoint (or token) is the member's in the org, deliverable now
+// (re-review 2 R3: a row nothing is delivered to is Expired, not Mine). When the caller may end other people's
+// rows (MayEnd), holding the endpoint proves the caller uses that browser now, so other people's rows for it in
+// this organisation are removed, as POST …/devices would move them anyway; in other organisations only Web Push
+// rows whose stored auth secret equals in.Auth (16 random bytes only that browser and the kernel know; compared in
+// constant time) are removed (re-review N4, re-review 2 R2). FCM tokens never end another organisation's rows: an
+// app instance registers its token with every backend it talks to, so holding one proves little. A row of the
 // member's made with another VAPID key is removed and reported stale. When it is the member's and session or token
-// is set, it is tied to that credential.
-func CheckPushEndpoint(ctx context.Context, db *pg.Pool, org string, user int64, endpoint, keyID, session string, token int64) (PushCheck, error) {
+// is set, it is tied to that credential (a token takes over only a token's device). A credential deleted meanwhile
+// (a sign-out racing the check) fails with a foreign-key violation (23503).
+func CheckPushEndpoint(ctx context.Context, db *pg.Pool, in PushCheckIn) (PushCheck, error) {
 	out := PushCheck{Others: map[string]int64{}}
-	hash := PushKeyHash(endpoint)
-	// across organisations: no org scope for this one statement, bounded by the endpoint's hash
-	res, err := db.Query(pg.WithOrg(ctx, ""), "delete from rk_push_subscriptions where key_hash = $1 and user_id <> $2 returning org_id", hash, user)
-	if err != nil {
-		return out, err
-	}
-	for _, r := range res.Rows {
-		out.Others[str(r[0])]++
+	hash := PushKeyHash(in.Endpoint)
+	if in.MayEnd {
+		res, err := db.Query(ctx, "delete from rk_push_subscriptions where org_id = $1 and key_hash = $2 and user_id <> $3 returning id",
+			in.Org, hash, in.User)
+		if err != nil {
+			return out, err
+		}
+		if n := int64(len(res.Rows)); n > 0 {
+			out.Others[in.Org] = n
+		}
+		if len(in.Auth) > 0 {
+			// across organisations: no org scope for these statements, bounded by the endpoint's hash
+			all := pg.WithOrg(ctx, "")
+			res, err := db.Query(all, `select id, org_id, auth from rk_push_subscriptions
+				where key_hash = $1 and user_id <> $2 and org_id <> $3 and kind = 'webpush'`, hash, in.User, in.Org)
+			if err != nil {
+				return out, err
+			}
+			var ids []string
+			for _, r := range res.Rows {
+				if a, _ := r[2].([]byte); len(a) == len(in.Auth) && subtle.ConstantTimeCompare(a, in.Auth) == 1 {
+					ids = append(ids, str(r[0]))
+					out.Others[str(r[1])]++
+				}
+			}
+			if len(ids) > 0 {
+				if _, err := db.Exec(all, "delete from rk_push_subscriptions where id = any($1)", pg.Array(ids)); err != nil {
+					return out, err
+				}
+			}
+		}
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -230,33 +280,50 @@ func CheckPushEndpoint(ctx context.Context, db *pg.Pool, org string, user int64,
 	}
 	defer tx.Rollback(ctx)
 	del, err := tx.Exec(ctx, `delete from rk_push_subscriptions where org_id = $1 and user_id = $2 and key_hash = $3 and kind = 'webpush'
-		and $4::text <> '' and vapid_key <> $4::text`, org, user, hash, keyID)
+		and $4::text <> '' and vapid_key <> $4::text`, in.Org, in.User, hash, in.KeyID)
 	if err != nil {
 		return out, err
 	}
 	out.Stale = del.RowsAffected() > 0
-	if session != "" || token != 0 {
+	if in.Session != "" || in.Token != 0 {
 		// a token takes over only a device already tied to a token: a browser session's device never moves to a
 		// token that may not expire (re-review N6)
 		if _, err := tx.Exec(ctx, `update rk_push_subscriptions set session_id = $4, token_id = $5
 			where org_id = $1 and user_id = $2 and key_hash = $3 and ($5::bigint is null or session_id is null)`,
-			org, user, hash, nullStr(session), nullID(token)); err != nil {
+			in.Org, in.User, hash, nullStr(in.Session), nullID(in.Token)); err != nil {
 			return out, err
 		}
 	}
-	mine, err := tx.Query(ctx, "select 1 from rk_push_subscriptions where org_id = $1 and user_id = $2 and key_hash = $3", org, user, hash)
+	res, err := tx.Query(ctx, `select exists (select 1 from rk_push_subscriptions p where org_id = $1 and user_id = $2 and key_hash = $7),
+		exists (select 1 from rk_push_subscriptions p where org_id = $1 and user_id = $2 and key_hash = $7 and `+deliverable+`)`,
+		in.Org, in.User, in.Now.Add(-PushWebGrace), in.Now.Add(-PushCredentialGrace), pg.Array(in.Kinds), in.KeyID, hash)
 	if err != nil {
 		return out, err
 	}
-	out.Mine = len(mine.Rows) > 0
+	held, _ := res.Rows[0][0].(bool)
+	out.Mine, _ = res.Rows[0][1].(bool)
+	out.Expired = held && !out.Mine
 	return out, tx.Commit(ctx)
 }
 
-// DeletePushForUser removes a person's devices (a new password: every credential generation before it ends); under
-// row-level security only those of the org the context is set to.
-func DeletePushForUser(ctx context.Context, q pg.Querier, user int64) error {
-	_, err := q.Exec(ctx, "delete from rk_push_subscriptions where user_id = $1", user)
-	return err
+// DeletePushForUser removes a person's devices (a new password: every credential generation before it ends) and
+// audits push.unsubscribed in each organisation that had some, with actor and why (re-review 2 R6). Without an org
+// in the context, every organisation's; under row-level security only those of the org the context is set to.
+func DeletePushForUser(ctx context.Context, q pg.Querier, user int64, actor, why string) error {
+	res, err := q.Query(ctx, "delete from rk_push_subscriptions where user_id = $1 returning org_id", user)
+	if err != nil {
+		return err
+	}
+	per := map[string]int64{}
+	for _, r := range res.Rows {
+		per[str(r[0])]++
+	}
+	for org, n := range per {
+		if err := Audit(ctx, q, org, actor, "push.unsubscribed", "push/password", why, map[string]any{"removed": n, "user": user}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeletePushSubscription removes one of a member's devices by id; false when it is not theirs.
@@ -284,7 +351,7 @@ func DeletePushEndpoint(ctx context.Context, q pg.Querier, org string, user int6
 
 // PushDelivered records a successful delivery.
 func PushDelivered(ctx context.Context, q pg.Querier, id string, at time.Time) error {
-	_, err := q.Exec(ctx, "update rk_push_subscriptions set last_used_at = $2, failures = 0, last_error = '' where id = $1", id, at)
+	_, err := q.Exec(ctx, "update rk_push_subscriptions set last_used_at = $2, failures = 0, last_error = '', failing_since = null where id = $1", id, at)
 	return err
 }
 
@@ -294,17 +361,19 @@ func PushGone(ctx context.Context, q pg.Querier, id string) error {
 	return err
 }
 
-// PushRefused counts a refused delivery and deletes the subscription at PushRemoveAfter in a row; removed says so.
-func PushRefused(ctx context.Context, q pg.Querier, id, why string) (removed bool, err error) {
+// PushRefused counts a refused delivery at now and deletes the subscription at PushRemoveAfter in a row spanning at
+// least PushRemoveSpan since the first of them; removed says so.
+func PushRefused(ctx context.Context, q pg.Querier, id, why string, now time.Time) (removed bool, err error) {
 	if len(why) > 200 {
 		why = why[:200]
 	}
-	res, err := q.Query(ctx, "update rk_push_subscriptions set failures = failures + 1, last_error = $2 where id = $1 returning failures", id, why)
+	res, err := q.Query(ctx, `update rk_push_subscriptions set failures = failures + 1, last_error = $2, failing_since = coalesce(failing_since, $3)
+		where id = $1 returning failures, failing_since <= $4`, id, why, now, now.Add(-PushRemoveSpan))
 	if err != nil || len(res.Rows) == 0 {
 		return false, err
 	}
 	n, _ := res.Rows[0][0].(int64)
-	if int(n) < PushRemoveAfter {
+	if long, _ := res.Rows[0][1].(bool); int(n) < PushRemoveAfter || !long {
 		return false, nil
 	}
 	return true, PushGone(ctx, q, id)

@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,15 +78,28 @@ func TestPushSharedBrowserNextPersonEndsIt(t *testing.T) {
 		t.Fatalf("audit in the same org: %d", n)
 	}
 
-	// someone of another organisation signs in on that browser: the owner's subscription in kopi-senja ends too
+	// someone of another organisation signs in on that browser: the owner's subscription in kopi-senja ends too, but
+	// only with the browser's auth secret as proof (re-review 2 R2); an FCM token never ends another org's row
 	sub2 := f.browser(t, "shared2")
 	staff.must(201, "POST", "/api/v1/me/push/devices", sub2)
+	staff.must(201, "POST", "/api/v1/me/push/devices", map[string]any{"kind": "fcm", "token": "fcm-shared", "platform": "android"})
 	expireDeviceSessions(t, e, time.Hour)
 	beta := e.userEnv("staf@beta.id", "rahasia-456")
-	if r := beta.must(200, "POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub2["endpoint"]}).JSON; r["mine"] != false {
+	auth2 := sub2["keys"].(map[string]any)["auth"].(string)
+	for _, body := range []map[string]any{
+		{"endpoint": sub2["endpoint"]},
+		{"endpoint": sub2["endpoint"], "auth": f.browser(t, "other")["keys"].(map[string]any)["auth"]},
+		{"token": "fcm-shared"},
+	} {
+		beta.must(200, "POST", "/api/v1/me/push/devices/check", body)
+		if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 2 {
+			t.Fatalf("another org's check without proof (%v) removed the owner's rows: %d left", body, n)
+		}
+	}
+	if r := beta.must(200, "POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub2["endpoint"], "auth": auth2}).JSON; r["mine"] != false {
 		t.Fatalf("pt_beta check: %v", r)
 	}
-	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 0 {
+	if n := countRows(e, "select 1 from rk_push_subscriptions where kind = 'webpush'"); n != 0 {
 		t.Fatalf("the owner's subscription stays after another org's sign-in: %d", n)
 	}
 	if n := countRows(e, "select 1 from rk_audit where org_id = 'kopi-senja' and kind = 'push.unsubscribed' and target = 'push/shared' and actor = 'system'"); n != 1 {
@@ -211,5 +226,162 @@ func TestPushStaleKeyTokenAndRetries(t *testing.T) {
 	}
 	if v := dbOne(e, "select failures from rk_push_subscriptions where kind = 'webpush'"); v != int64(1) && v != int32(1) {
 		t.Fatalf("refusals counted per attempt: %v (job %v)", v, job)
+	}
+}
+
+// Re-review 2 R2, R3: a caller that cannot register (a scoped token, like a PIN session) ends nobody's
+// rows; a row that exists but is past its grace is expired, not mine, for a token that cannot re-attach it.
+func TestPushCheckMineIsDeliverable(t *testing.T) {
+	f := newFakePushService(t)
+	e := pushEnv(t, f, true)
+	owner := e.userEnv("ceo@saga.co.id", "rangka-demo")
+	sub := f.browser(t, "m")
+	owner.must(201, "POST", "/api/v1/me/push/devices", sub)
+	tok := owner.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "omilo"}).JSON["token"].(string)
+	te := &env{t: t, s: e.s, ts: e.ts, token: tok}
+	if r := te.must(200, "POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub["endpoint"]}).JSON; r["mine"] != true || r["expired"] != false {
+		t.Fatalf("live session device, token check: %v", r)
+	}
+	expireDeviceSessions(t, e, store.PushWebGrace+time.Hour)
+	if r := te.must(200, "POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub["endpoint"]}).JSON; r["mine"] != false || r["expired"] != true {
+		t.Fatalf("past the grace, token check: %v", r)
+	}
+	if n := countRows(e, "select 1 from rk_push_subscriptions where session_id is not null and token_id is null"); n != 1 {
+		t.Fatal("the token's check moved the session's device (N6)")
+	}
+	// the person signs in again: the session's check re-attaches it and it is mine again
+	back := e.userEnv("ceo@saga.co.id", "rangka-demo")
+	if r := back.must(200, "POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub["endpoint"]}).JSON; r["mine"] != true || r["expired"] != false {
+		t.Fatalf("re-attached: %v", r)
+	}
+
+	// a caller that may not register ends nobody's rows, even holding the endpoint and its auth secret
+	if _, err := auth.EnsureUser(context.Background(), e.s.DB, "owner2@kopisenja.id", "Pemilik 2", "rahasia-789", "kopi-senja", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	other := e.userEnv("owner2@kopisenja.id", "rahasia-789")
+	scoped := other.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "s", "scopes": []string{"secrets:write"}}).JSON["token"].(string)
+	body := map[string]any{"endpoint": sub["endpoint"], "auth": sub["keys"].(map[string]any)["auth"]}
+	if r := (&env{t: t, s: e.s, ts: e.ts, token: scoped}).must(200, "POST", "/api/v1/me/push/devices/check", body).JSON; r["mine"] != false {
+		t.Fatalf("scoped check: %v", r)
+	}
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 1 {
+		t.Fatalf("a caller that cannot register ended the owner's row: %d", n)
+	}
+}
+
+// Re-review 2 R4: a subscribe or a check whose session is deleted meanwhile (a sign-out racing it) is 401, not 500.
+// A trigger stands in for the racing sign-out: it deletes the session the row is about to be tied to.
+func TestPushRaceWithSignOut(t *testing.T) {
+	f := newFakePushService(t)
+	e := pushEnv(t, f, true)
+	ctx := context.Background()
+	owner := e.userEnv("ceo@saga.co.id", "rangka-demo")
+	sub := f.browser(t, "race")
+	owner.must(201, "POST", "/api/v1/me/push/devices", sub)
+	for _, q := range []string{
+		`create function rk_test_signout() returns trigger language plpgsql as $$ begin
+		   if tg_op = 'INSERT' or new.session_id is distinct from old.session_id then
+		     delete from rk_sessions where id = new.session_id;
+		   end if;
+		   return new;
+		 end $$`,
+		"create trigger rk_test_signout before insert or update on rk_push_subscriptions for each row execute function rk_test_signout()",
+	} {
+		if _, err := e.s.DB.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := e.userEnv("ceo@saga.co.id", "rangka-demo")
+	if r := other.do("POST", "/api/v1/me/push/devices/check", map[string]any{"endpoint": sub["endpoint"]}); r.Status != 401 || get(r.JSON, "error", "code") != "unauthenticated" {
+		t.Fatalf("check racing a sign-out: %d %s", r.Status, r.Body)
+	}
+	third := e.userEnv("ceo@saga.co.id", "rangka-demo")
+	if r := third.do("POST", "/api/v1/me/push/devices", map[string]any{"kind": "fcm", "token": "fcm-race", "platform": "android"}); r.Status != 401 || get(r.JSON, "error", "code") != "unauthenticated" {
+		t.Fatalf("subscribe racing a sign-out: %d %s", r.Status, r.Body)
+	}
+}
+
+// Re-review 2 R1: every Web Push device answering 403 (or 401) is the kernel's VAPID authorization when several
+// members see it: the devices survive, Web Push turns unhealthy and the log says why; one member alone never does.
+// Refusals delete a device only at store.PushRemoveAfter spanning store.PushRemoveSpan.
+func TestPushVAPIDRefusedKeepsDevices(t *testing.T) {
+	f := newFakePushService(t)
+	e := pushEnv(t, f, true)
+	ctx := context.Background()
+	if _, err := auth.EnsureUser(ctx, e.s.DB, "owner2@kopisenja.id", "Pemilik 2", "rahasia-789", "kopi-senja", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	var logs []string
+	e.s.Push.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	owner, owner2 := e.userEnv("ceo@saga.co.id", "rangka-demo"), e.userEnv("owner2@kopisenja.id", "rahasia-789")
+	for i, u := range []*env{owner, owner, owner2} {
+		u.must(201, "POST", "/api/v1/me/push/devices", f.browser(t, "v"+strconv.Itoa(i)))
+	}
+	status := func() map[string]any {
+		return get(owner.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push").(map[string]any)
+	}
+	runAll := func(item string) {
+		t.Helper()
+		n := get(owner.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": item}}).JSON, "notifications", 0)
+		jobs := get(n, "jobs").([]any)
+		if len(jobs) != 2 {
+			t.Fatalf("jobs: %v", n)
+		}
+		for _, j := range jobs {
+			waitJobDone(t, owner, j.(float64))
+		}
+	}
+	for _, code := range []int{http.StatusForbidden, http.StatusUnauthorized} {
+		f.reply = func(kind, id string) (int, string) { return code, `{"reason":"BadJwtToken"}` }
+		runAll("a" + strconv.Itoa(code))
+		if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 3 {
+			t.Fatalf("%d: devices deleted by the kernel's refused VAPID authorization: %d left", code, n)
+		}
+		if st := status(); st["webpush_healthy"] != false {
+			t.Fatalf("%d: status: %v", code, st)
+		}
+		runAll("b" + strconv.Itoa(code)) // while unhealthy for this reason no refusal counts
+		if v := dbOne(e, "select max(failures) from rk_push_subscriptions"); v != int64(1) && v != int32(1) && v != int64(0) && v != int32(0) {
+			t.Fatalf("%d: refusals counted while unhealthy: %v", code, v)
+		}
+		// the operator fixes it: a delivery makes it healthy again
+		f.reply = nil
+		runAll("c" + strconv.Itoa(code))
+		if st := status(); st["webpush_healthy"] != true {
+			t.Fatalf("%d: status after the fix: %v", code, st)
+		}
+	}
+	found := false
+	for _, l := range logs {
+		found = found || strings.Contains(l, "RANGKA_VAPID_SUBJECT")
+	}
+	if !found {
+		t.Fatalf("no log line says what to check: %v", logs)
+	}
+
+	// one member alone: never unhealthy, and the device survives five refusals within a day
+	if _, err := e.s.DB.Exec(ctx, "delete from rk_push_subscriptions where user_id = (select id from rk_users where email = 'owner2@kopisenja.id')"); err != nil {
+		t.Fatal(err)
+	}
+	f.reply = func(kind, id string) (int, string) { return http.StatusForbidden, "" }
+	for i := 0; i < store.PushRemoveAfter+1; i++ {
+		n := get(owner.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "d" + strconv.Itoa(i)}}).JSON, "notifications", 0)
+		waitJobDone(t, owner, get(n, "jobs", 0).(float64))
+	}
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 2 {
+		t.Fatalf("five refusals within a day deleted devices: %d left", n)
+	}
+	if st := status(); st["webpush_healthy"] != true {
+		t.Fatalf("one member's refusals turned Web Push unhealthy: %v", st)
+	}
+	// a day after the first refusal, the fifth in a row deletes it
+	if _, err := e.s.DB.Exec(ctx, "update rk_push_subscriptions set failing_since = $1", fixedNow().Add(-store.PushRemoveSpan-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	n := get(owner.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "e"}}).JSON, "notifications", 0)
+	waitJobDone(t, owner, get(n, "jobs", 0).(float64))
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 0 {
+		t.Fatalf("refusals spanning a day did not delete: %d left", n)
 	}
 }

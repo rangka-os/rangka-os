@@ -27,4 +27,8 @@ func TestPushSigninLinkPasswordEndsDevices(t *testing.T) {
 	if n := countRows(e, "select 1 from rk_push_subscriptions where user_id = $1", uid); n != 0 {
 		t.Fatalf("devices after a password set with a link: %d", n)
 	}
+	// re-review 2 R6: audited in the organisation that had them
+	if n := countRows(e, "select 1 from rk_audit where org_id = 'kopi-senja' and kind = 'push.unsubscribed' and target = 'push/password' and actor = 'sari@example.com'"); n != 1 {
+		t.Fatalf("push.unsubscribed audits: %d", n)
+	}
 }

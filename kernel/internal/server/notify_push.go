@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -53,7 +54,7 @@ func newPush(cfg Config, reg *meta.Registry, egress connectors.Egress) *push.Ser
 
 // runNoticePushJob pushes one notice to one member's deliverable devices in the job's org (engine.NoticePushJob, contract 0098
 // §3), loaded now: a device added or removed since the step counts. A device the push service no longer knows is
-// deleted; a refused one counts a failure (deleted at store.PushRemoveAfter in a row). The job fails, and the queue
+// deleted; a refused one counts a failure (deleted at store.PushRemoveAfter in a row spanning store.PushRemoveSpan). The job fails, and the queue
 // retries it, only when every device failed with a retryable answer, so nobody gets the same push twice. Audit
 // notify.push.sent / notify.push.failed with counts, never an endpoint, a token or the text.
 func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error) {
@@ -114,8 +115,13 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 			if j.Attempt > 1 { // a refusal counts once per notice, not once per retry of the job (re-review N2)
 				break
 			}
+			// a refused VAPID authorization: several members seeing it is the kernel's JWT (unhealthy, logged), and
+			// then it counts against nobody's device (re-review 2 R1)
+			if r.Code == push.CodeVAPIDRefused && s.Push.NoteVAPIDRefused(strconv.FormatInt(user, 10)) {
+				break
+			}
 			var gone bool
-			gone, err = store.PushRefused(bg, s.DB, d.ID, fmt.Sprintf("%d %s", r.Status, r.Code))
+			gone, err = store.PushRefused(bg, s.DB, d.ID, fmt.Sprintf("%d %s", r.Status, r.Code), now)
 			if gone {
 				removed++
 			}

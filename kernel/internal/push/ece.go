@@ -111,3 +111,12 @@ func ParseKeys(p256dh, auth string) (pub, secret []byte, err error) {
 	}
 	return pub, secret, nil
 }
+
+// ParseAuth decodes a subscription's keys.auth (base64url, 16 bytes), as the check route receives it.
+func ParseAuth(auth string) ([]byte, error) {
+	secret, err := decodeKey(auth)
+	if err != nil || len(secret) != 16 {
+		return nil, errors.New("keys.auth must be 16 bytes (base64url)")
+	}
+	return secret, nil
+}

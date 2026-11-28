@@ -129,21 +129,16 @@ func TestPushOperatorFailuresKeepDevices(t *testing.T) {
 		t.Fatalf("devices: %v", res.Rows)
 	}
 
-	// re-review N3: a Web Push 403 (RFC 8292 §4.2, made with another VAPID key) never recovers: the device goes,
-	// and one member's bad subscription leaves Web Push healthy for everybody
+	// re-review 2 R1: a Web Push 403 of one member is a refusal (the kernel's JWT or a mismatched subscription,
+	// RFC 8292): the device is kept, and one member's answer leaves Web Push healthy
 	f.reply = func(kind, id string) (int, string) { return http.StatusForbidden, "" }
 	e.s.DB.Exec(context.Background(), "update rk_jobs set scheduled_at = now() where id = $1", int64(jid))
-	for i := 0; i < 400; i++ {
-		if countRows(e, "select 1 from rk_push_subscriptions") == 0 {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 0 {
-		t.Fatalf("a 403 device stays: %d", n)
+	waitJobDone(t, e, jid)
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 1 {
+		t.Fatalf("a 403 device is gone: %d", n)
 	}
 	if st := get(e.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push"); get(st, "webpush_healthy") != true {
-		t.Fatalf("status after a 403: %v", st)
+		t.Fatalf("status after one member's 403: %v", st)
 	}
 }
 

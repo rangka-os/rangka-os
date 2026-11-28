@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -26,6 +27,9 @@ const MinPartSize = 5 << 20
 
 // maxParts is S3's limit on the parts of one upload.
 const maxParts = 10000
+
+// maxListPages bounds one List (1000 keys a page): a store that never stops paging cannot loop it forever.
+const maxListPages = 10000
 
 // Options tune a Client; the zero value is right for production.
 type Options struct {
@@ -125,6 +129,12 @@ func New(cfg Config, o Options) (*Client, error) {
 				c.Close()
 				return nil, err
 			}
+			if base.Scheme == "http" {
+				if err := plainHTTPAllowed(c.RemoteAddr().String()); err != nil {
+					c.Close()
+					return nil, err
+				}
+			}
 			return c, nil
 		},
 		TLSClientConfig:       tlsCfg,
@@ -141,6 +151,26 @@ func New(cfg Config, o Options) (*Client, error) {
 	}
 	return &Client{cfg: cfg, base: base, now: now, hc: &http.Client{Transport: tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// String prints the client with its configuration's secrets masked (contract 0097 §1).
+func (c *Client) String() string { return "s3.Client(" + c.cfg.String() + ")" }
+
+// GoString keeps %#v from printing the secrets.
+func (c *Client) GoString() string { return c.String() }
+
+// plainHTTPAllowed limits an http:// endpoint to loopback and private addresses: on any other network the session
+// token and the object bytes would cross it in clear.
+func plainHTTPAllowed(addr string) error {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return fmt.Errorf("s3: cannot read the address %q", addr)
+	}
+	ip := ap.Addr().Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() {
+		return nil
+	}
+	return fmt.Errorf("s3: %s is http:// to %s, which is neither loopback nor private; use https", EnvEndpoint, ip)
 }
 
 // Bucket is the client's bucket.
@@ -384,8 +414,12 @@ type listResult struct {
 
 // List calls fn for every object under prefix, in key order (ListObjectsV2). max > 0 stops after that many.
 func (c *Client) List(ctx context.Context, prefix string, max int, fn func(Object) error) error {
-	token, n := "", 0
+	token, n, pages := "", 0, 0
+	seen := map[string]bool{}
 	for {
+		if pages++; pages > maxListPages {
+			return fmt.Errorf("s3: LIST %s: more than %d pages", prefix, maxListPages)
+		}
 		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
 		if max > 0 && max < 1000 {
 			q.Set("max-keys", strconv.Itoa(max))
@@ -420,6 +454,10 @@ func (c *Client) List(ctx context.Context, prefix string, max int, fn func(Objec
 		if !lr.IsTruncated || lr.NextContinuationToken == "" {
 			return nil
 		}
+		if seen[lr.NextContinuationToken] {
+			return fmt.Errorf("s3: LIST %s: the store repeated a continuation token", prefix)
+		}
+		seen[lr.NextContinuationToken] = true
 		token = lr.NextContinuationToken
 	}
 }
@@ -448,6 +486,7 @@ func (c *Client) Upload(ctx context.Context, key string, r io.Reader, partSize i
 	if err != nil {
 		return 0, err
 	}
+	started := c.now()
 	id, err := c.createMultipart(ctx, key, h)
 	if err != nil {
 		return 0, err
@@ -490,6 +529,13 @@ func (c *Client) Upload(ctx context.Context, key string, r io.Reader, partSize i
 		}
 	}
 	if err := c.completeMultipart(ctx, key, id, etags); err != nil {
+		// the store may have completed it and the answer was lost (a retry then gets NoSuchUpload): look
+		hctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		o, herr := c.Head(hctx, key)
+		cancel()
+		if herr == nil && o.Size == total && !o.LastModified.Before(started.Add(-time.Minute)) {
+			return total, nil
+		}
 		return fail(err)
 	}
 	return total, nil

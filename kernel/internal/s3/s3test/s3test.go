@@ -38,6 +38,9 @@ type Server struct {
 	MinPart int
 	// Fail, when it returns a status, answers that status (with code InternalError for 5xx) instead of serving.
 	Fail func(r *http.Request) int
+	// LoseReply, when it returns true, serves the request and then answers 500 instead of the real reply (a reply
+	// lost on the way back).
+	LoseReply func(r *http.Request) bool
 
 	mu      sync.Mutex
 	buckets map[string]map[string]*Object
@@ -159,6 +162,15 @@ func (w *statusWriter) WriteHeader(s int) {
 }
 
 func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
+	if s.LoseReply != nil && s.LoseReply(r) {
+		s.serveReal(httptest.NewRecorder(), r)
+		xmlError(rw, 500, "InternalError", "reply lost")
+		return
+	}
+	s.serveReal(rw, r)
+}
+
+func (s *Server) serveReal(rw http.ResponseWriter, r *http.Request) {
 	w := &statusWriter{ResponseWriter: rw}
 	bucket, key := s.route(r)
 	defer func() {

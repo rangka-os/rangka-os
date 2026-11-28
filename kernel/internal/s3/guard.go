@@ -24,6 +24,7 @@ var ErrOwnAddress = errors.New("s3: the endpoint is the kernel's own service")
 type Guard struct {
 	own   map[netip.AddrPort]string // address -> what it is
 	ports map[uint16]string         // a listen address on every interface: port -> what it is
+	loop  map[uint16]string         // an own loopback address: every loopback address (127/8, ::1) on that port
 	local map[netip.Addr]bool       // this machine's addresses (for ports)
 }
 
@@ -31,7 +32,7 @@ type Guard struct {
 // an empty or unspecified host is every local address on that port). Empty arguments add nothing. A host name that
 // does not resolve now is skipped: the kernel could not reach it either.
 func NewGuard(databaseURL, listen string) (*Guard, error) {
-	g := &Guard{own: map[netip.AddrPort]string{}, ports: map[uint16]string{}, local: map[netip.Addr]bool{}}
+	g := &Guard{own: map[netip.AddrPort]string{}, ports: map[uint16]string{}, loop: map[uint16]string{}, local: map[netip.Addr]bool{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if databaseURL != "" {
@@ -85,16 +86,18 @@ func NewGuard(databaseURL, listen string) (*Guard, error) {
 }
 
 func (g *Guard) add(ctx context.Context, host string, port uint16, what string) {
+	var ips []netip.Addr
 	if ip, err := netip.ParseAddr(host); err == nil {
-		g.own[netip.AddrPortFrom(ip.Unmap(), port)] = what
-		return
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
+		ips = []netip.Addr{ip}
+	} else if ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host); err != nil {
 		return
 	}
 	for _, ip := range ips {
-		g.own[netip.AddrPortFrom(ip.Unmap(), port)] = what
+		ip = ip.Unmap()
+		g.own[netip.AddrPortFrom(ip, port)] = what
+		if ip.IsLoopback() { // Postgres on 127.0.0.1 usually listens on ::1 too, and 127.0.0.2 is the same host
+			g.loop[port] = what
+		}
 	}
 }
 
@@ -112,6 +115,9 @@ func (g *Guard) Check(addr string) error {
 		ip = ip.WithZone("")
 	}
 	if what, ok := g.own[netip.AddrPortFrom(ip, ap.Port())]; ok {
+		return fmt.Errorf("%w: %s is the kernel's %s; point %s at the object store", ErrOwnAddress, addr, what, EnvEndpoint)
+	}
+	if what, ok := g.loop[ap.Port()]; ok && (ip.IsLoopback() || ip.IsUnspecified()) {
 		return fmt.Errorf("%w: %s is the kernel's %s; point %s at the object store", ErrOwnAddress, addr, what, EnvEndpoint)
 	}
 	if what, ok := g.ports[ap.Port()]; ok && (ip.IsLoopback() || ip.IsUnspecified() || g.local[ip]) {

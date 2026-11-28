@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -332,5 +334,90 @@ func TestConfig(t *testing.T) {
 		} else if strings.Contains(err.Error(), bad.SecretKey+"x") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestClientPrintsNoSecret(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	c := client(t, srv, "path", func(c *s3.Config) { c.SessionToken = "session-token-value" })
+	for _, s := range []string{fmt.Sprintf("%v %+v %#v %s", c, c, c, c), fmt.Sprint(struct{ C *s3.Client }{c})} {
+		if strings.Contains(s, srv.SecretKey) || strings.Contains(s, "session-token-value") {
+			t.Fatalf("printed a secret: %s", s)
+		}
+	}
+}
+
+func TestListStopsOnRepeatedToken(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<ListBucketResult><Contents><Key>k</Key><Size>1</Size></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>same</NextContinuationToken></ListBucketResult>`)
+	}))
+	defer ts.Close()
+	c, err := s3.New(s3.Config{Endpoint: ts.URL, Bucket: "rangka", AccessKey: "a", SecretKey: "b", AllowHTTP: true}, s3.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	err = c.List(context.Background(), "", 0, func(s3.Object) error { n++; return nil })
+	if err == nil || !strings.Contains(err.Error(), "repeated") || n > 2 {
+		t.Fatalf("%d objects, %v", n, err)
+	}
+}
+
+func TestPlainHTTPOnlyToPrivateAddresses(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+	public := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		// a connection whose remote address is public: the fake behind a lying address
+		c, err := srv.Dial(ctx, network, "")
+		if err != nil {
+			return nil, err
+		}
+		return fakeRemote{c, &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 80}}, nil
+	}
+	c, _ := s3.New(cfg, s3.Options{Dial: public})
+	if err := c.Check(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "neither loopback nor private") {
+		t.Fatalf("public http: %v", err)
+	}
+	c, _ = s3.New(cfg, s3.Options{})
+	if err := c.Check(context.Background(), ""); err != nil {
+		t.Fatalf("loopback http: %v", err)
+	}
+}
+
+type fakeRemote struct {
+	net.Conn
+	addr net.Addr
+}
+
+func (f fakeRemote) RemoteAddr() net.Addr { return f.addr }
+
+func TestGuardLoopbackAliases(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	_, port, _ := strings.Cut(srv.Addr(), ":")
+	// the database on 127.0.0.2 (or ::1) shares a port with the endpoint on 127.0.0.1
+	for _, db := range []string{"postgres://u@127.0.0.2:" + port + "/db", "postgres://u@[::1]:" + port + "/db"} {
+		g, err := s3.NewGuard(db, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := s3.Config{Endpoint: "http://" + srv.Addr(), Bucket: "rangka", AccessKey: srv.AccessKey, SecretKey: srv.SecretKey, AllowHTTP: true}
+		c, _ := s3.New(cfg, s3.Options{Guard: g})
+		if err := c.Check(context.Background(), ""); !errors.Is(err, s3.ErrOwnAddress) {
+			t.Fatalf("%s: %v", db, err)
+		}
+	}
+}
+
+func TestUploadCompleteReplyLost(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	srv.LoseReply = func(r *http.Request) bool { return r.Method == http.MethodPost && r.URL.Query().Has("uploadId") }
+	c := client(t, srv, "path")
+	data := make([]byte, s3.MinPartSize+10)
+	n, err := c.Upload(context.Background(), "backups/x.tar.gz", bytes.NewReader(data), s3.MinPartSize, s3.PutHeaders{})
+	if err != nil || n != int64(len(data)) {
+		t.Fatalf("%d %v", n, err)
+	}
+	if o, ok := srv.Object("rangka", "backups/x.tar.gz"); !ok || len(o.Data) != len(data) {
+		t.Fatal("object missing")
 	}
 }

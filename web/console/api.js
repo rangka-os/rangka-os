@@ -68,6 +68,8 @@
         var mm = /^target:\s*(\w+)/m.exec(op.content || ""), tm = mm && meta && meta.models && meta.models[mm[1]];
         return up(tm && (tm.fields || []).some(function (f) { return moneyField(f) && new RegExp("^  " + f.name + ":", "m").test(op.content || ""); }) ? "high" : "medium");
       }
+      // a flow with an emit step sends its values out through the outbound webhooks (contract 0092 §11)
+      if (/(^|\/)flows\//.test(p) && (/(^|\n)\s*-?\s*emit:/.test(op.content || "") || /"emit"/.test(JSON.stringify(op.patch || [])))) return up("high");
       if (p === "config.rk") {
         var c = op.content || "", pt = JSON.stringify(op.patch || []);
         if (/^(tax|ai):/m.test(c) || /"\/(tax|ai)/.test(pt)) return up("high");
@@ -514,6 +516,126 @@
     }
     function L(x) { return x == null ? "" : typeof x === "string" ? x : (x.id || x.en || ""); }
 
+    /* Webhook keluar (contract 0092), simulated: two subscriptions, a short delivery log, secrets shown once. */
+    var HOOK_OK = { "msg_demo0003": 1 };
+    function hookCatalogue() {
+      var models = Object.keys(db.meta.models || {}).sort().filter(function (n) { return !(db.meta.models[n] || {}).is_child; }).map(function (n) {
+        var m = db.meta.models[n];
+        return { name: n, label: (m.label && (m.label.id || m.label.en)) || n, ops: m.is_submittable ? ["created", "updated", "submitted", "cancelled", "deleted"] : ["created", "updated", "deleted"] };
+      });
+      return { models: models, custom: [] };
+    }
+    function demoSecret() { var a = "", c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (var i = 0; i < 43; i++) a += c[Math.floor(Math.random() * 64)]; return "whsec_" + a + "="; }
+    function minsAgo(n) { return new Date(Date.now() - n * 60000).toISOString().replace(/\.\d{3}Z$/, "Z"); }
+    function hookDelivery(id, type, record, status, attempts, code, mins, log) {
+      return { id: id, type: type, model: type.split(".")[0], record: record, status: status, attempts: attempts, last_code: code, last_error: status === "failed" ? "HTTP " + code + " from wms.contoh.id" : "",
+        test: false, event_at: minsAgo(mins), created_at: minsAgo(mins), next_at: null, finished_at: minsAgo(mins - 1), attempt_log: log,
+        last_response: status === "delivered" ? "{\"ok\":true}" : "<html>502 Bad Gateway</html>",
+        body: { id: id, type: type, timestamp: minsAgo(mins), org: "kopi-senja", webhook: "wh_3b1f0a9c2d4e", data: { model: type.split(".")[0], name: record, op: type.split(".")[1], record: { name: record, customer: "CUST-0001", grand_total: 125000, docstatus: 1 } } } };
+    }
+    if (!db.webhooks) db.webhooks = {
+      list: [
+        { id: "wh_3b1f0a9c2d4e", source: "api", name: "", label: "Gudang pusat", url: "https://wms.contoh.id/rangka/events?token=***", events: ["sales_invoice.submitted", "sales_invoice.cancelled"],
+          filter: "outlet == 'OUT-01'", role: "sales_manager", rate_per_minute: 60, enabled: true, active: true, disabled_reason: "", consecutive_failures: 0,
+          secret: { set: true, created_at: minsAgo(60 * 24 * 9), previous_valid_until: null }, created_by: "ceo@saga.co.id", created_at: minsAgo(60 * 24 * 9) },
+        { id: "site.data_harian", source: "site", name: "data_harian", declared: true, label: "Gudang data harian", url: "https://data.contoh.id/masuk", events: ["deal.*"],
+          filter: "", role: "owner", rate_per_minute: 120, enabled: true, active: false, disabled_reason: "", consecutive_failures: 0,
+          secret: { set: false, created_at: null, previous_valid_until: null }, created_by: "", created_at: null }],
+      deliveries: { "wh_3b1f0a9c2d4e": [
+        hookDelivery("msg_demo0003", "sales_invoice.submitted", "SI-2026-00012", "delivered", 1, 200, 12, [{ at: minsAgo(12), status: "delivered", code: 200, ms: 184, error: "" }]),
+        hookDelivery("msg_demo0002", "sales_invoice.cancelled", "SI-2026-00009", "failed", 8, 502, 60 * 14, [{ at: minsAgo(60 * 14), status: "retrying", code: 502, ms: 1020, error: "HTTP 502 from wms.contoh.id" }, { at: minsAgo(60 * 3), status: "failed", code: 502, ms: 998, error: "HTTP 502 from wms.contoh.id" }]),
+        hookDelivery("msg_demo0001", "sales_invoice.submitted", "SI-2026-00008", "delivered", 2, 200, 60 * 26, [{ at: minsAgo(60 * 26), status: "retrying", code: 503, ms: 640, error: "HTTP 503 from wms.contoh.id" }, { at: minsAgo(60 * 26 - 1), status: "delivered", code: 200, ms: 201, error: "" }])] }
+    };
+    function hookOf(id) { return db.webhooks.list.filter(function (w) { return w.id === id; })[0]; }
+    function hookPublic(w) {
+      var c = clone(w), ds = db.webhooks.deliveries[w.id] || [];
+      c.active = c.enabled && c.secret.set && (c.source !== "site" || c.declared !== false);
+      c.last_delivery = ds.length ? { id: ds[0].id, status: ds[0].status, at: ds[0].created_at } : null;
+      return c;
+    }
+    function hookOwner() { return db.role === "owner" ? null : fail(403, "forbidden", "Webhook keluar hanya bisa diatur oleh pemilik usaha."); }
+    function hookDeliveryPublic(d, full) {
+      var c = clone(d);
+      if (!full) { delete c.body; delete c.attempt_log; delete c.last_response; }
+      return c;
+    }
+    function hookSend(w, d) { // the simulated receiver answers after a moment
+      setTimeout(function () {
+        d.attempts += 1; d.status = "delivered"; d.last_code = 200; d.finished_at = nowIso();
+        d.attempt_log = (d.attempt_log || []).concat([{ at: nowIso(), status: "delivered", code: 200, ms: 120 + Math.round(Math.random() * 90), error: "" }]);
+        d.last_response = "{\"ok\":true}"; d.last_error = "";
+      }, 1200);
+    }
+    var hooks = {
+      list: function () { return hookOwner() || reply({ data: db.webhooks.list.map(hookPublic), catalogue: hookCatalogue(), roles: ["owner"].concat(Object.keys(db.meta.roles || {})).sort(), secrets_ready: true }); },
+      create: function (b) {
+        var no = hookOwner(); if (no) return no;
+        var errs = [];
+        if (!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:[0-9]+)?(\/|$|\?)/i.test(b.url || "")) errs.push({ field: "url", code: "webhook_url_invalid", message: "webhook url must start with https:// and name a DNS host (contract 0092 §1)" });
+        if (!(b.events || []).length) errs.push({ field: "events", code: "webhook_event_unknown", message: "pilih paling sedikit satu kejadian" });
+        if (b.filter && /[A-Za-z_][A-Za-z0-9_]*\s*\(/.test(b.filter.replace(/'[^']*'/g, "''")) && !/^\s*has\(/.test(b.filter)) errs.push({ field: "filter", code: "webhook_filter_invalid", message: "webhook filters allow no function or method calls (contract 0092 §5)" });
+        if (errs.length) return fail(422, "invalid", "invalid webhook", { errors: errs });
+        var id = "wh_" + Math.random().toString(16).slice(2, 14), secret = demoSecret(), host = b.url.replace(/^https:\/\//, "").replace(/[/?:].*$/, "");
+        var w = { id: id, source: "api", name: "", label: b.label || host, url: b.url.replace(/=([^&]*)/g, "=***"), events: b.events, filter: b.filter || "", role: b.role || "owner", rate_per_minute: b.rate_per_minute || 60,
+          enabled: true, disabled_reason: "", consecutive_failures: 0, secret: { set: true, created_at: nowIso(), previous_valid_until: null }, created_by: me().user.email, created_at: nowIso() };
+        db.webhooks.list.push(w); db.webhooks.deliveries[id] = [];
+        audit(me().user.email, "webhook.created", "webhook/" + id, "webhook " + w.label + " → " + host);
+        var out = hookPublic(w); out.secret_value = secret; return reply(out);
+      },
+      patch: function (id, b) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site" && Object.keys(b).some(function (k) { return k !== "enabled"; })) return fail(409, "webhook_declared", "Webhook ini dideklarasikan di system.rk: ubah lewat change set.");
+        if (b.enabled === true && !w.enabled) { w.disabled_reason = ""; w.consecutive_failures = 0; }
+        if (b.enabled === false && w.enabled) w.disabled_reason = "owner";
+        Object.keys(b).forEach(function (k) { w[k] = b[k]; });
+        audit(me().user.email, b.enabled === false ? "webhook.disabled" : b.enabled === true ? "webhook.enabled" : "webhook.updated", "webhook/" + id, "webhook " + w.label);
+        return reply(hookPublic(w));
+      },
+      remove: function (id) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site") return fail(409, "webhook_declared", "Webhook ini dideklarasikan di system.rk: hapus lewat change set.");
+        db.webhooks.list = db.webhooks.list.filter(function (x) { return x.id !== id; }); delete db.webhooks.deliveries[id];
+        audit(me().user.email, "webhook.deleted", "webhook/" + id, "webhook " + w.label + " dihapus");
+        return reply({});
+      },
+      rotate: function (id) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        var had = w.secret.set, until = had ? new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
+        w.secret = { set: true, created_at: nowIso(), previous_valid_until: until };
+        audit(me().user.email, "webhook.secret_rotated", "webhook/" + id, had ? "rahasia webhook " + w.label + " diganti" : "rahasia webhook " + w.label + " dibuat");
+        return reply({ id: id, secret_value: demoSecret(), previous_valid_until: until });
+      },
+      test: function (id) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (!w.secret.set) return fail(409, "webhook_no_secret", "Buat rahasia webhook ini dulu, baru kirim uji.");
+        var mid = "msg_" + Math.random().toString(16).slice(2, 14);
+        var d = { id: mid, type: "webhook:test", model: "", record: "", status: "pending", attempts: 0, last_code: null, last_error: "", test: true, event_at: nowIso(), created_at: nowIso(), next_at: null, finished_at: null,
+          attempt_log: [], last_response: "", body: { id: mid, type: "webhook:test", timestamp: nowIso(), org: "kopi-senja", webhook: id, data: { test: true } } };
+        (db.webhooks.deliveries[id] = db.webhooks.deliveries[id] || []).unshift(d); hookSend(w, d);
+        return reply({ delivery: hookDeliveryPublic(d) });
+      },
+      deliveries: function (id) { var no = hookOwner(); return no || reply({ data: (db.webhooks.deliveries[id] || []).map(function (d) { return hookDeliveryPublic(d); }) }); },
+      delivery: function (id, mid) {
+        var no = hookOwner(); if (no) return no;
+        var d = (db.webhooks.deliveries[id] || []).filter(function (x) { return x.id === mid; })[0];
+        return d ? reply(hookDeliveryPublic(d, true)) : fail(404, "not_found", "no delivery " + mid);
+      },
+      redeliver: function (id, mid) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id), d = (db.webhooks.deliveries[id] || []).filter(function (x) { return x.id === mid; })[0];
+        if (!w || !d) return fail(404, "not_found", "no delivery " + mid);
+        if (d.status === "pending" || d.status === "retrying") return fail(409, "webhook_delivery_pending", "Pengiriman ini masih berjalan.");
+        if (!(w.enabled && w.secret.set)) return fail(409, "webhook_inactive", "Nyalakan webhook ini sebelum mengirim ulang.");
+        d.status = "pending"; d.attempts = 0; d.finished_at = null; hookSend(w, d);
+        audit(me().user.email, "webhook.redelivered", "webhook/" + id, "pengiriman " + mid + " dikirim ulang");
+        return reply({ delivery: hookDeliveryPublic(d) });
+      }
+    };
+
     function fileList() { return Object.keys(db.files).sort().map(function (k) { var f = db.files[k], o = { path: f.path, kind: f.kind, layer: f.layer, lines: f.lines, sha: f.sha }; if (f.app) o.app = f.app; return o; }); }
     function prefixMatch(kind, q) { return !q || kind === q || kind.indexOf(q + ".") === 0 || kind.indexOf(q) === 0; }
 
@@ -740,6 +862,7 @@
       file: function (path) { var f = db.files[path]; return f ? reply({ path: f.path, kind: f.kind, layer: f.layer, text: f.text, parsed: f.parsed, sha: f.sha, source: f.source }) : fail(404, "not_found", "no metadata file " + path); },
       files: function () { return reply({ data: fileList() }); },
       subscribe: function (fn, models) { var l = { fn: fn, models: models }; listeners.push(l); startStream(); return function () { listeners = listeners.filter(function (x) { return x !== l; }); if (!listeners.length && timer) { clearInterval(timer); timer = null; } }; },
+      webhooks: hooks,
       setRole: function (r) { db.role = r; emit("session", { role: r }); }
     };
   }
@@ -898,6 +1021,16 @@
 
       /** GET /api/v1/trash → {data, next, retention_days}: deleted records in Sampah the caller may see (contract 0104). */
       trash: pick(function (q) { return get("/api/v1/trash" + qs(q || { limit: 100 })); }, function () { return demo.trash(); }),
+      /* outbound webhooks (contract 0092): owner only; secret_value appears only in the answer that made the secret */
+      webhooks: pick(function () { return get("/api/v1/webhooks"); }, function () { return demo.webhooks.list(); }),
+      createWebhook: pick(function (body) { return post("/api/v1/webhooks", body); }, function (body) { return demo.webhooks.create(body); }),
+      patchWebhook: pick(function (id, body) { return http("PATCH", "/api/v1/webhooks/" + encodeURIComponent(id), body); }, function (id, body) { return demo.webhooks.patch(id, body); }),
+      deleteWebhook: pick(function (id) { return http("DELETE", "/api/v1/webhooks/" + encodeURIComponent(id)); }, function (id) { return demo.webhooks.remove(id); }),
+      rotateWebhookSecret: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/secret"); }, function (id) { return demo.webhooks.rotate(id); }),
+      testWebhook: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/test"); }, function (id) { return demo.webhooks.test(id); }),
+      webhookDeliveries: pick(function (id) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries?limit=100").then(list); }, function (id) { return demo.webhooks.deliveries(id).then(list); }),
+      webhookDelivery: pick(function (id, msg) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries/" + encodeURIComponent(msg)); }, function (id, msg) { return demo.webhooks.delivery(id, msg); }),
+      redeliverWebhook: pick(function (id, msg) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries/" + encodeURIComponent(msg) + "/redeliver"); }, function (id, msg) { return demo.webhooks.redeliver(id, msg); }),
 
       /* change sets */
       changesets: pick(function () { return get("/api/v1/changesets").then(list); }, function () { return demo.changesets().then(list); }),

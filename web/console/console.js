@@ -220,6 +220,7 @@
     { id: "ringkasan", label: "Ringkasan", icon: "dashboard", group: "Ikhtisar" },
     { id: "system", label: "Kapabilitas sistem", icon: "settings", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "connectors", label: "Konektor", icon: "plug", group: "Lapis 3 · Integrasi" },
+    { id: "webhooks", label: "Webhook keluar", icon: "send", group: "Lapis 3 · Integrasi" },
     { id: "orgs", label: "Organisasi & member", icon: "building", group: "Lapis 4 · Organisasi" },
     { id: "apps", label: "App & model", icon: "apps", group: "Lapis 5 · Aplikasi" },
     { id: "processes", label: "Proses", icon: "time", group: "Lapis 5 · Aplikasi" },
@@ -1517,6 +1518,211 @@
           " Catatan di awal berkas ikut disimpan; catatan di antara pasangan kolom tidak."),
         h(DiffView, { path: d.site_path, before: d.site_file ? d.text : "", after: text, showPath: true })));
   }
+  /* ================================================================ Webhook keluar (contract 0092) */
+  /* Signed POSTs of record events to the systems a business runs. Owner only. The secret is shown once, right after
+     it is made; the Console never gets it back. */
+  var HOOK_OPS = { created: "dibuat", updated: "diubah", submitted: "diajukan", cancelled: "dibatalkan", deleted: "dihapus", "*": "semua kejadian" };
+  var DELIVERY = { pending: ["info", "Menunggu"], retrying: ["warn", "Dicoba ulang"], delivered: ["ok", "Terkirim"], failed: ["bad", "Gagal"], skipped: ["default", "Dilewati"], simulated: ["new", "Simulasi"] };
+  function deliveryLoz(s) { var x = DELIVERY[s] || ["default", s]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
+  function hookState(w) {
+    if (w.source === "site" && w.declared === false) return ["default", "Deklarasi dihapus"];
+    if (!w.secret || !w.secret.set) return ["warn", w.source === "site" ? "Belum diaktifkan" : "Belum ada rahasia"];
+    if (!w.enabled) return w.disabled_reason === "failures" ? ["bad", "Dimatikan otomatis"] : ["default", "Mati"];
+    return ["ok", "Aktif"];
+  }
+  /* the secret of a webhook just made, held in memory only until its detail shows it once (the route change remounts
+     the screen, so component state would lose it) */
+  var freshHookSecret = null;
+  function hookLoz(w) { var x = hookState(w); return h(R.Lozenge, { tone: x[0], bold: x[0] === "bad" }, x[1]); }
+  function hookHost(u) { return String(u || "").replace(/^https:\/\//, "").replace(/[/?].*$/, ""); }
+  function eventLabel(e, cat) {
+    if (/^custom:/.test(e)) return "Kejadian flow " + e.slice(7);
+    var i = e.lastIndexOf("."), m = e.slice(0, i), op = e.slice(i + 1);
+    var mm = ((cat || {}).models || []).filter(function (x) { return x.name === m; })[0];
+    return (mm ? mm.label : m) + " " + (HOOK_OPS[op] || op);
+  }
+  function eventOptions(cat) {
+    var out = [];
+    ((cat || {}).models || []).forEach(function (m) {
+      out.push({ value: m.name + ".*", label: m.label + ": " + HOOK_OPS["*"], hint: m.name + ".*" });
+      (m.ops || []).forEach(function (op) { out.push({ value: m.name + "." + op, label: m.label + " " + HOOK_OPS[op], hint: m.name + "." + op }); });
+    });
+    ((cat || {}).custom || []).forEach(function (c) { out.push({ value: c.event, label: "Kejadian flow " + c.name, hint: c.event + " · " + (c.flows || []).join(", ") }); });
+    return out;
+  }
+  function apiErrors(e) { var b = e && e.body; return (b && b.errors) || []; }
+  function fieldError(e, f) { var x = apiErrors(e).filter(function (it) { return it.field === f || String(it.field).indexOf(f + "/") === 0; })[0]; return x ? x.message : null; }
+
+  /* The secret, once: a code block, a copy button and the warning. */
+  function SecretOnce(p) {
+    var cs = useState(false), copied = cs[0], setCopied = cs[1];
+    function copy() {
+      var done = function () { setCopied(true); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p.secret).then(done, done); else done();
+    }
+    return h(R.Alert, { tone: "warn", title: "Simpan rahasia ini sekarang" },
+      "Rahasia penanda tangan hanya ditampilkan sekali. Simpan di sistem penerima untuk memeriksa header webhook-signature. Kalau hilang, buat rahasia baru.",
+      h("div", { className: "cn-secret" }, h("code", { "aria-label": "Rahasia webhook" }, p.secret),
+        h(R.Button, { size: "sm", icon: copied ? "check" : "copy", onClick: copy }, copied ? "Tersalin" : "Salin")),
+      p.previous ? h("p", { className: "cn-note" }, "Rahasia lama masih ikut menandatangani sampai " + dt(p.previous) + ", jadi penerima sempat berganti.") : null);
+  }
+
+  function WebhookForm(p) {
+    var cat = p.catalogue, roles = (p.roles || []).filter(function (r) { return r !== "owner"; });
+    var ls = useState(""), label = ls[0], setLabel = ls[1], us = useState(""), url = us[0], setUrl = us[1];
+    var es = useState([]), events = es[0], setEvents = es[1], fs = useState(""), filter = fs[0], setFilter = fs[1];
+    var rs = useState(roles[0] || "owner"), role = rs[0], setRole = rs[1], ns = useState("60"), rate = ns[0], setRate = ns[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1], ers = useState(null), err = ers[0], setErr = ers[1];
+    var roleOpts = roles.map(function (r) { return { value: r, label: (ROLE_LABEL[r] || r) + " (" + r + ")" }; }).concat([{ value: "owner", label: "Pemilik: semua field ikut terkirim" }]);
+    function submit(e) {
+      e.preventDefault(); setBusy(true); setErr(null);
+      var body = { label: label.trim() || undefined, url: url.trim(), events: events, role: role, filter: filter.trim() || undefined, rate_per_minute: Number(rate) || 60 };
+      api.createWebhook(body).then(function (w) { setBusy(false); p.onCreated(w); }, function (x) { setBusy(false); setErr(x); });
+    }
+    var general = err && !apiErrors(err).length ? (err.code === "secrets_key_missing" ? "Kernel ini belum punya kunci induk (RANGKA_MASTER_KEY), jadi rahasia webhook tidak bisa disimpan." : err.message) : null;
+    return h("form", { className: "cn-hook-form", onSubmit: submit, autoComplete: "off", noValidate: true },
+      general ? h(R.Alert, { tone: "bad", title: "Webhook belum dibuat" }, general) : null,
+      h(R.Field, { label: "Nama", value: label, maxLength: 80, placeholder: "Gudang pusat", hint: "Untuk dikenali di daftar. Kosong: nama host penerima.", onChange: function (e) { setLabel(e.target.value); } }),
+      h(R.Field, { label: "Alamat penerima", required: true, type: "url", inputMode: "url", value: url, placeholder: "https://sistem-anda.contoh.id/rangka", error: fieldError(err, "url"),
+        hint: "Wajib https dan nama domain (bukan alamat IP). Isi query (?token=…) disembunyikan di log.", onChange: function (e) { setUrl(e.target.value); } }),
+      h(R.MultiSelect, { label: "Kejadian", value: events, options: eventOptions(cat), placeholder: "Pilih kejadian yang dikirim…", onChange: setEvents }),
+      fieldError(err, "events") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "events")) : null,
+      h(R.NativeSelect, { label: "Izin data", value: role, options: roleOpts, onChange: function (e) { setRole(e.target.value); } }),
+      h("p", { className: "cn-note" }, "Webhook hanya mengirim record yang boleh dibaca peran ini, tanpa field yang disembunyikan darinya."),
+      fieldError(err, "role") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "role")) : null,
+      h(R.Field, { label: "Filter (opsional)", value: filter, placeholder: "outlet == 'OUT-01' && grand_total >= 1000000", error: fieldError(err, "filter"),
+        hint: "Ekspresi atas field record. Tanpa pemanggilan fungsi, paling panjang 1.000 karakter.", onChange: function (e) { setFilter(e.target.value); } }),
+      h(R.Field, { label: "Batas per menit", numeric: true, value: rate, error: fieldError(err, "rate_per_minute"), hint: "1 sampai 600 pengiriman per menit.", onChange: function (e) { setRate(e.target.value.replace(/[^0-9]/g, "")); } }),
+      h("div", { className: "cn-hook-acts" },
+        h(R.Button, { variant: "primary", type: "submit", icon: "send", disabled: busy || !url.trim() || !events.length }, busy ? "Membuat…" : "Buat webhook"),
+        h(R.Button, { variant: "quiet", onClick: p.onCancel }, "Batal")));
+  }
+
+  var VERIFY_SNIPPET = [
+    "import base64, hashlib, hmac, time",
+    "",
+    "def verify(secret, headers, body, tolerance=300):",
+    "    msg_id, ts = headers['webhook-id'], headers['webhook-timestamp']",
+    "    if abs(time.time() - int(ts)) > tolerance:",
+    "        return False",
+    "    key = base64.b64decode(secret.removeprefix('whsec_'))",
+    "    signed = f'{msg_id}.{ts}.'.encode() + body",
+    "    want = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()",
+    "    return any(s.startswith('v1,') and hmac.compare_digest(s[3:], want)",
+    "               for s in headers['webhook-signature'].split(' '))"].join("\n");
+
+  function DeliveryDetail(p) {
+    var d = useLoad(function () { return api.webhookDelivery(p.hook.id, p.id); }, [p.id, p.rev]);
+    var x = d.data || {};
+    if (d.error) return h(ErrorBox, { error: d.error, onRetry: d.reload });
+    if (!d.data) return h(Loading, { lines: 3 });
+    var finished = ["delivered", "failed", "skipped", "simulated"].indexOf(x.status) >= 0;
+    return h("div", { className: "cn-stackv" },
+      h(R.Descriptions, { column: 2, items: [["Id (kunci idempoten)", mono(x.id)], ["Kejadian", mono(x.type)], ["Status", deliveryLoz(x.status)], ["Percobaan", num(x.attempts)],
+        ["Waktu kejadian", dt(x.event_at)], ["Selesai", x.finished_at ? dt(x.finished_at) : x.next_at ? "Dicoba lagi " + rel(x.next_at) : "—"]] }),
+      miniTable(["Waktu", "Hasil", "Kode", "Lama", "Keterangan"], (x.attempt_log || []).map(function (a) {
+        return [h("span", { className: "cn-nowrap", title: dt(a.at) }, hm(a.at)), deliveryLoz(a.status), a.code || "—", a.ms != null ? num(a.ms) + " ms" : "—", a.error || "—"];
+      }), "Belum ada percobaan"),
+      x.last_response ? h("div", null, h("b", { className: "cn-sub" }, "Jawaban terakhir penerima (1 KB pertama, rahasia disamarkan)"), h("pre", { className: "cn-pre", tabIndex: 0 }, x.last_response)) : null,
+      h("div", null, h("b", { className: "cn-sub" }, "Isi yang dikirim"), h("pre", { className: "cn-pre", tabIndex: 0 }, JSON.stringify(x.body, null, 2))),
+      finished && !x.test ? h("div", { className: "cn-hook-acts" }, h(R.Button, { size: "sm", icon: "repeat", disabled: p.busy || !p.hook.active, onClick: function () { p.onRedeliver(x.id); } }, "Kirim ulang"),
+        p.hook.active ? null : h("span", { className: "cn-muted" }, "Nyalakan webhook dulu untuk mengirim ulang.")) : null);
+  }
+
+  function WebhookDetail(p) {
+    var ctx = p.ctx, w = p.hook;
+    var rv = useState(0), rev = rv[0], setRev = rv[1];
+    var dl = useLoad(function () { return api.webhookDeliveries(w.id); }, [w.id, rev]);
+    var os = useState(null), openD = os[0], setOpenD = os[1], bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var ss = useState(null), secret = ss[0], setSecret = ss[1], dg = useState(null), dlg = dg[0], setDlg = dg[1];
+    useEffect(function () {
+      if (freshHookSecret && freshHookSecret.id === w.id) { setSecret({ value: freshHookSecret.value }); freshHookSecret = null; }
+    }, [w.id]);
+    // a delivery that is still running is polled until it ends
+    useEffect(function () {
+      var running = (dl.data || []).some(function (d) { return d.status === "pending" || d.status === "retrying"; });
+      if (!running) return;
+      var t = setTimeout(function () { setRev(function (x) { return x + 1; }); }, 2500);
+      return function () { clearTimeout(t); };
+    }, [dl.data]);
+    function act(promise, ok, after) {
+      setBusy(true);
+      return promise.then(function (r) { setBusy(false); if (ok) ctx.toast("ok", ok); if (after) after(r); p.onChanged(); setRev(function (x) { return x + 1; }); },
+        function (e) { setBusy(false); ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message); });
+    }
+    var declared = w.source === "site";
+    var st = hookState(w);
+    var dialog = null;
+    if (dlg === "rotate") dialog = h(R.Dialog, { variant: "confirm", icon: "key", title: w.secret && w.secret.set ? "Ganti rahasia?" : "Buat rahasia?", confirmLabel: w.secret && w.secret.set ? "Ganti rahasia" : "Buat rahasia",
+      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.rotateWebhookSecret(w.id), null, function (r) { setSecret({ value: r.secret_value, previous: r.previous_valid_until }); }); } },
+      w.secret && w.secret.set ? "Rahasia baru langsung dipakai. Rahasia lama masih ikut menandatangani selama 24 jam supaya penerima sempat berganti." : "Webhook mulai mengirim setelah rahasianya dibuat. Rahasia hanya ditampilkan sekali.");
+    if (dlg === "delete") dialog = h(R.Dialog, { variant: "danger", icon: "delete", title: "Hapus webhook ini?", confirmLabel: "Hapus",
+      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.deleteWebhook(w.id), "Webhook dihapus", function () { p.onClose(); }); } },
+      "Log pengirimannya ikut terhapus. Sistem penerima tidak akan menerima kejadian lagi.");
+    var deliveries = dl.data || [];
+    return h(R.Drawer, { title: w.label || w.name || w.id, subtitle: hookHost(w.url) + (declared ? " · system.rk" : ""), icon: "send", wide: true, onClose: p.onClose, headerActions: hookLoz(w) },
+      secret ? h(R.DrawerSection, null, h(SecretOnce, { secret: secret.value, previous: secret.previous })) : null,
+      st[1] === "Dimatikan otomatis" ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Dimatikan setelah " + num(w.consecutive_failures) + " pengiriman gagal berturut-turut" },
+        "Periksa alamat penerima dan jawabannya di log di bawah, lalu nyalakan lagi. Pengiriman yang gagal bisa dikirim ulang.")) : null,
+      h(R.DrawerSection, { title: "Pengaturan" },
+        h(R.Descriptions, { column: 2, items: [["Alamat penerima", mono(w.url)], ["Sumber", declared ? "system.rk (lewat change set)" : "Dibuat pemilik"],
+          ["Izin data", w.role === "owner" ? "Pemilik: semua field" : (ROLE_LABEL[w.role] || w.role) + " (" + w.role + ")"], ["Batas", num(w.rate_per_minute) + " per menit"],
+          ["Filter", w.filter ? mono(w.filter) : "Tanpa filter"], ["Rahasia", w.secret && w.secret.set ? "Dibuat " + dt(w.secret.created_at) : "Belum ada"]] }),
+        h("div", { className: "cn-chips", style: { margin: "12px 0" }, "aria-label": "Kejadian" }, (w.events || []).map(function (e) { return h("span", { key: e, className: "cn-chip", title: e }, eventLabel(e, p.catalogue)); })),
+        h("div", { className: "cn-hook-acts" },
+          w.secret && w.secret.set ? h(R.Button, { size: "sm", icon: "send", disabled: busy, onClick: function () { act(api.testWebhook(w.id), "Pengiriman uji dijadwalkan"); } }, "Kirim uji") : null,
+          w.enabled ? h(R.Button, { size: "sm", disabled: busy, onClick: function () { act(api.patchWebhook(w.id, { enabled: false }), "Webhook dimatikan"); } }, "Matikan")
+            : h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.patchWebhook(w.id, { enabled: true }), "Webhook dinyalakan"); } }, "Nyalakan"),
+          h(R.Button, { size: "sm", icon: "key", disabled: busy || (declared && w.declared === false), onClick: function () { setDlg("rotate"); } }, w.secret && w.secret.set ? "Ganti rahasia" : declared ? "Aktifkan (buat rahasia)" : "Buat rahasia"),
+          declared ? null : h(R.Button, { size: "sm", variant: "quiet", icon: "delete", disabled: busy, onClick: function () { setDlg("delete"); } }, "Hapus")),
+        declared ? h("p", { className: "cn-note" }, "Alamat, kejadian, filter dan izin webhook ini ada di system.rk; ubah lewat change set. Di sini hanya menyalakan, mematikan dan membuat rahasia.") : null),
+      h(R.DrawerSection, { title: "Log pengiriman" },
+        dl.error ? h(ErrorBox, { error: dl.error, onRetry: dl.reload }) : !dl.data ? h(Loading, { lines: 3 }) :
+          deliveries.length ? h(R.Table, { card: false, searchPlaceholder: "Cari pengiriman…", rows: deliveries.map(function (d) { return Object.assign({}, d, { id: d.id }); }), onOpen: function (r) { setOpenD(openD === r.id ? null : r.id); },
+            columns: [{ key: "created_at", label: "Waktu", render: function (v) { return h("span", { className: "cn-nowrap", title: dt(v) }, rel(v)); } },
+              { key: "type", label: "Kejadian", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, r.test ? "Uji" : eventLabel(v, p.catalogue)), h("small", null, mono(r.record || r.id))); } },
+              { key: "status", label: "Status", render: function (v) { return deliveryLoz(v); } },
+              { key: "attempts", label: "Percobaan", numeric: true, render: function (v) { return num(v); } },
+              { key: "last_code", label: "Kode", render: function (v, r) { return v ? mono(String(v)) : r.last_error ? h("span", { className: "cn-muted", title: r.last_error }, "—") : "—"; } }] })
+            : h("p", { className: "cn-empty-line" }, w.active ? "Belum ada pengiriman. Kirim uji untuk memeriksa penerima." : "Belum ada pengiriman."),
+        openD ? h("div", { className: "cn-stackv", style: { marginTop: "12px" } }, h("b", { className: "cn-sub" }, "Pengiriman " + openD),
+          h(DeliveryDetail, { hook: w, id: openD, rev: rev, busy: busy, onRedeliver: function (id) { act(api.redeliverWebhook(w.id, id), "Dikirim ulang dengan id yang sama"); } })) : null),
+      h(R.DrawerSection, { title: "Memeriksa tanda tangan di penerima" },
+        h("p", { className: "cn-note" }, "Setiap POST membawa header webhook-id, webhook-timestamp dan webhook-signature (Standard Webhooks v1). Hitung HMAC-SHA256 atas id.timestamp.isi mentah dengan rahasia, tolak timestamp yang selisihnya lebih dari 5 menit, dan buang id yang sudah pernah diproses. Urutan pengiriman tidak dijamin."),
+        h("pre", { className: "cn-pre", tabIndex: 0, "aria-label": "Contoh verifikasi Python" }, VERIFY_SNIPPET)),
+      dialog);
+  }
+
+  function WebhooksScreen(ctx) {
+    var list = useLoad(function () { return api.webhooks(); }, [ctx.csRev, ((ctx.me || {}).roles || []).join(",")]);
+    var open = ctx.route.parts[0] || null;
+    var cs = useState(false), creating = cs[0], setCreating = cs[1];
+    var data = list.data || {}, hooks = data.data || [];
+    var cur = open ? hooks.filter(function (w) { return w.id === open; })[0] : null;
+    var head = h(R.PageHeader, { title: "Webhook keluar", breadcrumb: ["Rangka Console", "Lapis 3", "Webhook keluar"], onNavigate: function () {},
+      subtitle: "Kirim kejadian record (dibuat, diubah, diajukan, dibatalkan, dihapus) ke sistem lain sebagai POST bertanda tangan, tanpa menulis konektor",
+      actions: list.error ? null : h(R.Button, { variant: "primary", icon: "add", onClick: function () { setCreating(true); } }, "Buat webhook") });
+    var body;
+    if (list.error && list.error.status === 403) body = h(R.Alert, { tone: "warn", title: "Hanya pemilik usaha" }, "Webhook keluar mengirim data ke luar, jadi hanya pemilik usaha yang bisa melihat dan mengaturnya.");
+    else if (list.error) body = h(ErrorBox, { error: list.error, onRetry: list.reload });
+    else if (!list.data) body = h(Loading);
+    else body = h(React.Fragment, null,
+      data.secrets_ready === false ? h(R.Alert, { tone: "warn", title: "Kernel belum punya kunci induk" }, "Rahasia webhook disimpan terenkripsi dengan kunci induk (RANGKA_MASTER_KEY). Tanpa kunci itu webhook baru tidak bisa dibuat.") : null,
+      hooks.length ? h(R.Table, { card: false, searchPlaceholder: "Cari webhook…", rows: hooks, onOpen: function (r) { ctx.nav("/webhooks/" + r.id); },
+        columns: [{ key: "label", label: "Webhook", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v || r.name || r.id), h("small", null, mono(hookHost(r.url)), r.source === "site" ? " · system.rk" : "")); } },
+          { key: "events", label: "Kejadian", render: function (v) { return (v || []).length === 1 ? eventLabel(v[0], data.catalogue) : num((v || []).length) + " kejadian"; } },
+          { key: "role", label: "Izin data", render: function (v) { return v === "owner" ? "Pemilik" : ROLE_LABEL[v] || v; } },
+          { key: "enabled", label: "Status", render: function (v, r) { return hookLoz(r); } },
+          { key: "last_delivery", label: "Pengiriman terakhir", render: function (v) { return v ? h("span", { className: "cn-chips" }, deliveryLoz(v.status), h("span", { className: "cn-nowrap", title: dt(v.at) }, rel(v.at))) : "Belum ada"; } }] })
+        : h(R.EmptyState, { title: "Belum ada webhook keluar", actions: h(R.Button, { variant: "primary", icon: "add", onClick: function () { setCreating(true); } }, "Buat webhook") },
+            "Webhook mengirim record yang dipilih ke alamat https sistem lain setiap kali dibuat, diubah, diajukan, dibatalkan atau dihapus. Setiap kiriman ditandatangani dan dicoba ulang kalau gagal."));
+    return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, body),
+      creating ? h(R.Drawer, { title: "Buat webhook keluar", subtitle: "Rahasia penanda tangan ditampilkan sekali setelah dibuat", icon: "send", wide: true, onClose: function () { setCreating(false); } },
+        h(R.DrawerSection, null, h(WebhookForm, { catalogue: data.catalogue, roles: data.roles, onCancel: function () { setCreating(false); },
+          onCreated: function (w) { setCreating(false); freshHookSecret = { id: w.id, value: w.secret_value }; list.reload(); ctx.nav("/webhooks/" + w.id); ctx.toast("ok", "Webhook dibuat", w.label); } }))) : null,
+      cur ? h(WebhookDetail, { key: cur.id, ctx: ctx, hook: cur, catalogue: data.catalogue,
+        onClose: function () { freshHookSecret = null; ctx.nav("/webhooks"); }, onChanged: list.reload }) : null);
+  }
   /* ================================================================ Organisations */
   function effectivePlan(features, name) {
     var plans = (features || {}).plans || [], by = {}; plans.forEach(function (p) { by[p.name] = p; });
@@ -1803,6 +2009,7 @@
     if (screen === "system") body = h(SystemScreen, ctx);
     else if (screen === "connectors") body = h(ConnectorsScreen, ctx);
     else if (screen === "mappings") body = h(MappingsScreen, ctx);
+    else if (screen === "webhooks") body = h(WebhooksScreen, ctx);
     else if (screen === "orgs") body = h(OrgsScreen, ctx);
     else if (screen === "apps") body = h(AppsScreen, ctx);
     else if (screen === "processes") body = h(ProcessesScreen, ctx);

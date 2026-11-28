@@ -86,6 +86,16 @@ removed on sign-out. Never in demo mode.
   Kesehatan section gives the reason, last success and error, 24-hour and 7-day windows with latency, webhooks, polls,
   the provider's limit with the 24-hour peak, the queue and the recent errors. A 403 or a 404 (older kernel) falls back to
   the `/system/status` counts; other failures are said above the table.
+
+- **Webhook keluar** (`#/webhooks`, `#/webhooks/<id>`; Lapis 3, contract 0092): owner only. The subscriptions (made
+  here or declared in `system.rk` `webhooks:`) with status (Aktif, Mati, Dimatikan otomatis, Belum diaktifkan) and the
+  last delivery. **Buat webhook**: name, https URL, events (searchable list of model × op and the flows' `emit`
+  events), the role whose permissions shape the payload, an optional filter and a rate; the signing secret is shown
+  once, with Salin. Per subscription: settings, Kirim uji, Nyalakan/Matikan, Ganti rahasia (or Aktifkan for a declared
+  one), Hapus, the delivery log (attempts, codes, the body sent, the scrubbed answer, Kirim ulang) and a Python
+  verification snippet. Demo mode simulates two subscriptions and a receiver. Adapter: `api.webhooks / createWebhook /
+  patchWebhook / deleteWebhook / rotateWebhookSecret / testWebhook / webhookDeliveries / webhookDelivery /
+  redeliverWebhook`.
 - **Organisasi & member** (`#/orgs/<id>`): plan from `features.rk` (with `extends`), limit usage bars, capabilities,
   `config.rk` defaults, members with roles and 2FA.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),

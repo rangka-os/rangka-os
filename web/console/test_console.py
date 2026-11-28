@@ -39,7 +39,7 @@ BASE = f"http://127.0.0.1:{port}/console/index.html"
 
 REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.production.min.js"),
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
-ROUTES = ["ringkasan", "system", "system/source", "connectors", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
+ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []
@@ -419,6 +419,72 @@ with sync_playwright() as pw:
         fail(f"consent return: {page.evaluate('location.href')}")
     if errs:
         fail(f"consent return: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1d. Webhook keluar (contract 0092): create one (the secret shows once), send a test, open a delivery, turn it off;
+    #     a declared one activates with its secret; a non-owner gets the owner-only notice; at both widths
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/webhooks")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        txt = page.locator(".cn-main").inner_text()
+        if "Gudang pusat" not in txt or "Belum diaktifkan" not in txt:
+            fail(f"{width} webhooks: list {txt[:200]!r}")
+        page.get_by_role("button", name="Buat webhook").first.click()
+        page.wait_for_selector(".rk-drawer form", timeout=5000)
+        dw = page.locator(".rk-drawer")
+        dw.get_by_label("Nama").fill("Gudang uji")
+        dw.get_by_label("Alamat penerima").fill("http://10.0.0.5/x")
+        dw.locator(".rk-select-btn").first.click()
+        page.locator(".rk-pop-search input").fill("Faktur penjualan diajukan")
+        page.locator(".rk-pop .rk-opt").first.click()
+        page.keyboard.press("Escape")
+        dw.get_by_role("button", name="Buat webhook").click()
+        page.wait_for_selector(".rk-field-error", timeout=5000)  # http and an IP address are refused at the field
+        dw.get_by_label("Alamat penerima").fill("https://hook.contoh.id/rangka?token=abc")
+        dw.get_by_role("button", name="Buat webhook").click()
+        page.wait_for_selector(".cn-secret code", timeout=5000)
+        secret = page.locator(".cn-secret code").inner_text()
+        if not secret.startswith("whsec_"):
+            fail(f"{width} webhooks: secret {secret!r}")
+        if "token=abc" in page.locator(".rk-drawer").inner_text():
+            fail(f"{width} webhooks: URL query shown in the clear")
+        page.get_by_role("button", name="Kirim uji").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('Terkirim')", timeout=8000)
+        page.locator(".rk-drawer .rk-table tbody tr").first.click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('webhook:test')", timeout=5000)
+        page.get_by_role("button", name="Matikan").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('Nyalakan')", timeout=5000)
+        # close and reopen: the secret is never shown again
+        page.get_by_role("button", name="Tutup").first.click()
+        page.locator(".rk-table tbody tr", has_text="Gudang uji").first.click()
+        page.wait_for_selector(".rk-drawer", timeout=5000)
+        if page.locator(".cn-secret code").count():
+            fail(f"{width} webhooks: the secret shows twice")
+        page.get_by_role("button", name="Tutup").first.click()
+        page.locator(".rk-table tbody tr", has_text="Gudang data harian").first.click()
+        page.get_by_role("button", name="Aktifkan (buat rahasia)").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Buat rahasia").click()
+        page.wait_for_selector(".cn-secret code", timeout=5000)
+        if page.locator(".rk-drawer").get_by_role("button", name="Hapus").count():
+            fail(f"{width} webhooks: a declared webhook offers Hapus")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} webhooks drawer: overflow {ov}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"webhooks-{width}.png"))
+        if errs:
+            fail(f"{width} webhooks: console errors {errs[:3]}")
+        ctx.close()
+    ctx, page, errs = new_page(browser, 1440, "light")  # only the owner: a sales manager sees why, and no Buat webhook
+    page.goto(BASE + "?demo=1#/webhooks")
+    page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+    page.locator(".cn-demo-note .rk-seg button", has_text="Manajer sales").click()
+    page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
+    if page.get_by_role("button", name="Buat webhook").count():
+        fail("webhooks: Buat webhook offered to a sales manager")
+    if errs:
+        fail(f"webhooks non-owner: console errors {errs[:3]}")
     ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo

@@ -159,7 +159,7 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &parsed) != nil {
 		parsed = text
 	}
-	out := mapOutput(a, parsed)
+	out := mapOutput(a, parsed, answerMeta(resp.StatusCode, resp.Header, resp.Request.URL))
 	out = req.scrub.Value(out).(map[string]any)
 	data := map[string]any{"action": action, "status": resp.StatusCode, "output": out}
 	if isTesting(ctx) { // the test endpoint audits connector.test; the answer stays out of the audit (contract 0033 §3)
@@ -281,8 +281,10 @@ func cut(s string) string {
 	return s
 }
 
-// mapOutput reads output: (name → CEL over the answer's fields); without output: the whole answer is kept.
-func mapOutput(a map[string]any, parsed any) map[string]any {
+// mapOutput reads output: (name → CEL over the answer's fields, response, and http: the answer's status and headers,
+// contract 0087 §2); without output: the whole answer is kept. http (nil for a mail action) wins over a body field of
+// that name, which stays readable as response.http.
+func mapOutput(a map[string]any, parsed any, httpMeta map[string]any) map[string]any {
 	spec := meta.AsMap(a["output"])
 	obj := meta.AsMap(parsed)
 	if len(spec) == 0 {
@@ -294,6 +296,9 @@ func mapOutput(a map[string]any, parsed any) map[string]any {
 	vars := map[string]any{"response": parsed}
 	for k, v := range obj {
 		vars[k] = v
+	}
+	if httpMeta != nil {
+		vars["http"] = httpMeta
 	}
 	out := map[string]any{}
 	for k, x := range spec {

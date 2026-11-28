@@ -260,7 +260,7 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 	if err != nil {
 		return nil, rt.failMail(ctx, org, connector, action, setup, err)
 	}
-	out = setup.scrub.Value(mapOutput(a, out)).(map[string]any)
+	out = setup.scrub.Value(mapOutput(a, out, nil)).(map[string]any)
 	summary := data["summary"]
 	delete(data, "summary")
 	data["action"] = action

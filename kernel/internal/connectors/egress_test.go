@@ -303,3 +303,22 @@ func TestEgressGuardRefusesUnknownTransport(t *testing.T) {
 		t.Fatalf("open policy: %v", err)
 	}
 }
+
+// Strict is public-only even on an open platform policy (contract 0098 §4), and keeps the platform's allow-list.
+func TestEgressStrictGuard(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201) }))
+	defer srv.Close()
+	open := Egress{}
+	if open.Guard(srv.Client()) != srv.Client() || open.Strict().Allowed(net.ParseIP("127.0.0.1")) {
+		t.Fatal("open policy: Guard should pass the client, Strict should refuse loopback")
+	}
+	if _, err := open.Strict().Guard(srv.Client()).Get(srv.URL); err == nil || !errors.Is(err, ErrEgressRefused) {
+		t.Fatalf("strict reached loopback: %v", err)
+	}
+	_, lo, _ := net.ParseCIDR("127.0.0.0/8")
+	res, err := Egress{Allow: []*net.IPNet{lo}}.Strict().Guard(srv.Client()).Get(srv.URL)
+	if err != nil || res.StatusCode != 201 {
+		t.Fatalf("allow-listed loopback: %v", err)
+	}
+	res.Body.Close()
+}

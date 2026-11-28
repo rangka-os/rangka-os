@@ -270,3 +270,12 @@ func (o *OwnerClients) Client(base *http.Client, timeout time.Duration) *http.Cl
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
 }
+
+// Strict is the policy for URLs that people supply, not the operator (Web Push endpoints, contract 0098 §4): public
+// addresses only whatever RANGKA_CONNECTOR_EGRESS says, with RANGKA_CONNECTOR_EGRESS_ALLOW still honoured, as for a
+// company connector.
+func (e Egress) Strict() Egress { return e.forCompany() }
+
+// Guard returns c with a transport that dials through the policy (c itself when the policy is open). Call it once
+// per client: each call starts its own connection pool.
+func (e Egress) Guard(c *http.Client) *http.Client { return e.guard(c, &transportCache{}) }

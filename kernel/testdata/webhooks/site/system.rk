@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/system.json
+# Contract 0092: outbound webhooks declared for the site; each stays inactive until an org's owner creates its secret.
+db: {driver: postgres, url: '${DATABASE_URL}'}
+webhooks:
+  - name: gudang_pusat
+    label: Gudang pusat
+    url: https://wms.contoh.id/rangka/events?sumber=rangka
+    events: [deal.created, deal.updated, customer.*, custom:peluang_menang]
+    filter: "stage in ['won', 'lost'] && value >= 1000000 && has(record.customer) && deal_name != 'tes (jangan kirim)'"
+    role: sales_manager
+    rate_per_minute: 120
+  - name: gudang_data
+    url: https://data.contoh.id:8443/masuk
+    events: [deal.*]
+    role: owner

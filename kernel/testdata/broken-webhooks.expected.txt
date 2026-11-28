@@ -1,0 +1,24 @@
+../../broken-webhooks/site/flows/emit_rusak.rk:5:5  error  schema  steps/0  {'emit': 'Bukan-Nama', 'values': {'deal': 'string(event.name'}} is not valid under any of the given schemas
+../../broken-webhooks/site/flows/emit_rusak.rk:6:20  error  cel_syntax  steps/0/values/deal  unbalanced parentheses in `string(event.name`
+../../broken-webhooks/site/flows/emit_rusak.rk:8:20  error  cel_syntax  steps/1/values/deal  unbalanced parentheses in `string(event.name`
+../../broken-webhooks/site/system.rk:33:13  error  schema  webhooks/6/events  [] should be non-empty
+../../broken-webhooks/site/system.rk:35:22  error  schema  webhooks/6/rate_per_minute  1000 is greater than the maximum of 600
+../../broken-webhooks/site/system.rk:36:5  error  schema  webhooks/7  Additional properties are not allowed ('extra' was unexpected)
+../../broken-webhooks/site/system.rk:36:11  error  schema  webhooks/7/name  'Bukan_Nama' does not match '^[a-z][a-z0-9_]{0,39}$'
+../../broken-webhooks/site/system.rk:6:10  error  webhook_url_invalid  webhooks/0/url  webhook url must start with https:// (contract 0092 §1)
+../../broken-webhooks/site/system.rk:7:28  error  webhook_event_unknown  webhooks/0/events/1  event "deal.approved" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>
+../../broken-webhooks/site/system.rk:7:43  error  webhook_event_unknown  webhooks/0/events/2  event "dael.created": "dael" is not a model; did you mean "deal"?
+../../broken-webhooks/site/system.rk:7:57  error  webhook_event_unknown  webhooks/0/events/3  event "custom:Bad-Name" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>
+../../broken-webhooks/site/system.rk:7:74  error  webhook_event_unknown  webhooks/0/events/4  event "deal" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>
+../../broken-webhooks/site/system.rk:8:11  error  webhook_role_unknown  webhooks/0/role  role "sales_mgr" is not a role of any module or app; did you mean "sales_manager"?
+../../broken-webhooks/site/system.rk:9:13  error  webhook_filter_invalid  webhooks/0/filter  unbalanced parentheses in `deal_name.startsWith('A') && (value > 0`
+../../broken-webhooks/site/system.rk:10:11  error  webhook_duplicate  webhooks/1/name  webhook "http_saja" is declared twice; names are unique
+../../broken-webhooks/site/system.rk:11:10  error  webhook_url_invalid  webhooks/1/url  webhook url must not carry user info (user:password@) (contract 0092 §1)
+../../broken-webhooks/site/system.rk:14:13  error  webhook_filter_invalid  webhooks/1/filter  filter calls size(): webhook filters allow no function or method calls (contract 0092 §5)
+../../broken-webhooks/site/system.rk:16:10  error  webhook_url_invalid  webhooks/2/url  webhook url must name a DNS host, not an IP address (contract 0092 §1)
+../../broken-webhooks/site/system.rk:20:10  error  webhook_url_invalid  webhooks/3/url  webhook url must not point at localhost (contract 0092 §1)
+../../broken-webhooks/site/system.rk:24:10  error  webhook_url_invalid  webhooks/4/url  webhook url must not hold ${VAR}: every member can read it, and the body is signed instead (contract 0092 §1)
+../../broken-webhooks/site/system.rk:28:10  error  webhook_url_invalid  webhooks/5/url  webhook url must not have a fragment (#...) (contract 0092 §1)
+../../broken-webhooks/site/system.rk:32:10  error  webhook_url_invalid  webhooks/6/url  webhook url must name a DNS host, not an IP address (contract 0092 §1)
+
+22 error(s), 0 warning(s)

@@ -312,6 +312,39 @@
         },
         {
           "type": "object",
+          "title": "emit",
+          "description": "Offer a custom event to the org's outbound webhook subscriptions (contract 0092 §6). Sends nothing itself; a subscription to custom:<name> receives it.",
+          "required": [
+            "emit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "emit": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+              "description": "Event name; subscriptions name it custom:<name>"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "values": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "description": "field → CEL expression: the event's values (data.values in the payload). They leave the kernel, so the step is high risk in a change set."
+            }
+          }
+        },
+        {
+          "type": "object",
           "title": "if",
           "required": [
             "if",

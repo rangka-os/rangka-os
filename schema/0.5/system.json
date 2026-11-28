@@ -771,6 +771,64 @@
           "description": "https URL of index.json"
         }
       }
+    },
+    "webhooks": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Outbound webhooks declared for the site (contract 0092 §1): signed POSTs of record events to a system the business runs. Each one stays inactive in an org until that org's owner creates its secret in the Console. Never put a secret in url: every member can read this file.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "url",
+          "events",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "description": "Unique name; the subscription's id is site.<name>"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Shown in the Console"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "https:// and a DNS host name; no user info, fragment or ${VAR}"
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "<model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>"
+          },
+          "filter": {
+            "type": "string",
+            "description": "CEL over the redacted record without function or method calls, at most 1,000 characters (contract 0092 §5)"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "The role whose permissions shape the payload: events it may not read are not sent, fields hidden from it are dropped (contract 0092 §4)"
+          },
+          "rate_per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 60,
+            "description": "At most this many attempts per minute"
+          }
+        }
+      }
     }
   },
   "$defs": {

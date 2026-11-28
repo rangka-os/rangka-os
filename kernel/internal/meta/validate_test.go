@@ -548,6 +548,19 @@ func TestMapsSettings(t *testing.T) {
 	}
 }
 
+// Contract 0092: system.rk webhooks and the emit step. The valid site (two declarations, a site flow that emits) has
+// no problems; the broken one has every webhook code and the shapes the schema refuses.
+func TestWebhooksSettings(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/webhooks/site"}, nil, schema.Embedded())
+	if n := len(rep.All()); n != 0 {
+		t.Fatalf("problems: %+v", rep.All())
+	}
+}
+
+func TestBrokenWebhooksMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-webhooks.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-webhooks/site"})
+}
+
 func TestBrokenMapsMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-maps.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-maps/site"})
 	golden(t, "testdata/broken-maps-subdomains.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-maps/site-subdomains"})

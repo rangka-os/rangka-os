@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/system.json
+# Contract 0092: every webhook code, and the shapes the schema refuses.
+db: {driver: postgres, url: '${DATABASE_URL}'}
+webhooks:
+  - name: http_saja
+    url: http://wms.contoh.id/events
+    events: [deal.created, deal.approved, dael.created, custom:Bad-Name, deal]
+    role: sales_mgr
+    filter: "deal_name.startsWith('A') && (value > 0"
+  - name: http_saja
+    url: https://admin:rahasia@wms.contoh.id/events
+    events: [deal.*]
+    role: owner
+    filter: "size(deal_name) > 3"
+  - name: ip_literal
+    url: https://169.254.169.254/latest/meta-data
+    events: [deal.created]
+    role: owner
+  - name: localhost
+    url: https://api.localhost:8080/x
+    events: [deal.created]
+    role: owner
+  - name: rahasia_di_url
+    url: https://wms.contoh.id/${WMS_TOKEN}
+    events: [deal.created]
+    role: owner
+  - name: fragmen
+    url: "https://wms.contoh.id/x#bagian"
+    events: [deal.created]
+    role: owner
+  - name: ipv6
+    url: "https://[::1]/x"
+    events: []
+    role: owner
+    rate_per_minute: 1000
+  - name: Bukan_Nama
+    url: https://wms.contoh.id/x
+    events: [deal.created]
+    role: owner
+    extra: true

@@ -3046,6 +3046,98 @@ def check_maps(rep, sysdoc):
             rep.add("error", p, "maps/geocoder/rate_per_second", "maps_rate_limit", f"maps.geocoder.rate_per_second is {rate}: public Nominatim allows at most 1 request per second; lower it, or point maps.geocoder.url at your own Nominatim (contract 0072 §3)")
 
 
+# ---------- outbound webhooks (contract 0092 §12); mirrors kernel/internal/meta/validate_webhooks.go
+WEBHOOK_OPS = {"created", "updated", "submitted", "cancelled", "deleted"}
+WEBHOOK_FILTER_MAX = 1000
+WEBHOOK_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+WEBHOOK_QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+WEBHOOK_CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+
+def webhook_url_problem(u):
+    if not u.startswith("https://"):
+        return "must start with https://"
+    if any(c <= " " or c == "\x7f" for c in u):
+        return "must not contain spaces or control characters"
+    if "${" in u:
+        return "must not hold ${VAR}: every member can read it, and the body is signed instead"
+    if "#" in u:
+        return "must not have a fragment (#...)"
+    auth = re.split(r"[/?]", u[len("https://"):], maxsplit=1)[0]
+    if "@" in auth:
+        return "must not carry user info (user:password@)"
+    if auth.startswith("["):
+        return "must name a DNS host, not an IP address"
+    host = auth.split(":", 1)[0].lower()
+    if host == "":
+        return "has no host"
+    if re.fullmatch(r"[0-9.]+", host):
+        return "must name a DNS host, not an IP address"
+    if host == "localhost" or host.endswith(".localhost"):
+        return "must not point at localhost"
+    return ""
+
+
+def webhook_event_problem(ev, models):
+    bad = f'event "{ev}" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>'
+    if ev.startswith("custom:"):
+        return "" if WEBHOOK_NAME.match(ev[len("custom:"):]) else bad
+    i = ev.rfind(".")
+    if i <= 0:
+        return bad
+    model, op = ev[:i], ev[i + 1:]
+    if op != "*" and op not in WEBHOOK_OPS:
+        return bad
+    if model not in models:
+        return f'event "{ev}": "{model}" is not a model{suggest(model, sorted(models))}'
+    return ""
+
+
+def webhook_filter_problem(f):
+    if len(f) > WEBHOOK_FILTER_MAX:
+        return "filter is longer than 1,000 characters (contract 0092 §5)"
+    if f.count("(") != f.count(")"):
+        return f"unbalanced parentheses in `{f}`"
+    for m in WEBHOOK_CALL.finditer(WEBHOOK_QUOTED.sub("''", f)):
+        if m.group(1) not in ("has", "in"):
+            return f"filter calls {m.group(1)}(): webhook filters allow no function or method calls (contract 0092 §5)"
+    return ""
+
+
+def check_webhooks(rep, sysdoc, allmodels, apps):
+    """Contract 0092 §12: system.rk webhooks."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("webhooks"), list):
+        return
+    p = sysdoc[0]
+    roles = {"owner"}.union(*[a["roles"] for a in apps.values()])
+    seen = set()
+    for i, w in enumerate(sysdoc[1]["webhooks"]):
+        if not isinstance(w, dict):
+            continue
+        at = f"webhooks/{i}"
+        n = w.get("name")
+        if isinstance(n, str):
+            if n in seen:
+                rep.add("error", p, f"{at}/name", "webhook_duplicate", f'webhook "{n}" is declared twice; names are unique')
+            seen.add(n)
+        if isinstance(w.get("url"), str):
+            why = webhook_url_problem(w["url"])
+            if why:
+                rep.add("error", p, f"{at}/url", "webhook_url_invalid", f"webhook url {why} (contract 0092 §1)")
+        for j, e in enumerate(w.get("events") if isinstance(w.get("events"), list) else []):
+            if isinstance(e, str):
+                why = webhook_event_problem(e, allmodels)
+                if why:
+                    rep.add("error", p, f"{at}/events/{j}", "webhook_event_unknown", why)
+        r = w.get("role")
+        if isinstance(r, str) and r not in roles:
+            rep.add("error", p, f"{at}/role", "webhook_role_unknown", f'role "{r}" is not a role of any module or app{suggest(r, sorted(roles))}')
+        if isinstance(w.get("filter"), str):
+            why = webhook_filter_problem(w["filter"])
+            if why:
+                rep.add("error", p, f"{at}/filter", "webhook_filter_invalid", why)
+
+
 def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     # load (in this order, so syntax problems are reported the same way everywhere)
     flows, roles, conns, sdocs, overlays = {}, [], {}, {}, {}
@@ -3458,6 +3550,9 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
         if isinstance(st.get("set"), dict):
             for fk in sorted(st["set"]):
                 parens(rep, p, f"{w}/set/{fk}", st["set"][fk])
+        if isinstance(st.get("values"), dict):  # an emit step (contract 0092 §6)
+            for fk in sorted(st["values"]):
+                parens(rep, p, f"{w}/values/{fk}", st["values"][fk])
         for k in ("then", "else", "do"):
             check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on)
         if isinstance(st.get("do"), list):
@@ -3966,6 +4061,7 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
     check_notify_email(rep, sdocs.get("system.rk"))
     check_oauth_apps(rep, sdocs.get("system.rk"), conns)
     check_maps(rep, sdocs.get("system.rk"))
+    check_webhooks(rep, sdocs.get("system.rk"), allmodels, apps)
     themes = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("themes/")}
     layouts = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("layouts/")}
     config = sdocs.get("config.rk", (None, {}))

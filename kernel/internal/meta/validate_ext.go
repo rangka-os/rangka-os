@@ -326,6 +326,11 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.parens(p, w+"/set/"+fk, set[fk])
 			}
 		}
+		if vals, ok := st["values"].(map[string]any); ok { // an emit step (contract 0092 §6)
+			for _, fk := range sortedKeys(vals) {
+				v.parens(p, w+"/values/"+fk, vals[fk])
+			}
+		}
 		for _, k := range []string{"then", "else", "do"} {
 			v.steps(p, w+"/"+k, st[k], all)
 		}
@@ -475,6 +480,7 @@ func (v *validator) site(all map[string]vis) {
 	v.notifyEmail()
 	v.oauthApps()
 	v.mapsSettings()
+	v.webhooks(all)
 	apps := v.reg.App
 	var appNames []string // apps and 0.4 units: what plans and config.apps name
 	for _, a := range v.reg.Apps {

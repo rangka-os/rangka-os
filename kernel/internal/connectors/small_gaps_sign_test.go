@@ -167,3 +167,33 @@ func TestSignBodyRefusals(t *testing.T) {
 		t.Fatalf("small body: %v", err)
 	}
 }
+
+// An action with sign: false on a signed connector still uses https and a declared host (contract 0087 §4, 0077 §4).
+func TestSignFalseKeepsHostRules(t *testing.T) {
+	auth := map[string]any{"type": "hmac", "fields": []any{map[string]any{"name": "api_key"}, map[string]any{"name": "api_secret", "secret": true}},
+		"sign": map[string]any{"alg": "hmac-sha256", "key": "api_secret", "header": "X-Sig", "lines": []any{"{request.method}"}}}
+	for _, u := range []string{"http://bank.example.com/x", "https://evil.example.net/x"} {
+		conn := connWith(auth, u, nil)
+		conn["actions"].([]any)[0].(map[string]any)["sign"] = false
+		_, err := signedResolver(conn, map[string]any{"api_key": "k", "api_secret": "s"}).Render(context.Background(), "o", "c", "a", nil)
+		if !errors.Is(err, ErrHostRefused) {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}
+
+// SigV4's region and service go into the Authorization header: {request.body} is refused there.
+func TestSigV4RefusesBodyInScope(t *testing.T) {
+	for _, k := range []string{"region", "service"} {
+		sg := map[string]any{"alg": "aws-sigv4", "service": "service", "region": "us-east-1", "key_id": "access_key_id", "key": "secret_access_key"}
+		sg[k] = "{request.body}"
+		auth := map[string]any{"type": "hmac", "fields": awsAuth["fields"], "sign": sg}
+		conn := connWith(auth, "https://example.amazonaws.com/", nil)
+		req := conn["actions"].([]any)[0].(map[string]any)["request"].(map[string]any)
+		req["method"], req["body"] = "POST", map[string]any{"x": "hello"}
+		_, err := signedResolver(conn, map[string]any{"access_key_id": awsKeyID, "secret_access_key": awsSecret}).Render(context.Background(), "o", "c", "a", nil)
+		if err == nil || !strings.Contains(err.Error(), "{request.body}") {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
+}

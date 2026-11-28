@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -99,5 +101,21 @@ func TestAnswerMetaBounds(t *testing.T) {
 	}
 	if l := parseLinks(`<a>; rel=next, <b>;rel="next", <c>; title="x,y"; rel="last"`, nil); l["next"] != "a" || l["last"] != "c" {
 		t.Fatalf("links: %v", l)
+	}
+}
+
+// Contract 0087 §2 (RFC 8288): a rel inside a quoted parameter is not a rel; a link anchored elsewhere is ignored;
+// a cut header value ends on a character boundary.
+func TestLinkQuotesAnchorsAndCuts(t *testing.T) {
+	base, _ := url.Parse("https://shop.example.com/orders?page=2")
+	l := parseLinks(`<https://a/x>; title="foo;rel=next"; rel=prev, <https://a/y>; anchor="#other"; rel=next, <https://a/z>; anchor="https://shop.example.com/orders?page=2"; rel="last", <https://a/w>; rel=first; rel=next`, base)
+	if l["prev"] != "https://a/x" || l["next"] != "" || l["last"] != "https://a/z" || l["first"] != "https://a/w" {
+		t.Fatalf("links: %v", l)
+	}
+	h := http.Header{}
+	h.Set("X-Utf", strings.Repeat("a", maxAnswerHeaderValue-1)+"é")
+	v := answerMeta(200, h, nil)["headers"].(map[string]any)["x-utf"].(string)
+	if !utf8.ValidString(v) || len(v) != maxAnswerHeaderValue-1 {
+		t.Fatalf("cut %d valid=%v", len(v), utf8.ValidString(v))
 	}
 }

@@ -287,13 +287,25 @@ func lex(src string) ([]tok, error) {
 }
 
 type parser struct {
-	src  string
-	toks []tok
-	i    int
+	src   string
+	toks  []tok
+	i     int
+	depth int
 }
+
+// MaxDepth is how deeply parentheses, brackets, calls and unary operators may nest, and MaxSource how long an
+// expression may be: the parser and the evaluator recurse over the tree, and a deeper one would overflow the stack
+// (a fatal error, not a recoverable panic).
+const (
+	MaxDepth  = 256
+	MaxSource = 100_000
+)
 
 // Parse parses a CEL expression.
 func Parse(src string) (e Expr, err error) {
+	if len(src) > MaxSource {
+		return nil, &SyntaxError{src[:64], 0, fmt.Sprintf("expression longer than %d characters", MaxSource)}
+	}
 	toks, err := lex(src)
 	if err != nil {
 		return nil, err
@@ -339,7 +351,19 @@ func (p *parser) expect(v string) {
 	p.i++
 }
 
+// nest counts one level of nesting and fails past MaxDepth; the caller defers p.depth--. A level is each nested
+// expression (the whole expression, a parenthesis, a list or map element, a call or method argument, an index, the
+// branch of a conditional) and each unary operator, so ((1)) is three levels and !!x two.
+func (p *parser) nest() {
+	p.depth++
+	if p.depth > MaxDepth {
+		p.fail(fmt.Sprintf("expression nested deeper than %d levels (brackets, calls, conditionals, unary operators)", MaxDepth))
+	}
+}
+
 func (p *parser) expr() Expr {
+	p.nest()
+	defer func() { p.depth-- }()
 	c := p.or()
 	if p.isOp("?") {
 		pos := p.cur().p
@@ -406,6 +430,10 @@ func (p *parser) mul() Expr {
 }
 
 func (p *parser) unary() Expr {
+	if p.isOp("!") || p.isOp("-") { // one level per unary operator
+		p.nest()
+		defer func() { p.depth-- }()
+	}
 	if p.isOp("!") {
 		pos := p.cur().p
 		p.i++

@@ -49,6 +49,20 @@ runtime:
    choosing to. Removing a declaration stops its deliveries; its log stays for 30 days. Only `enabled` and the secret
    of a declared subscription change through the API; everything else changes through a change set.
 
+   **An activation is bound to the declaration it saw** (security review 18.9 H1). Activating stores, in that org's
+   row, a fingerprint of the declaration: sha256 of `url`, the sorted `events`, `filter`, `role` and
+   `rate_per_minute`. Whenever the declaration in `system.rk` no longer has that fingerprint (a change set changed any
+   of them, on a shared site perhaps approved by another org's owner):
+   - the subscription is inactive in that org: no event is offered (`ActiveWebhooks`), the delivery job skips every
+     queued or retrying delivery (each delivery also records the fingerprint it was made under), `active` is false and
+     `declaration_changed` is true in the API, and test, rotate and redeliver answer 409 `webhook_declaration_changed`;
+   - the kernel tells that org's owner once per changed declaration: audit `webhook.declaration_changed` and the
+     kernel notice `kernel.webhook.declaration_changed` (high), checked at start, after every metadata reload and by
+     the delivery job;
+   - only that org's owner turns it back on, after reviewing the settings, with `POST /webhooks/site.<name>/confirm`
+     (Console: **Konfirmasi ulang**), which stores the new fingerprint (audit `webhook.confirmed`). Deliveries made
+     under the old declaration are not sent to the new one, not even by redelivery.
+
 `events` items:
 
 | Item | Matches |
@@ -62,7 +76,9 @@ At most 50 items per subscription and 100 subscriptions per org (API: 409 `webho
 **URL.** `https://` only, a DNS host name (not an IP literal, not `localhost`), no user info, no fragment, at most 2,048
 characters, no `${VAR}`. A query string is allowed (some receivers want a token there), but every answer and log shows
 its values as `***`; declared URLs are in a file every member can read through `GET /files`, so the contract says
-never to put a secret in a declared URL. The body is signed, so the URL needs no secret.
+never to put a secret in a declared URL. The body is signed, so the URL needs no secret. Keep tokens in the query, never
+in the path; still, answers mask a path segment that looks like a token (24 characters or more, or 16 or more mixing
+letters and digits) as `***`, the log scrubs those segments, and audit entries name only the host.
 
 ### 2. Events and payload
 
@@ -198,7 +214,9 @@ subscription names custom events explicitly; there is no `custom:*`.
 - **Egress**: always the platform's public policy (0017 §5), as for company connectors (0033 §2), whatever
   `RANGKA_CONNECTOR_EGRESS` says: the address is checked when the connection is dialled, after DNS, so a name that
   resolves (or later re-resolves, "DNS rebinding") to loopback, a private, carrier-grade NAT or link-local address
-  (169.254.169.254 among them) is refused, as is a proxy. `RANGKA_CONNECTOR_EGRESS_ALLOW` still opens the CIDRs
+  (169.254.169.254 among them), or any other range of the IANA special-purpose registries for IPv4 and IPv6
+  (documentation, benchmarking, IPv4-compatible `::/96`, Teredo and the rest of `2001::/23`, NAT64, 6to4, site-local
+  `fec0::/10`, multicast) is refused, as is a proxy. This list is shared with every connector. `RANGKA_CONNECTOR_EGRESS_ALLOW` still opens the CIDRs
   whoever runs the kernel lists (a self-hosted receiver on the LAN). A refused address fails the delivery at once,
   without retries (`egress_refused`).
 - **Success** is any 2xx. The answer body is read up to 64 KiB and ignored, apart from the log (§10).
@@ -212,8 +230,20 @@ subscription names custom events explicitly; there is no `custom:*`.
 
 ### 8. Rate limit and automatic disable
 
-- **Rate**: at most `rate_per_minute` attempts per subscription and minute (default 60, 1..600). An attempt over the
-  limit waits for the next minute without counting as an attempt.
+- **Rate**: at most `rate_per_minute` attempts per subscription and minute (default 60, 1..600), and at most **1,200**
+  per org and minute over all its subscriptions, so one org's backlog cannot hold the shared queue. A delivery over
+  either limit is deferred (`jobs.Defer`): it is neither a delivery attempt nor a job attempt and writes no job error.
+  It waits for the minute its place in the subscription's backlog can expect (`ceil(ahead / rate)` minutes), plus up to
+  30 s of jitter, so a backlog does not wake all at once.
+- **Backlog cap**: when more than **10,000** deliveries of one subscription are open (`pending` or `retrying`), the
+  next one over the limit pauses the subscription (`disabled_reason: backlog`, audit `webhook.disabled`, notice
+  `kernel.webhook.disabled` "dijeda"). Its open deliveries end `skipped` when their turn comes; the owner raises the
+  rate or fixes the receiver, turns it on and redelivers.
+- **Per write**: one unit of work (a save, a submit, an import row's transaction, a flow with `emit` in `for_each`)
+  makes at most **1,000** deliveries. The rest are not made, and one audit entry `webhook.capped` records it; receivers
+  that need every row reconcile through the API.
+- **Stuck deliveries**: a `pending` or `retrying` delivery whose job is gone (discarded by the queue) can be
+  redelivered; every delivery, whatever its state, is removed after 30 days.
 - **Automatic disable**: a subscription counts consecutive `failed` deliveries; any `delivered` resets the count. At
   **10** the kernel disables it (`disabled_reason: failures`), audits `webhook.disabled` and raises the kernel notice
   `kernel.webhook.disabled` (severity `high`, to the owner, link `/console/#/webhooks/<id>`, title "Webhook
@@ -223,8 +253,15 @@ subscription names custom events explicitly; there is no `custom:*`.
 
 ### 9. API (owner only)
 
-Only the org's owner reaches these routes, by session or by an API token of an owner; Zafdoz and OIDC helpers get 403
-`ai_forbidden`. Every answer is scoped to the caller's org (RLS, 0010 §4).
+Only the org's owner reaches these routes; Zafdoz and OIDC helpers get 403 `ai_forbidden`, and a PIN session on a
+paired device gets 403. Reading takes an owner's session or API token. Writing (create, change, delete, secret,
+confirm, test, redeliver) takes an owner's browser session, or an API token with the scope **`webhooks:write`**, which
+only an owner can mint (security review 18.9 L2): a webhook keeps sending after the token that made it is revoked, so a
+scopeless token must not make one. Every answer is scoped to the caller's org (RLS, 0010 §4).
+
+A redelivery, or a retry still queued, sends the body as it was made (redacted for the role at that time) to the
+subscription's current URL. For an owner-made subscription that is the owner's choice when they change `url` or `role`;
+for a declared one §1 stops it.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -233,6 +270,7 @@ Only the org's owner reaches these routes, by session or by an API token of an o
 | GET | `/api/v1/webhooks/{id}` | one subscription |
 | PATCH | `/api/v1/webhooks/{id}` | any of `label, url, events, filter, role, rate_per_minute, enabled`; a declared one takes only `enabled` (else 409 `webhook_declared`) |
 | DELETE | `/api/v1/webhooks/{id}` | 204; removes its log too, and jobs still queued for it do nothing. A declared one: 409 `webhook_declared` |
+| POST | `/api/v1/webhooks/{id}/confirm` | a declared one whose declaration changed since its activation: bind it to the current declaration (§1) |
 | POST | `/api/v1/webhooks/{id}/secret` | rotate (or, for a declared one, activate) → `{id, secret_value, previous_valid_until}` |
 | POST | `/api/v1/webhooks/{id}/test` | queues a `webhook:test` delivery → 202 `{delivery}`. One attempt, sent even while the subscription is disabled (to check a receiver before turning it on), never counted for §8. Needs a secret (409 `webhook_no_secret`) |
 | GET | `/api/v1/webhooks/{id}/deliveries` | newest first, `?status=&limit=` (≤ 200) |
@@ -241,7 +279,7 @@ Only the org's owner reaches these routes, by session or by an API token of an o
 
 A subscription: `{id, source: api|site, name, label, url (query values ***), events, filter, role, rate_per_minute,
 enabled, active, disabled_reason, consecutive_failures, secret: {set, created_at, previous_valid_until}, last_delivery:
-{id, status, at}, created_by, created_at}`, plus `declared` for a `site.<name>` one. `active` is enabled and has a secret (and, for a declared one, still
+{id, status, at}, created_by, created_at}`, plus `declared` and `declaration_changed` for a `site.<name>` one. `active` is enabled and has a secret (and, for a declared one, still
 declared). Validation errors answer 422 `{errors: [{field, code, message}]}` with the codes of §12.
 
 Every change is audited (`webhook.created`, `webhook.updated`, `webhook.deleted`, `webhook.secret_rotated`,
@@ -251,9 +289,9 @@ Every change is audited (`webhook.created`, `webhook.updated`, `webhook.deleted`
 
 `rk_webhook_deliveries` keeps, per delivery: id, type, model and record, the payload (redacted as sent), status,
 attempts with `{at, status, code, ms, error}` (last 20), the last response code and the first **1 KiB** of the last
-answer, created and delivered times. Rows older than **30 days** are removed. Before anything is stored, the
-subscription's secrets (`whsec_…` and the raw key in base64), every signature value and the URL's query values are
-replaced with `[redacted]`, and control characters are removed. Errors name the host, never the full URL. Job rows hold
+answer, created and delivered times. Rows older than **30 days** are removed, whatever their state. Before anything is stored, the
+subscription's secrets (`whsec_…` and the raw key in base64), every signature value, the URL's query values and its token-like path segments
+are replaced with `[redacted]`, and control characters are removed. Errors name the host, never the full URL. Job rows hold
 only the delivery id, so `GET /system/jobs` shows no payload.
 
 ### 11. Change sets

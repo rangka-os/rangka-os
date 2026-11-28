@@ -369,7 +369,7 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | GET | `/system/audit?kind=&actor=&org=&limit=` | Audit log |
 | GET | `/orgs` · `/orgs/{id}/members` | Organisations (with plan and usage) and members |
 | GET | `/files` · `/files/{path}` | Every metadata file with kind and layer; one file's text and parsed form (`/files/meta/…` is an older alias) |
-| POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only) and `members:write`. Browser sessions only: a token caller gets `403 forbidden` |
+| POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only), `members:write` and `webhooks:write` (an owner only). Browser sessions only: a token caller gets `403 forbidden` |
 | GET | `/plan` | The tenant's plan, every plan of `features.rk`, usage against the limits (`ok`, `near` from 80%, `full`, `over`), notices and what is read-only after a downgrade ([contract 0028](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0028-plan-limits.md)) |
 | GET | `/catalogue` | Every module, app and connector this kernel can install, with its state for the site; for people who may propose change sets. Read only for now ([contract 0036](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0036-catalogue-in-the-platform.md)) |
 
@@ -660,7 +660,8 @@ again; a second refusal drops the token, audits `connector.needs_auth` with code
 
 Signed POSTs of record events to a system the business runs, without a connector
 ([contract 0092](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0092-outbound-webhooks.md)). Only the
-org's owner reaches these routes (session or an owner's API token); Zafdoz and OIDC helpers get `403 ai_forbidden`.
+org's owner reaches these routes; Zafdoz and OIDC helpers get `403 ai_forbidden`, PIN sessions `403`. Reads take an
+owner's session or API token; writes take an owner's browser session or a token with the `webhooks:write` scope.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -668,6 +669,7 @@ org's owner reaches these routes (session or an owner's API token); Zafdoz and O
 | POST | `/api/v1/webhooks` | `{label?, url, events, role, filter?, rate_per_minute?}` → `201` with `secret_value`, the only time the secret is shown. `409 secrets_key_missing` without `RANGKA_MASTER_KEY`; `422 {errors: [{field, code, message}]}` |
 | GET, PATCH, DELETE | `/api/v1/webhooks/{id}` | A declared one changes only `enabled` (`409 webhook_declared`). Turning one back on resets its failure count |
 | POST | `/api/v1/webhooks/{id}/secret` | New secret (`secret_value`); the old one still signs for 24 hours. For a declared one, the first call activates it |
+| POST | `/api/v1/webhooks/{id}/confirm` | A declared one whose `system.rk` declaration changed since this org activated it sends nothing (`declaration_changed: true`, owner notified) until the owner confirms here |
 | POST | `/api/v1/webhooks/{id}/test` | Queues one `webhook:test` delivery → `202` |
 | GET | `/api/v1/webhooks/{id}/deliveries` | The log, newest first (`?status=`, `?limit=` ≤ 200); `/deliveries/{msg}` adds the body, attempts and the first 1 KB of the last answer (scrubbed) |
 | POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | Sends the same body again with the same `webhook-id` |
@@ -685,8 +687,9 @@ org's owner reaches these routes (session or an owner's API token); Zafdoz and O
 - **Delivery**: https to a DNS name only; the address is checked when the connection is dialled (loopback, private,
   link-local and metadata addresses are refused, DNS rebinding included; `RANGKA_CONNECTOR_EGRESS_ALLOW` opens a CIDR);
   no redirects; 10 s timeout. 8 attempts over about 11 hours (30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h), at most
-  `rate_per_minute` per minute. 10 failed deliveries in a row disable the subscription and tell the owner
-  (`kernel.webhook.disabled`). In a ruang coba nothing is sent (`simulated`).
+  `rate_per_minute` per minute and 1,200 per org (waits are not attempts). 10 failed deliveries in a row, or more than
+  10,000 waiting, turn the subscription off and tell the owner (`kernel.webhook.disabled`). One write makes at most
+  1,000 deliveries (`webhook.capped`). In a ruang coba nothing is sent (`simulated`).
 
 `system.rk` may declare subscriptions for the site; each stays inactive in an org until its owner creates the secret:
 

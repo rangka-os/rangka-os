@@ -158,7 +158,8 @@ and logged by the kernel. Write a flow only for an event that is not a record wr
 - `values:` are CEL like `with:`; they leave the kernel as written, so never put a field there that some members may
   not see (the role redaction of record events does not apply to them). A flow with `emit` is a high-risk change set.
 - Never write `webhooks:` in `system.rk` unless the owner asks for a site-wide declaration; it is high risk, and each
-  org's owner still has to activate it (create its secret) in the Console. Never put a token in its URL.
+  org's owner still has to activate it (create its secret) in the Console. Changing a declaration later stops it in
+  every org that activated it until that org's owner confirms again (Konfirmasi ulang). Never put a token in its URL.
 
 ## 6. Runs once, survives failure
 

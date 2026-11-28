@@ -66,9 +66,9 @@ type Manifest struct {
 	Tables    []TableSum `json:"tables"`
 	Files     []FileSum  `json:"files"`
 	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters and OAuth consent
-	// states (neverTables), and in an org archive also the two-factor tables (kernelTables) and installation-level
-	// tables without an org link
-	// (rk_keys, …). Restore starts them empty; the kernel fills them as on first start.
+	// states (neverTables) and rk_installation (the database's own identity, localTables), and in an org archive also
+	// the two-factor tables (kernelTables) and installation-level tables without an org link (rk_keys, …). Restore
+	// starts them empty; the kernel fills them as on first start.
 	Excluded []string `json:"excluded"`
 	// Absent lists the optional metadata directories (modules, connectors) that were configured but do not
 	// exist; the loader tolerates them, so the archive does too and restore rebuilds without them.
@@ -201,17 +201,22 @@ var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true
 // rk_oauth_states are OAuth consent states in flight (contract 0090 §4): they live ten minutes and hold a PKCE verifier.
 var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true}
 
+// localTables are in no archive, not even a whole-database one: they say which database this is, and a restored
+// copy is another database. rk_installation's id names the owner of the S3 attachments prefix (contract 0097 §6), so
+// a copy never passes for the database that wrote the bucket. Restore never loads them from an older archive either.
+var localTables = map[string]bool{"rk_installation": true}
+
 // kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
 // the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them
 // (with that key); an organisation archive leaves them out, and its members enrol again after a restore.
 var kernelTables = map[string]bool{"rk_two_factor": true, "rk_two_factor_recovery": true}
 
-// scope returns the tables an archive of org holds and the names it leaves out: neverTables always; for one org,
-// also kernelTables and the tables without an org link (no filter) other than installTables.
+// scope returns the tables an archive of org holds and the names it leaves out: neverTables and localTables always;
+// for one org, also kernelTables and the tables without an org link (no filter) other than installTables.
 func scope(tables []table, org string) (kept []table, excluded []string) {
 	excluded = []string{}
 	for _, t := range tables {
-		if neverTables[t.name] || (org != "" && (kernelTables[t.name] || t.filter(org) == "" && !installTables[t.name])) {
+		if neverTables[t.name] || localTables[t.name] || (org != "" && (kernelTables[t.name] || t.filter(org) == "" && !installTables[t.name])) {
 			excluded = append(excluded, t.name)
 			continue
 		}

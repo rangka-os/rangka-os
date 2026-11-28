@@ -224,9 +224,15 @@ func (e *env) consentStart(returnTo string) string {
 	return u
 }
 
-// callback is the vendor's redirect in the person's browser: it answers the kernel's redirect, not followed.
+// callback is the vendor's redirect in the person's browser: it answers the kernel's redirect, not followed. The
+// fake vendor sends iss (RFC 9207) unless the test sets one; an empty iss is left out.
 func (e *env) callback(q url.Values) (int, string) {
 	e.t.Helper()
+	if _, set := q["iss"]; !set {
+		q.Set("iss", "https://auth.vendor.example")
+	} else if q.Get("iss") == "" {
+		q.Del("iss")
+	}
 	req, _ := http.NewRequest("GET", e.ts.URL+connectors.ConsentCallbackPath+"?"+q.Encode(), nil)
 	c := &http.Client{Jar: e.jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := c.Do(req)
@@ -342,8 +348,15 @@ func TestConsentRefusals(t *testing.T) {
 	authorize := e.consentStart("")
 	vcode, state := f.approve(t, authorize)
 	rep := e.userEnv("rep@kopisenja.id", "rahasia-123")
-	if status, loc := rep.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("code") != "invalid_state" || status != 302 {
-		t.Fatalf("wrong user: %d %s", status, loc)
+	if status, loc := rep.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("code") != "forbidden" || status != 302 {
+		t.Fatalf("a person without connector_auth: %d %s", status, loc)
+	}
+	if _, err := auth.EnsureUser(context.Background(), e.s.DB, "owner2@kopisenja.id", "Owner 2", "rahasia-123", "kopi-senja", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	other := e.userEnv("owner2@kopisenja.id", "rahasia-123")
+	if status, loc := other.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("code") != "invalid_state" || status != 302 {
+		t.Fatalf("another owner: %d %s", status, loc)
 	}
 	// signed out: nothing consumed either
 	anon := &env{t: t, s: e.s, ts: e.ts}
@@ -495,6 +508,8 @@ type fakeOAuthHost struct {
 	authz     []map[string]any
 	exchanges int
 	refreshes int
+	exchange  map[string]any
+	down      bool // refresh answers 503
 	revokes   int
 	bearer    []string
 }
@@ -520,6 +535,7 @@ func (h *fakeOAuthHost) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"authorize_url":"https://auth.vendor.example/authorize?client_id=host-client&state=host-state"}`)
 	case "/v1/connector-oauth/exchange":
 		h.exchanges++
+		h.exchange = body
 		sum := sha256.Sum256([]byte(fmt.Sprint(body["code_verifier"])))
 		if h.sessions[fmt.Sprint(body["handoff"])] != base64.RawURLEncoding.EncodeToString(sum[:]) {
 			w.WriteHeader(400)
@@ -530,6 +546,10 @@ func (h *fakeOAuthHost) serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"access_token":"at-0090-host","refresh_token":"rt-0090-host","expires_in":3600}`)
 	case "/v1/connector-oauth/refresh":
 		h.refreshes++
+		if h.down {
+			w.WriteHeader(503)
+			return
+		}
 		io.WriteString(w, `{"access_token":"at-0090-host-refreshed","expires_in":3600}`)
 	case "/v1/connector-oauth/revoke":
 		h.revokes++
@@ -562,9 +582,30 @@ func TestConsentHostApp(t *testing.T) {
 		t.Fatalf("a code for a host app: %s", loc)
 	}
 	state = fmt.Sprint(func() any { e.consentStart(""); return h.authz[len(h.authz)-1]["state"] }())
-	if _, loc := e.callback(url.Values{"state": {state}, "handoff": {"handoff-0090"}}); resultOf(t, loc).Get("oauth") != "connected" {
+	if _, loc := e.callback(url.Values{"state": {state}, "handoff": {"handoff-0090"}, "iss": {""}}); resultOf(t, loc).Get("oauth") != "connected" {
 		t.Fatalf("host callback: %s", loc)
 	}
+	if h.exchange["org"] != "kopi-senja" || h.exchange["connector"] != "consent_test" {
+		t.Fatalf("host exchange body: %v", h.exchange)
+	}
+	// the host is down during a refresh (contract 0090 §3.3): retried, the tokens kept, no needs_auth
+	h.mu.Lock()
+	h.down = true
+	h.mu.Unlock()
+	e.must(204, "PUT", "/api/v1/connectors/consent_test/auth/expires_at", map[string]any{"value": "2020-01-01T00:00:00Z"})
+	if st, errs := waitJob(t, e, callJob(t, e, "consent_test", "me", nil)); st == "completed" || strings.Contains(errs, "connector_needs_auth") || !strings.Contains(errs, "oauth_unavailable") {
+		t.Fatalf("host down: %s %s", st, errs)
+	}
+	if f := authField(t, e.must(200, "GET", "/api/v1/connectors/consent_test/auth", nil), "access_token"); f["set"] != true {
+		t.Fatalf("host down dropped the access token: %v", f)
+	}
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_audit where kind = 'connector.needs_auth'")); n != "0" {
+		t.Fatalf("host down audited needs_auth %s times", n)
+	}
+	h.mu.Lock()
+	h.down = false
+	h.refreshes = 0
+	h.mu.Unlock()
 	e.must(204, "PUT", "/api/v1/connectors/consent_test/auth/expires_at", map[string]any{"value": "2020-01-01T00:00:00Z"})
 	if st, errs := waitJob(t, e, callJob(t, e, "consent_test", "me", nil)); st != "completed" || h.refreshes != 1 {
 		t.Fatalf("host refresh: %s %s (%d)", st, errs, h.refreshes)
@@ -612,5 +653,108 @@ func TestConsentTokenHostRefused(t *testing.T) {
 	}
 	if f.tokenCalls != 0 {
 		t.Fatalf("the code went to an undeclared host (%d token calls)", f.tokenCalls)
+	}
+}
+
+// Fix round 1, M1: a person who lost the right to manage keys after pressing Sambungkan cannot finish; the state is
+// kept, so it completes once the right is back.
+func TestConsentCallbackRechecksRole(t *testing.T) {
+	e, f, _ := consentEnv(t)
+	e.setOwnerApp()
+	vcode, state := f.approve(t, e.consentStart(""))
+	role := func(r string) {
+		t.Helper()
+		if _, err := e.s.DB.Exec(context.Background(), `update rk_members set role = $1 where org_id = 'kopi-senja' and user_id = (select id from rk_users where email = 'ceo@saga.co.id')`, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role("sales_rep")
+	if _, loc := e.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("code") != "forbidden" {
+		t.Fatalf("demoted callback: %s", loc)
+	}
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_oauth_states")); n != "1" {
+		t.Fatalf("the refused callback consumed the state (%s left)", n)
+	}
+	role("owner")
+	if _, loc := e.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("oauth") != "connected" {
+		t.Fatalf("owner again: %s", loc)
+	}
+}
+
+// Fix round 1, L1: a connector that declares its issuer requires iss on the callback (RFC 9207 §2.4).
+func TestConsentIssuerRequired(t *testing.T) {
+	e, f, _ := consentEnv(t)
+	e.setOwnerApp()
+	vcode, state := f.approve(t, e.consentStart(""))
+	if _, loc := e.callback(url.Values{"state": {state}, "code": {vcode}, "iss": {""}}); resultOf(t, loc).Get("code") != "issuer_mismatch" {
+		t.Fatalf("no iss: %s", loc)
+	}
+	if f.tokenCalls != 0 {
+		t.Fatal("the code was exchanged without iss")
+	}
+}
+
+// Fix round 1, L2: pkce: false with a public client (no secret, not the host's) is refused at start.
+func TestConsentPKCERequiredForPublicClient(t *testing.T) {
+	e, _, _ := consentEnv(t)
+	e.s.Connectors.Apps = connectors.OAuthApps{Getenv: func(k string) string {
+		return map[string]string{"RANGKA_OAUTH_APP_VENDORAPP_CLIENT_ID": "public-client"}[k]
+	}}
+	cs := e.s.Engine.Reg().Connectors["consent_test"].Data.(map[string]any)["auth"].(map[string]any)["consent"].(map[string]any)
+	cs["pkce"] = false
+	if r := e.must(409, "POST", "/api/v1/connectors/consent_test/oauth/start", nil); code(r) != "pkce_required" {
+		t.Fatalf("public client without PKCE: %s", r.Body)
+	}
+	// a confidential client may still turn PKCE off (a vendor that refuses it): the warning stays in the validator
+	e.setOwnerApp()
+	authorize := e.consentStart("")
+	if u, _ := url.Parse(authorize); u.Query().Get("code_challenge") != "" {
+		t.Fatalf("pkce: false still sent a challenge: %s", authorize)
+	}
+}
+
+// Fix round 1, L3: expired states of any org are swept by a callback and by the kernel's chores.
+func TestConsentStatesSwept(t *testing.T) {
+	e, f, _ := consentEnv(t)
+	e.setOwnerApp()
+	f.approve(t, e.consentStart(""))
+	if _, err := e.s.DB.Exec(context.Background(), `insert into rk_oauth_states (state_hash, org_id, connector, person, app_source, client_hash, account_hash, verifier, scopes, return_to, expires_at)
+		values ('h-other', 'pt_lain', 'consent_test', 'x@example.test', 'owner', '', '', 'verifier-other-org', '', '/console/', $1)`, fixedNow().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	count := func() string { return strings.TrimSpace(dump(t, e, "select count(*) from rk_oauth_states")) }
+	e.callback(url.Values{"state": {"unknown"}})
+	if n := count(); n != "1" {
+		t.Fatalf("after a callback: %s states, want the live one only", n)
+	}
+	e.s.Connectors.Now = func() time.Time { return fixedNow().Add(11 * time.Minute) }
+	defer func() { e.s.Connectors.Now = fixedNow }()
+	e.s.noticeChores(context.Background())
+	if n := count(); n != "0" {
+		t.Fatalf("after the chores: %s states", n)
+	}
+}
+
+// Fix round 1, L5: the tokens and the connection row are one write: when the row cannot be written, no token stays.
+func TestConsentStoreIsAtomic(t *testing.T) {
+	e, f, _ := consentEnv(t)
+	e.setOwnerApp()
+	vcode, state := f.approve(t, e.consentStart(""))
+	ctx := context.Background()
+	if _, err := e.s.DB.Exec(ctx, "alter table rk_oauth_connections rename to rk_oauth_connections_away"); err != nil {
+		t.Fatal(err)
+	}
+	_, loc := e.callback(url.Values{"state": {state}, "code": {vcode}})
+	if _, err := e.s.DB.Exec(ctx, "alter table rk_oauth_connections_away rename to rk_oauth_connections"); err != nil {
+		t.Fatal(err)
+	}
+	if resultOf(t, loc).Get("code") != "internal" {
+		t.Fatalf("callback: %s", loc)
+	}
+	authr := e.must(200, "GET", "/api/v1/connectors/consent_test/auth", nil)
+	for _, fld := range []string{"access_token", "refresh_token", "expires_at"} {
+		if authField(t, authr, fld)["set"] != false {
+			t.Fatalf("%s stored without its connection: %s", fld, authr.Body)
+		}
 	}
 }

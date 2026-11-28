@@ -236,13 +236,16 @@ removes another person's devices, and a device belongs to one organisation.
 | GET | `/me/push` | `{enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices: [{id, kind, platform, label, host, created_at, last_used_at, failing}]}`; `public_key` is the VAPID key for `pushManager.subscribe` |
 | POST | `/me/push/devices` | `{kind: "webpush", endpoint, keys: {p256dh, auth}, label?}` or `{kind: "fcm", token, platform: android\|ios\|web, label?}` → 201 new, 200 known. 400 `bad_endpoint` (not https, not a known push service, not a public address) or `bad_subscription`; 409 `push_unavailable` when the server has no push configured; 429 past 10 in a burst, then one a minute |
 | POST | `/me/push/devices/remove` | `{endpoint}` or `{token}` → `{removed}`: a browser forgets its own subscription |
-| POST | `/me/push/devices/check` | `{endpoint}` or `{token}` → `{mine}`: whether this browser's subscription is the caller's here; when it is, it is tied to the caller's current session |
+| POST | `/me/push/devices/check` | `{endpoint}` or `{token}` → `{mine, stale}`: whether this browser's subscription is the caller's here; when it is, it is tied to the caller's current session (a token's check leaves a session's device on its session). Other people's subscriptions of the same browser, in every organisation, are removed (a shared browser). `stale`: the caller's subscription was made with an older VAPID key and was removed; subscribe again |
 | DELETE | `/me/push/devices/{id}` | 204; 404 for an id that is not the caller's in this organisation |
 
 At most 10 devices per person per organisation (a new one replaces the least recently used). The same browser
 subscribed by another member of the organisation moves to them. Only a person's own browser session or an unscoped
 personal API token registers a device (`403 push_credential` for PIN sessions, paired devices, OIDC and scoped
-tokens); the device is deleted with that session or token, and when a new password is set.
+tokens); the device is deleted with that session or token, and when a new password is set. After its session
+expires a browser subscription is still delivered to for 3 days and an FCM device for 7; the app's next check
+re-attaches it. A subscribe that races the sign-out of its session gets `401 unauthenticated`. Push devices are in
+no backup archive.
 
 ## Imports
 

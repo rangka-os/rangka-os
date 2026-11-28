@@ -63,7 +63,7 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `files migrate` | Moves attachments between the uploads directory and the S3 bucket; resumable, checksums verified. See [Object storage (S3)](#object-storage-s3). |
 | `seed` | Creates the organisation (`--org`, `$RANGKA_ORG`, else the site folder name), loads `fixtures/*.rk` (`--fixtures`, `$RANGKA_FIXTURES`, else `fixtures` next to the apps directory), and the owner account (`--email`/`--password`, `$RANGKA_OWNER_EMAIL`/`$RANGKA_OWNER_PASSWORD`; demo default `ceo@saga.co.id` / `rangka-demo`) linked to the user record `--user-record` (default `USR-001`). |
 | `serve` | REST, SSE, queue workers, scheduler, Rangka ID, change sets and MCP on one port; migrates first; serves `rangka-os/web` at `/` (`/app/`, `/console/`; `/` redirects to `/app/`). Refuses metadata with errors. `--dev-open` makes anonymous requests act as the org owner, for local demos only; it answers only on `localhost`, a loopback address or the `auth.issuer` host. `--ai-url` turns on the assistant relay to a rangka-ai sidecar. |
-| `user add` | Creates a Rangka ID account and sets its role in an organisation (one role per member), so people can sign in to `/app/`. The email is the first argument (or `--email`). The password comes from `$RANGKA_USER_PASSWORD` (or `--password`, which lands in shell history) and is needed only for a new account or with `--reset-password`; an existing account keeps its password otherwise. `--db` and `--org` default to `$DATABASE_URL` and `$RANGKA_ORG`. An unknown organisation is refused unless `--create-org` is given; `--record` links the member to a core user record; `--outlets a,b` sets the outlets the member works at (`--outlets ""` clears them). An existing account that is linked to upstream sign-in and has no membership in the organisation is refused unless `--allow-linked` is given: whoever holds that upstream identity would enter the organisation as this person. A password shorter than 12 characters is set with a warning on stderr (the app's own rule is `auth.password_min_length`); `--reset-password` also revokes the account's known browsers. A new role ends the member's sessions and API tokens in the organisation, as the member API does. Missing flags exit 2. |
+| `user add` | Creates a Rangka ID account and sets its role in an organisation (one role per member), so people can sign in to `/app/`. The email is the first argument (or `--email`). The password comes from `$RANGKA_USER_PASSWORD` (or `--password`, which lands in shell history) and is needed only for a new account or with `--reset-password`; an existing account keeps its password otherwise. `--db` and `--org` default to `$DATABASE_URL` and `$RANGKA_ORG`. An unknown organisation is refused unless `--create-org` is given; `--record` links the member to a core user record; `--outlets a,b` sets the outlets the member works at (`--outlets ""` clears them). An existing account that is linked to upstream sign-in and has no membership in the organisation is refused unless `--allow-linked` is given: whoever holds that upstream identity would enter the organisation as this person. A password shorter than 12 characters is set with a warning on stderr (the app's own rule is `auth.password_min_length`); `--reset-password` also revokes the account's known browsers and removes its push devices in every organisation; its sessions and API tokens stay. A new role ends the member's sessions and API tokens in the organisation, as the member API does. Missing flags exit 2. |
 | `user remove` | Ends a membership. Exits 1 with `<email> is not a member of <org>` when it is not one. |
 | `user unlock` | Clears the sign-in lock of an account: its account key and every pair key ([contract 0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md) §3). `--ip` also clears the lock of that client address (an IPv6 address by its /64). An unknown email is accepted: its counts are cleared like a real account's. No `--org`. Audited `auth.unlocked` with actor `cli`. |
 | `user two-factor-reset` | Removes an account's two-factor sign-in (TOTP secret and recovery codes), ends all its sessions, revokes its known browsers and prints a one-time enrolment code (72 hours) that you hand to the person: their next enrolment needs it ([contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md) §7): the person signs in again and, when their role must use it, enrols again. No `--org`. With `--apps` the person also gets the notice `kernel.auth.two_factor_reset` in the app. Audited `auth.two_factor_reset` with actor `cli`. Exits 1 for an unknown account. |
@@ -226,6 +226,10 @@ rangka restore rangka-all-20261103-020000.tar.gz --db <url-of-an-empty-database>
   whole database is archived, except `rk_installation`: this database's random id is in no archive, so a restored
   database is always a new installation (it names the owner of the S3 attachments prefix, see
   [Object storage (S3)](#object-storage-s3)).
+- Push devices (`rk_push_subscriptions`) are in no archive, with or without `--org`, and are listed in `excluded`:
+  only this kernel's VAPID keys can send to them, and they are tied to sessions that may have moved to another
+  organisation. After a restore people turn notifications on again from the account menu. An archive from an older
+  kernel that holds them restores without them.
 - `--files-dir` (`--files` also works for backup and restore) resolves like `serve`: `$RANGKA_FILES_DIR`, else `files.path`
   of `system.rk`, else `./data/files`. Relative paths are relative to the working directory; set `RANGKA_FILES_DIR` in
   deployments. A symlinked file inside the tree is copied as its content; a symlinked directory inside the tree is an
@@ -375,9 +379,14 @@ Firebase service account JSON file (or the JSON itself). Either transport works 
 
 - People turn push on in the web app's account menu ("Nyalakan notifikasi") and see and remove their devices in
   Pengaturan › Notifikasi (`GET /api/v1/me/push`). At most 10 devices per person per organisation. A device follows
-  the session or personal API token that registered it: signing out, revoking the paired device or the member's
-  tokens, or setting a new password removes it. PIN sessions, shared (paired) devices and OIDC tokens cannot
+  the session or personal API token that registered it: signing out, a role, outlet or membership change (which
+  revokes the member's sessions and tokens), deleting the token, or a new password (`rangka user add
+  --reset-password`, a sign-in link) removes it. PIN sessions, shared (paired) devices and OIDC tokens cannot
   register one. Signing out of the web app also unsubscribes the browser.
+- A session lasts `auth.session_ttl`, so a device keeps getting pushes for a while after its session expires: a
+  browser for 3 days, an FCM app for 7. Opening the app again re-attaches it. When someone else signs in on the
+  same browser, in any organisation on this kernel, the previous person's subscription ends at once.
+- Push devices are in no backup archive: after a restore people turn notifications on again.
 - Each person who gets the notice gets one `notice_push` job; it sends to their devices with Web Push (RFC 8030,
   payload encrypted per RFC 8291, VAPID per RFC 8292) or FCM HTTP v1. A device the push service no longer knows (404
   or 410, FCM `UNREGISTERED`) is deleted; 429 and 5xx are retried up to 3 times per device, honouring
@@ -389,14 +398,16 @@ Firebase service account JSON file (or the JSON itself). Either transport works 
   `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `push.services.mozilla.com`, `notify.windows.com`,
   `push.apple.com` and their subdomains. `RANGKA_PUSH_ENDPOINT_HOSTS` replaces the list (comma separated) or turns
   it off (`any`).
-- A new key pair invalidates every browser subscription: people turn notifications on again.
+- A new key pair invalidates every browser subscription: the kernel drops subscriptions made with another key and
+  the menu offers "Nyalakan notifikasi" again.
 - FCM messages are readable by Google, so they carry the title and the link only; `RANGKA_FCM_PAYLOAD=full` adds
   the text. Web Push is encrypted end to end and always carries the text.
 - `RANGKA_FCM_CREDENTIALS` may be the JSON (quoted or not), base64 of it, or a file path. A value the kernel cannot
   use turns only FCM off; the server log says why without printing the value, and `/system/status` says
   `misconfigured: see the server log`. Failures on the server's side (a revoked service account key, a wrong
-  project, a refused VAPID key) never remove people's devices: the transport shows as unhealthy
-  (`fcm_healthy` / `webpush_healthy`) until it delivers again.
+  project, an egress policy that now refuses FCM or a listed push service) never remove people's devices: the
+  transport shows as unhealthy (`fcm_healthy` / `webpush_healthy`) until it delivers again. Devices of a transport
+  that is off are skipped.
 - With `RANGKA_PUSH_ENDPOINT_HOSTS=any`, members can make the kernel send to any public host on port 443 and to the
   private ranges in `RANGKA_CONNECTOR_EGRESS_ALLOW`: keep that list narrow. Ports other than 443 need a
   `host:port` entry.

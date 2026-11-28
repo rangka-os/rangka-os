@@ -93,8 +93,9 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
   0074 §6). Not framed, it uses the kernel (contract 0098 §5) when the operator set the `RANGKA_VAPID_*` variables:
   the browser asks permission, the worker subscribes with the kernel's key (`GET /api/v1/me/push`), and the device is
   registered with `POST /api/v1/me/push/devices`; "Matikan notifikasi" unsubscribes and removes it. The menu says
-  "on" only when the kernel confirms the subscription is this person's here (`…/devices/check`), and signing out
-  removes and unsubscribes it. Pengaturan › Notifikasi lists the person's devices with "Hapus". `sw.js` shows the
+  "on" only when the kernel confirms the subscription is this person's here (`…/devices/check`; that check also ends
+  a previous person's subscription of the same browser, and one made with an older key), and signing out removes
+  and unsubscribes it. Pengaturan › Notifikasi lists the person's devices with "Hapus". `sw.js` shows the
   push and opens its link on click. Without push on the kernel, the menu shows nothing.
 - **Kernel headers.** The kernel serves `sw.js`, the manifest and the page with `Cache-Control: no-cache`.
 - **Adding a file.** A new local file in `index.html` must also go into `PRECACHE` in `sw.js`. `test/sw.test.js`

@@ -22,6 +22,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/mcp"
 	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
@@ -56,6 +57,7 @@ type Server struct {
 	Connectors   *connectors.Runtime // connector webhooks (/hooks/…); nil = 404
 	Secrets      *secrets.Service    // connector secrets (contract 0017); nil = every auth field reports unset
 	Internal     *Internal           // /_rangka/ endpoints for the hosting side; nil = they do not exist (contract 0040 §1)
+	Push         *push.Service       // push notifications (contract 0098); nil = not available
 	Log          func(format string, args ...any)
 
 	// HostConnectors are the host connectors this kernel serves (RANGKA_HOST_CONNECTORS, contract 0063 §2); nil or
@@ -88,6 +90,7 @@ type Server struct {
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
 	samlLim  ratelimit.Limiter // SAML assertion consumer per address and per organisation (saml.go, contract 0096 §2.2)
 	scimLim  ratelimit.Limiter // SCIM requests per token (scim.go, contract 0096 §5.1)
+	pushSubs ratelimit.Limiter // device subscriptions per member (push.go, contract 0098 §2)
 
 	formKeyMu sync.Mutex // guards formKey
 	formKey   []byte     // open pages' form token key, read once from rk_keys (portal_guard.go, contract 0109 §5)
@@ -334,6 +337,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/notices/read", a(s.readNotices))
 	mux.HandleFunc("GET /api/v1/notices/prefs", a(s.getNoticePrefs))
 	mux.HandleFunc("PUT /api/v1/notices/prefs", a(s.putNoticePrefs))
+	// the person's devices for push notifications (contract 0098 §2)
+	s.pushRoutes(mux, a)
 	// approvals
 	mux.HandleFunc("GET /api/v1/approvals", a(s.listApprovals))
 	mux.HandleFunc("GET /api/v1/approvals/{id}", a(s.getApproval))

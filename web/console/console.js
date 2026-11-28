@@ -1048,6 +1048,19 @@
   function ConnectorsScreen(ctx) {
     var meta = ctx.meta, s = ctx.status, conns = meta.connectors || {};
     var ds = useState(null), open = ds[0], setOpen = ds[1];
+    var kr = useState(0), keysRev = kr[0], setKeysRev = kr[1];
+    // back from the vendor's consent screen (contract 0090 §4): ?oauth=connected|error&code=…&connector=… opens the
+    // connector and says what happened; the query leaves the address bar so a reload does not repeat it
+    useEffect(function () {
+      var q = new URLSearchParams(window.location.search), result = q.get("oauth"), name = q.get("connector");
+      if (!result) return;
+      if (name && /^[a-z][a-z0-9_]*$/.test(name)) setOpen(name);
+      if (result === "connected") ctx.toast("ok", "Akun tersambung", name || "");
+      else ctx.toast("bad", "Belum tersambung", CONSENT_ERROR[q.get("code")] || CONSENT_ERROR.default);
+      ["oauth", "code", "connector"].forEach(function (k) { q.delete(k); });
+      var rest = q.toString();
+      try { window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : "") + window.location.hash); } catch (e) { /* a sandboxed frame */ }
+    }, []);
     var full = useLoad(function () { return open ? api.file("connectors/" + open + ".rk") : Promise.resolve(null); }, [open]);
     var events = useLoad(function () { return open ? api.audit({ kind: "connector", limit: 100 }) : Promise.resolve([]); }, [open, ctx.csRev]);
     var maps = useLoad(function () { return open ? api.mappings({ connector: open }).catch(function () { return null; }) : Promise.resolve([]); }, [open, ctx.csRev]);
@@ -1107,7 +1120,8 @@
           var tm = (meta.models || {})[m.target] || {};
           return h("li", { key: m.name }, h("a", { className: "cn-link", href: "#/mappings/" + m.name }, L(m.label) || m.name), h("small", null, mono((m.source.trigger || m.source.action)), " → " + (L(tm.label) || m.target)));
         })) : h("p", { className: "cn-muted" }, "Belum ada pemetaan dari konektor ini.")) : null,
-        h(KeysPanel, { key: open, name: open, ctx: ctx, onChanged: cat.reload }),
+        ce && ce.consent && ce.provided_by !== "host" ? h(ConsentPanel, { key: "oauth-" + open + "-" + keysRev, name: open, vendor: c.vendor || L(c.label) || open, ctx: ctx, onChanged: function () { cat.reload(); setKeysRev(keysRev + 1); } }) : null,
+        h(KeysPanel, { key: open + "-" + keysRev, name: open, ctx: ctx, onChanged: function () { cat.reload(); setKeysRev(keysRev + 1); } }),
         h(R.DrawerSection, { title: "Pemicu" }, miniTable(["Nama", "Lewat", "Data"], (def.triggers || (c.triggers || []).map(function (n) { return { name: n }; })).map(function (t) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(t.label) || t.name), h("small", null, mono(open + "." + t.name))), t.via || "—", h("span", { className: "cn-chips" }, Object.keys(t.emit || {}).map(function (k) { return h("span", { key: k, className: "cn-chip" }, k); }))]; }), "Tanpa pemicu")),
         h(R.DrawerSection, { title: "Aksi" }, miniTable(["Nama", "Permintaan", "Coba ulang"], (def.actions || (c.actions || []).map(function (n) { return { name: n }; })).map(function (a) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(a.label) || a.name), h("small", null, mono(a.name))), a.request ? mono(((a.request || {}).method || "") + " " + String((a.request || {}).url || "").replace(/^https?:\/\//, "")) : "—", a.retry ? a.retry.max + "× " + (a.retry.backoff || "") : "—"]; }), "Tanpa aksi")),
         h(R.DrawerSection, { title: "Peristiwa terakhir" }, events.loading && !events.data ? h(Loading) : miniTable(["Waktu", "Jenis", "Ringkasan"], evs.map(function (e) { var k = KIND[e.kind] || ["default", e.kind]; return [h("span", { className: "cn-nowrap", title: dt(e.at) }, rel(e.at)), h(R.Lozenge, { tone: k[0] }, k[1]), e.summary]; }), "Belum ada peristiwa")),
@@ -1172,6 +1186,73 @@
     }
     return h(R.DrawerSection, { title: "Kesehatan" }, body,
       h("p", { className: "cn-note" }, "Dihitung dari jejak audit: panggilan, galat, peristiwa, dan antrean. Pesan galat sudah disamarkan, kunci tidak pernah ditampilkan."));
+  }
+  /* Sambungkan: OAuth consent (contract 0090). The kernel sends the browser to the vendor's consent screen and back;
+     the Console never sees a token, a code or a client secret. */
+  var CONSENT_ERROR = {
+    invalid_state: "Sesi persetujuan sudah habis atau dimulai orang lain. Tekan Sambungkan lagi.",
+    signed_out: "Kamu keluar sebelum persetujuan selesai. Masuk lagi, lalu tekan Sambungkan.",
+    consent_denied: "Persetujuan dibatalkan di halaman penyedia.",
+    provider_error: "Penyedia menolak persetujuan. Coba lagi.",
+    exchange_failed: "Penyedia menolak kode persetujuan. Tekan Sambungkan lagi.",
+    oauth_unavailable: "Penyedia sedang tidak bisa dihubungi. Coba lagi sebentar.",
+    issuer_mismatch: "Jawaban datang dari penyedia lain, jadi persetujuan dihentikan demi keamanan.",
+    app_changed: "Aplikasi OAuth berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
+    account_changed: "Kunci akun konektor berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
+    secret_host_refused: "Alamat token penyedia tidak terdaftar di konektor ini.",
+    rate_limited: "Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi.",
+    "default": "Persetujuan belum berhasil. Coba lagi."
+  };
+  var CONSENT_SOURCE = { owner: "aplikasi OAuth milikmu (Client ID di bagian Kunci)", site: "aplikasi OAuth situs ini", host: "aplikasi OAuth Rangka Cloud" };
+  function ConsentPanel(p) {
+    var ctx = p.ctx;
+    var st = useLoad(function () { return api.connectorOAuth(p.name); }, [p.name]);
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var cs = useState(false), confirming = cs[0], setConfirming = cs[1];
+    var d = st.data || {};
+    if (st.error && st.error.status === 403) return null; // Kunci below says who may connect
+    function failed(e) { setBusy(false); ctx.toast("bad", "Belum tersambung", (e && e.message) || CONSENT_ERROR.default); }
+    function connect() {
+      setBusy(true);
+      api.startConnectorOAuth(p.name, "/console/#/connectors").then(function (r) {
+        if (r && r.authorize_url) { window.location.assign(r.authorize_url); return; } // to the vendor; the callback brings us back
+        setBusy(false); st.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", "Akun tersambung", p.name);
+      }, failed);
+    }
+    function disconnect() {
+      setConfirming(false); setBusy(true);
+      api.disconnectConnectorOAuth(p.name).then(function (r) {
+        setBusy(false); st.reload(); if (p.onChanged) p.onChanged();
+        ctx.toast("ok", "Sambungan diputus", r && r.revoked ? "Izin juga dicabut di " + p.vendor + "." : "Token dihapus dari Rangka.");
+      }, failed);
+    }
+    var body;
+    if (st.error) body = h(ErrorBox, { error: st.error, onRetry: st.reload });
+    else if (st.loading && !st.data) body = h(Loading);
+    else if (!d.supported) return null;
+    else if (!d.driver_writable) body = h(R.Alert, { tone: "info", title: "Belum bisa disambungkan di situs ini" }, "Token persetujuan disimpan terenkripsi di basis data. Situs ini memakai kunci dari system.rk (driver env, file atau vault), jadi isi token di sana.");
+    else if (d.connected) body = h(React.Fragment, null,
+      h("div", { className: "cn-consent", role: "status" },
+        h(R.Lozenge, { tone: "ok", bold: true }, "Tersambung"),
+        h("span", null, d.account ? h(React.Fragment, null, "sebagai ", h("b", null, d.account)) : "Akun " + p.vendor),
+        d.connected_at ? h("span", { className: "cn-muted cn-nowrap", title: dt(d.connected_at) }, rel(d.connected_at) + (d.connected_by ? " · " + d.connected_by : "")) : null),
+      d.via ? h("p", { className: "cn-note" }, "Lewat " + (CONSENT_SOURCE[d.via.source] || d.via.source) + ".") : null,
+      confirming
+        ? h("div", { className: "cn-consent-confirm", role: "group", "aria-label": "Konfirmasi putuskan" },
+            h("p", null, d.revocable ? "Putuskan sambungan? Izin di " + p.vendor + " ikut dicabut, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi." : "Putuskan sambungan? Token dihapus dari Rangka, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi."),
+            h("div", { className: "cn-chips" },
+              h(R.Button, { size: "sm", variant: "danger", onClick: disconnect, disabled: busy }, "Ya, putuskan"),
+              h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setConfirming(false); } }, "Batal")))
+        : h("div", { className: "cn-chips" },
+            h(R.Button, { size: "sm", onClick: connect, disabled: busy }, "Sambungkan ulang"),
+            h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setConfirming(true); }, disabled: busy }, "Putuskan")));
+    else if (!d.app) body = h(R.Alert, { tone: "warn", title: "Belum ada aplikasi OAuth" },
+      "Daftarkan aplikasi di " + p.vendor + " dengan alamat kembali ", h("code", { className: "cn-mono" }, d.redirect_uri), ", lalu isi Client ID dan Client secret-nya di bagian Kunci. Setelah itu tombol Sambungkan muncul di sini.");
+    else body = h(React.Fragment, null,
+      h("p", null, "Kamu akan dibawa ke halaman " + p.vendor + " untuk memberi izin, lalu kembali ke sini. Rangka tidak pernah melihat kata sandimu."),
+      h("div", { className: "cn-chips" }, h(R.Button, { variant: "primary", onClick: connect, disabled: busy }, busy ? "Membuka " + p.vendor + "…" : "Sambungkan")),
+      h("p", { className: "cn-note" }, "Memakai " + (CONSENT_SOURCE[d.app.source] || d.app.source) + "."));
+    return h(R.DrawerSection, { title: "Sambungkan akun" }, body);
   }
   /* Kunci: connector secrets, write-only (contract 0017 §3). The Console sends a value once and never gets it back;
      it shows only whether a field is set, its last 4 characters for long values, and who set it. */

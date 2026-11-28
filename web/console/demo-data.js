@@ -7959,7 +7959,7 @@ window.RANGKA_CONSOLE_DEMO = {
        "id": "Client ID"
       },
       "secret": false,
-      "required": true,
+      "required": false,
       "set": false
      },
      {
@@ -7968,7 +7968,7 @@ window.RANGKA_CONSOLE_DEMO = {
        "id": "Client secret"
       },
       "secret": true,
-      "required": true,
+      "required": false,
       "set": false
      },
      {
@@ -7977,7 +7977,7 @@ window.RANGKA_CONSOLE_DEMO = {
        "id": "Access token"
       },
       "secret": true,
-      "required": true,
+      "required": false,
       "set": false
      },
      {
@@ -7986,10 +7986,14 @@ window.RANGKA_CONSOLE_DEMO = {
        "id": "Refresh token"
       },
       "secret": true,
-      "required": true,
+      "required": false,
       "set": false
      }
     ],
+    "consent": {
+     "app": "site",
+     "connected": false
+    },
     "installed": false,
     "state": "available",
     "errors_24h": 0,

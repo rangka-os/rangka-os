@@ -296,7 +296,7 @@
     function demoConnector(name) { return ((db.catalogue || {}).connectors || []).filter(function (c) { return c.name === name; })[0] || null; }
     function demoConnectorState(c) {
       if (!c.installed || c.state === "error") return;
-      c.state = (c.auth || []).some(function (f) { return f.required && !f.set; }) ? "needs_auth" : "ready";
+      c.state = (c.auth || []).some(function (f) { return f.required && !f.set; }) || (c.consent && !c.consent.connected) ? "needs_auth" : "ready"; // contract 0090 §2
     }
     function nowIso() { return new Date().toISOString().replace(/\.\d{3}Z$/, "Z"); }
     function reply(v) { return new Promise(function (res) { setTimeout(function () { res(clone(v)); }, latency + Math.random() * latency * 0.6); }); }
@@ -579,6 +579,39 @@
         db.audit.unshift({ at: nowIso(), org: "kopi-senja", actor: me().user.email, kind: "secret.delete", target: "connector/" + name, summary: "secret " + field + " deleted" });
         return reply({});
       },
+      /** OAuth consent in demo mode (contract 0090 §4): Sambungkan connects at once (there is no vendor to visit) and
+       *  Putuskan clears the tokens; nothing holds a token value. */
+      connectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c) return fail(404, "not_found", "no connector " + name);
+        var cs = c.consent, k = c.oauth || {};
+        return reply({ connector: name, supported: !!cs, app: cs && cs.app ? { source: cs.app, name: name } : null, connected: !!(cs && cs.connected),
+          account: cs && cs.connected ? k.account || null : null, scopes: cs && cs.connected ? k.scopes || [] : [], connected_at: cs && cs.connected ? k.at : null,
+          connected_by: cs && cs.connected ? k.by : null, redirect_uri: "https://demo.rangka.local/api/v1/connectors/oauth/callback", revocable: !!cs, driver_writable: true });
+      },
+      startConnectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c || !c.consent) return fail(409, "consent_unsupported", "Konektor ini belum bisa disambungkan lewat tombol; isi kuncinya di bagian Kunci.");
+        if (!c.consent.app) return fail(409, "oauth_app_missing", "Belum ada aplikasi OAuth untuk konektor ini. Isi Client ID (dan Client secret) aplikasimu di bagian Kunci, atau minta pengelola situs memasang aplikasi bersama.");
+        c.consent.connected = true;
+        c.oauth = { account: "pemilik@kopisenja.id", scopes: ["read"], at: nowIso(), by: me().user.email };
+        (c.auth || []).forEach(function (f) { if (f.name === "access_token" || f.name === "refresh_token") { f.set = true; f.version = (f.version || 0) + 1; f.set_by = me().user.email; f.set_at = nowIso(); } });
+        demoConnectorState(c);
+        audit(me().user.email, "connector.oauth_connected", "connector/" + name, "OAuth consent connected", "kopi-senja");
+        return reply({ authorize_url: null, demo: true });
+      },
+      disconnectConnectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c || !c.consent) return fail(409, "consent_unsupported", "Konektor ini tidak disambungkan lewat tombol; hapus kuncinya di bagian Kunci.");
+        c.consent.connected = false; c.oauth = null;
+        (c.auth || []).forEach(function (f) { if (f.name === "access_token" || f.name === "refresh_token") { f.set = false; f.hint = f.version = f.set_by = f.set_at = undefined; } });
+        demoConnectorState(c);
+        audit(me().user.email, "connector.oauth_disconnected", "connector/" + name, "OAuth consent disconnected", "kopi-senja");
+        return reply({ revoked: true });
+      },
       changeset: function (id) { var c = findCs(id); return c ? reply(publicCs(c)) : fail(404, "not_found", "Change set " + id + " tidak ada"); },
       propose: function (body) {
         var cs = clone(body) || {}, errs = [];
@@ -850,6 +883,15 @@
       /** DELETE /api/v1/connectors/{c}/auth/{field} → 204. */
       clearConnectorAuth: pick(function (name, field) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field)); },
         function (name, field) { return demo.clearConnectorAuth(name, field); }),
+      /** GET /api/v1/connectors/{c}/oauth → {supported, app: {source, name} | null, connected, account, scopes, connected_at,
+       *  connected_by, redirect_uri, revocable, driver_writable} (contract 0090 §4). No credential in it. */
+      connectorOAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/oauth"); }, function (name) { return demo.connectorOAuth(name); }),
+      /** POST /api/v1/connectors/{c}/oauth/start {return_to} → {authorize_url, expires_at}: the Console then goes to the vendor. */
+      startConnectorOAuth: pick(function (name, returnTo) { return post("/api/v1/connectors/" + encodeURIComponent(name) + "/oauth/start", { return_to: returnTo }); },
+        function (name) { return demo.startConnectorOAuth(name); }),
+      /** DELETE /api/v1/connectors/{c}/oauth → {revoked}: revoke at the vendor when it can, then delete the tokens. */
+      disconnectConnectorOAuth: pick(function (name) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/oauth"); },
+        function (name) { return demo.disconnectConnectorOAuth(name); }),
       jobs: pick(function (state) { return get("/api/v1/system/jobs" + qs({ state: state, limit: 200 })).then(list); }, function (state) { return demo.jobs({ state: state }).then(list); }),
       /** q: {limit, kind (prefix), actor, org} */
       audit: pick(function (q) { return get("/api/v1/system/audit" + qs(q || { limit: 50 })).then(list); }, function (q) { return demo.audit(q || {}).then(list); }),

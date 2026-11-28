@@ -698,7 +698,9 @@ def build_catalogue():
         conns.append({"name": name, "label": c.get("label"), "summary": summary, "category": category or "other", "icon": icon, "vendor": c.get("vendor"),
                       "docs": c.get("docs"), "version": c.get("version"), "company": name.startswith("x_"), "money": c.get("money") is True,
                       "hosts": c.get("hosts") or hosts, "provides": sorted(c.get("provides") or {}), "ports_selected": [], "used_by": used_by.get(name, []),
-                      "auth": auth, "installed": installed, "state": state, "errors_24h": (h or {}).get("errors_24h", 0), "last_event_at": (h or {}).get("last_event_at")})
+                      "auth": auth, "installed": installed, "state": state, "errors_24h": (h or {}).get("errors_24h", 0), "last_event_at": (h or {}).get("last_event_at"),
+                      # contract 0090 §2: the demo serves a consent connector as if the site had its app installed
+                      **({"consent": {"app": "site", "connected": False}} if (c.get("auth") or {}).get("consent") else {})})
     return {"modules": [], "apps": apps_out, "connectors": conns}
 
 

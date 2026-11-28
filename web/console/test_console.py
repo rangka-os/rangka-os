@@ -233,6 +233,20 @@ with sync_playwright() as pw:
         fail("Kunci: the page still holds the secret value after Simpan")
     keys.locator("tr", has_text="secret_key").get_by_role("button", name="Hapus", exact=True).click()
     page.wait_for_function("[...document.querySelectorAll('.rk-drawer tr')].some(function (r) { return r.innerText.includes('secret_key') && r.innerText.includes('Belum diisi'); })", timeout=5000)
+    # Sambungkan (contract 0090): a consent connector connects from the drawer and shows the account; Putuskan asks
+    # first, then clears the tokens and offers Sambungkan again
+    page.locator(".rk-drawer").get_by_role("button", name="Tutup").first.click()
+    page.locator(".rk-table tbody tr", has_text="moka").first.click()
+    page.wait_for_selector(".rk-drawer", timeout=5000)
+    consent = page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Sambungkan akun")).first
+    consent.get_by_role("button", name="Sambungkan", exact=True).wait_for(timeout=5000)
+    consent.get_by_role("button", name="Sambungkan", exact=True).click()
+    page.wait_for_function("[...document.querySelectorAll('.rk-drawer .cn-consent')].some(function (e) { return e.innerText.includes('Tersambung') && e.innerText.includes('pemilik@kopisenja.id'); })", timeout=5000)
+    if "Terisi" not in page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Kunci")).first.locator("tr", has_text="refresh_token").inner_text():
+        fail("Sambungkan: Kunci does not show refresh_token as set")
+    consent.get_by_role("button", name="Putuskan", exact=True).click()
+    consent.get_by_role("button", name="Ya, putuskan", exact=True).click()
+    consent.get_by_role("button", name="Sambungkan", exact=True).wait_for(timeout=5000)
     if errs:
         fail(f"catalogue: console errors {errs[:3]}")
     ctx.close()
@@ -393,6 +407,18 @@ with sync_playwright() as pw:
         if errs:
             fail(f"{width} mappings: console errors {errs[:3]}")
         ctx.close()
+
+    # 1f. back from the vendor (contract 0090 §4): the result opens the connector, says what happened, and leaves the
+    #     address bar
+    ctx, page, errs = new_page(browser, 390, "light")
+    page.goto(BASE + "?demo=1&oauth=error&code=consent_denied&connector=moka#/connectors")
+    page.wait_for_selector(".rk-drawer", timeout=15000)
+    page.wait_for_function("document.body.innerText.includes('Persetujuan dibatalkan di halaman penyedia.')", timeout=5000)
+    if "oauth=" in page.evaluate("location.href") or "Moka" not in page.locator(".rk-drawer").inner_text():
+        fail(f"consent return: {page.evaluate('location.href')}")
+    if errs:
+        fail(f"consent return: console errors {errs[:3]}")
+    ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo
     ctx, page, errs = new_page(browser, 1440, "light")

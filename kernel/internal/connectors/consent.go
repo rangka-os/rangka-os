@@ -239,7 +239,7 @@ func (rt *Runtime) ConsentStart(ctx context.Context, org, connector, user, issue
 		return "", time.Time{}, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", "sweep states: "+err.Error())
 	}
 	scope := strings.Join(def.Scopes, def.Separator)
-	if _, err := rt.DB.Exec(ctx, `insert into rk_oauth_states (state_hash, org_id, connector, user_id, app_source, app_name, client_hash, account_hash, verifier, scopes, return_to, expires_at)
+	if _, err := rt.DB.Exec(ctx, `insert into rk_oauth_states (state_hash, org_id, connector, person, app_source, app_name, client_hash, account_hash, verifier, scopes, return_to, expires_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, sha256Hex(state), org, connector, user, app.Source, app.Name, app.fingerprint(), account,
 		verifier, scope, returnTo, exp); err != nil {
 		return "", time.Time{}, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", "store state: "+err.Error())
@@ -289,7 +289,7 @@ func (rt *Runtime) ConsentCallback(ctx context.Context, q url.Values, org, user,
 	}
 	// one use: the row is deleted by the statement that reads it, and only for the person and org that started it, so
 	// another person's callback neither consumes the state nor connects anything (code injection, login CSRF)
-	res, err := rt.DB.Query(ctx, `delete from rk_oauth_states where state_hash = $1 and org_id = $2 and user_id = $3
+	res, err := rt.DB.Query(ctx, `delete from rk_oauth_states where state_hash = $1 and org_id = $2 and person = $3
 		returning connector, app_source, app_name, client_hash, account_hash, verifier, scopes, return_to, expires_at`, sha256Hex(state), org, user)
 	if err != nil {
 		return ConsentResult{Err: consentErr(500, "internal", "", "consume state: "+err.Error())}

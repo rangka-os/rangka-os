@@ -883,7 +883,7 @@ create table if not exists rk_oauth_states (
   state_hash   text primary key,
   org_id       text not null,
   connector    text not null,
-  user_id      text not null,               -- the person (email) who pressed Sambungkan
+  person       text not null,               -- the person (email) who pressed Sambungkan
   app_source   text not null,               -- owner | site | host (contract 0090 §3)
   app_name     text not null default '',
   client_hash  text not null,               -- sha256 of source|app|client_id: the code is redeemed by the same client

@@ -817,7 +817,8 @@ func (s *Server) scimRoles() []string {
 }
 
 func (s *Server) scimGroupJSON(ctx context.Context, org, role string) (map[string]any, error) {
-	res, err := s.DB.Query(ctx, "select u.id, u.email from rk_members m join rk_users u on u.id = m.user_id where m.org_id = $1 and m.role = $2 order by u.id", org, role)
+	// the members SCIM may see (scimUserFrom, contract 0096 §5): a shared member stays out of a group as out of /Users
+	res, err := s.DB.Query(ctx, "select u.id, u.email"+scimUserFrom+" and m.role = $2 order by u.id", org, role)
 	if err != nil {
 		return nil, err
 	}

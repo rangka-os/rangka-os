@@ -295,15 +295,14 @@ func (s *Settings) DomainOK(email string) bool {
 	return false
 }
 
-// ButtonLabel is the sign-in button text after "Masuk dengan ".
-func (s *Settings) ButtonLabel(orgName string) string {
+// ButtonLabel is the sign-in button text after "Masuk dengan ": the owner's label, else "SSO". The organisation's
+// name is never part of the default, because /auth/providers answers anyone who guesses an organisation id
+// (contract 0096 §7).
+func (s *Settings) ButtonLabel() string {
 	if s.Label != "" {
 		return s.Label
 	}
-	if orgName == "" {
-		orgName = s.Org
-	}
-	return "SSO " + orgName
+	return "SSO"
 }
 
 // ReplayCache is the assertion ID cache of one organisation (rk_saml_assertions): an ID is accepted once until it

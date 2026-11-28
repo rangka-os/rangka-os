@@ -214,12 +214,12 @@ func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 		org = s.DefaultOrg
 	}
 	if s.DB != nil && org != "" {
-		res, err := s.DB.Query(r.Context(), `select o.id, o.name, x.label from rk_org_sso x join rk_orgs o on o.id = x.org_id
+		res, err := s.DB.Query(r.Context(), `select o.id, x.label from rk_org_sso x join rk_orgs o on o.id = x.org_id
 			where x.enabled and not o.sandbox and o.id = $1`, org)
 		if err == nil {
 			for _, row := range res.Rows {
-				st := &sso.Settings{Org: row[0].(string), Label: row[2].(string)}
-				saml = append(saml, map[string]string{"org": st.Org, "label": st.ButtonLabel(row[1].(string)),
+				st := &sso.Settings{Org: row[0].(string), Label: row[1].(string)}
+				saml = append(saml, map[string]string{"org": st.Org, "label": st.ButtonLabel(),
 					"href": "/auth/saml/" + url.PathEscape(st.Org) + "/login"})
 			}
 		}

@@ -333,37 +333,10 @@ func with(m map[string]any, k string, v any) map[string]any {
 	return out
 }
 
-// emit evaluates each emit expression (CEL) over the body's fields, the for_each scope and item.
+// emit evaluates each emit expression (CEL) over the body's fields, the for_each scope and item (EmitChecked keeps
+// each expression's error; here a failed one is null).
 func emit(spec map[string]any, body any, it item, extra map[string]any) map[string]any {
-	vars := map[string]any{"body": body}
-	for k, v := range extra {
-		vars[k] = v
-	}
-	for k, v := range meta.AsMap(body) {
-		vars[k] = v
-	}
-	for k, v := range it.scope {
-		vars[k] = v
-	}
-	vars["item"] = it.value
-	out := map[string]any{}
-	if len(spec) == 0 {
-		if m := meta.AsMap(it.value); m != nil {
-			return m
-		}
-		return map[string]any{"item": it.value}
-	}
-	for k, x := range spec {
-		src, ok := x.(string)
-		if !ok {
-			continue
-		}
-		if v, err := cel.Eval(src, varsEnv(vars)); err == nil {
-			out[k] = cel.Unwrap(v)
-		} else {
-			out[k] = nil
-		}
-	}
+	out, _ := EmitChecked(spec, body, it.value, it.scope, extra)
 	return out
 }
 

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -405,35 +404,10 @@ func cut(s string) string {
 
 // mapOutput reads output: (name → CEL over the answer's fields, response, and http: the answer's status and headers,
 // contract 0087 §2); without output: the whole answer is kept. http (nil for a mail action) wins over a body field of
-// that name, which stays readable as response.http.
+// that name, which stays readable as response.http. An output whose expression fails is null (MapOutputChecked keeps
+// the error).
 func mapOutput(a map[string]any, parsed any, httpMeta map[string]any) map[string]any {
-	spec := meta.AsMap(a["output"])
-	obj := meta.AsMap(parsed)
-	if len(spec) == 0 {
-		if obj != nil {
-			return obj
-		}
-		return map[string]any{"response": parsed}
-	}
-	vars := map[string]any{"response": parsed}
-	for k, v := range obj {
-		vars[k] = v
-	}
-	if httpMeta != nil {
-		vars["http"] = httpMeta
-	}
-	out := map[string]any{}
-	for k, x := range spec {
-		src, ok := x.(string)
-		if !ok {
-			continue
-		}
-		if v, err := cel.Eval(src, varsEnv(vars)); err == nil {
-			out[k] = cel.Unwrap(v)
-		} else {
-			out[k] = nil
-		}
-	}
+	out, _ := MapOutputChecked(a, parsed, httpMeta)
 	return out
 }
 

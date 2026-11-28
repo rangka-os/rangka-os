@@ -85,9 +85,10 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 | `internal/changeset` | Change sets, JSON Patch, risk/layer assessment. |
 | `internal/mcp` | MCP over Streamable HTTP (JSON responses), tools fixed by CONTRACTS. |
 | `internal/api` | HTTP handlers. |
-| `internal/backup` | `rangka backup` and `rangka restore`: native `COPY` of every table plus site, apps, modules, connectors and files, with checksums. |
+| `internal/backup` | `rangka backup` and `rangka restore`: native `COPY` of every table plus site, apps, modules, connectors and files, with checksums; archives in an S3 bucket with retention (contract 0097). |
+| `internal/s3` | A small SigV4 S3 client (signed payloads, multipart, ranged GET, list) for the s3 files driver and S3 backups; `s3test` is an in-process S3 server for tests. |
 | `internal/mail` (notify) | `mail.NotifyDriver` / `mail.NotifyConfig` read `system.rk notify.email` for `mail.Send`; `notify_email` jobs send flow notifications with it. |
-| `internal/files` | Blob store for attachments: content-addressed files on local disk, per org. |
+| `internal/files` | Blob store for attachments: content-addressed per org, on local disk or in an S3-compatible bucket; `Migrate` moves blobs between the two. |
 | `internal/imports` | CSV/XLSX imports: read, map, preview, commit (contract 0012). |
 | `internal/docprint` | Print formats to HTML, and to PDF through headless Chromium (contract 0008). |
 | `internal/canvas` | The process canvas graph (contract 0014). |
@@ -101,8 +102,10 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 ```
 rangka validate --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir>] [--json] [app ...]
 rangka migrate  --apps <dir> [--site <dir>] --db <url> [--dry-run] [--allow-destructive] [--rollback n] [--files-dir <dir>]
-rangka backup   --db <url> [--apps <dir>] [--site <dir>] [--out <file>] [--org <id>] [--files <dir>]
-rangka restore  <file> --db <url> [--into <dir>] [--files <dir>]
+rangka backup   --db <url> [--apps <dir>] [--site <dir>] [--out <file> | --to s3 [--keep N] [--keep-days D]] [--org <id>] [--files <dir>]
+rangka backup list [--org <id>] [--json]
+rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir>]
+rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source]
 rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--templates <dir>] [--connectors <dir>]
                 [--deploy-target dev] [--files-dir <dir>] [--dev-open] [--ai-url <url>] [--ai-callback-url <url>]
@@ -232,8 +235,11 @@ DELETE /api/v1/attachments/{id}               → 204
 * Bytes live under a root directory, first match wins: `rangka serve --files-dir` / `$RANGKA_FILES_DIR`, then
   `system.rk files.path`, then `./data/files` (relative to where `serve` runs). Content-addressed per org
   (`<root>/<orgdir>/<sha[0:2]>/<sha>`, where `<orgdir>` is the org id, or `_` + 16 hex of its sha256 when the id is not a plain slug); metadata is in `rk_attachments`. Back up the root together with the database.
+* With `RANGKA_FILES_DRIVER=s3` the blobs live in an S3-compatible bucket instead (same layout under
+  `RANGKA_S3_FILES_PREFIX`, contract [0097](../docs/contracts/0097-s3-storage.md)); `rangka files migrate` moves
+  them either way. The bucket settings are environment variables only (`RANGKA_S3_*`).
 * Limit `files.max_upload_mb` (default 20): larger uploads get 413 `too_large`. `files: {enabled: false}` answers
-  501 `files_disabled`; `driver: s3` is refused at start-up until a driver exists.
+  501 `files_disabled`; `system.rk` `driver: s3` needs `RANGKA_FILES_DRIVER=s3`.
 * Reading needs `read` on the record (org, row scope and model permissions), upload and delete need `write`. Upload works in any docstatus; delete
   is refused (409 `submitted`) once a submittable record is submitted. Attachments follow the record when submit
   renames it and go with it when it is deleted. Uploads and deletes are audited.

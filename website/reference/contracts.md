@@ -61,6 +61,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md) | Connector SDK CLI: `rangka connector new`, `test`, `pack` | proposed |
 | [0090](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0090-connector-oauth-consent.md) | Connector OAuth consent: app registry and the authorization code flow | proposed |
 | [0095](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0095-connector-edi.md) | Connector EDI: EDIFACT and X12 messages as a payload format | proposed |
+| [0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md) | S3-compatible storage for attachments and backups | proposed |
 
 The base contract (v0) follows.
 

@@ -26,7 +26,7 @@ installation serves one business (a **site**). Juragan is the product name owner
 
 | Layer | What | Who may change it |
 | --- | --- | --- |
-| 2 | `system.rk`: database, queue, mail, secrets | an operator |
+| 2 | `system.rk`: database, queue, mail, secrets; the kernel's environment: where attachments and backups are stored (an S3 bucket, contract 0097), never a per-org setting | an operator |
 | 3 | `connectors/`: integrations with outside services | an agent may propose a new company connector (`x_`, see `rangka-connectors`); a person tests it |
 | 4 | the company: `config.rk`, `features.rk`, `custom/<model>.rk` overlays (`x_` fields), the site's own `models/` and `flows/` | proposed by an agent, approved by a person |
 | 5 | apps and modules (the catalogue) | their maintainers, never an agent on a site |

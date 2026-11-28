@@ -10,8 +10,10 @@ system, canvas and theme/layout/print templates inside; a source build reads the
 rangka validate --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir>] [--json] [app ...]
 rangka migrate  --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir>] --db <url> [--dry-run]
                 [--allow-destructive] [--rollback n] [--files-dir <dir>]
-rangka backup   --db <url> [--apps <dir>] [--modules <dir>] [--site <dir>] [--connectors <dir>] [--out <file>] [--org <id>] [--files-dir <dir>]
-rangka restore  <file> --db <url> [--into <dir>] [--files <dir>]
+rangka backup   --db <url> [--apps <dir>] [--modules <dir>] [--site <dir>] [--connectors <dir>] [--out <file> | --to s3 [--keep N] [--keep-days D] [--part-mb 16]] [--org <id>] [--files-dir <dir>]
+rangka backup list [--org <id>] [--json]
+rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir>]
+rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source] [--quiet]
 rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
                 [--email <owner>] [--password <p>] [--user-record USR-001]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--org <id>] [--web <dir>] [--templates <dir>]
@@ -58,6 +60,7 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `migrate` | Compiles models (with overlays) into Postgres DDL: a table per model, child tables, indexes on links, docstatus and unique fields. Idempotent and diff-based. `--dry-run` prints each statement with its risk and changes nothing. `--rollback n` undoes the last n migrations. Destructive steps need `--allow-destructive`. See [Migrations](#migrations). |
 | `backup` | Writes one verified `tar.gz`: every table, `site/`, `apps/`, `modules/`, `connectors/` and the uploads directory, with checksums. It warns on stderr when a whole-database archive holds two-factor secrets unencrypted (a kernel without `RANGKA_MASTER_KEY`). See [Backup and restore](#backup-and-restore). |
 | `restore` | Rebuilds an archive into an empty database and verifies it against the archive's checksums. |
+| `files migrate` | Moves attachments between the uploads directory and the S3 bucket; resumable, checksums verified. See [Object storage (S3)](#object-storage-s3). |
 | `seed` | Creates the organisation (`--org`, `$RANGKA_ORG`, else the site folder name), loads `fixtures/*.rk` (`--fixtures`, `$RANGKA_FIXTURES`, else `fixtures` next to the apps directory), and the owner account (`--email`/`--password`, `$RANGKA_OWNER_EMAIL`/`$RANGKA_OWNER_PASSWORD`; demo default `ceo@saga.co.id` / `rangka-demo`) linked to the user record `--user-record` (default `USR-001`). |
 | `serve` | REST, SSE, queue workers, scheduler, Rangka ID, change sets and MCP on one port; migrates first; serves `rangka-os/web` at `/` (`/app/`, `/console/`; `/` redirects to `/app/`). Refuses metadata with errors. `--dev-open` makes anonymous requests act as the org owner, for local demos only; it answers only on `localhost`, a loopback address or the `auth.issuer` host. `--ai-url` turns on the assistant relay to a rangka-ai sidecar. |
 | `user add` | Creates a Rangka ID account and sets its role in an organisation (one role per member), so people can sign in to `/app/`. The email is the first argument (or `--email`). The password comes from `$RANGKA_USER_PASSWORD` (or `--password`, which lands in shell history) and is needed only for a new account or with `--reset-password`; an existing account keeps its password otherwise. `--db` and `--org` default to `$DATABASE_URL` and `$RANGKA_ORG`. An unknown organisation is refused unless `--create-org` is given; `--record` links the member to a core user record; `--outlets a,b` sets the outlets the member works at (`--outlets ""` clears them). An existing account that is linked to upstream sign-in and has no membership in the organisation is refused unless `--allow-linked` is given: whoever holds that upstream identity would enter the organisation as this person. A password shorter than 12 characters is set with a warning on stderr (the app's own rule is `auth.password_min_length`); `--reset-password` also revokes the account's known browsers. A new role ends the member's sessions and API tokens in the organisation, as the member API does. Missing flags exit 2. |
@@ -255,7 +258,65 @@ does not run. Archives are never overwritten and never deleted by the kernel: cl
 them off the machine. `--dry-run` takes no backup.
 
 Scheduled backups (a `backup:` key in `system.rk`) are not built yet. Until then run `rangka backup` from cron or a
-systemd timer.
+systemd timer (with `--to s3 --keep 14`, for example).
+
+## Object storage (S3)
+
+Attachments and backup archives can live in an S3-compatible bucket: AWS S3, MinIO, Cloudflare R2, Wasabi,
+IDCloudHost or Biznet Gio object storage ([contract 0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md)).
+The settings are the operator's environment, one bucket per installation, never `system.rk` and never per org: the
+key pair is in no table and in no archive.
+
+| Variable | Meaning |
+| --- | --- |
+| `RANGKA_FILES_DRIVER` | `local` (default) or `s3`: where `serve` keeps attachments |
+| `RANGKA_S3_ENDPOINT` | `https://host[:port]`; default `https://s3.<region>.amazonaws.com` |
+| `RANGKA_S3_REGION` | default `us-east-1`; `auto` for R2 |
+| `RANGKA_S3_BUCKET` | the attachments bucket |
+| `RANGKA_S3_ACCESS_KEY_ID`, `RANGKA_S3_SECRET_ACCESS_KEY` | the key pair; `RANGKA_S3_SECRET_ACCESS_KEY_FILE` reads the secret from a file. `RANGKA_S3_SESSION_TOKEN` for temporary credentials |
+| `RANGKA_S3_ADDRESSING` | `auto` (virtual host on `*.amazonaws.com`, path style elsewhere), `path` or `virtual` |
+| `RANGKA_S3_FILES_PREFIX` | key prefix of attachments, default `files/` |
+| `RANGKA_S3_BACKUP_BUCKET`, `RANGKA_S3_BACKUP_PREFIX` | where `backup --to s3` writes; default the attachments bucket and `backups/` |
+| `RANGKA_S3_SSE` | `AES256` or `aws:kms` (with `RANGKA_S3_SSE_KMS_KEY_ID`): server-side encryption of every object |
+| `RANGKA_S3_CA_FILE` | PEM certificates to trust besides the system's (a MinIO with its own CA) |
+| `RANGKA_S3_ALLOW_HTTP` | `true` accepts an `http://` endpoint (a MinIO on loopback); otherwise https only |
+
+Examples:
+
+```sh
+# AWS S3, Jakarta
+RANGKA_S3_REGION=ap-southeast-3 RANGKA_S3_BUCKET=toko-rangka
+# Cloudflare R2
+RANGKA_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com RANGKA_S3_REGION=auto
+# MinIO on the private network, own CA
+RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca.pem
+# Wasabi, IDCloudHost, Biznet Gio: their S3 endpoint and region; path style unless the provider says otherwise
+```
+
+- **Attachments.** With `RANGKA_FILES_DRIVER=s3`, `serve` keeps blobs at `<prefix><org>/<sha[0:2]>/<sha>` (the local
+  layout). Each upload is hashed first and sent with its SHA-256 signed, so the bucket refuses bytes that do not
+  match; the same bytes are never sent twice. Objects are written as `application/octet-stream` with
+  `Content-Disposition: attachment`. Downloads still go through `GET /api/v1/attachments/{id}`, with its permission
+  check and safe headers; no presigned links. Range requests become ranged reads from the bucket.
+- **Start-up.** `serve` lists one key: a wrong key pair, a missing bucket, a refused endpoint, or an endpoint that is
+  the kernel's own database or listen address stops the start. A store that does not answer is logged and the
+  kernel starts. `system.rk` `files.driver: s3` requires `RANGKA_FILES_DRIVER=s3`; the old `files.bucket`,
+  `files.endpoint`, `files.access_key` and `files.secret_key` are refused. The connector egress policy
+  (`RANGKA_CONNECTOR_EGRESS`) does not apply: the endpoint is the operator's.
+- **Moving existing files.** `rangka files migrate --to s3` copies every blob an attachment row points at from the
+  uploads directory into the bucket (`--to local` the other way). It skips what is already there, so a cut-off run
+  is run again; every copy is hashed against its name. `--verify` re-reads copies already at the target,
+  `--delete-source` removes a source blob after its copy checks out, `--org` limits it to one organisation. Switch
+  over: run it while `serve` still runs, stop `serve`, run it again, set `RANGKA_FILES_DRIVER=s3`, start.
+- **Backups.** `rangka backup --to s3` streams the archive into a multipart upload (one `--part-mb` part in memory,
+  16 MiB by default) at `<backup prefix>rangka-<org|all>-<YYYYMMDD-HHMMSS>.tar.gz`; a failure aborts the upload, so
+  no partial archive is stored. `--keep N` and `--keep-days D` then delete older archives of the same scope (an
+  archive goes when it is not among the newest N and older than D days); the new archive and other objects are
+  never deleted. `rangka backup list` shows the archives, `rangka restore --s3 <name>` downloads one (to a temporary
+  `0600` file) and restores it. With the s3 files driver, `backup` reads blobs from the bucket and `restore` writes
+  them back into it; the archive format is the same either way. Use a separate backup bucket with object lock
+  against ransomware, and a lifecycle rule that clears incomplete multipart uploads.
+- A site's `.env` files are never archived.
 
 ## Permissions
 
@@ -342,6 +403,7 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_BACKUP_DIR` | where those backups go (default `<site>/backups`), and the pre-purge backups |
 | `RANGKA_PACKAGES` | `--packages`: the package cache (default `<parent of the site>/.rangka/packages`) |
 | `RANGKA_PACKAGE_INDEX` | none: the package index URL (else `system.rk packages.index`, else the official index) |
+| `RANGKA_FILES_DRIVER`, `RANGKA_S3_*` | none: attachments and backups in an S3-compatible bucket, see [Object storage (S3)](#object-storage-s3) |
 | `RANGKA_ADDR` | `--addr` |
 | `RANGKA_CORS_ORIGINS` | none (serve): browser origins, besides the kernel's own (the origin of `auth.issuer`), that may call `/api/`, `/mcp`, `/auth/` and `/oauth/` with credentials, such as a Console served from another host or `http://localhost:8000` in development. Exact `scheme://host[:port]` entries separated by commas or spaces; no wildcards or suffixes (an entry with `*`, a path, another scheme or a bad port is logged and ignored; an internationalised host is matched in punycode). `--dev-open` adds nothing. See [REST API](/reference/rest-api#browsers-and-cors) |
 | `RANGKA_OWNER_EMAIL`, `RANGKA_OWNER_PASSWORD` | `--email`, `--password` (seed) |

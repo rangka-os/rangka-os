@@ -81,7 +81,7 @@ S1 (0005 §4) landed, so the interim `Engine.Permits` is gone and attachments us
 - Backup (0005 §2) archives the resolved root; `rk_attachments` is in the database dump.
 
 ## Not in this contract
-- An `s3` driver, virus scanning, image thumbnails, MCP tools for attachments, attachment fields on models
+- An `s3` driver (built in contract 0097: the bucket is the operator's environment, not `system.rk`), virus scanning, image thumbnails, MCP tools for attachments, attachment fields on models
   (`type: attach` in a form). Propose separately when a pilot asks.
 
 ## Consequences

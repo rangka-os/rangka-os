@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"strings"
@@ -126,19 +127,34 @@ func (s *S3) Stat(org, sum string) (int64, error) {
 	return o.Size, nil
 }
 
-// Open implements Store: the size comes from a HEAD, the bytes from ranged GETs as they are read, so a Seek (an
-// HTTP Range request served with http.ServeContent) never downloads what it skips.
+// Open implements Store (OpenContext without a request).
 func (s *S3) Open(org, sum string) (io.ReadSeekCloser, error) {
+	return s.OpenContext(context.Background(), org, sum)
+}
+
+// OpenContext opens a blob for a reader whose work ends with ctx (a download ends with its request). The size comes
+// from a HEAD, the bytes from ranged GETs as they are read, so a Seek (an HTTP Range request served with
+// http.ServeContent) never downloads what it skips. A body that sends nothing for IdleTimeout is aborted, and a
+// read of the whole blob from its start is hashed: bytes that do not hash to the blob's name end in an error
+// instead of a clean EOF.
+func (s *S3) OpenContext(ctx context.Context, org, sum string) (io.ReadSeekCloser, error) {
 	key, err := s.key(org, sum)
 	if err != nil {
 		return nil, err
 	}
-	size, err := s.Stat(org, sum)
+	hctx, cancel := context.WithTimeout(ctx, time.Minute)
+	o, err := s.c.Head(hctx, key)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
-	return &object{c: s.c, key: key, size: size}, nil
+	return &object{ctx: ctx, c: s.c, key: key, sum: sum, size: o.Size, idle: s.idle(), h: sha256.New(), hashing: true}, nil
 }
+
+// IdleTimeout is how long a blob's body may send nothing before the read is aborted.
+var IdleTimeout = time.Minute
+
+func (s *S3) idle() time.Duration { return IdleTimeout }
 
 // Delete implements Store.
 func (s *S3) Delete(org, sum string) error {
@@ -153,10 +169,17 @@ func (s *S3) Delete(org, sum string) error {
 
 // object reads an S3 object from its current offset.
 type object struct {
+	ctx       context.Context
 	c         *s3.Client
-	key       string
+	key, sum  string
 	size, off int64
+	idle      time.Duration
 	body      io.ReadCloser
+	cancel    context.CancelFunc
+	timer     *time.Timer
+	h         hash.Hash
+	hashing   bool // every byte so far was read in order from 0
+	read      bool // a byte was read
 }
 
 func (o *object) Read(p []byte) (int, error) {
@@ -164,19 +187,40 @@ func (o *object) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	if o.body == nil {
-		b, err := o.c.Get(context.Background(), o.key, o.off)
+		if o.off != 0 {
+			o.hashing = false
+		}
+		gctx, cancel := context.WithCancel(o.ctx)
+		b, err := o.c.Get(gctx, o.key, o.off)
 		if err != nil {
+			cancel()
 			return 0, err
 		}
-		o.body = b
+		o.body, o.cancel = b, cancel
+		o.timer = time.AfterFunc(o.idle, cancel)
 	}
 	if rest := o.size - o.off; int64(len(p)) > rest {
 		p = p[:rest]
 	}
+	o.timer.Reset(o.idle)
+	o.read = true
 	n, err := o.body.Read(p)
+	o.timer.Stop()
+	if o.hashing {
+		o.h.Write(p[:n])
+	}
 	o.off += int64(n)
 	if err == io.EOF && o.off < o.size {
 		err = fmt.Errorf("files: %s ended at %d of %d bytes: %w", o.key, o.off, o.size, io.ErrUnexpectedEOF)
+	}
+	if err != nil && err != io.EOF && o.ctx.Err() == nil && errors.Is(err, context.Canceled) {
+		err = fmt.Errorf("files: %s sent nothing for %s: %w", o.key, o.idle, err)
+	}
+	if o.off == o.size && o.hashing && (err == nil || err == io.EOF) {
+		o.hashing = false
+		if got := hex.EncodeToString(o.h.Sum(nil)); got != o.sum {
+			return n, fmt.Errorf("files: %s hashes to %s, not to its name: the stored blob is damaged", o.key, got)
+		}
 	}
 	return n, err
 }
@@ -196,19 +240,27 @@ func (o *object) Seek(offset int64, whence int) (int64, error) {
 	if to < 0 {
 		return 0, errors.New("files: negative position")
 	}
+	if to != o.off && o.read {
+		o.hashing = false // a range: the bytes no longer run in order from 0
+	}
 	if to != o.off && o.body != nil {
-		o.body.Close()
-		o.body = nil
+		o.closeBody()
 	}
 	o.off = to
 	return to, nil
 }
 
+func (o *object) closeBody() error {
+	err := o.body.Close()
+	o.cancel()
+	o.timer.Stop()
+	o.body = nil
+	return err
+}
+
 func (o *object) Close() error {
 	if o.body != nil {
-		err := o.body.Close()
-		o.body = nil
-		return err
+		return o.closeBody()
 	}
 	return nil
 }

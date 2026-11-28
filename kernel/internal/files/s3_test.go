@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3"
@@ -250,4 +251,66 @@ func hashMatches(s files.Store, b files.Blob) error {
 		return errors.New("hash mismatch for " + b.Sum)
 	}
 	return nil
+}
+
+// a body that stalls is aborted after the idle timeout; a request context ends the read; damaged bytes read whole
+// end in an error (review 18.14a L3, I1)
+func TestS3ReadIdleContextAndHash(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	s := newS3(t, srv)
+	data := bytes.Repeat([]byte("lampiran "), 1000)
+	sum, _, err := s.Put("kopi-senja", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := files.BlobRel("kopi-senja", sum)
+	// damaged in the bucket, same size
+	bad := bytes.Clone(data)
+	bad[len(bad)-1] = 'X'
+	srv.SetObject("rangka", "files/"+rel, bad)
+	f, _ := s.Open("kopi-senja", sum)
+	if _, err := io.ReadAll(f); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("damaged whole read: %v", err)
+	}
+	f.Close()
+	// a range read is not hashed (it cannot be)
+	f, _ = s.Open("kopi-senja", sum)
+	f.Seek(10, io.SeekStart)
+	if _, err := io.ReadAll(f); err != nil {
+		t.Fatalf("range: %v", err)
+	}
+	f.Close()
+	srv.SetObject("rangka", "files/"+rel, data)
+	// a stalled body
+	old := files.IdleTimeout
+	files.IdleTimeout = 200 * time.Millisecond
+	defer func() { files.IdleTimeout = old }()
+	release := make(chan struct{})
+	defer close(release)
+	srv.Stall = func(r *http.Request) <-chan struct{} {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, sum) {
+			return release
+		}
+		return nil
+	}
+	f, _ = s.Open("kopi-senja", sum)
+	start := time.Now()
+	_, err = io.ReadAll(f)
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("stalled: %v after %v", err, time.Since(start))
+	}
+	f.Close()
+	// the request's context ends the read
+	files.IdleTimeout = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+	f, err = s.OpenContext(ctx, "kopi-senja", sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start = time.Now()
+	if _, err := io.ReadAll(f); err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("cancelled: %v after %v", err, time.Since(start))
+	}
+	f.Close()
 }

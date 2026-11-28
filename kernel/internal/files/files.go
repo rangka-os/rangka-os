@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -33,6 +34,20 @@ type Store interface {
 	Root() string
 	// Driver is local or s3.
 	Driver() string
+}
+
+// ContextOpener is a Store whose Open can follow a request's context (the s3 driver): the read ends when the
+// request does.
+type ContextOpener interface {
+	OpenContext(ctx context.Context, org, sum string) (io.ReadSeekCloser, error)
+}
+
+// OpenFor opens a blob with ctx when the store supports it.
+func OpenFor(ctx context.Context, s Store, org, sum string) (io.ReadSeekCloser, error) {
+	if co, ok := s.(ContextOpener); ok {
+		return co.OpenContext(ctx, org, sum)
+	}
+	return s.Open(org, sum)
 }
 
 var (

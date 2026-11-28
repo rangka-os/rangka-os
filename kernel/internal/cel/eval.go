@@ -80,7 +80,10 @@ type Program struct {
 	Root Expr
 }
 
-// Compile parses src (memoised in a bounded cache, see CacheSize).
+// Compile parses src (memoised in a bounded cache, see CacheSize). What Parse's limits guarantee: MaxDepth counts
+// nesting constructs (brackets, calls, arguments, conditionals, unary operators); a flat left-associative chain
+// (1+1+…, a && b && …, x.trim().trim()…) is not counted, so long ones stay valid, and is bounded by MaxSource only:
+// its evaluation may recurse some 50,000 levels deep (tens of MB of goroutine stack, far below Go's 1 GB limit).
 func Compile(src string) (*Program, error) {
 	if p, ok := cachedProgram(src); ok {
 		return p, nil

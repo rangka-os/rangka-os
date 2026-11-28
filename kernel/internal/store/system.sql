@@ -940,6 +940,8 @@ create table if not exists rk_webhooks (
   enabled              boolean not null default true,
   disabled_reason      text not null default '',      -- '' | owner | failures
   consecutive_failures int not null default 0,
+  decl_hash            text not null default '',   -- a declared one: the declaration the owner activated (§1)
+  decl_notified        text not null default '',   -- the changed declaration the owner was told about
   secret_ct            bytea,
   secret_nonce         bytea,
   secret_dek           text,
@@ -972,6 +974,7 @@ create table if not exists rk_webhook_deliveries (
   last_error    text not null default '',
   last_response text not null default '',
   test          boolean not null default false,
+  decl_hash     text not null default '',          -- a declared subscription's activated declaration when queued
   event_at      timestamptz not null,
   created_at    timestamptz not null default now(),
   next_at       timestamptz,
@@ -980,6 +983,8 @@ create table if not exists rk_webhook_deliveries (
 );
 create index if not exists rk_webhook_deliveries_wh_idx on rk_webhook_deliveries (org_id, webhook_id, created_at desc);
 create index if not exists rk_webhook_deliveries_at_idx on rk_webhook_deliveries (created_at);
+create index if not exists rk_webhook_deliveries_open_idx on rk_webhook_deliveries (org_id, webhook_id, created_at)
+  where status in ('pending', 'retrying');
 -- attempts per subscription and minute (§8)
 create table if not exists rk_webhook_rate (
   org_id     text not null,

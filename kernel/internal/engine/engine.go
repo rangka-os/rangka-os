@@ -267,6 +267,8 @@ type op struct {
 	noticeDrops store.NoticeDrops
 	// hooks are the org's active outbound webhook subscriptions, read once per unit of work (contract 0092)
 	hooks *[]WebhookSub
+	// hookCount is how many webhook deliveries this unit of work made (WebhookMaxPerUnit)
+	hookCount int
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.

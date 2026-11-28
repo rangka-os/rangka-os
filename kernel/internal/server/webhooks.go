@@ -15,6 +15,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/webhooks"
+	mrand "math/rand/v2"
 )
 
 // The "webhook" job (contract 0092 §7, §8, §10): one attempt of one delivery. The job decides its own retries
@@ -95,8 +96,8 @@ func (s *Server) finishDelivery(ctx context.Context, org, id, status, why string
 
 func (s *Server) runWebhookJob(ctx context.Context, j *jobs.Job) (any, error) {
 	org, id := j.Org, str(j.Args["delivery"])
-	res, err := s.DB.Query(ctx, `select d.webhook_id, d.body, d.status, d.attempts, d.test, w.id is not null as has_webhook, w.source, w.name, w.label,
-		w.url, w.enabled, w.rate_per_minute, w.secret_ct, w.secret_nonce, w.secret_dek, w.secret_version, w.prev_ct, w.prev_nonce, w.prev_dek,
+	res, err := s.DB.Query(ctx, `select d.webhook_id, d.body, d.status, d.attempts, d.test, d.decl_hash as d_decl, d.created_at, w.decl_hash as w_decl,
+		w.id is not null as has_webhook, w.source, w.name, w.label, w.url, w.enabled, w.rate_per_minute, w.secret_ct, w.secret_nonce, w.secret_dek, w.secret_version, w.prev_ct, w.prev_nonce, w.prev_dek,
 		w.prev_version, w.prev_until from rk_webhook_deliveries d left join rk_webhooks w on w.org_id = d.org_id and w.id = d.webhook_id
 		where d.org_id = $1 and d.id = $2`, org, id)
 	if err != nil {
@@ -121,6 +122,11 @@ func (s *Server) runWebhookJob(ctx context.Context, j *jobs.Job) (any, error) {
 		if d == nil {
 			return map[string]any{"status": "skipped"}, s.finishDelivery(ctx, org, id, "skipped", "deklarasi webhook sudah tidak ada di system.rk")
 		}
+		// the declaration must be the one this org's owner activated, and the one the delivery was made under (§1)
+		if h := engine.DeclarationHash(d); h != str(r["w_decl"]) || h != str(r["d_decl"]) {
+			s.checkDeclaredWebhooks(ctx, org)
+			return map[string]any{"status": "skipped"}, s.finishDelivery(ctx, org, id, "skipped", "deklarasi webhook di system.rk berubah; pemilik perlu mengonfirmasi ulang")
+		}
 		target, rate, label = meta.Str(d, "url"), webhooks.DefaultRate, meta.Str(d, "label")
 		if n := toInt(d["rate_per_minute"]); n > 0 {
 			rate = n
@@ -135,10 +141,12 @@ func (s *Server) runWebhookJob(ctx context.Context, j *jobs.Job) (any, error) {
 		return map[string]any{"status": "simulated"}, s.finishDelivery(ctx, org, id, "simulated", "ruang coba: tidak dikirim")
 	}
 	now := s.Engine.Now()
-	if wait, ok, err := s.webhookSlot(ctx, org, whID, rate, now); err != nil {
-		return nil, err
-	} else if !ok { // over the rate: wait for the next minute, not counted as an attempt (§8)
-		return nil, &jobs.RetryAfter{Err: fmt.Errorf("webhook %s: rate limit of %d per minute", whID, rate), After: wait}
+	created, _ := r["created_at"].(time.Time)
+	if df, done, err := s.webhookWait(ctx, org, whID, id, label, rate, created); err != nil || df != nil || done {
+		if done {
+			return map[string]any{"status": "skipped"}, err
+		}
+		return nil, errOr(err, df) // over the rate: waits without counting as an attempt (§8)
 	}
 	secrets, err := s.webhookSecrets(ctx, org, whID, r)
 	if err != nil || len(secrets) == 0 {
@@ -179,6 +187,9 @@ func (s *Server) runWebhookJob(ctx context.Context, j *jobs.Job) (any, error) {
 		org, id, status, n, pg.JSON{V: []any{entry}}, code, a.Error, a.Body, next, finished); err != nil {
 		return nil, err
 	}
+	if final {
+		s.Engine.Log("webhooks: delivery %s %s after %d attempt(s)", id, status, n)
+	}
 	if !test {
 		if err := s.webhookOutcome(ctx, org, whID, label, status); err != nil {
 			return nil, err
@@ -191,20 +202,139 @@ func (s *Server) runWebhookJob(ctx context.Context, j *jobs.Job) (any, error) {
 	return nil, &jobs.RetryAfter{Err: fmt.Errorf("webhook %s attempt %d: %s", id, n, a.Error), After: wait}
 }
 
-// webhookSlot takes one attempt of the subscription's minute (§8); when the minute is full it says how long until
-// the next one.
-func (s *Server) webhookSlot(ctx context.Context, org, webhook string, rate int, now time.Time) (time.Duration, bool, error) {
+func errOr(err error, df *jobs.Defer) error {
+	if err != nil {
+		return err
+	}
+	return df
+}
+
+// The org-wide and backlog limits of §8.
+const (
+	webhookOrgRate    = 1200  // attempts per org and minute, over every subscription: one org's backlog cannot hold the queue
+	webhookBacklogCap = 10000 // open deliveries per subscription before it is paused
+)
+
+// webhookWait applies §8 before an attempt: the org's minute, then the subscription's. When either is full the job
+// is deferred (jobs.Defer, never an attempt) to the minute this delivery's place in the backlog can expect, with
+// jitter, so a backlog does not wake every minute at once. A backlog past webhookBacklogCap pauses the subscription
+// (disabled_reason backlog, audit, owner notice); done then reports the delivery skipped.
+func (s *Server) webhookWait(ctx context.Context, org, webhook, id, label string, rate int, created time.Time) (*jobs.Defer, bool, error) {
+	now := time.Now() // the rate is real time, whatever the business clock says
+	if rate <= 0 {
+		rate = webhooks.DefaultRate
+	}
+	okOrg, err := s.webhookSlot(ctx, org, "*", webhookOrgRate, now)
+	if err != nil {
+		return nil, false, err
+	}
+	okSub := false
+	if okOrg {
+		if okSub, err = s.webhookSlot(ctx, org, webhook, rate, now); err != nil {
+			return nil, false, err
+		}
+	}
+	if okOrg && okSub {
+		return nil, false, nil
+	}
+	res, err := s.DB.Query(ctx, `select count(*) from (select 1 from rk_webhook_deliveries where org_id = $1 and webhook_id = $2
+		and status in ('pending', 'retrying') and created_at < $3 limit $4) x`, org, webhook, created, webhookBacklogCap+1)
+	if err != nil {
+		return nil, false, err
+	}
+	ahead := int(toInt(res.Rows[0][0]))
+	if ahead >= webhookBacklogCap {
+		return nil, true, s.pauseForBacklog(ctx, org, webhook, id, label)
+	}
+	perMin := rate
+	if !okOrg {
+		perMin = webhookOrgRate
+	}
+	next := now.Truncate(time.Minute).Add(time.Minute)
+	wait := next.Sub(now) + time.Duration(ahead/perMin)*time.Minute + time.Duration(mrand.Int64N(int64(30*time.Second)))
+	return &jobs.Defer{After: wait, Reason: fmt.Sprintf("webhook %s: rate limit", webhook)}, false, nil
+}
+
+// pauseForBacklog disables a subscription whose backlog passed the cap and tells the owner once (§8).
+func (s *Server) pauseForBacklog(ctx context.Context, org, webhook, id, label string) error {
+	if err := s.finishDelivery(ctx, org, id, "skipped", "antrean webhook terlalu panjang; webhook dijeda"); err != nil {
+		return err
+	}
+	res, err := s.DB.Query(ctx, `update rk_webhooks set enabled = false, disabled_reason = 'backlog', updated_at = $3
+		where org_id = $1 and id = $2 and enabled returning id`, org, webhook, s.Engine.Now())
+	if err != nil || len(res.Rows) == 0 {
+		return err
+	}
+	msg := fmt.Sprintf("Lebih dari %d pengiriman menunggu. Webhook dijeda; naikkan batas per menit atau periksa penerima, lalu nyalakan lagi dan kirim ulang yang dilewati.", webhookBacklogCap)
+	if err := store.Audit(ctx, s.DB, org, "system", "webhook.disabled", "webhook/"+webhook, "webhook "+label+" dijeda: "+msg, map[string]any{"reason": "backlog"}); err != nil {
+		return err
+	}
+	ev := engine.NoticeEvent{ID: "kernel.webhook.disabled:" + webhook + ":backlog:" + s.Engine.Now().UTC().Format("20060102T150405"), Kind: "kernel.webhook.disabled",
+		Severity: "high", To: engine.NoticeTo{Owner: true}, Title: "Webhook " + label + " dijeda", Text: msg, Link: "/console/#/webhooks/" + webhook,
+		Data: map[string]any{"webhook": webhook, "reason": "backlog"}}
+	if err := s.Engine.KernelNotice(ctx, org, ev); err != nil {
+		s.Cfg.Logf("webhooks: notice for %s: %v", webhook, err)
+	}
+	return nil
+}
+
+// checkDeclaredWebhooks tells the owner of every org (or only org, when given) whose activated declared subscription
+// no longer matches system.rk (§1): once per changed declaration (decl_notified), with an audit entry and the notice
+// kernel.webhook.declaration_changed. The subscription already sends nothing until the owner confirms.
+func (s *Server) checkDeclaredWebhooks(ctx context.Context, org string) {
+	ctx = pg.WithOrg(ctx, "")
+	res, err := s.DB.Query(ctx, `select org_id, id, name, decl_hash, decl_notified from rk_webhooks
+		where source = 'site' and secret_ct is not null and ($1 = '' or org_id = $1)`, org)
+	if err != nil {
+		s.Cfg.Logf("webhooks: declared check: %v", err)
+		return
+	}
+	reg := s.Engine.Reg()
+	for _, r := range res.Rows {
+		o, id, name, activated, told := str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4])
+		d := engine.SiteWebhook(reg, name)
+		cur := engine.DeclarationHash(d)
+		if cur == activated || cur == told || (cur == "" && told == "removed") {
+			continue
+		}
+		mark := cur
+		if cur == "" {
+			mark = "removed"
+		}
+		up, err := s.DB.Query(ctx, "update rk_webhooks set decl_notified = $3 where org_id = $1 and id = $2 and decl_notified <> $3 returning id", o, id, mark)
+		if err != nil || len(up.Rows) == 0 {
+			continue
+		}
+		label := name
+		if d != nil && meta.Str(d, "label") != "" {
+			label = meta.Str(d, "label")
+		}
+		text := "Deklarasinya di system.rk berubah, jadi webhook ini berhenti mengirim. Periksa pengaturannya di Console, lalu konfirmasi ulang."
+		if d == nil {
+			text = "Deklarasinya dihapus dari system.rk, jadi webhook ini berhenti mengirim."
+		}
+		if err := store.Audit(ctx, s.DB, o, "system", "webhook.declaration_changed", "webhook/"+id, "webhook "+label+": "+text, nil); err != nil {
+			s.Cfg.Logf("webhooks: audit: %v", err)
+		}
+		ev := engine.NoticeEvent{ID: "kernel.webhook.declaration_changed:" + id + ":" + mark[:min(len(mark), 16)], Kind: "kernel.webhook.declaration_changed",
+			Severity: "high", To: engine.NoticeTo{Owner: true}, Title: "Webhook " + label + " perlu dikonfirmasi ulang", Text: text,
+			Link: "/console/#/webhooks/" + id, Data: map[string]any{"webhook": id}}
+		if err := s.Engine.KernelNotice(ctx, o, ev); err != nil {
+			s.Cfg.Logf("webhooks: notice for %s: %v", id, err)
+		}
+	}
+}
+
+// webhookSlot takes one attempt of the subscription's (or, as "*", the org's) minute (§8).
+func (s *Server) webhookSlot(ctx context.Context, org, webhook string, rate int, now time.Time) (bool, error) {
 	minute := now.UTC().Truncate(time.Minute)
 	res, err := s.DB.Query(ctx, `insert into rk_webhook_rate (org_id, webhook_id, minute, n) values ($1, $2, $3, 1)
 		on conflict (org_id, webhook_id, minute) do update set n = rk_webhook_rate.n + 1 where rk_webhook_rate.n < $4 returning n`,
 		org, webhook, minute, rate)
 	if err != nil {
-		return 0, false, err
+		return false, err
 	}
-	if len(res.Rows) > 0 {
-		return 0, true, nil
-	}
-	return minute.Add(time.Minute).Sub(now) + time.Second, false, nil
+	return len(res.Rows) > 0, nil
 }
 
 // webhookOutcome keeps the consecutive failures of a subscription (§8): a delivered resets, a failed adds one, and at
@@ -246,7 +376,7 @@ func (s *Server) webhookOutcome(ctx context.Context, org, webhook, label, status
 // pruneWebhookLog removes deliveries past the retention (§10) and old rate rows.
 func (s *Server) pruneWebhookLog(ctx context.Context) {
 	now := s.Engine.Now()
-	if _, err := s.DB.Exec(ctx, "delete from rk_webhook_deliveries where created_at < $1 and status not in ('pending', 'retrying')", now.Add(-webhooks.Retention)); err != nil {
+	if _, err := s.DB.Exec(ctx, "delete from rk_webhook_deliveries where created_at < $1", now.Add(-webhooks.Retention)); err != nil {
 		s.Cfg.Logf("webhooks: prune: %v", err)
 	}
 	if _, err := s.DB.Exec(ctx, "delete from rk_webhook_rate where minute < $1", now.Add(-time.Hour)); err != nil {

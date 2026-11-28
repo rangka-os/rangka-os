@@ -2,7 +2,11 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
@@ -20,8 +24,13 @@ import (
 const WebhookJob = "webhook"
 
 // WebhookJobAttempts is the job's own attempt cap: the job decides retries itself (contract 0092 §7, 8 attempts per
-// delivery) and waits out the rate limit without counting, so the queue's cap only stops a runaway.
-const WebhookJobAttempts = 1000
+// delivery) and waits out the rate limit with jobs.Defer, which is not an attempt, so the queue's cap only stops a
+// runaway.
+const WebhookJobAttempts = 100
+
+// WebhookMaxPerUnit caps the deliveries one unit of work makes (§8): past it the rest are dropped and audited once
+// (webhook.capped), so a bulk import or an emit inside for_each cannot flood the queue.
+var WebhookMaxPerUnit = 1000
 
 // WebhookSub is one active subscription as the engine matches it.
 type WebhookSub struct {
@@ -29,6 +38,7 @@ type WebhookSub struct {
 	Events           []string
 	Filter           string
 	Role             string
+	DeclHash         string // a declared one: the hash of the declaration its org's owner activated (§1)
 }
 
 // wants reports whether the subscription names the event type (<model>.<op> or custom:<name>).
@@ -56,21 +66,44 @@ func SiteWebhook(reg *meta.Registry, name string) map[string]any {
 	return nil
 }
 
-// ActiveWebhooks lists the org's active subscriptions: enabled, with a secret, and (declared ones) still declared,
-// with a declared one's settings read from reg.
+// DeclarationHash is the fingerprint of a system.rk webhooks declaration (§1): everything that decides what is sent
+// where (url, events, filter, role, rate). "" for no declaration. An org's activation is bound to it: when the
+// declaration changes, the subscription is inactive in that org until its owner confirms again.
+func DeclarationHash(d map[string]any) string {
+	if d == nil {
+		return ""
+	}
+	events := append([]string{}, meta.StrList(d["events"])...)
+	sort.Strings(events)
+	rate := int64(webhooks.DefaultRate)
+	switch n := d["rate_per_minute"].(type) {
+	case int64:
+		rate = n
+	case int:
+		rate = int64(n)
+	case float64:
+		rate = int64(n)
+	}
+	b, _ := json.Marshal([]any{meta.Str(d, "url"), events, meta.Str(d, "filter"), meta.Str(d, "role"), rate})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// ActiveWebhooks lists the org's active subscriptions: enabled, with a secret, and (declared ones) still declared as
+// the org's owner activated them, with a declared one's settings read from reg.
 func ActiveWebhooks(ctx context.Context, q pg.Querier, reg *meta.Registry, org string) ([]WebhookSub, error) {
-	res, err := q.Query(ctx, `select id, source, name, events, filter, role from rk_webhooks
+	res, err := q.Query(ctx, `select id, source, name, events, filter, role, decl_hash from rk_webhooks
 		where org_id = $1 and enabled and secret_ct is not null order by id`, org)
 	if err != nil {
 		return nil, err
 	}
 	out := []WebhookSub{}
 	for _, r := range res.Rows {
-		s := WebhookSub{ID: str(r[0]), Source: str(r[1]), Name: str(r[2]), Events: meta.StrList(r[3]), Filter: str(r[4]), Role: str(r[5])}
+		s := WebhookSub{ID: str(r[0]), Source: str(r[1]), Name: str(r[2]), Events: meta.StrList(r[3]), Filter: str(r[4]), Role: str(r[5]), DeclHash: str(r[6])}
 		if s.Source == "site" {
 			w := SiteWebhook(reg, s.Name)
-			if w == nil {
-				continue // the declaration was removed: its deliveries stop (§1)
+			if w == nil || s.DeclHash == "" || DeclarationHash(w) != s.DeclHash {
+				continue // removed, never confirmed, or changed since the org's owner activated it (§1)
 			}
 			s.Events, s.Filter, s.Role = meta.StrList(w["events"]), meta.Str(w, "filter"), meta.Str(w, "role")
 		}
@@ -160,7 +193,15 @@ func (o *op) webhookDeliver(s WebhookSub, typ, model, record string, data map[st
 	if err != nil {
 		return err
 	}
-	return EnqueueWebhookDelivery(o.ctx, o.tx, o.e.Queue, o.actor.Org, s.ID, id, typ, model, record, body, at, false, "")
+	o.hookCount++
+	if o.hookCount > WebhookMaxPerUnit {
+		if o.hookCount == WebhookMaxPerUnit+1 {
+			return store.Audit(o.ctx, o.tx, o.actor.Org, o.actor.ID, "webhook.capped", "webhook/"+s.ID,
+				fmt.Sprintf("lebih dari %d pengiriman webhook dalam satu penulisan; sisanya tidak dikirim", WebhookMaxPerUnit), map[string]any{"type": typ})
+		}
+		return nil
+	}
+	return EnqueueWebhookDelivery(o.ctx, o.tx, o.e.Queue, o.actor.Org, s.ID, id, typ, model, record, body, at, false, "", s.DeclHash)
 }
 
 // WebhookBody is the request body of §2. When it is over webhooks.MaxBody, data[bulky] is sent as null with
@@ -185,11 +226,13 @@ func WebhookBody(id, typ string, at time.Time, org, webhook string, data map[str
 
 // EnqueueWebhookDelivery inserts one delivery and its job in q (a transaction or the pool). key makes the job's
 // unique key distinct for a redelivery of the same id.
-func EnqueueWebhookDelivery(ctx context.Context, q pg.Querier, queue Enqueuer, org, webhook, id, typ, model, record string, body []byte, at time.Time, test bool, key string) error {
-	if _, err := q.Exec(ctx, `insert into rk_webhook_deliveries (id, org_id, webhook_id, type, model, record, body, test, event_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+// declHash is the declared subscription's activated declaration (§1), "" for an owner-made one; a redelivery keeps
+// the row's own.
+func EnqueueWebhookDelivery(ctx context.Context, q pg.Querier, queue Enqueuer, org, webhook, id, typ, model, record string, body []byte, at time.Time, test bool, key, declHash string) error {
+	if _, err := q.Exec(ctx, `insert into rk_webhook_deliveries (id, org_id, webhook_id, type, model, record, body, test, event_at, decl_hash)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		on conflict (org_id, id) do update set status = 'pending', attempts = 0, next_at = null, finished_at = null`,
-		id, org, webhook, typ, model, record, string(body), test, at); err != nil {
+		id, org, webhook, typ, model, record, string(body), test, at, declHash); err != nil {
 		return err
 	}
 	if queue == nil {

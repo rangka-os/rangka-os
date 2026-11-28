@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -25,15 +26,77 @@ import (
 
 const msgWebhookOwnerOnly = "Webhook keluar hanya bisa diatur oleh pemilik usaha."
 
-// webhookGuard: the org's owner, by session or API token; Zafdoz and OIDC helpers never.
-func (s *Server) webhookGuard(w http.ResponseWriter, c *caller) bool {
+const msgDeclarationChanged = "Deklarasi webhook ini di system.rk berubah sejak diaktifkan. Periksa pengaturannya, lalu konfirmasi ulang sebelum webhook mengirim lagi."
+
+// webhookActive is §9's active: enabled, a secret, and a declared one still declared as its org activated it.
+func webhookActive(row webhookRow) bool {
+	return row.Enabled && row.HasSecret && (row.Source != "site" || (row.Declared && !row.Changed))
+}
+
+// webhookJobLive reports whether a delivery still has a job that will run it.
+func (s *Server) webhookJobLive(ctx context.Context, org, id string) (bool, error) {
+	res, err := s.DB.Query(ctx, `select 1 from rk_jobs where kind = $1 and org_id = $2 and args->>'delivery' = $3
+		and state in ('available', 'running', 'retryable') limit 1`, engine.WebhookJob, org, id)
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
+}
+
+// confirmWebhook re-binds a declared subscription to the declaration system.rk holds now (§1): after a change set
+// changed it, the subscription sends nothing in this org until its owner confirms here.
+func (s *Server) confirmWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !s.webhookGuard(w, c, true) {
+		return
+	}
+	ctx, org := r.Context(), c.actor.Org
+	row, err := s.loadWebhook(ctx, org, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if row == nil || row.Source != "site" || !row.Declared || !row.HasRow || !row.HasSecret {
+		writeError(w, 404, "not_found", "no activated declared webhook "+r.PathValue("id"))
+		return
+	}
+	h := engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))
+	if _, err := s.DB.Exec(ctx, "update rk_webhooks set decl_hash = $3, decl_notified = '', updated_at = $4 where org_id = $1 and id = $2",
+		org, row.ID, h, s.Engine.Now()); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := store.Audit(ctx, s.DB, org, c.actor.ID, "webhook.confirmed", "webhook/"+row.ID, "deklarasi webhook "+row.Label+" dikonfirmasi ulang",
+		map[string]any{"host": webhooks.Host(row.URL), "events": row.Events, "role": row.Role}); err != nil {
+		fail(w, err)
+		return
+	}
+	saved, err := s.loadWebhook(ctx, org, row.ID)
+	if err != nil || saved == nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, s.webhookOut(ctx, org, *saved))
+}
+
+// webhookGuard (§9): the org's owner. Zafdoz, OIDC helpers and PIN sessions on a paired device never reach these
+// routes. Reads take an owner's session or API token; writes (create, change, delete, secret, confirm, test,
+// redeliver) take an owner's browser session or an API token with webhooks:write, because a webhook keeps sending
+// after the token that made it is revoked.
+func (s *Server) webhookGuard(w http.ResponseWriter, c *caller, write bool) bool {
 	switch c.p.Via {
 	case "ai", "oidc":
 		writeError(w, 403, "ai_forbidden", "Zafdoz dan helper tidak bisa membaca atau mengatur webhook keluar; minta pemilik usaha.")
 		return false
+	case "pin":
+		writeError(w, 403, "forbidden", "Webhook keluar tidak bisa diatur dari sesi PIN perangkat; masuk dengan akun pemilik.")
+		return false
 	}
 	if c.actor.Org == "" || !engine.HasRole(c.actor, "owner") {
 		writeError(w, 403, "forbidden", msgWebhookOwnerOnly)
+		return false
+	}
+	if write && !c.p.Human() && !(c.p.Via == "token" && c.p.HasScope(auth.ScopeWebhooksWrite)) {
+		writeError(w, 403, "forbidden", "Mengubah webhook keluar butuh sesi pemilik di browser, atau token dengan cakupan webhooks:write.")
 		return false
 	}
 	return true
@@ -45,11 +108,14 @@ type webhookRow struct {
 	Events                                                                []string
 	Rate, Failures, SecretVersion                                         int
 	Enabled, HasRow, HasSecret, Declared                                  bool
-	SecretAt, PrevUntil, CreatedAt                                        *time.Time
+	// DeclHash is the declaration the org's owner activated; Changed: the current one differs (§1)
+	DeclHash                       string
+	Changed                        bool
+	SecretAt, PrevUntil, CreatedAt *time.Time
 }
 
 const webhookCols = `id, source, name, label, url, events, filter, role, rate_per_minute, enabled, disabled_reason,
-	consecutive_failures, secret_ct is not null, secret_version, secret_at, prev_until, created_by, created_at`
+	consecutive_failures, secret_ct is not null, secret_version, secret_at, prev_until, created_by, created_at, decl_hash`
 
 func scanWebhook(r []any) webhookRow {
 	t := func(v any) *time.Time {
@@ -61,7 +127,7 @@ func scanWebhook(r []any) webhookRow {
 	return webhookRow{ID: str(r[0]), Source: str(r[1]), Name: str(r[2]), Label: str(r[3]), URL: str(r[4]), Events: meta.StrList(r[5]),
 		Filter: str(r[6]), Role: str(r[7]), Rate: int(toInt64(r[8])), Enabled: r[9] == true, DisabledReason: str(r[10]),
 		Failures: int(toInt64(r[11])), HasSecret: r[12] == true, SecretVersion: int(toInt64(r[13])), SecretAt: t(r[14]),
-		PrevUntil: t(r[15]), CreatedBy: str(r[16]), CreatedAt: t(r[17]), HasRow: true}
+		PrevUntil: t(r[15]), CreatedBy: str(r[16]), CreatedAt: t(r[17]), DeclHash: str(r[18]), HasRow: true}
 }
 
 func toInt64(v any) int64 {
@@ -89,6 +155,7 @@ func (s *Server) withDeclaration(row webhookRow) webhookRow {
 		return row
 	}
 	row.Declared = true
+	row.Changed = row.HasSecret && row.DeclHash != engine.DeclarationHash(d)
 	row.Label, row.URL, row.Filter, row.Role = meta.Str(d, "label"), meta.Str(d, "url"), meta.Str(d, "filter"), meta.Str(d, "role")
 	row.Events = meta.StrList(d["events"])
 	row.Rate = webhooks.DefaultRate
@@ -157,11 +224,11 @@ func (s *Server) webhookOut(ctx context.Context, org string, row webhookRow) map
 	}
 	out := map[string]any{"id": row.ID, "source": row.Source, "name": row.Name, "label": row.Label, "url": webhooks.MaskURL(row.URL),
 		"events": events, "filter": row.Filter, "role": row.Role, "rate_per_minute": row.Rate, "enabled": row.Enabled,
-		"active": row.Enabled && row.HasSecret && (row.Source != "site" || row.Declared), "disabled_reason": row.DisabledReason,
+		"active": webhookActive(row), "disabled_reason": row.DisabledReason,
 		"consecutive_failures": row.Failures, "secret": map[string]any{"set": row.HasSecret, "created_at": ts(row.SecretAt), "previous_valid_until": ts(prev)},
 		"last_delivery": nil, "created_by": row.CreatedBy, "created_at": ts(row.CreatedAt)}
 	if row.Source == "site" {
-		out["declared"] = row.Declared
+		out["declared"], out["declaration_changed"] = row.Declared, row.Changed
 	}
 	if row.HasRow {
 		res, err := s.DB.Query(ctx, `select id, status, created_at from rk_webhook_deliveries where org_id = $1 and webhook_id = $2
@@ -251,7 +318,7 @@ func (s *Server) webhookRoles() []string {
 }
 
 func (s *Server) listWebhooks(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, false) {
 		return
 	}
 	rows, err := s.loadWebhooks(r.Context(), c.actor.Org)
@@ -268,7 +335,7 @@ func (s *Server) listWebhooks(w http.ResponseWriter, r *http.Request, c *caller)
 }
 
 func (s *Server) getWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, false) {
 		return
 	}
 	row, err := s.loadWebhook(r.Context(), c.actor.Org, r.PathValue("id"))
@@ -440,7 +507,7 @@ func (s *Server) newWebhookSecret(ctx context.Context, q pg.Querier, org, id str
 }
 
 func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) || !s.secretsReady(w) {
+	if !s.webhookGuard(w, c, true) || !s.secretsReady(w) {
 		return
 	}
 	body, ok := readObject(w, r)
@@ -491,7 +558,7 @@ func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request, c *caller
 		return
 	}
 	if err := store.Audit(ctx, tx, org, c.actor.ID, "webhook.created", "webhook/"+row.ID, "webhook "+row.Label+" → "+webhooks.Host(row.URL),
-		map[string]any{"events": row.Events, "role": row.Role, "url": webhooks.MaskURL(row.URL)}); err != nil {
+		map[string]any{"events": row.Events, "role": row.Role, "host": webhooks.Host(row.URL)}); err != nil {
 		fail(w, err)
 		return
 	}
@@ -529,7 +596,7 @@ func (s *Server) ensureWebhookRow(ctx context.Context, q pg.Querier, org string,
 }
 
 func (s *Server) patchWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, true) {
 		return
 	}
 	body, ok := readObject(w, r)
@@ -617,7 +684,7 @@ func (s *Server) patchWebhook(w http.ResponseWriter, r *http.Request, c *caller)
 }
 
 func (s *Server) deleteWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, true) {
 		return
 	}
 	ctx, org := r.Context(), c.actor.Org
@@ -659,7 +726,7 @@ func (s *Server) deleteWebhook(w http.ResponseWriter, r *http.Request, c *caller
 }
 
 func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) || !s.secretsReady(w) {
+	if !s.webhookGuard(w, c, true) || !s.secretsReady(w) {
 		return
 	}
 	ctx, org := r.Context(), c.actor.Org
@@ -670,6 +737,10 @@ func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *
 	}
 	if row == nil || (row.Source == "site" && !row.Declared) {
 		writeError(w, 404, "not_found", "no webhook "+r.PathValue("id"))
+		return
+	}
+	if row.Changed {
+		writeError(w, 409, "webhook_declaration_changed", msgDeclarationChanged)
 		return
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -694,6 +765,13 @@ func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *
 		webhookSecretFail(w, err)
 		return
 	}
+	if row.Source == "site" && !had { // activation binds the org to the declaration it saw (§1)
+		if _, err := tx.Exec(ctx, "update rk_webhooks set decl_hash = $3, decl_notified = '' where org_id = $1 and id = $2",
+			org, row.ID, engine.DeclarationHash(engine.SiteWebhook(s.Engine.Reg(), row.Name))); err != nil {
+			fail(w, err)
+			return
+		}
+	}
 	kind, what := "webhook.secret_rotated", "rahasia webhook "+row.Label+" diganti"
 	if !had {
 		what = "rahasia webhook " + row.Label + " dibuat"
@@ -714,7 +792,7 @@ func (s *Server) rotateWebhookSecret(w http.ResponseWriter, r *http.Request, c *
 }
 
 func (s *Server) testWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, true) {
 		return
 	}
 	ctx, org := r.Context(), c.actor.Org
@@ -731,11 +809,15 @@ func (s *Server) testWebhook(w http.ResponseWriter, r *http.Request, c *caller) 
 		writeError(w, 409, "webhook_no_secret", "Buat rahasia webhook ini dulu, baru kirim uji.")
 		return
 	}
+	if row.Changed {
+		writeError(w, 409, "webhook_declaration_changed", msgDeclarationChanged)
+		return
+	}
 	at := s.Engine.Now().UTC()
 	id := webhooks.NewID("msg_", 12)
 	body, err := engine.WebhookBody(id, webhooks.TestEvent, at, org, row.ID, map[string]any{"test": true}, "")
 	if err == nil {
-		err = engine.EnqueueWebhookDelivery(ctx, s.DB, s.Queue, org, row.ID, id, webhooks.TestEvent, "", "", body, at, true, "")
+		err = engine.EnqueueWebhookDelivery(ctx, s.DB, s.Queue, org, row.ID, id, webhooks.TestEvent, "", "", body, at, true, "", row.DeclHash)
 	}
 	if err != nil {
 		fail(w, err)
@@ -781,7 +863,7 @@ func (s *Server) webhookDelivery(ctx context.Context, org, webhook, id string, f
 }
 
 func (s *Server) listWebhookDeliveries(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, false) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -802,7 +884,7 @@ func (s *Server) listWebhookDeliveries(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Server) getWebhookDelivery(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, false) {
 		return
 	}
 	d, err := s.webhookDelivery(r.Context(), c.actor.Org, r.PathValue("id"), r.PathValue("msg"), true)
@@ -818,7 +900,7 @@ func (s *Server) getWebhookDelivery(w http.ResponseWriter, r *http.Request, c *c
 }
 
 func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !s.webhookGuard(w, c) {
+	if !s.webhookGuard(w, c, true) {
 		return
 	}
 	ctx, org := r.Context(), c.actor.Org
@@ -831,7 +913,7 @@ func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request, c *cal
 		writeError(w, 404, "not_found", "no webhook "+r.PathValue("id"))
 		return
 	}
-	res, err := s.DB.Query(ctx, "select type, model, record, body, status, test, event_at from rk_webhook_deliveries where org_id = $1 and webhook_id = $2 and id = $3",
+	res, err := s.DB.Query(ctx, "select type, model, record, body, status, test, event_at, decl_hash from rk_webhook_deliveries where org_id = $1 and webhook_id = $2 and id = $3",
 		org, row.ID, r.PathValue("msg"))
 	if err != nil {
 		fail(w, err)
@@ -842,19 +924,29 @@ func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	d := res.Rows[0]
+	id := r.PathValue("msg")
 	switch str(d[4]) {
 	case "pending", "retrying":
-		writeError(w, 409, "webhook_delivery_pending", "Pengiriman ini masih berjalan.")
+		// still running, unless its job is gone (discarded by the queue's cap): then it may go again (§10)
+		if live, err := s.webhookJobLive(ctx, org, id); err != nil {
+			fail(w, err)
+			return
+		} else if live {
+			writeError(w, 409, "webhook_delivery_pending", "Pengiriman ini masih berjalan.")
+			return
+		}
+	}
+	if row.Source == "site" && str(d[7]) != row.DeclHash {
+		writeError(w, 409, "webhook_declaration_changed", "Pengiriman ini dibuat dengan deklarasi webhook yang lama, jadi tidak dikirim ulang ke deklarasi yang baru.")
 		return
 	}
-	if !(row.Enabled && row.HasSecret && (row.Source != "site" || row.Declared)) {
+	if !webhookActive(*row) {
 		writeError(w, 409, "webhook_inactive", "Nyalakan webhook ini (dan pastikan rahasianya ada) sebelum mengirim ulang.")
 		return
 	}
 	at, _ := d[6].(time.Time)
-	id := r.PathValue("msg")
 	if err := engine.EnqueueWebhookDelivery(ctx, s.DB, s.Queue, org, row.ID, id, str(d[0]), str(d[1]), str(d[2]), []byte(str(d[3])), at, d[5] == true,
-		webhooks.NewID("r", 4)); err != nil {
+		webhooks.NewID("r", 4), str(d[7])); err != nil {
 		fail(w, err)
 		return
 	}

@@ -361,8 +361,12 @@ const ScopeMembersWrite = "members:write"
 // treats its holder as Zafdoz acting for the person who minted it.
 const ScopeAssistant = "assistant"
 
+// ScopeWebhooksWrite lets an API token create, change, rotate and redeliver outbound webhooks (contract 0092 §9).
+// Only an owner with a browser session can mint it; a token without it may only read them.
+const ScopeWebhooksWrite = "webhooks:write"
+
 // TokenScopes are the scopes an API token may carry.
-var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true}
+var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true, ScopeWebhooksWrite: true}
 
 // ValidTokenScope reports whether scope is one an API token may carry: a fixed scope of TokenScopes, or an
 // integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0106 §3).

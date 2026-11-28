@@ -216,7 +216,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c *caller) 
 			return
 		}
 		if !auth.TokenScopes[sc] {
-			writeError(w, 400, "unknown_scope", "unknown token scope "+sc+" (known: secrets:write, secrets:host, members:write, assistant)")
+			writeError(w, 400, "unknown_scope", "unknown token scope "+sc+" (known: secrets:write, secrets:host, members:write, webhooks:write, assistant)")
 			return
 		}
 		// members:write (contract 0043 §1): minted only by an owner of the organisation with their own session
@@ -228,6 +228,11 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c *caller) 
 		// host does at provisioning
 		if sc == auth.ScopeSecretsHost && !isOwner(c) {
 			writeError(w, 403, "forbidden", msgSecretsHostMintForbidden)
+			return
+		}
+		// webhooks:write (contract 0092 §9): minted only by an owner of the organisation with their own session
+		if sc == auth.ScopeWebhooksWrite && !isOwner(c) {
+			writeError(w, 403, "forbidden", msgWebhookOwnerOnly)
 			return
 		}
 		// secrets:write (contract 0017 §3): minted only by a person who may manage connector secrets

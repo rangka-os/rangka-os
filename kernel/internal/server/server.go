@@ -555,6 +555,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 			}
 		}
 	}
+	if !cfg.RequestOnly { // an activated declared webhook whose system.rk declaration changed while the kernel was down (contract 0092 §1)
+		s.checkDeclaredWebhooks(ctx, "")
+	}
 	return s, nil
 }
 
@@ -932,6 +935,7 @@ func (s *Server) Reload(ctx context.Context) error {
 	s.Sched.SetFlows(reg, s.Cfg.Org)
 	s.Sched.SetPolls(s.Cfg.Org, pollSpecs(reg))
 	s.Connectors.SetSubscriptions(s.Cfg.Org, connectors.Subscriptions(reg))
+	s.checkDeclaredWebhooks(ctx, "") // contract 0092 §1: a changed declaration stops and its orgs' owners are told
 	s.Cfg.Logf("metadata reloaded: %d models, %d dashboards", len(reg.Models), len(reg.Dashboards))
 	return nil
 }

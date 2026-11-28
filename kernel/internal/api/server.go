@@ -404,6 +404,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/webhooks/{id}", a(s.patchWebhook))
 	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", a(s.deleteWebhook))
 	mux.HandleFunc("POST /api/v1/webhooks/{id}/secret", a(s.rotateWebhookSecret))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/confirm", a(s.confirmWebhook))
 	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", a(s.testWebhook))
 	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries", a(s.listWebhookDeliveries))
 	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries/{msg}", a(s.getWebhookDelivery))

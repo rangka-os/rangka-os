@@ -477,6 +477,41 @@ func (s *Service) set(ctx context.Context, org, connector, field, value, actor, 
 		return Status{}, err
 	}
 	defer tx.Rollback(ctx)
+	st, err := s.setLocked(ctx, tx, f, org, connector, field, value, actor, source, expect)
+	if err != nil {
+		return Status{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Status{}, err
+	}
+	s.forget(org, connector)
+	return st, nil
+}
+
+// SetTx is SetBound inside the caller's transaction (contract 0090 §4: the consent's tokens and its connection row are
+// written together), bound to account (a binding, as Account returns it; contract 0082 §5). The caller commits, then
+// calls Forget.
+func (s *Service) SetTx(ctx context.Context, tx *pg.Tx, org, connector, field, value, actor, account string) error {
+	if !s.Writable() {
+		return ErrReadOnlyDriver
+	}
+	f, err := s.checkField(connector, field)
+	if err != nil {
+		return err
+	}
+	if value == "" {
+		return ErrEmptyValue
+	}
+	if s.KEK == nil {
+		return ErrKeyMissing
+	}
+	fp := Fingerprint(account)
+	_, err = s.setLocked(ctx, tx, f, org, connector, field, value, actor, "", &fp)
+	return err
+}
+
+// setLocked takes the account lock, checks the account the write is for and stores the version.
+func (s *Service) setLocked(ctx context.Context, tx *pg.Tx, f Field, org, connector, field, value, actor, source string, expect *string) (Status, error) {
 	// one writer per (org, connector) for everything that decides or uses the account (contract 0082 §5): host
 	// fields, secrets and the tokens an OAuth2 refresh stores; every read below is uncached, inside this lock
 	if err := lockAccount(ctx, tx, org, connector); err != nil {
@@ -486,6 +521,10 @@ func (s *Service) set(ctx context.Context, org, connector, field, value, actor, 
 	if err != nil {
 		return Status{}, err
 	}
+	return s.setIn(ctx, tx, f, org, connector, field, value, actor, source, account)
+}
+
+func (s *Service) setIn(ctx context.Context, tx *pg.Tx, f Field, org, connector, field, value, actor, source, account string) (Status, error) {
 	// one writer per (org, connector, field) at a time, so versions do not collide
 	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 17))", org+"|"+connector+"|"+field); err != nil {
 		return Status{}, err
@@ -534,10 +573,6 @@ func (s *Service) set(ctx context.Context, org, connector, field, value, actor, 
 	if err := store.Audit(ctx, tx, org, actor, "secret.set", "connector/"+connector, "secret "+field+" set (version "+fmt.Sprint(version)+")", data); err != nil {
 		return Status{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Status{}, err
-	}
-	s.forget(org, connector)
 	st := Status{Field: field, Secret: f.Secret, Required: f.Required, Set: true, Version: version, Hint: hint, SetBy: actor,
 		SetAt: now.UTC().Format(time.RFC3339)}
 	if source == ByHost {
@@ -564,15 +599,42 @@ func (s *Service) DeleteFrom(ctx context.Context, org, connector, field, actor, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.deleteLocked(ctx, tx, org, connector, field, actor, source); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.forget(org, connector)
+	return nil
+}
+
+// DeleteTx is Delete inside the caller's transaction; the caller commits, then calls Forget.
+func (s *Service) DeleteTx(ctx context.Context, tx *pg.Tx, org, connector, field, actor string) error {
+	if !s.Writable() {
+		return ErrReadOnlyDriver
+	}
+	if _, err := s.checkField(connector, field); err != nil {
+		return err
+	}
+	return s.deleteLocked(ctx, tx, org, connector, field, actor, "")
+}
+
+// deleteLocked takes the account lock; a host field going away takes the secrets of its account with it (contract
+// 0082 §5).
+func (s *Service) deleteLocked(ctx context.Context, tx *pg.Tx, org, connector, field, actor, source string) error {
 	if err := lockAccount(ctx, tx, org, connector); err != nil {
 		return err
 	}
-	// a host field going away takes the secrets of its account with it (contract 0082 §5)
 	if s.isAccountField(connector, field) {
 		if err := s.dropAccountSecrets(ctx, tx, org, connector, actor, source); err != nil {
 			return err
 		}
 	}
+	return s.deleteIn(ctx, tx, org, connector, field, actor, source)
+}
+
+func (s *Service) deleteIn(ctx context.Context, tx *pg.Tx, org, connector, field, actor, source string) error {
 	res, err := tx.Query(ctx, "delete from rk_secrets where org_id = $1 and connector = $2 and field = $3 returning version", org, connector, field)
 	if err != nil {
 		return err
@@ -587,14 +649,7 @@ func (s *Service) DeleteFrom(ctx context.Context, org, connector, field, actor, 
 	if source == ByHost {
 		data["by"] = ByHost
 	}
-	if err := store.Audit(ctx, tx, org, actor, "secret.delete", "connector/"+connector, "secret "+field+" deleted", data); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	s.forget(org, connector)
-	return nil
+	return store.Audit(ctx, tx, org, actor, "secret.delete", "connector/"+connector, "secret "+field+" deleted", data)
 }
 
 // connectorData is the connector's raw definition (nil when unknown).

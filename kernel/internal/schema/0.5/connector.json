@@ -181,6 +181,91 @@
             }
           }
         },
+        "consent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "authorize_url",
+            "scopes"
+          ],
+          "description": "oauth2: the vendor's consent screen, run from the Console's Sambungkan button (contract 0090 §1). The kernel stores the state and PKCE verifier, exchanges the code at token_url and stores the tokens as secrets of the org.",
+          "properties": {
+            "app": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "the shared OAuth app this connector may use: system.rk oauth_apps.<app>, RANGKA_OAUTH_APP_<APP>_*, or the host's (contract 0090 §3). Catalogue connectors only"
+            },
+            "authorize_url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "the vendor's authorization endpoint, without query string; its path may carry {auth.<field>} of a non-secret field (a tenant)"
+            },
+            "scopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              },
+              "description": "scopes requested, joined with scope_separator"
+            },
+            "scope_separator": {
+              "type": "string",
+              "enum": [
+                " ",
+                ","
+              ],
+              "description": "default ' '"
+            },
+            "pkce": {
+              "type": "boolean",
+              "description": "default true: PKCE S256 on every consent"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "extra authorization parameters, literal text (access_type: offline, prompt: consent)"
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "the authorization server's issuer: a callback's iss (RFC 9207) must equal it"
+            },
+            "userinfo": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "account"
+              ],
+              "description": "read the connected account's label after the exchange (GET with the new access token)",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "account": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+                  "description": "dotted path of the label in the answer (email)"
+                }
+              }
+            },
+            "revoke_url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "RFC 7009 revocation endpoint, called on Putuskan"
+            },
+            "revoke_token": {
+              "enum": [
+                "refresh_token",
+                "access_token"
+              ],
+              "description": "which token revoke_url receives; default refresh_token"
+            }
+          }
+        },
         "fields": {
           "type": "array",
           "items": {

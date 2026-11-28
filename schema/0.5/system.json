@@ -542,6 +542,37 @@
         "$ref": "#/$defs/auth_binding"
       }
     },
+    "oauth_apps": {
+      "type": "object",
+      "description": "The installation's OAuth apps for connector consent (contract 0090 §3.2): app name (a connector's auth.consent.app) → client. RANGKA_OAUTH_APP_<APP>_CLIENT_ID and _CLIENT_SECRET in the environment win over this.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "a ${VAR} reference read with the secrets driver; leave out for a public client (PKCE only)"
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "only these connectors may use the app; default every catalogue connector that names it"
+          }
+        }
+      }
+    },
     "audit": {
       "type": "object",
       "additionalProperties": false,

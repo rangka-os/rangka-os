@@ -215,3 +215,16 @@ Per business, a company connector is in one of these states. The kernel checks t
   the state is `tested`, name the step the owner is on; say "tersambung" once it is.
 - Prefer the owner's words to the platform's (`x_`, hosts, poll, upsert): say "sambungan ke Omilo", "diperiksa tiap
   beberapa menit", "data yang sama tidak dobel".
+
+## 7. Checking a draft with the connector SDK
+
+Where you can run the `rangka` CLI (a developer's workspace, not a change set; contract 0089):
+- `rangka connector new x_<slug> --auth token|oauth2|basic|hmac|none` starts a folder that validates: `connector.rk`
+  with one example action and trigger, `README.md`, `fixtures/`. Replace every example; keep `experimental.source`.
+- Put payloads from the vendor's documentation in `fixtures/`: `<trigger>.json` (what emit sees; with `for_each:` the
+  bound `item` and its scope), `<action>.json` (the answer), `_<case>` for more cases, and pin values in
+  `fixtures/expect.json` by file name (`null` for a field a payload may leave out).
+- `rangka connector test <dir>` must exit 0 before you propose the file. It evaluates with the kernel's own CEL and
+  bindings and prints each request with keys masked: read the URL and headers, they are what the kernel will send. A
+  `secret_host_refused` there means the host is not in `hosts:`, fix the file, never the test. Never put a real key in
+  `--auth` or in a fixture.

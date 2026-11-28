@@ -58,6 +58,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0085](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0085-connector-composed-signatures.md) | Connector composed signatures (HTTP-date, query in the target, signature inside a header) | proposed |
 | [0086](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0086-connector-webhook-bodies-and-verify.md) | Connector webhook bodies, signed messages, freshness, replay and handshakes | proposed |
 | [0087](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0087-connector-small-gaps.md) | Connector small gaps (text and hash functions, answer headers, epoch and body placeholders, per-action signing, Basic with a password) | proposed |
+| [0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md) | Connector SDK CLI: `rangka connector new`, `test`, `pack` | proposed |
 
 The base contract (v0) follows.
 

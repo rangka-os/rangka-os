@@ -40,6 +40,10 @@ rangka catalogue [--json] [--apps <dir>] [--site <dir>] [--modules <dir>] [--con
 rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,"GET /path"]
                 [--server <url>] [--max 25] [--list] [-o <connectors dir>]
 rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [--apps <dir>] [dir ...]
+rangka connector new <name> [--auth token|oauth2|basic|hmac|none] [--category <group>] [--vendor <text>] [-o <dir>]
+rangka connector test <dir> [<dir> ...] [--fixture <file>] [--auth <field>=<value>] [--json] [-q]
+rangka connector pack <dir> [-o <file.tar.gz>]
+rangka connector pack --verify <file.tar.gz>
 rangka keygen
 rangka secrets rewrap (--new-key-file <file> | --new-vault-key <name>) [--db <url>]
 rangka version
@@ -68,6 +72,7 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `keygen` / `secrets rewrap` | `keygen` prints a new key-encryption key (base64 of 32 bytes) for `RANGKA_MASTER_KEY`, which the `db` secrets driver needs ([contract 0017](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0017-connector-secrets.md)). Keep it out of the database and out of backups. `secrets rewrap` re-wraps every org's data key under a new key without touching the values: the key in `--new-key-file`, or the Vault transit key named by `--new-vault-key` (the key stays in Vault; needs `VAULT_ADDR` and `VAULT_TOKEN`). The current key comes from `RANGKA_MASTER_KEY`, `RANGKA_MASTER_KEY_VAULT` or `RANGKA_MASTER_KEY_FILE`. Start the kernel with the new key afterwards (`RANGKA_MASTER_KEY_VAULT=<name>` for a transit key). |
 | `connector import-openapi` | Drafts a company connector from an OpenAPI 3.0 or 3.1 document, JSON or YAML, a file or an `https://` URL ([contract 0078](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0078-connector-openapi-import.md)). See [Connector from OpenAPI](#connector-from-openapi). |
 | `skills list` / `install` / `pack` / `check` | The [skills for AI agents](/skills/). `list` shows them; `install` copies them into `.claude/skills/` (or `--harness agents`, or `--to <dir>`); `pack --out` writes the release zip and refuses a failing skill; `check [dir ...]` lints skill folders. |
+| `connector new` / `test` / `pack` | The connector SDK ([contract 0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md)): scaffold a connector folder, check its fixtures with the kernel's own code and show the requests it would send, and pack it into a deterministic archive. See [Connector SDK](#connector-sdk). |
 | `numbering set` | Once at go-live, makes `<next>` the number a series issues next for an org, so Rangka continues the client's own numbering. It applies to the current period in the site timezone, or to `--period` (`2026` for a yearly series, `2026-11` for a monthly one). It exits 1 instead of lowering a counter, reissuing an existing number or going below the series `start`, and prints the next number. Missing arguments exit 2. See [Number series](/concepts/models#number-series). |
 
 ## Packages
@@ -273,6 +278,45 @@ false and do not count them in `total`, and SSE checks each event's record.
 
 A denied single record answers 403, not 404. See [REST API](/reference/rest-api#permissions). API tokens, MCP and
 Omilo carry the member's roles and are checked exactly like a person. Child models use their parent's permissions.
+
+## Connector SDK
+
+A connector is a folder: `connector.rk`, `README.md` and `fixtures/`. Three commands help write one, for the
+catalogue or for a company (`x_<name>`) ([contract 0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md)).
+
+```bash
+rangka connector new acme_pay --auth hmac --category payments     # acme_pay/ that validates and passes its fixtures
+rangka connector test acme_pay                                      # validate, fixtures, requests; exit 1 on a failure
+rangka connector test */ -q                                         # every connector of a folder, failures only
+rangka connector pack acme_pay                                      # acme_pay-0.1.0.tar.gz
+rangka connector pack --verify acme_pay-0.1.0.tar.gz
+```
+
+- **`new`** writes `connector.rk` (one example action and trigger, each line commented), a `README.md` with the
+  catalogue's sections (What it covers, Setup, Webhook, Needs from the kernel, Sources) and fixtures the example
+  passes. `--auth` picks the auth block: `token` (default), `oauth2`, `basic`, `hmac` (signed requests) or `none` (a
+  poll trigger instead of a webhook). An existing folder with files is never overwritten (exit 1).
+- **`test`** runs, for each folder: the validator on that connector alone; a check that every `input.x`, `auth.x` and
+  `settings.x` a request reads is declared; every fixture through the kernel's own emit and output bindings and CEL;
+  and a render of every action with placeholder keys, printed with secrets masked (`[redacted:<field>]`). Nothing is
+  sent.
+  - Fixtures: `<trigger>.json` and `<trigger>_<case>.json` are what the trigger's emit sees (the webhook body, or with
+    `for_each:` the bound `item` and its scope; with `confirm:` a `confirmed` key holding the confirm action's
+    output). `<action>.json` and `<action>_<case>.json` are the vendor's answer, or `{"response": ..., "http":
+    {"status", "headers", "links"}}` when an output reads `http`.
+  - `fixtures/expect.json` pins values per fixture file: `{"<file>.json": {"<name>": value}}`. A name pinned to `null`
+    may be absent from the payload (the kernel emits null). For a whole webhook body with `for_each:`, pin a list, one
+    object per event.
+  - Requests use `auth.<field>` for keys that are not secret, a declared host for a field that names the URL's host,
+    and leave optional fields empty. `--auth <field>=<value>` sets one (repeat it for several).
+  - `--fixture <file>` checks one fixture; `--json` prints the results, with what each fixture evaluated to; `-q`
+    prints failures and the summary only. Exit 0 when everything passes, 1 when a check fails, 2 for a usage error or
+    a folder without `connector.rk`.
+- **`pack`** writes `<name>-<version>.tar.gz`: every file under `<name>/`, sorted, with fixed times and owners, and a
+  manifest `rangka-connector.json` first (name, version, schema and the SHA-256 of each file). The same folder packs
+  to the same bytes. It refuses a connector with validator errors, symlinks, and files that look like secrets
+  (`.env`, `*.pem`, `*.key`, `*.p12`, `id_rsa`, ...); `.git` and `__pycache__` are left out. `--verify` checks an
+  archive against its manifest and validates the connector inside.
 
 ## Settings from the environment
 

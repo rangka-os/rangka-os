@@ -41,7 +41,7 @@ messages:
   - group: null                       # index into groups (always set for X12)
     segment: {tag: UNH, elements: ['1', [ORDERS, D, 96A, UN, EAN008]]}
     type: ORDERS                      # UNH S009 0065 / ST01
-    version: 'D:96A:UN:EAN008'        # the rest of S009 / GS08
+    version: 'D:96A:UN:EAN008'        # the rest of S009 joined with ':' / X12: ST03 (empty when not sent)
     ref: '1'                          # UNH 0062 / ST02
     segments:                         # the body: no UNH/UNT, ST/SE
       - {tag: BGM, elements: ['220', '2050194', '9']}
@@ -81,7 +81,10 @@ cannot contain a delimiter.
 **Envelope checks** (`edi_envelope`): every trailer is present and its control reference equals its header's
 (UNT/UNH, UNE/UNG, UNZ/UNB, SE/ST, GE/GS, IEA/ISA); UNT and SE count the segments of their message including header
 and trailer; UNE and GE count their messages; UNZ counts messages (or groups when UNG is used) and IEA counts groups.
-Nothing may follow the last trailer except whitespace.
+Nothing may follow the last trailer except line breaks: one interchange per text (a file holding several is
+refused, a follow-up). The envelope's mandatory values must be present: UNB syntax identifier and version, sender,
+recipient, date, time and control reference; UNH reference and type; ISA06/ISA08, ISA09, ISA10 and ISA13 as digits
+where the standard says so; GS01, GS04-GS06, GS08; ST01 and ST02. A separator inside an ISA value is refused.
 
 **Limits** (`edi_limit`): 8 MiB of input (the hook body is 1 MB anyway, 0017 §7), 100,000 segments, 10,000
 messages, 64 KiB per segment, 999 elements per segment, 99 components per element, 99 repetitions. The tree's depth
@@ -108,7 +111,11 @@ byte 214: release character at the end of the input`. They never echo more than 
 - X12 without groups gets one GS whose functional id comes from the first message type (`850 PO`, `855 PR`,
   `856 SH`, `810 IN`, `997 FA`, `846 IB`, `940 OW`, `945 SW`, `820 RA`, `204 SM`, `214 QM`; another type is
   `edi_render` unless the group is given).
-- Rendering a parsed tree gives the input bytes back when its counts were right (tested on every sample).
+- Rendering a parsed tree gives the input bytes back when its counts were right and its line breaks are the same
+  after every segment (tested on every sample). A release character before a character that needs none is dropped.
+  The fuzz test checks that whatever Parse accepts renders and parses back to the same tree.
+- Separators must be printable ASCII marks (not letters, digits or spaces); a line break as the X12 segment
+  terminator is not supported.
 
 ### 4. CEL helpers
 Six functions, in every CEL scope of connectors and flows (`emit:`, `output:`, flow steps, mappings):
@@ -179,11 +186,13 @@ expressions offline with `engine.js`, which does not carry EDI.
   (https://leveranciers.bol.com/content/uploads/2023/03/ORDERS-Edifact-bol.com-V4.0.pdf).
 - `kion_orders_latin1.edi`: ORDERS D.96A from the KION "EDI Guideline EDIFACT ORDERS D.96A CM V1.08", page 4
   (https://www.linde-mh.com/media/Global-Content/08_Downloads/EDI/KION-EDI-Guideline-EDIFACT-ORDERS-D.96A-CM-V1.08.pdf),
-  stored in ISO 8859-1 (UNOC) with its printed line wraps joined and the terminator its `RFF+ACF` line lacks added.
+  stored in ISO 8859-1 (UNOC) with its printed line wraps joined, the terminator its `RFF+ACF` line lacks added, and
+  UNT corrected from 41 to the 43 segments the example holds.
 - `orderful_850.edi`, `orderful_810.edi`, `orderful_856.edi`: the X12 4010 850, 4010 810 and 5010 856 examples of the
   Orderful API reference (https://docs.orderful.com/v3.0/reference/purchase-order-850, `invoice-810`,
   `ship-noticemanifest-856`). As published, the 850's GE02 (`1234321`) differs from its GS06 (`123432`) and the
-  810's `ITD` segment has no terminator: the tests keep both as published (refused, `edi_envelope`) and use
+  810's `ITD` segment has no terminator (its line break lands inside the segment): the tests keep both as
+  published (refused: `edi_envelope` names segment 20 (GE), `edi_charset` the control character in ITD) and use
   corrected copies for round trips.
 
 ## Out of scope (follow-ups)

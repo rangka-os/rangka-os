@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/edi"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
 
@@ -132,6 +133,14 @@ func (h *hookReq) data() (any, error) {
 		return string(h.raw), nil
 	case "none":
 		return nil, nil
+	case "edi":
+		// an EDIFACT or X12 interchange parsed into its tree (contract 0095 §5); an error names the code, segment and
+		// offset, never the body
+		tree, err := edi.Parse(h.raw, edi.DefaultLimits)
+		if err != nil {
+			return nil, errors.New("body is not an EDI interchange: " + err.Error())
+		}
+		return edi.ToMap(tree), nil
 	}
 	if len(bytes.TrimSpace(h.raw)) == 0 {
 		return nil, errors.New("body is empty")

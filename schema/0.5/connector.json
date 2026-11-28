@@ -493,9 +493,10 @@
               "json",
               "form",
               "text",
-              "none"
+              "none",
+              "edi"
             ],
-            "description": "webhook: how the body is read: json (default; an object or an array), form (urlencoded or multipart text fields), text (a string), none (headers only) (contract 0086 §1)"
+            "description": "webhook: how the body is read: json (default; an object or an array), form (urlencoded or multipart text fields), text (a string), none (headers only) (contract 0086 §1), edi (an EDIFACT or X12 interchange parsed into its tree: standard, interchange, groups, messages; for_each: 'messages[]' gives one event per message, contract 0095 §5)"
           },
           "handshake": {
             "type": "object",

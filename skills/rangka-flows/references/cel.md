@@ -31,7 +31,7 @@ Text methods: `contains`, `startsWith`, `endsWith`, `matches` (regex), `replace(
 `upperAscii`, `trim`, `split(sep)` / `split(sep, n)` (a list), `substring(start)` / `substring(start, end)` (characters,
 out of range is an error), `indexOf(t)` / `lastIndexOf(t)` (-1 when absent). The hash, base64 and URL functions and
 these four methods run in the kernel (flows, connectors), not on a paired device: keep them out of fields a device
-computes. Contract 0087. `has(x.f)` is true when the key is present and not null.
+computes. A records list filter (`?filter=`) refuses `split()`. Contract 0087. `has(x.f)` is true when the key is present and not null.
 
 ## Functions (the validator knows exactly these; anything else is `unknown_function`)
 

@@ -25,7 +25,7 @@ if: app_installed('invoicing')
 | `option('field', 'attr')` | An attribute of the selected option of a select field (e.g. `probability`) |
 | `app_installed('invoicing')` | Whether a module or app is installed |
 | `truncate(s, n)`, `s.contains(t)`, `startsWith`, `endsWith`, `matches`, `trim()`, `lowerAscii()`, `upperAscii()` | Text |
-| `s.split(sep)`, `s.split(sep, n)`, `s.substring(start, end)`, `s.indexOf(t)`, `s.lastIndexOf(t)` | Text as a list, a slice of characters, a position (`-1` when absent). Kernel only (flows, connectors) |
+| `s.split(sep)`, `s.split(sep, n)`, `s.substring(start, end)`, `s.indexOf(t)`, `s.lastIndexOf(t)` | Text as a list, a slice of characters, a position (`-1` when absent). Kernel only (flows, connectors); `split` is refused in list filters (`?filter=`) |
 | `sha256(s)`, `sha512(s)`, `sha1(s)`, `md5(s)`, `base64_encode(s)`, `base64url_encode(s)`, `base64_decode(s)`, `url_encode(s)`, `url_decode(s)`, `url_query(url, name)` | Hashes (lower-case hex, or `sha256(s, 'base64')`), base64 and URL encoding, one query parameter of a URL. Kernel only (flows, connectors); contract 0087 |
 | `user.name`, `user.email`, `user.roles`, `user.outlets`, `event.*` | The current user; the triggering event in flows |
 | `org.id`, `org.code`, `org.name`, `org.legal_name`, `org.npwp`, `tax.pkp`, `tax.ppn_rate`, `tax.dpp_num`, `tax.dpp_den` | The current org and its PPN settings, e.g. `tax.pkp ? tax.ppn_rate : 0` |

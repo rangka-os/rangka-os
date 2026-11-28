@@ -38,10 +38,10 @@ them is a keyed hash: an HMAC in an expression could only be computed over a key
 | `sha256(s)`, `sha512(s)`, `sha1(s)`, `md5(s)` | the hash of the UTF-8 bytes of `s`, lower-case hex; `sha256(s, 'base64')` gives standard base64 (padded) instead, `'hex'` is the default |
 | `base64_encode(s)` | standard base64 (RFC 4648 §4, padded) of the UTF-8 bytes of `s` |
 | `base64url_encode(s)` | URL-safe base64 (RFC 4648 §5) without padding (JWT, Gmail `raw`) |
-| `base64_decode(s)` | the text whose bytes `s` encodes; standard or URL-safe alphabet, padded or not; bytes that are not UTF-8 are an error |
+| `base64_decode(s)` | the text whose bytes `s` encodes. Canonical input only: one alphabet (standard or URL-safe, never both), correct padding or none, no line breaks, no stray bits (`aGl=` is refused); bytes that are not UTF-8 are an error |
 | `url_encode(s)` | `s` escaped as a query component (`application/x-www-form-urlencoded`: a space is `+`) |
 | `url_decode(s)` | the reverse (`+` is a space); a bad `%` escape is an error |
-| `url_query(u, name)` | the first value of the query parameter `name` in the URL (or `?query`) `u`, decoded; null when it is absent |
+| `url_query(u, name)` | the first value of the query parameter `name` in the URL (or `?query`) `u`, decoded; null when it is absent. Only a malformed pair of that name (a bad `%` escape, a `;`) is an error; other pairs are skipped |
 
 Methods on text (the names and semantics of the CEL strings extension; indexes count code points, not bytes):
 
@@ -57,6 +57,18 @@ Methods on text (the names and semantics of the CEL strings extension; indexes c
 - **Bounds.** Every argument text is at most 1 MiB (1,048,576 bytes); a longer one is an error. `split` gives at
   most 10,000 items.
 - An error inside `output:` leaves that output null, as today; in a flow it fails the step, as today.
+- **List filters.** A records list filter (`?filter=`, aggregates, the MCP query tool, print-format related lists:
+  every filter evaluated per row in the client scope) refuses `split()` (400 `filter: split() is not available in a
+  list filter`). The evaluator has no step or size budget yet, and `split` is the one function that turns a scalar
+  into a list (`w.split('').exists(a, w.split('').exists(b, false))` costs seconds per row). The other functions are
+  allowed there: their outputs are bounded by their 1 MiB inputs. When the allocation-aware evaluation budget of
+  contract 0081 (branch `feat/connector-field-mapping`: `cel.Env` `MaxSteps`, `MaxString`, `MaxItems`) merges, it
+  applies to client filters and `split` may be allowed again under it. The existing growth of `replace` (a field
+  replaced into itself) predates this contract and is tracked separately.
+- **Paired devices.** The device evaluator does not run these functions; a field a paired device computes that uses
+  one fails there with `Unknown function`. A validator warning for kernel-only functions in such fields (for all of
+  them, `epoch()` and `add_months()` included) is a follow-up: the validators do not know today which fields a device
+  computes.
 
 Examples:
 ```yaml
@@ -75,7 +87,7 @@ An action's `output:` expressions see one more variable, `http`:
 | --- | --- |
 | `http.status` | the answer's status code (an integer; only 2xx answers reach `output:`) |
 | `http.headers` | a map of the answer's headers, names in lower case; a header sent several times is one text, the values joined with `, ` (RFC 9110 §5.3). `Set-Cookie` is never in it |
-| `http.links` | the `Link` header (RFC 8288) as a map from each `rel` to its URL (the first link of a rel wins; a relative URL is resolved against the request URL) |
+| `http.links` | the `Link` header (RFC 8288) as a map from each `rel` to its URL (the first link of a rel wins; a relative URL is resolved against the request URL). Parameters are read outside quoted strings, only a link's first `rel` counts, and a link whose `anchor` is not the request URL is ignored |
 
 ```yaml
 actions:
@@ -95,8 +107,8 @@ triggers:
   them through an output. Without `output:` the answer body is kept as before, without headers.
 - An answer field named `http` is still readable as `response.http`; `http` alone is the answer's metadata.
 - Header values pass the scrubber with the rest of the output (a secret echoed in a header is removed).
-- The kernel reads at most 100 header fields of 8 KB each into `http.headers` (more are ignored); the HTTP client's
-  own limit on the whole header block still applies.
+- The kernel reads at most 100 header fields of 8 KB each into `http.headers` (more are ignored; a longer value is
+  cut at a character boundary); the HTTP client's own limit on the whole header block still applies.
 
 ### 3. Placeholders in `auth.sign`
 Outgoing `auth.sign` (0002, 0077, 0085) takes four more placeholders:
@@ -110,7 +122,8 @@ Outgoing `auth.sign` (0002, 0077, 0085) takes four more placeholders:
 
 - One instant per call: `{request.epoch}`, `{request.epoch_ms}`, `{request.timestamp}`,
   `{request.timestamp_compact}` and `{request.date_rfc7231}` name the same time.
-- `{request.body}` is signed, never sent: in `headers` or `value` it is refused (validator `sign_invalid`; at send time
+- `{request.body}` is signed, never sent: in `headers`, `value`, or an `aws-sigv4` `region` or `service` (they go into
+  the Authorization header) it is refused (validator `sign_invalid`; at send time
   the call fails before anything is sent). A body above 1 MiB fails the call before it is sent (`sign_body_too_large`,
   not retried). With 0083 merged, the body is the encoded text (JSON, form, XML, raw text); a multipart or file body
   cannot be signed this way (0083 §8).
@@ -141,7 +154,8 @@ auth:
 
 ### 4. Per-action signing
 An action may say `sign: false`: `auth.sign` is not applied to it (no signature header and no `auth.sign.headers`).
-Everything else about the action is unchanged: its own `{auth.x}` placeholders carry secrets as before, a key that only
+Everything else about the action is unchanged: a connector with `auth.sign` still sends every action, signed or not,
+over https to a declared host only (0077 §4), its own `{auth.x}` placeholders carry secrets as before, a key that only
 signs is still never sent (0077 §4), and `auth.type` (Basic, OAuth2 token) still applies.
 - `sign` on an action takes `false` only (schema). `sign: false` on a connector without `auth.sign` is an error
   (`sign_invalid`): it would read as if something were signed.
@@ -174,10 +188,10 @@ auth:
 Both validators (Go and `tools/rangka_validate.py`), same codes and messages:
 - schema 0.5: `auth.basic {username, password}` (strings, both required); action `sign` (`false` only).
 - The function and method names of §1 are known (`unknown_function` / `unknown_method` no longer fire for them).
-- `sign_invalid` (error): `{request.body}` in `auth.sign.headers` or `auth.sign.value`; an action `sign: false` on a
+- `sign_invalid` (error): `{request.body}` in `auth.sign.headers`, `auth.sign.value`, `region` or `service`; an action `sign: false` on a
   connector without `auth.sign`.
 - `basic_invalid` (error): `auth.basic` with a `type` other than `basic`; a placeholder other than `{auth.<field>}`
-  or `{settings.<field>}`, or an `{auth.x}` that is not an auth field; no secret auth field named in either template;
+  or `{settings.<field>}`, an `{auth.x}` that is not an auth field, or a `{settings.x}` that is not a setting; no secret auth field named in either template;
   a literal `:` in `username`.
 - `private_key_sent` (error, 0077): `auth.basic` names a key that only signs.
 
@@ -197,6 +211,8 @@ Both validators (Go and `tools/rangka_validate.py`), same codes and messages:
 - Binary answers stored as attachments (DocuSign, VIDA, Mekari Sign, Azure Blob), a file as base64 text (Document AI,
   Azure Document Intelligence).
 - A non-2xx answer read as an answer (VIDA `440`), answer headers on a failed call.
+- An evaluation budget for every CEL evaluation (steps, string size, list size), then `split` in list filters (§1).
+- A validator warning for kernel-only functions in fields a paired device computes (§1).
 
 ## Build order
 1. Contract (this file).

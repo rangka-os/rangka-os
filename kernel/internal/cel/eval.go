@@ -1,7 +1,9 @@
 package cel
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -52,7 +54,25 @@ type Env struct {
 	Loc    *time.Location                        // the site's timezone for clock() (UTC when nil)
 	Option func(field, attr string) (any, error) // option('stage', 'probability')
 	Apps   func(name string) bool                // app_installed('sales')
+	// MaxSteps, when above 0, bounds the work of an evaluation: one step per node evaluated, plus the size of every
+	// value a node yields (a string's length / 64, a list's or map's items), so building large strings or lists costs
+	// what it allocates. With a budget, no value may exceed MaxString bytes or MaxItems items. Past either the
+	// evaluation fails with ErrBudget. Steps, when set, is the counter, shared by several evaluations (one budget for
+	// a whole mapping preview); else each evaluation counts on its own. Ctx, when set, stops it once cancelled. For
+	// expressions a caller supplies over a caller-supplied payload (the mapping preview, contract 0081 §5).
+	MaxSteps int64
+	Steps    *int64
+	Ctx      context.Context
 }
+
+// MaxString and MaxItems cap any value of a budgeted evaluation (Env.MaxSteps > 0).
+const (
+	MaxString = 1 << 20
+	MaxItems  = 100_000
+)
+
+// ErrBudget is the error of an evaluation that went past Env.MaxSteps.
+var ErrBudget = errors.New("expression does too much work")
 
 // Program is a compiled expression.
 type Program struct {
@@ -128,7 +148,51 @@ type frame struct {
 	up   *frame
 }
 
-type evaluator struct{ env *Env }
+type evaluator struct {
+	env   *Env
+	steps int64
+}
+
+// step counts n units of work against the budget and checks the context every 1024 units.
+func (e *evaluator) step(n int64) error {
+	c := &e.steps
+	if e.env.Steps != nil {
+		c = e.env.Steps
+	}
+	before := *c
+	*c += n
+	if e.env.MaxSteps > 0 && *c > e.env.MaxSteps {
+		return wrapErr(ErrBudget)
+	}
+	if e.env.Ctx != nil && (*c>>10) != (before>>10) {
+		if err := e.env.Ctx.Err(); err != nil {
+			return wrapErr(err)
+		}
+	}
+	return nil
+}
+
+// charge counts the size of a value a node yielded and refuses one past MaxString or MaxItems (budgeted only).
+func (e *evaluator) charge(v any) error {
+	switch t := v.(type) {
+	case string:
+		if len(t) > MaxString {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)) / 64)
+	case []any:
+		if len(t) > MaxItems {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)))
+	case map[string]any:
+		if len(t) > MaxItems {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)))
+	}
+	return nil
+}
 
 func (e *evaluator) lookup(name string, f *frame) (any, error) {
 	for x := f; x != nil; x = x.up {
@@ -145,6 +209,19 @@ func (e *evaluator) lookup(name string, f *frame) (any, error) {
 }
 
 func (e *evaluator) eval(x Expr, f *frame) (any, error) {
+	if err := e.step(1); err != nil {
+		return nil, err
+	}
+	v, err := e.eval0(x, f)
+	if err == nil && e.env.MaxSteps > 0 {
+		if err := e.charge(v); err != nil {
+			return nil, err
+		}
+	}
+	return v, err
+}
+
+func (e *evaluator) eval0(x Expr, f *frame) (any, error) {
 	switch n := x.(type) {
 	case *Lit:
 		return n.V, nil

@@ -102,6 +102,13 @@
     return { kind: "webpush", endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, label: label || "" };
   }
 
+  /** The proof of holding this browser's subscription for POST …/devices/check: its endpoint and keys.auth (re-review
+   *  2 R2: other organisations' rows for it end only where auth matches); null without an endpoint. */
+  function checkBody(json) {
+    if (!json || typeof json.endpoint !== "string" || !json.endpoint) return null;
+    return { endpoint: json.endpoint, auth: json.keys && typeof json.keys.auth === "string" ? json.keys.auth : "" };
+  }
+
   /** What the person sees for this device in their list: "Chrome di Android", "Safari di iPhone", "Firefox di Windows". */
   function deviceLabel(ua) {
     ua = String(ua || "");
@@ -113,7 +120,7 @@
   }
 
   RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer,
-    appName: appName, vapidKey: vapidKey, subscriptionBody: subscriptionBody, deviceLabel: deviceLabel };
+    appName: appName, vapidKey: vapidKey, subscriptionBody: subscriptionBody, checkBody: checkBody, deviceLabel: deviceLabel };
 
   if (!global.document) return; // loaded by a unit test
 
@@ -234,7 +241,8 @@
       // browser that someone else subscribed shows "off" (review 18.14b M4)
       return swReg.pushManager.getSubscription().then(function (sub) {
         if (!sub || global.Notification.permission !== "granted") return "off";
-        return kernel.pushCheck(sub.endpoint).then(function (r) { return r && r.mine ? "on" : "off"; }, function () { return "off"; });
+        var b = checkBody(typeof sub.toJSON === "function" ? sub.toJSON() : null) || { endpoint: sub.endpoint, auth: "" };
+        return kernel.pushCheck(b.endpoint, b.auth).then(function (r) { return r && r.mine ? "on" : "off"; }, function () { return "off"; });
       });
     }, function () { return "unsupported"; });
   }

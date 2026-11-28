@@ -85,6 +85,14 @@ test("subscriptionBody: what the kernel stores from PushSubscription.toJSON()", 
   assert.strictEqual(P.subscriptionBody(null, ""), null);
 });
 
+test("checkBody: endpoint and keys.auth from PushSubscription.toJSON() for the check route", () => {
+  const json = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", expirationTime: null, keys: { p256dh: "BPk", auth: "c2Vj" } };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.checkBody(json))), { endpoint: json.endpoint, auth: "c2Vj" });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.checkBody({ endpoint: "https://x" }))), { endpoint: "https://x", auth: "" }, "no keys: no proof");
+  assert.strictEqual(P.checkBody({ keys: { auth: "c2Vj" } }), null, "no endpoint");
+  assert.strictEqual(P.checkBody(null), null);
+});
+
 test("deviceLabel: browser and system in plain words", () => {
   assert.strictEqual(P.deviceLabel("Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"), "Chrome di Android");
   assert.strictEqual(P.deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"), "Safari di iPhone");

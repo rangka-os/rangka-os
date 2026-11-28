@@ -622,10 +622,16 @@
     api.pushSubscribe = function (body) { return json("POST", "/api/v1/me/push/devices", body); };
     /** POST /api/v1/me/push/devices/remove {endpoint} → {removed}: forget this browser's subscription. */
     api.pushRemove = function (endpoint) { return json("POST", "/api/v1/me/push/devices/remove", { endpoint: endpoint }); };
-    /** POST /api/v1/me/push/devices/check {endpoint} → {mine, stale}: whether this browser's subscription is the
-     *  person's here (and, when it is, ties it to the current session). Other people's subscriptions of this browser
-     *  end; stale: it was made with an older VAPID key and is gone, so the menu offers to turn notifications on. */
-    api.pushCheck = function (endpoint) { return json("POST", "/api/v1/me/push/devices/check", { endpoint: endpoint }); };
+    /** POST /api/v1/me/push/devices/check {endpoint, auth} → {mine, expired, stale}: whether this browser's
+     *  subscription is the person's here and delivered to now (and, when it is, ties it to the current session).
+     *  Other people's subscriptions of this browser end (in other organisations only where auth, the subscription's
+     *  keys.auth, proves it is the same browser); stale: made with an older VAPID key and gone; expired: nothing is
+     *  delivered to it. Either way the menu offers to turn notifications on. */
+    api.pushCheck = function (endpoint, auth) {
+      var body = { endpoint: endpoint };
+      if (auth) body.auth = auth;
+      return json("POST", "/api/v1/me/push/devices/check", body);
+    };
     /** DELETE /api/v1/me/push/devices/{id}: remove one of the person's devices. */
     api.pushDelete = function (id) { return json("DELETE", "/api/v1/me/push/devices/" + encodeURIComponent(id)); };
 

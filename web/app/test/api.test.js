@@ -758,3 +758,14 @@ test("latest: the newest call's own AbortError is not swallowed; a GET without a
   const n = await rejected(api.list("lead"));
   assert.strictEqual(n.status, 0, "no signal: an AbortError reads as a lost connection (the offline cache path)");
 });
+
+test("pushCheck sends the endpoint and, when given, keys.auth", async () => {
+  const f = stub(() => json(200, { mine: true, expired: false, stale: false }));
+  const api = RA({ fetch: f });
+  assert.deepStrictEqual(plain(await api.pushCheck("https://push.example/a", "c2Vj")), { mine: true, expired: false, stale: false });
+  await api.pushCheck("https://push.example/b");
+  assert.strictEqual(f.calls[0].url, "/api/v1/me/push/devices/check");
+  assert.strictEqual(f.calls[0].init.method, "POST");
+  assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { endpoint: "https://push.example/a", auth: "c2Vj" });
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { endpoint: "https://push.example/b" });
+});

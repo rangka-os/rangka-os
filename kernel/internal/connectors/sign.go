@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,10 @@ import (
 //	{request.target}      the path (outgoing: of the rendered URL; incoming: the hook's path), no host, no query
 //	{request.digest}      base64(SHA-256(body bytes)); a line that names it is left out when there is no body
 //	{header.<Name>}       an incoming request header (verify only)
+//
+// Outgoing only (contract 0087 §3): {request.epoch} (Unix seconds), {request.epoch_ms} (Unix milliseconds),
+// {request.timestamp_compact} (YYYYMMDDHHmmss in timestamp_offset, else UTC) and {request.body} (the body as sent,
+// lines only, at most maxSignBody bytes).
 //
 // Outgoing only (contract 0085): {request.date_rfc7231} (the call's time as an HTTP-date, GMT),
 // {request.target_query} (the path and the query string as sent) and {request.http_version} (HTTP/1.1: a request
@@ -171,8 +176,10 @@ var signNow = func() time.Time { return time.Now() }
 // (an unset field is ErrNeedsAuth, a field in s.never is ErrKeySent); fillLine reports any other missing value.
 func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth func(field string) (string, bool, error), set map[string]any) (func(scope, name string) (string, bool), *error) {
 	ts := now.UTC().Format("2006-01-02T15:04:05Z")
+	compact := now.UTC().Format("20060102150405")
 	if off, ok := parseOffset(s.tsOffset); ok {
 		ts = now.In(off).Format("2006-01-02T15:04:05") + s.tsOffset
+		compact = now.In(off).Format("20060102150405")
 	}
 	sum := sha256.Sum256(out.BodyBytes)
 	// the request target as the HTTP client writes it (URL.RequestURI): the path, then ? and the raw query when the
@@ -191,6 +198,11 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		"date_rfc7231": now.UTC().Format(http.TimeFormat),
 		"target_query": targetQuery,
 		"http_version": "HTTP/1.1",
+		// contract 0087 §3: one instant per call; the body is signed (lines only), never sent
+		"epoch":             strconv.FormatInt(now.Unix(), 10),
+		"epoch_ms":          strconv.FormatInt(now.UnixMilli(), 10),
+		"timestamp_compact": compact,
+		"body":              string(out.BodyBytes),
 	}
 	authErr := new(error)
 	val := func(scope, name string) (string, bool) {
@@ -279,6 +291,22 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 			out.http1 = true // the signed version is the one sent (contract 0085 §3)
 		}
 	}
+	// contract 0087 §3: the body is signed, never sent, and only up to maxSignBody
+	for i, tpl := range templates {
+		if i != 0 && i <= len(s.lines) {
+			continue // a line
+		}
+		if strings.Contains(tpl, bodyPlaceholder) {
+			return errors.New("{request.body} goes in auth.sign.lines only, it is never sent")
+		}
+	}
+	if len(out.BodyBytes) > maxSignBody {
+		for _, l := range s.lines {
+			if strings.Contains(l, bodyPlaceholder) {
+				return fmt.Errorf("%w: the body is %d bytes, {request.body} signs at most %d", ErrSignBodyTooLarge, len(out.BodyBytes), maxSignBody)
+			}
+		}
+	}
 	if s.tsOffset != "" {
 		if _, ok := parseOffset(s.tsOffset); !ok {
 			return fmt.Errorf("auth.sign.timestamp_offset %q is not +HH:MM", s.tsOffset)
@@ -362,6 +390,12 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 	setHeader(out.Headers, s.header, value)
 	return nil
 }
+
+// bodyPlaceholder is the body as sent (contract 0087 §3), allowed in auth.sign.lines only; maxSignBody bounds it.
+const (
+	bodyPlaceholder = "{request.body}"
+	maxSignBody     = 1 << 20
+)
 
 // sigPlaceholder marks where auth.sign.value puts the encoded signature (contract 0085 §2).
 const sigPlaceholder = "{signature}"

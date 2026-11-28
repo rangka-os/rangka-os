@@ -345,6 +345,10 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code = "private_key_sent"
 	case errors.Is(err, ErrSignValueInvalid):
 		code = "sign_value_invalid"
+	case errors.Is(err, ErrSignBodyTooLarge):
+		code = "sign_body_too_large"
+	case errors.Is(err, ErrBasicInvalid):
+		code = "basic_invalid"
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
 	}

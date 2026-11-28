@@ -34,6 +34,10 @@ var (
 	ErrKeySent    = errors.New("private_key_sent")
 	// ErrSignValueInvalid is a value filled into auth.sign.value that would break its quoting (contract 0085 §2)
 	ErrSignValueInvalid = errors.New("sign_value_invalid")
+	// ErrSignBodyTooLarge is a body above maxSignBody that {request.body} would sign (contract 0087 §3)
+	ErrSignBodyTooLarge = errors.New("sign_body_too_large")
+	// ErrBasicInvalid is an auth.basic user name or password that cannot be sent (contract 0087 §5)
+	ErrBasicInvalid = errors.New("basic_invalid")
 	// ErrUntested and ErrWritesUnconfirmed are the send-time refusals of contract 0033 §3, §4 (never retried)
 	ErrUntested          = errors.New("Penghubung ini belum diuji untuk isinya yang sekarang. Uji dulu di Pengaturan → Penghubung.")
 	ErrWritesUnconfirmed = errors.New("Penghubung ini menyentuh uang dan pemilik usaha belum mengonfirmasi pengirimannya. Konfirmasi dulu di Pengaturan → Penghubung.")
@@ -334,7 +338,8 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	}
 	// auth.sign: an HMAC over canonical lines (DOKU Non-SNAP), contract 0002 refinement of 11 Nov 2026; AWS SigV4 and
 	// RSA-SHA256, contract 0077
-	if spec := parseSign(meta.AsMap(c["auth"])["sign"]); spec != nil {
+	// an action with sign: false is not signed (contract 0087 §4)
+	if spec := parseSign(meta.AsMap(c["auth"])["sign"]); spec != nil && a["sign"] != false {
 		spec.never = never
 		spec.secret = sec
 		authFn := func(field string) (string, bool, error) {

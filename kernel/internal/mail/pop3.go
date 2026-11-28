@@ -188,7 +188,8 @@ func (p *pop3) sasl(cred Credentials, s Server) error {
 		return err
 	}
 	if !cont(l) {
-		return fmt.Errorf("%w: %s refused AUTH %s: %s", ErrAuth, s.Host, cred.saslName(), strings.TrimSpace(strings.TrimPrefix(l, "-ERR")))
+		// no token was sent: the server does not take the mechanism (contract 0091 §2), not a refused token
+		return fmt.Errorf("%w: %s refused AUTH %s: %s", ErrConfig, s.Host, cred.saslName(), strings.TrimSpace(strings.TrimPrefix(l, "-ERR")))
 	}
 	if _, err := io.WriteString(p.conn, base64.StdEncoding.EncodeToString(ir)+"\r\n"); err != nil {
 		return err

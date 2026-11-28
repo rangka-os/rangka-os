@@ -145,7 +145,7 @@ func Send(ctx context.Context, s Server, cred Credentials, from string, rcpts []
 			return reply(err)
 		}
 	}
-	if cred.Username != "" || cred.Password != "" {
+	if cred.Username != "" || cred.Password != "" || cred.bearer() {
 		ok, mechs := c.Extension("AUTH")
 		if !ok {
 			return fmt.Errorf("%w: %s does not offer AUTH", ErrAuth, s.Host)

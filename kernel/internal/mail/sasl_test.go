@@ -203,3 +203,27 @@ func TestSMTPOAuth(t *testing.T) {
 		t.Fatalf("no starttls: %v", err)
 	}
 }
+
+// Review 18.8: a POP3 server that refuses the bare AUTH command (no token sent yet) is mail_config, not mail_auth, so
+// the runtime neither refreshes nor drops the token.
+func TestPOP3OAuthMechanismRefused(t *testing.T) {
+	c := mailtest.NewTLS(t)
+	s := mailtest.StartPOP3(t, c, false, oauthUser, "pw-12345") // no SetTokens: AUTH answers -ERR
+	srv := mail.Server{Host: "127.0.0.1", Port: s.Port, Security: "tls"}
+	_, err := mail.FetchPOP3(context.Background(), srv, bearer(mail.MechXOAUTH2, goodToken), mail.POP3Request{Baseline: true}, mail.Options{TLS: c.Client})
+	if !errors.Is(err, mail.ErrConfig) || errors.Is(err, mail.ErrAuth) || len(s.SASL()) != 0 {
+		t.Fatalf("refused mechanism: %v (sasl %q)", err, s.SASL())
+	}
+}
+
+// Review 18.8: a bearer credential with an empty user name never sends the message unauthenticated.
+func TestSMTPOAuthNoUsername(t *testing.T) {
+	c := mailtest.NewTLS(t)
+	s := mailtest.StartSMTP(t, c, false, oauthUser, "pw-12345", func(s *mailtest.SMTP) { s.OAuth = true })
+	s.SetTokens(goodToken)
+	srv := mail.Server{Host: "127.0.0.1", Port: s.Port, Security: "tls"}
+	err := mail.Send(context.Background(), srv, mail.Credentials{Mechanism: mail.MechXOAUTH2, Token: goodToken}, oauthUser, []string{"a@b.id"}, []byte("Subject: x\r\n\r\nhi\r\n"), mail.Options{TLS: c.Client})
+	if !errors.Is(err, mail.ErrConfig) || len(s.Sent()) != 0 {
+		t.Fatalf("empty user name: %v, sent %d", err, len(s.Sent()))
+	}
+}

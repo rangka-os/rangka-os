@@ -68,7 +68,8 @@ base64-encoded:
   response after the server's `+`. The server must offer `AUTH=XOAUTH2` (or `AUTH=OAUTHBEARER`); otherwise the login
   fails `mail_config` without sending the token (not retried, the token is kept: the server, not the token, is wrong).
 - **POP3**: `AUTH XOAUTH2`, then the response after the server's `+` (RFC 5034; no initial response on the command
-  line, which Microsoft wants and the 255-octet line limit needs).
+  line, which Microsoft wants and the 255-octet line limit needs). A `-ERR` to the bare `AUTH` command, before
+  any token is sent, is `mail_config`, like a mechanism IMAP or SMTP does not offer.
 - **SMTP**: `AUTH XOAUTH2 <base64>`. The `EHLO` answer must list the mechanism in `AUTH`; otherwise `mail_config`
   without sending the token.
 - A refusal comes as a continuation carrying a base64 JSON status (Google:

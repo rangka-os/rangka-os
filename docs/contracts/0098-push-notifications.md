@@ -203,13 +203,17 @@ takes a user id, so nobody can target or read another person's devices.
   so a 401 or 403 is either a client that registered someone else's subscription or the kernel's own JWT (a clock
   off by hours, a subject a service rejects, a signing fault). The device cannot tell which, so:
   - it is a refusal, never `gone`;
-  - when the push services of 2 distinct members answer 401 or 403 within an hour, Web Push is marked unhealthy
-    (`webpush_healthy: false`) and the server log says to check the server clock and `RANGKA_VAPID_SUBJECT`.
-    While it is unhealthy for this reason, these answers count against nobody's device. The first Web Push
-    delivery that succeeds makes it healthy again and starts the count over. One member, whatever subscriptions
-    they register, can never turn it unhealthy;
-  - with fewer than 2 members getting notices, the 24-hour span of the five refusals keeps the devices for at
-    least a day.
+  - it is counted per push service, by the endpoint's host: when subscriptions of 2 distinct members on one host
+    answer 401 or 403 within an hour, that host is down. A JWT fault can be one service's (Apple rejects a subject
+    that Google and Mozilla accept), so another host delivering changes nothing for it. While any host is down,
+    `webpush_healthy` is false; which hosts are down is said only in the server log (with what to check: the
+    server clock and `RANGKA_VAPID_SUBJECT`), never to members. A host's log lines are at most one per 10 minutes.
+  - While a host is down, these answers count against no device on it. The first delivery that succeeds to that
+    host clears it and starts its count over. One member, whatever subscriptions they register, can never mark a
+    host down. Distinct members, not organisations: most kernels hold one organisation, so two members of it are
+    the smallest sign that is not one person; two accounts can therefore flip one host's health (no device is lost).
+  - With fewer than 2 members on a host getting notices, the 24-hour span of the five refusals keeps the devices
+    for at least a day.
 - The job ends `completed` with counts `{devices, sent, removed, refused, failed, unavailable}`. When nothing was
   delivered and some device failed retryably or was unavailable, the job fails and the queue retries it (with the
   push service's longest `Retry-After` when one was given): nobody can get the same push twice from a retry. A
@@ -367,3 +371,11 @@ takes a user id, so nobody can target or read another person's devices.
 - R5: replicas rotate keys together; a rollback does not restore deleted rows (§1).
 - R6: password resets audit `push.unsubscribed` per organisation (§2).
 - R7: the credential check is still dropped and re-added at each start (the start already locks the table).
+
+### Minors after re-review 3 (29 Nov 2026)
+
+- S1: refused-VAPID health is per push-service host (`push.HostKey`): counted, marked down and cleared per host;
+  strikes pause only for devices on a down host; `webpush_healthy` is false while any host is down; the hosts are
+  named in the server log only.
+- S2: those log lines are at most one per host per 10 minutes; the count stays distinct members (§3 says why).
+- S3: the down state is set in the same lock section as the counting.

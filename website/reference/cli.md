@@ -404,9 +404,11 @@ Firebase service account JSON file (or the JSON itself). Either transport works 
   with the old key deletes the new subscriptions, and the other way round); going back to the old pair does not
   bring back the subscriptions already dropped.
 - A Web Push 401 or 403 means the push service refused the VAPID authorization. It counts against that device;
-  when it comes from the push services of 2 or more people within an hour, Web Push shows as unhealthy, the server
-  log says to check the server clock and `RANGKA_VAPID_SUBJECT`, and no device is counted against until a delivery
-  works again. A device is removed after 5 refusals in a row only when they span at least 24 hours.
+  when one push service (one endpoint host, such as Apple's) does so for 2 or more people within an hour, that
+  service is marked down: Web Push shows as unhealthy, the server log names the host and says to check the server
+  clock and `RANGKA_VAPID_SUBJECT` (at most once per 10 minutes), and no device on that host is counted against
+  until a delivery to it works again. A device is removed after 5 refusals in a row only when they span at least
+  24 hours.
 - FCM messages are readable by Google, so they carry the title and the link only; `RANGKA_FCM_PAYLOAD=full` adds
   the text. Web Push is encrypted end to end and always carries the text.
 - `RANGKA_FCM_CREDENTIALS` may be the JSON (quoted or not), base64 of it, or a file path. A value the kernel cannot

@@ -200,11 +200,22 @@ func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 	for _, u := range s.Upstreams {
 		ups = append(ups, map[string]string{"id": u.ID, "label": u.Label})
 	}
-	// organisations with SAML sign-in on (contract 0096 §7): the button label and where it starts; the ruang coba never
+	// SAML sign-in of the one organisation this sign-in is for (contract 0096 §7): ?org=, else the last-used
+	// organisation (rk_org), else the site's own. Other organisations are never listed, so the page reveals no tenant
+	// list. The ruang coba never.
 	saml := []map[string]string{}
-	if s.DB != nil {
+	org := r.URL.Query().Get("org")
+	if org == "" {
+		if c, err := r.Cookie(orgCookieName); err == nil {
+			org = c.Value
+		}
+	}
+	if org == "" {
+		org = s.DefaultOrg
+	}
+	if s.DB != nil && org != "" {
 		res, err := s.DB.Query(r.Context(), `select o.id, o.name, x.label from rk_org_sso x join rk_orgs o on o.id = x.org_id
-			where x.enabled and not o.sandbox order by o.id`)
+			where x.enabled and not o.sandbox and o.id = $1`, org)
 		if err == nil {
 			for _, row := range res.Rows {
 				st := &sso.Settings{Org: row[0].(string), Label: row[2].(string)}

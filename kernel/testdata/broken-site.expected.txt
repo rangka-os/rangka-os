@@ -266,10 +266,11 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_port_bad/connector.rk:11:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.vendor.example, which is not in hosts () (contract 0017 §5, 0082 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:10:10  error  oauth2_grant_invalid  auth/grant  auth.grant is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:11:10  error  oauth2_grant_invalid  auth/scope  auth.scope is for auth.type oauth2 (contract 0084 §1)
-../broken-connectors/sftp_bad/connector.rk:21:46  error  response_format  actions/0/response  action "list_files" is not an HTTP action: response applies to request: actions (contract 0093 §1)
+../broken-connectors/sftp_bad/connector.rk:22:46  error  response_format  actions/0/response  action "list_files" is not an HTTP action: response applies to request: actions (contract 0093 §1)
 ../broken-connectors/sftp_bad/connector.rk:15:3  error  sftp_auth  sftp  sftp has both password and private_key: use one (contract 0093 §6)
 ../broken-connectors/sftp_bad/connector.rk:17:13  error  sftp_auth  sftp/password  sftp.password must be {auth.<field>} of a secret auth field, not "{auth.plain_pw}" (contract 0093 §6)
-../broken-connectors/sftp_bad/connector.rk:19:13  error  sftp_host_key  sftp/host_key  sftp.host_key entry "MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:20:13  error  sftp_host_key  sftp/host_key  sftp.host_key entry "MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:19:9  error  sftp_root  sftp/root  sftp.root "/x/../y" may not hold .. (contract 0093 §6)
 ../broken-connectors/sftp_bad/connector.rk:16:13  error  secret_misplaced  sftp/username  sftp.username names secret key: only sftp.password, private_key and passphrase may carry it (contract 0093 §6)
 ../broken-connectors/sftp_orphan/connector.rk:12:28  error  sftp_missing  actions/0/sftp  action "put_file" is an sftp action but connector sftp_orphan has no sftp: block (contract 0093 §6)
 ../broken-connectors/sign_off_bad/connector.rk:14:11  error  sign_invalid  actions/0/sign  action "ping" sets sign: false, but the connector has no auth.sign (contract 0087)
@@ -319,8 +320,9 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/transports_bad/connector.rk:33:20  error  secret_misplaced  actions/1/request/graphql/variables  action "gql_get" puts secret password in graphql.variables: send it in a header (contract 0093 §4)
 ../broken-connectors/transports_bad/connector.rk:38:24  error  graphql_invalid  actions/2/request/graphql/query  action "gql_empty": graphql.query is empty (contract 0093 §4)
 ../broken-connectors/transports_bad/connector.rk:43:24  error  graphql_invalid  actions/3/request/graphql/query  action "gql_sub": a subscription is not supported; poll a query instead (contract 0093 §4)
-../broken-connectors/transports_bad/connector.rk:46:37  error  response_format  actions/4/response/lists  action "lists_json": lists go with response xml or soap (contract 0093 §1)
-../broken-connectors/transports_bad/connector.rk:46:43  error  response_format  actions/4/response/lists/1  action "lists_json": lists entry "bad path!" is not a dotted path of element names (contract 0093 §2)
+../broken-connectors/transports_bad/connector.rk:48:24  error  graphql_invalid  actions/4/request/graphql/query  action "gql_cr_sub": a subscription is not supported; poll a query instead (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:51:37  error  response_format  actions/5/response/lists  action "lists_json": lists go with response xml or soap (contract 0093 §1)
+../broken-connectors/transports_bad/connector.rk:51:43  error  response_format  actions/5/response/lists/1  action "lists_json": lists entry "bad path!" is not a dotted path of element names (contract 0093 §2)
 ../broken-connectors/verify_none/connector.rk:20:7  error  schema  triggers/1/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/verify_none/connector.rk:32:25  error  schema  triggers/4/verify/signature  'X-Sig' is not of type 'object'
 ../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
@@ -410,4 +412,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-378 error(s), 33 warning(s)
+380 error(s), 33 warning(s)

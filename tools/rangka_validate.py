@@ -2016,43 +2016,76 @@ def check_request_bodies(rep, p, cn, c):
 
 
 def graphql_operations(doc):
-    """The operation keywords at the top level of a GraphQL document (kernel meta.GraphQLOperations): query, mutation,
-    subscription; a bare selection set is a query. Comments and strings are skipped."""
-    out, depth, i, n = set(), 0, 0, len(doc)
+    """The kinds of the top-level definitions of a GraphQL document (kernel meta.GraphQLOperations): query (named or a
+    bare selection set), mutation, subscription, fragment, and unknown for anything not read with certainty. Comments
+    end at LF or CR; strings are skipped. Fails closed."""
+    out, depth, start, i, n = set(), 0, True, 0, len(doc)
+
+    def is_word(ch):
+        return ch == "_" or "a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9"
     while i < n:
         c = doc[i]
         if c == "#":
-            while i < n and doc[i] != "\n":
+            while i < n and doc[i] not in "\n\r":
                 i += 1
+        elif c in " \t\n\r,":
+            i += 1
         elif doc.startswith('"""', i):
-            end = doc.find('"""', i + 3)
-            if end < 0:
+            j = i + 3
+            while j < n and not doc.startswith('"""', j):
+                if doc.startswith('\\"""', j):
+                    j += 4
+                    continue
+                j += 1
+            if j >= n:
+                out.add("unknown")
                 return out
-            i = end + 3
+            if depth == 0:
+                out.add("unknown")
+            i = j + 3
         elif c == '"':
             i += 1
-            while i < n and doc[i] != '"' and doc[i] != "\n":
+            while i < n and doc[i] != '"':
+                if doc[i] in "\n\r":
+                    break
                 if doc[i] == "\\":
                     i += 1
                 i += 1
+            if i >= n or doc[i] != '"':
+                out.add("unknown")
+                return out
+            if depth == 0:
+                out.add("unknown")
             i += 1
         elif c in "{([":
-            if c == "{" and depth == 0 and not out:
-                out.add("query")
+            if depth == 0 and start:
+                out.add("query" if c == "{" else "unknown")
+            start = False
             depth += 1
             i += 1
         elif c in "})]":
             depth -= 1
+            if depth < 0:
+                out.add("unknown")
+                return out
+            if depth == 0 and c == "}":
+                start = True
             i += 1
-        elif c == "_" or "a" <= c <= "z" or "A" <= c <= "Z":
+        elif is_word(c):
             j = i
-            while j < n and (doc[j] == "_" or "a" <= doc[j] <= "z" or "A" <= doc[j] <= "Z" or "0" <= doc[j] <= "9"):
+            while j < n and is_word(doc[j]):
                 j += 1
-            if depth == 0 and doc[i:j] in ("query", "mutation", "subscription"):
-                out.add(doc[i:j])
+            if depth == 0 and start:
+                w = doc[i:j]
+                out.add(w if w in ("query", "mutation", "subscription", "fragment") else "unknown")
+                start = False
             i = j
         else:
+            if depth == 0 and start:
+                out.add("unknown")
             i += 1
+    if depth != 0 or not out:
+        out.add("unknown")
     return out
 
 
@@ -2167,6 +2200,8 @@ def check_transports(rep, p, c):
             e = e.strip()
             if e and not HOST_FINGERPRINT.fullmatch(e) and not HOST_KEY_LINE.fullmatch(e):
                 rep.add("error", p, "sftp/host_key", "sftp_host_key", f'sftp.host_key entry "{e}" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)')
+    if isinstance(block.get("root"), str) and ".." in block["root"].replace("\\", "/").split("/"):
+        rep.add("error", p, "sftp/root", "sftp_root", f'sftp.root "{block["root"]}" may not hold .. (contract 0093 §6)')
     for k in sorted(block):
         if k in ("password", "private_key", "passphrase"):
             continue

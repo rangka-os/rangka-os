@@ -212,7 +212,7 @@ func WriteActions(c map[string]any) []string {
 		}
 		if g := AsMap(AsMap(am["request"])["graphql"]); g != nil { // contract 0093 §4: a document without a mutation reads
 			q, _ := g["query"].(string)
-			if ops := GraphQLOperations(q); !ops["mutation"] && !ops["subscription"] {
+			if GraphQLReadOnly(q) {
 				continue
 			}
 		}
@@ -225,55 +225,113 @@ func WriteActions(c map[string]any) []string {
 	return out
 }
 
-// GraphQLOperations lists the operation keywords of a GraphQL document at its top level (query, mutation,
-// subscription; a bare selection set is a query). Comments and strings are skipped (contract 0093 §4); the scanner
-// is the same as graphql_operations in rangka_validate.py.
+// GraphQLOperations lists the kinds of the top-level definitions of a GraphQL document: "query" (a named query or a
+// bare selection set), "mutation", "subscription", "fragment", and "unknown" for anything the scanner cannot read with
+// certainty (another definition, an unterminated string, unbalanced brackets, an empty document). Comments end at LF
+// or CR (GraphQL LineTerminator), strings are skipped. It fails closed: a caller treats a document as a read only when
+// GraphQLReadOnly says so (contract 0093 §4). The scanner is the same as graphql_operations in rangka_validate.py.
 func GraphQLOperations(doc string) map[string]bool {
 	out := map[string]bool{}
 	depth := 0
+	start := true // at depth 0, before a definition: the next token must begin one
+	isWord := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
 	for i := 0; i < len(doc); {
 		c := doc[i]
 		switch {
 		case c == '#':
-			for i < len(doc) && doc[i] != '\n' {
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
 				i++
 			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
+			i++
 		case strings.HasPrefix(doc[i:], `"""`):
-			end := strings.Index(doc[i+3:], `"""`)
-			if end < 0 {
+			j := i + 3
+			for j < len(doc) && !strings.HasPrefix(doc[j:], `"""`) {
+				if strings.HasPrefix(doc[j:], `\"""`) {
+					j += 4
+					continue
+				}
+				j++
+			}
+			if j >= len(doc) {
+				out["unknown"] = true
 				return out
 			}
-			i += end + 6
+			if depth == 0 {
+				out["unknown"] = true // a description belongs to type definitions, not operations
+			}
+			i = j + 3
 		case c == '"':
 			i++
-			for i < len(doc) && doc[i] != '"' && doc[i] != '\n' {
+			for i < len(doc) && doc[i] != '"' {
+				if doc[i] == '\n' || doc[i] == '\r' {
+					break
+				}
 				if doc[i] == '\\' {
 					i++
 				}
 				i++
 			}
+			if i >= len(doc) || doc[i] != '"' {
+				out["unknown"] = true
+				return out
+			}
+			if depth == 0 {
+				out["unknown"] = true
+			}
 			i++
 		case c == '{' || c == '(' || c == '[':
-			if c == '{' && depth == 0 && len(out) == 0 {
-				out["query"] = true
+			if depth == 0 && start {
+				if c == '{' {
+					out["query"] = true
+				} else {
+					out["unknown"] = true
+				}
 			}
+			start = false
 			depth++
 			i++
 		case c == '}' || c == ')' || c == ']':
 			depth--
+			if depth < 0 {
+				out["unknown"] = true
+				return out
+			}
+			if depth == 0 && c == '}' {
+				start = true
+			}
 			i++
-		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+		case isWord(c):
 			j := i
-			for j < len(doc) && (doc[j] == '_' || doc[j] >= 'a' && doc[j] <= 'z' || doc[j] >= 'A' && doc[j] <= 'Z' || doc[j] >= '0' && doc[j] <= '9') {
+			for j < len(doc) && isWord(doc[j]) {
 				j++
 			}
-			if w := doc[i:j]; depth == 0 && (w == "query" || w == "mutation" || w == "subscription") {
-				out[w] = true
+			if depth == 0 && start {
+				switch w := doc[i:j]; w {
+				case "query", "mutation", "subscription", "fragment":
+					out[w] = true
+				default:
+					out["unknown"] = true
+				}
+				start = false
 			}
 			i = j
 		default:
+			if depth == 0 && start {
+				out["unknown"] = true
+			}
 			i++
 		}
 	}
+	if depth != 0 || len(out) == 0 {
+		out["unknown"] = true
+	}
 	return out
+}
+
+// GraphQLReadOnly is true only when every operation of the document is clearly a query (fragments may sit beside
+// them); a mutation, a subscription or anything unreadable counts as a write (contract 0093 §4).
+func GraphQLReadOnly(doc string) bool {
+	ops := GraphQLOperations(doc)
+	return ops["query"] && !ops["mutation"] && !ops["subscription"] && !ops["unknown"]
 }

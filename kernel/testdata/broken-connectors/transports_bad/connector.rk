@@ -41,6 +41,11 @@ actions:
       method: POST
       url: https://erp.example.com/graphql
       graphql: {query: 'subscription S { orderCreated { id } }'}
+  - name: gql_cr_sub
+    request:
+      method: POST
+      url: https://erp.example.com/graphql
+      graphql: {query: "# list\rsubscription S { orderCreated { id } }"}
   - name: lists_json
     request: {method: GET, url: https://erp.example.com/x}
     response: {format: json, lists: [a.b, 'bad path!']}

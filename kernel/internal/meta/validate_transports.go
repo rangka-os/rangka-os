@@ -197,6 +197,14 @@ func (v *validator) transports(d *rk.Doc, c map[string]any) {
 			}
 		}
 	}
+	if root, ok := block["root"].(string); ok {
+		for _, seg := range strings.Split(strings.ReplaceAll(root, "\\", "/"), "/") {
+			if seg == ".." {
+				errAt("sftp/root", "sftp_root", fmt.Sprintf(`sftp.root "%s" may not hold .. (contract 0093 §6)`, root))
+				break
+			}
+		}
+	}
 	for _, k := range sortedKeys(block) {
 		if k == "password" || k == "private_key" || k == "passphrase" {
 			continue

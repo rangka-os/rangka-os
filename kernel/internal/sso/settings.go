@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // ErrNotFound means the organisation has no identity settings.
@@ -54,10 +55,13 @@ type Settings struct {
 
 	SPKeyPEM  string `json:"-"`
 	SPCertPEM string `json:"-"`
+	// SPKeyRegeneratedAt is set when the kernel made a new pair because the stored one was missing (an organisation
+	// restored from its archive), until the owner confirms the provider has the new certificate (contract 0096 §1).
+	SPKeyRegeneratedAt *time.Time `json:"-"`
 }
 
 const cols = `org_id, enabled, label, idp_entity_id, idp_sso_url, idp_certs, metadata_url, attr_email, attr_name,
-	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, coalesce(k.key_pem, ''), coalesce(k.cert_pem, ''), updated_by, updated_at`
+	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, coalesce(k.key_pem, ''), coalesce(k.cert_pem, ''), updated_by, updated_at, k.regenerated_at`
 
 // Load reads org's settings; ErrNotFound when it has none.
 func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
@@ -75,6 +79,9 @@ func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
 		Domains: strs(r[13]), SSORequired: r[14].(bool), SCIMRole: r[15].(string), SPKeyPEM: r[16].(string),
 		SPCertPEM: r[17].(string), UpdatedBy: r[18].(string)}
 	s.UpdatedAt, _ = r[19].(time.Time)
+	if t, ok := r[20].(time.Time); ok {
+		s.SPKeyRegeneratedAt = &t
+	}
 	if txt, _ := r[10].(string); txt != "" {
 		if err := json.Unmarshal([]byte(txt), &s.RoleMap); err != nil {
 			return nil, fmt.Errorf("sso: role_map of %s: %w", org, err)
@@ -84,16 +91,19 @@ func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
 		s.RoleMap = []RoleRule{}
 	}
 	if s.SPKeyPEM == "" || s.SPCertPEM == "" {
-		// restored from an organisation archive, which leaves keys out: a new pair (the IdP gets the new certificate)
-		if err := ensureSPKey(ctx, q, s, time.Now()); err != nil {
+		// restored from an organisation archive, which leaves keys out: a new pair (the IdP gets the new certificate),
+		// audited and flagged for the Console
+		if err := ensureSPKey(ctx, q, s, time.Now(), true); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
 }
 
-// ensureSPKey stores a key pair for s.Org unless one exists, and loads the stored one into s.
-func ensureSPKey(ctx context.Context, q pg.Querier, s *Settings, now time.Time) error {
+// ensureSPKey stores a key pair for s.Org unless one exists, and loads the stored one into s. regenerated says the
+// settings already existed without a pair: the new pair replaces one the provider knew, so it is audited
+// (sso.sp_key_regenerated) and flagged until the owner acknowledges it.
+func ensureSPKey(ctx context.Context, q pg.Querier, s *Settings, now time.Time, regenerated bool) error {
 	if s.SPKeyPEM == "" || s.SPCertPEM == "" {
 		k, c, err := NewSPKey(s.Org, now)
 		if err != nil {
@@ -101,18 +111,43 @@ func ensureSPKey(ctx context.Context, q pg.Querier, s *Settings, now time.Time) 
 		}
 		s.SPKeyPEM, s.SPCertPEM = k, c
 	}
-	if _, err := q.Query(ctx, "insert into rk_sso_keys (sp_org, key_pem, cert_pem) values ($1, $2, $3) on conflict (sp_org) do nothing",
-		s.Org, s.SPKeyPEM, s.SPCertPEM); err != nil {
+	var flag any
+	if regenerated {
+		flag = now
+	}
+	res, err := q.Query(ctx, "insert into rk_sso_keys (sp_org, key_pem, cert_pem, regenerated_at) values ($1, $2, $3, $4) on conflict (sp_org) do nothing returning 1",
+		s.Org, s.SPKeyPEM, s.SPCertPEM, flag)
+	if err != nil {
 		return err
 	}
-	res, err := q.Query(ctx, "select key_pem, cert_pem from rk_sso_keys where sp_org = $1", s.Org)
+	if regenerated && len(res.Rows) > 0 {
+		if err := store.Audit(ctx, q, s.Org, "system", "sso.sp_key_regenerated", "org/"+s.Org,
+			"SP key pair regenerated: give the identity provider the new SP certificate", nil); err != nil {
+			return err
+		}
+	}
+	res, err = q.Query(ctx, "select key_pem, cert_pem, regenerated_at from rk_sso_keys where sp_org = $1", s.Org)
 	if err != nil {
 		return err
 	}
 	if len(res.Rows) > 0 {
 		s.SPKeyPEM, s.SPCertPEM = res.Rows[0][0].(string), res.Rows[0][1].(string)
+		s.SPKeyRegeneratedAt = nil
+		if t, ok := res.Rows[0][2].(time.Time); ok {
+			s.SPKeyRegeneratedAt = &t
+		}
 	}
 	return nil
+}
+
+// AckSPKey clears the regenerated flag of org's pair once the owner gave the provider the new certificate; false
+// when there was nothing to acknowledge.
+func AckSPKey(ctx context.Context, q pg.Querier, org string) (bool, error) {
+	res, err := q.Query(ctx, "update rk_sso_keys set regenerated_at = null where sp_org = $1 and regenerated_at is not null returning 1", org)
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
 }
 
 func strs(v any) []string {
@@ -129,7 +164,7 @@ func strs(v any) []string {
 
 // Save writes s (insert or replace). A row without an SP key pair gets one first.
 func Save(ctx context.Context, q pg.Querier, s *Settings, now time.Time) error {
-	if err := ensureSPKey(ctx, q, s, now); err != nil {
+	if err := ensureSPKey(ctx, q, s, now, false); err != nil {
 		return err
 	}
 	rm := s.RoleMap

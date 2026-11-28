@@ -1036,6 +1036,8 @@ create table if not exists rk_sso_keys (
   cert_pem   text not null,
   created_at timestamptz not null default now()
 );
+-- set when the kernel made a new pair for settings that had lost theirs (restore), cleared when the owner acknowledges
+alter table rk_sso_keys add column if not exists regenerated_at timestamptz;
 alter table rk_org_sso drop column if exists sp_key_pem;
 alter table rk_org_sso drop column if exists sp_cert_pem;
 create table if not exists rk_saml_requests (

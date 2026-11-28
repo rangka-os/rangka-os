@@ -68,7 +68,7 @@ func (s *Server) ssoView(r *http.Request, org string) (map[string]any, error) {
 		"saved":    saved,
 		"settings": st,
 		"sp": map[string]any{"entity_id": sso.EntityID(base, org), "acs_url": sso.ACSURL(base, org), "metadata_url": sso.EntityID(base, org),
-			"login_url": sso.LoginURL(base, org), "certificate": st.SPCertPEM},
+			"login_url": sso.LoginURL(base, org), "certificate": st.SPCertPEM, "certificate_regenerated_at": st.SPKeyRegeneratedAt},
 		"scim":  map[string]any{"url": sso.SCIMURL(base), "tokens": tokens},
 		"roles": roles,
 	}, nil
@@ -221,6 +221,24 @@ func (s *Server) deleteSSO(w http.ResponseWriter, r *http.Request, c *caller) {
 	if err := tx.Commit(ctx); err != nil {
 		fail(w, err)
 		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ackSPKey is POST /api/v1/sso/sp-key/ack: the owner gave the provider the SP certificate the kernel regenerated
+// (contract 0096 §1); the Console notice goes away. 204 also when there was nothing to acknowledge.
+func (s *Server) ackSPKey(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !s.ssoGuard(w, c) {
+		return
+	}
+	org, ctx := c.actor.Org, r.Context()
+	done, err := sso.AckSPKey(ctx, s.DB, org)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if done {
+		store.Audit(ctx, s.DB, org, c.actor.ID, "sso.sp_key_acknowledged", "org/"+org, "new SP certificate given to the identity provider", nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

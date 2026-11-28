@@ -102,7 +102,9 @@ removed on sign-out. Never in demo mode.
   URL, metadata URL, certificate, each with Salin), provider metadata by URL, pasted XML or file, the provider fields,
   attribute names, group → role rows, e-mail domains, "Buat anggota otomatis", "Peran bawaan SCIM", "Aktifkan" and
   "Wajibkan SSO" (owners keep their password as the way in), "Coba masuk", "Hubungkan akun SSO saya", and **Token SCIM**
-  (base URL, create with the value shown once, list, revoke). Demo mode keeps the settings in memory.
+  (base URL, create with the value shown once, list, revoke). When the kernel regenerated the SP key pair (an
+  organisation restored from its archive) a "Sertifikat SP berubah" notice asks the owner to update the provider and
+  confirm ("Sudah diperbarui di penyedia", `POST /api/v1/sso/sp-key/ack`). Demo mode keeps the settings in memory.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),
   layout settings and a shell preview painted with the theme's tokens.
 - **Audit log**: filter by kind, actor, organisation; paginated.

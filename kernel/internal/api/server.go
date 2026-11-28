@@ -498,6 +498,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/sso", a(s.putSSO))
 	mux.HandleFunc("DELETE /api/v1/sso", a(s.deleteSSO))
 	mux.HandleFunc("POST /api/v1/sso/metadata", a(s.postSSOMetadata))
+	mux.HandleFunc("POST /api/v1/sso/sp-key/ack", a(s.ackSPKey))
 	mux.HandleFunc("POST /api/v1/sso/scim-tokens", a(s.postSCIMToken))
 	mux.HandleFunc("DELETE /api/v1/sso/scim-tokens/{id}", a(s.deleteSCIMToken))
 	// SCIM 2.0 (contract 0096 §5): SCIM tokens only

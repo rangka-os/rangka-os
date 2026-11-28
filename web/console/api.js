@@ -311,7 +311,7 @@
       var b = "https://kopisenja.contoh.example", o = "kopi-senja";
       return { saved: ssoState.saved, settings: ssoState.settings,
         sp: { entity_id: b + "/auth/saml/" + o + "/metadata", acs_url: b + "/auth/saml/" + o + "/acs", metadata_url: b + "/auth/saml/" + o + "/metadata", login_url: b + "/auth/saml/" + o + "/login",
-          certificate: ssoState.saved ? "-----BEGIN CERTIFICATE-----\nMIIC (sertifikat SP usaha ini, mode demo)\n-----END CERTIFICATE-----\n" : "" },
+          certificate: ssoState.saved ? "-----BEGIN CERTIFICATE-----\nMIIC (sertifikat SP usaha ini, mode demo)\n-----END CERTIFICATE-----\n" : "", certificate_regenerated_at: null },
         scim: { url: b + "/scim/v2", tokens: ssoState.tokens },
         roles: [{ name: "sales_manager", label: "Manajer sales" }, { name: "sales_rep", label: "Sales" }] };
     }
@@ -913,6 +913,7 @@
         return reply({});
       },
       linkSSO: function () { return fail(409, "demo_only", "Mode demo: hubungkan akun SSO hanya di kernel sungguhan."); },
+      ackSPKey: function () { return reply({}); },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
       unlockMember: function (userId) {
@@ -1123,6 +1124,7 @@
       createSCIMToken: pick(function (body) { return post("/api/v1/sso/scim-tokens", body); }, function (body) { return demo.createSCIMToken(body); }),
       revokeSCIMToken: pick(function (id) { return http("DELETE", "/api/v1/sso/scim-tokens/" + encodeURIComponent(id)); }, function (id) { return demo.revokeSCIMToken(id); }),
       /** POST /auth/saml/{org}/link (contract 0096 §3.2): {location} to navigate to. */
+      ackSPKey: pick(function () { return post("/api/v1/sso/sp-key/ack", {}); }, function () { return demo.ackSPKey(); }),
       linkSSO: pick(function (org, to, password) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to, password: password }); }, function () { return demo.linkSSO(); }),
 
       /* organisation */

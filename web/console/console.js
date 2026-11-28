@@ -1869,6 +1869,11 @@
       api.linkSSO(ctx.me && ctx.me.org || "", "/console/#/sso", linkPw || "").then(function (r) { window.location.href = r.location; },
         function (e) { setBusy(null); ctx.toast("bad", "Belum bisa menghubungkan", e.message); });
     }
+    function ackKey() {
+      setBusy("ack");
+      api.ackSPKey().then(function () { setBusy(null); ctx.toast("ok", "Catatan sertifikat ditutup"); v.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Belum bisa disimpan", e.message); });
+    }
     function mint() {
       setBusy("mint");
       api.createSCIMToken({ name: tk.name, expires_in_days: tk.days ? parseInt(tk.days, 10) || 0 : 0 }).then(function (r) { setBusy(null); setFresh(r.token); setTk({ name: "", days: "" }); v.reload(); },
@@ -1885,6 +1890,9 @@
     var rows = form.role_map || [];
     return h(React.Fragment, null, head,
       h("div", { className: "rk-shell-content" },
+        sp.certificate_regenerated_at ? h(R.Alert, { tone: "warn", title: "Sertifikat SP berubah",
+          actions: h(R.Button, { size: "sm", onClick: ackKey, loading: busy === "ack" }, "Sudah diperbarui di penyedia") },
+          "Pasangan kunci SP usaha ini dibuat ulang " + rel(sp.certificate_regenerated_at) + " (misalnya setelah usaha dipulihkan dari arsip). Metadata dan sertifikat SP di bawah sudah baru: perbarui di penyedia identitas, terutama kalau penyedia mengenkripsi assertion, karena sampai itu masuk dengan SSO bisa gagal.") : null,
         h(R.Card, { title: "Data untuk penyedia identitas", extra: h("span", { className: "rk-card-sub" }, "Tempel di aplikasi SAML perusahaanmu") },
           h(R.Descriptions, { column: 1, items: [
             ["Entity ID (Audience)", h(CopyRow, { ctx: ctx, label: "Entity ID", value: sp.entity_id })],
@@ -1900,7 +1908,7 @@
               h("label", { className: "cn-file" }, h("span", null, "Atau pilih file .xml"), h("input", { type: "file", accept: ".xml,application/xml,text/xml", onChange: readFile })),
               h("div", null, h(R.Button, { onClick: function () { readMetadata(false); }, loading: busy === "mdxml", disabled: !md.xml }, "Baca metadata")))),
             h(R.Card, { title: "Isian penyedia" }, h("div", { className: "cn-stackv" },
-              h(R.Field, { label: "Teks tombol", hint: "Muncul sebagai \"Masuk dengan …\". Kosong: SSO <nama usaha>.", value: form.label || "", onChange: function (e) { set("label", e.target.value); }, error: errs.label }),
+              h(R.Field, { label: "Teks tombol", hint: "Muncul sebagai \"Masuk dengan …\". Kosong: SSO.", value: form.label || "", onChange: function (e) { set("label", e.target.value); }, error: errs.label }),
               h(R.Field, { label: "Entity ID penyedia", value: form.idp_entity_id || "", onChange: function (e) { set("idp_entity_id", e.target.value); }, error: errs.idp_entity_id }),
               h(R.Field, { label: "Alamat SSO penyedia (HTTP-Redirect)", type: "url", value: form.idp_sso_url || "", onChange: function (e) { set("idp_sso_url", e.target.value); }, error: errs.idp_sso_url }),
               h(R.Textarea, { label: "Sertifikat penanda tangan (PEM)", hint: errs.certs || "Boleh lebih dari satu untuk pergantian sertifikat. Pesan tanpa tanda tangan selalu ditolak.", rows: 4, value: form.certs || "", onChange: function (e) { set("certs", e.target.value); } }))))),

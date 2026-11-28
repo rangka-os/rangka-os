@@ -26,7 +26,7 @@ var SecretEnv = []string{EnvVAPIDPrivate, EnvFCMCredentials}
 
 // DefaultEndpointHosts are the browsers' push services (contract 0098 §4), matched as the host or a subdomain.
 var DefaultEndpointHosts = []string{
-	"fcm.googleapis.com",               // Chrome, Edge on Android, Opera, Samsung Internet, Brave
+	"fcm.googleapis.com",                // Chrome, Edge on Android, Opera, Samsung Internet, Brave
 	"updates.push.services.mozilla.com", // Firefox
 	"push.services.mozilla.com",
 	"notify.windows.com", // Edge on Windows (WNS)

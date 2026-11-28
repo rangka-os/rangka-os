@@ -63,7 +63,9 @@ func (s *Service) CheckEndpoint(ctx context.Context, raw string) error {
 	} else {
 		lookup := s.Lookup
 		if lookup == nil {
-			lookup = func(ctx context.Context, h string) ([]net.IP, error) { return net.DefaultResolver.LookupIP(ctx, "ip", h) }
+			lookup = func(ctx context.Context, h string) ([]net.IP, error) {
+				return net.DefaultResolver.LookupIP(ctx, "ip", h)
+			}
 		}
 		ips, err = lookup(ctx, host)
 		if err != nil || len(ips) == 0 {

@@ -121,9 +121,9 @@ refusing; the read-only transaction (§1.4) is the second fence, the database us
 
 **1.4 Read-only in two layers, plus the user.**
 1. The statement allowlist (§1.2), in the validator and at send time.
-2. The server: Postgres runs the statement in `BEGIN TRANSACTION READ ONLY` with `default_transaction_read_only=on`
-   as a startup parameter, `statement_timeout` and `idle_in_transaction_session_timeout` set to the action's timeout,
-   and the extended protocol (one statement per Parse); MySQL runs it in `START TRANSACTION READ ONLY` after
+2. The server: Postgres runs the statement in `BEGIN READ ONLY` with `SET LOCAL statement_timeout` and
+   `idle_in_transaction_session_timeout` set to the action's timeout (no extra startup parameters, so a pooler such
+   as PgBouncer in transaction mode works), through the extended protocol (one statement per Parse); MySQL runs it in `START TRANSACTION READ ONLY` after
    `SET SESSION TRANSACTION READ ONLY` and `max_execution_time` (MariaDB: `max_statement_time`), as a server-side
    prepared statement with `multiStatements` off. The transaction is always rolled back.
 3. The connector's documentation tells the owner to create a user with `SELECT` on the needed tables only (the skill
@@ -134,13 +134,16 @@ refusing; the read-only transaction (§1.4) is the second fence, the database us
   (the statement orders by its cursor column; the skill shows the pattern `WHERE updated_at > :since ORDER BY
   updated_at, id`).
 - Values: whole numbers as numbers; `numeric`/`decimal` as **text** (money keeps every digit; convert with
-  `double()` only when that is safe); floats as numbers; booleans; `date` as `YYYY-MM-DD`; timestamps as RFC 3339
-  UTC; `json`/`jsonb` parsed; UUIDs and other types as text; bytes as base64 text; SQL null as null.
+  `double()` only when that is safe); floats as numbers; booleans; `date` as `YYYY-MM-DD`; `timestamptz` and MySQL
+  `TIMESTAMP` as RFC 3339 UTC; `timestamp` without time zone and MySQL `DATETIME` as written, without a zone
+  (`2026-11-28T10:00:00`); Postgres `json`/`jsonb` and MySQL `JSON` parsed (MariaDB's `JSON` is `LONGTEXT` on the
+  wire and stays text); UUIDs, intervals, arrays and other types as text; bytes as base64 text; SQL null as null.
 - Two columns with the same name are `db_columns` (alias one). At most 4 MiB of row data is read (`db_too_large`,
   not retried: lower `max_rows`).
 - `output:` maps the answer as for a request.
 
-**1.6 Errors.** `connector_needs_auth`, `db_config` (a port that is not a number, an unknown driver), `db_tls`,
+**1.6 Errors.** `connector_needs_auth`, `db_config` (a port that is not a number, an unknown driver), `db_tls` (also
+a `ca` that is not PEM, a certificate that does not verify),
 `db_tls_required`, `db_query`, `db_param`, `db_input`, `db_columns`, `db_too_large`, `db_auth` (login refused),
 `db_read_only` (the server refused a write: the allowlist missed something, so the call is never retried and the
 audit row says so), `egress_refused`, `connector_host_private`, `secret_host_refused`: not retried. A timeout,
@@ -189,10 +192,11 @@ triggers:
 
 **2.1 Connection.** MQTT 3.1.1 over TLS (`tls` and `ca` as for `db:`; plain `tcp://` is refused), through the egress
 policy, 10 s to connect, keep-alive 30 s. `password` is exactly `{auth.<secret field>}` (`mqtt_password_not_secret`),
-a secret field elsewhere in `mqtt:` or in a topic or payload is `secret_misplaced`. `hosts:` as for `db:`. The client
-id is `rk-` and 20 hex of SHA-256 of `org|connector|<publish or subscribe>`: stable, so the broker keeps the
-subscriber's session (and its queued messages) across reconnects, and different per org, so two orgs never share a
-session.
+a secret field elsewhere in `mqtt:` or in a topic or payload is `secret_misplaced`. `hosts:` as for `db:`. A
+subscriber's client id is `rk-` and 20 hex of SHA-256 of `org|connector|subscribe`: stable, so the broker keeps its
+session (and its queued messages) across reconnects, and different per org, so two orgs never share a session. A
+publish uses `rk-` and 20 hex of `org|connector|publish` plus 6 random hex, so two calls at once never push each other
+off the broker.
 
 **2.2 Publish** (`mqtt: {publish, qos, retain}` on an action, `payload:` beside it):
 - `publish` is a topic template over `{input.x}` and `{settings.x}`; each filled value is one topic level: a value
@@ -211,7 +215,9 @@ session.
   `{input.x}`): `mqtt_topic`. `qos` 0 or 1 (default 1). A topic starting with `$` (broker system topics) is
   `mqtt_topic`.
 - Each message is one event: `body` is the payload parsed as JSON when it parses, else its text; `topic` is the
-  message's topic; `retained` is true for a retained message the broker replays on subscribe. `for_each` and `emit`
+  message's topic; `retained` is true for a retained message the broker replays on subscribe. `topic` and
+  `retained` win over payload keys of the same name, so a sender cannot pose as another topic (in `emit`, a
+  kernel variable now always wins over a body key: also an `each:` item and `confirmed`). `for_each` and `emit`
   work as for a webhook body (`for_each` over a list in the payload gives one event per item), with the same
   scrubbing and dedupe (the event key is the emitted event: emit a reading's id or time, or two equal readings are one
   event).
@@ -269,17 +275,20 @@ runs the kernel, never by a company's files:
 - Schema 0.5: top-level `db` and `mqtt`; action `db` (`{query, max_rows, timeout}`), action `mqtt` (`{publish, qos,
   retain}`) and `payload`; trigger `via: mqtt` with `topic` and `qos`; an action has exactly one of `request`, `mail`,
   `db`, `mqtt`.
+- The schema refuses a `driver` other than `postgres` and `mysql`, a `tls` other than `verify-full` and
+  `verify-ca`, a `network` other than `public` and `private`, `max_rows` outside 1-5000 and a QoS other than 0
+  and 1: these keys are literals, never templates.
 - `db_missing` / `mqtt_missing` (error): such an action (or an `mqtt` trigger) in a connector without the block.
-- `db_driver` (error): `driver` other than `postgres` or `mysql`.
-- `db_tls` / `mqtt_tls` (error): `tls` other than `verify-full` and `verify-ca`; `verify-ca` without `ca`.
+- `db_tls` / `mqtt_tls` (error): `verify-ca` without `ca`.
 - `db_password_not_secret` / `mqtt_password_not_secret` (error): `password` not exactly `{auth.<secret field>}`.
 - `secret_misplaced` (error): a secret field elsewhere in `db:` or `mqtt:`, in `query`, `publish`, `payload` or a
   trigger `topic`.
 - `db_query` (error): the statement breaks §1.2 (the message names the rule); `db_param` (error): a `:name` that is not
-  an input; `db_limits` (error): `max_rows` outside 1-5000, `timeout` not a duration within 1s-60s.
+  an input; `db_limits` (error): `timeout` not a duration within 1s-60s (`30s`, `1m`).
 - `mqtt_topic` (error): wildcards or an empty level in `publish`, a placeholder other than `{input.x}`/`{settings.x}`
-  in `publish` or other than `{settings.x}` in a trigger `topic`, a `#` not at the end, a `$` topic, more than 10
-  filters; `mqtt_qos` (error): QoS other than 0 or 1; `payload` on an action that is not `mqtt`.
+  in `publish` or other than `{settings.x}` in a trigger `topic`, a `+` that is not a whole level, a `#` not at the
+  end, a `$` topic, more than 10 `via: mqtt` triggers; `mqtt_payload` (error): `payload` on an action that is not
+  `mqtt`.
 - `private_network` (warning) and `private_network_catalogue` (error), §3.
 - `meta.WriteActions` (0033 §4): `db:` actions are reads, `mqtt:` actions writes.
 
@@ -309,6 +318,21 @@ Merge order: 0093 (`feat/connector-transports`), then this branch, rebased.
   they share one helper (`rt.dialer(connector, private)`); SFTP never takes the private allowance.
 - Validators: both add `check_<transport>` functions next to `check_mail`; no shared code changes beyond the
   `oneOf` list and `WriteActions`.
+
+### 7. As built (28 Nov 2026)
+- Kernel: `internal/sqlcheck` (the statement reader, twinned as `check_db_query` in `tools/rangka_validate.py`),
+  `connectors/transport.go` (block rendering, TLS with a pinned CA, the private-network dial, coded errors),
+  `connectors/db.go`, `connectors/mqtt.go`; `RANGKA_CONNECTOR_PRIVATE_NETS` in `EgressFromEnv`; the server starts
+  the subscriptions with the queue and resets them after every metadata reload.
+- MQTT errors: `mqtt_config`, `mqtt_tls`, `mqtt_input` (a value with `/`, `+`, `#` or NUL in a topic level, a
+  required input missing), `mqtt_topic`, `mqtt_auth` (a refused login or subscription), `mqtt_too_large` (a payload
+  over 256 KiB), `egress_refused`, `connector_host_private`, `secret_host_refused`: not retried; a timeout or a
+  network error is `call_failed`, retried by `retry:`.
+- Tests: Postgres through a TLS front onto a temporary database with a read-only role and a role that may write (the
+  read-only transaction refuses a write through a function: `db_read_only`); MariaDB 11 with TLS when
+  `RANGKA_TEST_MYSQL_ADDR`, `RANGKA_TEST_MYSQL_ROOT` and `RANGKA_TEST_MYSQL_CA` are set; MQTT against
+  `mochi-mqtt` in process (publish acknowledged, ack only after the event is stored, redelivery after a failed store,
+  dedupe, too-large payloads, a refused login after a key rotation).
 
 ## Out of scope (follow-ups)
 - SQL Server, Oracle and DB2 reads; database writes and stored procedures; change data capture (Postgres logical

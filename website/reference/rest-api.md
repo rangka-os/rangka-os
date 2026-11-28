@@ -669,7 +669,7 @@ owner's session or API token; writes take an owner's browser session or a token 
 | POST | `/api/v1/webhooks` | `{label?, url, events, role, filter?, rate_per_minute?}` → `201` with `secret_value`, the only time the secret is shown. `409 secrets_key_missing` without `RANGKA_MASTER_KEY`; `422 {errors: [{field, code, message}]}` |
 | GET, PATCH, DELETE | `/api/v1/webhooks/{id}` | A declared one changes only `enabled` (`409 webhook_declared`). Turning one back on resets its failure count |
 | POST | `/api/v1/webhooks/{id}/secret` | New secret (`secret_value`); the old one still signs for 24 hours. For a declared one, the first call activates it |
-| POST | `/api/v1/webhooks/{id}/confirm` | A declared one whose `system.rk` declaration changed since this org activated it sends nothing (`declaration_changed: true`, owner notified) until the owner confirms here |
+| POST | `/api/v1/webhooks/{id}/confirm` | A declared one whose `system.rk` declaration changed since this org activated it sends nothing (`declaration_changed: true`, owner notified) until the owner confirms here. It and a declared one's first `/secret` take `{expect_declaration}`, the `declaration_hash` from `GET`; a stale one is `409 declaration_changed` |
 | POST | `/api/v1/webhooks/{id}/test` | Queues one `webhook:test` delivery → `202` |
 | GET | `/api/v1/webhooks/{id}/deliveries` | The log, newest first (`?status=`, `?limit=` ≤ 200); `/deliveries/{msg}` adds the body, attempts and the first 1 KB of the last answer (scrubbed) |
 | POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | Sends the same body again with the same `webhook-id` |

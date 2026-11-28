@@ -62,6 +62,11 @@ runtime:
    - only that org's owner turns it back on, after reviewing the settings, with `POST /webhooks/site.<name>/confirm`
      (Console: **Konfirmasi ulang**), which stores the new fingerprint (audit `webhook.confirmed`). Deliveries made
      under the old declaration are not sent to the new one, not even by redelivery.
+   - Activation (the first `POST /secret` of a declared subscription in an org) and `POST /confirm` bind to the
+     declaration the owner was **viewing**, not to whatever `system.rk` holds when the click arrives (re-review 18.9):
+     `GET` returns `declaration_hash` (the current fingerprint), both calls require `{"expect_declaration": "<it>"}`
+     (missing: 400 `expect_declaration_required`), and a different fingerprint answers 409 `declaration_changed` with
+     the current `declaration_hash` and changes nothing. The Console sends it and reloads on that 409.
 
 `events` items:
 
@@ -215,7 +220,7 @@ subscription names custom events explicitly; there is no `custom:*`.
   `RANGKA_CONNECTOR_EGRESS` says: the address is checked when the connection is dialled, after DNS, so a name that
   resolves (or later re-resolves, "DNS rebinding") to loopback, a private, carrier-grade NAT or link-local address
   (169.254.169.254 among them), or any other range of the IANA special-purpose registries for IPv4 and IPv6
-  (documentation, benchmarking, IPv4-compatible `::/96`, Teredo and the rest of `2001::/23`, NAT64, 6to4, site-local
+  (documentation, benchmarking, IPv4-compatible `::/96`, SIIT `::ffff:0:0:0/96`, Teredo and the rest of `2001::/23`, NAT64, 6to4, site-local
   `fec0::/10`, multicast) is refused, as is a proxy. This list is shared with every connector. `RANGKA_CONNECTOR_EGRESS_ALLOW` still opens the CIDRs
   whoever runs the kernel lists (a self-hosted receiver on the LAN). A refused address fails the delivery at once,
   without retries (`egress_refused`).
@@ -279,7 +284,7 @@ for a declared one §1 stops it.
 
 A subscription: `{id, source: api|site, name, label, url (query values ***), events, filter, role, rate_per_minute,
 enabled, active, disabled_reason, consecutive_failures, secret: {set, created_at, previous_valid_until}, last_delivery:
-{id, status, at}, created_by, created_at}`, plus `declared` and `declaration_changed` for a `site.<name>` one. `active` is enabled and has a secret (and, for a declared one, still
+{id, status, at}, created_by, created_at}`, plus `declared`, `declaration_changed` and `declaration_hash` for a `site.<name>` one. `active` is enabled and has a secret (and, for a declared one, still
 declared). Validation errors answer 422 `{errors: [{field, code, message}]}` with the codes of §12.
 
 Every change is audited (`webhook.created`, `webhook.updated`, `webhook.deleted`, `webhook.secret_rotated`,

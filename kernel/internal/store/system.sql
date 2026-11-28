@@ -1098,10 +1098,19 @@ create table if not exists rk_push_subscriptions (
   last_used_at timestamptz,
   failures     int not null default 0,
   last_error   text not null default '',
+  -- the credential that registered it (review 18.14b M3): signing out, revoking a paired device or the member's
+  -- tokens deletes the device with it; opening the app re-attaches it to the current session
+  session_id   text references rk_sessions (id) on delete cascade,
+  token_id     bigint references rk_tokens (id) on delete cascade,
   foreign key (org_id, user_id) references rk_members (org_id, user_id) on delete cascade,
-  unique (org_id, key_hash)
+  unique (org_id, key_hash),
+  check ((session_id is null) <> (token_id is null))
 );
+alter table rk_push_subscriptions add column if not exists session_id text references rk_sessions (id) on delete cascade;
+alter table rk_push_subscriptions add column if not exists token_id bigint references rk_tokens (id) on delete cascade;
 create index if not exists rk_push_subscriptions_user_idx on rk_push_subscriptions (org_id, user_id);
+create index if not exists rk_push_subscriptions_session_idx on rk_push_subscriptions (session_id);
+create index if not exists rk_push_subscriptions_token_idx on rk_push_subscriptions (token_id);
 alter table rk_push_subscriptions enable row level security;
 alter table rk_push_subscriptions force row level security;
 drop policy if exists rk_org on rk_push_subscriptions;

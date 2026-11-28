@@ -32,6 +32,27 @@ type PushSubscription struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	Failures   int        `json:"-"`
 	LastError  string     `json:"-"`
+	// Session (an rk_sessions id) or TokenID (an rk_tokens id): the credential that registered or last confirmed it
+	Session string `json:"-"`
+	TokenID int64  `json:"-"`
+}
+
+// PushCredentialGrace is how long a device keeps receiving after the session or token it is tied to expired
+// (contract 0098 §2): opening the app within it re-attaches the device to the new session.
+const PushCredentialGrace = 30 * 24 * time.Hour
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullID(n int64) any {
+	if n == 0 {
+		return nil
+	}
+	return n
 }
 
 // PushKeyHash is the dedupe key of an endpoint or token.
@@ -90,15 +111,15 @@ func SavePushSubscription(ctx context.Context, db *pg.Pool, sub PushSubscription
 			moved = 1
 		}
 	}
-	res, err = tx.Query(ctx, `insert into rk_push_subscriptions (id, org_id, user_id, kind, endpoint, key_hash, p256dh, auth, platform, label)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	res, err = tx.Query(ctx, `insert into rk_push_subscriptions (id, org_id, user_id, kind, endpoint, key_hash, p256dh, auth, platform, label, session_id, token_id)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		on conflict (org_id, key_hash) do update set user_id = excluded.user_id, kind = excluded.kind, endpoint = excluded.endpoint,
 			p256dh = excluded.p256dh, auth = excluded.auth, platform = excluded.platform, label = excluded.label,
-			failures = 0, last_error = '',
+			session_id = excluded.session_id, token_id = excluded.token_id, failures = 0, last_error = '',
 			created_at = case when rk_push_subscriptions.user_id = excluded.user_id then rk_push_subscriptions.created_at else now() end,
 			last_used_at = case when rk_push_subscriptions.user_id = excluded.user_id then rk_push_subscriptions.last_used_at end
 		returning `+pushCols,
-		newPushID(), sub.Org, sub.User, sub.Kind, sub.Endpoint, hash, sub.P256dh, sub.Auth, sub.Platform, sub.Label)
+		newPushID(), sub.Org, sub.User, sub.Kind, sub.Endpoint, hash, sub.P256dh, sub.Auth, sub.Platform, sub.Label, nullStr(sub.Session), nullID(sub.TokenID))
 	if err != nil {
 		return out, false, 0, err
 	}
@@ -123,6 +144,51 @@ func ListPushSubscriptions(ctx context.Context, q pg.Querier, org string, user i
 		out = append(out, pushRow(r))
 	}
 	return out, nil
+}
+
+// DeliverablePushSubscriptions is a member's devices a push goes to now: those whose session or token has not been
+// expired for longer than PushCredentialGrace.
+func DeliverablePushSubscriptions(ctx context.Context, q pg.Querier, org string, user int64, now time.Time) ([]PushSubscription, error) {
+	res, err := q.Query(ctx, "select "+pushCols+` from rk_push_subscriptions p where org_id = $1 and user_id = $2
+		and (exists (select 1 from rk_sessions s where s.id = p.session_id and s.expires_at > $3)
+		  or exists (select 1 from rk_tokens t where t.id = p.token_id and (t.expires_at is null or t.expires_at > $3)))
+		order by created_at desc, id limit $4`, org, user, now.Add(-PushCredentialGrace), MaxPushDevices)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PushSubscription, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, pushRow(r))
+	}
+	return out, nil
+}
+
+// HasPushDevice reports whether a member has any device in an org (a notice_push job is queued only then).
+func HasPushDevice(ctx context.Context, q pg.Querier, org string, user int64) (bool, error) {
+	res, err := q.Query(ctx, "select exists (select 1 from rk_push_subscriptions where org_id = $1 and user_id = $2)", org, user)
+	if err != nil || len(res.Rows) == 0 {
+		return false, err
+	}
+	b, _ := res.Rows[0][0].(bool)
+	return b, nil
+}
+
+// TouchPushEndpoint reports whether a member holds this endpoint or token in the org and, when so, ties it to the
+// caller's credential now (the browser re-attaches its subscription when the app opens).
+func TouchPushEndpoint(ctx context.Context, q pg.Querier, org string, user int64, endpoint, session string, token int64) (bool, error) {
+	res, err := q.Query(ctx, `update rk_push_subscriptions set session_id = $4, token_id = $5
+		where org_id = $1 and user_id = $2 and key_hash = $3 returning id`, org, user, PushKeyHash(endpoint), nullStr(session), nullID(token))
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
+}
+
+// DeletePushForUser removes a person's devices (a new password: every credential generation before it ends); under
+// row-level security only those of the org the context is set to.
+func DeletePushForUser(ctx context.Context, q pg.Querier, user int64) error {
+	_, err := q.Exec(ctx, "delete from rk_push_subscriptions where user_id = $1", user)
+	return err
 }
 
 // DeletePushSubscription removes one of a member's devices by id; false when it is not theirs.
@@ -184,4 +250,15 @@ func CountPushSubscriptions(ctx context.Context, q pg.Querier, org string) (int6
 	}
 	n, _ := res.Rows[0][0].(int64)
 	return n, nil
+}
+
+// OwnsPushEndpoint reports whether a member already holds this endpoint or token in the org.
+func OwnsPushEndpoint(ctx context.Context, q pg.Querier, org string, user int64, endpoint string) (bool, error) {
+	res, err := q.Query(ctx, "select exists (select 1 from rk_push_subscriptions where org_id = $1 and user_id = $2 and key_hash = $3)",
+		org, user, PushKeyHash(endpoint))
+	if err != nil || len(res.Rows) == 0 {
+		return false, err
+	}
+	b, _ := res.Rows[0][0].(bool)
+	return b, nil
 }

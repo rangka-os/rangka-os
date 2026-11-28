@@ -120,6 +120,11 @@ func (s *Service) UseSigninLink(ctx context.Context, token, password, ip string)
 	if err := dropUnusedLinks(ctx, tx, u.ID); err != nil { // the account has a way in now: its other links end
 		return nil, err
 	}
+	// a new password ends the devices registered before it (contract 0098 §2: someone who had the account's
+	// credentials keeps no push device)
+	if err := store.DeletePushForUser(ctx, tx, u.ID); err != nil {
+		return nil, err
+	}
 	if err := store.Audit(ctx, tx, u.Org, u.Email, "auth.link_used", "user/"+u.Email, "password set with a sign-in link", nil); err != nil {
 		return nil, err
 	}

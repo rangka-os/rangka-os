@@ -95,6 +95,9 @@ type Principal struct {
 	// Device is the paired device the request came from (contract 0058 §2): set with Via "device" (the device
 	// alone, no User) and on a person's session sent from a paired browser.
 	Device *Device
+	// Session is the rk_sessions id (sha256 of the cookie) for Via "session" and "pin". Push devices are tied to it or
+	// to TokenID (contract 0098 §2).
+	Session string
 }
 
 // Kind names the principal for a client that must know what it was given (MCP _meta "rangka/principal"): chat
@@ -539,7 +542,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 				return nil, err
 			}
 			system, _ := res.Rows[0][2].(bool)
-			p := &Principal{User: u, Via: "session", System: system}
+			p := &Principal{User: u, Via: "session", System: system, Session: HashToken(c.Value)}
 			if devID := res.Rows[0][3].(string); devID != "" { // a PIN session: the device's outlet only (contract 0058 §2)
 				d, err := s.pinSessionDevice(ctx, devID, u)
 				if err != nil {

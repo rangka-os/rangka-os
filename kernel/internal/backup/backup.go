@@ -50,7 +50,11 @@ type Options struct {
 	// ModulesDir and ConnectorsDir are the other metadata directories the loader read (contract 0001
 	// modules, connectors); "" = none. Restore needs all of them to rebuild the schema.
 	ModulesDir, ConnectorsDir string
-	Now                       func() time.Time // default time.Now
+	// Blobs is the attachments store when it is not the files dir (the s3 driver, contract 0097 §6): the blobs the
+	// rk_attachments rows in scope point at are read from it, each hashed while archived. nil or a local store:
+	// FilesDir is walked.
+	Blobs files.Store
+	Now   func() time.Time // default time.Now
 }
 
 // Manifest is manifest.json, the first entry of an archive.
@@ -442,8 +446,13 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 			filesAbs = r
 		}
 	}
-	type entry struct{ name, src string }
+	type entry struct {
+		name, src string
+		blob      *blob // read from o.Blobs instead of src
+		size      int64
+	}
 	var entries []entry
+	remote := o.Blobs != nil && o.Blobs.Driver() != "local"
 	isFiles := func(prefix string) bool { return prefix == "files" || strings.HasPrefix(prefix, "files/") }
 	add := func(prefix, dir string, skip map[string]bool) error {
 		if dir == "" {
@@ -470,6 +479,9 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 				return nil
 			}
 			name := prefix + "/" + filepath.ToSlash(rel)
+			if base := d.Name(); prefix == "site" && (base == ".env" || strings.HasPrefix(base, ".env.")) {
+				return nil // environment files hold the operator's secrets (contract 0097 §1); never archived
+			}
 			switch {
 			case d.Type().IsRegular():
 			case d.Type()&fs.ModeSymlink != 0:
@@ -485,7 +497,7 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 			default:
 				return fmt.Errorf("backup: %s is not a regular file", p)
 			}
-			entries = append(entries, entry{name, p})
+			entries = append(entries, entry{name: name, src: p})
 			return nil
 		})
 	}
@@ -502,7 +514,10 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 		}
 	}
 	filesPrefix, filesDir := "files", o.FilesDir
-	if o.Org != "" && o.FilesDir != "" {
+	if remote {
+		filesDir = "" // the blobs come from the store below
+	}
+	if o.Org != "" && filesDir != "" {
 		// an org archive carries only the org's own area: files/<orgdir>/…
 		od, err := files.OrgDir(o.Org)
 		if err != nil {
@@ -513,11 +528,31 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 	if err := add(filesPrefix, filesDir, nil); err != nil {
 		return nil, err
 	}
+	if remote {
+		for i := range blobs {
+			b := &blobs[i]
+			rel, err := files.BlobRel(b.org, b.sha)
+			if err != nil {
+				return nil, err
+			}
+			size, err := o.Blobs.Stat(b.org, b.sha)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // reported as missing below
+			}
+			if err != nil {
+				return nil, fmt.Errorf("backup: %s: %w", rel, err)
+			}
+			entries = append(entries, entry{name: "files/" + rel, blob: b, size: size})
+		}
+	}
 	archived := map[string]bool{}
 	for _, e := range entries {
 		archived[e.name] = true
 	}
 	if missing := missingBlobs(blobs, func(rel string) bool { return archived["files/"+rel] }); len(missing) > 0 {
+		if remote {
+			return nil, fmt.Errorf("%w: %d attachment blob(s) not found in %s: %s", ErrMissingBlobs, len(missing), o.Blobs.Root(), listSome(missing))
+		}
 		where := fmt.Sprintf("files dir %s", o.FilesDir)
 		if o.FilesDir == "" {
 			where = "no files dir given"
@@ -528,6 +563,10 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 			ErrMissingBlobs, len(missing), where, listSome(missing))
 	}
 	for _, e := range entries {
+		if e.blob != nil { // content-addressed: the name is the checksum, checked while archived
+			m.Files = append(m.Files, FileSum{Path: e.name, Size: e.size, SHA256: e.blob.sha})
+			continue
+		}
 		sum, size, err := hashFile(e.src)
 		if err != nil {
 			return nil, err
@@ -554,6 +593,12 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 		}
 	}
 	for i, e := range entries {
+		if e.blob != nil {
+			if err := addBlob(tw, e.name, o.Blobs, *e.blob, e.size, mtime); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := addFile(tw, e.name, e.src, mtime); err != nil {
 			return nil, err
 		}
@@ -593,6 +638,26 @@ func addFile(tw *tar.Writer, name, src string, mtime time.Time) error {
 	}
 	if _, err := io.CopyN(tw, f, st.Size()); err != nil {
 		return fmt.Errorf("%s: %w", src, err)
+	}
+	return nil
+}
+
+// addBlob streams a blob from the store into the archive and checks it hashes to its name.
+func addBlob(tw *tar.Writer, name string, st files.Store, b blob, size int64, mtime time.Time) error {
+	f, err := st.Open(b.org, b.sha)
+	if err != nil {
+		return fmt.Errorf("backup: %s: %w", name, err)
+	}
+	defer f.Close()
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, ModTime: mtime, Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	h := sha256.New()
+	if _, err := io.CopyN(io.MultiWriter(tw, h), f, size); err != nil {
+		return fmt.Errorf("backup: %s: %w", name, err)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != b.sha {
+		return fmt.Errorf("backup: %s in %s does not hash to its name: the stored blob is damaged", name, st.Root())
 	}
 	return nil
 }

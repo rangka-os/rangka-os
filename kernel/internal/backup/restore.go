@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -27,6 +28,10 @@ type RestoreOptions struct {
 	Version  string // the binary's version; "dev" skips the archive version check
 	Into     string // the archived metadata (site/, apps/, modules/, connectors/) is extracted here (must not exist or be empty)
 	FilesDir string // uploads go here; "" = FilesDir(registry, ""), like serve (no site archived: <Into>/files)
+	// Blobs is the attachments store when it is not a files dir (the s3 driver, contract 0097 §6): the blobs the
+	// restored rk_attachments rows point at are written into it (content-addressed, so blobs already there are kept)
+	// and FilesDir is not used.
+	Blobs files.Store
 	// Registry loads and validates the extracted metadata (rangka's usual loader).
 	Registry func(d Dirs) (*meta.Registry, error)
 }
@@ -73,7 +78,8 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if !emptyDir(o.Into) {
 		return nil, fmt.Errorf("backup: %s is not empty; pick another --into directory", o.Into)
 	}
-	if o.FilesDir != "" && !emptyDir(o.FilesDir) {
+	remote := o.Blobs != nil && o.Blobs.Driver() != "local"
+	if !remote && o.FilesDir != "" && !emptyDir(o.FilesDir) {
 		return nil, fmt.Errorf("backup: files dir %s is not empty; pick another --files directory", o.FilesDir)
 	}
 	dirs := Dirs{Apps: filepath.Join(o.Into, "apps")}
@@ -94,7 +100,9 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 		return nil, fmt.Errorf("archived metadata: %w", err)
 	}
 	files := o.FilesDir
-	if files == "" {
+	if remote {
+		files = ""
+	} else if files == "" {
 		files = FilesDir(reg, "")
 		if site == "" {
 			files = filepath.Join(o.Into, "files")
@@ -124,6 +132,16 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 		return nil, partly(err)
 	}
 	// 6. files
+	if remote {
+		if err := putBlobs(ctx, db, o.Blobs, filepath.Join(tmp, "files")); err != nil {
+			return nil, partly(err)
+		}
+		if err := verify(ctx, db, m); err != nil {
+			return nil, partly(err)
+		}
+		_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute) // step 8 below
+		return m, nil
+	}
 	if err := copyTree(filepath.Join(tmp, "files"), files, 0o750, 0o640); err != nil {
 		return nil, partly(err)
 	}
@@ -166,6 +184,42 @@ func ridNullable(ctx context.Context, db *pg.Pool) error {
 		if _, err := db.Exec(ctx, fmt.Sprintf("alter table %s alter column %s drop not null", pg.QuoteIdent(t), pg.QuoteIdent(store.RIDColumn))); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// putBlobs writes the blob of every restored attachment row from the extracted files/ into the store; each write
+// hashes the bytes and must give the blob's name.
+func putBlobs(ctx context.Context, db *pg.Pool, st files.Store, dir string) error {
+	blobs, err := attachmentBlobs(ctx, db, "")
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, b := range blobs {
+		rel, err := files.BlobRel(b.org, b.sha)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, rel)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		sum, _, err := st.Put(b.org, f)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("backup: write %s to %s: %w", rel, st.Root(), err)
+		}
+		if sum != b.sha {
+			return fmt.Errorf("%w: file %s hashes to %s", ErrVerify, rel, sum)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %d attachment blob(s) are not in the archive: %s", ErrVerify, len(missing), listSome(missing))
 	}
 	return nil
 }

@@ -263,10 +263,13 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 			data, status = data[from:], 206
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		// stored data is never changed in place: send it without the lock, so a slow reader blocks no one
+		s.mu.Unlock()
 		w.WriteHeader(status)
 		if r.Method == http.MethodGet {
 			w.Write(data)
 		}
+		s.mu.Lock()
 	case r.Method == http.MethodDelete:
 		delete(objs, key)
 		w.WriteHeader(204)

@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# mail_oauth_invalid: mail.auth xoauth2 on a basic connector without access_token, without mail.username and with a
+# mail.password (contract 0091)
+name: mail_oauth_bad
+label: {id: Mail OAuth bad}
+summary: {id: Kotak surat OAuth2 yang salah susun.}
+version: 1.0.0
+auth:
+  type: basic
+  fields:
+    - {name: host}
+    - {name: password, secret: true}
+mail:
+  auth: xoauth2
+  receive: {host: '{auth.host}'}
+  send: {host: '{auth.host}'}
+  password: '{auth.password}'
+actions:
+  - {name: fetch_email, mail: fetch}

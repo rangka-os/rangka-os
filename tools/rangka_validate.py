@@ -1893,7 +1893,8 @@ def platform_env(name):
 
 def check_mail(rep, p, c):
     """Contract 0068 §1: a mail: action needs the connector's mail: block; mail.password is exactly {auth.<secret
-    field>}, and no other value in mail: names a secret field."""
+    field>}, and no other value in mail: names a secret field. With mail.auth xoauth2 or oauthbearer (contract 0091)
+    the connector is oauth2 with a secret access_token, mail.username is set and mail.password is absent."""
     block = c.get("mail") if isinstance(c.get("mail"), dict) else None
     for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
         if isinstance(a, dict) and isinstance(a.get("mail"), str) and block is None:
@@ -1903,9 +1904,25 @@ def check_mail(rep, p, c):
     fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
     secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
     pw = block.get("password")
-    m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
-    if "password" in block and not (m and m.group(1) in secret):
-        rep.add("error", p, "mail/password", "mail_password_not_secret", f'mail.password must be {{auth.<field>}} of a secret auth field, not "{pw}" (contract 0068)')
+    mech = block.get("auth")
+    if mech in ("xoauth2", "oauthbearer"):
+        # contract 0091 §1: the token is the connector's OAuth2 access_token, sent for mail.username
+        t = c["auth"].get("type") if isinstance(c.get("auth"), dict) else None
+        if t != "oauth2":
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs auth.type oauth2, not "{t}" (contract 0091)')
+        if "access_token" not in secret:
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs the auth field access_token, declared secret: the kernel sends and refreshes that token (contract 0091)')
+        u = block.get("username")
+        if not isinstance(u, str) or not u.strip():
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs mail.username, the mailbox the token belongs to (contract 0091)')
+        if "password" in block:
+            rep.add("error", p, "mail/password", "mail_oauth_invalid", f"mail.password must be absent with mail.auth {mech}: the token is the connector's access_token (contract 0091)")
+    elif "password" not in block:
+        rep.add("error", p, "mail", "mail_password_not_secret", "mail.password is required with mail.auth password: {auth.<field>} of a secret auth field (contract 0068)")
+    else:
+        m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
+        if not (m and m.group(1) in secret):
+            rep.add("error", p, "mail/password", "mail_password_not_secret", f'mail.password must be {{auth.<field>}} of a secret auth field, not "{pw}" (contract 0068)')
 
     def walk(x, path):
         for k in sorted(x):

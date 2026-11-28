@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# A valid Google mailbox over XOAUTH2 (contract 0091): no report
+name: mail_oauth_ok
+label: {id: Mail OAuth ok}
+summary: {id: Kotak surat Google lewat OAuth2.}
+version: 1.0.0
+hosts: [imap.gmail.com, smtp.gmail.com, oauth2.googleapis.com]
+auth:
+  type: oauth2
+  token_url: https://oauth2.googleapis.com/token
+  fields:
+    - {name: username, label: {id: Alamat email}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Kedaluwarsa}, required: false}
+mail:
+  auth: xoauth2
+  receive: {protocol: imap, host: imap.gmail.com}
+  send: {host: smtp.gmail.com}
+  username: '{auth.username}'
+  from: '{auth.username}'
+actions:
+  - {name: fetch_email, mail: fetch}
+  - {name: send_email, mail: send, input: [{name: to, required: true}, {name: subject, required: true}, {name: text}]}

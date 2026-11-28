@@ -229,6 +229,11 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/mail_bad/connector.rk:21:5  error  schema  actions/1  {'name': 'both', 'mail': 'send', 'request': {'method': 'GET', 'url': 'https://api.example.com/ping'}} is valid under each of {'required': ['mail']}, {'requir…
 ../broken-connectors/mail_bad/connector.rk:18:13  error  mail_password_not_secret  mail/password  mail.password must be {auth.<field>} of a secret auth field, not "{auth.password}" (contract 0068)
 ../broken-connectors/mail_bad/connector.rk:17:13  error  secret_misplaced  mail/username  mail.username names secret token: only mail.password may carry it (contract 0068)
+../broken-connectors/mail_nopass/connector.rk:14:3  error  mail_password_not_secret  mail  mail.password is required with mail.auth password: {auth.<field>} of a secret auth field (contract 0068)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs auth.type oauth2, not "basic" (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs the auth field access_token, declared secret: the kernel sends and refreshes that token (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs mail.username, the mailbox the token belongs to (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:17:13  error  mail_oauth_invalid  mail/password  mail.password must be absent with mail.auth xoauth2: the token is the connector's access_token (contract 0091)
 ../broken-connectors/mail_orphan/connector.rk:8:30  error  mail_missing  actions/0/mail  action "send_email" is a mail action but connector mail_orphan has no mail: block (contract 0068)
 ../broken-connectors/oauth_bad/connector.rk:20:14  error  oauth2_grant_invalid  auth/assertion  auth.assertion is for grant jwt_bearer (contract 0084 §2)
 ../broken-connectors/oauth_bad/connector.rk:22:5  error  oauth2_grant_invalid  auth/fields  grant client_credentials with client_auth basic needs the auth field "client_secret" (contract 0084 §1)
@@ -381,4 +386,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-349 error(s), 33 warning(s)
+354 error(s), 33 warning(s)

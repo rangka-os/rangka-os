@@ -194,26 +194,56 @@ func first(s ...string) string {
 	return ""
 }
 
-// MaskURL shows a URL with every query value as *** (§1): owners put tokens there, and answers and logs never show
-// them.
+// MaskURL shows a URL with every query value, and every path segment that looks like a token, as *** (§1, audit
+// 18.9 L5): owners put tokens in both places (https://hooks.example/T0/B0/<token>), and answers never show them.
 func MaskURL(u string) string {
-	i := strings.IndexByte(u, '?')
-	if i < 0 {
-		return u
+	base, query, hasQuery := strings.Cut(u, "?")
+	if rest, ok := strings.CutPrefix(base, "https://"); ok {
+		segs := strings.Split(rest, "/")
+		for k := 1; k < len(segs); k++ { // segs[0] is the host
+			if tokenLike(segs[k]) {
+				segs[k] = "***"
+			}
+		}
+		base = "https://" + strings.Join(segs, "/")
+	}
+	if !hasQuery {
+		return base
 	}
 	var parts []string
-	for _, kv := range strings.Split(u[i+1:], "&") {
+	for _, kv := range strings.Split(query, "&") {
 		if kv == "" {
 			continue
 		}
 		k, _, _ := strings.Cut(kv, "=")
 		parts = append(parts, k+"=***")
 	}
-	return u[:i] + "?" + strings.Join(parts, "&")
+	return base + "?" + strings.Join(parts, "&")
 }
 
-// QueryValues are the values of u's query string, for scrubbing (§10).
-func QueryValues(u string) []string {
+// tokenLike is a path segment that looks like a secret: 24 characters or more, or 16 or more mixing letters and
+// digits. Ordinary words (/rangka/events, /api/v2) stay readable.
+func tokenLike(seg string) bool {
+	if len(seg) >= 24 {
+		return true
+	}
+	if len(seg) < 16 {
+		return false
+	}
+	letter, digit := false, false
+	for _, r := range seg {
+		switch {
+		case r >= '0' && r <= '9':
+			digit = true
+		case unicode.IsLetter(r):
+			letter = true
+		}
+	}
+	return letter && digit
+}
+
+// URLSecrets are what Scrub must hide of u (§10): its query values and its token-like path segments.
+func URLSecrets(u string) []string {
 	pu, err := url.Parse(u)
 	if err != nil {
 		return nil
@@ -224,6 +254,11 @@ func QueryValues(u string) []string {
 			if len(v) >= 3 {
 				out = append(out, v)
 			}
+		}
+	}
+	for _, seg := range strings.Split(pu.EscapedPath(), "/") {
+		if tokenLike(seg) {
+			out = append(out, seg)
 		}
 	}
 	return out
@@ -298,7 +333,7 @@ func (a Attempt) OK() bool { return a.Code >= 200 && a.Code < 300 }
 // hide are extra values Scrub removes from what is kept; refused tells an egress refusal (connectors.ErrEgressRefused)
 // from other errors.
 func Send(ctx context.Context, client *http.Client, target, id string, ts time.Time, body []byte, secrets []string, hide []string, refused func(error) bool) Attempt {
-	hide = append(append(append([]string{}, hide...), SecretValues(secrets...)...), QueryValues(target)...)
+	hide = append(append(append([]string{}, hide...), SecretValues(secrets...)...), URLSecrets(target)...)
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {

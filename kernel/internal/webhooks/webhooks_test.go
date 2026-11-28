@@ -107,9 +107,19 @@ func TestMaskAndScrub(t *testing.T) {
 	if got := MaskURL("https://wms.contoh.id/in"); got != "https://wms.contoh.id/in" {
 		t.Fatal(got)
 	}
+	// audit 18.9 L5: a token in the path is masked too, ordinary segments stay
+	if got := MaskURL("https://hooks.contoh.id/services/T0AB12CD/B0XY34ZW/abcdefABCDEF1234567890xy?x=1"); got != "https://hooks.contoh.id/services/T0AB12CD/B0XY34ZW/***?x=***" {
+		t.Fatal(got)
+	}
+	if got := MaskURL("https://wms.contoh.id/api/v2/events/k3y9a8b7c6d5e4f3"); got != "https://wms.contoh.id/api/v2/events/***" {
+		t.Fatal(got)
+	}
+	if got := Scrub("POST https://h.id/hook/abcdefABCDEF1234567890xy failed", 0, URLSecrets("https://h.id/hook/abcdefABCDEF1234567890xy")...); strings.Contains(got, "abcdefABCDEF") {
+		t.Fatal(got)
+	}
 	secret, _ := NewSecret()
 	raw := "echo " + secret + " key " + strings.TrimPrefix(secret, "whsec_") + " sig v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE= token abc123\x00\x1b[31m"
-	got := Scrub(raw, 0, append(SecretValues(secret), QueryValues("https://x.id/?token=abc123")...)...)
+	got := Scrub(raw, 0, append(SecretValues(secret), URLSecrets("https://x.id/?token=abc123")...)...)
 	for _, leak := range []string{secret, strings.TrimPrefix(secret, "whsec_"), "g0hM9SsE", "abc123", "\x00", "\x1b"} {
 		if strings.Contains(got, leak) {
 			t.Fatalf("scrubbed text still has %q: %q", leak, got)

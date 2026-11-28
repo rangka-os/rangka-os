@@ -36,6 +36,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/plan"
+	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
@@ -102,6 +103,8 @@ type Server struct {
 	// the attempts, the automatic disable and the waits (tests shorten them).
 	webhookClients *connectors.OwnerClients
 	webhookPolicy  WebhookPolicy
+	// Push sends notices to people's devices (contract 0098); never nil after New, off without configuration.
+	Push *push.Service
 	// mailControl is the egress policy's dial hook for notify.email SMTP connections (nil: open).
 	mailControl func(network, address string, c syscall.RawConn) error
 	// NoticeHost posts notices to the host that runs this kernel (contract 0066 §3); nil without
@@ -537,6 +540,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["call"] = s.runCallJob
 	s.Queue.Handlers[engine.NotifyEmailJob] = s.runNotifyEmailJob
 	s.mailControl = egress.Control()
+	s.Push = newPush(cfg, reg, egress) // contract 0098
+	s.API.Push = s.Push
+	e.Notices.Push = s.Push.Configured()
+	s.Queue.Handlers[engine.NoticePushJob] = s.runNoticePushJob
 	s.Queue.Handlers["poll"] = s.runPollJob
 	// outbound webhooks (contract 0092): record events and emit steps queue "webhook" jobs
 	s.webhookClients, s.webhookPolicy = egress.ForOwner(), defaultWebhookPolicy()

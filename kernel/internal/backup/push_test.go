@@ -59,3 +59,38 @@ func TestPushDevicesInNoArchive(t *testing.T) {
 		}
 	}
 }
+
+// Re-review 18.14b N1: an archive written before push devices were left out holds them, here one whose session
+// switched org and so is not in the archive; the restore skips the table instead of failing on its foreign key.
+func TestOlderArchiveWithPushDevicesRestores(t *testing.T) {
+	ctx := context.Background()
+	s := newSource(t)
+	s.seed(t, "toko-lain", "pemilik@toko-lain.test")
+	uid := count(t, s.db, "select id from rk_users where email = 'ceo@saga.co.id'")
+	for _, q := range []string{
+		"insert into rk_members (org_id, user_id, role) values ('toko-lain', $1, 'owner') on conflict do nothing",
+		"insert into rk_sessions (id, user_id, org_id, expires_at) values ('sess-old', $1, 'kopi-senja', now() + interval '1 day')",
+		`insert into rk_push_subscriptions (id, org_id, user_id, kind, endpoint, key_hash, platform, session_id)
+			values ('psh_old', 'kopi-senja', $1, 'fcm', 'tok-old', 'h-old', 'android', 'sess-old')`,
+		"update rk_sessions set org_id = 'toko-lain' where id = 'sess-old'",
+	} {
+		var args []any
+		if strings.Contains(q, "$1") {
+			args = append(args, uid)
+		}
+		if _, err := s.db.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the older binary: push devices in the archive
+	delete(backup.NeverTables, "rk_push_subscriptions")
+	archive := s.backup(t, "kopi-senja")
+	backup.NeverTables["rk_push_subscriptions"] = true
+	dst := pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, archive, restoreOpts(t)); err != nil {
+		t.Fatalf("restore of an older archive with push devices: %v", err)
+	}
+	if n := count(t, dst, "select count(*) from rk_push_subscriptions"); n != 0 {
+		t.Fatalf("restored push devices: %d", n)
+	}
+}

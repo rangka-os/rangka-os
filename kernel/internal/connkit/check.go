@@ -604,24 +604,22 @@ func checkMailFetch(c map[string]any, action, file string, doc any, res *Result)
 					continue
 				}
 				res.Checks++
-				cur := msg
+				cur, found := msg, true
 				for _, p := range strings.Split(src, ".")[1:] {
 					mm, ok := cur.(map[string]any)
 					if !ok || !hasKey(mm, p) {
-						cur = errMissing
+						found = false
 						break
 					}
 					cur = mm[p]
 				}
-				if cur == errMissing {
+				if !found {
 					res.fail("%s: messages[%d] has no %s (emit %s)", file, i, strings.TrimPrefix(src, "item."), k)
 				}
 			}
 		}
 	}
 }
-
-var errMissing = &struct{ missing bool }{true}
 
 // renderRequests renders each action as the kernel would send it, with placeholder keys and inputs (§3.5).
 func renderRequests(l *Loaded, override map[string]string, res *Result) {

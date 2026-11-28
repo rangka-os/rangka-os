@@ -29,6 +29,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	requests []string // channel types and request types the clients made
+	answers  []string // keyboard-interactive answers received
 	ln       net.Listener
 }
 
@@ -37,6 +38,8 @@ type Options struct {
 	User     string
 	Password string        // "" = no password login
 	Key      ssh.PublicKey // nil = no key login
+	// KeyboardPrompt turns on keyboard-interactive with this one prompt (echo off); the answer must be Password
+	KeyboardPrompt string
 }
 
 // Start serves a new temporary folder until the test ends.
@@ -50,10 +53,26 @@ func Start(t testing.TB, o Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := &Server{}
 	cfg := &ssh.ServerConfig{}
-	if o.Password != "" {
+	if o.Password != "" && o.KeyboardPrompt == "" { // with a keyboard prompt the password goes only through it
 		cfg.PasswordCallback = func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 			if c.User() == o.User && subtle.ConstantTimeCompare(pw, []byte(o.Password)) == 1 {
+				return nil, nil
+			}
+			return nil, errDenied
+		}
+	}
+	if o.KeyboardPrompt != "" {
+		cfg.KeyboardInteractiveCallback = func(c ssh.ConnMetadata, ch ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			ans, err := ch("", "", []string{o.KeyboardPrompt}, []bool{false})
+			if err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			s.answers = append(s.answers, ans...)
+			s.mu.Unlock()
+			if len(ans) == 1 && c.User() == o.User && subtle.ConstantTimeCompare([]byte(ans[0]), []byte(o.Password)) == 1 {
 				return nil, nil
 			}
 			return nil, errDenied
@@ -73,8 +92,8 @@ func Start(t testing.TB, o Options) *Server {
 		t.Fatal(err)
 	}
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	s := &Server{Addr: ln.Addr().String(), Host: host, Port: port, Dir: t.TempDir(), HostKey: signer.PublicKey(),
-		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()), ln: ln}
+	s.Addr, s.Host, s.Port, s.Dir, s.HostKey = ln.Addr().String(), host, port, t.TempDir(), signer.PublicKey()
+	s.Fingerprint, s.ln = ssh.FingerprintSHA256(signer.PublicKey()), ln
 	s.AuthorizedLine = string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
 	s.AuthorizedLine = s.AuthorizedLine[:len(s.AuthorizedLine)-1] + " test@sftptest"
 	t.Cleanup(func() { ln.Close() })
@@ -145,6 +164,13 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig, o Options) {
 			}
 		}()
 	}
+}
+
+// Answers lists the keyboard-interactive answers the server received.
+func (s *Server) Answers() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.answers...)
 }
 
 // Write puts a file in the served folder.

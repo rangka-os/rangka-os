@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors/sftptest"
+	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 )
 
 type fakeFiles struct {
@@ -288,5 +289,86 @@ func TestSFTPRootAndEgress(t *testing.T) {
 	_, _, err = sftpConnect(ctx, setupFor(t, srv, srv.Fingerprint, ssh.Password("pw")), (&Runtime{}).dialer("x_bank", time.Second))
 	if !errors.Is(err, ErrEgressRefused) {
 		t.Fatalf("a company connector dials as public: %v", err)
+	}
+}
+
+// Review L3: a refused login is never retried (needs_auth), whatever message ends it; keyboard-interactive answers
+// only a password prompt.
+func TestSFTPLoginRefusals(t *testing.T) {
+	ctx := context.Background()
+	refused := func(err error) bool {
+		var p *jobs.Permanent
+		return errors.Is(err, ErrSFTPAuth) && errors.Is(err, ErrNeedsAuth) && errors.As(err, &p)
+	}
+	// password login refused
+	srv := sftptest.Start(t, sftptest.Options{User: "bank", Password: "right"})
+	if _, _, err := sftpConnect(ctx, setupFor(t, srv, srv.Fingerprint, ssh.Password("wrong")), plainDial); !refused(err) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	// keyboard-interactive with a password prompt works; a wrong answer is refused like a password
+	ki := sftptest.Start(t, sftptest.Options{User: "bank", Password: "right", KeyboardPrompt: "Password: "})
+	cl, done, err := sftpConnect(ctx, setupFor(t, ki, ki.Fingerprint, ssh.Password("right"), ssh.KeyboardInteractive(passwordPrompts("right"))), plainDial)
+	if err != nil {
+		t.Fatalf("keyboard-interactive password: %v", err)
+	}
+	cl.Getwd()
+	done()
+	if _, _, err := sftpConnect(ctx, setupFor(t, ki, ki.Fingerprint, ssh.Password("wrong"), ssh.KeyboardInteractive(passwordPrompts("wrong"))), plainDial); !refused(err) {
+		t.Fatalf("keyboard-interactive wrong password: %v", err)
+	}
+	// a one-time-code prompt never gets the password
+	otp := sftptest.Start(t, sftptest.Options{User: "bank", Password: "secret-0093", KeyboardPrompt: "Verification code: "})
+	if _, _, err := sftpConnect(ctx, setupFor(t, otp, otp.Fingerprint, ssh.Password("secret-0093"), ssh.KeyboardInteractive(passwordPrompts("secret-0093"))), plainDial); !refused(err) {
+		t.Fatalf("otp prompt: %v", err)
+	}
+	for _, a := range otp.Answers() {
+		if a == "secret-0093" {
+			t.Fatal("the password answered a one-time-code prompt")
+		}
+	}
+	// a network failure before the host key is accepted stays retryable
+	if _, _, err := sftpConnect(ctx, setupFor(t, srv, srv.Fingerprint, ssh.Password("x")), func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("connection reset")
+	}); err == nil || errors.Is(err, ErrSFTPAuth) {
+		t.Fatalf("network failure: %v", err)
+	}
+}
+
+// Review L4, L5: bidi and C1 controls in paths are refused; a listing over its budget or 5,000 entries stops.
+func TestSFTPPathControlsAndListBudget(t *testing.T) {
+	for _, bad := range []string{"a‮b.csv", "a⁦b", "a\u0085b", "a\u009fb", "a‏b"} {
+		if _, _, err := sftpPath("", bad, false); !errors.Is(err, ErrSFTPPath) {
+			t.Errorf("%q: want sftp_path, got %v", bad, err)
+		}
+	}
+	if _, _, err := sftpPath("", "laporan-é.csv", false); err != nil {
+		t.Errorf("a plain non-ASCII name is fine: %v", err)
+	}
+	srv := sftptest.Start(t, sftptest.Options{User: "bank", Password: "pw"})
+	big := filepath.Join(srv.Dir, "big")
+	os.MkdirAll(big, 0o755)
+	for i := 0; i <= sftpMaxEntries; i++ {
+		os.WriteFile(filepath.Join(big, "f"+strconv.Itoa(i)), nil, 0o644)
+	}
+	ctx := context.Background()
+	cl, done, err := sftpConnect(ctx, setupFor(t, srv, srv.Fingerprint, ssh.Password("pw")), plainDial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if _, _, err := sftpDo(ctx, cl, "", "list", map[string]any{"dir": "big"}, nil, time.Now()); !errors.Is(err, ErrSFTPTooLarge) {
+		t.Fatalf("%d entries: %v", sftpMaxEntries+1, err)
+	}
+	defer func(n int64) { sftpListBytes = n }(sftpListBytes)
+	sftpListBytes = 4096
+	if _, _, err := sftpDo(ctx, cl, "", "list", map[string]any{"dir": "big"}, nil, time.Now()); !errors.Is(err, ErrSFTPTooLarge) || !strings.Contains(err.Error(), "lists more than") {
+		t.Fatalf("over the byte budget: %v", err)
+	}
+	// the session still works after a cut listing, and the meter is off again
+	sftpListBytes = 8 << 20
+	os.MkdirAll(filepath.Join(srv.Dir, "small"), 0o755)
+	srv.Write(t, "small/a.csv", []byte("a"))
+	if out, _, err := sftpDo(ctx, cl, "", "list", map[string]any{"dir": "small"}, nil, time.Now()); err != nil || len(out["files"].([]any)) != 1 {
+		t.Fatalf("after a cut listing: %v %v", out, err)
 	}
 }

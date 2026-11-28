@@ -18,7 +18,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pkg/sftp"
@@ -208,13 +211,7 @@ func (r *Resolver) renderSFTP(ctx context.Context, org, connector string, c map[
 		}
 		out.auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
 	case hasPW:
-		out.auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(func(_, _ string, qs []string, _ []bool) ([]string, error) {
-			ans := make([]string, len(qs))
-			for i := range qs {
-				ans[i] = pw
-			}
-			return ans, nil
-		})}
+		out.auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(passwordPrompts(pw))}
 	default:
 		if _, p := spec["password"]; !p {
 			if _, k := spec["private_key"]; !k {
@@ -311,6 +308,21 @@ func (p *hostPins) check(_ string, _ net.Addr, key ssh.PublicKey) error {
 	return fmt.Errorf("%w: the server offered %s %s, which is not a pinned host_key; compare it with the fingerprint your provider publishes before you pin it", ErrSFTPHostKey, key.Type(), fp)
 }
 
+// passwordPrompts answers keyboard-interactive only when every prompt asks for a password with echo off (contract 0093
+// §6); any other prompt (a one-time code, a question) is refused, so the password never answers it.
+func passwordPrompts(pw string) ssh.KeyboardInteractiveChallenge {
+	return func(_, _ string, qs []string, echos []bool) ([]string, error) {
+		ans := make([]string, len(qs))
+		for i, q := range qs {
+			if (i < len(echos) && echos[i]) || !strings.Contains(strings.ToLower(q), "password") {
+				return nil, errors.New("keyboard-interactive prompt is not a password prompt")
+			}
+			ans[i] = pw
+		}
+		return ans, nil
+	}
+}
+
 // dialer dials through the egress policy (a company connector always as public).
 func (rt *Runtime) dialer(connector string, timeout time.Duration) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return rt.dialerFor(meta.IsCompanyConnector(connector), timeout)
@@ -347,16 +359,70 @@ func (rt *Runtime) dialerFor(public bool, timeout time.Duration) func(ctx contex
 }
 
 // sftpConnect opens one SSH connection and its sftp subsystem; close ends both.
-func sftpConnect(ctx context.Context, s *sftpSetup, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*sftp.Client, func(), error) {
+// sftpListBytes bounds how many bytes of directory listing one list reads (contract 0093 §6, with 5,000 entries).
+var sftpListBytes int64 = 8 << 20
+
+// sftpClient is an open sftp session with a meter on the bytes the server sends, so a listing stops early.
+type sftpClient struct {
+	*sftp.Client
+	meter *byteMeter
+}
+
+// byteMeter counts the bytes read from the server; past limit (when set) it calls over once.
+type byteMeter struct {
+	r     io.Reader
+	n     atomic.Int64
+	limit atomic.Int64
+	mu    sync.Mutex
+	over  func()
+}
+
+func (m *byteMeter) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	if total := m.n.Add(int64(n)); n > 0 {
+		if l := m.limit.Load(); l > 0 && total > l {
+			m.mu.Lock()
+			f := m.over
+			m.over = nil
+			m.mu.Unlock()
+			if f != nil {
+				f()
+			}
+		}
+	}
+	return n, err
+}
+
+// budget starts counting: over is called once more than limit bytes arrive; the returned stop ends the count.
+func (m *byteMeter) budget(limit int64, over func()) (stop func()) {
+	m.mu.Lock()
+	m.over = over
+	m.mu.Unlock()
+	m.n.Store(0)
+	m.limit.Store(limit)
+	return func() {
+		m.limit.Store(0)
+		m.mu.Lock()
+		m.over = nil
+		m.mu.Unlock()
+	}
+}
+
+func sftpConnect(ctx context.Context, s *sftpSetup, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*sftpClient, func(), error) {
 	conn, err := dial(ctx, "tcp", s.addr())
 	if err != nil {
 		return nil, nil, err
 	}
 	conn.SetDeadline(time.Now().Add(sftpHandshake))
+	accepted := false // the host key matched: a failure after this is the login (contract 0093 §6)
 	cfg := &ssh.ClientConfig{
-		User:              s.username,
-		Auth:              s.auth,
-		HostKeyCallback:   s.pins.check,
+		User: s.username,
+		Auth: s.auth,
+		HostKeyCallback: func(h string, a net.Addr, k ssh.PublicKey) error {
+			err := s.pins.check(h, a, k)
+			accepted = err == nil
+			return err
+		},
 		HostKeyAlgorithms: s.pins.algos,
 		Timeout:           sftpDialTimeout,
 	}
@@ -366,19 +432,39 @@ func sftpConnect(ctx context.Context, s *sftpSetup, dial func(ctx context.Contex
 		if errors.Is(err, ErrSFTPHostKey) {
 			return nil, nil, &jobs.Permanent{Err: unwrapHandshake(err)}
 		}
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, nil, sftpBad(ErrSFTPAuth, "the server refused the login of %s", s.username)
+		if accepted {
+			// x/crypto gives no error type for a refused login, and a server may end it with an unexpected message:
+			// once the pinned key was accepted, any failure is the login, never retried (repeated wrong logins lock
+			// bank accounts)
+			return nil, nil, &jobs.Permanent{Err: fmt.Errorf("%w: %w: the server refused the login of %s", ErrNeedsAuth, ErrSFTPAuth, s.username)}
 		}
 		return nil, nil, err
 	}
 	// the whole call, from here, has one deadline; a cancelled job closes the connection
 	conn.SetDeadline(time.Now().Add(sftpCallTimeout))
 	client := ssh.NewClient(cc, chans, reqs) // channels the server opens are refused, its requests discarded
-	sc, err := sftp.NewClient(client)        // the sftp subsystem only: never a shell or exec
+	sess, err := client.NewSession()
 	if err != nil {
 		client.Close()
 		return nil, nil, err
 	}
+	if err := sess.RequestSubsystem("sftp"); err != nil { // the sftp subsystem only: never a shell or exec
+		client.Close()
+		return nil, nil, err
+	}
+	wr, err1 := sess.StdinPipe()
+	rd, err2 := sess.StdoutPipe()
+	if err1 != nil || err2 != nil {
+		client.Close()
+		return nil, nil, errors.Join(err1, err2)
+	}
+	meter := &byteMeter{r: rd}
+	pc, err := sftp.NewClientPipe(meter, wr)
+	if err != nil {
+		client.Close()
+		return nil, nil, err
+	}
+	sc := &sftpClient{Client: pc, meter: meter}
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -410,8 +496,9 @@ func sftpPath(root, p string, dot bool) (rel, full string, err error) {
 		return "", "", sftpBad(ErrSFTPPath, "path %q must be relative, without a backslash", p)
 	}
 	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return "", "", sftpBad(ErrSFTPPath, "path %q holds a control character", p)
+		// C0, DEL and C1 controls, and bidi controls that make a name read otherwise in the audit and the UI
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return "", "", sftpBad(ErrSFTPPath, "path %q holds a control or bidi character", p)
 		}
 	}
 	for _, seg := range strings.Split(p, "/") {
@@ -483,18 +570,18 @@ func inText(in map[string]any, k string) string {
 }
 
 // sftpDo runs one operation on an open client (contract 0093 §6). data is what the audit row keeps.
-func sftpDo(ctx context.Context, cl *sftp.Client, root, op string, in map[string]any, fl sftpFiles, now time.Time) (map[string]any, map[string]any, error) {
+func sftpDo(ctx context.Context, cl *sftpClient, root, op string, in map[string]any, fl sftpFiles, now time.Time) (map[string]any, map[string]any, error) {
 	switch op {
 	case "put":
 		return sftpPut(ctx, cl, root, in, fl)
 	case "get":
 		return sftpGet(ctx, cl, root, in, fl)
 	case "list":
-		return sftpList(cl, root, in, now)
+		return sftpList(ctx, cl, root, in, now)
 	case "move":
-		return sftpMove(cl, root, in)
+		return sftpMove(cl.Client, root, in)
 	case "delete":
-		return sftpDelete(cl, root, in)
+		return sftpDelete(cl.Client, root, in)
 	}
 	return nil, nil, sftpBad(ErrSFTPConfig, "sftp: %q (use put, get, list, move or delete)", op)
 }
@@ -509,7 +596,7 @@ func attachmentID(v any) string {
 	return ""
 }
 
-func sftpPut(ctx context.Context, cl *sftp.Client, root string, in map[string]any, fl sftpFiles) (map[string]any, map[string]any, error) {
+func sftpPut(ctx context.Context, cl *sftpClient, root string, in map[string]any, fl sftpFiles) (map[string]any, map[string]any, error) {
 	rel, full, err := sftpPath(root, inText(in, "path"), false)
 	if err != nil {
 		return nil, nil, err
@@ -565,7 +652,7 @@ func sftpPut(ctx context.Context, cl *sftp.Client, root string, in map[string]an
 		if !overwrite {
 			// a retry after a lost answer finds its own file: same size and same SHA-256
 			if fi.Size() == size && size <= sftpMaxFile {
-				if rs, err := remoteSum(cl, full); err == nil && rs == sum {
+				if rs, err := remoteSum(cl.Client, full); err == nil && rs == sum {
 					return answer(true)
 				}
 			}
@@ -579,7 +666,7 @@ func sftpPut(ctx context.Context, cl *sftp.Client, root string, in map[string]an
 		if !overwrite {
 			flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		}
-		if err := writeRemote(cl, full, flags, src); err != nil {
+		if err := writeRemote(cl.Client, full, flags, src); err != nil {
 			return nil, nil, err
 		}
 		return answer(false)
@@ -587,7 +674,7 @@ func sftpPut(ctx context.Context, cl *sftp.Client, root string, in map[string]an
 	var rnd [4]byte
 	rand.Read(rnd[:])
 	tmp := path.Join(path.Dir(full), "."+path.Base(full)+"."+hex.EncodeToString(rnd[:])+".part")
-	if err := writeRemote(cl, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, src); err != nil {
+	if err := writeRemote(cl.Client, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, src); err != nil {
 		cl.Remove(tmp)
 		return nil, nil, err
 	}
@@ -652,7 +739,7 @@ func remoteSum(cl *sftp.Client, p string) (string, error) {
 
 func modified(fi fs.FileInfo) string { return fi.ModTime().UTC().Format(time.RFC3339) }
 
-func sftpGet(ctx context.Context, cl *sftp.Client, root string, in map[string]any, fl sftpFiles) (map[string]any, map[string]any, error) {
+func sftpGet(ctx context.Context, cl *sftpClient, root string, in map[string]any, fl sftpFiles) (map[string]any, map[string]any, error) {
 	rel, full, err := sftpPath(root, inText(in, "path"), false)
 	if err != nil {
 		return nil, nil, err
@@ -715,7 +802,7 @@ func fileHash(fi fs.FileInfo) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-func sftpList(cl *sftp.Client, root string, in map[string]any, now time.Time) (map[string]any, map[string]any, error) {
+func sftpList(ctx context.Context, cl *sftpClient, root string, in map[string]any, now time.Time) (map[string]any, map[string]any, error) {
 	dir := inText(in, "dir")
 	if dir == "" {
 		dir = "."
@@ -737,7 +824,16 @@ func sftpList(cl *sftp.Client, root string, in map[string]any, now time.Time) (m
 	if err != nil {
 		return nil, nil, err
 	}
-	entries, err := cl.ReadDir(full)
+	// the listing streams under a byte budget: a server that sends more is cut off, not read to the end
+	lctx, cancel := context.WithCancel(ctx)
+	var overBudget atomic.Bool
+	stop := cl.meter.budget(sftpListBytes, func() { overBudget.Store(true); cancel() })
+	entries, err := cl.ReadDirContext(lctx, full)
+	stop()
+	cancel()
+	if overBudget.Load() {
+		return nil, nil, sftpBad(ErrSFTPTooLarge, "%s lists more than %d MB: move processed files away", rel, sftpListBytes>>20)
+	}
 	if err != nil {
 		return nil, nil, sftpRemoteErr(err, rel)
 	}

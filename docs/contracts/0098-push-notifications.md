@@ -1,6 +1,6 @@
 # 0098: Push notifications (Web Push and FCM) with per-device subscriptions
 
-Status: proposed, built (28 Nov 2026, fix rounds 1 and 2; see "As built") · Owner: rangka-os (kernel, web app) · Affects: operators (environment), app and site
+Status: proposed, built (28 Nov 2026, fix rounds 1 to 3; see "As built") · Owner: rangka-os (kernel, web app) · Affects: operators (environment), app and site
 flows (`notify` with `channel: push`), rangka-cloud (nothing changes: hosted push through the frame stays, 0074 §6),
 Omilo / native apps (FCM tokens) · Builds on: 0017 (platform variables, egress), 0066 (notices), 0074 §6 (the
 service worker's `push` view), 0010 (row-level security)
@@ -46,7 +46,10 @@ not `system.rk` keys, never in the database and so never in a backup archive. `R
   same as `rangka keygen`). Rotating the pair invalidates every Web Push subscription (push services refuse the new
   key for old subscriptions). Each subscription records a fingerprint of the key it was made with (`vapid_key`), so
   the kernel never sends to one made with another key: it deletes it before a send and at the browser's next check,
-  which answers `stale`, and the menu offers "Nyalakan notifikasi" again.
+  which answers `stale`, and the menu offers "Nyalakan notifikasi" again. Every replica of a kernel must run with
+  the same pair: restart them together when rotating, because a replica with the other key deletes the
+  subscriptions made with its neighbour's key at the next check or send. Rolling a rotation back does not bring
+  back the rows deleted in between: those browsers subscribe again too.
 - Secrets never print: the private key and the service account key are held in a `push.Secret` that masks for
   every fmt verb, `%#v`, nesting and JSON (the model is 0097's `s3.Secret`); errors carry only status codes and the
   push service's error code; the log redactor knows the private key, the credentials JSON and its PEM, also when
@@ -72,6 +75,7 @@ create table if not exists rk_push_subscriptions (
   created_at   timestamptz not null default now(),
   last_used_at timestamptz,                    -- last successful delivery
   failures     int not null default 0,         -- consecutive refused deliveries
+  failing_since timestamptz,                   -- the first of them
   last_error   text not null default '',
   session_id   text references rk_sessions (id) on delete cascade,  -- the credential that registered or
   token_id     bigint references rk_tokens (id) on delete cascade,  -- last confirmed it (exactly one is set)
@@ -89,16 +93,27 @@ create table if not exists rk_push_subscriptions (
   outlet or membership change revokes them, so it removes the person's devices too: they turn push on again. A new
   password removes the person's devices in every organisation: `rangka user add --reset-password` (which leaves
   the sessions and tokens themselves alone) and a password set with a sign-in link (which sets only the first
-  password of an account no other organisation holds, so there is rarely a device to remove).
+  password of an account no other organisation holds, so there is rarely a device to remove). Either one audits
+  `push.unsubscribed` (target `push/password`, data `{removed, user}`) in each organisation that had devices;
+  the actor is `system` for the CLI and the person for the link.
 - **Grace after expiry.** A session lasts a fixed `auth.session_ttl` (24 hours by default), so a device keeps
   receiving for a while after its credential expires: a Web Push subscription for 3 days, an FCM device for 7.
   Past that it gets nothing (and no job is queued for it). The web app re-attaches its subscription to the
   current session each time it opens (`…/devices/check`), so a person who uses the app keeps getting pushes.
 - **A shared browser.** A browser holds one subscription for the kernel's origin. When someone else's check
-  presents that endpoint, the browser is now theirs: every other person's row for it is deleted, in every
-  organisation of the kernel, and audited there as `push.unsubscribed` (target `push/shared`; actor the caller in
-  the caller's organisation, `system` in the others). The previous person's notices stop at the next person's
-  sign-in, also when the previous session expired without "Keluar".
+  presents that endpoint, the browser is now theirs, and the previous person's notices stop at the next person's
+  sign-in, also when the previous session expired without "Keluar". Only a caller that may register a device
+  (above) ends other people's rows:
+  - in the caller's organisation, every other person's row for that endpoint or token (`POST …/devices` would move
+    it to the caller anyway);
+  - in other organisations, only Web Push rows whose stored `auth` secret equals the `auth` the check sends
+    (compared in constant time). The secret is 16 random bytes that only that browser and the kernel know, so it
+    proves the caller holds the same browser; the endpoint alone does not end another organisation's row.
+  - An FCM token never ends another organisation's row: an app instance registers its token with every backend it
+    talks to, and SDKs and crash logs record it, so holding one proves little. A phone is rarely shared anyway.
+  - Each removal is audited as `push.unsubscribed` (target `push/shared`; actor the caller in the caller's
+    organisation, `system` in the others), and the server log names the caller's user id and organisation with
+    the per-organisation counts.
 
 - Scoped to the member: removing the membership (`rangka user remove`, 0043 revocation) or the user deletes the
   rows by the foreign key. RLS like the model tables (0010 §4).
@@ -124,12 +139,14 @@ takes a user id, so nobody can target or read another person's devices.
   token, platform: "android" | "ios" | "web", label?}` → `201` (new) or `200` (known) with the device. `409
   push_unavailable` when that transport is not configured; `400 bad_subscription` / `bad_endpoint` with the reason.
 - `DELETE /api/v1/me/push/devices/{id}` → `204`; another person's or org's id is `404`.
-- `POST /api/v1/me/push/devices/check` `{endpoint}` or `{token}` → `{mine, stale}`: whether the browser's
-  subscription is the caller's in this organisation, made with the current VAPID key. Other people's rows for it
-  are deleted (a shared browser, above). When it is the caller's (and the caller may register), it is re-attached
-  to the caller's credential; an unscoped token's check re-attaches only a device already tied to a token, never
-  a session's device. `stale`: the caller's row was made with another VAPID key and was deleted.
-- A subscribe whose session or token goes away during the request (a sign-out racing it) gets `401
+- `POST /api/v1/me/push/devices/check` `{endpoint, auth?}` or `{token}` → `{mine, expired, stale}`. `auth` is the
+  subscription's `keys.auth` (base64url), the proof for the shared-browser rule above. Other people's rows are
+  ended as that rule says. When the row is the caller's (and the caller may register), it is re-attached to the
+  caller's credential; an unscoped token's check re-attaches only a device already tied to a token, never a
+  session's device. `mine`: the caller's row exists and a push goes to it now (its credential within its grace,
+  its transport on, made with the current key). `expired`: the row exists but nothing goes to it (a token or PIN
+  client must not show "on" then). `stale`: the caller's row was made with another VAPID key and was deleted.
+- A subscribe or a check whose session or token goes away during the request (a sign-out racing it) gets `401
   unauthenticated`.
 - `POST /api/v1/me/push/devices/remove` `{endpoint}` or `{token}` → `{removed: n}`: the browser forgets its own
   subscription without knowing the id (sign-out, "Matikan notifikasi").
@@ -173,12 +190,26 @@ takes a user id, so nobody can target or read another person's devices.
 | Answer | Kernel does |
 | --- | --- |
 | 2xx | delivered; `last_used_at` set, `failures` reset |
-| Web Push 404 or 410; Web Push 403 (RFC 8292 §4.2: the subscription was made with another VAPID key, it never recovers) | the subscription is gone: the row is deleted |
+| Web Push 404 or 410 | the subscription is gone: the row is deleted |
 | FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, or `INVALID_ARGUMENT` naming the token | the token is dead: the row is deleted |
 | 429, 5xx, timeout, connection error | retried in the job: at most 3 tries per device, backoff 1 s then 2 s (with jitter), or the `Retry-After` seconds or date when given; a `Retry-After` over 30 s ends the tries |
-| Web Push 400, 401, 413 and other 4xx about the endpoint; bad keys; egress refused with `RANGKA_PUSH_ENDPOINT_HOSTS=any` (§4, never dialled) | refused: `failures` + 1 and `last_error`, once per notice (on the job's first attempt, not on its retries); the row is deleted at 5 consecutive refusals |
+| Web Push 401 or 403 (code `vapid_refused`) | refused, as the next row, with one rule more (below): several members seeing it is the kernel's fault |
+| Web Push 400, 413 and other 4xx about the endpoint; bad keys; egress refused with `RANGKA_PUSH_ENDPOINT_HOSTS=any` (§4, never dialled) | refused: `failures` + 1 and `last_error`, once per notice (on the job's first attempt, not on its retries); the row is deleted at 5 consecutive refusals once they span at least 24 hours since the first |
 | the kernel's side: the transport is off, the host was taken off the list, the egress policy refuses a listed push service or FCM (its DNS answer or the policy changed), the FCM token endpoint refuses the service account, FCM 401 twice, 403, a bare 404 (a wrong project), `INVALID_ARGUMENT` about the payload | **unavailable**: the device is not touched; the transport is marked unhealthy in the status until a delivery on it succeeds (a Web Push 4xx never does: it is one subscription's answer), and the server log says why |
 
+- **Refused VAPID authorization.** RFC 8292 (§2, §4.2) lets a push service answer 403 for any invalid VAPID JWT:
+  a bad signature, an expired `exp` or one more than 24 hours ahead, a wrong `aud`, or a subscription made with
+  another key. Mozilla answers 401 for the same. Rows made with an older key of this kernel are never sent to (§1),
+  so a 401 or 403 is either a client that registered someone else's subscription or the kernel's own JWT (a clock
+  off by hours, a subject a service rejects, a signing fault). The device cannot tell which, so:
+  - it is a refusal, never `gone`;
+  - when the push services of 2 distinct members answer 401 or 403 within an hour, Web Push is marked unhealthy
+    (`webpush_healthy: false`) and the server log says to check the server clock and `RANGKA_VAPID_SUBJECT`.
+    While it is unhealthy for this reason, these answers count against nobody's device. The first Web Push
+    delivery that succeeds makes it healthy again and starts the count over. One member, whatever subscriptions
+    they register, can never turn it unhealthy;
+  - with fewer than 2 members getting notices, the 24-hour span of the five refusals keeps the devices for at
+    least a day.
 - The job ends `completed` with counts `{devices, sent, removed, refused, failed, unavailable}`. When nothing was
   delivered and some device failed retryably or was unavailable, the job fails and the queue retries it (with the
   push service's longest `Retry-After` when one was given): nobody can get the same push twice from a retry. A
@@ -313,7 +344,7 @@ takes a user id, so nobody can target or read another person's devices.
   archive; an older archive holding such a device.
 - N2: an egress refusal of FCM or of a listed push service is `unavailable`; a refusal counts once per notice.
 - N3: `vapid_key` fingerprint (stale rows deleted at the check and before a send, `stale` in the check answer); Web
-  Push 403 is gone and 401 refused, neither marks the transport unhealthy; devices of a transport that is off are
+  Push 403 is gone and 401 refused, neither marks the transport unhealthy (both refused since fix round 3, R1); devices of a transport that is off are
   skipped; the grace, the transports and the key apply to the "no job without a device" test too.
 - N4: the check deletes other people's rows for the browser in every organisation; the grace is 3 days for Web Push
   and 7 for FCM (was 30).
@@ -323,3 +354,16 @@ takes a user id, so nobody can target or read another person's devices.
   constraint is named and added on older databases (rows without a credential are deleted); the FCM credentials'
   `type` is never echoed; role and outlet changes removing devices is written in §2.
 - N7: this contract's answers, egress, backup and job-result text match the code.
+
+### Fix round 3 (re-review 2, 29 Nov 2026)
+
+- R1: Web Push 401 and 403 are `refused` (`vapid_refused`), never `gone`. `Service.NoteVAPIDRefused` marks Web Push
+  unhealthy at 2 distinct members within an hour and logs what to check; while that holds, those refusals strike
+  no device. Five refusals delete a row only once they span 24 hours (`failing_since`).
+- R2: the check takes `auth`; other organisations' rows end only for Web Push with a matching `auth` (constant
+  time), never for FCM; only callers that may register end rows; the server log names the caller.
+- R3: `mine` uses the deliverable condition; `expired` when the row exists but nothing goes to it.
+- R4: a check racing a sign-out is `401`, like subscribe; both tested at the API.
+- R5: replicas rotate keys together; a rollback does not restore deleted rows (§1).
+- R6: password resets audit `push.unsubscribed` per organisation (§2).
+- R7: the credential check is still dropped and re-added at each start (the start already locks the table).

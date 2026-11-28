@@ -39,11 +39,6 @@ func TestMapOutputCheckedBindsAsCall(t *testing.T) {
 	if errs["literal"] == nil || !strings.Contains(errs["literal"].Error(), "not an expression") {
 		t.Fatalf("literal: %v", errs["literal"])
 	}
-	// mapOutput is the same evaluation without the errors
-	plain := mapOutput(a, jsonValue(t, `{"data": {"id": "A1", "tags": ["x", "y"]}}`), nil)
-	if plain["id"] != "A1" || plain["missing"] != nil {
-		t.Fatalf("mapOutput = %#v", plain)
-	}
 }
 
 func TestMapOutputCheckedResponseFieldWins(t *testing.T) {

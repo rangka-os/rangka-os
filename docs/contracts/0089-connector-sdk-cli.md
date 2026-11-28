@@ -123,6 +123,12 @@ The kernel side shares code with the runtime instead of copying it: `mapOutput` 
 contract. The differences found over the catalogue on 28 Nov 2026 are listed in the task report; each is a bug in the
 Python checker, a fixture, or a connector that needs a kernel feature not released yet (0077, 0082 to 0087).
 
+Checked on 28 Nov 2026: `feat/connector-openapi` merges into this branch without a conflict, builds, and both
+`import-openapi` and `new`/`test`/`pack` run. `feat/connector-small-gaps` (0087) conflicts in `call.go` only (and
+in the contracts list of the website), resolved as above; the runtime's and this branch's tests then pass.
+- Follow-up when 0077 (RSA signing) merges: `test` gives an RSA `auth.sign.key` field a throwaway PEM key, so a
+  request signed with `rsa-sha256` renders (today the placeholder is not PEM: `connector_key_invalid`).
+
 ## Out of scope
 - `--live` (sending a real request with real keys): the owner's test in the Console does that (0033 §3).
 - Publishing or signing archives; installing an archive into a site.

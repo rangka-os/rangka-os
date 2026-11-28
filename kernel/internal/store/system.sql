@@ -1005,3 +1005,66 @@ alter table rk_webhook_rate enable row level security;
 alter table rk_webhook_rate force row level security;
 drop policy if exists rk_org on rk_webhook_rate;
 create policy rk_org on rk_webhook_rate using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- enterprise identity (contract 0096): per organisation SAML settings and SP key pair, SAML requests in flight
+-- (10 minutes, one use), the assertion replay cache, SCIM tokens (only the sha256 is kept) and SCIM-managed people.
+-- No RLS: like rk_members and rk_tokens, the sign-in routes read them before any organisation is chosen.
+create table if not exists rk_org_sso (
+  org_id        text primary key,
+  enabled       boolean not null default false,
+  label         text not null default '',
+  idp_entity_id text not null default '',
+  idp_sso_url   text not null default '',
+  idp_certs     text[] not null default '{}',   -- PEM signing certificates of the provider
+  metadata_url  text not null default '',
+  attr_email    text not null default '',
+  attr_name     text not null default '',
+  attr_groups   text not null default '',
+  role_map      jsonb not null default '[]',    -- [{group, role}], first match wins
+  jit           boolean not null default false,
+  jit_role      text not null default '',
+  domains       text[] not null default '{}',
+  sso_required  boolean not null default false,
+  scim_role     text not null default '',
+  sp_key_pem    text not null default '',       -- the organisation's SP private key (decrypts assertions, signs requests)
+  sp_cert_pem   text not null default '',
+  updated_by    text not null default '',
+  updated_at    timestamptz not null default now()
+);
+create table if not exists rk_saml_requests (
+  request_id   text primary key,              -- the AuthnRequest ID; InResponseTo must name it
+  org_id       text not null,
+  relay_hash   text not null,                 -- sha256 of the RelayState (a lookup key, never a URL)
+  browser_hash text not null,                 -- sha256 of the rk_saml cookie set at start
+  to_path      text not null,
+  link_user    bigint,                        -- an account asking to link this sign-in (contract 0096 §3.2)
+  expires_at   timestamptz not null
+);
+create unique index if not exists rk_saml_requests_relay on rk_saml_requests (org_id, relay_hash);
+create table if not exists rk_saml_assertions (
+  org_id       text not null,
+  assertion_id text not null,
+  expires_at   timestamptz not null,
+  primary key (org_id, assertion_id)
+);
+create table if not exists rk_scim_tokens (
+  id           bigserial primary key,
+  org_id       text not null,
+  name         text not null default '',
+  token_hash   text not null unique,
+  created_by   text not null,
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz,
+  expires_at   timestamptz
+);
+create table if not exists rk_scim_users (
+  org_id      text not null,
+  user_id     bigint not null references rk_users(id) on delete cascade,
+  user_name   text not null,
+  external_id text not null default '',
+  active      boolean not null default true,
+  role        text not null,                  -- the role to give back when active turns true again
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  primary key (org_id, user_id)
+);
+create unique index if not exists rk_scim_users_name on rk_scim_users (org_id, lower(user_name));

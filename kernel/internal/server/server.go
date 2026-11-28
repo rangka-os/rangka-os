@@ -585,9 +585,12 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 	if reg.SystemConfig("files.enabled") == false {
 		return nil, nil
 	}
-	driver, err := FilesDriver(reg, os.Getenv)
+	driver, warns, err := FilesDriver(reg, os.Getenv)
 	if err != nil {
 		return nil, err
+	}
+	for _, w := range warns {
+		logf("files: warning: %s", w)
 	}
 	if driver == "s3" {
 		guard, err := s3.NewGuard(cfg.DatabaseURL, cfg.Addr)
@@ -604,8 +607,10 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if err := st.Check(cctx); err != nil {
+			// only a refusal that will not go away by itself stops the start: credentials, the bucket, the
+			// endpoint being the kernel's own; a 5xx or a network failure is transient (review 18.14a L7)
 			var se *s3.Error
-			if errors.As(err, &se) || errors.Is(err, s3.ErrOwnAddress) {
+			if errors.As(err, &se) && (se.Auth() || se.Code == "NoSuchBucket" || se.Status < 500) || errors.Is(err, s3.ErrOwnAddress) {
 				return nil, fmt.Errorf("files: the s3 store refused the start check: %w", err)
 			}
 			// the store is unreachable right now: start anyway, attachments fail until it answers
@@ -622,29 +627,46 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 }
 
 // FilesDriver is the attachments driver (contract 0097 §1): RANGKA_FILES_DRIVER, else local. system.rk files.driver:
-// s3 only states that the site expects S3 (start-up fails without RANGKA_FILES_DRIVER=s3), and its bucket, endpoint
-// and key settings are refused: the bucket and its key pair are the operator's.
-func FilesDriver(reg *meta.Registry, getenv func(string) string) (string, error) {
+// s3 only states that the site expects S3 (start-up fails without RANGKA_FILES_DRIVER=s3). The old system.rk bucket,
+// endpoint and key settings are never read: next to files.driver: s3 they are an error (that site believes they
+// work), otherwise a warning (inert leftovers that never worked, review 18.14a L1).
+func FilesDriver(reg *meta.Registry, getenv func(string) string) (driver string, warnings []string, err error) {
+	sysS3 := reg != nil && strCfg(reg, "files.driver", "local") == "s3"
 	if reg != nil {
-		for _, k := range []string{"bucket", "endpoint", "access_key", "secret_key"} {
-			if v := reg.SystemConfig("files." + k); v != nil && v != "" {
-				return "", fmt.Errorf("files: system.rk files.%s is not read: the S3 bucket and its key pair are the operator's settings; remove it and set RANGKA_FILES_DRIVER=s3 with RANGKA_S3_BUCKET, RANGKA_S3_ENDPOINT, RANGKA_S3_ACCESS_KEY_ID and RANGKA_S3_SECRET_ACCESS_KEY (contract 0097 §1)", k)
+		for _, k := range UnreadFilesKeys(reg.SystemConfig("files")) {
+			msg := fmt.Sprintf("system.rk files.%s is not read: the S3 bucket and its key pair are the operator's settings (RANGKA_FILES_DRIVER=s3, RANGKA_S3_BUCKET, RANGKA_S3_ENDPOINT, RANGKA_S3_ACCESS_KEY_ID, RANGKA_S3_SECRET_ACCESS_KEY; contract 0097 §1); remove it", k)
+			if sysS3 {
+				return "", nil, fmt.Errorf("files: %s", msg)
 			}
+			warnings = append(warnings, msg)
 		}
 	}
 	d := strings.TrimSpace(getenv(files.EnvDriver))
 	switch d {
 	case "", "local", "s3":
 	default:
-		return "", fmt.Errorf("files: %s=%q: use local or s3", files.EnvDriver, d)
+		return "", warnings, fmt.Errorf("files: %s=%q: use local or s3", files.EnvDriver, d)
 	}
 	if d == "" {
-		if reg != nil && strCfg(reg, "files.driver", "local") == "s3" {
-			return "", fmt.Errorf("files: system.rk says files.driver: s3, but %s is not s3: set RANGKA_FILES_DRIVER=s3 and the RANGKA_S3_* variables (contract 0097 §1)", files.EnvDriver)
+		if sysS3 {
+			return "", warnings, fmt.Errorf("files: system.rk says files.driver: s3, but %s is not s3: set RANGKA_FILES_DRIVER=s3 and the RANGKA_S3_* variables (contract 0097 §1)", files.EnvDriver)
 		}
 		d = "local"
 	}
-	return d, nil
+	return d, warnings, nil
+}
+
+// UnreadFilesKeys lists the system.rk files keys the kernel never reads (bucket, endpoint, access_key, secret_key)
+// that are set in files, in that order.
+func UnreadFilesKeys(filesCfg any) []string {
+	m := meta.AsMap(filesCfg)
+	var out []string
+	for _, k := range []string{"bucket", "endpoint", "access_key", "secret_key"} {
+		if v, ok := m[k]; ok && v != nil && v != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // filesRoot is the attachments directory (backup.FilesDir: cfg.FilesDir, then system.rk files.path, then

@@ -72,7 +72,7 @@ type Server struct {
 	previewMu sync.Mutex // guards previews (preview.go)
 	previews  []*previewEntry
 
-	blobMu sync.Mutex // orders blob removal against uploads of the same bytes (one process)
+	blobLocks keyedLocks // per (org, sha256): orders blob removal against uploads of the same bytes (one process)
 	// Stop, set by a long-running kernel (server.Start: the serve context's Done), lets file clean-ups run after their
 	// answer and cuts them short at shutdown; nil (a request-only kernel, whose process freezes after the answer, and
 	// tests) runs them before the answer. cleanups tracks the running ones (WaitCleanups).

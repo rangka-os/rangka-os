@@ -479,6 +479,7 @@ func (v *validator) site(all map[string]vis) {
 	v.twoFactorRoles()
 	v.notifyEmail()
 	v.oauthApps()
+	v.filesUnreadKeys()
 	v.mapsSettings()
 	v.webhooks(all)
 	apps := v.reg.App

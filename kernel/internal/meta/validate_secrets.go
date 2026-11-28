@@ -652,6 +652,24 @@ func (v *validator) notifyEmail() {
 	}
 }
 
+// filesUnreadKeys is contract 0097 §1 (check_files_unread_keys in rangka_validate.py): system.rk files.bucket,
+// endpoint, access_key and secret_key are never read; the S3 bucket is the operator's environment.
+func (v *validator) filesUnreadKeys() {
+	d := v.reg.Site.Docs["system.rk"]
+	if d == nil {
+		return
+	}
+	f, ok := asMap(d.Data)["files"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, key := range []string{"bucket", "endpoint", "access_key", "secret_key"} {
+		if val, has := f[key]; has && val != nil && val != "" {
+			v.rep.extra("warning", d.Path, "files/"+key, "files_key_unread", fmt.Sprintf(`files.%s is not read: S3 storage is the operator's setting (RANGKA_FILES_DRIVER=s3 and RANGKA_S3_*); remove it (contract 0097 §1)`, key))
+		}
+	}
+}
+
 // pollTriggers is contract 0002 §A.1 (check_poll_triggers in rangka_validate.py): a trigger with via: poll names one
 // of the connector's actions, which the kernel sends on every poll. A trigger without one is only described (a spec
 // connector): the kernel does not poll it, and a flow listening to it gets poll_action_missing (validate_ext.go).

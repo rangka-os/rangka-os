@@ -26,12 +26,19 @@ func s3Options(dbURL string) (s3.Options, error) {
 }
 
 // blobStore is the attachments store when the operator chose the s3 driver (contract 0097 §1), else nil (the files
-// dir is used). reg may be nil.
+// dir is used). reg may be nil; only RANGKA_FILES_DRIVER decides.
 func blobStore(reg *meta.Registry, dbURL string) (files.Store, error) {
 	if reg != nil && reg.SystemConfig("files.enabled") == false {
 		return nil, nil
 	}
-	d, err := server.FilesDriver(reg, os.Getenv)
+	// the operator's environment decides; system.rk leftovers only warn, so a backup never fails on them (review
+	// 18.14a L1)
+	if reg != nil {
+		for _, k := range server.UnreadFilesKeys(reg.SystemConfig("files")) {
+			fmt.Fprintf(os.Stderr, "rangka: warning: system.rk files.%s is not read (contract 0097 §1); remove it\n", k)
+		}
+	}
+	d, _, err := server.FilesDriver(nil, os.Getenv)
 	if err != nil || d != "s3" {
 		return nil, err
 	}

@@ -129,8 +129,8 @@ func (s *Server) WaitCleanups() { s.cleanups.Wait() }
 
 // DropUnusedBlobs removes the blobs of atts that no attachment row and no Sampah entry of org points at any more (a
 // purge from Sampah, by hand or by retention). It survives the cancellation of ctx (its own deadline, blobDropBudget)
-// but stops at shutdown (Stop), and takes blobMu one file at a time, so uploads and attachment deletes are never held
-// up for a whole purge. Errors are logged: the rows are already gone.
+// but stops at shutdown (Stop), and takes each blob's lock (blobLocks) one file at a time, so uploads and attachment
+// deletes are never held up for a whole purge. Errors are logged: the rows are already gone.
 func (s *Server) DropUnusedBlobs(ctx context.Context, org string, atts []store.Attachment) {
 	if s.Files == nil || len(atts) == 0 {
 		return
@@ -157,9 +157,9 @@ func (s *Server) DropUnusedBlobs(ctx context.Context, org string, atts []store.A
 			return
 		}
 		done[a.SHA256] = true
-		s.blobMu.Lock()
+		unlock := s.blobLocks.lock(org + "/" + a.SHA256)
 		err := s.dropBlobIfUnused(ctx, org, a.SHA256)
-		s.blobMu.Unlock()
+		unlock()
 		if err != nil {
 			s.logf("trash: remove blob %s: %v", a.SHA256, err)
 		}

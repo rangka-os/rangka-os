@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -47,7 +48,7 @@ func TestS3Attachments(t *testing.T) {
 		t.Fatalf("driver %s", e.s.API.Files.Driver())
 	}
 	st := e.must(200, "GET", "/api/v1/system/status", nil).JSON
-	if f := get(st, "capabilities", "files").(map[string]any); f["driver"] != "s3" || f["path"] != "s3://rangka/files/" || f["ok"] != true {
+	if f := get(st, "capabilities", "files").(map[string]any); f["driver"] != "s3" || f["path"] != "" || f["ok"] != true || strings.Contains(fmt.Sprint(f), "rangka/files") {
 		t.Fatalf("status: %v", f)
 	}
 	base := "/api/v1/r/deal/DEAL-00011/attachments"
@@ -88,6 +89,29 @@ func TestS3Attachments(t *testing.T) {
 	}
 	if !sawRange {
 		t.Fatal("no ranged GET reached the store")
+	}
+	// many ranges are answered whole, from one read of the store (review 18.14a L2)
+	var spec []string
+	for i := 0; i < 50; i++ {
+		spec = append(spec, fmt.Sprintf("%d-%d", i, i))
+	}
+	req, _ = http.NewRequest("GET", e.ts.URL+pdf.JSON["url"].(string), nil)
+	req.Header.Set("Range", "bytes="+strings.Join(spec, ","))
+	srv.Log()
+	res, err = (&http.Client{Jar: e.jar}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	gets := 0
+	for _, r := range srv.Log() {
+		if r.Method == http.MethodGet {
+			gets++
+		}
+	}
+	if res.StatusCode != 200 || !bytes.Equal(whole, pdfBytes) || gets != 1 {
+		t.Fatalf("many ranges: %d, %d GETs", res.StatusCode, gets)
 	}
 	// stored XSS stays a download
 	for fn, body := range map[string]string{"x.svg": `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`, "x.html": "<html><script>alert(1)</script></html>"} {
@@ -140,6 +164,7 @@ func TestS3FilesStart(t *testing.T) {
 	}
 	cfg := Config{AppsDir: filepath.Join(dir, "apps"), SiteDir: site, Schemas: schema.Embedded(), FilesDir: t.TempDir(),
 		DatabaseURL: "postgres://u@127.0.0.1:1/db", Addr: ":0"}
+	var logged []string
 	open := func(system string) error {
 		t.Helper()
 		if err := os.WriteFile(sysPath, []byte(system), 0o644); err != nil {
@@ -149,7 +174,7 @@ func TestS3FilesStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = openFiles(context.Background(), cfg, reg, t.Logf)
+		_, err = openFiles(context.Background(), cfg, reg, func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })
 		return err
 	}
 	withFiles := func(files string) string {
@@ -166,12 +191,14 @@ func TestS3FilesStart(t *testing.T) {
 	if err := open(string(orig)); err != nil {
 		t.Fatalf("good config: %v", err)
 	}
-	// keys in system.rk are refused, whatever the driver
+	// keys in system.rk next to driver: s3 are refused (that site believes they work)
 	if err := open(withFiles("{driver: s3, bucket: rangka}")); err == nil || !strings.Contains(err.Error(), "files.bucket is not read") {
 		t.Fatalf("system.rk bucket: %v", err)
 	}
-	if err := open(withFiles("{driver: local, secret_key: '${MY_KEY}'}")); err == nil || !strings.Contains(err.Error(), "files.secret_key") {
-		t.Fatalf("system.rk secret_key: %v", err)
+	// inert leftovers next to driver: local only warn (review 18.14a L1)
+	logged = nil
+	if err := open(withFiles("{driver: local, secret_key: '${MY_KEY}'}")); err != nil || !strings.Contains(strings.Join(logged, "\n"), "files.secret_key is not read") {
+		t.Fatalf("system.rk secret_key: %v %v", err, logged)
 	}
 	// system.rk says s3, the operator did not
 	t.Setenv("RANGKA_FILES_DRIVER", "")
@@ -208,6 +235,12 @@ func TestS3FilesStart(t *testing.T) {
 		t.Fatalf("http: %v", err)
 	}
 	t.Setenv("RANGKA_S3_ALLOW_HTTP", "true")
+	// a 503 at the check is transient: log and start (review 18.14a L7)
+	srv.Fail = func(*http.Request) int { return 503 }
+	if err := open(string(orig)); err != nil {
+		t.Fatalf("503: %v", err)
+	}
+	srv.Fail = nil
 	// an unreachable store logs and starts
 	t.Setenv("RANGKA_S3_ENDPOINT", "http://127.0.0.1:1")
 	if err := open(string(orig)); err != nil {

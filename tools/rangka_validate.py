@@ -3021,6 +3021,16 @@ def check_notify_email(rep, sysdoc):
             rep.add("error", p, "notify/email/password", "secret_literal", 'notify.email.password is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)')
 
 
+def check_files_unread_keys(rep, sysdoc):
+    """Contract 0097 §1: system.rk files.bucket, endpoint, access_key and secret_key are never read."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("files"), dict):
+        return
+    p, f = sysdoc[0], sysdoc[1]["files"]
+    for key in ("bucket", "endpoint", "access_key", "secret_key"):
+        if f.get(key) not in (None, ""):
+            rep.add("warning", p, f"files/{key}", "files_key_unread", f"files.{key} is not read: S3 storage is the operator's setting (RANGKA_FILES_DRIVER=s3 and RANGKA_S3_*); remove it (contract 0097 §1)")
+
+
 NOMINATIM_PUBLIC = "nominatim.openstreetmap.org"
 
 
@@ -4060,6 +4070,7 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
     check_two_factor_roles(rep, sdocs.get("system.rk"), apps)
     check_notify_email(rep, sdocs.get("system.rk"))
     check_oauth_apps(rep, sdocs.get("system.rk"), conns)
+    check_files_unread_keys(rep, sdocs.get("system.rk"))
     check_maps(rep, sdocs.get("system.rk"))
     check_webhooks(rep, sdocs.get("system.rk"), allmodels, apps)
     themes = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("themes/")}

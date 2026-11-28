@@ -70,10 +70,17 @@ var archiveRe = regexp.MustCompile(`^rangka-(.+)-([0-9]{8}-[0-9]{6})\.tar\.gz$`)
 // scope (review 18.14a M1).
 const WholeMarker = "_all"
 
+// underscoreOrg prefixes the archive scope of an existing org whose id starts with "_".
+const underscoreOrg = "_o."
+
 // ArchiveName is the bucket name of an archive of org ("" = the whole database) taken at t.
 func ArchiveName(org string, t time.Time) string {
-	if org == "" {
+	switch {
+	case org == "":
 		org = WholeMarker
+	case strings.HasPrefix(org, "_"):
+		// an org created before "_" ids were reserved keeps working (review 18.14a N4): its scope is "_o." + id
+		org = underscoreOrg + org
 	}
 	return fmt.Sprintf("rangka-%s-%s.tar.gz", org, t.UTC().Format("20060102-150405"))
 }
@@ -87,6 +94,12 @@ func parseArchive(name string) (Archive, bool) {
 	at, err := time.Parse("20060102-150405", m[2])
 	if err != nil {
 		return Archive{}, false
+	}
+	if org, ok := strings.CutPrefix(m[1], underscoreOrg); ok {
+		if !strings.HasPrefix(org, "_") {
+			return Archive{}, false // only "_…" ids are written this way, so each org has one name
+		}
+		return Archive{Name: name, Org: org, At: at}, true
 	}
 	if strings.HasPrefix(m[1], "_") && m[1] != WholeMarker {
 		return Archive{}, false

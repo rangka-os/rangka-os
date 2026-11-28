@@ -374,3 +374,46 @@ func TestS3RetentionAllCollision(t *testing.T) {
 		t.Fatal("an org backup under the whole-database name")
 	}
 }
+
+// an existing org whose id starts with "_" can still back up to the bucket, in its own scope (review 18.14a N4)
+func TestS3UnderscoreOrgScope(t *testing.T) {
+	ctx := context.Background()
+	srv := s3test.New(t, "files", "backups")
+	tg := s3target(t, srv)
+	now := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
+	for _, org := range []string{"_x", "_all", "_o.x"} {
+		n := backup.ArchiveName(org, now)
+		if n == backup.ArchiveName("", now) {
+			t.Fatalf("%s collides with the whole database", org)
+		}
+		srv.SetObject("backups", "backups/"+n, []byte("org"))
+		srv.SetObject("backups", "backups/"+backup.ArchiveName(org, now.Add(-time.Hour)), []byte("old"))
+	}
+	srv.SetObject("backups", "backups/"+backup.ArchiveName("", now), []byte("db"))
+	srv.SetObject("backups", "backups/rangka-_o.plain-20261128-020000.tar.gz", []byte("?")) // never written
+	list, err := tg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, a := range list {
+		if a.Whole {
+			seen[""]++
+		} else {
+			seen[a.Org]++
+		}
+	}
+	if seen["_x"] != 2 || seen["_all"] != 2 || seen["_o.x"] != 2 || seen[""] != 1 || seen["plain"] != 0 {
+		t.Fatalf("scopes %v", seen)
+	}
+	del, err := tg.Retain(ctx, "_all", 1, 0, now, backup.ArchiveName("_all", now))
+	if err != nil || len(del) != 1 {
+		t.Fatalf("retain _all: %v %v", del, err)
+	}
+	if _, ok := srv.Object("backups", "backups/"+backup.ArchiveName("", now)); !ok {
+		t.Fatal("org _all's retention deleted the whole-database archive")
+	}
+	if _, _, err := tg.Write(ctx, nil, backup.ArchiveName("_x", now), backup.Options{Org: "_y"}, 5); err == nil {
+		t.Fatal("a name of another scope")
+	}
+}

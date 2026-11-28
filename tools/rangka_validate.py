@@ -3081,7 +3081,7 @@ def webhook_url_problem(u):
 def webhook_event_problem(ev, models):
     bad = f'event "{ev}" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>'
     if ev.startswith("custom:"):
-        return "" if WEBHOOK_NAME.match(ev[len("custom:"):]) else bad
+        return "" if WEBHOOK_NAME.fullmatch(ev[len("custom:"):]) else bad
     i = ev.rfind(".")
     if i <= 0:
         return bad

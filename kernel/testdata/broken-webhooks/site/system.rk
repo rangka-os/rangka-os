@@ -18,7 +18,7 @@ webhooks:
     role: owner
   - name: localhost
     url: https://api.localhost:8080/x
-    events: [deal.created]
+    events: [deal.created, "custom:abc\n"]
     role: owner
   - name: rahasia_di_url
     url: https://wms.contoh.id/${WMS_TOKEN}

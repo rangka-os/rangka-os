@@ -17,8 +17,10 @@
 ../../broken-webhooks/site/system.rk:14:13  error  webhook_filter_invalid  webhooks/1/filter  filter calls size(): webhook filters allow no function or method calls (contract 0092 §5)
 ../../broken-webhooks/site/system.rk:16:10  error  webhook_url_invalid  webhooks/2/url  webhook url must name a DNS host, not an IP address (contract 0092 §1)
 ../../broken-webhooks/site/system.rk:20:10  error  webhook_url_invalid  webhooks/3/url  webhook url must not point at localhost (contract 0092 §1)
+../../broken-webhooks/site/system.rk:21:28  error  webhook_event_unknown  webhooks/3/events/1  event "custom:abc
+" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>
 ../../broken-webhooks/site/system.rk:24:10  error  webhook_url_invalid  webhooks/4/url  webhook url must not hold ${VAR}: every member can read it, and the body is signed instead (contract 0092 §1)
 ../../broken-webhooks/site/system.rk:28:10  error  webhook_url_invalid  webhooks/5/url  webhook url must not have a fragment (#...) (contract 0092 §1)
 ../../broken-webhooks/site/system.rk:32:10  error  webhook_url_invalid  webhooks/6/url  webhook url must name a DNS host, not an IP address (contract 0092 §1)
 
-22 error(s), 0 warning(s)
+23 error(s), 0 warning(s)

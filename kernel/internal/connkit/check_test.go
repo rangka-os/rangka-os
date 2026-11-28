@@ -206,10 +206,10 @@ actions:
 		"get_status.json":         `{"state": "paid"}`,
 		"get_status_pending.json": `{"state": "pending"}`,
 		"expect.json":             `{"get_status_pending.json": {"state": "pending"}}`,
-		"order.json":           `{"id": 1}`,
-		"order_settled.json":   `{"net": 5}`,
-		"order_settled_x.json": `{"net": 6}`,
-		"notes.json":           `{}`,
+		"order.json":              `{"id": 1}`,
+		"order_settled.json":      `{"net": 5}`,
+		"order_settled_x.json":    `{"net": 6}`,
+		"notes.json":              `{}`,
 	})
 	res := run(t, dir, TestOptions{})
 	wantFailures(t, res)

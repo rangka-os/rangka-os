@@ -36,7 +36,7 @@ func TestBuildSOAP11(t *testing.T) {
 		t.Fatalf("headers: %q %q", got.contentType, got.soapAction)
 	}
 	// the escaped value reads back as the text that was put in
-	body, fault, err := readSOAP(got.body)
+	body, fault, err := readSOAP(got.body, soap11NS)
 	if err != nil || fault != nil {
 		t.Fatal(err, fault)
 	}
@@ -168,5 +168,45 @@ func TestSOAPAnswer(t *testing.T) {
 	}
 	if _, cerr = readAnswer(map[string]any{"response": "xml"}, 200, []byte(`<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>`), nil, "c.a"); cerr == nil || cerr.Code != "response_xml" {
 		t.Fatalf("doctype answer: %#v", cerr)
+	}
+}
+
+// Review L1: Envelope, Body and Fault are matched in the SOAP namespace; one Body; a vendor's own Fault element is data.
+func TestSOAPNamespaceAnchoring(t *testing.T) {
+	a := map[string]any{"response": "soap"}
+	env := func(inner string) string {
+		return `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">` + inner + `</s:Envelope>`
+	}
+	// a Fault of another namespace in Body is an answer, not a fault
+	v, cerr := readAnswer(a, 200, []byte(env(`<s:Body><v:Fault xmlns:v="urn:vendor"><Why>none</Why></v:Fault></s:Body>`)), nil, "c.a")
+	if cerr != nil || v.(map[string]any)["Fault"].(map[string]any)["Why"] != "none" {
+		t.Fatalf("vendor Fault element: %v %#v", v, cerr)
+	}
+	// an Envelope outside the SOAP namespaces is not SOAP
+	if _, cerr = readAnswer(a, 200, []byte(`<Envelope xmlns="urn:not-soap"><Body><x/></Body></Envelope>`), nil, "c.a"); cerr == nil || cerr.Code != "response_xml" {
+		t.Fatalf("foreign Envelope: %#v", cerr)
+	}
+	// two Bodies are refused (a fault in the first cannot be hidden by the second)
+	two := env(`<s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>no</faultstring></s:Fault></s:Body><s:Body><ok/></s:Body>`)
+	if _, cerr = readAnswer(a, 200, []byte(two), nil, "c.a"); cerr == nil || cerr.Code != "response_xml" {
+		t.Fatalf("two Bodies: %#v", cerr)
+	}
+	// a Body in another namespace does not count
+	if _, cerr = readAnswer(a, 200, []byte(env(`<Body><ok/></Body>`)), nil, "c.a"); cerr == nil || cerr.Code != "response_xml" {
+		t.Fatalf("unqualified Body: %#v", cerr)
+	}
+	// a fault nested in data or in the Header is not a fault
+	if _, cerr = readAnswer(a, 200, []byte(env(`<s:Header><s:Fault/></s:Header><s:Body><r><s:Fault/></r></s:Body>`)), nil, "c.a"); cerr != nil {
+		t.Fatalf("nested Fault: %#v", cerr)
+	}
+	// an action that declares SOAP 1.1 refuses a 1.2 envelope
+	declared := map[string]any{"request": map[string]any{"soap": map[string]any{"body": "<a/>"}}}
+	f12 := `<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"><e:Body><ok/></e:Body></e:Envelope>`
+	if _, cerr = readAnswer(declared, 200, []byte(f12), nil, "c.a"); cerr == nil || cerr.Code != "response_xml" {
+		t.Fatalf("1.2 answer to a 1.1 action: %#v", cerr)
+	}
+	declared["request"].(map[string]any)["soap"].(map[string]any)["version"] = 1.2
+	if _, cerr = readAnswer(declared, 200, []byte(f12), nil, "c.a"); cerr != nil {
+		t.Fatalf("1.2 answer to a 1.2 action: %#v", cerr)
 	}
 }

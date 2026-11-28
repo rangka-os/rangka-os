@@ -199,18 +199,27 @@ func (f *soapFault) message() string {
 	return cut(m)
 }
 
-// readSOAP reads an envelope: the map of Body's child elements, or its Fault (contract 0093 §3).
-func readSOAP(raw []byte) (map[string]any, *soapFault, error) {
+// readSOAP reads an envelope: the map of Body's child elements, or its Fault (contract 0093 §3). Envelope, Body and
+// Fault must be in a SOAP envelope namespace (want, when the action declares its version, else 1.1 or 1.2); there is
+// exactly one Body, and a Fault counts only as a direct child of it.
+func readSOAP(raw []byte, want string) (map[string]any, *soapFault, error) {
 	root, err := readXMLTree(raw)
 	if err != nil {
 		return nil, nil, err
 	}
-	if root.name != "Envelope" {
-		return nil, nil, xmlErr("the answer is not a SOAP envelope (root %s)", root.name)
+	if root.name != "Envelope" || (root.space != soap11NS && root.space != soap12NS) {
+		return nil, nil, xmlErr("the answer is not a SOAP envelope (root %s in %q)", root.name, root.space)
 	}
+	if want != "" && root.space != want {
+		return nil, nil, xmlErr("the answer is a SOAP envelope of another version (%s)", root.space)
+	}
+	ns := root.space
 	var body *xmlNode
 	for _, c := range root.children {
-		if c.name == "Body" {
+		if c.name == "Body" && c.space == ns {
+			if body != nil {
+				return nil, nil, xmlErr("the SOAP envelope has more than one Body")
+			}
 			body = c
 		}
 	}
@@ -218,7 +227,7 @@ func readSOAP(raw []byte) (map[string]any, *soapFault, error) {
 		return nil, nil, xmlErr("the SOAP envelope has no Body")
 	}
 	for _, c := range body.children {
-		if c.name == "Fault" {
+		if c.name == "Fault" && c.space == ns {
 			return nil, faultOf(c), nil
 		}
 	}
@@ -227,6 +236,18 @@ func readSOAP(raw []byte) (map[string]any, *soapFault, error) {
 		out = v
 	}
 	return out, nil, nil
+}
+
+// soapNS is the envelope namespace an action declares (request.soap.version), "" when it only says response: soap.
+func soapNS(a map[string]any) string {
+	sp := meta.AsMap(meta.AsMap(a["request"])["soap"])
+	if sp == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(fmt.Sprint(orDefaultAny(sp["version"], "1.1"))); v == "1.2" {
+		return soap12NS
+	}
+	return soap11NS
 }
 
 func child(n *xmlNode, name string) *xmlNode {

@@ -352,7 +352,7 @@ func readAnswer(a map[string]any, status int, raw []byte, scrub *Scrubber, name 
 	format, lists := responseSpec(a)
 	ok := status >= 200 && status <= 299
 	if format == "soap" && len(bytes.TrimSpace(raw)) > 0 {
-		body, fault, err := readSOAP(raw)
+		body, fault, err := readSOAP(raw, soapNS(a))
 		if fault != nil {
 			return nil, &CallError{Status: status, Code: "soap_fault", Retryable: fault.retryable(a), Message: scrub.String(fault.message())}
 		}

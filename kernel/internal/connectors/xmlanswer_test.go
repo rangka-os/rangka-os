@@ -142,3 +142,18 @@ func TestResponseSpec(t *testing.T) {
 		}
 	}
 }
+
+// Review L2: one leading UTF-8 BOM is accepted, before the declaration or the root; a BOM elsewhere is not.
+func TestParseXMLByteOrderMark(t *testing.T) {
+	for _, doc := range []string{"\xEF\xBB\xBF<a>x</a>", "\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?><a>x</a>"} {
+		if got, err := parseXML([]byte(doc)); err != nil || got["a"] != "x" {
+			t.Fatalf("%q: %v %v", doc, got, err)
+		}
+	}
+	if _, err := parseXML([]byte("\xEF\xBB\xBF\xEF\xBB\xBF<a/>")); err == nil {
+		t.Fatal("a second BOM is text outside the root")
+	}
+	if _, err := parseXML([]byte("\xEF\xBB\xBF<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>")); !errors.Is(err, ErrResponseXML) {
+		t.Fatalf("a BOM does not get a DOCTYPE through: %v", err)
+	}
+}

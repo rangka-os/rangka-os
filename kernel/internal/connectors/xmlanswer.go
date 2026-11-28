@@ -30,6 +30,7 @@ const xsiNS = "http://www.w3.org/2001/XMLSchema-instance"
 
 type xmlNode struct {
 	name     string
+	space    string // the element's namespace URI (SOAP checks its envelope by it)
 	attrs    [][2]string
 	children []*xmlNode
 	text     strings.Builder
@@ -51,6 +52,7 @@ func xmlErr(format string, args ...any) error {
 
 // readXMLTree parses raw into a tree, refusing declarations, deep or large documents and unknown encodings.
 func readXMLTree(raw []byte) (*xmlNode, error) {
+	raw = bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF")) // a UTF-8 byte order mark (some SOAP stacks send one)
 	d := xml.NewDecoder(bytes.NewReader(raw))
 	d.Strict = true
 	d.Entity = nil // only the five predefined entities and character references
@@ -76,7 +78,7 @@ func readXMLTree(raw []byte) (*xmlNode, error) {
 			if len(stack) >= xmlMaxDepth {
 				return nil, xmlErr("nested deeper than %d levels", xmlMaxDepth)
 			}
-			n := &xmlNode{name: t.Name.Local}
+			n := &xmlNode{name: t.Name.Local, space: t.Name.Space}
 			nodes++
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {

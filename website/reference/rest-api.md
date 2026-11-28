@@ -224,6 +224,23 @@ can read its record and who work at its outlet. Session or token of the person; 
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 
+### Push devices
+
+The person's own devices for push notifications ([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)):
+a flow's `notify` step with `channel: push` reaches every device of each person who gets the notice. Session or
+token of the person; a `members:write` token gets 403 `scope_limited`. No route takes a user id: nobody reads or
+removes another person's devices, and a device belongs to one organisation.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me/push` | `{enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices: [{id, kind, platform, label, host, created_at, last_used_at, failing}]}`; `public_key` is the VAPID key for `pushManager.subscribe` |
+| POST | `/me/push/devices` | `{kind: "webpush", endpoint, keys: {p256dh, auth}, label?}` or `{kind: "fcm", token, platform: android\|ios\|web, label?}` → 201 new, 200 known. 400 `bad_endpoint` (not https, not a known push service, not a public address) or `bad_subscription`; 409 `push_unavailable` when the server has no push configured; 429 past 10 in a burst, then one a minute |
+| POST | `/me/push/devices/remove` | `{endpoint}` or `{token}` → `{removed}`: a browser forgets its own subscription |
+| DELETE | `/me/push/devices/{id}` | 204; 404 for an id that is not the caller's in this organisation |
+
+At most 10 devices per person per organisation (a new one replaces the least recently used). The same browser
+subscribed by another member of the organisation moves to them.
+
 ## Imports
 
 Spreadsheet imports declared in `imports/<name>.rk` (contract 0012). `GET /meta` lists them under `imports`.

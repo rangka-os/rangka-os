@@ -129,7 +129,8 @@ approvals:
 | --- | --- | --- |
 | In-app inbox | `notify:` step to a role, `owner`, a user record variable | always; the bell in the top bar (contract 0066) |
 | Email to members | same step; mailed when `notify.email` is `smtp` or the host mails | `channel: email` turns mail on by default for that notice; people change it in Pengaturan → Notifikasi |
-| WhatsApp, push, SMS | `channel: whatsapp`/`push` only log today | real WhatsApp needs a connector `call:` (check `rangka_catalogue`, `connectors_run`) |
+| Push to phones and browsers | same step with `channel: push`: the inbox notice, plus a push to every device of each person who gets it | only where the operator set push up (`/system/status` `capabilities.notify.push.ok`); people turn it on per device in the account menu. Not configured: the step stays on the log, the inbox still works (contract 0098) |
+| WhatsApp, SMS | `channel: whatsapp` only logs today | real WhatsApp needs a connector `call:` (check `rangka_catalogue`, `connectors_run`) |
 | Customer messages | a person sends (print "Pesan tagihan WA") or a connector action | never a notice: notices go to members only |
 | Another system the business runs (warehouse, accounting, a script) | an outbound webhook the owner makes in Console → Webhook keluar, or `webhooks:` in `system.rk`; a flow adds a custom event with `emit:` | contract 0092; see below |
 
@@ -143,6 +144,10 @@ approvals:
   (`notice_personal_field`): details stay behind the link.
 - Prefer `channel: in_app` on frequent or per-record notices: on an SMTP kernel `channel: email` also queues an
   older direct mail on every run, without the dedupe id.
+- `channel: push` is for what someone must act on soon (an approval, a stuck payment, stock gone negative), not for
+  digests: it buzzes a phone. The push carries the title and text (cut to 80 and 300 characters) and opens the
+  notice's link; the same `id:` never pushes twice. Keys are the operator's, never in `system.rk`: do not add
+  `notify.push` credentials to a change set.
 
 **Outbound webhooks (contract 0092).** When the owner wants another system told about records ("kirim faktur yang
 diajukan ke sistem gudang"), no connector and no flow is needed: the owner makes a webhook in Console → Webhook keluar

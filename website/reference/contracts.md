@@ -62,6 +62,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0090](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0090-connector-oauth-consent.md) | Connector OAuth consent: app registry and the authorization code flow | proposed |
 | [0095](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0095-connector-edi.md) | Connector EDI: EDIFACT and X12 messages as a payload format | proposed |
 | [0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md) | S3-compatible storage for attachments and backups | proposed |
+| [0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md) | Push notifications (Web Push and FCM) with per-device subscriptions | proposed |
 
 The base contract (v0) follows.
 

@@ -88,6 +88,7 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 | `internal/backup` | `rangka backup` and `rangka restore`: native `COPY` of every table plus site, apps, modules, connectors and files, with checksums; archives in an S3 bucket with retention (contract 0097). |
 | `internal/s3` | A small SigV4 S3 client (signed payloads, multipart, ranged GET, list) for the s3 files driver and S3 backups; `s3test` is an in-process S3 server for tests. |
 | `internal/mail` (notify) | `mail.NotifyDriver` / `mail.NotifyConfig` read `system.rk notify.email` for `mail.Send`; `notify_email` jobs send flow notifications with it. |
+| `internal/push` | Push notifications (contract 0098): Web Push with RFC 8291 encryption and VAPID, FCM HTTP v1, payload limits, retries; `notice_push` jobs send with it. |
 | `internal/files` | Blob store for attachments: content-addressed per org, on local disk or in an S3-compatible bucket; `Migrate` moves blobs between the two. |
 | `internal/imports` | CSV/XLSX imports: read, map, preview, commit (contract 0012). |
 | `internal/docprint` | Print formats to HTML, and to PDF through headless Chromium (contract 0008). |
@@ -120,6 +121,7 @@ rangka rollback
 rangka purge <name> --confirm <name> | purge --changeset <id>
 rangka packages list|verify|fetch|gc
 rangka package build|sign
+rangka push keys
 rangka version
 ```
 
@@ -174,7 +176,9 @@ table, site, apps, uploads) and `restore` rebuilds it into an empty database and
   prototype's numbers for the seed data (`testdata/prototype-dashboards.json`, `make proto-expected`).
   Dashboards with `cache:` are cached per org and period and dropped on any write.
 * Flows: `find`, `find_all`, `create`/`update` (with `set:`), `notify` (log driver; `channel: email` queues
-  one `notify_email` job per member address when `system.rk` `notify.email` sets `driver: smtp`, `internal/mail`), `call` (recorded; no
+  one `notify_email` job per member address when `system.rk` `notify.email` sets `driver: smtp`, `internal/mail`;
+  `channel: push` queues one `notice_push` job per recipient of the notice when the operator set the
+  `RANGKA_VAPID_*` or `RANGKA_FCM_CREDENTIALS` variables, `internal/push`, contract 0098), `call` (recorded; no
   connector runtime yet), `if`/`then`/`else`, `wait` (queues the rest), `approve` (the rest waits for a decision),
   each with `if:`/`as:`.
 * Document approvals (contract 0007): a `submit`, `cancel` or action that matches a model's approval policy answers

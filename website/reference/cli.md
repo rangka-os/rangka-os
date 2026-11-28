@@ -357,6 +357,39 @@ RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca
   `s3:AbortMultipartUpload` on the prefix (plus `kms:GenerateDataKey` and `kms:Decrypt` with SSE-KMS). On
   Cloudflare R2 leave `RANGKA_S3_SSE` unset: R2 encrypts every object itself.
 
+## Push notifications
+
+A flow's `notify` step with `channel: push` reaches people's phones and browsers when the operator configures push
+([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)). The
+credentials are environment variables of `rangka serve` only: never `system.rk`, never the database, never a backup.
+
+```bash
+rangka push keys
+# RANGKA_VAPID_PUBLIC_KEY=BOr...   (browsers subscribe with it)
+# RANGKA_VAPID_PRIVATE_KEY=x3N...  (keep it secret)
+```
+
+Put both lines in the server's environment with `RANGKA_VAPID_SUBJECT` (a `mailto:` address or `https:` URL push
+services may contact) and restart. For native apps (Android, iOS through FCM) also set `RANGKA_FCM_CREDENTIALS` to a
+Firebase service account JSON file (or the JSON itself). Either transport works alone.
+
+- People turn push on in the web app's account menu ("Nyalakan notifikasi"); each device is listed under their own
+  account and organisation (`GET /api/v1/me/push`). At most 10 devices per person per organisation.
+- Each person who gets the notice gets one `notice_push` job; it sends to their devices with Web Push (RFC 8030,
+  payload encrypted per RFC 8291, VAPID per RFC 8292) or FCM HTTP v1. A device the push service no longer knows (404
+  or 410, FCM `UNREGISTERED`) is deleted; 429 and 5xx are retried up to 3 times per device, honouring
+  `Retry-After` up to 30 s. At most 50 people are pushed per notice.
+- Payloads are `{title, body, url, tag, severity}`: title at most 80 characters, body 300, the whole JSON at most
+  3993 bytes (the 4 KB Web Push limit after encryption); the body is cut first.
+- Web Push endpoints come from browsers, so the kernel only sends to public addresses (whatever
+  `RANGKA_CONNECTOR_EGRESS` says; `RANGKA_CONNECTOR_EGRESS_ALLOW` still applies) and only to the known push services:
+  `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `push.services.mozilla.com`, `notify.windows.com`,
+  `push.apple.com` and their subdomains. `RANGKA_PUSH_ENDPOINT_HOSTS` replaces the list (comma separated) or turns
+  it off (`any`).
+- A new key pair invalidates every browser subscription: people turn notifications on again.
+- `system.rk` `notify.push` `enabled: false` or `driver: log` keeps a site's push steps on the log. `/system/status`
+  `capabilities.notify.push` says whether push works, why not, and counts devices and the last day's sends.
+
 ## Permissions
 
 Model `permissions:` are enforced in REST, MCP, SSE, print, attachments and the flows people start. Actions are the
@@ -454,6 +487,9 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_MASTER_KEY`, `RANGKA_MASTER_KEY_FILE` | none: the key-encryption key of the `db` secrets driver (base64 of 32 bytes, from `rangka keygen`), or a file that holds it. Unset: the kernel starts and refuses to store secrets |
 | `RANGKA_MASTER_KEY_VAULT` | none: the name of a Vault transit key that wraps the `db` driver's data keys instead (the key stays in Vault) |
 | `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE` | none: the Vault server of the `vault` secrets driver and of `RANGKA_MASTER_KEY_VAULT` |
+| `RANGKA_VAPID_PUBLIC_KEY`, `RANGKA_VAPID_PRIVATE_KEY`, `RANGKA_VAPID_SUBJECT` | none: Web Push ([push notifications](#push-notifications)); `rangka push keys` prints a pair. `RANGKA_VAPID_PRIVATE_KEY_FILE` reads the private key from a file |
+| `RANGKA_FCM_CREDENTIALS`, `RANGKA_FCM_PROJECT` | none: FCM for native apps: a service account JSON file path (or the JSON), and the project when it is not the file's `project_id` |
+| `RANGKA_PUSH_ENDPOINT_HOSTS` | none: the push services a browser subscription may name (default the known ones; `any` for no list) |
 | `RANGKA_CHROMIUM`, `RANGKA_PDF_CONCURRENCY` | none: the browser for PDF print (`off` disables PDF) and how many run at once (default 2) |
 
 Makefile shortcuts in `kernel/`: `make build`, `make test` (throwaway Postgres), `make test-unit` (no database),

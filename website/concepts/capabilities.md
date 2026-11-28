@@ -14,7 +14,7 @@ files:     {driver: local, path: ./data/files, max_upload_mb: 20}   # S3: RANGKA
 search:    {driver: postgres, vectors: false}
 notify:
   email:    {driver: smtp, host: '${SMTP_HOST}', from: Kopi Senja <halo@kopisenja.id>}
-  push:     {driver: fcm, project: '${FCM_PROJECT}'}
+  push:     {enabled: true}                         # keys from the server's environment (RANGKA_VAPID_*, RANGKA_FCM_*)
   whatsapp: {enabled: true, connector: whatsapp_business}
 auth:
   issuer: https://kopisenja.rangka.cloud
@@ -33,6 +33,7 @@ audit:     {enabled: true, retention_days: 365}
 | `queue: {retries: 3}` on an action | Returns 202 and runs it in the background with retries | queue |
 | `cache: 5m` on a dashboard | Reuses computed results per organisation and period, dropped on any write | cache |
 | `notify:` step in a flow | Puts a notice in the app's notifications of the people it names; mails it with `notify.email` `driver: smtp` (`host`, `port` 587 STARTTLS or 465 TLS, `username`, `password` as `${ENV}`, `from`) when no host runs the kernel; a hosted kernel leaves mail to the host ([contract 0066](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0066-kernel-notices.md)) | notify |
+| `notify:` step with `channel: push` | Also pushes the notice to the phones and browsers of the people who get it (Web Push, FCM), when the operator set the push keys ([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)) | notify |
 
 ## Drivers, transports and connectors
 
@@ -42,6 +43,14 @@ audit:     {enabled: true, retention_days: 365}
   services (WhatsApp, QRIS, marketplaces) — see [Connectors](/ecosystem/connectors).
 
 ## Secrets
+
+### Push notifications
+
+Push credentials are not `system.rk` keys: the operator sets them in the server's environment
+(`RANGKA_VAPID_PUBLIC_KEY`, `RANGKA_VAPID_PRIVATE_KEY`, `RANGKA_VAPID_SUBJECT` for browsers and installed apps,
+`RANGKA_FCM_CREDENTIALS` for native apps; `rangka push keys` makes a VAPID pair). A site can only switch push off
+with `notify.push: {enabled: false}` or `driver: log`; `project` and `credentials` are never read. See
+[the CLI reference](/reference/cli#push-notifications).
 
 ### Email over SMTP
 

@@ -384,3 +384,18 @@ actions:
 	})
 	wantFailures(t, run(t, dir, TestOptions{}))
 }
+
+func TestResultRecordsValues(t *testing.T) {
+	dir := connector(t, poll, map[string]string{
+		"sold_body.json":  `{"sales": [{"id": 1}, {"id": 2}]}`,
+		"list_sales.json": `{"nodata": 1}`,
+	})
+	res := run(t, dir, TestOptions{})
+	if len(res.Fixtures) != 2 || res.Fixtures[0].File != "sold_body.json" || len(res.Fixtures[0].Events) != 2 ||
+		res.Fixtures[0].Events[1].Values["id"] != float64(2) {
+		t.Fatalf("fixtures %+v", res.Fixtures)
+	}
+	if e := res.Fixtures[1].Events[0].Errors["sales"]; !strings.Contains(e, "undeclared reference to 'data'") {
+		t.Fatalf("errors %+v", res.Fixtures[1])
+	}
+}

@@ -33,6 +33,36 @@ type Result struct {
 	Failures []string  `json:"failures"`
 	Warnings []string  `json:"warnings"`
 	Requests []Request `json:"requests"`
+	// Fixtures are what each fixture evaluated to, in file order
+	Fixtures []Fixture `json:"fixtures"`
+}
+
+// Fixture is one fixture file evaluated for a trigger or an action.
+type Fixture struct {
+	File   string        `json:"file"`
+	Unit   string        `json:"unit"` // trigger <name> or action <name>
+	Events []EventResult `json:"events"`
+}
+
+// EventResult is one event (or an action's output): its values, and the error of each expression that failed.
+type EventResult struct {
+	Values map[string]any    `json:"values"`
+	Errors map[string]string `json:"errors,omitempty"`
+}
+
+func (r *Result) record(file, unit string, values map[string]any, errs map[string]error) {
+	ev := EventResult{Values: values}
+	if len(errs) > 0 {
+		ev.Errors = map[string]string{}
+		for k, e := range errs {
+			ev.Errors[k] = e.Error()
+		}
+	}
+	if n := len(r.Fixtures); n > 0 && r.Fixtures[n-1].File == file && r.Fixtures[n-1].Unit == unit {
+		r.Fixtures[n-1].Events = append(r.Fixtures[n-1].Events, ev)
+		return
+	}
+	r.Fixtures = append(r.Fixtures, Fixture{File: file, Unit: unit, Events: []EventResult{ev}})
 }
 
 // Request is an action's request as the kernel would send it, with placeholder keys and inputs, secrets masked.
@@ -61,7 +91,7 @@ func Test(dir string, o TestOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Name: l.Name, Dir: l.Dir, Failures: []string{}, Warnings: []string{}, Requests: []Request{}}
+	res := &Result{Name: l.Name, Dir: l.Dir, Failures: []string{}, Warnings: []string{}, Requests: []Request{}, Fixtures: []Fixture{}}
 	for _, it := range l.Problems {
 		msg := fmt.Sprintf("%s:%s %s %s: %s", it.File, it.Pos, it.Code, it.Where, it.Message)
 		if it.Level == "error" {
@@ -372,6 +402,9 @@ func checkTrigger(t unit, confirmAction string, confirmOutputs map[string]bool, 
 	} else {
 		events = connectors.Events(t.def, body, extra)
 	}
+	for _, ev := range events {
+		res.record(file, "trigger "+t.name, ev.Values, ev.Errs)
+	}
 	switch w := want.(type) {
 	case nil:
 		for i, ev := range events {
@@ -433,6 +466,7 @@ func checkAction(a unit, file string, doc, want any, res *Result) {
 		parsed = r
 	}
 	out, errs := connectors.MapOutputChecked(a.def, parsed, httpMeta)
+	res.record(file, "action "+a.name, out, errs)
 	pin, isMap := want.(map[string]any)
 	if want != nil && !isMap {
 		res.Checks++

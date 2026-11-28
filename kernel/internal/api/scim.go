@@ -202,7 +202,8 @@ const scimUserCols = `u.id, u.email, u.full_name, coalesce(m.role, x.role, ''), 
 const scimUserFrom = ` from rk_users u
 	left join rk_members m on m.user_id = u.id and m.org_id = $1
 	left join rk_scim_users x on x.user_id = u.id and x.org_id = $1
-	where ((m.user_id is not null and m.role <> 'owner') or (m.user_id is null and x.user_id is not null))`
+	where ((m.user_id is not null and m.role <> 'owner') or (m.user_id is null and x.user_id is not null))
+	and (x.user_id is not null or not exists (select 1 from rk_members o where o.user_id = u.id and o.org_id <> $1))`
 
 func scanSCIMUser(row []any) *scimUser {
 	u := &scimUser{id: row[0].(int64), email: row[1].(string), fullName: row[2].(string), role: row[3].(string), member: row[4].(bool),
@@ -461,6 +462,22 @@ func (s *Server) scimSave(ctx context.Context, c *scimCaller, uid int64, in *sci
 			}
 			if len(res.Rows) > 0 {
 				return &memberError{http.StatusConflict, "email_taken", "Pengguna dengan e-mail ini sudah ada di usaha ini."}
+			}
+		}
+		if uid != 0 && current != nil {
+			// a person another organisation also holds (they joined it after SCIM provisioned them) keeps their
+			// account: SCIM neither renames nor brings them back (contract 0096 §5.4)
+			res, err := tx.Query(ctx, "select 1 from rk_members where user_id = $1 and org_id <> $2 limit 1", uid, c.org)
+			if err != nil {
+				return err
+			}
+			if len(res.Rows) > 0 {
+				if !strings.EqualFold(userName, current.userName) || email != current.email {
+					return &memberError{http.StatusConflict, "account_elsewhere", "Pengguna ini juga anggota usaha lain; userName dan e-mailnya tidak bisa diubah lewat SCIM usaha ini."}
+				}
+				if active && !current.member {
+					return &memberError{http.StatusConflict, "account_elsewhere", "Pengguna ini sudah bergabung di usaha lain; tidak bisa diaktifkan lagi lewat SCIM usaha ini."}
+				}
 			}
 		}
 		data := map[string]any{"via": "scim", "token": c.token}

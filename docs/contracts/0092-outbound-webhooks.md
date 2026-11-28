@@ -88,7 +88,7 @@ The request body (UTF-8 JSON, `Content-Type: application/json`):
   equals the `webhook-id` header. Receivers drop an id they have processed.
 - `timestamp` is when the event happened (the write), not when this attempt was sent.
 - `data.record` is the record as stored after the write (for `deleted`, as it was), with its computed `status`,
-  redacted for the subscription's role (§4). `password` fields are never sent.
+  redacted for the subscription's role (§4). Fields of the legacy `password` type are never sent.
 - A custom event: `"type": "custom:pesanan_siap"`, `"data": {"event": "pesanan_siap", "flow": "<flow>", "values": {...}}`.
 - A test delivery (§9): `"type": "webhook:test"`, `"data": {"test": true}`.
 - **Size.** A body over **256 KiB** is sent with `data.record` (or `data.values`) `null` and `"truncated": true`; the
@@ -165,8 +165,7 @@ as a member with that one role and no outlet limit:
 - `data.record` drops every field hidden from that role (`hidden_for`, 0027), in table rows too;
 - the filter (§5) sees the record as redacted, so a filter cannot probe a hidden field.
 
-`owner` sends every field. The Console preselects the least role that can read the chosen models, never `owner`, and
-says what `owner` means. Custom events (§6) carry what the flow author put in `values:`; the change set that adds the
+`owner` sends every field. The Console preselects a role other than `owner` and says what `owner` means. Custom events (§6) carry what the flow author put in `values:`; the change set that adds the
 step is high risk for that reason (§11).
 
 ### 5. Filter
@@ -242,7 +241,7 @@ Only the org's owner reaches these routes, by session or by an API token of an o
 
 A subscription: `{id, source: api|site, name, label, url (query values ***), events, filter, role, rate_per_minute,
 enabled, active, disabled_reason, consecutive_failures, secret: {set, created_at, previous_valid_until}, last_delivery:
-{id, status, at}, created_by, created_at}`. `active` is enabled and has a secret (and, for a declared one, still
+{id, status, at}, created_by, created_at}`, plus `declared` for a `site.<name>` one. `active` is enabled and has a secret (and, for a declared one, still
 declared). Validation errors answer 422 `{errors: [{field, code, message}]}` with the codes of §12.
 
 Every change is audited (`webhook.created`, `webhook.updated`, `webhook.deleted`, `webhook.secret_rotated`,

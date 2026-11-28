@@ -19,13 +19,19 @@
  *                                  to the parent    {type: "rangka:push", op: "state" | "enable" | "disable", id}
  *                                  from the parent  {type: "rangka:push-state", id, state}
  *                                state is "on" | "off" | "blocked" | "unsupported". A parent that does not answer
- *                                within 1.5 s (self-hosted, not framed) leaves push "unsupported": no menu entry.
+ *                                within 1.5 s leaves push "unsupported": no menu entry.
+ *                                A page that is not framed uses its own kernel instead (contract 0098 §5) when
+ *                                start() got the api, the worker is registered, the browser has PushManager and
+ *                                Notification, and GET /api/v1/me/push says enabled with webpush available:
+ *                                enable asks permission, subscribes with the kernel's VAPID key and registers the
+ *                                device; disable unsubscribes and removes it. Otherwise "unsupported".
  *
  * The worker is not registered inside a frame (Rangka Cloud embeds the app; the outer page owns that origin's
  * install), without navigator.serviceWorker (plain HTTP on a LAN address, old browsers), or when the page asks
  * with ?sw=0 (tests, debugging). Everything still works without it, just not installable or offline.
  *
- * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone, appName.
+ * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone, appName, relayOrigin, pushAnswer,
+ * vapidKey, subscriptionBody, deviceLabel.
  */
 (function (global) {
   "use strict";
@@ -74,8 +80,37 @@
     return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : "Rangka";
   }
 
+  /** The applicationServerKey bytes of a base64url VAPID public key (null when it is not 65 bytes). */
+  function vapidKey(b64) {
+    if (typeof b64 !== "string" || !b64) return null;
+    var s = b64.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var raw;
+    try { raw = global.atob(s); } catch (e) { return null; }
+    if (raw.length !== 65) return null;
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  /** The body of POST /api/v1/me/push/devices from a PushSubscription's toJSON(); null without endpoint and keys. */
+  function subscriptionBody(json, label) {
+    if (!json || typeof json.endpoint !== "string" || !json.keys || !json.keys.p256dh || !json.keys.auth) return null;
+    return { kind: "webpush", endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, label: label || "" };
+  }
+
+  /** What the person sees for this device in their list: "Chrome di Android", "Safari di iPhone", "Firefox di Windows". */
+  function deviceLabel(ua) {
+    ua = String(ua || "");
+    var b = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" :
+      /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+    var o = /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Windows/.test(ua) ? "Windows" :
+      /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+    return o ? b + " di " + o : b;
+  }
+
   RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer,
-    appName: appName };
+    appName: appName, vapidKey: vapidKey, subscriptionBody: subscriptionBody, deviceLabel: deviceLabel };
 
   if (!global.document) return; // loaded by a unit test
 
@@ -107,6 +142,9 @@
   readManifest();
   var pushState = null;
   var pushSeq = 0;
+  var kernel = null; // the app's api (start opts.api): push from this kernel when not framed
+  var swReg = null;  // the worker's registration, once registered
+  var pushKey = "";  // the kernel's VAPID public key
 
   function framed() { try { return global.self !== global.top; } catch (e) { return true; } }
 
@@ -178,8 +216,53 @@
     });
   }
 
+  /** Push from this kernel (contract 0098 §5): only for a page that is not framed and can subscribe itself. */
+  function nativeReady() {
+    return !framed() && !!kernel && !!swReg && !!swReg.pushManager && !!global.PushManager && !!global.Notification;
+  }
+
+  function nativeState() {
+    if (!nativeReady()) return Promise.resolve("unsupported");
+    return kernel.pushInfo().then(function (info) {
+      if (!info || !info.enabled || !info.webpush || !info.webpush.available || !vapidKey(info.webpush.public_key)) return "unsupported";
+      pushKey = info.webpush.public_key;
+      if (global.Notification.permission === "denied") return "blocked";
+      return swReg.pushManager.getSubscription().then(function (sub) { return sub && global.Notification.permission === "granted" ? "on" : "off"; });
+    }, function () { return "unsupported"; });
+  }
+
+  function nativeEnable() {
+    if (!nativeReady() || !pushKey) return nativeState();
+    return Promise.resolve(global.Notification.requestPermission()).then(function (p) {
+      if (p === "denied") return "blocked";
+      if (p !== "granted") return "off";
+      // an old subscription (another VAPID key, a lost device row) is replaced, so the kernel always holds this one
+      return swReg.pushManager.getSubscription().then(function (old) { return old ? old.unsubscribe() : true; }).then(function () {
+        return swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey(pushKey) });
+      }).then(function (sub) {
+        var body = subscriptionBody(sub.toJSON(), deviceLabel(nav.userAgent));
+        if (!body) return sub.unsubscribe().then(function () { return "off"; });
+        return kernel.pushSubscribe(body).then(function () { return "on"; }, function () {
+          return sub.unsubscribe().then(function () { return "off"; }, function () { return "off"; });
+        });
+      });
+    }).then(null, function () { return "off"; });
+  }
+
+  function nativeDisable() {
+    if (!nativeReady()) return Promise.resolve("unsupported");
+    return swReg.pushManager.getSubscription().then(function (sub) {
+      if (!sub) return "off";
+      var ep = sub.endpoint;
+      return sub.unsubscribe().then(function () {
+        return kernel.pushRemove(ep).then(function () { return "off"; }, function () { return "off"; });
+      });
+    }).then(null, function () { return "off"; });
+  }
+
   function pushOp(op) {
-    return relay(op).then(function (st) { pushState = st; changed(); return st; });
+    var run = framed() ? relay(op) : op === "enable" ? nativeEnable() : op === "disable" ? nativeDisable() : nativeState();
+    return run.then(function (st) { pushState = st; changed(); return st; });
   }
 
   var started = false;
@@ -187,10 +270,11 @@
     opts = opts || {};
     listeners.update = opts.onUpdate || null;
     listeners.change = opts.onChange || null;
+    if (opts.api) kernel = opts.api;
     // the app can mount again (sign out, sign in): listeners move to the new mount, the worker registers once
     if (started) { changed(); return; }
     started = true;
-    pushOp("state"); // fills state().push once the parent answers; silent without a parent
+    if (framed()) pushOp("state"); // fills state().push once the parent answers; not framed: after the worker registers
 
     global.addEventListener("beforeinstallprompt", function (e) {
       e.preventDefault(); // our own "Pasang aplikasi" in the account menu asks instead
@@ -208,7 +292,10 @@
       reloading = true;
       global.location.reload();
     });
-    nav.serviceWorker.register("sw.js", { scope: "./" }).then(watch, function () {});
+    nav.serviceWorker.register("sw.js", { scope: "./" }).then(function (reg) {
+      watch(reg);
+      if (reg) { swReg = reg; pushOp("state"); } // push from this kernel needs the registration
+    }, function () {});
   }
 
   function install() {

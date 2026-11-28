@@ -615,6 +615,14 @@
       return api.latest("appearance", function (signal) { return json("PUT", "/api/v1/me/appearance", b, signal); });
     };
 
+    /* ----- push notifications from this kernel (contract 0098 §2): the person's own devices */
+    /** GET /api/v1/me/push → {enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices}. */
+    api.pushInfo = function () { return json("GET", "/api/v1/me/push"); };
+    /** POST /api/v1/me/push/devices {kind: "webpush", endpoint, keys: {p256dh, auth}, label} → the device (201 new, 200 known). */
+    api.pushSubscribe = function (body) { return json("POST", "/api/v1/me/push/devices", body); };
+    /** POST /api/v1/me/push/devices/remove {endpoint} → {removed}: forget this browser's subscription. */
+    api.pushRemove = function (endpoint) { return json("POST", "/api/v1/me/push/devices/remove", { endpoint: endpoint }); };
+
     /* ----- Pengaturan → Tim (contract 0056 §4): the owner's browser session only; 403 for everyone else */
     /** GET /api/v1/team → {managed_by: "kernel" | "host", members: [{user_id, email, full_name, role, outlets, record, access}]}. */
     api.team = function () { return json("GET", "/api/v1/team"); };

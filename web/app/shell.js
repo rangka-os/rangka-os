@@ -1119,6 +1119,7 @@
     useEffect(function () {
       if (!RA.pwa) return;
       RA.pwa.start({
+        api: api, // push from this kernel when the page is not framed by Rangka Cloud (contract 0098 §5)
         onChange: setPwa,
         onUpdate: function () {
           toast("info", "Versi baru tersedia", "Muat ulang untuk memakainya.", { action: "Muat ulang", onAction: RA.pwa.applyUpdate });

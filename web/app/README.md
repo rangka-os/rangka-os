@@ -89,6 +89,11 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
   directory should hold all five icons the page and manifest name (`icons/icon-192.png`, `icon-512.png`,
   `maskable-512.png`, `apple-touch-icon.png`, `favicon.svg`): a missing one falls back to Rangka's, so Android and
   iOS would show different brands.
+- **Push notifications.** Framed by Rangka Cloud, the account menu's "Nyalakan notifikasi" asks the parent (contract
+  0074 §6). Not framed, it uses the kernel (contract 0098 §5) when the operator set the `RANGKA_VAPID_*` variables:
+  the browser asks permission, the worker subscribes with the kernel's key (`GET /api/v1/me/push`), and the device is
+  registered with `POST /api/v1/me/push/devices`; "Matikan notifikasi" unsubscribes and removes it. `sw.js` shows the
+  push and opens its link on click. Without push on the kernel, the menu shows nothing.
 - **Kernel headers.** The kernel serves `sw.js`, the manifest and the page with `Cache-Control: no-cache`.
 - **Adding a file.** A new local file in `index.html` must also go into `PRECACHE` in `sw.js`. `test/sw.test.js`
   fails until it does.
@@ -135,7 +140,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
-| `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour |
+| `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour, push subscription |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |
 | `manifest.webmanifest`, `icons/` | Web app manifest and the Sendi icons (192, 512, maskable, Apple touch) |
 | `outbox.js` | Safe writes for work screens: idempotency keys, the IndexedDB outbox and the read cache (contract 0030 §6, §7) |

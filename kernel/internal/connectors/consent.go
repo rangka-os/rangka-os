@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -197,6 +198,13 @@ func (rt *Runtime) consentStorage() *ConsentError {
 	return nil
 }
 
+// SweepConsentStates deletes expired consent states of every org (they hold a PKCE verifier): on every start and
+// callback, and every minute from the kernel's chores (contract 0090 §4).
+func (rt *Runtime) SweepConsentStates(ctx context.Context) error {
+	_, err := rt.DB.Exec(pg.WithOrg(context.WithoutCancel(ctx), ""), "delete from rk_oauth_states where expires_at <= $1", rt.now())
+	return err
+}
+
 // ConsentStart is POST /api/v1/connectors/{c}/oauth/start (§4): it stores the state and PKCE verifier and answers the
 // URL of the vendor's consent screen (or the host's, for a host app).
 func (rt *Runtime) ConsentStart(ctx context.Context, org, connector, user, issuer, returnTo string) (string, time.Time, *ConsentError) {
@@ -224,6 +232,10 @@ func (rt *Runtime) ConsentStart(ctx context.Context, org, connector, user, issue
 	if !ok {
 		return "", time.Time{}, consentErr(409, "oauth_app_missing", "Belum ada aplikasi OAuth untuk konektor ini. Isi Client ID (dan Client secret) aplikasimu di bagian Kunci, atau minta pengelola situs memasang aplikasi bersama.", "no owner, site or host app")
 	}
+	// a public client (no secret) is protected against code injection only by PKCE (RFC 9700 §2.1.1): no downgrade
+	if !def.PKCE && app.Source != AppHost && app.ClientSecret == "" {
+		return "", time.Time{}, consentErr(409, "pkce_required", "Aplikasi OAuth ini tidak punya client secret, jadi persetujuannya wajib memakai PKCE. Isi Client secret, atau minta pembuat konektor menyalakan pkce.", "pkce: false with a public client")
+	}
 	authURL, err := rt.authorizeURL(ctx, org, connector, c, def.AuthorizeURL)
 	if err != nil {
 		return "", time.Time{}, consentErr(409, "consent_field_missing", "Isi dulu kunci yang dipakai alamat persetujuan (misalnya tenant) di bagian Kunci.", err.Error())
@@ -235,7 +247,7 @@ func (rt *Runtime) ConsentStart(ctx context.Context, org, connector, user, issue
 	state, verifier := randomToken(), randomToken()
 	now := rt.now()
 	exp := now.Add(consentStateTTL)
-	if _, err := rt.DB.Exec(ctx, "delete from rk_oauth_states where expires_at < $1", now); err != nil {
+	if err := rt.SweepConsentStates(ctx); err != nil {
 		return "", time.Time{}, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", "sweep states: "+err.Error())
 	}
 	scope := strings.Join(def.Scopes, def.Separator)
@@ -283,6 +295,9 @@ type ConsentResult struct {
 // ConsentCallback is GET /api/v1/connectors/oauth/callback (§4): one-use state bound to org and person, the vendor's
 // error, the issuer, the same app and account, the code exchange, the token store, userinfo and the audit.
 func (rt *Runtime) ConsentCallback(ctx context.Context, q url.Values, org, user, issuer string) ConsentResult {
+	if err := rt.SweepConsentStates(ctx); err != nil {
+		return ConsentResult{Err: consentErr(500, "internal", "", "sweep states: "+err.Error())}
+	}
 	state := q.Get("state")
 	if state == "" {
 		return ConsentResult{Err: consentErr(400, "invalid_state", "", "no state")}
@@ -326,9 +341,13 @@ func (rt *Runtime) ConsentCallback(ctx context.Context, q url.Values, org, user,
 	if !ok || def == nil {
 		return fail(consentErr(409, "consent_unsupported", "", "connector or its consent is gone"))
 	}
-	// mix-up defence (RFC 9207): an iss in the answer must be this connector's authorization server
+	// mix-up defence (RFC 9207 §2.4): an iss in the answer must be this connector's authorization server, and a
+	// connector that declares its issuer requires iss. A host app's answer comes from the host, which checks the
+	// vendor's iss itself (§3.3).
 	if iss := q.Get("iss"); iss != "" && iss != def.Issuer {
 		return fail(consentErr(400, "issuer_mismatch", "", "iss does not match auth.consent.issuer"))
+	} else if iss == "" && def.Issuer != "" && st.source != AppHost {
+		return fail(consentErr(400, "issuer_mismatch", "", "no iss, but auth.consent.issuer is declared"))
 	}
 	app, ok, err := rt.appFor(ctx, org, st.connector, c, def, st.source, st.name)
 	if err != nil {
@@ -349,7 +368,7 @@ func (rt *Runtime) ConsentCallback(ctx context.Context, q url.Values, org, user,
 		if handoff == "" || q.Get("code") != "" {
 			return fail(consentErr(400, "provider_error", "", "a host consent returns a handoff, not a code"))
 		}
-		ans, xerr = rt.Apps.Host.exchange(ctx, handoff, state, st.verifier)
+		ans, xerr = rt.Apps.Host.exchange(ctx, handoff, state, st.verifier, org, st.connector)
 	} else {
 		code := q.Get("code")
 		if code == "" || q.Get("handoff") != "" {
@@ -526,30 +545,30 @@ func (rt *Runtime) userinfo(ctx context.Context, connector string, c map[string]
 	return s
 }
 
-// storeConsent writes the tokens and the connection under the refresh's lock (§4 step 8). A refresh token or expiry
-// the answer does not carry is deleted: it belonged to an earlier grant.
+// storeConsent writes the tokens and the connection in one transaction under the refresh's lock (§4 step 8): either
+// all of it is stored or none. A refresh token or expiry the answer does not carry is deleted: it belonged to an
+// earlier grant.
 func (rt *Runtime) storeConsent(ctx context.Context, org, connector, user string, app oauthApp, ans tokenAnswer, account, scopes string) error {
 	ctx = context.WithoutCancel(ctx)
-	tx, err := rt.DB.Begin(ctx)
+	tx, err := rt.lockedTx(ctx, org, connector)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 2))", "oauth2|"+org+"|"+connector); err != nil {
-		return err
-	}
-	if _, err := rt.Secrets.Set(ctx, org, connector, "access_token", ans.AccessToken, user); err != nil {
-		return err
-	}
-	if err := rt.setOrDelete(ctx, org, connector, "refresh_token", ans.RefreshToken, user); err != nil {
+	// the tokens are bound to the account the callback checked (contract 0082 §5 with 0090 §4): SetTx refuses them
+	// when the account changed since
+	_, binding, _, err := rt.Secrets.Account(ctx, org, connector)
+	if err != nil {
 		return err
 	}
 	exp := ""
 	if ans.ExpiresIn > 0 {
 		exp = rt.now().Add(time.Duration(ans.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
-	if err := rt.setOrDelete(ctx, org, connector, "expires_at", exp, user); err != nil {
-		return err
+	for _, f := range []struct{ name, value string }{{"access_token", ans.AccessToken}, {"refresh_token", ans.RefreshToken}, {"expires_at", exp}} {
+		if err := rt.setOrDeleteTx(ctx, tx, org, connector, f.name, f.value, user, binding); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `insert into rk_oauth_connections (org_id, connector, app_source, app_name, client_hash, account, scopes, connected_by, connected_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -565,19 +584,33 @@ func (rt *Runtime) storeConsent(ctx context.Context, org, connector, user string
 	return nil
 }
 
-// setOrDelete sets a declared field, or deletes it when value is empty and it has one. An undeclared field is skipped.
-func (rt *Runtime) setOrDelete(ctx context.Context, org, connector, field, value, actor string) error {
+// lockedTx begins a transaction holding the refresh's advisory lock for (org, connector) (0017 §8).
+func (rt *Runtime) lockedTx(ctx context.Context, org, connector string) (*pg.Tx, error) {
+	tx, err := rt.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 2))", "oauth2|"+org+"|"+connector); err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+// setOrDeleteTx sets a declared field in tx, bound to account, or deletes it when value is empty and it has one. An undeclared field is
+// skipped.
+func (rt *Runtime) setOrDeleteTx(ctx context.Context, tx *pg.Tx, org, connector, field, value, actor, account string) error {
 	if !declaresField(rt.Reg(), connector, field) {
 		return nil
 	}
 	if value != "" {
-		_, err := rt.Secrets.Set(ctx, org, connector, field, value, actor)
+		return rt.Secrets.SetTx(ctx, tx, org, connector, field, value, actor, account)
+	}
+	res, err := tx.Query(ctx, "select 1 from rk_secrets where org_id = $1 and connector = $2 and field = $3 limit 1", org, connector, field)
+	if err != nil || len(res.Rows) == 0 {
 		return err
 	}
-	if _, have, err := rt.Secrets.Value(ctx, org, connector, field); err != nil || !have {
-		return err
-	}
-	return rt.Secrets.Delete(ctx, org, connector, field, actor)
+	return rt.Secrets.DeleteTx(ctx, tx, org, connector, field, actor)
 }
 
 func declaresField(reg *meta.Registry, connector, field string) bool {
@@ -715,16 +748,14 @@ func (rt *Runtime) Disconnect(ctx context.Context, org, connector, user string) 
 	}
 	revoked := rt.revoke(ctx, org, connector, c, def)
 	ctx = context.WithoutCancel(ctx)
-	tx, err := rt.DB.Begin(ctx)
+	// the tokens and the connection go together, in one transaction under the refresh's lock
+	tx, err := rt.lockedTx(ctx, org, connector)
 	if err != nil {
 		return false, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", err.Error())
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 2))", "oauth2|"+org+"|"+connector); err != nil {
-		return false, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", err.Error())
-	}
 	for _, f := range []string{"access_token", "refresh_token", "expires_at"} {
-		if err := rt.setOrDelete(ctx, org, connector, f, "", user); err != nil {
+		if err := rt.setOrDeleteTx(ctx, tx, org, connector, f, "", user, ""); err != nil {
 			return false, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", "delete "+f+": "+err.Error())
 		}
 	}

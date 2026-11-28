@@ -294,6 +294,10 @@ func (rt *Runtime) obtainToken(ctx context.Context, org, connector, refused stri
 		case errors.Is(err, ErrEgressRefused) && meta.IsCompanyConnector(connector):
 			return err // the address is the problem, not the token: keep it, the call fails as connector_host_private
 		}
+		if errors.Is(err, errTokenUnavailable) {
+			// the host (or the token endpoint) is down, not the grant (contract 0090 §3.3): keep the tokens, retry later
+			return &CallError{Message: "oauth_unavailable: " + err.Error(), Retryable: true}
+		}
 		if keepToken(err) {
 			return err // not the token's fault (contract 0079 §2): keep it
 		}

@@ -61,8 +61,9 @@ type Manifest struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Tables    []TableSum `json:"tables"`
 	Files     []FileSum  `json:"files"`
-	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters (neverTables), and in an
-	// org archive also the two-factor tables (kernelTables) and installation-level tables without an org link
+	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters and OAuth consent
+	// states (neverTables), and in an org archive also the two-factor tables (kernelTables) and installation-level
+	// tables without an org link
 	// (rk_keys, …). Restore starts them empty; the kernel fills them as on first start.
 	Excluded []string `json:"excluded"`
 	// Absent lists the optional metadata directories (modules, connectors) that were configured but do not
@@ -193,7 +194,8 @@ var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true
 
 // neverTables are in no archive, whatever its scope: rk_auth_throttle holds short-lived sign-in counters and locks
 // (contract 0099 §7); a restore that brought one back would lock people out of the new copy for no reason.
-var neverTables = map[string]bool{"rk_auth_throttle": true}
+// rk_oauth_states are OAuth consent states in flight (contract 0090 §4): they live ten minutes and hold a PKCE verifier.
+var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true}
 
 // kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
 // the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them

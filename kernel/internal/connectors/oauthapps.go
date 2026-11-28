@@ -188,8 +188,11 @@ func (rt *Runtime) issuingApp(ctx context.Context, org, connector string, c map[
 	if row == nil {
 		return rt.appFor(ctx, org, connector, c, &consentDef{}, AppOwner, "")
 	}
+	if def == nil && row.Source != AppOwner {
+		return oauthApp{}, false, nil // the connector no longer declares consent: its shared app is gone too
+	}
 	if def == nil {
-		def = &consentDef{App: row.Name}
+		def = &consentDef{}
 	}
 	app, ok, err := rt.appFor(ctx, org, connector, c, def, row.Source, row.Name)
 	if err != nil || !ok {
@@ -265,9 +268,10 @@ func (h *OAuthHost) authorize(ctx context.Context, app, org, connector string, d
 }
 
 // exchange redeems a handoff for the vendor's token answer (§3.3 step 3).
-func (h *OAuthHost) exchange(ctx context.Context, handoff, state, verifier string) (tokenAnswer, error) {
+func (h *OAuthHost) exchange(ctx context.Context, handoff, state, verifier, org, connector string) (tokenAnswer, error) {
 	var raw json.RawMessage
-	if _, err := h.post(ctx, "/v1/connector-oauth/exchange", map[string]any{"handoff": handoff, "state": state, "code_verifier": verifier}, &raw); err != nil {
+	if _, err := h.post(ctx, "/v1/connector-oauth/exchange", map[string]any{"handoff": handoff, "state": state, "code_verifier": verifier,
+		"org": org, "connector": connector}, &raw); err != nil {
 		return tokenAnswer{}, err
 	}
 	return parseTokenAnswer(raw)

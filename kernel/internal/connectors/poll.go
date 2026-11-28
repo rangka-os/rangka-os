@@ -85,8 +85,11 @@ func (rt *Runtime) Poll(ctx context.Context, org, connector, trigger string) (*P
 		}
 	}
 	if meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2" {
+		var ce *CallError
 		if err := rt.refreshIfDue(ctx, org, connector); errors.Is(err, ErrNeedsAuth) {
 			return &PollResult{Skipped: "needs_auth"}, nil
+		} else if errors.As(err, &ce) && ce.Retryable {
+			return nil, err // the token service is down (contract 0090 §3.3): the next slot tries again
 		}
 	}
 	if company {

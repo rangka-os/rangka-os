@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -115,12 +116,13 @@ func PurgeBackup(db *pg.Pool, o func() backup.Options, dir string) func(ctx cont
 
 // preBackup is the production backup hook for this server's site, apps and files directory (the one it
 // serves attachments from, filesRoot).
-func (cfg Config) preBackup(db *pg.Pool, reg *meta.Registry) func(context.Context, []store.Step) error {
-	return PreMigrateBackup(db, cfg.backupOptions(reg), BackupDir(cfg.SiteDir))
+func (cfg Config) preBackup(db *pg.Pool, reg *meta.Registry, blobs files.Store) func(context.Context, []store.Step) error {
+	return PreMigrateBackup(db, cfg.backupOptions(reg, blobs), BackupDir(cfg.SiteDir))
 }
 
-// backupOptions are what an archive of this server holds: its site, apps, modules, connectors and files directory.
-func (cfg Config) backupOptions(reg *meta.Registry) backup.Options {
+// backupOptions are what an archive of this server holds: its site, apps, modules, connectors and files directory,
+// or the attachments store blobs when it is not the files directory (contract 0097 §6; nil = the files directory).
+func (cfg Config) backupOptions(reg *meta.Registry, blobs files.Store) backup.Options {
 	return backup.Options{SiteDir: cfg.SiteDir, AppsDir: cfg.AppsDir, ModulesDir: reg.ModulesDir,
-		ConnectorsDir: reg.ConnectorsDir, FilesDir: cfg.filesRoot(reg), Version: cfg.Version}
+		ConnectorsDir: reg.ConnectorsDir, FilesDir: cfg.filesRoot(reg), Blobs: blobs, Version: cfg.Version}
 }

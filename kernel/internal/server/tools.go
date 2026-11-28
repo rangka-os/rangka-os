@@ -74,7 +74,7 @@ func NewTools(ctx context.Context, cfg Config) (*Tools, error) {
 		Schemas: cfg.Schemas, Reg: e.Reg, Reload: t.Reload, Now: cfg.Now,
 		Packages: cfg.sitePackages, RequestOnly: cfg.RequestOnly, KernelVersion: cfg.Version,
 		Hooks:  func(name string) bool { _, ok := e.Hooks[name]; return ok },
-		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg()) }, BackupDir(cfg.SiteDir))}
+		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg(), nil) }, BackupDir(cfg.SiteDir))}
 	// as serve: a proposed change set tells the owner and its approvers (never its author), contract 0066 as built
 	t.Changes.OnProposed = func(ctx context.Context, cs *changeset.ChangeSet, a changeset.Actor) {
 		e.NoticeChangesetProposed(ctx, cs.Org, engine.ChangesetNotice{ID: cs.ID, Title: cs.Title, Risk: cs.Risk, Source: cs.Source,
@@ -91,7 +91,7 @@ func (t *Tools) Reg() *meta.Registry { return t.Engine.Reg() }
 func (t *Tools) Reload(ctx context.Context) error {
 	t.reload.Lock()
 	defer t.reload.Unlock()
-	reg, err := t.Cfg.reloadRegistry(ctx, t.DB)
+	reg, err := t.Cfg.reloadRegistry(ctx, t.DB, nil)
 	if err != nil {
 		return err
 	}

@@ -39,6 +39,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/s3"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -257,7 +258,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if t := egress.Transport(); t != nil {
 		upstreamHTTP = &http.Client{Transport: t}
 	}
-	fstore, err := openFiles(cfg, reg)
+	fstore, err := openFiles(ctx, cfg, reg, cfg.Logf)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +281,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		}
 	} else {
 		warnIfBypassRLS(ctx, db, cfg.Logf)
-		res, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg)})
+		res, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)})
 		if err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
@@ -440,7 +441,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		s.API.Internal = &api.Internal{Token: cfg.InternalToken, Tick: func(ctx context.Context) (any, error) { return s.Tick(ctx, budget) }}
 	}
 	if fstore != nil {
-		s.API.Files = fstore // keep a nil *Local out of the interface
+		s.API.Files = fstore
 	}
 	// connector secrets (contract 0017): without a KEK the kernel starts and db-driver writes answer secrets_key_missing
 	kek, err := secrets.LoadKEK(nil)
@@ -546,7 +547,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Changes.RequestOnly = cfg.RequestOnly
 	s.Changes.KernelVersion = cfg.Version
 	s.Changes.Hooks = func(name string) bool { _, ok := e.Hooks[name]; return ok }
-	s.Changes.Backup = PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg()) }, BackupDir(cfg.SiteDir))
+	s.Changes.Backup = PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg(), s.API.Files) }, BackupDir(cfg.SiteDir))
 	s.API.Packages = cfg.packagePlanner(s.Changes, e.Reg)
 	s.Changes.UsedConnectors = api.InstalledConnectors
 	if len(hostConns) > 0 {
@@ -577,20 +578,73 @@ func hostedSecretsDriver(p secrets.Platform, hostConns map[string]bool) (secrets
 	return p, fmt.Errorf("%s is set, so connector secrets use the db driver: unset RANGKA_SECRETS_DRIVER=%s or set it to db (contract 0063 §2)", api.HostConnectorsEnv, p.Driver)
 }
 
-// openFiles opens the attachments store (contract 0011 §1). Root: cfg.FilesDir (--files-dir, $RANGKA_FILES_DIR),
-// then system.rk files.path, then data/files; relative to the working directory. nil when files.enabled is false.
-func openFiles(cfg Config, reg *meta.Registry) (*files.Local, error) {
+// openFiles opens the attachments store (contract 0011 §1, 0097 §1). RANGKA_FILES_DRIVER=s3 stores them in the bucket
+// of the RANGKA_S3_* variables; otherwise the root is cfg.FilesDir (--files-dir, $RANGKA_FILES_DIR), then system.rk
+// files.path, then data/files, relative to the working directory. nil when files.enabled is false.
+func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(string, ...any)) (files.Store, error) {
 	if reg.SystemConfig("files.enabled") == false {
 		return nil, nil
 	}
-	if d := strCfg(reg, "files.driver", "local"); d != "local" {
-		return nil, fmt.Errorf("files: driver %s is not available yet; use local", d)
+	driver, err := FilesDriver(reg, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if driver == "s3" {
+		guard, err := s3.NewGuard(cfg.DatabaseURL, cfg.Addr)
+		if err != nil {
+			return nil, err
+		}
+		st, err := files.S3FromEnv(os.Getenv, s3.Options{Guard: guard})
+		if err != nil {
+			return nil, fmt.Errorf("files: %w", err)
+		}
+		// also when the secret came from RANGKA_S3_SECRET_ACCESS_KEY_FILE: never in a log line
+		logx.RegisterSecret(st.Client().Config().SecretKey)
+		logx.RegisterSecret(st.Client().Config().SessionToken)
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := st.Check(cctx); err != nil {
+			var se *s3.Error
+			if errors.As(err, &se) || errors.Is(err, s3.ErrOwnAddress) {
+				return nil, fmt.Errorf("files: the s3 store refused the start check: %w", err)
+			}
+			// the store is unreachable right now: start anyway, attachments fail until it answers
+			logf("files: the s3 store did not answer the start check (attachments fail until it does): %v", err)
+		}
+		logf("files: attachments in %s (%s)", st.Root(), st.Client().Config().Endpoint)
+		return st, nil
 	}
 	l, err := files.NewLocal(cfg.filesRoot(reg))
 	if err != nil {
 		return nil, fmt.Errorf("files: %w", err)
 	}
 	return l, nil
+}
+
+// FilesDriver is the attachments driver (contract 0097 §1): RANGKA_FILES_DRIVER, else local. system.rk files.driver:
+// s3 only states that the site expects S3 (start-up fails without RANGKA_FILES_DRIVER=s3), and its bucket, endpoint
+// and key settings are refused: the bucket and its key pair are the operator's.
+func FilesDriver(reg *meta.Registry, getenv func(string) string) (string, error) {
+	if reg != nil {
+		for _, k := range []string{"bucket", "endpoint", "access_key", "secret_key"} {
+			if v := reg.SystemConfig("files." + k); v != nil && v != "" {
+				return "", fmt.Errorf("files: system.rk files.%s is not read: the S3 bucket and its key pair are the operator's settings; remove it and set RANGKA_FILES_DRIVER=s3 with RANGKA_S3_BUCKET, RANGKA_S3_ENDPOINT, RANGKA_S3_ACCESS_KEY_ID and RANGKA_S3_SECRET_ACCESS_KEY (contract 0097 §1)", k)
+			}
+		}
+	}
+	d := strings.TrimSpace(getenv(files.EnvDriver))
+	switch d {
+	case "", "local", "s3":
+	default:
+		return "", fmt.Errorf("files: %s=%q: use local or s3", files.EnvDriver, d)
+	}
+	if d == "" {
+		if reg != nil && strCfg(reg, "files.driver", "local") == "s3" {
+			return "", fmt.Errorf("files: system.rk says files.driver: s3, but %s is not s3: set RANGKA_FILES_DRIVER=s3 and the RANGKA_S3_* variables (contract 0097 §1)", files.EnvDriver)
+		}
+		d = "local"
+	}
+	return d, nil
 }
 
 // filesRoot is the attachments directory (backup.FilesDir: cfg.FilesDir, then system.rk files.path, then
@@ -916,7 +970,7 @@ func (s *Server) Wait() {
 func (s *Server) Reload(ctx context.Context) error {
 	s.reload.Lock()
 	defer s.reload.Unlock()
-	reg, err := s.Cfg.reloadRegistry(ctx, s.DB)
+	reg, err := s.Cfg.reloadRegistry(ctx, s.DB, s.API.Files)
 	if err != nil {
 		return err
 	}
@@ -944,14 +998,14 @@ func (s *Server) Reload(ctx context.Context) error {
 // reloadRegistry is the database side of a reload after a change set, shared by Server.Reload and Tools.Reload:
 // re-read the directories, migrate (with the production pre-migrate backup), sync orgs, seed module defaults and
 // the plan. The caller swaps the registry it returns.
-func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool) (*meta.Registry, error) {
+func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool, blobs files.Store) (*meta.Registry, error) {
 	// migrate and its pre-migrate backup are installation-wide: not limited by the caller's org (RLS)
 	ctx = pg.WithOrg(ctx, "")
 	reg, err := LoadRegistry(c)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "changeset", Before: c.preBackup(db, reg)}); err != nil {
+	if _, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "changeset", Before: c.preBackup(db, reg, blobs)}); err != nil {
 		return nil, err
 	}
 	if err := SyncOrgs(ctx, db, reg); err != nil {

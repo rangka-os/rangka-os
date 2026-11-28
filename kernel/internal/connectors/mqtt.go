@@ -20,6 +20,7 @@ import (
 
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/eclipse/paho.mqtt.golang/packets"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -589,18 +590,26 @@ func (rt *Runtime) subscribeOnce(ctx context.Context, org string, s Subscription
 		var body any
 		if json.Unmarshal(m.Payload(), &body) != nil {
 			body = string(m.Payload())
-			if !utf8.Valid(m.Payload()) {
-				body = strings.ToValidUTF8(string(m.Payload()), "�")
-			}
 		}
-		extra := map[string]any{"topic": m.Topic(), "retained": m.Retained()}
+		// Postgres refuses NUL in text and jsonb, and invalid UTF-8: such a message would fail to store on every
+		// delivery and stall the subscription (review M1)
+		body = storable(body)
+		topic := storable(m.Topic()).(string)
+		extra := map[string]any{"topic": topic, "retained": m.Retained()}
 		dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		for _, x := range list {
 			if !TopicMatches(x.filter, m.Topic()) {
 				continue
 			}
-			if _, _, err := rt.dispatch(dctx, org, s.Connector, meta.Str(x.t, "name"), x.t, body, extra); err != nil {
+			if _, _, err := subDispatch(rt, dctx, org, s.Connector, meta.Str(x.t, "name"), x.t, body, extra); err != nil {
+				if poisonMessage(err) {
+					// the database refuses this message for good: acknowledge it and keep it in the audit trail
+					// instead of receiving it forever
+					rt.deadLetter(ctx, org, s.Connector, setup.scrub, m, err)
+					m.Ack()
+					return
+				}
 				// not acknowledged: the broker sends it again after the reconnect
 				signal(fmt.Errorf("could not store a message: %w", err))
 				return
@@ -660,4 +669,63 @@ func (rt *Runtime) subscribeOnce(ctx context.Context, org string, s Subscription
 			}
 		}
 	}
+}
+
+// subDispatch turns a message into events; a test replaces it to make a message fail.
+var subDispatch = func(rt *Runtime, ctx context.Context, org, connector, trigger string, t map[string]any, body any, extra map[string]any) (int, int, error) {
+	return rt.dispatch(ctx, org, connector, trigger, t, body, extra)
+}
+
+// poisonMessage reports whether storing failed because of the message itself, so receiving it again cannot help:
+// Postgres refused a value (SQLSTATE class 22, data exception) or hit a size limit (class 54). A database that is
+// down or a missing table is not the message's fault: it is received again later.
+func poisonMessage(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (strings.HasPrefix(pe.Code, "22") || strings.HasPrefix(pe.Code, "54"))
+}
+
+// deadLetter keeps a poison message in the audit trail: scrubbed, its payload cut to 1 KiB, with its hash.
+func (rt *Runtime) deadLetter(ctx context.Context, org, connector string, scrub *Scrubber, m paho.Message, cause error) {
+	p := m.Payload()
+	preview := p
+	if len(preview) > 1024 {
+		preview = preview[:1024]
+	}
+	sum := sha256.Sum256(p)
+	topic := storable(m.Topic()).(string)
+	if len(topic) > mqttMaxTopic {
+		topic = topic[:mqttMaxTopic]
+	}
+	data := map[string]any{"code": "mqtt_bad_message", "topic": scrub.String(topic), "bytes": len(p),
+		"sha256": hex.EncodeToString(sum[:]), "payload": scrub.String(storable(string(preview)).(string)),
+		"error": cut(scrub.String(storable(cause.Error()).(string)))}
+	if err := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.error", "connector/"+connector,
+		fmt.Sprintf("subscription: a message on %s cannot be stored and was set aside", scrub.String(topic)), data); err != nil {
+		rt.logf("connectors: dead letter: %v", err)
+	}
+}
+
+// storable makes a value storable in Postgres text and jsonb: NUL removed and invalid UTF-8 replaced, in strings and
+// map keys at any depth.
+func storable(v any) any {
+	switch x := v.(type) {
+	case string:
+		if !utf8.ValidString(x) {
+			x = strings.ToValidUTF8(x, "\uFFFD")
+		}
+		return strings.ReplaceAll(x, "\x00", "")
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[storable(k).(string)] = storable(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = storable(e)
+		}
+		return out
+	}
+	return v
 }

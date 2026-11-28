@@ -339,6 +339,16 @@ func eventKey(org, connector, trigger string, ev map[string]any) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// recordError is a failure to record an event: its text says only that (it may reach a vendor), Unwrap gives the
+// database's error so a subscription can tell a message the database refuses from a database that is down.
+type recordError struct {
+	msg   string
+	cause error
+}
+
+func (e *recordError) Error() string { return e.msg }
+func (e *recordError) Unwrap() error { return e.cause }
+
 // record remembers an event key and queues each listening flow in one transaction: false when the key was seen
 // before (a vendor retry or a replay). A flow that cannot be queued rolls the key back, so the vendor's retry (or
 // the next poll) brings the event again instead of it being taken for a duplicate forever.
@@ -347,14 +357,14 @@ func (rt *Runtime) record(ctx context.Context, org, connector, trigger, key stri
 	tx, err := rt.DB.Begin(ctx)
 	if err != nil {
 		rt.logf("connectors: dedupe: %v", err)
-		return false, errors.New("could not record the event")
+		return false, &recordError{"could not record the event", err}
 	}
 	defer tx.Rollback(ctx)
 	res, err := tx.Query(ctx, `insert into rk_hook_events (org_id, connector, trigger, key) values ($1, $2, $3, $4)
 		on conflict do nothing returning key`, org, connector, trigger, key)
 	if err != nil {
 		rt.logf("connectors: dedupe: hook events: %v", err)
-		return false, errors.New("could not record the event")
+		return false, &recordError{"could not record the event", err}
 	}
 	if len(res.Rows) != 1 {
 		return false, nil
@@ -365,7 +375,7 @@ func (rt *Runtime) record(ctx context.Context, org, connector, trigger, key stri
 	}
 	if err := store.Audit(ctx, tx, org, "connector:"+connector, "connector.event", "connector/"+connector, trigger, data); err != nil {
 		rt.logf("connectors: audit: %v", err)
-		return false, errors.New("could not record the event")
+		return false, &recordError{"could not record the event", err}
 	}
 	for _, f := range flows {
 		if rt.StartFlow == nil {
@@ -373,12 +383,12 @@ func (rt *Runtime) record(ctx context.Context, org, connector, trigger, key stri
 		}
 		if err := rt.StartFlow(ctx, tx, org, f, ev, "hook:"+key+":"+f); err != nil {
 			rt.logf("connectors: start flow %s: %v", f, err)
-			return false, errors.New("could not start the flow")
+			return false, &recordError{"could not start the flow", err}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		rt.logf("connectors: dedupe: commit: %v", err)
-		return false, errors.New("could not record the event")
+		return false, &recordError{"could not record the event", err}
 	}
 	if rand.IntN(200) == 0 { // now and then, forget events older than 30 days
 		rt.DB.Exec(ctx, "delete from rk_hook_events where at < now() - interval '30 days'")

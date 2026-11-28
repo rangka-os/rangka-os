@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	mqtt "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/hooks/auth"
 	"github.com/mochi-mqtt/server/v2/listeners"
@@ -252,5 +253,69 @@ func TestMQTTSubscription(t *testing.T) {
 	})
 	if txt := auditText(t, rt); strings.Contains(txt, pass) || strings.Contains(txt, "rotated-wrong-0094") {
 		t.Fatal("a password reached the audit trail")
+	}
+}
+
+// Review M1: a message that cannot be stored must not stall the subscription. NUL (refused by jsonb) is removed
+// before storing; a message that keeps failing while the database answers is acknowledged and dead-lettered.
+func TestMQTTPoisonMessage(t *testing.T) {
+	subBackoffMin = 50 * time.Millisecond
+	defer func() { subBackoffMin = time.Second }()
+	ca := newTestCA(t, "127.0.0.1")
+	const pass = "broker-pass-0094"
+	b := startBroker(t, ca, "rangka", pass)
+	rt := transportRT(t, map[string]string{"pabrik_mqtt": mqttConnector}, mqttAuth(b.port, pass, ca.PEM))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt.StartSubscriptions(ctx)
+	rt.SetSubscriptions("o1", []Subscription{{Connector: "pabrik_mqtt", Triggers: []string{"reading_received"}}})
+	defer rt.StopSubscriptions()
+	subscribed := func() int {
+		return countRows(t, rt, "select count(*) from rk_audit where kind = 'connector.subscribed'")
+	}
+	events := func() int {
+		return countRows(t, rt, "select count(*) from rk_hook_events where connector = 'pabrik_mqtt'")
+	}
+	waitUntil(t, "the subscription", func() bool { return subscribed() == 1 })
+	pub := func(payload string) {
+		t.Helper()
+		if err := b.srv.Publish("factory/pabrik-1/L1/temperature", []byte(payload), false, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the reviewer's probe: \u0000 in a JSON string, then good messages
+	pub(`{"celsius": "a\u0000b", "ts": "t0"}`)
+	for i := 1; i <= 5; i++ {
+		pub(fmt.Sprintf(`{"celsius": %d, "ts": "t%d"}`, i, i))
+	}
+	waitUntil(t, "six events", func() bool { return events() == 6 })
+	if n := subscribed(); n != 1 {
+		t.Fatalf("the subscription reconnected %d times", n-1)
+	}
+	ev, _ := rt.DB.Query(context.Background(), `select count(*) from rk_audit where kind = 'connector.event' and data->'event'->>'celsius' = 'ab'`)
+	if ev.Rows[0][0].(int64) != 1 {
+		t.Fatal("the NUL was not removed from the stored event")
+	}
+	// a message the database refuses for another reason (a data exception): acknowledged and dead-lettered at once
+	subDispatch = func(rt *Runtime, ctx context.Context, org, connector, trigger string, tr map[string]any, body any, extra map[string]any) (int, int, error) {
+		if strings.Contains(fmt.Sprint(body), "poison") {
+			return 0, 0, &recordError{"could not record the event", &pgconn.PgError{Code: "22021", Message: "invalid byte sequence"}}
+		}
+		return rt.dispatch(ctx, org, connector, trigger, tr, body, extra)
+	}
+	defer func() {
+		subDispatch = func(rt *Runtime, ctx context.Context, org, connector, trigger string, tr map[string]any, body any, extra map[string]any) (int, int, error) {
+			return rt.dispatch(ctx, org, connector, trigger, tr, body, extra)
+		}
+	}()
+	pub(`{"celsius": "poison", "secret": "` + pass + `"}`)
+	pub(`{"celsius": 7, "ts": "t7"}`)
+	waitUntil(t, "the event after the poison message", func() bool { return events() == 7 })
+	dl, _ := rt.DB.Query(context.Background(), `select data::text from rk_audit where kind = 'connector.error' and data->>'code' = 'mqtt_bad_message'`)
+	if len(dl.Rows) != 1 || !strings.Contains(dl.Rows[0][0].(string), "poison") || strings.Contains(dl.Rows[0][0].(string), pass) {
+		t.Fatalf("dead letter %v", dl.Rows)
+	}
+	if n := subscribed(); n != 1 {
+		t.Fatalf("%d reconnects for one poison message", n-1)
 	}
 }

@@ -1,6 +1,9 @@
 package edi
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // lexer cuts an interchange into segments with the separators known. Values keep their raw bytes (release
 // characters removed); conversion to UTF-8 happens once the character set is known.
@@ -33,7 +36,17 @@ func (l *lexer) skipSpace() {
 		l.pos++
 	}
 	if !l.suffix && l.n > 0 {
-		l.sep.Suffix = string(l.data[start:l.pos])
+		// the suffix is one line break; a run of blank lines reads, and renders as a single line break
+		switch run := string(l.data[start:l.pos]); {
+		case run == "" || run == "\n" || run == "\r\n" || run == "\r":
+			l.sep.Suffix = run
+		case strings.Contains(run, "\r\n"):
+			l.sep.Suffix = "\r\n"
+		case strings.Contains(run, "\n"):
+			l.sep.Suffix = "\n"
+		default:
+			l.sep.Suffix = "\r"
+		}
 		l.suffix = true
 	}
 }

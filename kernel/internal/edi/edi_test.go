@@ -620,3 +620,14 @@ func TestReviewMinors(t *testing.T) {
 		t.Fatalf("UNOZ: %v", err)
 	}
 }
+
+// Fuzz finding: blank lines between segments read, and the suffix stays one line break.
+func TestBlankLinesBetweenSegments(t *testing.T) {
+	tr, err := ParseText("UNB+UNOB:3+S+R+1:1+1'\n\n\nUNH+1+X:D:96A:UN'\r\n\r\nUNT+2+1'UNZ+1+1'", DefaultLimits)
+	if err != nil || tr.Separators.Suffix != "\n" {
+		t.Fatalf("%v %q", err, tr.Separators.Suffix)
+	}
+	if _, err := FromMap(ToMap(tr)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -162,7 +162,7 @@ func cmdRestore(args []string) int {
 	into := fs.String("into", "", "directory for the archived site/, apps/, modules/ and connectors/ (default ./restore-<archive name>)")
 	files := fs.String("files", envOr("RANGKA_FILES_DIR", ""), "uploads directory (default: $RANGKA_FILES_DIR, else the archived system.rk files.path, else ./data/files; relative to the working directory)")
 	fromS3 := fs.Bool("s3", false, "the archive is a name in the backup bucket (rangka backup list), not a file")
-	live := fs.Bool("into-live-bucket", false, "with RANGKA_FILES_DRIVER=s3: write blobs into a prefix that already holds some; only when this database replaces the one that wrote it (contract 0097 §6)")
+	live := fs.Bool("into-live-bucket", false, "with RANGKA_FILES_DRIVER=s3: write blobs into a prefix that already holds some or names another database as its owner, and make it this database's; only when this database replaces the one that wrote it (contract 0097 §6)")
 	fs.Parse(reorder(args))
 	filesSet := false
 	fs.Visit(func(f *flag.Flag) { filesSet = filesSet || f.Name == "files" })

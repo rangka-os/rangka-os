@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3/s3test"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
@@ -42,6 +44,9 @@ func TestFilesMigrateCommand(t *testing.T) {
 	if _, err := db.Exec(ctx, "create table rk_attachments (id text primary key, org_id text, sha256 text)"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(ctx, installationDDL); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	local, _ := files.NewLocal(filepath.Join(dir, "files"))
 	var sums []string
@@ -59,7 +64,7 @@ func TestFilesMigrateCommand(t *testing.T) {
 	if code := cmdFiles(append(args, "--to", "s3")); code != 0 {
 		t.Fatalf("to s3: exit %d", code)
 	}
-	if keys := srv.Keys("files"); len(keys) != 3 || !strings.HasPrefix(keys[0], "files/kopi-senja/") {
+	if keys := srv.Keys("files"); len(keys) != 4 || keys[0] != "files/"+files.OwnerKey || !strings.HasPrefix(keys[1], "files/kopi-senja/") {
 		t.Fatalf("bucket: %v", keys)
 	}
 	srv.Log()
@@ -194,9 +199,105 @@ func TestBackupToS3Command(t *testing.T) {
 	if code := cmdRestore([]string{name, "--s3", "--into-live-bucket", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r5")}); code != 0 {
 		t.Fatalf("--into-live-bucket: exit %d", code)
 	}
+	// the prefix now names that restored database (review 18.14a N1), and the next restore is refused by its marker
+	if _, ok := srv.Object("files", "files/"+files.OwnerKey); !ok {
+		t.Fatal("restore did not claim the prefix")
+	}
+	if code := cmdRestore([]string{name, "--s3", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r7")}); code != 1 {
+		t.Fatalf("claimed prefix: exit %d", code)
+	}
 	t.Setenv("RANGKA_FILES_DRIVER", "")
 	if code := cmdRestore([]string{"rangka-all-20000101-000000.tar.gz", "--s3", "--db", dst, "--into", filepath.Join(dir, "r2")}); code == 0 {
 		t.Fatal("restore of a missing archive succeeded")
+	}
+}
+
+// installationDDL is rk_installation as the kernel tables create it.
+const installationDDL = "create table rk_installation (id text primary key, created_at timestamptz not null default now())"
+
+// TestFilesMigrateOwner (review 18.14a N1): files migrate claims the prefix when it writes or deletes there; a copy
+// of the database (another rk_installation) is refused for --to s3 and --delete-source and leaves production's
+// blobs alone, may still read them (--to local), and --adopt-bucket takes the prefix over.
+func TestFilesMigrateOwner(t *testing.T) {
+	srv := s3test.New(t, "files", "backups")
+	setS3(t, srv)
+	ctx := context.Background()
+	mk := func() (string, *pg.Pool) {
+		url := testdb.New(t)
+		db, err := pg.NewPool(ctx, url, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		if _, err := db.Exec(ctx, "create table rk_attachments (id text primary key, org_id text, sha256 text); "+installationDDL); err != nil {
+			t.Fatal(err)
+		}
+		return url, db
+	}
+	prodURL, prod := mk()
+	copyURL, cp := mk()
+	dir := t.TempDir()
+	local, _ := files.NewLocal(filepath.Join(dir, "files"))
+	sum, _, err := local.Put("kopi-senja", strings.NewReader("lampiran"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*pg.Pool{prod, cp} {
+		if _, err := db.Exec(ctx, "insert into rk_attachments values ('a1', 'kopi-senja', $1)", sum); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := "files/kopi-senja/" + sum[:2] + "/" + sum
+	// an unmarked bucket that already holds the blob (from before markers): claimed by the first run
+	srv.SetObject("files", key, []byte("lampiran"))
+	run := func(url string, args ...string) int {
+		return cmdFiles(append([]string{"migrate", "--quiet", "--db", url}, args...))
+	}
+	if code := run(prodURL, "--to", "s3", "--files-dir", filepath.Join(dir, "files")); code != 0 {
+		t.Fatalf("production to s3: exit %d", code)
+	}
+	prodID, _ := store.InstallationID(ctx, prod)
+	marker := func() string {
+		o, ok := srv.Object("files", "files/"+files.OwnerKey)
+		if !ok {
+			t.Fatal("no owner marker")
+		}
+		var m files.Marker
+		json.Unmarshal(o.Data, &m)
+		return m.Installation
+	}
+	if marker() != prodID {
+		t.Fatal("not claimed for production")
+	}
+	// the copy: refused where it would write or delete, production's blob kept
+	if code := run(copyURL, "--to", "local", "--delete-source", "--files-dir", filepath.Join(dir, "copy")); code != 1 {
+		t.Fatalf("copy --delete-source: exit %d", code)
+	}
+	if code := run(copyURL, "--to", "s3", "--files-dir", filepath.Join(dir, "files")); code != 1 {
+		t.Fatalf("copy to s3: exit %d", code)
+	}
+	if _, ok := srv.Object("files", key); !ok || marker() != prodID {
+		t.Fatal("the copy touched production's prefix")
+	}
+	// reading is not refused, and claims nothing
+	if code := run(copyURL, "--to", "local", "--files-dir", filepath.Join(dir, "copy")); code != 0 {
+		t.Fatalf("copy to local: exit %d", code)
+	}
+	if code := run(copyURL, "--to", "local", "--adopt-bucket", "--files-dir", filepath.Join(dir, "copy")); code != 2 {
+		t.Fatalf("--adopt-bucket on a read: exit %d", code)
+	}
+	if marker() != prodID {
+		t.Fatal("a read claimed the prefix")
+	}
+	// adopt: the copy replaces production
+	if code := run(copyURL, "--to", "s3", "--adopt-bucket", "--files-dir", filepath.Join(dir, "files")); code != 0 {
+		t.Fatalf("adopt: exit %d", code)
+	}
+	if copyID, _ := store.InstallationID(ctx, cp); marker() != copyID {
+		t.Fatal("--adopt-bucket did not rewrite the marker")
+	}
+	if code := run(prodURL, "--to", "local", "--delete-source", "--files-dir", filepath.Join(dir, "prod")); code != 1 {
+		t.Fatalf("the replaced database deletes: exit %d", code)
 	}
 }
 

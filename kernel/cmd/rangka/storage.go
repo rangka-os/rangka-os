@@ -116,7 +116,7 @@ func cmdBackupList(args []string) int {
 // cmdFiles is rangka files migrate (contract 0097 §5).
 func cmdFiles(args []string) int {
 	if len(args) == 0 || args[0] != "migrate" {
-		fmt.Fprintln(os.Stderr, "usage: rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source]")
+		fmt.Fprintln(os.Stderr, "usage: rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source] [--adopt-bucket]")
 		return 2
 	}
 	fs := flag.NewFlagSet("files migrate", flag.ExitOnError)
@@ -127,10 +127,17 @@ func cmdFiles(args []string) int {
 	org := fs.String("org", "", "move one organisation's attachments only")
 	verify := fs.Bool("verify", false, "read back and hash a blob already at the target instead of trusting its size")
 	del := fs.Bool("delete-source", false, "remove each source blob once its copy is verified")
+	adopt := fs.Bool("adopt-bucket", false, "take over an s3 prefix another database claimed: only when this database replaces the one that wrote it (contract 0097 §6)")
 	quiet := fs.Bool("quiet", false, "print only the summary and failures")
 	fs.Parse(reorder(args[1:]))
 	if *to != "s3" && *to != "local" {
 		fmt.Fprintln(os.Stderr, "rangka files migrate: --to s3 or --to local")
+		return 2
+	}
+	// the bucket is written (--to s3) or emptied (--delete-source from it): it must be this database's prefix
+	claim := *to == "s3" || *del
+	if *adopt && !claim {
+		fmt.Fprintln(os.Stderr, "rangka files migrate: --adopt-bucket applies only when the bucket is written: --to s3, or --to local --delete-source")
 		return 2
 	}
 	ctx := context.Background()
@@ -170,6 +177,22 @@ func cmdFiles(args []string) int {
 			return fail(fmt.Errorf("--delete-source: %d kernel(s) are connected to this database (rangka serve listening for events); stop them first, or run without --delete-source", n))
 		}
 		fmt.Fprintln(os.Stderr, "rangka: --delete-source: run it only with every rangka serve of this database stopped")
+	}
+	if claim {
+		// a copy of the database pointed at production's bucket must not write or delete there (review 18.14a N1):
+		// the prefix's owner marker names this database, or is claimed for it now
+		id, err := store.InstallationID(ctx, db)
+		if err != nil {
+			return fail(err)
+		}
+		name, err := store.DatabaseName(ctx, db)
+		if err != nil {
+			return fail(err)
+		}
+		remote.SetOwner(files.Owner{ID: id, Database: name, Adopt: *adopt, Override: "--adopt-bucket"})
+		if err := remote.Claim(ctx); err != nil {
+			return fail(err)
+		}
 	}
 	sql := "select org_id, sha256 from rk_attachments"
 	var qargs []any

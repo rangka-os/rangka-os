@@ -576,23 +576,28 @@ routes take the organisation owner's browser session only (any token: `403 forbi
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`), `scim.url`, the SCIM tokens (never their values) and the roles to map |
+| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`, `sp.certificate_regenerated_at`: set when the kernel made a new SP key pair after a restore, until acknowledged), `scim.url`, the SCIM tokens (never their values) and the roles to map |
 | PUT | `/sso` | `{enabled, label, idp_entity_id, idp_sso_url, idp_certs[], metadata_url, attr_email, attr_name, attr_groups, role_map[{group, role}], jit, jit_role, domains[], sso_required, scim_role}`; `422 bad_request` names the `field`. Turning `sso_required` on ends the password sessions of non-owners. Audited as `sso.updated` (key names, never certificates) |
 | DELETE | `/sso` | Settings and SCIM tokens go; identity links stay |
+| POST | `/sso/sp-key/ack` | The provider has the regenerated SP certificate: clears `sp.certificate_regenerated_at` → `204`. Regeneration and acknowledgement are audited (`sso.sp_key_regenerated`, `sso.sp_key_acknowledged`) |
 | POST | `/sso/metadata` | `{xml}` or `{url}` (https, public addresses only) → `{idp_entity_id, idp_sso_url, idp_certs}`; saves nothing |
 | POST | `/sso/scim-tokens` | `{name, expires_in_days?}` → `201 {id, token}` (`rks_…`, shown once) |
 | DELETE | `/sso/scim-tokens/{id}` | Revoke |
 
 Browser routes (not under `/api/v1`): `GET /auth/saml/{org}/metadata` (SP metadata XML), `GET /auth/saml/{org}/login?to=`
-(SP-initiated sign-in), `POST /auth/saml/{org}/acs` (HTTP-POST binding; IdP-initiated responses are refused),
+(SP-initiated sign-in; rate limited per address), `POST /auth/saml/{org}/acs` (HTTP-POST binding; IdP-initiated
+responses are refused; only responses the provider signed count against the organisation's limit),
 `POST /auth/saml/{org}/link {to, password?}` → `{location}` (a member links their account from a password, sign-in-link
 or upstream session at most 10 minutes old, or with their password; never from a SAML session; owners always give the
-password: else `403 reauth_required`). `GET /auth/providers?org=` lists `saml: [{org, label, href}]` for that one
-organisation (default: the last-used one, else the site's), never every organisation.
+password: else `403 reauth_required`; wrong passwords: 5 per 15 minutes per account and 10 per address, then
+`429 too_many_attempts`). A passwordless account that another organisation also holds cannot be linked (contract 0096
+§3.2 lists what the owners do instead). `GET /auth/providers?org=` lists `saml: [{org, label, href}]` for that one
+organisation (default: the last-used one, else the site's), never every organisation; the label is the owner's or
+`SSO`, never the organisation's name, and an organisation without SAML answers like an unknown one.
 
 SCIM 2.0 at `/scim/v2` with `Authorization: Bearer rks_…`: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`,
 `Users` (GET with `filter` `userName|externalId|emails.value eq "…"`, POST, GET/PUT/PATCH/DELETE `/{id}`) and `Groups`
-(one per role except `owner`; GET, PATCH and PUT members). SCIM sees only the people it provisioned and members no other organisation holds. `active: false` and DELETE end the membership and revoke the
+(one per role except `owner`; GET, PATCH and PUT members). SCIM sees only the people it provisioned and members no other organisation holds, in `Users` and in group `members` alike. `active: false` and DELETE end the membership and revoke the
 person's sessions and tokens there. Owners and other organisations' people are invisible; rate limit 10 per second per
 token (`429` with `Retry-After`).
 

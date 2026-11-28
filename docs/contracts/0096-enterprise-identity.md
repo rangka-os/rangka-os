@@ -33,7 +33,7 @@ certificate body, a private key or a token.
 | Field | Meaning |
 | --- | --- |
 | `enabled` | SAML sign-in is on. Requires `idp_entity_id`, `idp_sso_url` and at least one certificate. Default `false`. |
-| `label` | Button text after "Masuk dengan ". Default `SSO <organisation name>`. At most 60 characters. |
+| `label` | Button text after "Masuk dengan ". Default `SSO` (never the organisation's name: `GET /auth/providers` answers anyone who guesses an organisation id, §7). At most 60 characters. |
 | `idp_entity_id` | The provider's entityID. Compared exactly with the Response and Assertion `Issuer`. |
 | `idp_sso_url` | The provider's SingleSignOnService for the HTTP-Redirect binding. `https` (http only on loopback). |
 | `idp_certs` | PEM X.509 signing certificates of the provider (at most 4: one current, others for rotation). |
@@ -50,9 +50,12 @@ The kernel also keeps, per organisation, the SP key pair (RSA 2048, self-signed 
 the first time the settings are saved. The private key decrypts encrypted assertions and signs AuthnRequests. It is
 stored in plain PEM in `rk_sso_keys`, a table without an `org_id` column on purpose: like the OIDC signing key in
 `rk_keys`, it is in a whole-database backup but never in an organisation's archive (0028 backups). When the pair is
-missing (an organisation restored from its archive) the kernel makes a new one at the next read; the owner then gives
-the provider the new SP certificate if the provider encrypts assertions. Encrypting the key under the organisation key
-of the secrets store (0017) is a follow-up.
+missing (an organisation restored from its archive) the kernel makes a new one at the next read, audits
+`sso.sp_key_regenerated` (actor `system`) and flags the pair (`rk_sso_keys.regenerated_at`): `GET /api/v1/sso` answers
+`sp.certificate_regenerated_at`, and the Console shows "Sertifikat SP berubah" until the owner confirms with
+`POST /api/v1/sso/sp-key/ack` (audited `sso.sp_key_acknowledged`) that the provider has the new SP metadata and
+certificate. Until then a provider that encrypts assertions makes every sign-in fail with `sso_invalid`. Saving the
+settings keeps the flag. Encrypting the key under the organisation key of the secrets store (0017) is a follow-up.
 
 Routes (JSON, owner with a browser session):
 
@@ -61,6 +64,7 @@ Routes (JSON, owner with a browser session):
 | GET | `/api/v1/sso` | The settings, the SP values to give the provider (`sp_entity_id`, `acs_url`, `metadata_url`, `sp_certificate`), `scim_url`, and the SCIM tokens (id, name, created, last used, expiry; never the value). |
 | PUT | `/api/v1/sso` | Replace the settings (fields above). `422 bad_request` with the field name for an invalid value. |
 | DELETE | `/api/v1/sso` | Remove the settings; `sso_required` and SCIM tokens go with them. Identity links stay (an IdP with another entityID never matches them, §3.1). |
+| POST | `/api/v1/sso/sp-key/ack` | The owner gave the provider the regenerated SP certificate (§1): clears `sp.certificate_regenerated_at`. `204`. |
 | POST | `/api/v1/sso/metadata` | `{xml}` or `{url}`: read the provider's metadata and answer `{idp_entity_id, idp_sso_url, idp_certs}` for the form. Nothing is saved. |
 | POST | `/api/v1/sso/scim-tokens` | `{name, expires_in_days?}` → `201 {id, token}`; the token is shown once. |
 | DELETE | `/api/v1/sso/scim-tokens/{id}` | Revoke a token. |
@@ -92,7 +96,9 @@ the RelayState and of the binding value, `to`, an optional account to link (§3.
 the cookie `rk_saml` (HttpOnly, `Path=/auth/saml/{org}/`, Max-Age 600; `SameSite=None; Secure` when the kernel's issuer
 is https or the request came over TLS, else `SameSite=Lax` for loopback development) and redirects (302) to the
 provider. `to` follows 0042 §3 (same-site path, else `/app/`). The RelayState carries no URL: it is a lookup key, so it
-can never be an open redirect.
+can never be an open redirect. Starting (here and in §3.2) is rate limited per client address (1 per second, burst
+60; past it `429 rate_limited` and nothing is stored), which bounds the rows one address can leave in
+`rk_saml_requests` within their 10 minutes.
 
 **2.2 Assertion consumer.** `POST /auth/saml/{org}/acs`, body at most 1 MiB. In order; any failure answers the sign-in
 page with the error of §8, opens no session and writes nothing but the audit entry:
@@ -128,9 +134,12 @@ page with the error of §8, opens no session and writes nothing but the audit en
    cookie that came with the request is ended first (no session fixation; a new value is always issued).
 
 The ACS is outside the JSON API: it answers HTML. It is rate limited per client address (1 per second, burst 60, so an
-office behind one address can sign in at nine) before anything else, and per organisation (5 per second, burst 50)
-only once the one-use request of step 1 matched, so junk posts from strangers cannot use up an organisation's
-sign-ins. Both limits apply before any XML is parsed.
+office behind one address can sign in at nine) before anything else. The per-organisation limit (5 per second, burst
+50) counts **only responses the library accepted** (step 3, which only the provider's key can produce): it is checked
+before parsing (an organisation already over it gets `429 rate_limited` without its XML being read) and charged after
+the response validated. Junk from strangers, even posted to requests they started themselves, never uses up an
+organisation's sign-ins; the per-address limit, the start limit (§2.1) and the one-use request of step 1 bound the
+parsing such junk costs.
 
 ### 3. Who the person is
 
@@ -168,10 +177,32 @@ caller must prove control of the account itself:
   to attach an identity of this organisation's provider to the person; PIN sessions and tokens are refused too;
 - and either that session is at most 10 minutes old, or `password` is the account's password (a wrong one is
   `401 bad_login` and audited as `auth.sso_link_refused`). An **owner always gives the password**.
+- Wrong passwords are limited: 5 per 15 minutes per account and 10 per 15 minutes per client address (the window of
+  the cashier PIN lock, 0058; the kernel has no other password lockout). Only a wrong password costs a try. Past
+  either limit the answer is `429 too_many_attempts` with `Retry-After`, even for the right password, and it is
+  audited as `auth.sso_link_refused` (code `too_many_attempts`). A stolen session cookie therefore cannot be used to
+  guess the account's password.
 
 It is a POST, not a link, so a cross-site page cannot start it (the session cookie is `SameSite=Lax`). The session may
 be in another organisation, so a person blocked from password sign-in in `{org}` by §4 can link from an organisation
 where they still sign in with a password. Linking is audited (`auth.identity_linked`, via `saml`).
+
+**Accounts that cannot link.** A consequence of the rules above, accepted on purpose:
+
+- A **passwordless account** (created by `jit` or by SCIM in organisation A) has only SAML sessions, pinned to A. When
+  organisation B adds the same person, B cannot link them: the SAML session gets `403 reauth_required`, a sign-in link
+  (0056 §4) is refused because the account has an identity link and another membership, and rules 3–4 of §3.1 never
+  link an account two organisations share (`403 sso_link_required`). If B has `sso_required` on, the person cannot
+  enter B at all. Letting a sign-in link open such an account would give B's owner, who sees the link, a session that
+  reaches A, so it stays refused. What the owners do instead, in order of preference: (1) B adds the person with a
+  separate address that only B uses (the usual case: a person's work account belongs to one employer); (2) once the
+  account belongs to one organisation again (A removes the person, or B removes them and A keeps them), that
+  organisation's provider links it by e-mail or SCIM as usual; (3) the site operator sets a password
+  (`rangka user add <email> --org B --role <role> --reset-password`, the password from `RANGKA_USER_PASSWORD`), after which the person signs in with it and links
+  from that session.
+- An **owner without a password** (only possible on a site that signs in through an upstream provider, 0042) can
+  never link, because an owner always confirms with the password. The operator sets one the same way. Letting a fresh
+  upstream session confirm an owner is a follow-up.
 
 **3.3 Roles from groups.** When `attr_groups` and `role_map` are set, every SAML sign-in computes the role from the
 first matching `role_map` entry. A different role than the member's is written as a member change (0043: revokes the
@@ -268,7 +299,10 @@ echoed in an answer.
   Bahasa Indonesia, design system components only.
 - **Sign-in**: `GET /auth/providers` gains `saml: [{org, label, href}]` with **at most one** organisation: the one
   named by `?org=`, else the last-used organisation (`rk_org` cookie), else the site's own; and only when its settings
-  are `enabled`. It never lists every organisation, so the sign-in page reveals no tenant list. The web app shows the
+  are `enabled`. It never lists every organisation, so the sign-in page reveals no tenant list. The label is the
+  owner's `label` or `SSO`, never the organisation's name, and an organisation without SAML (unknown, no settings or
+  `enabled` off) answers exactly like an unknown one (`saml: []`), so a guessed id reveals no name. (Whether an
+  organisation has SAML on stays visible, as it is from its public SP metadata.) The web app shows the
   button as "Masuk dengan <label>" before the password form. The Console offers "Hubungkan akun SSO" (§3.2), asking
   for the password.
 
@@ -291,7 +325,8 @@ where RFC 7644 has one).
 | 403 | `sso_session_pinned` | Sesi SSO hanya berlaku di usaha tempatmu masuk. Masuk lagi di usaha lain. | `POST /auth/org` from a SAML session |
 | 403 | `password_disabled` | Usaha ini mewajibkan masuk dengan SSO perusahaan. | §4 |
 | 403 | `plan_limit` | (0028 copy) | §3.4, §5.3 |
-| 429 | `rate_limited` | Terlalu banyak percobaan. Coba lagi sebentar. | §2.2 limits, §5.1 |
+| 429 | `rate_limited` | Terlalu banyak percobaan. Coba lagi sebentar. | §2.1 and §2.2 limits, §5.1 |
+| 429 | `too_many_attempts` | Terlalu banyak kata sandi salah. Coba lagi 15 menit lagi. | §3.2 wrong-password limit |
 
 The reason for the operator's log names the failed check (for example "audience does not match"), never a value from
 the message.
@@ -336,6 +371,7 @@ A later contract can add it as a provider kind beside SAML if a customer needs i
 - `config.rk sso` (domains, upstream, required) stays as it is and is not read by this contract.
 - Encrypting the SP private key with the organisation key of the secrets store (0017); today it is plain PEM in
   `rk_sso_keys`, kept out of organisation archives (§1).
+- Letting a fresh upstream (0042) session confirm a link for an owner who has no password (§3.2).
 - Keeping `/api/v1/sso*` and token minting away from SAML sessions (today an owner signs in through SAML only after an
   explicit, password-confirmed link).
 - LDAP and Active Directory bind (§9).
@@ -361,7 +397,9 @@ A later contract can add it as a provider kind beside SAML if a customer needs i
 - Account takeover: no link by e-mail or SCIM to an account another organisation shares, `domains` required, never a
   link across issuers, transient NameIDs refused, owners never linked by e-mail and never changed by SAML or SCIM.
 - Cross-organisation pivot: a SAML session can neither switch organisation nor start a link; linking needs a fresh
-  non-SAML sign-in or the password.
+  non-SAML sign-in or the password, and wrong passwords there are limited per account and per address.
+- Denial of sign-in: only responses the provider signed count against an organisation's ACS limit; starts are limited
+  per address.
 - SCIM tokens: per organisation, hashed, scoped to `/scim/v2`, rate limited, revocable, audited; SCIM cannot see or
   touch owners or other organisations' people.
 - Outbound: the only outbound call is the owner's metadata URL, through the public-only egress guard.

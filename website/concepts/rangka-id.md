@@ -18,6 +18,13 @@ Sign-in is built into the kernel; no separate identity server is needed.
   for everyone but the owners. **SCIM 2.0** (`/scim/v2`, a token per organisation) creates, changes and deactivates
   members from the directory; deactivation ends the person's sessions and API tokens at once. LDAP bind is not
   supported: connect the directory through its SAML provider instead.
+  Linking an existing account to the provider needs a recent password sign-in or the password (wrong passwords:
+  5 per 15 minutes per account). A passwordless account (created by SSO or SCIM in one organisation) cannot be linked
+  in a second organisation that adds it: add the person there with an address only that organisation uses, or let the
+  account belong to one organisation again (that organisation's provider then links it), or have the site operator set
+  a password with `rangka user add <email> --org <id> --role <role> --reset-password`. If the SP key pair is ever
+  regenerated (an organisation restored from its archive), the Console shows **Sertifikat SP berubah**: give the
+  provider the new SP metadata or certificate, then confirm.
 - **Members** are added with `rangka user add <email> --org <id> --role <role>` ([CLI](/reference/cli)).
 
 Roles come from `modules/<module>/roles/*.rk` (the shared ones from `modules/users/roles/`). A role with `scope:` limits

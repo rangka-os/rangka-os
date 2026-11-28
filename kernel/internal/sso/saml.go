@@ -18,10 +18,16 @@ import (
 )
 
 // The organisation's SP endpoints (contract 0096 §2). base is the kernel's issuer.
-func EntityID(base, org string) string { return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/metadata" }
-func ACSURL(base, org string) string   { return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/acs" }
-func LoginURL(base, org string) string { return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/login" }
-func SCIMURL(base string) string       { return trim(base) + "/scim/v2" }
+func EntityID(base, org string) string {
+	return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/metadata"
+}
+func ACSURL(base, org string) string {
+	return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/acs"
+}
+func LoginURL(base, org string) string {
+	return trim(base) + "/auth/saml/" + url.PathEscape(org) + "/login"
+}
+func SCIMURL(base string) string { return trim(base) + "/scim/v2" }
 
 func trim(base string) string { return strings.TrimSuffix(base, "/") }
 

@@ -66,12 +66,27 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
     the org) used as a whole body value: `file: '{input.file}'`. Anywhere else it is `file_input_misplaced`.
   - `raw`: the body is `'{input.file}'` (the file's bytes, its own Content-Type) or a text template. For a JSON
     or XML document use `json` or `xml` instead.
-  - `xml`: a text template; every value is XML-escaped (do not wrap placeholders in CDATA). SOAP answers are not
-    read into fields yet.
+  - `xml`: a text template; every value is XML-escaped (do not wrap placeholders in CDATA). For SOAP use
+    `request.soap` and the answer formats below (contract 0093).
   - Take file inputs from the record the flow is about or from a mail event, never from free input: an attachment
     id sends that file to the vendor without a record permission check.
   - A header may be a map (`Dropbox-API-Arg: {path: '{input.path}', mode: add}`): the kernel sends it as JSON.
   - Never on a GET (`request_encoding`). Secrets stay out of every body (`secret_misplaced`).
+- Transports other than JSON (contract 0093):
+  - XML answers: `response: xml` (or `{format: xml, lists: [Root.Items.Item]}` so one element still reads as a
+    list). Elements become maps, attributes `@name`, repeated elements lists, text beside children `#text`;
+    namespaces are dropped and every value is text (`int()`, `double()`).
+  - SOAP: `request.soap {version, action, namespaces, body, security}` on a POST, no `request.body`. Write only the
+    Body content; the kernel builds the envelope, escapes every value and sets `SOAPAction`. A WS-Security
+    password goes in `security.password: '{auth.<secret>}'`, never in `body` (`secret_misplaced`). Faults fail the
+    call (`soap_fault`).
+  - GraphQL: `request.graphql {query, variables}` on a POST. The query is sent as written: values go in
+    `variables`, never `{input.x}` in the query (`graphql_invalid`). `errors` fails the call; list retryable codes
+    in `retry.codes` (`THROTTLED`). Page with `next:` over `pageInfo.endCursor` and `input: {after: page}`.
+  - SFTP: a top-level `sftp:` block (`host`, `port`, `username`, `password` or `private_key` as
+    `'{auth.<secret>}'`, `host_key`, `root`) and actions `sftp: put | get | list | move | delete`. `host_key` is
+    required: ask the owner for the fingerprint their provider publishes (`SHA256:...`); never accept whatever the
+    server shows. Poll a folder with a `list` action (`for_each: 'files[]'`), then `get` and `move` it away.
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

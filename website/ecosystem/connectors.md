@@ -53,3 +53,34 @@ The kernel sets `Content-Type` from the encoding, and a signed request (`auth.si
 
 Files come only from the org's attachments, at most 50 MB per request, streamed. Validator codes:
 `request_encoding`, `request_content_type`, `file_input_misplaced`.
+
+## Transports beyond JSON
+
+Besides JSON over HTTP, an action can read XML and SOAP answers, send GraphQL, or exchange files over SFTP
+([contract 0093](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0093-connector-transports.md)).
+
+| Need | Write | The kernel |
+| --- | --- | --- |
+| An XML answer | `response: xml`, or `{format: xml, lists: [Root.Items.Item]}` | parses it with DTDs refused (no XXE, no entity expansion): elements to maps, attributes `@name`, repeated elements to lists, `#text` beside children |
+| SOAP | `request.soap: {version, action, namespaces, body, security}` | builds the envelope, escapes every value, sets `SOAPAction`, adds a WS-Security UsernameToken, and fails the call on a `Fault` (`soap_fault`) |
+| GraphQL | `request.graphql: {query, variables}` | sends the query as written and the variables rendered; `errors` fails the call (`graphql_error`), retried for `retry.codes` |
+| SFTP | a top-level `sftp:` block and actions `sftp: put \| get \| list \| move \| delete` | pins the host key (required), dials through the egress policy, opens only the `sftp` subsystem, keeps every path inside `root` |
+
+```yaml
+sftp:
+  host: '{auth.host}'
+  username: '{auth.username}'
+  private_key: '{auth.private_key}'
+  host_key: '{auth.host_key}'          # SHA256:... from the provider; there is no trust on first use
+  root: /h2h
+actions:
+  - {name: list_statements, sftp: list, input: [{name: dir}, {name: pattern}, {name: cursor}]}
+  - {name: get_statement, sftp: get, input: [{name: path, required: true}]}
+triggers:
+  - {name: statement_arrived, via: poll, every: 5m, action: list_statements,
+     input: {dir: "'outbox'", pattern: "'*.csv'", cursor: cursor}, cursor: cursor,
+     for_each: 'files[]', emit: {path: item.path, size: item.size, modified: item.modified}}
+```
+
+Validator codes: `response_format`, `soap_invalid`, `graphql_invalid`, `sftp_missing`, `sftp_auth`,
+`sftp_host_key`, and `secret_misplaced` for a secret anywhere but the credential fields.

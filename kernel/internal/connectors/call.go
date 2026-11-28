@@ -358,7 +358,7 @@ func readAnswer(a map[string]any, status int, raw []byte, scrub *Scrubber, name 
 		}
 		if ok {
 			if err != nil {
-				return nil, &CallError{Status: status, Code: "response_xml", Message: cut(scrub.String(name + ": " + err.Error()))}
+				return nil, xmlAnswerErr(status, name, err, scrub)
 			}
 			return applyLists(body, lists), nil
 		}
@@ -371,7 +371,7 @@ func readAnswer(a map[string]any, status int, raw []byte, scrub *Scrubber, name 
 	case "xml":
 		v, err := parseXML(raw)
 		if err != nil {
-			return nil, &CallError{Status: status, Code: "response_xml", Message: cut(scrub.String(name + ": " + err.Error()))}
+			return nil, xmlAnswerErr(status, name, err, scrub)
 		}
 		return applyLists(v, lists), nil
 	case "soap": // an empty 2xx answer: nothing in Body
@@ -388,6 +388,12 @@ func readAnswer(a map[string]any, status int, raw []byte, scrub *Scrubber, name 
 		}
 	}
 	return parsed, nil
+}
+
+// xmlAnswerErr is response_xml: an answer that does not parse, never retried (contract 0093 §1).
+func xmlAnswerErr(status int, name string, err error, scrub *Scrubber) *CallError {
+	detail := strings.TrimPrefix(err.Error(), ErrResponseXML.Error()+": ")
+	return &CallError{Status: status, Code: "response_xml", Message: cut(scrub.String("response_xml: " + name + ": " + detail))}
 }
 
 func cut(s string) string {
@@ -510,6 +516,9 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 	// resource the key may not see, and a key that is simply missing tells no one
 	if ce != nil && ce.Status == 401 && req != nil && req.Secret {
 		rt.needsAuthNotice(ctx, org, connector)
+	}
+	if ce != nil && ce.Code != "" { // a coded message already starts with its code (contract 0093)
+		msg = strings.TrimPrefix(msg, code+": ")
 	}
 	out := &CallError{Message: code + ": " + msg}
 	if ce != nil {

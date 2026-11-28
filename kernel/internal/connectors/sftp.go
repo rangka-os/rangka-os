@@ -543,6 +543,10 @@ func sftpPut(ctx context.Context, cl *sftp.Client, root string, in map[string]an
 		}
 		src, size, sum = io.LimitReader(f.r, sftpMaxFile+1), f.size, f.sha256
 	} else {
+		switch text.(type) {
+		case map[string]any, []any:
+			return nil, nil, sftpBad(ErrSFTPInput, "text is a map or a list, not text")
+		}
 		b := []byte(fmt.Sprint(text))
 		if len(b) > sftpMaxText {
 			return nil, nil, sftpBad(ErrSFTPTooLarge, "text is over %d bytes", sftpMaxText)
@@ -924,7 +928,7 @@ func (rt *Runtime) failSFTP(ctx context.Context, org, connector, action string, 
 		action+": "+msg, map[string]any{"action": action, "code": code}); aerr != nil {
 		rt.logf("connectors: audit: %v", aerr)
 	}
-	out := &CallError{Message: code + ": " + msg, Retryable: retry}
+	out := &CallError{Message: code + ": " + strings.TrimPrefix(msg, code+": "), Retryable: retry}
 	if !retry {
 		return &jobs.Permanent{Err: out}
 	}

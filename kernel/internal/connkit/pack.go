@@ -68,12 +68,50 @@ func secretLooking(base string) bool {
 	return false
 }
 
+// privateKey reports whether a file's content holds a private key: a PEM block (RSA, EC, OpenSSH, PKCS#8, encrypted)
+// or a PKCS#12 bundle (a DER SEQUENCE whose first element is the version INTEGER 3).
+func privateKey(b []byte) bool {
+	if bytes.Contains(b, []byte("PRIVATE KEY-----")) || bytes.Contains(b, []byte("BEGIN OPENSSH PRIVATE KEY")) {
+		return true
+	}
+	if len(b) >= 8 && b[0] == 0x30 {
+		switch b[1] {
+		case 0x82:
+			return bytes.HasPrefix(b[4:], []byte{0x02, 0x01, 0x03})
+		case 0x83:
+			return bytes.HasPrefix(b[5:], []byte{0x02, 0x01, 0x03})
+		case 0x80:
+			return bytes.HasPrefix(b[2:], []byte{0x02, 0x01, 0x03})
+		}
+	}
+	return false
+}
+
+// archiveName reports whether a file name is an archive: an older pack of the folder must not be packed into a new one.
+func archiveName(base string) bool {
+	b := strings.ToLower(base)
+	return strings.HasSuffix(b, ".tar.gz") || strings.HasSuffix(b, ".tgz") || strings.HasSuffix(b, ".zip")
+}
+
+// ErrOutputInside is returned when the archive would be written inside the folder it packs.
+var ErrOutputInside = errors.New("the archive would be written inside the folder it packs: write it elsewhere (-o ../<name>-<version>.tar.gz)")
+
 // Pack writes the connector folder as a deterministic tar.gz (contract 0089 §4) and returns its manifest and notes
-// (files left out). Nothing is written to w when the folder is refused.
-func Pack(dir string, w io.Writer) (*Manifest, []string, error) {
+// (files left out). dest is where the caller will write the archive ("" when not a file): a dest inside the folder is
+// refused, since the next pack would read the archive back in. Nothing is written to w when the folder is refused.
+func Pack(dir, dest string, w io.Writer) (*Manifest, []string, error) {
 	l, err := Load(dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	if dest != "" {
+		abs, err := filepath.Abs(dest)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rel, err := filepath.Rel(l.Dir, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, nil, ErrOutputInside
+		}
 	}
 	if n := l.Errors(); n > 0 || l.Data == nil {
 		return nil, nil, fmt.Errorf("%s: connector.rk has %d validator error(s): run rangka connector test first", l.Name, n)
@@ -115,6 +153,9 @@ func Pack(dir string, w io.Writer) (*Manifest, []string, error) {
 		if secretLooking(d.Name()) {
 			return fmt.Errorf("%s looks like a secret: keys never ship with a connector (contract 0017 §1)", rel)
 		}
+		if archiveName(d.Name()) {
+			return fmt.Errorf("%s is an archive: move it out of the folder (an older pack must not ship inside a new one)", rel)
+		}
 		if rel == ManifestName {
 			return fmt.Errorf("%s is the archive's manifest name: rename the file", rel)
 		}
@@ -139,6 +180,9 @@ func Pack(dir string, w io.Writer) (*Manifest, []string, error) {
 		b, err := os.ReadFile(filepath.Join(l.Dir, filepath.FromSlash(rel)))
 		if err != nil {
 			return nil, nil, err
+		}
+		if privateKey(b) {
+			return nil, nil, fmt.Errorf("%s holds a private key: keys never ship with a connector (contract 0017 §1)", rel)
 		}
 		sum := sha256.Sum256(b)
 		contents[i] = b
@@ -242,8 +286,8 @@ func Verify(r io.Reader) (*Manifest, error) {
 		if h.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("entry %s is not a regular file", rel)
 		}
-		if secretLooking(path.Base(rel)) {
-			return nil, fmt.Errorf("entry %s looks like a secret", rel)
+		if secretLooking(path.Base(rel)) || archiveName(path.Base(rel)) {
+			return nil, fmt.Errorf("entry %s looks like a secret or an archive", rel)
 		}
 		f, listed := want[rel]
 		if !listed {
@@ -264,6 +308,9 @@ func Verify(r io.Reader) (*Manifest, error) {
 		sum := sha256.Sum256(b)
 		if int64(len(b)) != f.Size || hex.EncodeToString(sum[:]) != f.SHA256 {
 			return nil, fmt.Errorf("entry %s does not match the manifest (size or sha256)", rel)
+		}
+		if privateKey(b) {
+			return nil, fmt.Errorf("entry %s holds a private key", rel)
 		}
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -289,4 +336,17 @@ func Verify(r io.Reader) (*Manifest, error) {
 		return nil, fmt.Errorf("connector.rk is %s %s, the manifest says %s %s", meta.Str(l.Data, "name"), v, m.Name, m.Version)
 	}
 	return &m, nil
+}
+
+// ArchiveName is the default archive file name of a connector folder: <name>-<version>.tar.gz.
+func ArchiveName(dir string) (string, error) {
+	l, err := Load(dir)
+	if err != nil {
+		return "", err
+	}
+	v := meta.Str(l.Data, "version")
+	if v == "" {
+		return "", fmt.Errorf("%s: connector.rk has no version", l.Name)
+	}
+	return l.Name + "-" + v + ".tar.gz", nil
 }

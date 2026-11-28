@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,12 @@ const (
 var (
 	samlIPRate  = ratelimit.Rate{RPS: 1, Burst: 60} // an office behind one NAT signs in at once
 	samlOrgRate = ratelimit.Rate{RPS: 5, Burst: 50}
+	// samlStartRate bounds the one-use requests one address starts (GET /login, POST /link): each is a row for 10 min
+	samlStartRate = ratelimit.Rate{RPS: 1, Burst: 60}
+	// samlLinkFailRate is the wrong passwords confirming a link (POST /link): 5 per 15 minutes per account and 10 per
+	// 15 minutes per address, like the cashier PIN lock (5 wrong, 15 minutes). Only a wrong password costs a try.
+	samlLinkFailUserRate = ratelimit.Rate{RPS: 5.0 / (15 * 60), Burst: 5}
+	samlLinkFailIPRate   = ratelimit.Rate{RPS: 10.0 / (15 * 60), Burst: 10}
 )
 
 // samlFail is a refused SAML sign-in: what the person sees (contract 0096 §8) and a reason for the operator's log
@@ -50,6 +57,7 @@ const (
 	msgSSOLinkSignIn    = "Masuk dulu sebagai anggota usaha ini untuk menghubungkan SSO."
 	msgSSOLinkReauth    = "Konfirmasi kata sandimu (atau masuk lagi dengan kata sandi) untuk menghubungkan SSO."
 	msgSSORateLimited   = "Terlalu banyak percobaan. Coba lagi sebentar."
+	msgSSOLinkTooMany   = "Terlalu banyak kata sandi salah. Coba lagi 15 menit lagi."
 	msgSSOInternal      = "Terjadi kesalahan. Coba lagi."
 	msgSSOInvalidState  = "Sesi masuk sudah habis. Mulai lagi."
 	samlAuditActorOfIdP = "saml"
@@ -181,13 +189,26 @@ func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 	readJSON(r, &body)
 	confirmed := false
 	if body.Password != "" {
+		// wrong passwords are limited per account and per address (checked before, charged after a wrong one), so a
+		// stolen session cookie cannot be used to guess the account's password
+		userKey, ipKey := "linkfail:user:"+strconv.FormatInt(p.User.ID, 10), "linkfail:ip:"+s.clientKey(r)
+		okU, retryU := s.samlLimiter().Free(userKey, samlLinkFailUserRate)
+		okI, retryI := s.samlLimiter().Free(ipKey, samlLinkFailIPRate)
+		if !okU || !okI {
+			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "too many wrong passwords confirming an SSO link", map[string]any{"code": "too_many_attempts"})
+			w.Header().Set("Retry-After", strconv.Itoa((&ratelimit.Refused{RetryAfter: max(retryU, retryI)}).RetrySeconds()))
+			writeError(w, http.StatusTooManyRequests, "too_many_attempts", msgSSOLinkTooMany)
+			return
+		}
 		ok, err := s.Auth.CheckOwnPassword(ctx, p.User.ID, body.Password)
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		if !ok {
-			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "wrong password confirming an SSO link", nil)
+			_, _ = s.samlLimiter().Wait(ctx, userKey, samlLinkFailUserRate) // charge only; Free gated the try
+			_, _ = s.samlLimiter().Wait(ctx, ipKey, samlLinkFailIPRate)
+			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "wrong password confirming an SSO link", map[string]any{"code": "bad_login"})
 			writeError(w, http.StatusUnauthorized, "bad_login", auth.ErrBadLogin.Error())
 			return
 		}
@@ -215,6 +236,9 @@ const linkFreshness = 10 * time.Minute
 // samlBegin stores a one-use request bound to this browser (cookie set on w) and returns the provider URL.
 func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org string, linkUser any) (string, *samlFail) {
 	ctx := r.Context()
+	if _, err := s.samlLimiter().Wait(ctx, "start:"+s.clientKey(r), samlStartRate); err != nil {
+		return "", &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-address start limit"}
+	}
 	st, f := s.samlSettings(ctx, org, true)
 	if f != nil {
 		return "", f
@@ -300,9 +324,11 @@ func (s *Server) samlConsume(r *http.Request, org string) (*auth.User, time.Dura
 	if exp, _ := row[3].(time.Time); !now.Before(exp) {
 		return nil, 0, "", failState("request expired")
 	}
-	// the organisation's bucket is charged only for a response to a live request of this browser, so junk posts from
-	// strangers cannot use up its sign-ins (they meet the per-address limit and the request lookup first)
-	if _, err := s.samlLimiter().Wait(ctx, "org:"+org, samlOrgRate); err != nil {
+	// the organisation's bucket counts only responses its provider signed: checked here, charged after the library
+	// accepted the response, so junk from strangers (even posted to requests they started) never uses it up; the
+	// per-address limit and the one-use request bound the parsing they cost (contract 0096 §2.2)
+	orgKey := "org:" + org
+	if ok, _ := s.samlLimiter().Free(orgKey, samlOrgRate); !ok {
 		return nil, 0, "", &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-organisation limit"}
 	}
 	st, f := s.samlSettings(ctx, org, true)
@@ -316,6 +342,9 @@ func (s *Server) samlConsume(r *http.Request, org string) (*auth.User, time.Dura
 	}
 	if err != nil {
 		return nil, 0, "", failInternal(err)
+	}
+	if _, err := s.samlLimiter().Wait(ctx, orgKey, samlOrgRate); err != nil {
+		return nil, 0, "", &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-organisation limit"}
 	}
 	u, f := s.samlResolve(ctx, st, id, linkUser)
 	if f != nil {

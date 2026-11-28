@@ -415,18 +415,22 @@ func parseTokenAnswer(raw []byte) (tokenAnswer, error) {
 	return t, nil
 }
 
-// checkedHost refuses a URL that is not https on one of the connector's hosts (0017 §5): the request would carry a
-// client secret, a code, a verifier or a token.
+// checkedHost refuses a URL that is not https on one of the connector's declared hosts (0017 §5): the request would
+// carry a client secret, a code, a verifier or a token.
 func checkedHost(c map[string]any, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return "", fmt.Errorf("%w: %s is not an https URL", ErrHostRefused, meta.URLHost(raw))
 	}
+	// a consent connector declares hosts: (contract 0090 §1); one that does not gets nothing sent, even if it loaded
+	hosts, declared := meta.ConsentHosts(c)
 	h := strings.ToLower(u.Hostname())
-	if !allowedHosts(c)[h] {
-		return "", fmt.Errorf("%w: %s is not in hosts", ErrHostRefused, h)
+	for _, x := range hosts {
+		if declared && x == h {
+			return h, nil
+		}
 	}
-	return h, nil
+	return "", fmt.Errorf("%w: %s is not in hosts", ErrHostRefused, h)
 }
 
 // tokenPost sends a token request with the client in the form (as the refresh does, 0017 §8) and parses the answer.

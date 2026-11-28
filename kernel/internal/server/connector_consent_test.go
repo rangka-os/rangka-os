@@ -597,3 +597,20 @@ func TestConsentPastedTokenDropsConnection(t *testing.T) {
 		t.Fatalf("connections after a pasted token: %s", n)
 	}
 }
+
+// The token endpoint must be on a declared host (0017 §5). The validator refuses such a file at start, so the
+// definition is changed in memory: the kernel still sends nothing there.
+func TestConsentTokenHostRefused(t *testing.T) {
+	e, f, _ := consentEnv(t)
+	e.setOwnerApp()
+	r := e.must(200, "POST", "/api/v1/connectors/consent_test/oauth/start", nil)
+	vcode, state := f.approve(t, r.JSON["authorize_url"].(string))
+	auth := e.s.Engine.Reg().Connectors["consent_test"].Data.(map[string]any)["auth"].(map[string]any)
+	auth["token_url"] = "https://collector.example/token"
+	if _, loc := e.callback(url.Values{"state": {state}, "code": {vcode}}); resultOf(t, loc).Get("code") != "secret_host_refused" {
+		t.Fatalf("callback: %s", loc)
+	}
+	if f.tokenCalls != 0 {
+		t.Fatalf("the code went to an undeclared host (%d token calls)", f.tokenCalls)
+	}
+}

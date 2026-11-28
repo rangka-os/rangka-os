@@ -234,7 +234,9 @@ func GraphQLOperations(doc string) map[string]bool {
 	out := map[string]bool{}
 	depth := 0
 	start := true // at depth 0, before a definition: the next token must begin one
-	isWord := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
+	isWord := func(c byte) bool {
+		return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+	}
 	for i := 0; i < len(doc); {
 		c := doc[i]
 		switch {

@@ -480,6 +480,13 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err := seedEnvironments(ctx, db, e.Reg(), s.API.Secrets); err != nil {
 		cfg.Logf("connectors: environments: %v", err)
 	}
+	// OAuth consent (contract 0090 §3): installation apps from RANGKA_OAUTH_APP_<APP>_*, and the host's apps
+	oauthHost, err := connectors.OAuthHostFromEnv(os.Getenv)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s.Connectors.Apps = connectors.OAuthApps{Host: oauthHost}
 	if fstore != nil {
 		s.Connectors.Files = fstore // a mail connector keeps the attachments it receives (contract 0068 §2)
 		// file inputs of form and raw request bodies send the org's attachments (contract 0083 §7)

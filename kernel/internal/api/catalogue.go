@@ -213,6 +213,15 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 			auth = append(auth, field)
 			needsAuth = needsAuth || (required && !set[fn])
 		}
+		// a consent connector (contract 0090 §2) needs auth until it holds a token; consent says which app a
+		// "Sambungkan" would use now (null: none) and whether it is connected
+		var consent any
+		if s.Connectors != nil && !host {
+			if cs := s.Connectors.ConsentSummary(ctx, org, name); cs != nil {
+				consent = cs
+				needsAuth = needsAuth || cs["connected"] != true
+			}
+		}
 		provides := []string{}
 		pv := meta.AsMap(c["provides"])
 		if pv == nil {
@@ -275,7 +284,7 @@ func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry,
 			"vendor": c["vendor"], "docs": c["docs"], "version": c["version"], "company": strings.HasPrefix(name, "x_"),
 			"money": money, "hosts": hosts, "provides": provides, "ports_selected": selected, "used_by": usedBy,
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
-			"provided_by": providedBy, "host_risk": hostRisk,
+			"provided_by": providedBy, "host_risk": hostRisk, "consent": consent,
 		}
 		if risk := meta.ConnectorRisk(c); risk != nil { // an unofficial API the vendor may ban (contract 0079 §1)
 			entry["risk"] = risk

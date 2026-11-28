@@ -91,6 +91,9 @@ type Server struct {
 	formKey   []byte     // open pages' form token key, read once from rk_keys (portal_guard.go, contract 0109 §5)
 
 	corsOrigins corsOrigins // browser origins allowed credentialed CORS: auth.issuer's and RANGKA_CORS_ORIGINS (origins.go)
+
+	// connector OAuth consent starts per person and callbacks per address (connector_oauth.go, contract 0090 §4)
+	consentStart, consentCallback ratelimit.Limiter
 }
 
 type ctxKey struct{}
@@ -385,6 +388,11 @@ func (s *Server) Handler() http.Handler {
 	// connector health and quota (contract 0080 §6)
 	mux.HandleFunc("GET /api/v1/connectors/health", a(s.listConnectorHealth))
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/health", a(s.getConnectorHealth))
+	// OAuth consent (contract 0090 §4): the callback is the vendor's redirect, so it is not behind a(...)
+	mux.HandleFunc("GET /api/v1/connectors/{connector}/oauth", a(s.getConnectorOAuth))
+	mux.HandleFunc("POST /api/v1/connectors/{connector}/oauth/start", a(s.postConnectorOAuthStart))
+	mux.HandleFunc("DELETE /api/v1/connectors/{connector}/oauth", a(s.deleteConnectorOAuth))
+	mux.HandleFunc("GET "+connectors.ConsentCallbackPath, s.connectorOAuthCallback)
 	// test and confirm a company connector (contract 0033 §3, §4)
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/test", a(s.getConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/test", a(s.postConnectorTest))
@@ -637,7 +645,7 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		h.ServeHTTP(sw, r)
 		if s.Log != nil && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/")) {
 			target := r.URL.RequestURI()
-			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") {
+			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") || r.URL.Path == connectors.ConsentCallbackPath {
 				target = r.URL.EscapedPath() // the callback's query carries the provider's code and our state
 			}
 			s.Log("%s %s %d %s", r.Method, target, sw.status, time.Since(start).Round(time.Millisecond))

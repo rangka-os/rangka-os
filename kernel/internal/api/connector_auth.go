@@ -159,6 +159,7 @@ func (s *Server) putConnectorAuth(w http.ResponseWriter, r *http.Request, c *cal
 	if secretsFail(w, err) {
 		return
 	}
+	s.forgetConsent(r, c, name, field)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -177,6 +178,7 @@ func (s *Server) deleteConnectorAuth(w http.ResponseWriter, r *http.Request, c *
 	if secretsFail(w, s.Secrets.DeleteFrom(r.Context(), c.actor.Org, name, field, c.actor.ID, source)) {
 		return
 	}
+	s.forgetConsent(r, c, name, field)
 	w.WriteHeader(http.StatusNoContent)
 }
 

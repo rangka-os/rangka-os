@@ -56,6 +56,8 @@ type Runtime struct {
 	tokens sync.Map
 	// flights holds one mutex per org|connector: one OAuth2 token request at a time in this instance (contract 0084 §4)
 	flights sync.Map
+	// Apps is the OAuth app registry's environment (contract 0090 §3): installation apps and the host.
+	Apps OAuthApps
 }
 
 // maxResponse is how much of a vendor's answer the kernel reads; stored responses are cut to 4 KB after scrubbing.

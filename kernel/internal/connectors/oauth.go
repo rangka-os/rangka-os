@@ -406,6 +406,33 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	}
 	auth := meta.AsMap(c["auth"])
 	grant := grantOf(auth)
+	// a consent connector refreshes through the client that obtained its token (contract 0090 §5): the connection's
+	// pinned app after a consent, else the connector's own client_id and client_secret (pasted tokens)
+	var app *oauthApp
+	if def := consentOf(c); def != nil && grant == "refresh_token" {
+		a, ok, err := rt.issuingApp(ctx, org, connector, c, def)
+		if err != nil {
+			return storeErr(err)
+		}
+		if !ok {
+			return errors.New("the OAuth client that issued the token is not available (client_id is not set, or the app changed)")
+		}
+		if a.Source == AppHost { // the host holds the client secret and talks to the vendor (contract 0090 §3.3)
+			refreshTok, have, err := rt.authValue(ctx, org, connector, "refresh_token")
+			if err != nil {
+				return storeErr(err)
+			}
+			if !have || refreshTok == "" {
+				return fmt.Errorf("%w: %s.refresh_token is not set", ErrNeedsAuth, connector)
+			}
+			ans, err := rt.Apps.Host.refresh(ctx, a.Name, org, connector, refreshTok)
+			if err != nil {
+				return err
+			}
+			return rt.storeRefreshed(ctx, org, connector, c, snap, refreshTok, ans)
+		}
+		app = &a
+	}
 	tokenURL, err := rt.tokenURL(ctx, org, connector, c)
 	if err != nil {
 		return err
@@ -528,6 +555,13 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 	headers := map[string]string{}
 	switch ca := meta.Str(auth, "client_auth"); ca {
 	case "", "post":
+		if app != nil {
+			params.set("client_id", app.ClientID)
+			if app.ClientSecret != "" {
+				params.set("client_secret", app.ClientSecret)
+			}
+			break
+		}
 		id, err := need("client_id")
 		if err != nil {
 			return err
@@ -537,13 +571,16 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 			params.set("client_secret", s)
 		}
 	case "basic":
-		id, err := need("client_id")
-		if err != nil {
-			return err
-		}
-		secret, err := need("client_secret")
-		if err != nil {
-			return err
+		var id, secret string
+		if app != nil {
+			id, secret = app.ClientID, app.ClientSecret
+		} else {
+			if id, err = need("client_id"); err != nil {
+				return err
+			}
+			if secret, err = need("client_secret"); err != nil {
+				return err
+			}
 		}
 		// RFC 6749 §2.3.1: each part form-encoded before base64
 		cred := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(id) + ":" + url.QueryEscape(secret)))
@@ -646,13 +683,35 @@ func (rt *Runtime) refresh(ctx context.Context, org, connector string, c map[str
 		return fmt.Errorf("%w: HTTP %d: %s", ErrTokenUnavailable, resp.StatusCode, cut(scrub.String(string(raw))))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, cut(scrub.String(string(raw))))
+		msg := cut(scrub.String(string(raw)))
+		if app != nil && app.ClientSecret != "" {
+			// a site app's client secret is not a connector secret, so the scrubber does not know it: drop it by value
+			msg = strings.ReplaceAll(msg, app.ClientSecret, "[redacted:client_secret]")
+		}
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
 	}
 	var answer any
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return errors.New("the token answer is not JSON")
 	}
-	tr := meta.AsMap(auth["token_response"])
+	return rt.storeAnswer(ctx, org, connector, c, snap, refreshTok, answer, meta.AsMap(auth["token_response"]))
+}
+
+// storeRefreshed stores a host app's refresh answer (contract 0090 §3.3) like any token answer.
+func (rt *Runtime) storeRefreshed(ctx context.Context, org, connector string, c map[string]any, snap *accountSnap, refreshTok string, tok tokenAnswer) error {
+	answer := map[string]any{"access_token": tok.AccessToken}
+	if tok.RefreshToken != "" {
+		answer["refresh_token"] = tok.RefreshToken
+	}
+	if tok.ExpiresIn > 0 {
+		answer["expires_in"] = strconv.FormatInt(tok.ExpiresIn, 10)
+	}
+	return rt.storeAnswer(ctx, org, connector, c, snap, refreshTok, answer, nil)
+}
+
+// storeAnswer stores a token answer bound to the account snapshot the token step started with: the access token, a
+// rotated refresh token and the expiry, read through token_response's paths (contract 0084 §1, §3).
+func (rt *Runtime) storeAnswer(ctx context.Context, org, connector string, c map[string]any, snap *accountSnap, refreshTok string, answer any, tr map[string]any) error {
 	path := func(key, def string) string {
 		if p := meta.Str(tr, key); p != "" {
 			return p

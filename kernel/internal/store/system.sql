@@ -877,3 +877,43 @@ create table if not exists rk_connector_env_seen (
   environments boolean not null,
   at           timestamptz not null default now()
 );
+-- connector OAuth consent in flight (contract 0090 §4): 10 minutes, one use, bound to the person and org that started
+-- it. Only sha256(state) is kept; the PKCE verifier is sent to the token endpoint, so it is kept as is.
+create table if not exists rk_oauth_states (
+  state_hash   text primary key,
+  org_id       text not null,
+  connector    text not null,
+  user_id      text not null,               -- the person (email) who pressed Sambungkan
+  app_source   text not null,               -- owner | site | host (contract 0090 §3)
+  app_name     text not null default '',
+  client_hash  text not null,               -- sha256 of source|app|client_id: the code is redeemed by the same client
+  account_hash text not null,               -- sha256 of the connector's non-secret auth fields at start
+  verifier     text not null,
+  scopes       text not null,
+  return_to    text not null,
+  expires_at   timestamptz not null,
+  created_at   timestamptz not null default now()
+);
+create index if not exists rk_oauth_states_expires on rk_oauth_states (expires_at);
+alter table rk_oauth_states enable row level security;
+alter table rk_oauth_states force row level security;
+drop policy if exists rk_org on rk_oauth_states;
+create policy rk_org on rk_oauth_states using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- a connector connected through consent (contract 0090 §4): which app issued its tokens, so the refresh uses the same
+-- client (§5). The tokens themselves are rk_secrets rows. A pasted token deletes the row.
+create table if not exists rk_oauth_connections (
+  org_id       text not null,
+  connector    text not null,
+  app_source   text not null,
+  app_name     text not null default '',
+  client_hash  text not null,
+  account      text not null default '',    -- the vendor account's label (userinfo), not a credential
+  scopes       text not null default '',
+  connected_by text not null,
+  connected_at timestamptz not null default now(),
+  primary key (org_id, connector)
+);
+alter table rk_oauth_connections enable row level security;
+alter table rk_oauth_connections force row level security;
+drop policy if exists rk_org on rk_oauth_connections;
+create policy rk_org on rk_oauth_connections using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

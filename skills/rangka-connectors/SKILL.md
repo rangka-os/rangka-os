@@ -105,9 +105,14 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   (`required: false`): the owner enters the client id and secret only; the kernel gets the token, renews it before it
   expires and once on a 401. A service-account key works the same way with `grant: jwt_bearer` and `assertion:`
   (the key field is secret and appears in no request).
-- The authorization code flow (a person signing in at the vendor's page) cannot be drafted: the kernel cannot obtain
-  that token (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in
-  method Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.
+- OAuth2 with a consent screen (authorization code, contract 0090) can be drafted: `auth.type: oauth2`,
+  `token_url`, and `auth.consent` with `authorize_url` (no query string), `scopes`, and `params` for extras such as
+  `access_type: offline`; `revoke_url` and `userinfo: {url, account}` when the spec has them. Every one of these URLs
+  is on a host in `hosts:` (`oauth_consent_host`). Declare `client_id`, `client_secret`, `access_token` and
+  `refresh_token` with `required: false`, the last three `secret: true` (`oauth_consent_fields`). A company connector
+  never writes `consent.app` (`oauth_consent_app`): it uses the owner's own OAuth app. Tell the owner: register an app
+  at the vendor with the return address shown in the connector's "Sambungkan akun" section, fill in its Client ID and
+  Client secret under Kunci, then press Sambungkan. Never ask for a token or the client secret in chat.
 - A mailbox (read or send email) is never a company connector: use the catalogue's mail connectors (contract 0068).
   Gmail, Google Workspace and Microsoft 365 mailboxes that refuse passwords need the catalogue's OAuth2 mailbox
   connectors (`mail.auth: xoauth2`, contract 0091), which an `x_` connector cannot be. A mail error

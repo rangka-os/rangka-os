@@ -519,6 +519,32 @@ non-secret field (a host field):
 - `/catalogue` connectors list `hosts` with the patterns as text, and `host_risk: "any_domain"` when keys may go to a
   domain the owner types.
 
+### Connector OAuth consent
+
+[Contract 0090](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0090-connector-oauth-consent.md): a
+connector with `auth.consent` connects from the Console's **Sambungkan** button instead of pasted tokens. The kernel
+sends the browser to the vendor's consent screen with a one-use state (10 minutes, bound to the person and the org)
+and a PKCE S256 challenge, exchanges the code at the connector's `token_url` (a declared host only) and stores
+`access_token`, `refresh_token` and `expires_at` as secrets of the org (`db` driver).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/{connector}/oauth` | `{supported, app: {source, name} \| null, connected, account, scopes, connected_at, connected_by, via, redirect_uri, revocable, driver_writable}`. Same access as `GET …/auth`; nothing in it is a credential |
+| POST | `/connectors/{connector}/oauth/start` | `{return_to?}` → `{authorize_url, expires_at}`. A person with a browser session who may manage secrets (API tokens and helpers `403`). 10 starts per person, then one every 30 s (`429 rate_limited`). `409`: `consent_unsupported`, `oauth_app_missing`, `issuer_not_https`, `secrets_read_only_driver`, `secrets_key_missing`, `secret_host_provided`, `consent_field_missing`; `502 oauth_unavailable` |
+| GET | `/connectors/oauth/callback` | The redirect URI (`auth.issuer` + this path, https only). Always `302` to `return_to` (a `/console/` or `/app/` path, else `/console/#/connectors`) with `oauth=connected`, or `oauth=error&code=<code>`, and `connector=<name>`: `invalid_state`, `signed_out`, `consent_denied`, `provider_error`, `issuer_mismatch`, `app_changed`, `account_changed`, `exchange_failed`, `oauth_unavailable`, `secret_host_refused`, `rate_limited`. The request log prints it without its query |
+| DELETE | `/connectors/{connector}/oauth` | `{revoked}`: revokes at `auth.consent.revoke_url` (best effort), then deletes the tokens. Audited as `connector.oauth_disconnected` |
+
+The OAuth app (client id and secret) is, in this order: the connector's own `client_id` / `client_secret` set for the
+org; the installation's app named by `auth.consent.app`, from `RANGKA_OAUTH_APP_<APP>_CLIENT_ID` and
+`RANGKA_OAUTH_APP_<APP>_CLIENT_SECRET`, else `system.rk` `oauth_apps.<app>: {client_id, client_secret: "${VAR}",
+connectors?}`; the host's app (`RANGKA_OAUTH_HOST`, `RANGKA_OAUTH_HOST_TOKEN`, `RANGKA_OAUTH_HOST_APPS`), whose client
+secret stays at the host: the kernel keeps the state and the PKCE verifier, the host exchanges the code (a one-time
+`handoff` on the callback), refreshes and revokes. Company connectors (`x_`) use their own app only. The refresh uses
+the app that obtained the token; a pasted `client_id`, `client_secret`, `access_token` or `refresh_token` makes the
+tokens the owner's own again. Audit: `connector.oauth_connected`, `connector.oauth_failed`,
+`connector.oauth_disconnected`, never a token, code or state. `/catalogue` connectors carry `consent: {app,
+connected}` (null without `auth.consent`), and a consent connector needs auth until it holds a token.
+
 ### Members
 
 For the host that decides who is a member (Rangka Cloud), keyed by the upstream provider's subject

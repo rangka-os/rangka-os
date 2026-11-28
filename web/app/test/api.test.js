@@ -598,6 +598,18 @@ test("read-through cache: a kept GET is stored, served from the device copy with
   assert.strictEqual((await rejected(api2.meta())).status, 403);
 });
 
+test("providers: saml buttons keep only this kernel's /auth/saml/<org>/login (contract 0096 §7)", async () => {
+  const body = { password: true, upstream: [], saml: [
+    { org: "kopi-senja", label: "SSO Kopi Senja", href: "/auth/saml/kopi-senja/login" },
+    { org: "evil", label: "Evil", href: "https://evil.example/auth/saml/x/login" },
+    { org: "sneaky", label: "Sneaky", href: "//evil.example/auth/saml/x/login" },
+    { org: "", href: "/auth/saml/x/login" }] };
+  const p = await RA({ fetch: stub([json(200, body)]) }).providers();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.saml)), [{ org: "kopi-senja", label: "SSO Kopi Senja", href: "/auth/saml/kopi-senja/login" }]);
+  assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [] })]) }).providers()).saml.length, 0);
+  assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).saml.length, 0);
+});
+
 test("providers: password policy and upstream list, defaults when unanswered", async () => {
   const body = { password: "owners", upstream: [{ id: "kantor", label: "Kantor" }, { id: "x" }, {}] };
   const p = await RA({ fetch: stub([json(200, body)]) }).providers();

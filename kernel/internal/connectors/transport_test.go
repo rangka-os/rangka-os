@@ -251,3 +251,61 @@ func TestTransportTLS(t *testing.T) {
 		t.Errorf("verify-full: %+v %v", cfg, err)
 	}
 }
+
+// Review M3: a db: or mqtt: connection never reaches the kernel's own database or listening address, under any
+// policy and through the private allowance too.
+func TestTransportDialOwn(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	addr := ln.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	own := OwnAddresses("postgres://rangka@127.0.0.1:"+port+"/rangka?sslmode=disable", ":8080", func(string) ([]string, error) { return nil, errors.New("no dns") })
+	found := map[string]bool{}
+	for _, a := range own {
+		found[a.String()] = true
+	}
+	if !found[addr] || !found["127.0.0.1:8080"] {
+		t.Fatalf("own addresses %v", own)
+	}
+	_, lo, _ := net.ParseCIDR("127.0.0.0/8")
+	for _, rt := range []*Runtime{
+		{Own: own}, // a self-hosted kernel without a policy
+		{Own: own, Egress: Egress{Public: true, Private: []*net.IPNet{lo}}}, // the allowance covers the address
+	} {
+		for _, conn := range []string{"gudang", "x_gudang"} {
+			c, err := rt.transportDial(conn, true, &dialRecord{}, time.Second)(context.Background(), "tcp", addr)
+			if c != nil {
+				c.Close()
+			}
+			if !errors.Is(err, ErrEgressRefused) || !strings.Contains(err.Error(), "the kernel's own service") {
+				t.Errorf("%s with %+v: %v", conn, rt.Egress, err)
+			}
+		}
+	}
+	// another port of the same host stays reachable for a catalogue connector under an open policy
+	ln2, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln2.Close()
+	go func() {
+		c, err := ln2.Accept()
+		if err == nil {
+			c.Close()
+		}
+	}()
+	c, err := (&Runtime{Own: own}).transportDial("gudang", false, &dialRecord{}, time.Second)(context.Background(), "tcp", ln2.Addr().String())
+	if err != nil {
+		t.Fatalf("another port: %v", err)
+	}
+	c.Close()
+}

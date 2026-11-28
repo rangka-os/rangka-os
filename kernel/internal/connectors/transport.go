@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -225,8 +229,23 @@ func (rt *Runtime) transportDial(connector string, private bool, rec *dialRecord
 	}
 	allowPrivate := company && private && len(rt.Egress.Private) > 0
 	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	own := func(address string) error {
+		if ap, err := netip.ParseAddrPort(address); err == nil {
+			ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			for _, o := range rt.Own {
+				if o == ap {
+					return fmt.Errorf("%w: %s is the kernel's own service", ErrEgressRefused, address)
+				}
+			}
+		}
+		return nil
+	}
+	d.Control = func(_, address string, _ syscall.RawConn) error { return own(address) }
 	if e.Public {
 		d.Control = func(network, address string, c syscall.RawConn) error {
+			if err := own(address); err != nil {
+				return err
+			}
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				return fmt.Errorf("%w: %s", ErrEgressRefused, address)
@@ -259,6 +278,68 @@ func (rt *Runtime) transportDial(connector string, private bool, rec *dialRecord
 		}
 		return d.DialContext(ctx, network, addr)
 	}
+}
+
+// OwnAddresses are the kernel's own database (every host of DATABASE_URL) and its listening address, as IP:port
+// pairs that db: and mqtt: connections may never reach, whatever the egress policy and the private allowance say
+// (review M3): a company connector on a shared network must not dial the kernel's database. An unspecified listen
+// host stands for every local address.
+func OwnAddresses(databaseURL, listen string, lookup func(host string) ([]string, error)) []netip.AddrPort {
+	var out []netip.AddrPort
+	add := func(host string, port uint16) {
+		if host == "" || strings.HasPrefix(host, "/") || port == 0 {
+			return
+		}
+		var ips []string
+		if ip := net.ParseIP(host); ip != nil {
+			ips = []string{host}
+		} else if l, err := lookup(host); err == nil {
+			ips = l
+		}
+		for _, s := range ips {
+			a, err := netip.ParseAddr(s)
+			if err != nil {
+				continue
+			}
+			a = a.Unmap()
+			if a.IsUnspecified() {
+				for _, l := range localAddrs() {
+					out = append(out, netip.AddrPortFrom(l, port))
+				}
+				continue
+			}
+			out = append(out, netip.AddrPortFrom(a, port))
+		}
+	}
+	if cfg, err := pgconn.ParseConfig(databaseURL); err == nil && databaseURL != "" {
+		add(cfg.Host, cfg.Port)
+		for _, f := range cfg.Fallbacks {
+			add(f.Host, f.Port)
+		}
+	}
+	if h, p, err := net.SplitHostPort(listen); err == nil {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 && n < 65536 {
+			if h == "" {
+				h = "0.0.0.0"
+			}
+			add(h, uint16(n))
+		}
+	}
+	return out
+}
+
+// localAddrs are the machine's own addresses, loopback included.
+func localAddrs() []netip.Addr {
+	out := []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if x, ok := netip.AddrFromSlice(n.IP); ok {
+				out = append(out, x.Unmap())
+			}
+		}
+	}
+	return out
 }
 
 // failCoded audits connector.error with the first code in codes that err matches (else call_failed) and returns

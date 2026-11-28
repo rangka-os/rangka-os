@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,8 @@ type Runtime struct {
 	flights sync.Map
 	// Apps is the OAuth app registry's environment (contract 0090 §3): installation apps and the host.
 	Apps OAuthApps
+	// Own are the kernel's own database and listening addresses: db: and mqtt: connections never reach them
+	Own []netip.AddrPort
 	// subs are the MQTT subscriptions the kernel keeps open (contract 0094 §2.4)
 	subs subs
 }

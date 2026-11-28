@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -494,6 +495,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.Connectors.Apps = connectors.OAuthApps{Host: oauthHost}
+	// db: and mqtt: connections never reach the kernel's own database or its listening address (contract 0094 §3)
+	s.Connectors.Own = connectors.OwnAddresses(cfg.DatabaseURL, cfg.Addr, func(h string) ([]string, error) {
+		return net.DefaultResolver.LookupHost(ctx, h)
+	})
 	if fstore != nil {
 		s.Connectors.Files = fstore // a mail connector keeps the attachments it receives (contract 0068 §2)
 		// file inputs of form and raw request bodies send the org's attachments (contract 0083 §7)

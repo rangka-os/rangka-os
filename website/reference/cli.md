@@ -230,6 +230,8 @@ rangka restore rangka-all-20261103-020000.tar.gz --db <url-of-an-empty-database>
   error that names it.
 - Backup fails when an attachment row in scope (`rk_attachments`) has no blob in the uploads directory, also when the
   directory does not exist. Run it where `serve` runs or point `--files-dir` / `RANGKA_FILES_DIR` at the same directory.
+- `.env` and `.env.*` files anywhere in the site are never archived. Keep the environment, `RANGKA_MASTER_KEY` and
+  the S3 key pair included, apart from the archives: restore does not recreate it.
 - `restore` needs an empty database. It migrates from the archived `apps/`, `modules/`, `connectors/` and `site/` only (never the host's), adds archived columns the
   models no longer have, loads the tables in foreign-key order with `COPY ... FROM STDIN`, resets sequences, then
   recomputes the checksums and compares them with the manifest. It also checks that every restored attachment row
@@ -299,22 +301,34 @@ RANGKA_S3_ENDPOINT=https://minio.lan:9000 RANGKA_S3_CA_FILE=/etc/rangka/minio-ca
   `Content-Disposition: attachment`. Downloads still go through `GET /api/v1/attachments/{id}`, with its permission
   check and safe headers; no presigned links. Range requests become ranged reads from the bucket.
 - **Start-up.** `serve` lists one key: a wrong key pair, a missing bucket, a refused endpoint, or an endpoint that is
-  the kernel's own database or listen address stops the start. A store that does not answer is logged and the
-  kernel starts. `system.rk` `files.driver: s3` requires `RANGKA_FILES_DRIVER=s3`; the old `files.bucket`,
-  `files.endpoint`, `files.access_key` and `files.secret_key` are refused. The connector egress policy
+  the kernel's own database or listen address stops the start. A store that does not answer, or answers 5xx, is
+  logged and the kernel starts. `system.rk` `files.driver: s3` requires `RANGKA_FILES_DRIVER=s3`; the old
+  `files.bucket`, `files.endpoint`, `files.access_key` and `files.secret_key` are never read: next to `driver: s3`
+  they stop the start, otherwise `serve`, `backup` and `rangka validate` (`files_key_unread`) warn.
+- An `http://` endpoint (with `RANGKA_S3_ALLOW_HTTP=true`) must resolve to a loopback or private address. A download
+  with more than 5 ranges is answered whole; a store body that sends nothing for a minute is aborted, and a whole
+  download that does not hash to the blob's name ends in an error. The connector egress policy
   (`RANGKA_CONNECTOR_EGRESS`) does not apply: the endpoint is the operator's.
 - **Moving existing files.** `rangka files migrate --to s3` copies every blob an attachment row points at from the
   uploads directory into the bucket (`--to local` the other way). It skips what is already there, so a cut-off run
-  is run again; every copy is hashed against its name. `--verify` re-reads copies already at the target,
-  `--delete-source` removes a source blob after its copy checks out, `--org` limits it to one organisation. Switch
-  over: run it while `serve` still runs, stop `serve`, run it again, set `RANGKA_FILES_DRIVER=s3`, start.
+  is run again; every copy is hashed against its name. `--verify` re-reads copies already at the target, `--org`
+  limits it to one organisation. Switch over: run it while `serve` still runs, stop `serve`, run it again, set
+  `RANGKA_FILES_DRIVER=s3`, start. `--delete-source` removes a source blob after its copy checks out; use it only
+  on a run with every `serve` of the database stopped (a kernel still on the source driver would lose those files).
+  It refuses while a `serve` is connected and listening for events.
 - **Backups.** `rangka backup --to s3` streams the archive into a multipart upload (one `--part-mb` part in memory,
-  16 MiB by default) at `<backup prefix>rangka-<org|all>-<YYYYMMDD-HHMMSS>.tar.gz`; a failure aborts the upload, so
-  no partial archive is stored. `--keep N` and `--keep-days D` then delete older archives of the same scope (an
-  archive goes when it is not among the newest N and older than D days); the new archive and other objects are
-  never deleted. `rangka backup list` shows the archives, `rangka restore --s3 <name>` downloads one (to a temporary
-  `0600` file) and restores it. With the s3 files driver, `backup` reads blobs from the bucket and `restore` writes
-  them back into it; the archive format is the same either way. Use a separate backup bucket with object lock
+  16 MiB by default) at `<backup prefix>rangka-<org>-<YYYYMMDD-HHMMSS>.tar.gz`, or `rangka-_all-<…>` for the whole
+  database (`all` and ids starting with `_` cannot name an organisation, so the two never mix); a failure aborts
+  the upload, so no partial archive is stored. `--keep N` and `--keep-days D` then delete older archives of exactly
+  the same scope (an archive goes when it is not among the newest N and older than D days); the new archive and
+  other objects are never deleted. `rangka backup list` shows the archives (`--org -` only whole-database ones),
+  `rangka restore --s3 <name>` downloads one (to a temporary `0600` file) and restores it. With the s3 files driver,
+  `backup` reads blobs from the bucket and `restore` writes them into it; the archive format is the same either way.
+- **Two databases never share one attachments prefix.** A kernel deletes a blob when its own database no longer
+  references it, so a restored copy on the live prefix would delete the live installation's files. `restore` with
+  the s3 driver therefore refuses a prefix that already holds blobs: give the copy its own
+  `RANGKA_S3_FILES_PREFIX` (or bucket). Pass `--into-live-bucket` only when the restored database replaces the one
+  that wrote the prefix (the bucket survived, the database did not). `--files` is refused with the s3 driver. Use a separate backup bucket with object lock
   against ransomware, and a lifecycle rule that clears incomplete multipart uploads.
 - A site's `.env` files are never archived.
 - The key pair needs `s3:ListBucket` on the bucket and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`,

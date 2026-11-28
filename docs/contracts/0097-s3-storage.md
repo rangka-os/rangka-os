@@ -49,9 +49,10 @@ Why installation-wide and operator-owned:
 
 `system.rk` keeps its keys for compatibility, with a narrower meaning:
 - `files.driver: s3` states that the site expects S3: start-up fails unless `RANGKA_FILES_DRIVER=s3`.
-- `files.bucket`, `files.endpoint`, `files.access_key`, `files.secret_key` are no longer read: start-up fails with a
-  message naming the variables to set instead, so a site never silently stores locally while its owner believes
-  otherwise.
+- `files.bucket`, `files.endpoint`, `files.access_key`, `files.secret_key` are never read (no kernel ever read them).
+  Next to `files.driver: s3` they stop the start, since that site believes they work; otherwise they are inert
+  leftovers: `serve` and `backup` log a warning and `rangka validate` warns `files_key_unread`. A backup never fails
+  on them.
 - `RANGKA_FILES_DRIVER` wins over `files.driver: local`, as `RANGKA_FILES_DIR` wins over `files.path`.
 
 ### 2. The endpoint is trusted, but never the kernel's own services
@@ -62,7 +63,9 @@ Two rules still apply, on every connection after DNS (the dialer's control hook,
 - **Not the kernel's own listen address** (`--addr`; an unspecified host means every local address on that port).
 A misconfigured endpoint would otherwise send signed requests, with object bytes, to Postgres or loop back into the
 kernel's own API. Both are refused with `s3: endpoint ... is the kernel's own ...` before a byte is sent.
-- https only, unless `RANGKA_S3_ALLOW_HTTP=true` (a MinIO on loopback in development). TLS verifies the system
+- https only, unless `RANGKA_S3_ALLOW_HTTP=true`, and then only to a loopback or private address (checked on the
+  connection).
+- Every loopback address counts as one: a database on 127.0.0.1:5432 also refuses ::1:5432 and 127.0.0.2:5432. TLS verifies the system
   roots plus `RANGKA_S3_CA_FILE`; there is no "skip verify".
 - Redirects are not followed (S3 answers a wrong region with 301 and an error body, which is reported).
 
@@ -75,11 +78,15 @@ kernel's own API. Both are refused with `s3: endpoint ... is the kernel's own ..
   object is written with `Content-Type: application/octet-stream` and `Content-Disposition: attachment`, so the bucket
   itself would never render one inline even if someone made it public.
 - **Open** asks for the size (HEAD) and then reads with ranged GETs, so `Range` requests from the browser are served
-  without downloading the whole object.
+  without downloading the whole object. A download follows its request's context, a body that sends nothing for a
+  minute is aborted, and a read of the whole object from the start is hashed: a mismatch ends in an error instead
+  of a clean end. A request with more than 5 ranges is served whole (one read instead of one per range).
+- Uploads and deletes of one blob are ordered by a lock per (org, sha256), so one blob's S3 round trip never waits
+  for another's.
 - **Delete** is idempotent (a missing object is not an error).
 - At start-up the kernel lists one key under the prefix: a wrong key pair, a missing bucket or a refused endpoint stops
-  the start with the S3 error code; a network timeout is logged and the kernel starts (attachments then fail with 500
-  until the store answers).
+  the start with the S3 error code; a network failure or a 5xx is logged and the kernel starts (attachments then
+  fail with 500 until the store answers).
 
 ### 4. Downloads go through the kernel
 `GET /api/v1/attachments/{id}` keeps its permission checks (0011 §4-5) and streams the bytes through the kernel. No
@@ -103,7 +110,8 @@ rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--ve
   read back and hashed). A run cut off midway is run again.
 - **Checksums**: every copied blob is hashed while read and must equal its name; the S3 write also carries the hash
   (§3). A mismatch, or a source blob that is missing, is reported and the run exits non-zero after trying the rest.
-- `--delete-source` removes a source blob only after its copy is verified.
+- `--delete-source` removes a source blob only after its copy is verified, and only on a run with every `serve` of
+  the database stopped: it refuses while a connection listens for the kernel's events.
 - The switch: run it while the old driver serves, stop the kernel, run it again (copies only what arrived since), set
   `RANGKA_FILES_DRIVER`, start.
 
@@ -117,12 +125,19 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
   at least) is in memory at a time, each part signed with its SHA-256. The object exists only after
   `CompleteMultipartUpload`; a failed backup aborts the upload, so no partial archive is ever listed. A small archive
   is one `PUT`.
-- Names are `<backup prefix>rangka-<org|all>-<YYYYMMDD-HHMMSS>.tar.gz`, as on disk.
-- **Retention** after a successful upload: among archives of the same scope (the same org, or `all`), an archive is
+- Names are `<backup prefix>rangka-<org>-<YYYYMMDD-HHMMSS>.tar.gz`, and `rangka-_all-<…>` for the whole database.
+  `all` and ids starting with `_` are reserved: no new organisation may take them, so the scopes never share a name.
+  (Local archive names are unchanged: `rangka-all-…`.)
+- **Retention** after a successful upload: among archives of exactly the same scope (one org, or the whole database), an archive is
   deleted when it is not among the newest `--keep` and (when `--keep-days` is given) older than `--keep-days`. The
   archive just written is never deleted; other objects under the prefix are never touched. No flag: nothing deleted.
 - `RANGKA_S3_SSE` applies to archives as to blobs.
 - `restore --s3` downloads the archive to a temp file (0600, removed after) and restores it as a local archive.
+- **Two databases never share one attachments prefix.** Object keys hold no database identity, and a kernel deletes
+  a blob its own database no longer references. With the s3 driver, `restore` refuses a prefix that already holds
+  objects unless `--into-live-bucket` says this database replaces the one that wrote it (the bucket survived, the
+  database did not); a restored copy gets its own `RANGKA_S3_FILES_PREFIX`. `--files` is refused with the s3 driver.
+  "Several kernels can share one bucket" means several kernels of one database.
 - With the s3 files driver, `backup` reads blobs from the bucket (each hashed while archived and compared with its
   name) and `restore` writes them into the bucket; the archive format does not change, so an archive moves between
   drivers.
@@ -146,7 +161,8 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
   lifecycle rules (set them on the bucket); moving blobs that no `rk_attachments` row points at.
 
 ## Consequences
-- A kernel can run without a persistent disk for attachments, and several kernels can share one bucket.
+- A kernel can run without a persistent disk for attachments, and several kernels of one database can share one
+  bucket and prefix.
 - The operator has one more set of credentials to rotate; rotating is a restart with new variables.
 
 ## As built (28 Nov 2026, branch feat/drivers-s3)
@@ -192,3 +208,11 @@ rangka restore --s3 <archive name> --db <url> [--into dir]
   Range, SVG/HTML headers, a refused download never reads the bucket, delete removes the object, status, every
   start-up refusal); `cmd/rangka` (`files migrate` both ways and resumed, `backup --to s3 --keep`, `backup list`,
   `restore --s3`, flag conflicts).
+
+### Fix round 1 (security review, 28 Nov 2026)
+- M1: whole-database bucket archives are `rangka-_all-…`; retention and `backup list` match scopes exactly; org ids
+  `all` and `_…` are refused for new organisations (`auth.ReservedOrgID`, in `EnsureOrg`, `EnsureOrgCode`,
+  `SetOrgName`; an existing one keeps working). Rangka Cloud's slug reserved list should add `all` (follow-up there).
+- M2: §6 "two databases never share one prefix"; `restore` checks the prefix before writing the database.
+- L1-L9 and I1-I4, I6 as described in §1-§6 above. I5 (a retry may re-read a body the transport still holds) is kept:
+  the signed payload hash refuses a corrupted retry.

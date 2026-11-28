@@ -13,6 +13,8 @@ Use the real pgx, chi, cel-go, River, jsonschema, yaml.v3 and bcrypt, each behin
   - `rangka.lock`
   - a manifest with versions and checksums
 - `rangka restore <file>` restores into an empty database and checks the versions against the binary.
+- `.env` and `.env.*` files in the site are never archived (28 Nov 2026, contract 0097): keep the environment,
+  `RANGKA_MASTER_KEY` and the S3 key pair included, apart from the archives; restore does not recreate it.
 - Scheduled backups go in `system.rk` (`backup: {schedule: "0 2 * * *", keep: 14, driver: local|s3}`).
 - Restore is tested in CI: seed demo → backup → restore → compare record counts and checksums.
 

@@ -10,7 +10,7 @@ cache:     {driver: memory, max_mb: 64}            # or valkey
 queue:     {driver: postgres, workers: 4, retries: 3, dead_letter_after: 24h}
 scheduler: {driver: internal, timezone: Asia/Jakarta}
 realtime:  {driver: postgres, transports: [sse]}    # LISTEN/NOTIFY; valkey for many nodes
-files:     {driver: local, path: ./data/files, max_upload_mb: 20}   # s3 later
+files:     {driver: local, path: ./data/files, max_upload_mb: 20}   # S3: RANGKA_FILES_DRIVER=s3, contract 0097
 search:    {driver: postgres, vectors: false}
 notify:
   email:    {driver: smtp, host: '${SMTP_HOST}', from: Kopi Senja <halo@kopisenja.id>}
@@ -82,5 +82,7 @@ Working: Postgres, memory cache, Postgres queue and scheduler, SSE over LISTEN/N
 attachments on local disk ([contract 0011](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0011-attachments.md)).
 Email: with `notify.email` `driver: smtp` the kernel sends mail itself (below). Logged only: push and WhatsApp
 sending, and email without an SMTP server (the log driver writes them to the server log and the audit log). Not
-yet: Valkey drivers (the cache driver is a stub), S3 (`files.driver: s3` is refused at start-up), OpenSearch, vector
-search, a `cache:` on models.
+yet: Valkey drivers (the cache driver is a stub), OpenSearch, vector search, a `cache:` on models. Attachments and
+backups in an S3-compatible bucket are the operator's environment (`RANGKA_FILES_DRIVER=s3`, `RANGKA_S3_*`), not
+`system.rk` ([contract 0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md));
+`files.driver: s3` in `system.rk` only works together with it.

@@ -28,6 +28,17 @@ func (s *Scrubber) Add(field, form string) {
 	sort.SliceStable(s.pairs, func(i, j int) bool { return len(s.pairs[i][0]) > len(s.pairs[j][0]) })
 }
 
+// merge adds every form o hides (the scrubber of an earlier attempt, whose token may no longer be accepted).
+func (s *Scrubber) merge(o *Scrubber) {
+	if o == nil {
+		return
+	}
+	for _, p := range o.pairs {
+		s.pairs = append(s.pairs, p)
+	}
+	sort.SliceStable(s.pairs, func(i, j int) bool { return len(s.pairs[i][0]) > len(s.pairs[j][0]) })
+}
+
 func (s *Scrubber) addValue(field, v string) {
 	if len(v) < 4 { // a 1–3 character "secret" would scrub every word it appears in
 		return

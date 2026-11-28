@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type mailSetup struct {
 	from     mail.Address
 	scrub    *Scrubber
 	hosts    hostSet // where the password may go (contract 0017 §5, 0082 §6)
+	oauth    bool    // mail.auth xoauth2 or oauthbearer (contract 0091): cred.Token is the connector's access_token
 }
 
 // renderMail fills the connector's mail: block with the org's auth values and the settings. A required auth field
@@ -131,21 +133,43 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 		return nil, err
 	}
 	out := &mailSetup{scrub: scrub, hosts: hosts}
-	// the password: exactly one secret auth field
-	pw, _ := spec["password"].(string)
-	m := placeholder.FindStringSubmatch(pw)
-	field, isAuth := "", false
-	if m != nil && m[0] == pw {
-		field, isAuth = strings.CutPrefix(m[1], "auth.")
+	switch mech := meta.Str(spec, "auth"); mech {
+	case "", mail.MechPassword:
+		// the password: exactly one secret auth field
+		pw, _ := spec["password"].(string)
+		m := placeholder.FindStringSubmatch(pw)
+		field, isAuth := "", false
+		if m != nil && m[0] == pw {
+			field, isAuth = strings.CutPrefix(m[1], "auth.")
+		}
+		if !isAuth || !sec[field] {
+			return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s must be {auth.<secret field>}", mail.ErrConfig, connector)}
+		}
+		if never[field] {
+			return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, field)}
+		}
+		out.cred.Password = val(spec, "password")
+	case mail.MechXOAUTH2, mail.MechOAuthBearer:
+		// contract 0091 §1: the bearer token is the connector's OAuth2 access_token, refreshed by the kernel
+		_, hasPassword := spec["password"]
+		if meta.Str(meta.AsMap(c["auth"]), "type") != "oauth2" || !sec["access_token"] || hasPassword {
+			return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.auth %s of %s needs auth.type oauth2, a secret access_token field and no mail.password", mail.ErrConfig, mech, connector)}
+		}
+		tok, have, err := r.authValue(ctx, org, connector, "access_token")
+		if err != nil {
+			return nil, err
+		}
+		if !have || tok == "" {
+			lookupErr = fmt.Errorf("%w: %s.access_token is not set", ErrNeedsAuth, connector)
+		}
+		out.cred.Mechanism, out.cred.Token, out.oauth = mech, tok, true
+	default:
+		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.auth %q (use password, xoauth2 or oauthbearer)", mail.ErrConfig, mech)}
 	}
-	if !isAuth || !sec[field] {
-		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s must be {auth.<secret field>}", mail.ErrConfig, connector)}
-	}
-	if never[field] {
-		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail.password of %s names auth.%s, which signs requests and is never sent", ErrKeySent, connector, field)}
-	}
-	out.cred.Password = val(spec, "password")
 	out.cred.Username = val(spec, "username")
+	if out.oauth && out.cred.Username == "" && lookupErr == nil {
+		lookupErr = fmt.Errorf("%w: %s has no mail user name", ErrNeedsAuth, connector)
+	}
 	out.from.Address = val(spec, "from")
 	out.from.Name = val(spec, "from_name")
 	out.protocol = strings.ToLower(orDefault(val(recv, "protocol"), "imap"))
@@ -192,6 +216,15 @@ func (r *Resolver) renderMail(ctx context.Context, org, connector string, c map[
 	}
 	if lookupErr != nil {
 		return nil, lookupErr
+	}
+	if out.oauth {
+		// the SASL responses carry the token in a form the field's own forms do not cover (contract 0091 §4)
+		for _, srv := range []mail.Server{out.receive, out.send} {
+			if ir, err := mail.SASLResponse(out.cred, srv); err == nil {
+				scrub.Add("access_token", base64.StdEncoding.EncodeToString(ir))
+				scrub.Add("access_token", string(ir))
+			}
+		}
 	}
 	return out, nil
 }
@@ -258,15 +291,33 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 	if err != nil {
 		return nil, rt.failMail(ctx, org, connector, action, setup, err, 0)
 	}
-	var out, data map[string]any
+	run := func(setup *mailSetup, srv mail.Server) (map[string]any, map[string]any, error) {
+		switch op {
+		case "fetch":
+			return rt.mailFetch(ctx, org, connector, setup, srv, in)
+		case "send":
+			return rt.mailSend(ctx, org, connector, setup, srv, in)
+		}
+		return nil, nil, &jobs.Permanent{Err: fmt.Errorf("%w: mail: %q (use fetch or send)", mail.ErrConfig, op)}
+	}
 	start := time.Now()
-	switch op {
-	case "fetch":
-		out, data, err = rt.mailFetch(ctx, org, connector, setup, srv, in)
-	case "send":
-		out, data, err = rt.mailSend(ctx, org, connector, setup, srv, in)
-	default:
-		err = &jobs.Permanent{Err: fmt.Errorf("%w: mail: %q (use fetch or send)", mail.ErrConfig, op)}
+	out, data, err := run(setup, srv)
+	if err != nil && setup.oauth && errors.Is(err, mail.ErrAuth) {
+		// contract 0091 §3: the server refused the token: refresh it once and try again with the new one
+		first := setup
+		if err := rt.obtainToken(ctx, org, connector, first.cred.Token); err != nil {
+			return nil, rt.failMail(ctx, org, connector, action, first, err, time.Since(start))
+		}
+		if setup, err = rt.renderMail(ctx, org, connector, c); err != nil {
+			return nil, rt.failMail(ctx, org, connector, action, first, err, time.Since(start))
+		}
+		setup.scrub.merge(first.scrub)
+		if srv, err = setup.server(c, connector, op); err != nil {
+			return nil, rt.failMail(ctx, org, connector, action, setup, err, time.Since(start))
+		}
+		if out, data, err = run(setup, srv); err != nil && errors.Is(err, mail.ErrAuth) {
+			err = rt.mailOAuthRefused(ctx, org, connector, setup, err)
+		}
 	}
 	if err != nil {
 		return nil, rt.failMail(ctx, org, connector, action, setup, err, time.Since(start))
@@ -281,6 +332,21 @@ func (rt *Runtime) callMail(ctx context.Context, org, connector, action string, 
 		rt.logf("connectors: audit: %v", err)
 	}
 	return out, nil
+}
+
+// mailOAuthRefused ends a login refused with a freshly refreshed token (contract 0091 §3): the token is dropped and
+// connector.needs_auth audited, so the owner connects again; the call fails connector_needs_auth, not retried.
+func (rt *Runtime) mailOAuthRefused(ctx context.Context, org, connector string, s *mailSetup, err error) error {
+	msg := s.scrub.String(err.Error())
+	if rt.Secrets != nil {
+		rt.Secrets.Discard(context.WithoutCancel(ctx), org, connector, "access_token", "system:oauth2")
+	}
+	if aerr := store.Audit(context.WithoutCancel(ctx), rt.DB, org, "connector:"+connector, "connector.needs_auth", "connector/"+connector,
+		"the mail server refused a fresh OAuth2 token; the owner must connect again", map[string]any{"code": "mail_oauth_refused"}); aerr != nil {
+		rt.logf("connectors: audit: %v", aerr)
+	}
+	rt.needsAuthNotice(ctx, org, connector) // like a refused refresh (contract 0080 §8)
+	return &scrubbedErr{msg: fmt.Sprintf("%v: the mail server refused a fresh OAuth2 token: %s", ErrNeedsAuth, msg), err: ErrNeedsAuth}
 }
 
 // mailInput applies the action's input defaults (CEL over settings and input), as Render does for a request.

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // NoticePushJob is the job kind that pushes one notice to one member's devices (contract 0098 §3). Its args: user,
@@ -32,10 +33,15 @@ func (r *flowRun) pushOn() bool {
 	return r.e.Notices.Push && r.e.Queue != nil && PushSiteOn(r.registry())
 }
 
-// noticePush queues the push of a notice to one member, in the notice's transaction (unique per event and member).
+// noticePush queues the push of a notice to one member who has a device, in the notice's transaction (unique per
+// event and member).
 func (o *op) noticePush(ev NoticeEvent, m noticeMember, t *pushTally) error {
 	if t == nil {
 		return nil
+	}
+	// most members have no device: no job for them (review 18.14b L3); the job still loads the devices at send time
+	if has, err := store.HasPushDevice(o.ctx, o.tx, ev.Org, m.user); err != nil || !has {
+		return err
 	}
 	if len(t.jobs) >= PushMaxRecipients {
 		t.skipped++

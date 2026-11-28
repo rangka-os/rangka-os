@@ -836,6 +836,20 @@ def test_sign_in_providers(page, ctx):
     expect_signed_in(page, ctx)
 
 
+def test_sign_in_saml(page, ctx):
+    """An organisation with SAML sign-in shows its button (contract 0096 §7); an href that is not this kernel's
+    /auth/saml/<org>/login is dropped."""
+    body = {"password": True, "upstream": [], "saml": [{"org": "kopi-senja", "label": "SSO Kopi Senja", "href": "/auth/saml/kopi-senja/login"},
+                                                      {"org": "evil", "label": "Evil", "href": "https://evil.example/login"}]}
+    page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, body))
+    page.goto(ctx.base + "/app/")
+    btn = page.get_by_role("link", name="Masuk dengan SSO Kopi Senja", exact=True)
+    btn.wait_for(timeout=15000)
+    assert (btn.get_attribute("href") or "") == "/auth/saml/kopi-senja/login?to=%2Fapp%2F", btn.get_attribute("href")
+    assert not page.get_by_role("link", name="Masuk dengan Evil").count(), "a foreign href is not shown"
+    assert page.get_by_label("Kata sandi").is_visible(), "the password form stays for owners and other members"
+
+
 def test_sign_in_password_disabled(page, ctx):
     page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, {"password": False, "upstream": [{"id": "kantor", "label": "Kantor"}]}))
     page.goto(ctx.base + "/app/")

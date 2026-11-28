@@ -222,6 +222,7 @@
     { id: "connectors", label: "Konektor", icon: "plug", group: "Lapis 3 · Integrasi" },
     { id: "webhooks", label: "Webhook keluar", icon: "send", group: "Lapis 3 · Integrasi" },
     { id: "orgs", label: "Organisasi & member", icon: "building", group: "Lapis 4 · Organisasi" },
+    { id: "sso", label: "Masuk dengan SSO", icon: "key", group: "Lapis 4 · Organisasi" },
     { id: "apps", label: "App & model", icon: "apps", group: "Lapis 5 · Aplikasi" },
     { id: "processes", label: "Proses", icon: "time", group: "Lapis 5 · Aplikasi" },
     { id: "catalogue", label: "Katalog", icon: "store", group: "Lapis 5 · Aplikasi" },
@@ -1797,6 +1798,159 @@
                 { key: "status", label: "Status", render: function (v) { return v === "invited" ? h(R.Lozenge, { tone: "info" }, "Diundang") : v === "disabled" ? h(R.Lozenge, null, "Nonaktif") : h(R.Lozenge, { tone: "ok" }, "Aktif"); } },
                 { key: "last_seen_at", label: "Terakhir aktif", render: function (v) { return h("span", { className: "cn-nowrap", title: dt(v) }, v ? rel(v) : "Belum pernah"); } }] })))));
   }
+
+  /* ================================================================ Masuk dengan SSO (contract 0096) */
+  function splitCerts(text) {
+    var out = [], re = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, m;
+    while ((m = re.exec(text || ""))) out.push(m[0] + "\n");
+    return out;
+  }
+  function copyText(ctx, text, what) {
+    var done = function () { ctx.toast("ok", what + " disalin"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { ctx.toast("warn", "Salin manual", text); });
+    else ctx.toast("warn", "Salin manual", text);
+  }
+  function CopyRow(p) {
+    return h("div", { className: "cn-copyrow" }, h("code", { className: "cn-mono cn-copyval" }, p.value || "—"),
+      p.value ? h(R.Button, { size: "sm", variant: "quiet", icon: "copy", "aria-label": "Salin " + p.label, onClick: function () { copyText(p.ctx, p.value, p.label); } }, "Salin") : null);
+  }
+  function SSOScreen(ctx) {
+    var v = useLoad(function () { return api.sso(); }, []);
+    var fs = useState(null), form = fs[0], setForm = fs[1];
+    var es = useState({}), errs = es[0], setErrs = es[1];
+    var bs = useState(null), busy = bs[0], setBusy = bs[1];
+    var ms = useState({ xml: "", url: "" }), md = ms[0], setMd = ms[1];
+    var ts = useState({ name: "", days: "" }), tk = ts[0], setTk = ts[1];
+    var ns = useState(null), fresh = ns[0], setFresh = ns[1];
+    var ds = useState(false), confirmDel = ds[0], setConfirmDel = ds[1];
+    useEffect(function () {
+      if (!v.data) return;
+      var st = v.data.settings || {};
+      setForm(Object.assign({}, st, { certs: (st.idp_certs || []).join(""), domainsText: (st.domains || []).join(", "), role_map: (st.role_map || []).slice() }));
+    }, [v.data]);
+    var head = h(R.PageHeader, { title: "Masuk dengan SSO", breadcrumb: ["Rangka Console", "Lapis 4", "Masuk dengan SSO"], onNavigate: function () {},
+      subtitle: "SAML 2.0 dan SCIM 2.0 untuk usaha ini. Penyedia identitas perusahaan menentukan siapa yang masuk; peran tetap diatur di Rangka." });
+    if (v.error) return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" },
+      v.error.status === 403 ? h(R.Alert, { tone: "info", title: "Khusus pemilik usaha" }, v.error.message) : h(ErrorBox, { error: v.error, onRetry: v.reload })));
+    if (!v.data || !form) return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, h(Loading)));
+    var d = v.data, sp = d.sp || {}, roles = (d.roles || []).map(function (r) { return { value: r.name, label: r.label + " (" + r.name + ")" }; });
+    var roleOpts = [{ value: "", label: "Tidak ada" }].concat(roles);
+    function set(k, val) { var n = Object.assign({}, form); n[k] = val; setForm(n); var e = Object.assign({}, errs); delete e[k]; setErrs(e); }
+    function body() {
+      return { enabled: !!form.enabled, label: form.label || "", idp_entity_id: form.idp_entity_id || "", idp_sso_url: form.idp_sso_url || "", idp_certs: splitCerts(form.certs),
+        metadata_url: form.metadata_url || "", attr_email: form.attr_email || "", attr_name: form.attr_name || "", attr_groups: form.attr_groups || "",
+        role_map: (form.role_map || []).filter(function (r) { return r.group || r.role; }), jit: !!form.jit, jit_role: form.jit_role || "",
+        domains: (form.domainsText || "").split(/[\s,]+/).filter(Boolean), sso_required: !!form.sso_required, scim_role: form.scim_role || "" };
+    }
+    function save() {
+      setBusy("save");
+      api.saveSSO(body()).then(function () { setBusy(null); ctx.toast("ok", "Pengaturan SSO disimpan"); v.reload(); },
+        function (e) { setBusy(null); var f = e && e.body && e.body.error && e.body.error.field; if (f) { var x = {}; x[f === "idp_certs" ? "certs" : f === "domains" ? "domainsText" : f] = e.message; setErrs(x); } ctx.toast("bad", "Belum bisa disimpan", e.message); });
+    }
+    function readMetadata(fromUrl) {
+      setBusy(fromUrl ? "mdurl" : "mdxml");
+      api.ssoMetadata(fromUrl ? { url: md.url } : { xml: md.xml }).then(function (m) {
+        setBusy(null);
+        setForm(Object.assign({}, form, { idp_entity_id: m.idp_entity_id, idp_sso_url: m.idp_sso_url, certs: (m.idp_certs || []).join(""), metadata_url: fromUrl ? md.url : form.metadata_url }));
+        ctx.toast("ok", "Metadata terbaca", "Periksa isiannya lalu simpan.");
+      }, function (e) { setBusy(null); ctx.toast("bad", "Metadata tidak bisa dibaca", e.message); });
+    }
+    function readFile(ev) {
+      var file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      var rd = new FileReader();
+      rd.onload = function () { setMd({ xml: String(rd.result || ""), url: md.url }); };
+      rd.readAsText(file);
+    }
+    function link() {
+      setBusy("link");
+      api.linkSSO(ctx.me && ctx.me.org || "", "/console/#/sso").then(function (r) { window.location.href = r.location; },
+        function (e) { setBusy(null); ctx.toast("bad", "Belum bisa menghubungkan", e.message); });
+    }
+    function mint() {
+      setBusy("mint");
+      api.createSCIMToken({ name: tk.name, expires_in_days: tk.days ? parseInt(tk.days, 10) || 0 : 0 }).then(function (r) { setBusy(null); setFresh(r.token); setTk({ name: "", days: "" }); v.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Token belum dibuat", e.message); });
+    }
+    function revoke(id) {
+      api.revokeSCIMToken(id).then(function () { ctx.toast("ok", "Token dicabut"); v.reload(); }, function (e) { ctx.toast("bad", "Token belum dicabut", e.message); });
+    }
+    function remove() {
+      setConfirmDel(false);
+      api.deleteSSO().then(function () { ctx.toast("ok", "Pengaturan SSO dihapus"); setFresh(null); v.reload(); }, function (e) { ctx.toast("bad", "Belum bisa dihapus", e.message); });
+    }
+    var rows = form.role_map || [];
+    return h(React.Fragment, null, head,
+      h("div", { className: "rk-shell-content" },
+        h(R.Card, { title: "Data untuk penyedia identitas", extra: h("span", { className: "rk-card-sub" }, "Tempel di aplikasi SAML perusahaanmu") },
+          h(R.Descriptions, { column: 1, items: [
+            ["Entity ID (Audience)", h(CopyRow, { ctx: ctx, label: "Entity ID", value: sp.entity_id })],
+            ["ACS URL (Reply URL)", h(CopyRow, { ctx: ctx, label: "ACS URL", value: sp.acs_url })],
+            ["Metadata SP", h(CopyRow, { ctx: ctx, label: "Alamat metadata", value: sp.metadata_url })],
+            ["Sertifikat SP", sp.certificate ? h(CopyRow, { ctx: ctx, label: "Sertifikat SP", value: sp.certificate }) : h("span", { className: "cn-muted" }, "Dibuat saat pengaturan pertama kali disimpan.")]] })),
+        h(Section, { title: "Penyedia identitas", description: "Isi dari metadata IdP, atau ketik sendiri. Hanya binding HTTP-Redirect yang dipakai untuk memulai masuk." },
+          h("div", { className: "cn-grid2" },
+            h(R.Card, { title: "Dari metadata" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Alamat metadata (https)", value: md.url, placeholder: "https://login.contoh.example/federationmetadata.xml", onChange: function (e) { setMd({ xml: md.xml, url: e.target.value }); } }),
+              h("div", null, h(R.Button, { onClick: function () { readMetadata(true); }, loading: busy === "mdurl", disabled: !md.url }, "Ambil dari alamat")),
+              h(R.Textarea, { label: "Atau tempel XML metadata", rows: 4, value: md.xml, onChange: function (e) { setMd({ xml: e.target.value, url: md.url }); } }),
+              h("label", { className: "cn-file" }, h("span", null, "Atau pilih file .xml"), h("input", { type: "file", accept: ".xml,application/xml,text/xml", onChange: readFile })),
+              h("div", null, h(R.Button, { onClick: function () { readMetadata(false); }, loading: busy === "mdxml", disabled: !md.xml }, "Baca metadata")))),
+            h(R.Card, { title: "Isian penyedia" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Teks tombol", hint: "Muncul sebagai \"Masuk dengan …\". Kosong: SSO <nama usaha>.", value: form.label || "", onChange: function (e) { set("label", e.target.value); }, error: errs.label }),
+              h(R.Field, { label: "Entity ID penyedia", value: form.idp_entity_id || "", onChange: function (e) { set("idp_entity_id", e.target.value); }, error: errs.idp_entity_id }),
+              h(R.Field, { label: "Alamat SSO penyedia (HTTP-Redirect)", type: "url", value: form.idp_sso_url || "", onChange: function (e) { set("idp_sso_url", e.target.value); }, error: errs.idp_sso_url }),
+              h(R.Textarea, { label: "Sertifikat penanda tangan (PEM)", hint: errs.certs || "Boleh lebih dari satu untuk pergantian sertifikat. Pesan tanpa tanda tangan selalu ditolak.", rows: 4, value: form.certs || "", onChange: function (e) { set("certs", e.target.value); } }))))),
+        h(Section, { title: "Atribut dan peran", description: "Nama atribut kosong memakai NameID (kalau berupa e-mail) atau nama atribut yang umum." },
+          h("div", { className: "cn-grid2" },
+            h(R.Card, { title: "Atribut" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Atribut e-mail", value: form.attr_email || "", placeholder: "email", onChange: function (e) { set("attr_email", e.target.value); } }),
+              h(R.Field, { label: "Atribut nama", value: form.attr_name || "", placeholder: "displayName", onChange: function (e) { set("attr_name", e.target.value); } }),
+              h(R.Field, { label: "Atribut grup", value: form.attr_groups || "", placeholder: "groups", onChange: function (e) { set("attr_groups", e.target.value); } }))),
+            h(R.Card, { title: "Grup ke peran", extra: h("span", { className: "rk-card-sub" }, "Baris pertama yang cocok dipakai. Pemilik tidak pernah diubah.") }, h("div", { className: "cn-stackv" },
+              rows.length ? rows.map(function (r, i) {
+                return h("div", { key: i, className: "cn-maprow" },
+                  h(R.Field, { label: "Grup", value: r.group, onChange: function (e) { var n = rows.slice(); n[i] = { group: e.target.value, role: r.role }; set("role_map", n); } }),
+                  h(R.NativeSelect, { label: "Peran", value: r.role, options: roleOpts, onChange: function (e) { var n = rows.slice(); n[i] = { group: r.group, role: e.target.value }; set("role_map", n); } }),
+                  h(R.Button, { variant: "quiet", icon: "delete", "aria-label": "Hapus baris " + (i + 1), onClick: function () { set("role_map", rows.filter(function (_, j) { return j !== i; })); } }));
+              }) : h("p", { className: "cn-muted" }, "Belum ada. Tanpa baris, peran anggota tidak diubah saat masuk."),
+              errs.role_map ? h(R.Alert, { tone: "bad" }, errs.role_map) : null,
+              h("div", null, h(R.Button, { icon: "add", onClick: function () { set("role_map", rows.concat([{ group: "", role: "" }])); } }, "Tambah baris")))))),
+        h(Section, { title: "Anggota" },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Field, { label: "Domain e-mail perusahaan", hint: errs.domainsText || "Dipisah koma. Akun yang ada hanya dihubungkan otomatis kalau e-mailnya di domain ini dan akun itu tidak dipakai di usaha lain.", value: form.domainsText || "", onChange: function (e) { set("domainsText", e.target.value); } }),
+            h(R.Switch, { label: "Buat anggota otomatis", description: "Orang dengan e-mail di domain di atas yang belum punya akun langsung jadi anggota saat pertama masuk. Mati: hanya orang yang sudah diundang atau dikirim SCIM.", checked: !!form.jit, onChange: function (on) { set("jit", on); } }),
+            form.jit ? h(R.NativeSelect, { label: "Peran anggota baru", value: form.jit_role || "", options: roleOpts, onChange: function (e) { set("jit_role", e.target.value); } }) : null,
+            errs.jit_role ? h(R.Alert, { tone: "bad" }, errs.jit_role) : null,
+            h(R.NativeSelect, { label: "Peran bawaan SCIM", value: form.scim_role || "", options: roleOpts, onChange: function (e) { set("scim_role", e.target.value); } })))),
+        h(Section, { title: "Keamanan" },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Switch, { label: "Aktifkan masuk dengan SSO", description: "Tombol masuk muncul di halaman masuk. Hanya masuk yang dimulai dari Rangka yang diterima.", checked: !!form.enabled, onChange: function (on) { set("enabled", on); } }),
+            h(R.Switch, { label: "Wajibkan SSO", description: "Anggota selain pemilik tidak bisa lagi masuk dengan kata sandi, dan sesi kata sandi mereka langsung berakhir. Pemilik tetap bisa masuk dengan kata sandi sebagai jalan darurat.", checked: !!form.sso_required, onChange: function (on) { set("sso_required", on); } }),
+            errs.sso_required ? h(R.Alert, { tone: "bad" }, errs.sso_required) : null,
+            h("div", { className: "cn-actions" },
+              h(R.Button, { variant: "primary", onClick: save, loading: busy === "save" }, "Simpan"),
+              d.saved && d.settings.enabled ? h("a", { className: "rk-btn", href: (sp.login_url || "") + "?to=" + encodeURIComponent("/console/#/sso") }, "Coba masuk") : null,
+              d.saved && d.settings.enabled ? h(R.Button, { onClick: link, loading: busy === "link" }, "Hubungkan akun SSO saya") : null,
+              d.saved ? h(R.Button, { variant: "danger", onClick: function () { setConfirmDel(true); } }, "Hapus pengaturan") : null)))),
+        h(Section, { title: "Token SCIM", description: "Untuk sinkronisasi anggota dari direktori (Entra ID, Okta, JumpCloud). Satu token per aplikasi direktori." },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Descriptions, { column: 1, items: [["Alamat dasar SCIM", h(CopyRow, { ctx: ctx, label: "Alamat SCIM", value: (d.scim || {}).url })]] }),
+            fresh ? h(R.Alert, { tone: "warn", title: "Salin token sekarang", onClose: function () { setFresh(null); } }, "Token ini tidak akan ditampilkan lagi. ", h(CopyRow, { ctx: ctx, label: "Token SCIM", value: fresh })) : null,
+            h(R.Table, { key: "tk" + ((d.scim || {}).tokens || []).length, card: false, emptyText: "Belum ada token", rows: ((d.scim || {}).tokens || []).map(function (t) { return Object.assign({}, t, { id: String(t.id), tid: t.id }); }),
+              columns: [{ key: "name", label: "Nama", render: function (val) { return val || "—"; } },
+                { key: "created_at", label: "Dibuat", render: function (val, r) { return h("span", { title: dt(val) }, rel(val) + " · " + (r.created_by || "")); } },
+                { key: "last_used_at", label: "Terakhir dipakai", render: function (val) { return val ? h("span", { title: dt(val) }, rel(val)) : "Belum pernah"; } },
+                { key: "expires_at", label: "Berlaku sampai", render: function (val) { return val ? dt(val) : "Tanpa batas"; } },
+                { key: "tid", label: "", render: function (val) { return h(R.Button, { size: "sm", variant: "danger", onClick: function () { revoke(val); } }, "Cabut"); } }] }),
+            h("div", { className: "cn-maprow" },
+              h(R.Field, { label: "Nama token", value: tk.name, placeholder: "Entra ID", onChange: function (e) { setTk({ name: e.target.value, days: tk.days }); } }),
+              h(R.Field, { label: "Berlaku (hari, kosong = tanpa batas)", numeric: true, value: tk.days, onChange: function (e) { setTk({ name: tk.name, days: e.target.value.replace(/[^0-9]/g, "") }); } }),
+              h(R.Button, { icon: "key", onClick: mint, loading: busy === "mint", disabled: !d.saved }, "Buat token")),
+            !d.saved ? h("p", { className: "cn-muted" }, "Simpan pengaturan di atas dulu sebelum membuat token.") : null)))),
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus pengaturan SSO?", confirmLabel: "Hapus", cancelLabel: "Batal", onClose: function () { setConfirmDel(false); }, onConfirm: remove },
+        "Tombol masuk dengan SSO hilang, kewajiban SSO berakhir, dan semua token SCIM dicabut. Akun dan keanggotaan tetap ada.") : null);
+  }
   /* ================================================================ Appearance */
   var SWATCH_GROUPS = [["Aksi dan pilihan", ["primary", "primary-hover", "link", "selected", "selected-ink", "focus"]], ["Permukaan", ["app", "surface", "soft", "line", "line-strong", "border"]],
     ["Teks", ["ink", "ink-2", "muted", "faint"]], ["Status", ["ok", "ok-tint", "warn", "warn-solid", "bad", "bad-tint", "info", "discovery"]], ["Grafik", ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"]], ["Brand", ["brand", "brand-deep", "brand-soft", "spark"]]];
@@ -2025,6 +2179,7 @@
     else if (screen === "mappings") body = h(MappingsScreen, ctx);
     else if (screen === "webhooks") body = h(WebhooksScreen, ctx);
     else if (screen === "orgs") body = h(OrgsScreen, ctx);
+    else if (screen === "sso") body = h(SSOScreen, ctx);
     else if (screen === "apps") body = h(AppsScreen, ctx);
     else if (screen === "processes") body = h(ProcessesScreen, ctx);
     else if (screen === "catalogue") body = h(CatalogueScreen, ctx);

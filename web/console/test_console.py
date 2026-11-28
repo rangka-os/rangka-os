@@ -39,7 +39,7 @@ BASE = f"http://127.0.0.1:{port}/console/index.html"
 
 REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.production.min.js"),
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
-ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
+ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "sso", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []

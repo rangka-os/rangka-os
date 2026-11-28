@@ -281,16 +281,19 @@
 
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
     api.login = function (email, password) { return json("POST", "/auth/login", { email: email, password: password }); };
-    /** GET /auth/providers (contract 0042): {password: true|false|"owners", upstream: [{id, label}], minLength} (minLength:
-     *  the kernel's password_min_length, contract 0099 §1, 12 when not said). Anything the
-     *  kernel does not answer (an older kernel, a network error) reads as the password form alone, as before. */
+    /** GET /auth/providers (contract 0042, 0096 §7): {password: true|false|"owners", upstream: [{id, label}],
+     *  saml: [{org, label, href}], minLength} (minLength: the kernel's password_min_length, contract 0099 §1, 12 when
+     *  not said). Anything the kernel does not answer (an older kernel, a network error) reads as the password form
+     *  alone, as before. A saml href is kept only when it is this kernel's /auth/saml/<org>/login. */
     api.providers = function () {
       return json("GET", "/auth/providers").then(function (b) {
         var pw = b && (b.password === false || b.password === "owners") ? b.password : true;
         var ups = b && Array.isArray(b.upstream) ? b.upstream.filter(function (u) { return u && u.id; }) : [];
         var min = b && typeof b.password_min_length === "number" ? b.password_min_length : 12;
-        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }), minLength: min };
-      }, function () { return { password: true, upstream: [], minLength: 12 }; });
+        var saml = b && Array.isArray(b.saml) ? b.saml.filter(function (x) { return x && x.org && /^\/auth\/saml\/[^/?#]+\/login$/.test(String(x.href || "")); }) : [];
+        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }),
+          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }), minLength: min };
+      }, function () { return { password: true, upstream: [], saml: [], minLength: 12 }; });
     };
     api.logout = function () { return json("POST", "/auth/logout"); };
     /* ----- two-factor sign-in and Pengaturan → Keamanan (contracts 0099, 0100). api.login answers {user}, or {step:

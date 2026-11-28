@@ -802,6 +802,12 @@
     return "/auth/upstream/" + encodeURIComponent(id) + "/start?to=" + encodeURIComponent(to);
   }
 
+  /** Where an organisation's SAML sign-in starts (contract 0096 §2.1), returning to the page the person is on. */
+  function samlHref(href) {
+    var loc = global.location || {}, to = (loc.pathname || "/app/") + (loc.search || "");
+    return href + "?to=" + encodeURIComponent(to);
+  }
+
   /** How long the sign-in screen waits for /auth/providers before it shows the password form alone. */
   var PROVIDERS_WAIT_MS = 5000;
 
@@ -816,7 +822,7 @@
     useEffect(function () {
       var live = true, settled = false, timer;
       function settle(x) { global.clearTimeout(timer); if (live && !settled) { settled = true; setProv(x); } }
-      timer = global.setTimeout(function () { settle({ password: true, upstream: [] }); }, PROVIDERS_WAIT_MS);
+      timer = global.setTimeout(function () { settle({ password: true, upstream: [], saml: [] }); }, PROVIDERS_WAIT_MS);
       api.providers().then(settle);
       return function () { live = false; global.clearTimeout(timer); };
     }, []);
@@ -833,7 +839,9 @@
     var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em) { setStep({ step: st, email: em }); } });
     var buttons = prov.upstream.map(function (u) {
       return h("a", { key: u.id, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream", href: upstreamHref(u.id) }, "Masuk dengan " + u.label);
-    });
+    }).concat((prov.saml || []).map(function (x) {
+      return h("a", { key: "saml-" + x.org, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream ap-signin-saml", href: samlHref(x.href) }, "Masuk dengan " + x.label);
+    }));
     var showForm = prov.password === true || (prov.password === "owners" && ownerForm);
     var ownerLink = prov.password === "owners" && !ownerForm
       ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setOwnerForm(true); } }, "Masuk sebagai pemilik") : null;

@@ -300,6 +300,21 @@
       if (!c.installed || c.state === "error") return;
       c.state = (c.auth || []).some(function (f) { return f.required && !f.set; }) || (c.consent && !c.consent.connected) ? "needs_auth" : "ready"; // contract 0090 §2
     }
+    var SSO_FORBIDDEN = "Hanya pemilik usaha yang bisa mengatur SSO, lewat browser.";
+    var DEMO_CERT = "-----BEGIN CERTIFICATE-----\nMIIC (contoh sertifikat penyedia, mode demo)\n-----END CERTIFICATE-----\n";
+    function newSSOState() {
+      return { saved: false, tokens: [], settings: { org: "kopi-senja", enabled: false, label: "", idp_entity_id: "", idp_sso_url: "", idp_certs: [], metadata_url: "", attr_email: "", attr_name: "", attr_groups: "",
+        role_map: [], jit: false, jit_role: "", domains: [], sso_required: false, scim_role: "" } };
+    }
+    var ssoState = newSSOState();
+    function ssoView() {
+      var b = "https://kopisenja.contoh.example", o = "kopi-senja";
+      return { saved: ssoState.saved, settings: ssoState.settings,
+        sp: { entity_id: b + "/auth/saml/" + o + "/metadata", acs_url: b + "/auth/saml/" + o + "/acs", metadata_url: b + "/auth/saml/" + o + "/metadata", login_url: b + "/auth/saml/" + o + "/login",
+          certificate: ssoState.saved ? "-----BEGIN CERTIFICATE-----\nMIIC (sertifikat SP usaha ini, mode demo)\n-----END CERTIFICATE-----\n" : "" },
+        scim: { url: b + "/scim/v2", tokens: ssoState.tokens },
+        roles: [{ name: "sales_manager", label: "Manajer sales" }, { name: "sales_rep", label: "Sales" }] };
+    }
     function nowIso() { return new Date().toISOString().replace(/\.\d{3}Z$/, "Z"); }
     function reply(v) { return new Promise(function (res) { setTimeout(function () { res(clone(v)); }, latency + Math.random() * latency * 0.6); }); }
     function fail(status, code, message, extra) { var body = Object.assign({ error: { code: code, message: message } }, extra || {}); return new Promise(function (_, rej) { setTimeout(function () { rej(ApiError(status, code, message, body)); }, latency); }); }
@@ -865,6 +880,39 @@
       mappings: function (q) { return reply({ data: db.mappings.filter(function (m) { return !q.connector || m.source.connector === q.connector; }).map(demoMappingEntry) }); },
       mapping: function (name) { var m = demoMapping(name); return m ? reply(demoMappingDetail(m)) : fail(404, "not_found", "no mapping " + name); },
       mappingPreview: function (body) { return demoMappingPreview(body || {}); },
+      /** Identity settings in demo mode (contract 0096 §1): the same shapes as GET/PUT /api/v1/sso, kept in memory. */
+      sso: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        return reply(ssoView());
+      },
+      saveSSO: function (body) {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        if (body.enabled && (!body.idp_entity_id || !body.idp_sso_url || !(body.idp_certs || []).length)) return fail(422, "bad_request", "Entity ID, alamat SSO dan sertifikat penyedia wajib diisi.", { error: { code: "bad_request", message: "Entity ID, alamat SSO dan sertifikat penyedia wajib diisi.", field: !body.idp_entity_id ? "idp_entity_id" : !body.idp_sso_url ? "idp_sso_url" : "idp_certs" } });
+        if (body.sso_required && !body.enabled) return fail(422, "bad_request", "Aktifkan masuk dengan SSO dulu sebelum mewajibkannya.", { error: { code: "bad_request", message: "Aktifkan masuk dengan SSO dulu sebelum mewajibkannya.", field: "sso_required" } });
+        ssoState.settings = Object.assign({}, body, { org: "kopi-senja", updated_by: me().user.email, updated_at: nowIso() });
+        ssoState.saved = true;
+        db.audit.unshift({ at: nowIso(), org: "kopi-senja", actor: me().user.email, kind: "sso.updated", target: "org/kopi-senja", summary: "identity settings changed" });
+        return reply(ssoView());
+      },
+      deleteSSO: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        ssoState = newSSOState();
+        return reply({});
+      },
+      ssoMetadata: function () {
+        return reply({ idp_entity_id: "https://sts.contoh.example/adfs/services/trust", idp_sso_url: "https://sts.contoh.example/adfs/ls/", idp_certs: [DEMO_CERT] });
+      },
+      createSCIMToken: function (body) {
+        if (!ssoState.saved) return fail(409, "sso_not_configured", "Simpan pengaturan SSO dulu sebelum membuat token SCIM.");
+        var t = { id: ++seq, name: body.name || "", created_by: me().user.email, created_at: nowIso(), last_used_at: null, expires_at: null };
+        ssoState.tokens.push(t);
+        return reply(Object.assign({ token: "rks_demo" + Math.random().toString(36).slice(2, 12) + "xxxxxxxxxxxxxxxxxxxxxxxxxxxx" }, t));
+      },
+      revokeSCIMToken: function (id) {
+        ssoState.tokens = ssoState.tokens.filter(function (t) { return t.id !== id; });
+        return reply({});
+      },
+      linkSSO: function () { return fail(409, "demo_only", "Mode demo: hubungkan akun SSO hanya di kernel sungguhan."); },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
       unlockMember: function (userId) {
@@ -1066,6 +1114,16 @@
       mapping: pick(function (name) { return get("/api/v1/mappings/" + encodeURIComponent(name)); }, function (name) { return demo.mapping(name); }),
       /** POST /api/v1/mappings/preview {name?, mapping?, sample?} → {problems, values, unmapped, action, match, record, errors, warnings, sample, sample_from} */
       mappingPreview: pick(function (body) { return post("/api/v1/mappings/preview", body); }, function (body) { return demo.mappingPreview(body); }),
+
+      /* identity settings and SCIM tokens of the signed-in organisation (contract 0096 §1) */
+      sso: pick(function () { return get("/api/v1/sso"); }, function () { return demo.sso(); }),
+      saveSSO: pick(function (body) { return http("PUT", "/api/v1/sso", body); }, function (body) { return demo.saveSSO(body); }),
+      deleteSSO: pick(function () { return http("DELETE", "/api/v1/sso"); }, function () { return demo.deleteSSO(); }),
+      ssoMetadata: pick(function (body) { return post("/api/v1/sso/metadata", body); }, function (body) { return demo.ssoMetadata(body); }),
+      createSCIMToken: pick(function (body) { return post("/api/v1/sso/scim-tokens", body); }, function (body) { return demo.createSCIMToken(body); }),
+      revokeSCIMToken: pick(function (id) { return http("DELETE", "/api/v1/sso/scim-tokens/" + encodeURIComponent(id)); }, function (id) { return demo.revokeSCIMToken(id); }),
+      /** POST /auth/saml/{org}/link (contract 0096 §3.2): {location} to navigate to. */
+      linkSSO: pick(function (org, to) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to }); }, function () { return demo.linkSSO(); }),
 
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),

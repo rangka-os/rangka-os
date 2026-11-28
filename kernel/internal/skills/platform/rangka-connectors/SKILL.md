@@ -136,13 +136,22 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
     `database`, `username`, `password: '{auth.<secret>}'`, `ca`, `tls: verify-full` or `verify-ca` with `ca`) and
     actions `db: {query, max_rows, timeout}`. Write one `SELECT` only: no `;`, comments, writes, `FOR UPDATE` or
     `INTO` (`db_query`). Values only as `:name` parameters, each an input of the action (`db_param`); never build SQL
-    from input. Quote a column named like a keyword (`"update"`). Change capture is a poll over a cursor column:
+    from input. Quote a column named like a keyword (`"update"`); do not call functions through quoted names, and
+    `pg_*`, `dblink*`, `lo_*`, `*_to_xml` and lock or wait functions are refused. Change capture is a poll over a cursor column:
     `WHERE updated_at > :since ORDER BY updated_at, id` with `input: {since: cursor}` and
     `cursor: 'rows.size() > 0 ? rows[rows.size() - 1].updated_at : null'`. Money (`numeric`/`decimal`) comes as
-    text. Tell the owner to create a database user with `SELECT` on the needed tables only, for example
-    `CREATE ROLE rangka_reader LOGIN PASSWORD '...'; GRANT SELECT ON items TO rangka_reader;` (Postgres) or
-    `CREATE USER 'rangka_reader'@'%' IDENTIFIED BY '...'; GRANT SELECT ON gudang.items TO 'rangka_reader'@'%';`
-    (MySQL), and to give you the server's CA certificate when it is not from a public CA.
+    text. The database user is the real fence (the statement check is a second one): tell the owner to create a
+    user that can read the needed tables and nothing else, and to give you the server's CA certificate when it is
+    not from a public CA. Postgres (run by an administrator):
+    `CREATE ROLE rangka_reader LOGIN PASSWORD '...'; GRANT CONNECT ON DATABASE gudang TO rangka_reader;`
+    `GRANT USAGE ON SCHEMA public TO rangka_reader; GRANT SELECT ON items, prices TO rangka_reader;`
+    `REVOKE EXECUTE ON FUNCTION pg_logical_emit_message(boolean, text, text), pg_logical_emit_message(boolean, text, bytea) FROM PUBLIC;`
+    `REVOKE EXECUTE ON FUNCTION pg_advisory_lock(bigint), pg_try_advisory_lock(bigint) FROM PUBLIC;`
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` and no `dblink` or
+    `postgres_fdw` extension the role can use. MySQL:
+    `CREATE USER 'rangka_reader'@'%' IDENTIFIED BY '...' REQUIRE SSL; GRANT SELECT ON gudang.items TO 'rangka_reader'@'%';`
+    with no `EXECUTE` grant and no UDFs such as `sys_exec` installed. Say plainly that these lines are for their
+    database administrator, and that revoking from `PUBLIC` affects every user of that database.
   - MQTT: a top-level `mqtt:` block (`broker`, `port`, `username`, `password: '{auth.<secret>}'`, `ca`) over TLS;
     actions `mqtt: {publish: 'plant/{settings.site}/cmd/{input.line}', qos: 1}` with `payload:` (a JSON template),
     and triggers `via: mqtt` with `topic: 'plant/{settings.site}/+/temperature'` and `emit` over `body` and `topic`.

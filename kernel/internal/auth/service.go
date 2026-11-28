@@ -648,3 +648,27 @@ func (s *Service) Client(id string) *Client {
 	}
 	return nil
 }
+
+// SessionMethod returns how the session of cookie was opened and when (contract 0096 §3.2 asks for a recent
+// non-SAML sign-in before linking); ErrUnauthenticated when the session is gone.
+func (s *Service) SessionMethod(ctx context.Context, cookie string) (method string, created time.Time, err error) {
+	res, err := s.DB.Query(ctx, "select method, created_at from rk_sessions where id = $1 and expires_at > $2", HashToken(cookie), s.now())
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if len(res.Rows) == 0 {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	created, _ = res.Rows[0][1].(time.Time)
+	return res.Rows[0][0].(string), created, nil
+}
+
+// CheckOwnPassword reports whether password is the account's own (a re-authentication; never audited as a sign-in).
+func (s *Service) CheckOwnPassword(ctx context.Context, userID int64, password string) (bool, error) {
+	res, err := s.DB.Query(ctx, "select coalesce(password_hash, '') from rk_users where id = $1", userID)
+	if err != nil || len(res.Rows) == 0 {
+		return false, err
+	}
+	h := res.Rows[0][0].(string)
+	return h != "" && password != "" && CheckPassword(h, password), nil
+}

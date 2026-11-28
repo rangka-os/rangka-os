@@ -48,6 +48,7 @@ const (
 	msgSSONotMember     = "Kamu belum terdaftar di usaha ini. Minta pemilik usaha menambahkanmu."
 	msgSSOConflict      = "Akun SSO ini sudah terhubung ke akun lain."
 	msgSSOLinkSignIn    = "Masuk dulu sebagai anggota usaha ini untuk menghubungkan SSO."
+	msgSSOLinkReauth    = "Konfirmasi kata sandimu (atau masuk lagi dengan kata sandi) untuk menghubungkan SSO."
 	msgSSORateLimited   = "Terlalu banyak percobaan. Coba lagi sebentar."
 	msgSSOInternal      = "Terjadi kesalahan. Coba lagi."
 	msgSSOInvalidState  = "Sesi masuk sudah habis. Mulai lagi."
@@ -141,14 +142,27 @@ func (s *Server) samlLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusFound)
 }
 
-// samlLink is POST /auth/saml/{org}/link {to}: a signed-in member asks to link their account to the provider
-// (contract 0096 §3.2). It is a POST so a cross-site page cannot start it (the session cookie is SameSite=Lax), and
-// it answers {location} for the page to navigate to.
+// samlLink is POST /auth/saml/{org}/link {to, password?}: a signed-in member asks to link their account to the
+// provider (contract 0096 §3.2). It is a POST so a cross-site page cannot start it (the session cookie is
+// SameSite=Lax), and it answers {location} for the page to navigate to. The session must prove control of the
+// account itself: a password, sign-in-link or upstream session (never a SAML session, which another organisation's
+// provider vouched for) opened in the last linkFreshness, or the account's password in the body. An owner always
+// confirms with the password.
 func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 	org, ctx := r.PathValue("org"), r.Context()
 	p, err := s.Auth.Resolve(r)
-	if err != nil || p == nil || p.Via != "session" || p.User == nil {
+	ck, cerr := r.Cookie(auth.CookieName)
+	if err != nil || p == nil || p.Via != "session" || p.User == nil || cerr != nil {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
+		return
+	}
+	method, created, err := s.Auth.SessionMethod(ctx, ck.Value)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
+		return
+	}
+	if method != auth.SessionPassword && method != auth.SessionLink && method != auth.SessionUpstream {
+		writeError(w, http.StatusForbidden, "reauth_required", msgSSOLinkReauth)
 		return
 	}
 	m, err := loadMembership(ctx, s.DB, org, p.User.ID)
@@ -161,9 +175,29 @@ func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		To string `json:"to"`
+		To       string `json:"to"`
+		Password string `json:"password"`
 	}
 	readJSON(r, &body)
+	confirmed := false
+	if body.Password != "" {
+		ok, err := s.Auth.CheckOwnPassword(ctx, p.User.ID, body.Password)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if !ok {
+			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "wrong password confirming an SSO link", nil)
+			writeError(w, http.StatusUnauthorized, "bad_login", auth.ErrBadLogin.Error())
+			return
+		}
+		confirmed = true
+	}
+	fresh := s.samlNow().Sub(created) <= linkFreshness
+	if !confirmed && (m.role == "owner" || !fresh) {
+		writeError(w, http.StatusForbidden, "reauth_required", msgSSOLinkReauth)
+		return
+	}
 	q := r.URL.Query()
 	q.Set("to", body.To)
 	r.URL.RawQuery = q.Encode()
@@ -174,6 +208,9 @@ func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"location": to})
 }
+
+// linkFreshness is how recent a non-SAML sign-in must be to link an account without typing the password again.
+const linkFreshness = 10 * time.Minute
 
 // samlBegin stores a one-use request bound to this browser (cookie set on w) and returns the provider URL.
 func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org string, linkUser any) (string, *samlFail) {
@@ -206,10 +243,6 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 	org, ctx := r.PathValue("org"), r.Context()
 	if _, err := s.samlLimiter().Wait(ctx, "ip:"+s.clientKey(r), samlIPRate); err != nil {
 		s.samlRefuse(w, r, org, &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-address limit"})
-		return
-	}
-	if _, err := s.samlLimiter().Wait(ctx, "org:"+org, samlOrgRate); err != nil {
-		s.samlRefuse(w, r, org, &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-organisation limit"})
 		return
 	}
 	// the binding cookie is single use like the request: cleared whatever the outcome
@@ -266,6 +299,11 @@ func (s *Server) samlConsume(r *http.Request, org string) (*auth.User, time.Dura
 	now := s.samlNow()
 	if exp, _ := row[3].(time.Time); !now.Before(exp) {
 		return nil, 0, "", failState("request expired")
+	}
+	// the organisation's bucket is charged only for a response to a live request of this browser, so junk posts from
+	// strangers cannot use up its sign-ins (they meet the per-address limit and the request lookup first)
+	if _, err := s.samlLimiter().Wait(ctx, "org:"+org, samlOrgRate); err != nil {
+		return nil, 0, "", &samlFail{http.StatusTooManyRequests, "rate_limited", msgSSORateLimited, "per-organisation limit"}
 	}
 	st, f := s.samlSettings(ctx, org, true)
 	if f != nil {
@@ -411,21 +449,34 @@ func (s *Server) samlMatch(ctx context.Context, st *sso.Settings, id *sso.Identi
 		return samlFound{}, failInternal(err)
 	}
 	if len(res.Rows) > 0 {
-		return samlFound{uid: res.Rows[0][0].(int64), rule: "scim"}, nil
+		// like rule 4: an account another organisation also holds is never linked by what this provider says
+		uid := res.Rows[0][0].(int64)
+		el, err := s.DB.Query(ctx, "select 1 from rk_members where user_id = $1 and org_id <> $2 limit 1", uid, org)
+		if err != nil {
+			return samlFound{}, failInternal(err)
+		}
+		if len(el.Rows) > 0 {
+			return samlFound{exists: true, why: "SCIM-provisioned account has a membership in another organisation"}, nil
+		}
+		return samlFound{uid: uid, rule: "scim"}, nil
 	}
 	if id.Email == "" {
 		return samlFound{}, nil
 	}
 	res, err = s.DB.Query(ctx, `select u.id, exists (select 1 from rk_members m where m.user_id = u.id and m.org_id = $2),
-		exists (select 1 from rk_members m where m.user_id = u.id and m.org_id <> $2) from rk_users u where u.email = $1`, id.Email, org)
+		exists (select 1 from rk_members m where m.user_id = u.id and m.org_id <> $2),
+		exists (select 1 from rk_members m where m.user_id = u.id and m.org_id = $2 and m.role = 'owner') from rk_users u where u.email = $1`, id.Email, org)
 	if err != nil {
 		return samlFound{}, failInternal(err)
 	}
 	if len(res.Rows) == 0 {
 		return samlFound{}, nil
 	}
-	uid, here, elsewhere := res.Rows[0][0].(int64), res.Rows[0][1].(bool), res.Rows[0][2].(bool)
+	uid, here, elsewhere, owner := res.Rows[0][0].(int64), res.Rows[0][1].(bool), res.Rows[0][2].(bool), res.Rows[0][3].(bool)
 	switch {
+	case here && owner:
+		// an owner is the break-glass way in: linked only explicitly, with the password (contract 0096 §3.1)
+		return samlFound{exists: true, why: "owners are never linked by e-mail"}, nil
 	case !here && !st.JIT:
 		return samlFound{}, &samlFail{http.StatusForbidden, "sso_not_member", msgSSONotMember, "account is not a member here"}
 	case !here:

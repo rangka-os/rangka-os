@@ -36,6 +36,10 @@ type scope struct {
 	// pins are the device's values of computed currency fields of a device write's own document (contract 0058 §10):
 	// compute stores them instead of evaluating; a table field holds one map per row
 	pins map[string]any
+	// maxSteps, when above 0, budgets each evaluation in this scope (cel.Env.MaxSteps, Ctx: the scope's context);
+	// steps is the counter, shared by the scopes of one request (a client filter over every row, contract 0088)
+	maxSteps int64
+	steps    *int64
 }
 
 func (e *Engine) newScope(ctx context.Context, q pg.Querier, a Actor, m *meta.Model, rec store.Record, links map[string]map[string]any) *scope {
@@ -130,8 +134,19 @@ func (s *scope) env() *cel.Env {
 			}
 			return o.Attrs[attr], nil
 		},
-		Apps: s.e.Reg().IsInstalled,
+		Apps:     s.e.Reg().IsInstalled,
+		MaxSteps: s.maxSteps,
+		Steps:    s.steps,
+		Ctx:      s.budgetCtx(),
 	}
+}
+
+// budgetCtx is the scope's context for a budgeted evaluation, else nil (an unbudgeted one never checks it).
+func (s *scope) budgetCtx() context.Context {
+	if s.maxSteps > 0 {
+		return s.ctx
+	}
+	return nil
 }
 
 func (s *scope) lookup(name string) (any, bool) {

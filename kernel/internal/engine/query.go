@@ -16,6 +16,23 @@ import (
 
 func formatInt(n int64) string { return strconv.FormatInt(n, 10) }
 
+// FilterBudget and FilterRowSteps size the CEL evaluation budget (cel.Env.MaxSteps) of one request's client filter
+// (contract 0088): FilterBudget plus FilterRowSteps for each row the request loads, one counter shared by every row
+// the filter is evaluated on, and at most FilterBudget for any one row. An ordinary filter costs 5 to 50 steps a row
+// (a 500-value in [...] about 1,000), so it never comes near. An expression that builds large texts or lists stops
+// within 1,000,000 steps on a row (about 16 MB of list items or 64 MB of text built), and the request is a 400
+// filter_too_costly. Tests may lower them.
+var (
+	FilterBudget   int64 = 1_000_000
+	FilterRowSteps int64 = 1_000
+)
+
+// filterTooCostly is the error of a client filter that went past its budget (budget: this request's).
+func filterTooCostly(budget int64) error {
+	return &StatusError{400, "filter_too_costly", "filter: expression does too much work (at most " + formatInt(FilterBudget) +
+		" evaluation steps a row and " + formatInt(budget) + " for this request; texts up to 1 MB, lists up to 100,000 items)"}
+}
+
 // ListOpts are list query options (GET /r/{model}).
 type ListOpts struct {
 	Filter   string // CEL
@@ -103,7 +120,14 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 	q := strings.ToLower(strings.TrimSpace(opts.Q))
 	rs := e.RowScope(a)
 	hidden := e.hiddenFields(a, m) // q never matches the text of a field hidden from the actor
+	var spent int64                // one budget for the filter over every row of this request (contract 0088)
+	budget := FilterBudget + FilterRowSteps*int64(len(all))
 	for _, r := range all {
+		if opts.Filter != "" {
+			if err := ctx.Err(); err != nil { // the request is gone or past its deadline
+				return nil, err
+			}
+		}
 		if !rs.Visible(m, r) {
 			continue
 		}
@@ -113,10 +137,18 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 			continue
 		}
 		if opts.Filter != "" {
-			v, err := e.newClientScope(ctx, a, m, r, rs, links).eval(opts.Filter)
+			sc := e.newClientScope(ctx, a, m, r, rs, links)
+			sc.maxSteps, sc.steps = min(budget, spent+FilterBudget), &spent
+			v, err := sc.eval(opts.Filter)
 			if err != nil {
 				if _, ok := err.(*cel.SyntaxError); ok {
 					return nil, badRequest(err.Error())
+				}
+				if errors.Is(err, cel.ErrBudget) {
+					return nil, filterTooCostly(budget)
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
 				}
 				continue
 			}

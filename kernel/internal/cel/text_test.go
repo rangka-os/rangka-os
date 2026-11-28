@@ -34,6 +34,11 @@ func TestConnectorTextFunctions(t *testing.T) {
 		{"base64url_encode('a')", "YQ"},
 		{"base64_decode('UmFuZ2thOnJhaGFzaWE=')", "Rangka:rahasia"},
 		{"base64_decode('UmFuZ2thOnJhaGFzaWE')", "Rangka:rahasia"},
+		{"base64_decode('aGk=')", "hi"},
+		{"base64_decode('Pz8_')", "???"},
+		{"base64_decode('aGk')", "hi"},
+		{"url_query('https://x/y?a=1;b=2&c=3', 'c')", "3"},
+		{"url_query('?bad=%zz&ok=1', 'ok')", "1"},
 		{"base64_decode('Pz8-')", "??>"},
 		{"base64_decode(base64url_encode(uni))", "café ☕ ok"},
 		{"base64_decode(none)", nil},
@@ -76,7 +81,8 @@ func TestConnectorTextFunctions(t *testing.T) {
 	for _, bad := range []string{
 		"sha256(1)", "sha256('a', 'base32')", "sha256()", "md5('a', 'base64', 1)",
 		"base64_decode('!!')", "base64_decode('/w==')", // not base64; not UTF-8
-		"url_decode('%zz')", "url_query('a', 1)", "url_query('%', 'a')",
+		"url_decode('%zz')", "url_query('a', 1)", "url_query('?a=%zz', 'a')", "url_query('https://x/y?a=1;b=2&c=3', 'a')",
+		"base64_decode('aGl=')", "base64_decode('aGk=\\n')", "base64_decode('aG\\nk=')", "base64_decode('P+8_')", "base64_decode('aGk===')",
 		"'abc'.substring(-1)", "'abc'.substring(4)", "'abc'.substring(2, 1)", "'abc'.substring(1, 4)",
 		"'abc'.split(1)", "'abc'.indexOf(1)", "'abc'.split(',', 'x')",
 	} {

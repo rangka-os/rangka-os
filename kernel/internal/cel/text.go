@@ -82,11 +82,24 @@ func textFunc(fn string, args []any) (out any, handled bool, err error) {
 		case "base64url_encode":
 			return base64.RawURLEncoding.EncodeToString([]byte(s)), true, nil
 		case "base64_decode":
-			// either alphabet, padded or not
-			t := strings.TrimRight(strings.NewReplacer("-", "+", "_", "/").Replace(s), "=")
-			b, err := base64.RawStdEncoding.DecodeString(t)
+			// canonical only (contract 0087 §1): one alphabet, padded correctly or not at all, no line breaks, no
+			// stray bits, so a decoded value compares the same as its one encoding
+			urlSafe, std := strings.ContainsAny(s, "-_"), strings.ContainsAny(s, "+/")
+			if (urlSafe && std) || strings.ContainsAny(s, "\r\n") {
+				return nil, true, errf("base64_decode(): not canonical base64 (one alphabet, no line breaks)")
+			}
+			enc := base64.RawStdEncoding
+			switch {
+			case urlSafe && strings.HasSuffix(s, "="):
+				enc = base64.URLEncoding
+			case urlSafe:
+				enc = base64.RawURLEncoding
+			case strings.HasSuffix(s, "="):
+				enc = base64.StdEncoding
+			}
+			b, err := enc.Strict().DecodeString(s)
 			if err != nil {
-				return nil, true, errf("base64_decode(): not base64: %v", err)
+				return nil, true, errf("base64_decode(): not canonical base64: %v", err)
 			}
 			if !utf8.Valid(b) {
 				return nil, true, errf("base64_decode(): the decoded bytes are not text (UTF-8)")
@@ -122,12 +135,24 @@ func textFunc(fn string, args []any) (out any, handled bool, err error) {
 		if i := strings.IndexByte(raw, '#'); i >= 0 {
 			raw = raw[:i]
 		}
-		q, err := url.ParseQuery(raw)
-		if err != nil {
-			return nil, true, errf("url_query(): %v", err)
-		}
-		if v, ok := q[name]; ok && len(v) > 0 {
-			return v[0], true, nil
+		// pair by pair: a malformed pair fails only when it is the one asked for (contract 0087 §1)
+		for _, pair := range strings.Split(raw, "&") {
+			rk, rv, _ := strings.Cut(pair, "=")
+			k, kerr := url.QueryUnescape(rk)
+			if kerr != nil && rk != name {
+				continue
+			}
+			if k != name && rk != name {
+				continue
+			}
+			if kerr != nil || strings.Contains(pair, ";") {
+				return nil, true, errf("url_query(): parameter %s is malformed", name)
+			}
+			v, err := url.QueryUnescape(rv)
+			if err != nil {
+				return nil, true, errf("url_query(): parameter %s: %v", name, err)
+			}
+			return v, true, nil
 		}
 		return nil, true, nil
 	}

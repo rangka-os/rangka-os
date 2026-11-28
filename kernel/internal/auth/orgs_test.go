@@ -208,3 +208,28 @@ func TestResolveEmptyOrgUnauthenticated(t *testing.T) {
 		}
 	}
 }
+
+// TestReservedOrgIDs (review 18.14a M1): "all" and "_…" never name a new organisation; an existing one keeps working.
+func TestReservedOrgIDs(t *testing.T) {
+	ctx, s, _ := orgEnv(t)
+	for _, id := range []string{"all", "_all", "_x"} {
+		for name, f := range map[string]func() error{
+			"EnsureOrg":     func() error { return EnsureOrg(ctx, s.DB, id, "X") },
+			"EnsureOrgCode": func() error { return EnsureOrgCode(ctx, s.DB, id, "X", "X") },
+			"SetOrgName":    func() error { return SetOrgName(ctx, s.DB, id, "X") },
+		} {
+			if err := f(); !errors.Is(err, ErrReservedOrgID) {
+				t.Fatalf("%s(%q): %v", name, id, err)
+			}
+		}
+	}
+	if _, err := s.DB.Exec(ctx, "insert into rk_orgs (id, name) values ('all', 'Lama')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetOrgName(ctx, s.DB, "all", "Lama Baru"); err != nil {
+		t.Fatalf("existing reserved org: %v", err)
+	}
+	if err := EnsureOrg(ctx, s.DB, "allspice", "X"); err != nil {
+		t.Fatal(err)
+	}
+}

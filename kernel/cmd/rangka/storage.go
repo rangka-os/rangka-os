@@ -11,8 +11,10 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // s3Options guard the CLI's S3 connections like serve's: never the database, never the listen address serve uses
@@ -63,21 +65,33 @@ func cmdBackupList(args []string) int {
 	fs := flag.NewFlagSet("backup list", flag.ExitOnError)
 	var c common
 	c.flags(fs)
-	org := fs.String("org", "", "only this organisation's archives (all: whole-database archives)")
+	org := fs.String("org", "", "only this organisation's archives (-: only whole-database archives)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	fs.Parse(reorder(args))
 	t, err := backupTarget(c.db)
 	if err != nil {
 		return fail(err)
 	}
-	list, err := t.List(context.Background(), *org)
+	all, err := t.List(context.Background())
 	if err != nil {
 		return fail(err)
+	}
+	var list []backup.Archive
+	for _, a := range all {
+		if *org == "" || (*org == "-" && a.Whole) || (!a.Whole && a.Org == *org) {
+			list = append(list, a)
+		}
+	}
+	scope := func(a backup.Archive) string {
+		if a.Whole {
+			return "(whole database)"
+		}
+		return a.Org
 	}
 	if *asJSON {
 		out := make([]map[string]any, len(list))
 		for i, a := range list {
-			out[i] = map[string]any{"name": a.Name, "org": a.Who, "at": a.At.Format(time.RFC3339), "size": a.Size}
+			out[i] = map[string]any{"name": a.Name, "org": a.Org, "whole": a.Whole, "at": a.At.Format(time.RFC3339), "size": a.Size}
 		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
@@ -88,7 +102,7 @@ func cmdBackupList(args []string) int {
 		return 0
 	}
 	for _, a := range list {
-		fmt.Printf("%s\t%s\t%d\n", a.Name, a.At.Format(time.RFC3339), a.Size)
+		fmt.Printf("%s\t%s\t%s\t%d\n", a.Name, scope(a), a.At.Format(time.RFC3339), a.Size)
 	}
 	return 0
 }
@@ -141,6 +155,16 @@ func cmdFiles(args []string) int {
 		return fail(err)
 	}
 	defer db.Close()
+	if *del {
+		// a kernel still serving from the source would 404 on every moved blob and could race its uploads against
+		// the deletes (review 18.14a L8): the move's last run is with serve stopped
+		if n, err := servingKernels(ctx, db); err != nil {
+			return fail(err)
+		} else if n > 0 {
+			return fail(fmt.Errorf("--delete-source: %d kernel(s) are connected to this database (rangka serve listening for events); stop them first, or run without --delete-source", n))
+		}
+		fmt.Fprintln(os.Stderr, "rangka: --delete-source: run it only with every rangka serve of this database stopped")
+	}
 	sql := "select org_id, sha256 from rk_attachments"
 	var qargs []any
 	if *org != "" {
@@ -183,4 +207,15 @@ func cmdFiles(args []string) int {
 		fmt.Println("done: unset RANGKA_FILES_DRIVER (or set it to local) for serve, then restart it")
 	}
 	return 0
+}
+
+// servingKernels counts the other connections listening for the kernel's events: each running rangka serve holds
+// one (internal/realtime). A request-only kernel holds none, so this is a guard, not a proof.
+func servingKernels(ctx context.Context, db *pg.Pool) (int64, error) {
+	r, err := db.Query(ctx, `select count(*) from pg_stat_activity where datname = current_database()
+		and pid <> pg_backend_pid() and query ilike 'listen%' and query ilike $1`, "%"+store.EventsChannel+"%")
+	if err != nil {
+		return 0, err
+	}
+	return r.Rows[0][0].(int64), nil
 }

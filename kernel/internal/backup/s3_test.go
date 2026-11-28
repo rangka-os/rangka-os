@@ -112,8 +112,8 @@ func TestS3BackupRoundTrip(t *testing.T) {
 	if bytes.Contains(obj.Data, []byte("never-archived")) {
 		t.Fatal("the .env reached the archive")
 	}
-	list, err := tg.List(ctx, "")
-	if err != nil || len(list) != 1 || list[0].Name != name || list[0].Who != "all" || list[0].Size != size {
+	list, err := tg.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Name != name || !list[0].Whole || list[0].Org != "" || list[0].Size != size {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 	local := filepath.Join(t.TempDir(), name)
@@ -129,9 +129,31 @@ func TestS3BackupRoundTrip(t *testing.T) {
 	if _, err := tg.Download(ctx, "../etc/passwd", local+"x"); err == nil {
 		t.Fatal("download of a non-archive name")
 	}
+	// into the live prefix: refused, the copy would delete production's blobs (review 18.14a M2)
+	live := pool(t, testdb.New(t))
+	ol := restoreOpts(t)
+	ol.FilesDir, ol.Blobs = "", st
+	if _, err := backup.Restore(ctx, live, local, ol); err == nil || !strings.Contains(err.Error(), "already holds attachments") {
+		t.Fatalf("live prefix: %v", err)
+	}
+	if n := count(t, live, "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'"); n != 0 {
+		t.Fatalf("the refused restore wrote %d tables", n)
+	}
+	// a files dir next to the s3 driver is an error, not silently ignored
+	of := restoreOpts(t)
+	of.Blobs = s3store(t, srv, "RANGKA_S3_BUCKET", "files2")
+	if _, err := backup.Restore(ctx, live, local, of); err == nil || !strings.Contains(err.Error(), "is not used") {
+		t.Fatalf("files dir with s3: %v", err)
+	}
+	// the disaster case, said explicitly: the bucket survived, the database is rebuilt
+	ol.IntoLiveBucket = true
+	if _, err := backup.Restore(ctx, live, local, ol); err != nil {
+		t.Fatalf("into the live bucket: %v", err)
+	}
 	// into another bucket
 	dst := pool(t, testdb.New(t))
 	o := restoreOpts(t)
+	o.FilesDir = ""
 	o.Blobs = s3store(t, srv, "RANGKA_S3_BUCKET", "files2")
 	if _, err := backup.Restore(ctx, dst, local, o); err != nil {
 		t.Fatal(err)
@@ -144,8 +166,9 @@ func TestS3BackupRoundTrip(t *testing.T) {
 			t.Fatalf("restored blob %s", rel)
 		}
 	}
-	if entries, _ := os.ReadDir(o.FilesDir); len(entries) != 0 {
-		t.Fatal("the s3 restore wrote the files dir")
+	// a second restore into the now used prefix is refused as well
+	if _, err := backup.Restore(ctx, pool(t, testdb.New(t)), local, o); err == nil {
+		t.Fatal("restore into a used prefix")
 	}
 	// and into a files dir (local driver)
 	dst2 := pool(t, testdb.New(t))
@@ -229,7 +252,8 @@ func TestS3Retention(t *testing.T) {
 	}
 	other := []string{
 		"backups/" + backup.ArchiveName("kopi-senja", now.Add(-60*24*time.Hour)), // another scope
-		"backups/rangka-all-20200101-000000-pre-migrate.tar.gz",                  // not an archive name
+		"backups/rangka-_all-20200101-000000-pre-migrate.tar.gz",                 // not an archive name
+		"backups/rangka-_x-20200101-000000.tar.gz",                               // a reserved marker
 		"backups/notes.txt",
 		"elsewhere/" + backup.ArchiveName("", now.Add(-90*24*time.Hour)), // outside the prefix
 	}
@@ -245,20 +269,20 @@ func TestS3Retention(t *testing.T) {
 		}
 		return out
 	}
-	if del, err := tg.Retain(ctx, "all", 0, 0, now, names[0]); err != nil || len(del) != 0 {
+	if del, err := tg.Retain(ctx, "", 0, 0, now, names[0]); err != nil || len(del) != 0 {
 		t.Fatalf("no flags: %v %v", del, err)
 	}
 	// keep 7 and 5 days: the 8th..10th are older than 5 days, so they go
-	del, err := tg.Retain(ctx, "all", 7, 5, now, names[0])
+	del, err := tg.Retain(ctx, "", 7, 5, now, names[0])
 	if err != nil || !reflect.DeepEqual(del, names[7:]) || !reflect.DeepEqual(left(), names[:7]) {
 		t.Fatalf("keep 7, 5 days: deleted %v, left %v, %v", del, left(), err)
 	}
 	// keep 2 but nothing younger than 5 days goes
-	if del, err = tg.Retain(ctx, "all", 2, 5, now, names[0]); err != nil || !reflect.DeepEqual(del, names[6:7]) {
+	if del, err = tg.Retain(ctx, "", 2, 5, now, names[0]); err != nil || !reflect.DeepEqual(del, names[6:7]) {
 		t.Fatalf("keep 2, 5 days: %v %v", del, err)
 	}
 	// keep 1 only, but the current one (not the newest here) is never deleted
-	if del, err = tg.Retain(ctx, "all", 1, 0, now, names[3]); err != nil || !reflect.DeepEqual(left(), []string{names[0], names[3]}) {
+	if del, err = tg.Retain(ctx, "", 1, 0, now, names[3]); err != nil || !reflect.DeepEqual(left(), []string{names[0], names[3]}) {
 		t.Fatalf("keep 1: deleted %v left %v %v", del, left(), err)
 	}
 	for _, k := range other {
@@ -269,11 +293,17 @@ func TestS3Retention(t *testing.T) {
 	if _, _, err := tg.Write(ctx, nil, backup.ArchiveName("a/b", now), backup.Options{}, 5); err == nil {
 		t.Fatal("an org id with a slash made a nested key")
 	}
-	if _, err := tg.Retain(ctx, "all", -1, 0, now, ""); err == nil {
+	if _, err := tg.Retain(ctx, "", -1, 0, now, ""); err == nil {
 		t.Fatal("negative keep accepted")
 	}
-	list, _ := tg.List(ctx, "kopi-senja")
-	if len(list) != 1 || list[0].Who != "kopi-senja" {
+	n := 0
+	list, _ := tg.List(ctx)
+	for _, a := range list {
+		if a.Org == "kopi-senja" {
+			n++
+		}
+	}
+	if n != 1 {
 		t.Fatalf("org list %+v", list)
 	}
 }
@@ -297,5 +327,50 @@ func TestBlobsLocalStoreWalksDir(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("blob not archived")
+	}
+}
+
+// TestS3RetentionAllCollision (review 18.14a M1, the reviewer's probe): an org whose id is "all" and the whole
+// database never share archive names, and retention of one never deletes the other's.
+func TestS3RetentionAllCollision(t *testing.T) {
+	ctx := context.Background()
+	srv := s3test.New(t, "files", "backups")
+	tg := s3target(t, srv)
+	now := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
+	var whole []string
+	for i := 0; i < 3; i++ {
+		n := backup.ArchiveName("", now.Add(-time.Duration(i+1)*time.Hour))
+		if !strings.HasPrefix(n, "rangka-_all-") {
+			t.Fatalf("whole-database name %s", n)
+		}
+		whole = append(whole, n)
+		srv.SetObject("backups", "backups/"+n, []byte("db"))
+	}
+	org := backup.ArchiveName("all", now)
+	if org == whole[0] || strings.HasPrefix(org, "rangka-_all-") {
+		t.Fatalf("org all name %s", org)
+	}
+	srv.SetObject("backups", "backups/"+org, []byte("org"))
+	srv.SetObject("backups", "backups/"+backup.ArchiveName("all", now.Add(-time.Hour)), []byte("org"))
+	del, err := tg.Retain(ctx, "all", 1, 0, now, org)
+	if err != nil || len(del) != 1 || strings.HasPrefix(del[0], "rangka-_all-") {
+		t.Fatalf("org retention deleted %v %v", del, err)
+	}
+	for _, n := range whole {
+		if _, ok := srv.Object("backups", "backups/"+n); !ok {
+			t.Fatalf("org retention deleted the whole-database archive %s", n)
+		}
+	}
+	// and the other way round
+	del, err = tg.Retain(ctx, "", 1, 0, now, whole[0])
+	if err != nil || len(del) != 2 {
+		t.Fatalf("whole retention deleted %v %v", del, err)
+	}
+	if _, ok := srv.Object("backups", "backups/"+org); !ok {
+		t.Fatal("whole retention deleted the org's archive")
+	}
+	// a name for another scope is refused
+	if _, _, err := tg.Write(ctx, nil, backup.ArchiveName("", now), backup.Options{Org: "kopi-senja"}, 5); err == nil {
+		t.Fatal("an org backup under the whole-database name")
 	}
 }

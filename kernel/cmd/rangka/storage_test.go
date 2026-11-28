@@ -97,6 +97,18 @@ func TestFilesMigrateCommand(t *testing.T) {
 	if code := cmdFiles([]string{"migrate", "--db", url, "--files-dir", filepath.Join(dir, "files"), "--to", "local", "--quiet"}); code != 1 {
 		t.Fatalf("damaged blob: exit %d", code)
 	}
+	// --delete-source while a kernel listens for events on this database is refused (review 18.14a L8)
+	l, err := db.Listen(ctx, "rk_events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdFiles([]string{"migrate", "--quiet", "--delete-source", "--db", url, "--files-dir", back, "--to", "s3", "--org", "toko-b"}); code != 1 {
+		t.Fatalf("delete-source with a serve: exit %d", code)
+	}
+	l.Close()
+	if code := cmdFiles([]string{"migrate", "--quiet", "--delete-source", "--db", url, "--files-dir", back, "--to", "s3", "--org", "toko-b"}); code != 0 {
+		t.Fatalf("delete-source with serve stopped: exit %d", code)
+	}
 	if code := cmdFiles([]string{"migrate", "--db", url, "--to", "sideways"}); code != 2 {
 		t.Fatalf("bad --to: exit %d", code)
 	}
@@ -132,7 +144,7 @@ func TestBackupToS3Command(t *testing.T) {
 	}
 	var name string
 	for _, k := range keys {
-		if strings.HasPrefix(k, "backups/rangka-all-") {
+		if strings.HasPrefix(k, "backups/rangka-_all-") {
 			name = strings.TrimPrefix(k, "backups/")
 		}
 	}
@@ -166,6 +178,19 @@ func TestBackupToS3Command(t *testing.T) {
 	if r, err := rdb.Query(context.Background(), "select body from notes"); err != nil || len(r.Rows) != 1 || r.Rows[0][0] != "halo" {
 		t.Fatalf("restored: %v %v", r, err)
 	}
+	// with the s3 driver, --files is an error, and a used prefix is refused (review 18.14a M2)
+	t.Setenv("RANGKA_FILES_DRIVER", "s3")
+	srv.SetObject("files", "files/kopi-senja/ab/"+strings.Repeat("a", 64), []byte("x"))
+	if code := cmdRestore([]string{name, "--s3", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r3"), "--files", filepath.Join(dir, "f3")}); code != 1 {
+		t.Fatalf("--files with s3: exit %d", code)
+	}
+	if code := cmdRestore([]string{name, "--s3", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r4")}); code != 1 {
+		t.Fatalf("used prefix: exit %d", code)
+	}
+	if code := cmdRestore([]string{name, "--s3", "--into-live-bucket", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r5")}); code != 0 {
+		t.Fatalf("--into-live-bucket: exit %d", code)
+	}
+	t.Setenv("RANGKA_FILES_DRIVER", "")
 	if code := cmdRestore([]string{"rangka-all-20000101-000000.tar.gz", "--s3", "--db", dst, "--into", filepath.Join(dir, "r2")}); code == 0 {
 		t.Fatal("restore of a missing archive succeeded")
 	}

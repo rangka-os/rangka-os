@@ -32,6 +32,11 @@ type RestoreOptions struct {
 	// restored rk_attachments rows point at are written into it (content-addressed, so blobs already there are kept)
 	// and FilesDir is not used.
 	Blobs files.Store
+	// IntoLiveBucket lets a restore with Blobs write into a prefix that already holds blobs. Without it that is
+	// refused: a restored copy sharing the live prefix would delete the live installation's files whenever it drops a
+	// blob it no longer references (review 18.14a M2). Set it only when this database replaces the one that wrote
+	// the bucket (the disaster case: the bucket survived, the database did not).
+	IntoLiveBucket bool
 	// Registry loads and validates the extracted metadata (rangka's usual loader).
 	Registry func(d Dirs) (*meta.Registry, error)
 }
@@ -79,6 +84,24 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 		return nil, fmt.Errorf("backup: %s is not empty; pick another --into directory", o.Into)
 	}
 	remote := o.Blobs != nil && o.Blobs.Driver() != "local"
+	if remote && o.FilesDir != "" {
+		return nil, fmt.Errorf("backup: the attachments go to %s (the s3 driver); a files dir (%s) is not used: leave it out, or unset RANGKA_FILES_DRIVER to restore into a directory", o.Blobs.Root(), o.FilesDir)
+	}
+	if remote && !o.IntoLiveBucket {
+		em, ok := o.Blobs.(interface {
+			Empty(context.Context) (bool, error)
+		})
+		if !ok {
+			return nil, fmt.Errorf("backup: cannot check that %s is empty", o.Blobs.Root())
+		}
+		empty, err := em.Empty(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !empty {
+			return nil, fmt.Errorf("backup: %s already holds attachments. Two databases must never share one prefix: the restored copy would delete the other's files. Set RANGKA_S3_FILES_PREFIX to a new prefix for this copy, or pass --into-live-bucket only when this database replaces the one that wrote that prefix", o.Blobs.Root())
+		}
+	}
 	if !remote && o.FilesDir != "" && !emptyDir(o.FilesDir) {
 		return nil, fmt.Errorf("backup: files dir %s is not empty; pick another --files directory", o.FilesDir)
 	}
@@ -196,6 +219,10 @@ func putBlobs(ctx context.Context, db *pg.Pool, st files.Store, dir string) erro
 		return err
 	}
 	var missing []string
+	want := map[string]bool{}
+	for _, b := range blobs {
+		want[b.sha] = true
+	}
 	for _, b := range blobs {
 		rel, err := files.BlobRel(b.org, b.sha)
 		if err != nil {
@@ -215,6 +242,9 @@ func putBlobs(ctx context.Context, db *pg.Pool, st files.Store, dir string) erro
 			return fmt.Errorf("backup: write %s to %s: %w", rel, st.Root(), err)
 		}
 		if sum != b.sha {
+			if !want[sum] { // not anyone's blob: do not leave it behind (review 18.14a I1)
+				st.Delete(b.org, sum)
+			}
 			return fmt.Errorf("%w: file %s hashes to %s", ErrVerify, rel, sum)
 		}
 	}

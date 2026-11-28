@@ -67,6 +67,13 @@ func (s *S3) key(org, sum string) (string, error) {
 	return s.prefix + rel, nil
 }
 
+// Empty reports whether no object is under the prefix.
+func (s *S3) Empty(ctx context.Context) (bool, error) {
+	empty := true
+	err := s.c.List(ctx, s.prefix, 1, func(s3.Object) error { empty = false; return nil })
+	return empty, err
+}
+
 // Root implements Store.
 func (s *S3) Root() string { return "s3://" + s.c.Bucket() + "/" + s.prefix }
 

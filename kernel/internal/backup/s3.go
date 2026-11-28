@@ -56,18 +56,24 @@ func S3TargetFromEnv(getenv func(string) string, o s3.Options) (*S3Target, error
 
 // Archive is one archive in the bucket.
 type Archive struct {
-	Name string    // rangka-<who>-<YYYYMMDD-HHMMSS>.tar.gz
-	Who  string    // the org, or "all"
-	At   time.Time // from the name (UTC)
-	Size int64
+	Name  string    // rangka-<org>-<YYYYMMDD-HHMMSS>.tar.gz, or rangka-_all-<…> for the whole database
+	Org   string    // the org; "" for a whole-database archive
+	Whole bool      // a whole-database archive
+	At    time.Time // from the name (UTC)
+	Size  int64
 }
 
 var archiveRe = regexp.MustCompile(`^rangka-(.+)-([0-9]{8}-[0-9]{6})\.tar\.gz$`)
 
-// ArchiveName is the name of an archive of org ("" = all) taken at t, as rangka backup names a local one.
+// WholeMarker names whole-database archives in a bucket. It starts with "_", which no org id may (auth.ReservedOrgID,
+// and files' org directory rule), so an org's archives and the whole database's never share a name or a retention
+// scope (review 18.14a M1).
+const WholeMarker = "_all"
+
+// ArchiveName is the bucket name of an archive of org ("" = the whole database) taken at t.
 func ArchiveName(org string, t time.Time) string {
 	if org == "" {
-		org = "all"
+		org = WholeMarker
 	}
 	return fmt.Sprintf("rangka-%s-%s.tar.gz", org, t.UTC().Format("20060102-150405"))
 }
@@ -82,14 +88,21 @@ func parseArchive(name string) (Archive, bool) {
 	if err != nil {
 		return Archive{}, false
 	}
-	return Archive{Name: name, Who: m[1], At: at}, true
+	if strings.HasPrefix(m[1], "_") && m[1] != WholeMarker {
+		return Archive{}, false
+	}
+	if m[1] == WholeMarker {
+		return Archive{Name: name, Whole: true, At: at}, true
+	}
+	return Archive{Name: name, Org: m[1], At: at}, true
 }
 
 // Write streams an archive (Write, unchanged format) into a multipart upload of <prefix><name>: one part is in
 // memory at a time, and a failed archive aborts the upload, so no partial archive is ever stored (contract 0097 §6).
 func (t *S3Target) Write(ctx context.Context, db *pg.Pool, name string, o Options, partMB int) (*Manifest, int64, error) {
-	if _, ok := parseArchive(name); !ok {
-		return nil, 0, fmt.Errorf("backup: %q is not an archive name", name)
+	a, ok := parseArchive(name)
+	if !ok || a.Whole != (o.Org == "") || a.Org != o.Org {
+		return nil, 0, fmt.Errorf("backup: %q is not an archive name for this scope (org %q)", name, o.Org)
 	}
 	if partMB <= 0 {
 		partMB = DefaultPartMB
@@ -123,13 +136,13 @@ func (t *S3Target) Write(ctx context.Context, db *pg.Pool, name string, o Option
 	return m, size, nil
 }
 
-// List returns the archives in the bucket, newest first; org "" lists every scope.
-func (t *S3Target) List(ctx context.Context, org string) ([]Archive, error) {
+// List returns the archives in the bucket, newest first.
+func (t *S3Target) List(ctx context.Context) ([]Archive, error) {
 	var out []Archive
 	err := t.C.List(ctx, t.Prefix, 0, func(o s3.Object) error {
 		name := strings.TrimPrefix(o.Key, t.Prefix)
 		a, ok := parseArchive(name)
-		if !ok || (org != "" && a.Who != org) {
+		if !ok {
 			return nil
 		}
 		a.Size = o.Size
@@ -145,24 +158,24 @@ func (t *S3Target) List(ctx context.Context, org string) ([]Archive, error) {
 	return out, err
 }
 
-// Retain deletes old archives of one scope (who: the org, or "all"): an archive goes when it is not among the
-// newest keep and, when keepDays > 0, is older than keepDays. keep 0 with keepDays 0 deletes nothing. The archive
-// named current is never deleted, nor any object that is not an archive of this scope (contract 0097 §6).
-func (t *S3Target) Retain(ctx context.Context, who string, keep, keepDays int, now time.Time, current string) ([]string, error) {
+// Retain deletes old archives of one scope (org, or "" for the whole database): an archive goes when it is not among
+// the newest keep and, when keepDays > 0, is older than keepDays. keep 0 with keepDays 0 deletes nothing. The archive
+// named current is never deleted, nor any object that is not an archive of exactly this scope (contract 0097 §6).
+func (t *S3Target) Retain(ctx context.Context, org string, keep, keepDays int, now time.Time, current string) ([]string, error) {
 	if keep < 0 || keepDays < 0 {
 		return nil, errors.New("backup: --keep and --keep-days cannot be negative")
 	}
 	if keep == 0 && keepDays == 0 {
 		return nil, nil
 	}
-	all, err := t.List(ctx, "")
+	all, err := t.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var deleted []string
 	n := 0
 	for _, a := range all {
-		if a.Who != who {
+		if a.Whole != (org == "") || a.Org != org {
 			continue
 		}
 		n++

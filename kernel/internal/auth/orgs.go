@@ -49,6 +49,9 @@ func OrgCode(ctx context.Context, q pg.Querier, org string) (string, error) {
 
 // EnsureOrgCode creates or updates an organisation's name and code (site sync).
 func EnsureOrgCode(ctx context.Context, q pg.Querier, id, name, code string) error {
+	if err := refuseNewReserved(ctx, q, id); err != nil {
+		return err
+	}
 	_, err := q.Query(ctx, `insert into rk_orgs (id, name, code) values ($1, $2, $3)
 		on conflict (id) do update set name = excluded.name, code = excluded.code`, id, name, code)
 	return err

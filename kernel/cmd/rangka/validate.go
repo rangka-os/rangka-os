@@ -100,7 +100,7 @@ func isBoolFlag(a string) bool {
 	switch a {
 	case "--json", "-json", "--dev-open", "-dev-open", "--dry-run", "-dry-run", "--reset", "-reset",
 		"--allow-unsigned-packages", "-allow-unsigned-packages",
-		"--s3", "-s3", "--verify", "-verify", "--delete-source", "-delete-source", "--quiet", "-quiet":
+		"--s3", "-s3", "--verify", "-verify", "--delete-source", "-delete-source", "--quiet", "-quiet", "--into-live-bucket", "-into-live-bucket":
 		return true
 	}
 	return false

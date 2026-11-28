@@ -144,11 +144,7 @@ func backupToS3(ctx context.Context, c *common, o backup.Options, keep, keepDays
 	if len(m.KEKIDs) > 0 {
 		fmt.Printf("connector secrets are encrypted: keep RANGKA_MASTER_KEY (id %s) apart from this archive\n", strings.Join(m.KEKIDs, ", "))
 	}
-	who := o.Org
-	if who == "" {
-		who = "all"
-	}
-	deleted, err := t.Retain(ctx, who, keep, keepDays, now, name)
+	deleted, err := t.Retain(ctx, o.Org, keep, keepDays, now, name)
 	for _, d := range deleted {
 		fmt.Printf("retention: deleted %s\n", d)
 	}
@@ -166,7 +162,10 @@ func cmdRestore(args []string) int {
 	into := fs.String("into", "", "directory for the archived site/, apps/, modules/ and connectors/ (default ./restore-<archive name>)")
 	files := fs.String("files", envOr("RANGKA_FILES_DIR", ""), "uploads directory (default: $RANGKA_FILES_DIR, else the archived system.rk files.path, else ./data/files; relative to the working directory)")
 	fromS3 := fs.Bool("s3", false, "the archive is a name in the backup bucket (rangka backup list), not a file")
+	live := fs.Bool("into-live-bucket", false, "with RANGKA_FILES_DRIVER=s3: write blobs into a prefix that already holds some; only when this database replaces the one that wrote it (contract 0097 §6)")
 	fs.Parse(reorder(args))
+	filesSet := false
+	fs.Visit(func(f *flag.Flag) { filesSet = filesSet || f.Name == "files" })
 	if fs.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: rangka restore <file> | --s3 <archive name> --db <url> [--into dir] [--files dir]")
 		return 2
@@ -176,6 +175,12 @@ func cmdRestore(args []string) int {
 	blobs, err := blobStore(nil, c.db)
 	if err != nil {
 		return fail(err)
+	}
+	if blobs != nil {
+		if filesSet {
+			return fail(fmt.Errorf("--files: RANGKA_FILES_DRIVER=s3 restores the attachments into %s; unset it to restore into a directory", blobs.Root()))
+		}
+		*files = "" // RANGKA_FILES_DIR does not apply to the s3 driver
 	}
 	if *fromS3 {
 		t, err := backupTarget(c.db)
@@ -210,7 +215,7 @@ func cmdRestore(args []string) int {
 	// before the site is rebased to <into>/site, where no cache lives (contract 0004 §4)
 	cacheDir := c.packagesDir()
 	var missing []string
-	m, err := backup.Restore(ctx, db, archive, backup.RestoreOptions{Version: Version, Into: *into, FilesDir: *files, Blobs: blobs,
+	m, err := backup.Restore(ctx, db, archive, backup.RestoreOptions{Version: Version, Into: *into, FilesDir: *files, Blobs: blobs, IntoLiveBucket: *live,
 		Registry: func(d backup.Dirs) (*meta.Registry, error) {
 			// only what the archive holds: never the host's modules or connectors next to --apps
 			rc := c

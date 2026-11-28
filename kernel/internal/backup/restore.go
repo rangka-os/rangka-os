@@ -41,6 +41,9 @@ type RestoreOptions struct {
 	Registry func(d Dirs) (*meta.Registry, error)
 }
 
+// blobOwner is files.Owner (Restore's files variable hides the package).
+type blobOwner = files.Owner
+
 // archivedTop are the top-level directories an archive may hold besides manifest.json and data/.
 var archivedTop = map[string]bool{"site": true, "apps": true, "modules": true, "connectors": true, "files": true}
 
@@ -67,6 +70,8 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if err := check(m, tmp, names); err != nil {
 		return nil, err
 	}
+	// an archive written before rk_installation was left out still holds it: never load the source's identity
+	m.Tables = slices.DeleteFunc(m.Tables, func(t TableSum) bool { return localTables[t.Name] })
 	// 2. version, then an empty target
 	if m.Format > Format || newer(m.Version, o.Version) {
 		return nil, fmt.Errorf("%w: archive %s (format %d), binary %s (format %d); restore with a %s binary or newer",
@@ -87,14 +92,28 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if remote && o.FilesDir != "" {
 		return nil, fmt.Errorf("backup: the attachments go to %s (the s3 driver); a files dir (%s) is not used: leave it out, or unset RANGKA_FILES_DRIVER to restore into a directory", o.Blobs.Root(), o.FilesDir)
 	}
-	if remote && !o.IntoLiveBucket {
-		em, ok := o.Blobs.(interface {
-			Empty(context.Context) (bool, error)
-		})
-		if !ok {
-			return nil, fmt.Errorf("backup: cannot check that %s is empty", o.Blobs.Root())
+	var claimer files.Claimer
+	if remote {
+		var ok bool
+		if claimer, ok = o.Blobs.(files.Claimer); !ok {
+			return nil, fmt.Errorf("backup: cannot check who owns %s", o.Blobs.Root())
 		}
-		empty, err := em.Empty(ctx)
+	}
+	if remote && !o.IntoLiveBucket {
+		// a prefix another database claimed (its owner marker, contract 0097 §6), or one that holds blobs
+		owner, err := claimer.ReadOwner(ctx)
+		var fe *files.ForeignError
+		if errors.As(err, &fe) {
+			fe.Override = "--into-live-bucket"
+			return nil, fe
+		}
+		if err != nil {
+			return nil, err
+		}
+		if owner != nil {
+			return nil, &files.ForeignError{Root: o.Blobs.Root(), Marker: owner, Override: "--into-live-bucket"}
+		}
+		empty, err := claimer.Empty(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -156,6 +175,21 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	}
 	// 6. files
 	if remote {
+		// the prefix now names this database (a new id: rk_installation is in no archive); with --into-live-bucket
+		// the marker of the database this one replaces is rewritten. A restore that claimed the same new prefix
+		// since the check above wins, and this one stops here.
+		id, err := store.InstallationID(ctx, db)
+		if err != nil {
+			return nil, partly(err)
+		}
+		name, err := store.DatabaseName(ctx, db)
+		if err != nil {
+			return nil, partly(err)
+		}
+		claimer.SetOwner(blobOwner{ID: id, Database: name, Adopt: o.IntoLiveBucket, Override: "--into-live-bucket"})
+		if err := claimer.Claim(ctx); err != nil {
+			return nil, partly(err)
+		}
 		if err := putBlobs(ctx, db, o.Blobs, filepath.Join(tmp, "files")); err != nil {
 			return nil, partly(err)
 		}

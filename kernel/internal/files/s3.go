@@ -26,6 +26,7 @@ type S3 struct {
 	c       *s3.Client
 	prefix  string
 	timeout time.Duration
+	own     *ownState // SetOwner: writes and deletes wait for the prefix to be this database's
 }
 
 // NewS3 returns a store for the client's bucket; prefix is "" or ends with "/" (S3FromEnv: files/ by default).
@@ -33,7 +34,7 @@ func NewS3(c *s3.Client, prefix string) (*S3, error) {
 	if prefix != "" && (!strings.HasSuffix(prefix, "/") || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..")) {
 		return nil, fmt.Errorf("files: %s %q must be empty or end with / (and not start with /)", EnvFilesPrefix, prefix)
 	}
-	return &S3{c: c, prefix: prefix, timeout: 10 * time.Minute}, nil
+	return &S3{c: c, prefix: prefix, timeout: 10 * time.Minute, own: &ownState{}}, nil
 }
 
 // S3FromEnv opens the bucket the operator configured: RANGKA_S3_* and RANGKA_S3_FILES_PREFIX (default files/).
@@ -70,10 +71,15 @@ func (s *S3) key(org, sum string) (string, error) {
 	return s.prefix + rel, nil
 }
 
-// Empty reports whether no object is under the prefix.
+// Empty reports whether no object but the owner marker is under the prefix.
 func (s *S3) Empty(ctx context.Context) (bool, error) {
 	empty := true
-	err := s.c.List(ctx, s.prefix, 1, func(s3.Object) error { empty = false; return nil })
+	err := s.c.List(ctx, s.prefix, 2, func(o s3.Object) error {
+		if o.Key != s.prefix+OwnerKey {
+			empty = false
+		}
+		return nil
+	})
 	return empty, err
 }
 
@@ -109,6 +115,9 @@ func (s *S3) Put(org string, r io.Reader) (string, int64, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
+	if err := s.ready(ctx); err != nil {
+		return "", 0, err
+	}
 	if o, err := s.c.Head(ctx, key); err == nil && o.Size == size {
 		return sum, size, nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -174,6 +183,9 @@ func (s *S3) Delete(org, sum string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	if err := s.ready(ctx); err != nil {
+		return err
+	}
 	return s.c.Delete(ctx, key)
 }
 

@@ -202,12 +202,15 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		"epoch":             strconv.FormatInt(now.Unix(), 10),
 		"epoch_ms":          strconv.FormatInt(now.UnixMilli(), 10),
 		"timestamp_compact": compact,
-		"body":              string(out.BodyBytes),
 	}
 	authErr := new(error)
 	val := func(scope, name string) (string, bool) {
 		switch scope {
 		case "request":
+			if name == "body" {
+				// copied only when a line names it, after signRequest's size check (contract 0087 §3)
+				return string(out.BodyBytes), true
+			}
 			v, ok := reqVals[name]
 			return v, ok
 		case "settings":
@@ -257,6 +260,10 @@ func parseOffset(s string) (*time.Location, bool) {
 // an auth field's value (and marks the request as carrying a secret).
 func signRequest(s *signSpec, out *Rendered, target string, auth func(field string) (string, bool, error), set map[string]any) error {
 	if strings.EqualFold(s.alg, "aws-sigv4") {
+		// the body is signed, never sent: not in the credential scope either (contract 0087 §3)
+		if strings.Contains(s.region, bodyPlaceholder) || strings.Contains(s.service, bodyPlaceholder) {
+			return errors.New("{request.body} goes in auth.sign.lines only, it is never sent")
+		}
 		return signSigV4(s, out, auth, set)
 	}
 	isRSA := strings.EqualFold(s.alg, "rsa-sha256")

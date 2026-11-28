@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -58,11 +59,17 @@ func FetchPOP3(ctx context.Context, s Server, cred Credentials, req POP3Request,
 		}
 		p.conn, p.r = tc, bufio.NewReader(tc)
 	}
-	if _, err := p.cmd("USER " + oneLine(cred.Username)); err != nil {
-		return nil, authErr(err)
-	}
-	if _, err := p.cmd("PASS " + oneLine(cred.Password)); err != nil {
-		return nil, authErr(err)
+	if cred.bearer() {
+		if err := p.sasl(cred, s); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := p.cmd("USER " + oneLine(cred.Username)); err != nil {
+			return nil, authErr(err)
+		}
+		if _, err := p.cmd("PASS " + oneLine(cred.Password)); err != nil {
+			return nil, authErr(err)
+		}
 	}
 	defer p.cmd("QUIT")
 	if _, err := p.cmd("UIDL"); err != nil {
@@ -163,6 +170,50 @@ func (p *pop3) status() (string, error) {
 		return "", &ReplyError{Code: 500, Msg: strings.TrimSpace(strings.TrimPrefix(l, "-ERR"))}
 	}
 	return "", fmt.Errorf("pop3: unexpected reply %q", l)
+}
+
+// sasl is AUTH XOAUTH2 or AUTH OAUTHBEARER (RFC 5034, contract 0091 §2): the response goes after the server's "+",
+// not on the command line. An error challenge is answered once, then the server's -ERR is ErrAuth.
+func (p *pop3) sasl(cred Credentials, s Server) error {
+	ir, err := SASLResponse(cred, s)
+	if err != nil {
+		return err
+	}
+	cont := func(l string) bool { return l == "+" || strings.HasPrefix(l, "+ ") }
+	if _, err := io.WriteString(p.conn, "AUTH "+cred.saslName()+"\r\n"); err != nil {
+		return err
+	}
+	l, err := p.line()
+	if err != nil {
+		return err
+	}
+	if !cont(l) {
+		return fmt.Errorf("%w: %s refused AUTH %s: %s", ErrAuth, s.Host, cred.saslName(), strings.TrimSpace(strings.TrimPrefix(l, "-ERR")))
+	}
+	if _, err := io.WriteString(p.conn, base64.StdEncoding.EncodeToString(ir)+"\r\n"); err != nil {
+		return err
+	}
+	if l, err = p.line(); err != nil {
+		return err
+	}
+	if cont(l) { // the error status: answer it, then read the refusal
+		if _, err := io.WriteString(p.conn, base64.StdEncoding.EncodeToString(cred.saslCancel())+"\r\n"); err != nil {
+			return err
+		}
+		if l, err = p.line(); err != nil {
+			return err
+		}
+		if strings.HasPrefix(l, "+OK") {
+			l = "-ERR login refused"
+		}
+	}
+	switch {
+	case strings.HasPrefix(l, "+OK"):
+		return nil
+	case strings.HasPrefix(l, "-ERR"):
+		return fmt.Errorf("%w: %v", ErrAuth, &ReplyError{Code: 500, Msg: strings.TrimSpace(strings.TrimPrefix(l, "-ERR"))})
+	}
+	return fmt.Errorf("pop3: unexpected reply %q", l)
 }
 
 func (p *pop3) cmd(c string) (string, error) {

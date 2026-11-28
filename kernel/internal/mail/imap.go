@@ -70,11 +70,7 @@ func FetchIMAP(ctx context.Context, s Server, cred Credentials, req IMAPRequest,
 	if err := c.WaitGreeting(); err != nil {
 		return nil, err
 	}
-	if err := c.Login(cred.Username, cred.Password).Wait(); err != nil {
-		var ie *imap.Error
-		if errors.As(err, &ie) {
-			return nil, fmt.Errorf("%w: %v", ErrAuth, err)
-		}
+	if err := imapLogin(c, s, cred); err != nil {
 		return nil, err
 	}
 	sel, err := c.Select(req.Folder, &imap.SelectOptions{ReadOnly: !req.MarkSeen}).Wait()
@@ -165,4 +161,34 @@ func FetchIMAP(ctx context.Context, s Server, cred Credentials, req IMAPRequest,
 	}
 	c.Logout().Wait()
 	return res, nil
+}
+
+// imapLogin is LOGIN with a password, or AUTHENTICATE XOAUTH2 / OAUTHBEARER with a token (contract 0091 §2): the
+// server must offer the mechanism, else the token is not sent. A refusal is ErrAuth.
+func imapLogin(c *imapclient.Client, s Server, cred Credentials) error {
+	if !cred.bearer() {
+		if err := c.Login(cred.Username, cred.Password).Wait(); err != nil {
+			var ie *imap.Error
+			if errors.As(err, &ie) {
+				return fmt.Errorf("%w: %v", ErrAuth, err)
+			}
+			return err
+		}
+		return nil
+	}
+	b, err := newBearer(cred, s)
+	if err != nil {
+		return err
+	}
+	if !c.Caps().Has(imap.Cap("AUTH=" + cred.saslName())) {
+		return fmt.Errorf("%w: %s does not offer AUTH=%s", ErrAuth, s.Host, cred.saslName())
+	}
+	if err := c.Authenticate(b); err != nil {
+		var ie *imap.Error
+		if errors.As(err, &ie) || b.refused || errors.Is(err, ErrAuth) {
+			return fmt.Errorf("%w: %v", ErrAuth, err)
+		}
+		return err
+	}
+	return nil
 }

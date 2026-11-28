@@ -23,8 +23,13 @@ type Server struct {
 // Addr is host:port.
 func (s Server) Addr() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
 
-// Credentials log in to a server.
-type Credentials struct{ Username, Password string }
+// Credentials log in to a server: with a password (Mechanism "" or MechPassword), or with an OAuth2 access token in
+// Token (MechXOAUTH2, MechOAuthBearer; contract 0091).
+type Credentials struct {
+	Username, Password string
+	Mechanism          string
+	Token              string
+}
 
 // Options are how connections are made.
 type Options struct {
@@ -147,6 +152,15 @@ func Send(ctx context.Context, s Server, cred Credentials, from string, rcpts []
 		}
 		var a smtp.Auth
 		switch up := " " + strings.ToUpper(mechs) + " "; {
+		case cred.bearer():
+			if !strings.Contains(up, " "+cred.saslName()+" ") {
+				return fmt.Errorf("%w: %s does not offer %s (%s)", ErrAuth, s.Host, cred.saslName(), mechs)
+			}
+			b, err := newBearer(cred, s)
+			if err != nil {
+				return err
+			}
+			a = &smtpBearer{b}
 		case strings.Contains(up, " PLAIN "):
 			a = smtp.PlainAuth("", cred.Username, cred.Password, s.Host)
 		case strings.Contains(up, " LOGIN "):
@@ -155,6 +169,9 @@ func Send(ctx context.Context, s Server, cred Credentials, from string, rcpts []
 			return fmt.Errorf("%w: %s offers neither PLAIN nor LOGIN (%s)", ErrAuth, s.Host, mechs)
 		}
 		if err := c.Auth(a); err != nil {
+			if errors.Is(err, ErrTLSRequired) {
+				return err
+			}
 			var re *ReplyError
 			if e := reply(err); errors.As(e, &re) && re.Temporary() {
 				return e
@@ -215,4 +232,22 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 		return []byte(a.pass), nil
 	}
 	return nil, fmt.Errorf("unexpected LOGIN challenge %q", fromServer)
+}
+
+// smtpBearer is AUTH XOAUTH2 or OAUTHBEARER for net/smtp (contract 0091 §2). Like smtp.PlainAuth it refuses an
+// unencrypted connection, a second guard: Send never makes one.
+type smtpBearer struct{ b *bearerClient }
+
+func (a *smtpBearer) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS {
+		return "", nil, ErrTLSRequired
+	}
+	return a.b.Start()
+}
+
+func (a *smtpBearer) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	return a.b.Next(fromServer)
 }

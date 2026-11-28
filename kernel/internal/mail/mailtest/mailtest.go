@@ -24,6 +24,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/emersion/go-sasl"
 )
 
 // TLS is a test certificate for 127.0.0.1 and localhost.
@@ -78,10 +79,20 @@ func port(ln net.Listener) int { return ln.Addr().(*net.TCPAddr).Port }
 type IMAP struct {
 	Port int
 	user *imapmemserver.User
+	// OAuth (contract 0091): when set by configure, the server offers AUTH=XOAUTH2 and AUTH=OAUTHBEARER and accepts
+	// a bearer token SetTokens allows for its user. NoSASLIR leaves SASL-IR out of the capabilities.
+	OAuth    bool
+	NoSASLIR bool
+	username string
+	password string
+	mu       sync.Mutex
+	tokens   map[string]bool
+	sasl     []string
 }
 
-// StartIMAP serves IMAP with implicit TLS (or STARTTLS when starttls) for one user.
-func StartIMAP(t testing.TB, c *TLS, starttls bool, username, password string) *IMAP {
+// StartIMAP serves IMAP with implicit TLS (or STARTTLS when starttls) for one user. configure runs before the server
+// starts.
+func StartIMAP(t testing.TB, c *TLS, starttls bool, username, password string, configure ...func(*IMAP)) *IMAP {
 	t.Helper()
 	mem := imapmemserver.New()
 	u := imapmemserver.NewUser(username, password)
@@ -89,11 +100,22 @@ func StartIMAP(t testing.TB, c *TLS, starttls bool, username, password string) *
 		t.Fatal(err)
 	}
 	mem.AddUser(u)
+	s := &IMAP{user: u, username: username, password: password}
+	for _, f := range configure {
+		f(s)
+	}
+	caps := imap.CapSet{imap.CapIMAP4rev1: {}}
+	if s.OAuth && !s.NoSASLIR {
+		caps[imap.CapSASLIR] = struct{}{}
+	}
 	opts := &imapserver.Options{
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			if s.OAuth {
+				return &oauthSession{Session: mem.NewSession(), srv: s}, nil, nil
+			}
 			return mem.NewSession(), nil, nil
 		},
-		Caps:   imap.CapSet{imap.CapIMAP4rev1: {}},
+		Caps:   caps,
 		Logger: nopLogger{},
 	}
 	if starttls {
@@ -105,7 +127,109 @@ func StartIMAP(t testing.TB, c *TLS, starttls bool, username, password string) *
 	ln := listen(t, c, !starttls)
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	return &IMAP{Port: port(ln), user: u}
+	s.Port = port(ln)
+	return s
+}
+
+// SetTokens replaces the bearer tokens the server accepts.
+func (s *IMAP) SetTokens(tokens ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = map[string]bool{}
+	for _, t := range tokens {
+		s.tokens[t] = true
+	}
+}
+
+// SASL lists the decoded initial responses of every AUTHENTICATE, in order.
+func (s *IMAP) SASL() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.sasl...)
+}
+
+func (s *IMAP) accept(raw []byte) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sasl = append(s.sasl, string(raw))
+	user, tok, ok := parseBearer(raw)
+	return user, ok && user == s.username && s.tokens[tok]
+}
+
+// oauthSession adds XOAUTH2 and OAUTHBEARER to the in-memory session.
+type oauthSession struct {
+	imapserver.Session
+	srv *IMAP
+}
+
+func (o *oauthSession) AuthenticateMechanisms() []string { return []string{"XOAUTH2", "OAUTHBEARER"} }
+
+func (o *oauthSession) Authenticate(mech string) (sasl.Server, error) {
+	if mech != "XOAUTH2" && mech != "OAUTHBEARER" {
+		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Text: "SASL mechanism not supported"}
+	}
+	return &bearerServer{mech: mech, accept: func(raw []byte) error {
+		if _, ok := o.srv.accept(raw); !ok {
+			return errBearer
+		}
+		return o.Session.Login(o.srv.username, o.srv.password)
+	}}, nil
+}
+
+var errBearer = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed, Text: "Invalid credentials (Failure)"}
+
+// bearerServer is the server side of XOAUTH2/OAUTHBEARER as Google runs it: a refused token gets a challenge with a
+// JSON status, the client's (empty or %x01) answer, then the refusal.
+type bearerServer struct {
+	mech    string
+	accept  func([]byte) error
+	refused bool
+}
+
+func (b *bearerServer) Next(resp []byte) ([]byte, bool, error) {
+	if b.refused {
+		if b.mech == "XOAUTH2" && len(resp) != 0 || b.mech == "OAUTHBEARER" && string(resp) != "\x01" {
+			return nil, false, &imap.Error{Type: imap.StatusResponseTypeBad, Text: "unexpected answer to the error challenge"}
+		}
+		return nil, false, errBearer
+	}
+	if resp == nil {
+		return nil, false, nil // no initial response: ask for it (an empty "+")
+	}
+	if err := b.accept(resp); err != nil {
+		b.refused = true
+		return []byte(BearerError), false, nil
+	}
+	return nil, true, nil
+}
+
+// BearerError is the JSON status a refused token gets (Google's shape).
+const BearerError = `{"status":"400","schemes":"Bearer","scope":"https://mail.google.com/"}`
+
+// parseBearer reads the user and token of an XOAUTH2 or OAUTHBEARER initial response.
+func parseBearer(raw []byte) (user, token string, ok bool) {
+	s := string(raw)
+	if rest, isOB := strings.CutPrefix(s, "n,"); isOB {
+		head, kv, found := strings.Cut(rest, ",")
+		if !found || !strings.HasPrefix(head, "a=") {
+			return "", "", false
+		}
+		user = strings.NewReplacer("=2C", ",", "=3D", "=").Replace(strings.TrimPrefix(head, "a="))
+		s = kv
+	}
+	if !strings.HasSuffix(s, "\x01\x01") {
+		return "", "", false
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(s, "\x01\x01"), "\x01") {
+		k, v, _ := strings.Cut(part, "=")
+		switch k {
+		case "user":
+			user = v
+		case "auth":
+			token, ok = strings.CutPrefix(v, "Bearer ")
+		}
+	}
+	return user, token, ok && user != ""
 }
 
 type nopLogger struct{}
@@ -149,8 +273,37 @@ type SMTP struct {
 	// NoStartTLS leaves STARTTLS out of the EHLO answer
 	NoStartTLS bool
 	Reply      func(cmd, arg string) string
-	mu         sync.Mutex
-	sent       []Sent
+	// OAuth adds XOAUTH2 and OAUTHBEARER to AUTH (contract 0091); SetTokens says which bearer tokens pass
+	OAuth  bool
+	mu     sync.Mutex
+	sent   []Sent
+	tokens map[string]bool
+	sasl   []string
+}
+
+// SetTokens replaces the bearer tokens the server accepts.
+func (s *SMTP) SetTokens(tokens ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = map[string]bool{}
+	for _, t := range tokens {
+		s.tokens[t] = true
+	}
+}
+
+// SASL lists the decoded initial responses of every XOAUTH2 or OAUTHBEARER AUTH, in order.
+func (s *SMTP) SASL() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.sasl...)
+}
+
+func (s *SMTP) bearer(raw []byte) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sasl = append(s.sasl, string(raw))
+	user, tok, ok := parseBearer(raw)
+	return user, ok && user == s.Username && s.tokens[tok]
 }
 
 // StartSMTP serves SMTP with implicit TLS, or STARTTLS when starttls.
@@ -219,11 +372,14 @@ func (s *SMTP) serve(conn net.Conn, c *TLS, secure bool) {
 				lines = append(lines, "250-STARTTLS")
 			}
 			if secure {
+				auth := "250-AUTH PLAIN LOGIN"
 				if s.OnlyLogin {
-					lines = append(lines, "250-AUTH LOGIN")
-				} else {
-					lines = append(lines, "250-AUTH PLAIN LOGIN")
+					auth = "250-AUTH LOGIN"
 				}
+				if s.OAuth {
+					auth += " XOAUTH2 OAUTHBEARER"
+				}
+				lines = append(lines, auth)
 			}
 			lines = append(lines, "250 8BITMIME")
 			for _, x := range lines {
@@ -240,6 +396,22 @@ func (s *SMTP) serve(conn net.Conn, c *TLS, secure bool) {
 		case "AUTH":
 			mech, rest, _ := strings.Cut(arg, " ")
 			var user, pass string
+			if m := strings.ToUpper(mech); s.OAuth && (m == "XOAUTH2" || m == "OAUTHBEARER") {
+				raw, _ := base64.StdEncoding.DecodeString(rest)
+				u, ok := s.bearer(raw)
+				if !ok {
+					// Google's shape: a 334 with the JSON status, the client's answer, then 535; this careless
+					// server also echoes what it got, which the kernel must scrub
+					say("334 " + base64.StdEncoding.EncodeToString([]byte(BearerError)))
+					read()
+					say("535 5.7.8 Username and Password not accepted: " + rest)
+					continue
+				}
+				if reply("AUTH", u, "235 2.7.0 Accepted") {
+					authed = u
+				}
+				continue
+			}
 			switch strings.ToUpper(mech) {
 			case "PLAIN":
 				b, _ := base64.StdEncoding.DecodeString(rest)
@@ -322,6 +494,25 @@ type POP3 struct {
 	msgs     []POP3Message
 	commands []string
 	NoUIDL   bool
+	tokens   map[string]bool
+	sasl     []string
+}
+
+// SetTokens makes the server accept AUTH XOAUTH2 and AUTH OAUTHBEARER with these bearer tokens (contract 0091).
+func (s *POP3) SetTokens(tokens ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = map[string]bool{}
+	for _, t := range tokens {
+		s.tokens[t] = true
+	}
+}
+
+// SASL lists the decoded initial responses of every AUTH, in order.
+func (s *POP3) SASL() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.sasl...)
 }
 
 // StartPOP3 serves POP3 with implicit TLS, or STLS when starttls.
@@ -413,6 +604,36 @@ func (s *POP3) serve(conn net.Conn, c *TLS, username, password string) {
 			}
 			conn, r = tc, bufio.NewReader(tc)
 			say = func(l string) { fmt.Fprintf(conn, "%s\r\n", l) }
+		case "AUTH":
+			s.mu.Lock()
+			oauth := s.tokens != nil
+			s.mu.Unlock()
+			mech := strings.ToUpper(strings.TrimSpace(arg))
+			if !oauth || (mech != "XOAUTH2" && mech != "OAUTHBEARER") {
+				say("-ERR unsupported mechanism")
+				continue
+			}
+			say("+ ")
+			l, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			raw, _ := base64.StdEncoding.DecodeString(strings.TrimRight(l, "\r\n"))
+			s.mu.Lock()
+			s.sasl = append(s.sasl, string(raw))
+			u, tok, ok := parseBearer(raw)
+			ok = ok && u == username && s.tokens[tok]
+			s.mu.Unlock()
+			if !ok {
+				say("+ " + base64.StdEncoding.EncodeToString([]byte(BearerError)))
+				if _, err := r.ReadString('\n'); err != nil {
+					return
+				}
+				say("-ERR [AUTH] Authentication failed.")
+				continue
+			}
+			authed = true
+			say("+OK logged in")
 		case "USER":
 			user = arg
 			say("+OK")

@@ -32,6 +32,19 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   An HTTP-date is `{request.date_rfc7231}` (send it too: `headers: {Date: '{request.date_rfc7231}'}`), the path with
   its query is `{request.target_query}`, and a request line's version is `{request.http_version}`, never the
   literal `HTTP/1.1` (`sign_http_version`): only the placeholder makes the kernel send HTTP/1.1.
+- More `auth.sign` placeholders (contract 0087): `{request.epoch}` (Unix seconds), `{request.epoch_ms}`,
+  `{request.timestamp_compact}` (`YYYYMMDDHHmmss`, in `timestamp_offset`) and `{request.body}` (the body as sent, in
+  `lines` only: it is signed, never sent; `sign_invalid` elsewhere). Lines join with `\n`; a vendor that joins with
+  `\r\n` gets `\r` at the end of each line. An action the vendor does not sign says `sign: false`.
+- Basic with a user name and a password (contract 0087): `auth.type: basic` with
+  `basic: {username: '{auth.account_sid}', password: '{auth.auth_token}'}` (literal text and `{settings.x}` too, at
+  least one secret field, no `:` in the user name: `basic_invalid`). Without `basic:` the first secret field is the
+  user name and the password is empty.
+- An action's `output:` reads the answer's status and headers as `http.status`, `http.headers['x-total-pages']`
+  (lower-case names) and `http.links.next` (the `Link` header by rel); a poll's `next` reads them through an output.
+  Text helpers for outputs and flows: `sha256(s)` (and `sha512`, `sha1`, `md5`; `sha256(s, 'base64')`),
+  `base64_encode`, `base64url_encode`, `base64_decode`, `url_encode`, `url_decode`, `url_query(url, name)`,
+  `s.split(sep)`, `s.substring(i, j)`, `s.indexOf(t)`.
 - Provenance: `experimental.source {kind: openapi|docs|owner_file, url, sha256, fetched_at}` from the research
   (`connector_source_missing` warns without it). A connector written from a docs page says so in the change-set
   summary.

@@ -28,7 +28,10 @@ List macros: `list.map(x, expr)`, `list.filter(x, cond)`, `list.exists(x, cond)`
 a macro's variable against the child model, and reports a method the kernel lacks as `unknown_method`.
 
 Text methods: `contains`, `startsWith`, `endsWith`, `matches` (regex), `replace(old, new)`, `lowerAscii`,
-`upperAscii`, `trim`. `has(x.f)` is true when the key is present and not null.
+`upperAscii`, `trim`, `split(sep)` / `split(sep, n)` (a list), `substring(start)` / `substring(start, end)` (characters,
+out of range is an error), `indexOf(t)` / `lastIndexOf(t)` (-1 when absent). The hash, base64 and URL functions and
+these four methods run in the kernel (flows, connectors), not on a paired device: keep them out of fields a device
+computes. Contract 0087. `has(x.f)` is true when the key is present and not null.
 
 ## Functions (the validator knows exactly these; anything else is `unknown_function`)
 
@@ -49,6 +52,9 @@ Text methods: `contains`, `startsWith`, `endsWith`, `matches` (regex), `replace(
 | `epoch(t)`, `timestamp(n)` | Unix seconds and back | connector poll cursors |
 | `distance_m(a, b)` | metres between two `geo` values | |
 | `random_code(n)` | random code, flows only (`flow_only_function` elsewhere) | coupon codes |
+| `sha256(s)`, `sha512(s)`, `sha1(s)`, `md5(s)` | lower-case hex hash of the text; `sha256(s, 'base64')`; null for null or `''` | `sha256(email.trim().lowerAscii())` before an ads API |
+| `base64_encode(s)`, `base64url_encode(s)`, `base64_decode(s)` | base64 (padded), URL-safe base64 (no padding), and back | |
+| `url_encode(s)`, `url_decode(s)`, `url_query(url, name)` | a query component (space is `+`), and back; one query parameter of a URL, null when absent | `url_query(delta_link, '$deltatoken')` |
 
 Globals: `user` (`user.name`, `user.roles`, `user.outlets`), `org`, `tax`, `event`, `true`, `false`, `null`.
 

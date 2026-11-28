@@ -592,8 +592,8 @@ func TestOrgBackup(t *testing.T) {
 	// two-factor sign-in (contract 0100 §9), which connectors were seen with environments (contract 0079 §2), the
 	// installation's random id (contract 0094 §2.1: an org restored elsewhere connects to its MQTT broker as that
 	// installation; rk_installation is in no archive at all, contract 0097 §6) and the organisations' SAML SP key pairs (contract 0096 §1, like rk_keys); consent states in flight
-	// (contract 0090) are never archived
-	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan",
+	// (contract 0090) and push devices (contract 0098 §2) are never archived
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_push_subscriptions", "rk_scheduler_state", "rk_site_plan",
 		"rk_sso_keys", "rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}

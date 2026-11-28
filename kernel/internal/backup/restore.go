@@ -72,6 +72,7 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	}
 	// an archive written before rk_installation was left out still holds it: never load the source's identity
 	m.Tables = slices.DeleteFunc(m.Tables, func(t TableSum) bool { return localTables[t.Name] })
+	m.Tables = withoutNever(m.Tables) // an archive written before contract 0098's fix round 2 may hold push devices
 	// 2. version, then an empty target
 	if m.Format > Format || newer(m.Version, o.Version) {
 		return nil, fmt.Errorf("%w: archive %s (format %d), binary %s (format %d); restore with a %s binary or newer",
@@ -665,4 +666,15 @@ func copyTree(src, dst string, dirMode, fileMode os.FileMode) error {
 		}
 		return out.Close()
 	})
+}
+
+// withoutNever drops neverTables from an archive's tables: they are neither loaded nor verified.
+func withoutNever(ts []TableSum) []TableSum {
+	out := ts[:0:0]
+	for _, t := range ts {
+		if !neverTables[t.Name] {
+			out = append(out, t)
+		}
+	}
+	return out
 }

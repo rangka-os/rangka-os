@@ -65,10 +65,10 @@ type Manifest struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Tables    []TableSum `json:"tables"`
 	Files     []FileSum  `json:"files"`
-	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters and OAuth consent
-	// states (neverTables) and rk_installation (the database's own identity, localTables), and in an org archive also
-	// the two-factor tables (kernelTables) and installation-level tables without an org link (rk_keys, …). Restore
-	// starts them empty; the kernel fills them as on first start.
+	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters, OAuth consent states
+	// and push devices (neverTables) and rk_installation (the database's own identity, localTables), and in an org
+	// archive also the two-factor tables (kernelTables) and installation-level tables without an org link (rk_keys, …).
+	// Restore starts them empty; the kernel fills them as on first start.
 	Excluded []string `json:"excluded"`
 	// Absent lists the optional metadata directories (modules, connectors) that were configured but do not
 	// exist; the loader tolerates them, so the archive does too and restore rebuilds without them.
@@ -199,7 +199,11 @@ var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true
 // neverTables are in no archive, whatever its scope: rk_auth_throttle holds short-lived sign-in counters and locks
 // (contract 0099 §7); a restore that brought one back would lock people out of the new copy for no reason.
 // rk_oauth_states are OAuth consent states in flight (contract 0090 §4): they live ten minutes and hold a PKCE verifier.
-var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true}
+// rk_push_subscriptions are browser subscriptions that only this kernel's VAPID keys can send to, tied by foreign key
+// to sessions and tokens that do not travel with an org (a session that switched org, or entered the ruang coba, is in
+// another org's rows), so a restore could not load them (contract 0098 §2). After a restore, browsers subscribe again
+// from the menu; an older archive that holds them is restored without them.
+var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true, "rk_push_subscriptions": true}
 
 // localTables are in no archive, not even a whole-database one: they say which database this is, and a restored
 // copy is another database. rk_installation's id names the owner of the S3 attachments prefix (contract 0097 §6), so

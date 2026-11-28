@@ -158,7 +158,7 @@ func pushEnv(t *testing.T, f *fakePushService, allowLoopback bool) *env {
 	t.Setenv(push.EnvVAPIDPublic, pub)
 	t.Setenv(push.EnvVAPIDPrivate, priv)
 	t.Setenv(push.EnvVAPIDSubject, "mailto:ops@kopisenja.id")
-	t.Setenv(push.EnvEndpointHosts, "127.0.0.1")
+	t.Setenv(push.EnvEndpointHosts, strings.TrimPrefix(f.srv.URL, "https://")) // 127.0.0.1:<port>: a port other than 443 is listed
 	k, _ := rsa.GenerateKey(rand.Reader, 2048)
 	der, _ := x509.MarshalPKCS8PrivateKey(k)
 	cred, _ := json.Marshal(map[string]string{"type": "service_account", "project_id": "kopi-senja-app", "client_email": "rangka@kopi-senja-app.iam.gserviceaccount.com",
@@ -241,9 +241,10 @@ func TestNotifyPushReachesDevices(t *testing.T) {
 	if job["state"] != "completed" || job["kind"] != "notice_push" || get(job, "result", "sent") != 2.0 || get(job, "result", "devices") != 2.0 {
 		t.Fatalf("job: %v", job)
 	}
-	for _, id := range []string{"a", "fcm-token-1"} {
+	// Web Push carries the text (encrypted end to end); FCM only the title and the link by default (readable by Google)
+	for id, body := range map[string]string{"a": "Stok Gula aren minus.", "fcm-token-1": ""} {
 		got := f.payloads(id)
-		if len(got) != 1 || got[0]["title"] != "Stok minus" || got[0]["body"] != "Stok Gula aren minus." || got[0]["url"] != "/app/" {
+		if len(got) != 1 || got[0]["title"] != "Stok minus" || got[0]["body"] != body || got[0]["url"] != "/app/" {
 			t.Fatalf("%s got %v", id, got)
 		}
 	}
@@ -349,9 +350,10 @@ func TestPushDeviceIsolation(t *testing.T) {
 	if devs := owner.must(200, "GET", "/api/v1/me/push", nil).JSON["devices"].([]any); len(devs) != 0 {
 		t.Fatalf("the owner keeps a device the manager took over: %v", devs)
 	}
+	// the owner has no device left: no push job at all (review L3)
 	out := owner.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "Gula"}}).JSON
-	if job := waitJobDone(t, owner, get(out, "notifications", 0, "jobs", 0).(float64)); get(job, "result", "devices") != 0.0 {
-		t.Fatalf("the owner's push job: %v", job)
+	if n := get(out, "notifications", 0); get(n, "driver") != "push" || get(n, "jobs") != nil {
+		t.Fatalf("the owner's push step: %v", n)
 	}
 	if got := f.payloads("shared"); len(got) != 0 {
 		t.Fatalf("the owner's notice reached the manager's device: %v", got)
@@ -380,7 +382,7 @@ func TestPushSubscribeChecks(t *testing.T) {
 	e.login()
 	sub := f.browser(t, "x")
 	r := e.must(400, "POST", "/api/v1/me/push/devices", sub).JSON
-	if get(r, "error", "code") != "bad_endpoint" || !strings.Contains(get(r, "error", "message").(string), "not a public address") {
+	if get(r, "error", "code") != "bad_endpoint" || strings.Contains(get(r, "error", "message").(string), "127.0.0.1") {
 		t.Fatalf("loopback endpoint: %v", r)
 	}
 	for name, body := range map[string]map[string]any{
@@ -402,8 +404,9 @@ func TestPushSubscribeChecks(t *testing.T) {
 	keys := sub["keys"].(map[string]any)
 	p, a, _ := push.ParseKeys(keys["p256dh"].(string), keys["auth"].(string))
 	ctx := pg.WithOrg(context.Background(), "kopi-senja")
+	sres, _ := e.s.DB.Query(ctx, "select id from rk_sessions where user_id = $1 order by created_at desc limit 1", uid)
 	if _, _, _, err := store.SavePushSubscription(ctx, e.s.DB, store.PushSubscription{Org: "kopi-senja", User: uid, Kind: "webpush",
-		Endpoint: sub["endpoint"].(string), P256dh: p, Auth: a, Platform: "web"}); err != nil {
+		Endpoint: sub["endpoint"].(string), P256dh: p, Auth: a, Platform: "web", Session: sres.Rows[0][0].(string)}); err != nil {
 		t.Fatal(err)
 	}
 	before := f.n.Load()
@@ -454,7 +457,7 @@ steps:
 	})
 	e.login()
 	st := get(e.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push")
-	if get(st, "driver") != "log" || get(st, "ok") != false || !strings.Contains(get(st, "error").(string), push.EnvVAPIDPublic) {
+	if get(st, "driver") != "log" || get(st, "ok") != false || get(st, "error") != "not configured" {
 		t.Fatalf("status: %v", st)
 	}
 	if me := e.must(200, "GET", "/api/v1/me/push", nil).JSON; me["enabled"] != false || get(me, "webpush", "public_key") != "" {

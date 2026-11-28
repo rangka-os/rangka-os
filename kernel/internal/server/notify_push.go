@@ -12,6 +12,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
+	"github.com/rangka-os/rangka-os/kernel/internal/logx"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/push"
@@ -25,12 +26,12 @@ const pushParallel = 4
 // through the strict egress policy (client-supplied URLs), FCM through the platform's. A bad or missing value leaves
 // that transport off and is logged; the kernel starts either way.
 func newPush(cfg Config, reg *meta.Registry, egress connectors.Egress) *push.Service {
-	pc, err := push.FromEnv(os.Getenv, nil)
-	ps := push.New(pc)
-	if err != nil {
-		ps = push.New(push.Config{})
-		ps.WebPushErr = err.Error()
+	pc, _ := push.FromEnv(os.Getenv, nil) // a transport whose value is unusable is off; its problem is in ps.*Err
+	for _, v := range pc.SecretValues() { // keys read from files too (review 18.14b L5)
+		logx.RegisterSecret(v)
 	}
+	ps := push.New(pc)
+	ps.Log = cfg.Logf
 	strict := egress.Strict()
 	ps.PushHTTP = strict.Guard(&http.Client{Timeout: 30 * time.Second, CheckRedirect: push.NoRedirect})
 	ps.Allowed = strict.Allowed
@@ -50,7 +51,7 @@ func newPush(cfg Config, reg *meta.Registry, egress connectors.Egress) *push.Ser
 	return ps
 }
 
-// runNoticePushJob pushes one notice to one member's devices in the job's org (engine.NoticePushJob, contract 0098
+// runNoticePushJob pushes one notice to one member's deliverable devices in the job's org (engine.NoticePushJob, contract 0098
 // §3), loaded now: a device added or removed since the step counts. A device the push service no longer knows is
 // deleted; a refused one counts a failure (deleted at store.PushRemoveAfter in a row). The job fails, and the queue
 // retries it, only when every device failed with a retryable answer, so nobody gets the same push twice. Audit
@@ -63,11 +64,11 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 		s.Cfg.Logf("notify[push/log] user %d: %s (push is off)", user, kind)
 		return map[string]any{"driver": "log"}, nil
 	}
-	devs, err := store.ListPushSubscriptions(ctx, s.DB, j.Org, user)
+	devs, err := store.DeliverablePushSubscriptions(ctx, s.DB, j.Org, user, s.Engine.Now())
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"devices": len(devs), "sent": 0, "removed": 0, "refused": 0, "failed": 0}
+	out := map[string]any{"devices": len(devs), "sent": 0, "removed": 0, "refused": 0, "failed": 0, "unavailable": 0}
 	if len(devs) == 0 {
 		return out, nil
 	}
@@ -87,7 +88,8 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 	wg.Wait()
 	now := s.Engine.Now()
 	bg := context.WithoutCancel(ctx)
-	sent, removed, refused, failed := 0, 0, 0, 0
+	sent, removed, refused, failed, unavailable := 0, 0, 0, 0, 0
+	var retryAfter time.Duration
 	codes := map[string]int{}
 	for i, r := range results {
 		d := devs[i]
@@ -109,21 +111,24 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 			if gone {
 				removed++
 			}
+		case push.Unavailable: // the kernel's side (logged by the service): the device is not touched
+			unavailable++
 		default:
 			failed++
+			retryAfter = max(retryAfter, r.RetryAfter)
 		}
 		if err != nil {
 			s.Cfg.Logf("push: device %s: %v", d.ID, err)
 		}
 	}
-	out["sent"], out["removed"], out["refused"], out["failed"] = sent, removed, refused, failed
+	out["sent"], out["removed"], out["refused"], out["failed"], out["unavailable"] = sent, removed, refused, failed, unavailable
 	keys := make([]string, 0, len(codes))
 	for k := range codes {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	data := map[string]any{"job": j.ID, "user": user, "id": id, "kind": kind, "devices": len(devs), "sent": sent, "removed": removed,
-		"refused": refused, "failed": failed, "codes": codes, "attempt": j.Attempt}
+		"refused": refused, "failed": failed, "unavailable": unavailable, "codes": codes, "attempt": j.Attempt}
 	audit := func(k, summary string) {
 		if aerr := store.Audit(bg, s.DB, j.Org, "system", k, "notice/"+id, summary, data); aerr != nil {
 			s.Cfg.Logf("push: audit %s: %v", k, aerr)
@@ -133,9 +138,14 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 		audit("notify.push.sent", fmt.Sprintf("kabar %s sampai ke %d dari %d perangkat", kind, sent, len(devs)))
 		return out, nil
 	}
-	// nothing delivered: retry only when every device may still take it
-	if failed == len(devs) && j.Attempt < j.MaxAttempts {
-		return nil, fmt.Errorf("push: every device failed: %v", keys)
+	// nothing delivered: retry while some device may still take it (a retryable answer, or the kernel's own side
+	// failing), honouring the push service's Retry-After; gone and refused devices are settled
+	if failed+unavailable > 0 && j.Attempt < j.MaxAttempts {
+		err := fmt.Errorf("push: nothing delivered: %v", keys)
+		if retryAfter > 0 {
+			return nil, &jobs.RetryAfter{Err: err, After: retryAfter}
+		}
+		return nil, err
 	}
 	if removed < len(devs) {
 		audit("notify.push.failed", fmt.Sprintf("kabar %s tidak sampai ke %d perangkat: %v", kind, len(devs)-removed, keys))

@@ -211,6 +211,15 @@ func TestUserAdd(t *testing.T) {
 		t.Fatal("new password must not work without --reset-password")
 	}
 
+	// a push device of the account, tied to a session (contract 0098 §2): the reset removes it (re-review N5)
+	if _, _, err := svc.Login(ctx, "m@x.test", "pw-123456", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `insert into rk_push_subscriptions (id, org_id, user_id, kind, endpoint, key_hash, platform, session_id)
+		select 'psh_cli', 't', u.id, 'fcm', 'tok', 'h', 'android', (select id from rk_sessions s where s.user_id = u.id limit 1)
+		from rk_users u where u.email = 'm@x.test'`); err != nil {
+		t.Fatal(err)
+	}
 	// --reset-password sets it
 	out, err = runUserOut(t, "add", "--db", url, "--org", "t", "--email", "m@x.test", "--password", "other-pw-1", "--role", "sales_rep", "--reset-password")
 	if err != nil {
@@ -221,6 +230,9 @@ func TestUserAdd(t *testing.T) {
 	}
 	if _, err := login("m@x.test", "other-pw-1"); err != nil {
 		t.Fatalf("new password after reset: %v", err)
+	}
+	if r, err := db.Query(ctx, "select count(*) from rk_push_subscriptions"); err != nil || r.Rows[0][0] != int64(0) {
+		t.Fatalf("push devices after a password reset: %v %v", r, err)
 	}
 
 	_, err = runUserOut(t, "add", "--db", url, "--org", "t", "--email", "r@x.test", "--password", "pw-123456")

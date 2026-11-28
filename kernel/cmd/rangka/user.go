@@ -326,6 +326,11 @@ func runUser(args []string) error {
 			if err := auth.ForgetKnownBrowsers(ctx, pool, id); err != nil { // contract 0099 §3
 				return err
 			}
+			// a new password ends the push devices registered before it (contract 0098 §2); its sessions and tokens
+			// stay, as they always have
+			if err := store.DeletePushForUser(ctx, pool, id); err != nil {
+				return err
+			}
 			fmt.Fprintf(userOut, "account %s exists; password reset\n", ua.Email)
 		} else {
 			fmt.Fprintf(userOut, "account %s exists; password unchanged\n", ua.Email)

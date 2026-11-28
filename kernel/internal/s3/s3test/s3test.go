@@ -58,7 +58,7 @@ type Object struct {
 type Request struct {
 	Method, Host, Bucket, Key, Query string
 	Header                           http.Header
-	Status                     int
+	Status                           int
 }
 
 type upload struct {

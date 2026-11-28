@@ -641,6 +641,11 @@
             "required": [
               "mail"
             ]
+          },
+          {
+            "required": [
+              "sftp"
+            ]
           }
         ],
         "additionalProperties": false,
@@ -657,6 +662,51 @@
               "send"
             ],
             "description": "A mail action instead of request: (contract 0068): fetch reads new messages from the receive server (a poll trigger's action), send sends one over SMTP. Needs the connector's mail: block"
+          },
+          "sftp": {
+            "enum": [
+              "put",
+              "get",
+              "list",
+              "move",
+              "delete"
+            ],
+            "description": "An SFTP action instead of request: (contract 0093 §6): put uploads a file or text, get downloads one to an attachment or text, list gives the files not seen yet (a poll trigger's action), move and delete tidy up. Needs the connector's sftp: block"
+          },
+          "response": {
+            "description": "How the answer is read (contract 0093 §1): json (default; text when it does not parse), xml (elements to maps, attributes as @name, repeated elements as lists, text as #text beside children), or soap (the content of Body; a Fault fails the call). The object form adds lists: dotted element paths that are always lists",
+            "oneOf": [
+              {
+                "enum": [
+                  "json",
+                  "xml",
+                  "soap"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "format"
+                ],
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "json",
+                      "xml",
+                      "soap"
+                    ]
+                  },
+                  "lists": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Dotted paths of local element names from the top of response, e.g. EnumerationResults.Blobs.Blob, made lists even with one element"
+                  }
+                }
+              }
+            ]
           },
           "request": {
             "type": "object",
@@ -706,6 +756,93 @@
               },
               "query": {
                 "type": "object"
+              },
+              "soap": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "body"
+                ],
+                "description": "A SOAP call (contract 0093 §3): the kernel builds the envelope around body (an XML template whose values are escaped), sets SOAPAction (1.1) or the action parameter (1.2), and adds a WS-Security UsernameToken. No body or encoding next to it; the method is POST; the answer is read as soap",
+                "properties": {
+                  "version": {
+                    "enum": [
+                      "1.1",
+                      "1.2"
+                    ],
+                    "description": "1.1 (default): text/xml and SOAPAction; 1.2: application/soap+xml with action="
+                  },
+                  "action": {
+                    "type": "string",
+                    "description": "The SOAP action URI: literal or {settings.x}"
+                  },
+                  "namespaces": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Prefixes declared on the Envelope, e.g. {sfin: http://sap.com/xi/SAPSCORE/SFIN}; soap, wsse, wsu and xml* are reserved"
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "XML template put in soap:Header after the WS-Security header"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "XML template put in soap:Body; every placeholder value is XML-escaped"
+                  },
+                  "security": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "username",
+                      "password"
+                    ],
+                    "description": "WS-Security UsernameToken (OASIS UsernameToken Profile 1.0); the kernel puts the password in",
+                    "properties": {
+                      "username": {
+                        "type": "string"
+                      },
+                      "password": {
+                        "type": "string",
+                        "description": "exactly {auth.<field>} of a secret auth field"
+                      },
+                      "password_type": {
+                        "enum": [
+                          "text",
+                          "digest"
+                        ],
+                        "description": "text (default): PasswordText; digest: PasswordDigest with a nonce and created"
+                      }
+                    }
+                  }
+                }
+              },
+              "graphql": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "query"
+                ],
+                "description": "A GraphQL call (contract 0093 §4): {query, variables, operationName} sent as JSON. The query is sent as written (no placeholders); variables are rendered like a JSON body. errors in the answer fail the call. No body or encoding next to it; the method is POST",
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  },
+                  "variables": {
+                    "type": "object"
+                  },
+                  "operation_name": {
+                    "type": "string"
+                  },
+                  "partial": {
+                    "enum": [
+                      "fail",
+                      "allow"
+                    ],
+                    "description": "fail (default): errors fail the call even with data; allow: an answer with data keeps it, and output: reads errors"
+                  }
+                }
               }
             }
           },
@@ -738,6 +875,13 @@
                 "items": {
                   "type": "integer"
                 }
+              },
+              "codes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Vendor error codes that are retried (contract 0093 §5): a GraphQL error's extensions.code (THROTTLED), a SOAP fault code's local name or subcode"
               }
             }
           },
@@ -839,6 +983,48 @@
         },
         "from_name": {
           "type": "string"
+        }
+      }
+    },
+    "sftp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "username",
+        "host_key"
+      ],
+      "description": "The SFTP server of an SFTP connector (contract 0093 §6): every value a template over {auth.x} and {settings.x}, or a literal. Its actions say sftp: put | get | list | move | delete",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string",
+          "description": "22 when empty"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field; or private_key"
+        },
+        "private_key": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field holding a PEM key (Ed25519, ECDSA, RSA of 2048 bits or more)"
+        },
+        "passphrase": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field, with private_key"
+        },
+        "host_key": {
+          "type": "string",
+          "description": "Required pin of the server's key: SHA256:<base64> fingerprints or public key lines (ssh-ed25519 AAAA...), separated by commas or new lines. There is no trust on first use"
+        },
+        "root": {
+          "type": "string",
+          "description": "The folder every path is inside (the login folder when empty); no .."
         }
       }
     },

@@ -49,6 +49,9 @@ type NoticeEvent struct {
 
 // NoticeConfig is how this kernel delivers notices beyond its inbox.
 type NoticeConfig struct {
+	// Push is true when the operator configured a push transport (contract 0098 §1: RANGKA_VAPID_* or
+	// RANGKA_FCM_CREDENTIALS); system.rk notify.push can still turn it off for the site.
+	Push bool
 	// Host is true when RANGKA_HOST_NOTICES_URL and RANGKA_HOST_NOTICES_SECRET are both set: every event is posted
 	// to the host by a notice_host job (§3).
 	Host bool
@@ -77,6 +80,14 @@ type noticeOpts struct {
 	// noMail never mails, whatever the recipient chose, and is not posted to the host (which would mail it): inbox
 	// only (a mention the assistant wrote, 0103 §5)
 	noMail bool
+	// push is set for a channel: push step with push enabled: each recipient also gets a notice_push job
+	push *pushTally
+}
+
+// pushTally collects the notice_push jobs a channel: push step queued (contract 0098 §3).
+type pushTally struct {
+	jobs    []int64
+	skipped int // recipients past PushMaxRecipients
 }
 
 const (
@@ -358,6 +369,9 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 				return sent, err
 			}
 		}
+		if err := o.noticePush(ev, m, opt.push); err != nil {
+			return sent, err
+		}
 	}
 	if opt.noMail { // the host would mail it: an inbox-only notice stays in the kernel
 		return sent, nil
@@ -564,7 +578,7 @@ func (m *dayMemo) mark(day, key string) {
 // of the flow. A role target (or owner) tells that role; a target that resolved to field values tells the members
 // those values name (their email or their user record), and other values are dropped and counted (dropped). The
 // step's title, record, outlet and id keys apply to both.
-func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string) (dropped int, err error) {
+func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string, push *pushTally) (dropped int, err error) {
 	reg := r.registry()
 	kind := r.noticeKind()
 	decl := r.noticeDecl(str(st["notice"]))
@@ -640,7 +654,7 @@ func (r *flowRun) flowNotice(st map[string]any, index, target string, values []s
 		}
 	}
 	ev := NoticeEvent{Kind: kind, Severity: severity, To: to, Title: title, Text: text}
-	opt := noticeOpts{mail: channelMail(str(st["channel"]))}
+	opt := noticeOpts{mail: channelMail(str(st["channel"])), push: push}
 	if v := str(st["record"]); v != "" { // the record the notice is about: its link and who may read it
 		rec := meta.AsMap(r.vars[v])
 		if mn, name := str(rec["_model"]), str(rec["name"]); mn != "" && name != "" {

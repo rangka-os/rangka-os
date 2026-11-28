@@ -22,15 +22,18 @@ import (
 
 // Notification is what a notify step produced. Every step writes the audit entry notify.<channel> and a kernel log
 // line. With system.rk notify.email driver smtp, an email step also queues one notify_email job per member address
-// (notify.go); every other channel, and email without smtp, stays on the "log" driver.
+// (notify.go); with push configured (contract 0098), a push step queues one notice_push job per recipient of its
+// notice; every other channel, and email without smtp or push without configuration, stays on the "log" driver.
 type Notification struct {
 	Channel    string   `json:"channel"`
 	To         string   `json:"to"`
 	Recipients []string `json:"recipients"`
 	Text       string   `json:"text"`
-	Driver     string   `json:"driver"`            // log or smtp
-	Jobs       []int64  `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address
+	Driver     string   `json:"driver"`            // log, smtp or push
+	Jobs       []int64  `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address; push: notice_push jobs, one per member
 	Dropped    int      `json:"dropped,omitempty"` // smtp: targets that matched no member of the organisation
+	// PushSkipped counts recipients past the per-notice push cap (contract 0098 §3): they still have the inbox
+	PushSkipped int `json:"push_skipped,omitempty"`
 }
 
 // FlowResult summarises a flow run.
@@ -785,14 +788,22 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
-			r.out.Notifications = append(r.out.Notifications, n)
-			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text) // contract 0066 §1.3
+			var push *pushTally
+			if ch == "push" && r.pushOn() { // each recipient of the notice also gets a notice_push job (contract 0098 §3)
+				push = &pushTally{}
+			}
+			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text, push) // contract 0066 §1.3
 			if err != nil {
 				return fmt.Errorf("step %s notify: %w", i, err)
 			}
+			if push != nil {
+				n.Driver, n.Jobs, n.PushSkipped = "push", push.jobs, push.skipped
+			}
+			r.out.Notifications = append(r.out.Notifications, n)
 			var data any = n
 			if dropped > 0 { // values that name no member of the organisation (§1.3)
-				data = map[string]any{"channel": n.Channel, "to": n.To, "recipients": n.Recipients, "text": n.Text, "dropped": dropped}
+				data = map[string]any{"channel": n.Channel, "to": n.To, "recipients": n.Recipients, "text": n.Text, "dropped": dropped,
+					"driver": n.Driver, "jobs": n.Jobs, "push_skipped": n.PushSkipped}
 			}
 			if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "notify."+ch, "flow/"+r.f.Name, n.Text, data); err != nil {
 				return err

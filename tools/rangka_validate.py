@@ -2370,8 +2370,22 @@ SQL_MAX_LEN = 16384
 SQL_DENIED_WORDS = set("""INSERT UPDATE DELETE MERGE TRUNCATE CREATE DROP ALTER RENAME GRANT REVOKE COPY CALL
     DO EXEC EXECUTE PREPARE DEALLOCATE LOCK UNLOCK SET RESET VACUUM REINDEX CLUSTER REFRESH LOAD HANDLER INTO OUTFILE
     DUMPFILE LISTEN NOTIFY UNLISTEN SHARE COMMIT ROLLBACK SAVEPOINT KILL SHUTDOWN""".split())
-SQL_DENIED_FUNCS = set("""PG_SLEEP SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL PG_TERMINATE_BACKEND
-    PG_CANCEL_BACKEND PG_READ_FILE PG_READ_BINARY_FILE PG_LS_DIR LO_IMPORT LO_EXPORT LOAD_FILE DBLINK DBLINK_EXEC""".split())
+SQL_DENIED_FUNCS = set("""SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL LOAD_FILE TS_STAT GET_LOCK RELEASE_LOCK
+    RELEASE_ALL_LOCKS MASTER_POS_WAIT SOURCE_POS_WAIT WAIT_FOR_EXECUTED_GTID_SET WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS
+    SYS_EXEC SYS_EVAL""".split())
+SQL_DENIED_PREFIXES = ("PG_", "DBLINK", "LO_", "QUERY_TO_XML", "CURSOR_TO_XML", "TABLE_TO_XML", "SCHEMA_TO_XML",
+                       "DATABASE_TO_XML", "TXID_")
+SQL_NUMBER = re.compile(r"(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\.[0-9_]*)?([eE][0-9_]*)?)")
+
+
+def _sql_denied_func(u):
+    return u in SQL_DENIED_FUNCS or u.startswith(SQL_DENIED_PREFIXES)
+
+
+def _sql_call_follows(s, j):
+    while j < len(s) and s[j] in " \t\n\r\f\v":
+        j += 1
+    return j < len(s) and s[j] == "("
 
 
 def _sql_word_start(c):
@@ -2391,7 +2405,7 @@ def check_db_query(sql):
     s = b.decode("latin-1")  # one character per byte, so indexes match the kernel's
     n = len(s)
     state = {"tokens": 0, "first": ""}
-    params, saw_select = [], False
+    params, saw_select, prev_word = [], False, ""
 
     def start(word):
         state["tokens"] += 1
@@ -2408,6 +2422,7 @@ def check_db_query(sql):
         nx = s[i + 1] if i + 1 < n else ""
         if c in " \t\n\r\f\v":
             i += 1
+            continue
         elif c == "'":
             j = i + 1
             while True:
@@ -2441,6 +2456,8 @@ def check_db_query(sql):
             e = start("")
             if e:
                 return e, None
+            if _sql_call_follows(s, j + 1):
+                return "a quoted name before ( calls a function: write the function's name unquoted", None
             i = j + 1
         elif (c == "-" and nx == "-") or (c == "/" and nx == "*") or c == "#":
             return "comments are not allowed", None
@@ -2462,6 +2479,8 @@ def check_db_query(sql):
                 i += 2
                 continue
             if nx and _sql_word_start(nx) and ord(nx) < 0x80:
+                if i > 0 and (_sql_word_char(s[i - 1]) or s[i - 1] in "\"`'"):
+                    return "a :name parameter must not touch the word before it (b:c): put a space before it", None
                 j = i + 1
                 while j < n and _sql_word_char(s[j]) and ord(s[j]) < 0x80:
                     j += 1
@@ -2486,11 +2505,15 @@ def check_db_query(sql):
             u = w.upper() if w.isascii() else "".join(ch.upper() if ch.isascii() else ch for ch in w)
             if u in SQL_DENIED_WORDS:
                 return f"the word {u} is not allowed (writes, locks, INTO and session changes): quote a column with that name", None
-            if u in SQL_DENIED_FUNCS:
+            if _sql_call_follows(s, j) and _sql_denied_func(u):
                 return f"the function {u} is not allowed", None
+            if prev_word == "NEXT" and u == "VALUE":
+                return "NEXT VALUE FOR (a sequence) is not allowed", None
             if u == "SELECT":
                 saw_select = True
+            prev_word = u
             i = j
+            continue
         elif "0" <= c <= "9":
             j = i
             while j < n and (_sql_word_char(s[j]) or s[j] == "."):
@@ -2498,12 +2521,15 @@ def check_db_query(sql):
             e = start("")
             if e:
                 return e, None
+            if not SQL_NUMBER.fullmatch(s[i:j]):
+                return "a number glued to a word (1INTO): put a space between them", None
             i = j
         else:
             e = start("")
             if e:
                 return e, None
             i += 1
+        prev_word = ""
     if state["tokens"] == 0:
         return "it is empty", None
     if state["first"] == "WITH" and not saw_select:

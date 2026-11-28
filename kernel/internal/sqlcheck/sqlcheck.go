@@ -6,6 +6,7 @@ package sqlcheck
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -25,10 +26,45 @@ func init() {
 		DUMPFILE LISTEN NOTIFY UNLISTEN SHARE COMMIT ROLLBACK SAVEPOINT KILL SHUTDOWN`) {
 		deniedWords[w] = true
 	}
-	for _, w := range strings.Fields(`PG_SLEEP SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL PG_TERMINATE_BACKEND
-		PG_CANCEL_BACKEND PG_READ_FILE PG_READ_BINARY_FILE PG_LS_DIR LO_IMPORT LO_EXPORT LOAD_FILE DBLINK DBLINK_EXEC`) {
+	for _, w := range strings.Fields(`SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL LOAD_FILE TS_STAT GET_LOCK RELEASE_LOCK
+		RELEASE_ALL_LOCKS MASTER_POS_WAIT SOURCE_POS_WAIT WAIT_FOR_EXECUTED_GTID_SET WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS
+		SYS_EXEC SYS_EVAL`) {
 		deniedFuncs[w] = true
 	}
+}
+
+// deniedPrefixes name families of functions that are refused whole: the Postgres administration functions (pg_*:
+// sleeping, advisory locks that outlive the transaction, WAL messages, files), dblink (a second session that is not
+// read-only), large objects, the *_to_xml functions that run SQL from a string, and transaction ids.
+var deniedPrefixes = []string{"PG_", "DBLINK", "LO_", "QUERY_TO_XML", "CURSOR_TO_XML", "TABLE_TO_XML", "SCHEMA_TO_XML",
+	"DATABASE_TO_XML", "TXID_"}
+
+// deniedFunc reports whether a function called by this (upper-case) name is refused.
+func deniedFunc(u string) bool {
+	if deniedFuncs[u] {
+		return true
+	}
+	for _, p := range deniedPrefixes {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// numberOK accepts the number forms of both dialects; anything else glued to a number (1INTO) is refused.
+var numberOK = regexp.MustCompile(`^(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\.[0-9_]*)?([eE][0-9_]*)?)$`)
+
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// callFollows reports whether the next token after position j is an opening parenthesis (a call).
+func callFollows(sql string, j int) bool {
+	for j < len(sql) && isSpace(sql[j]) {
+		j++
+	}
+	return j < len(sql) && sql[j] == '('
 }
 
 // Error is a statement that is not allowed; Reason is the text the validators print.
@@ -124,7 +160,7 @@ func Check(sql string) (*Statement, error) {
 		return nil, fail("it is longer than %d bytes", MaxLen)
 	}
 	st := &Statement{Text: sql}
-	first, sawSelect := "", false
+	first, sawSelect, prevWord := "", false, ""
 	tokens := 0
 	start := func(word string) error { // the first token must be the word SELECT or WITH
 		tokens++
@@ -141,8 +177,9 @@ func Check(sql string) (*Statement, error) {
 	for i := 0; i < n; {
 		c := sql[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
+		case isSpace(c):
 			i++
+			continue
 		case c == '\'':
 			j := i + 1
 			for {
@@ -186,6 +223,10 @@ func Check(sql string) (*Statement, error) {
 			if err := start(""); err != nil {
 				return nil, err
 			}
+			if callFollows(sql, j+1) {
+				return nil, fail("a quoted name before ( calls a function: write the function's name unquoted")
+			}
+			prevWord = ""
 			i = j + 1
 		case c == '-' && i+1 < n && sql[i+1] == '-', c == '/' && i+1 < n && sql[i+1] == '*', c == '#':
 			return nil, fail("comments are not allowed")
@@ -208,6 +249,9 @@ func Check(sql string) (*Statement, error) {
 				continue
 			}
 			if i+1 < n && isWordStart(sql[i+1]) && sql[i+1] < 0x80 {
+				if i > 0 && (isWordChar(sql[i-1]) || sql[i-1] == '"' || sql[i-1] == '`' || sql[i-1] == '\'') {
+					return nil, fail("a :name parameter must not touch the word before it (b:c): put a space before it")
+				}
 				j := i + 1
 				for j < n && isWordChar(sql[j]) && sql[j] < 0x80 {
 					j++
@@ -236,13 +280,18 @@ func Check(sql string) (*Statement, error) {
 			if deniedWords[u] {
 				return nil, fail("the word %s is not allowed (writes, locks, INTO and session changes): quote a column with that name", u)
 			}
-			if deniedFuncs[u] {
+			if callFollows(sql, j) && deniedFunc(u) {
 				return nil, fail("the function %s is not allowed", u)
+			}
+			if prevWord == "NEXT" && u == "VALUE" {
+				return nil, fail("NEXT VALUE FOR (a sequence) is not allowed")
 			}
 			if u == "SELECT" {
 				sawSelect = true
 			}
+			prevWord = u
 			i = j
+			continue
 		case c >= '0' && c <= '9':
 			j := i
 			for j < n && (isWordChar(sql[j]) || sql[j] == '.') {
@@ -251,6 +300,9 @@ func Check(sql string) (*Statement, error) {
 			if err := start(""); err != nil {
 				return nil, err
 			}
+			if !numberOK.MatchString(sql[i:j]) {
+				return nil, fail("a number glued to a word (1INTO): put a space between them")
+			}
 			i = j
 		default:
 			if err := start(""); err != nil {
@@ -258,6 +310,7 @@ func Check(sql string) (*Statement, error) {
 			}
 			i++
 		}
+		prevWord = ""
 	}
 	if tokens == 0 {
 		return nil, fail("it is empty")

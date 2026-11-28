@@ -20,6 +20,9 @@ func TestAllowed(t *testing.T) {
 		{"SELECT REPLACE(name, 'a', 'b') FROM t", nil},
 		{"SELECT a[1:2] FROM t", nil},
 		{"SELECT @x := 1", nil},
+		{"SELECT 0x1F, 1e5, 1.5e3, 0b101, 1_000, 5. FROM t", nil},
+		{"SELECT pg_flag, sleep, lo_mark FROM t", nil}, // refused only as calls
+		{"SELECT a[lo : hi] FROM t", nil},
 		{"SELECT 1.5e3, 'é' AS ünïcode FROM dual", nil},
 	} {
 		st, err := Check(tc.sql)
@@ -74,6 +77,30 @@ func TestRefused(t *testing.T) {
 		{"SELECT pg_terminate_backend(1)", "the function PG_TERMINATE_BACKEND"},
 		{"SELECT t.update FROM t", "the word UPDATE"},
 		{"WITH x AS (VALUES (1)) TABLE x", "a WITH must end in a SELECT"},
+		// review M2: quoted function names, functions that run SQL from a string, prefixes, glued numbers
+		{`SELECT "pg_sleep"(5)`, "a quoted name before ( calls a function"},
+		{`SELECT "set_config" ('a', 'b', false)`, "a quoted name before ( calls a function"},
+		{"SELECT `sleep`(5)", "a quoted name before ( calls a function"},
+		{`SELECT pg_catalog."pg_sleep"(1)`, "a quoted name before ( calls a function"},
+		{"SELECT pg_sleep (1)", "the function PG_SLEEP"},
+		{"SELECT query_to_xml('select pg_sleep(100)', true, true, '')", "the function QUERY_TO_XML"},
+		{"SELECT cursor_to_xmlschema(c, true, true, '')", "the function CURSOR_TO_XMLSCHEMA"},
+		{"SELECT * FROM ts_stat('select v from t')", "the function TS_STAT"},
+		{"SELECT pg_logical_emit_message(false, 'a', 'b')", "the function PG_LOGICAL_EMIT_MESSAGE"},
+		{"SELECT pg_advisory_lock(7)", "the function PG_ADVISORY_LOCK"},
+		{"SELECT pg_try_advisory_lock(7)", "the function PG_TRY_ADVISORY_LOCK"},
+		{"SELECT dblink_connect('host=x')", "the function DBLINK_CONNECT"},
+		{"SELECT lo_from_bytea(0, 'x')", "the function LO_FROM_BYTEA"},
+		{"SELECT txid_current()", "the function TXID_CURRENT"},
+		{"SELECT GET_LOCK('a', 1)", "the function GET_LOCK"},
+		{"SELECT MASTER_POS_WAIT('f', 1)", "the function MASTER_POS_WAIT"},
+		{"SELECT NEXT VALUE FOR s", "NEXT VALUE FOR"},
+		{"SELECT 1INTO t FROM x", "a number glued to a word"},
+		{"SELECT 1.2.3", "a number glued to a word"},
+		// review L2: a parameter glued to a name would be rewritten into the name (b$1)
+		{"SELECT * FROM t WHERE a = b:c", "must not touch the word before it"},
+		{"SELECT a[lo:hi] FROM t", "must not touch the word before it"},
+		{`SELECT "x":c`, "must not touch the word before it"},
 	} {
 		_, err := Check(tc.sql)
 		if err == nil || !strings.Contains(err.Error(), tc.reason) {

@@ -14,8 +14,12 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 )
 
-// cmdBackup writes one verified archive: rangka backup [--out file] [--org id] [--files dir].
+// cmdBackup writes one verified archive: rangka backup [--out file | --to s3 [--keep N] [--keep-days D]] [--org id]
+// [--files dir]; rangka backup list lists the archives in the backup bucket.
 func cmdBackup(args []string) int {
+	if len(args) > 0 && args[0] == "list" {
+		return cmdBackupList(args[1:])
+	}
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	var c common
 	c.flags(fs)
@@ -23,9 +27,37 @@ func cmdBackup(args []string) int {
 	org := fs.String("org", "", "back up one organisation (default: the whole database)")
 	files := fs.String("files", envOr("RANGKA_FILES_DIR", ""), "uploads directory (default: $RANGKA_FILES_DIR, else system.rk files.path, else ./data/files; relative to the working directory, like serve)")
 	fs.StringVar(files, "files-dir", envOr("RANGKA_FILES_DIR", ""), "same as --files (the flag name serve and migrate use)")
+	to := fs.String("to", "", "s3: stream the archive into the backup bucket (RANGKA_S3_*, RANGKA_S3_BACKUP_BUCKET, RANGKA_S3_BACKUP_PREFIX) instead of a file")
+	keep := fs.Int("keep", 0, "with --to s3: keep the newest N archives of this scope (0 = no count limit)")
+	keepDays := fs.Int("keep-days", 0, "with --to s3: delete archives of this scope older than D days that are not among the newest --keep (0 = no age limit)")
+	partMB := fs.Int("part-mb", backup.DefaultPartMB, "with --to s3: multipart part size in MiB (5 to 5120; one part is in memory at a time)")
 	fs.Parse(reorder(args))
 	ctx := context.Background()
 	now := time.Now()
+	switch {
+	case *to != "" && *to != "s3":
+		return fail(fmt.Errorf("--to %q: only s3", *to))
+	case *to == "s3" && *out != "":
+		return fail(fmt.Errorf("--out and --to s3 exclude each other"))
+	case *to == "" && (*keep != 0 || *keepDays != 0):
+		return fail(fmt.Errorf("--keep and --keep-days need --to s3"))
+	}
+	var reg *meta.Registry
+	if c.site != "" {
+		var err error
+		if reg, err = c.registry(); err != nil {
+			fmt.Fprintln(os.Stderr, "rangka: warning: metadata did not load, using the default files dir:", err)
+		}
+	}
+	blobs, err := blobStore(reg, c.db)
+	if err != nil {
+		return fail(err)
+	}
+	if *to == "s3" {
+		return backupToS3(ctx, &c, backup.Options{Org: *org, SiteDir: c.site, AppsDir: c.apps, ModulesDir: c.modulesDir(),
+			ConnectorsDir: c.connectorsDir(), FilesDir: backup.FilesDir(reg, *files), Blobs: blobs, Version: Version,
+			Now: func() time.Time { return now }}, *keep, *keepDays, *partMB)
+	}
 	if *out == "" {
 		who := *org
 		if who == "" {
@@ -34,13 +66,6 @@ func cmdBackup(args []string) int {
 		*out = fmt.Sprintf("rangka-%s-%s.tar.gz", who, now.Format("20060102-150405"))
 	}
 	if *files == "" {
-		var reg *meta.Registry
-		if c.site != "" {
-			var err error
-			if reg, err = c.registry(); err != nil {
-				fmt.Fprintln(os.Stderr, "rangka: warning: metadata did not load, using the default files dir:", err)
-			}
-		}
 		*files = backup.FilesDir(reg, "")
 	}
 	db, err := c.pool(ctx)
@@ -63,7 +88,7 @@ func cmdBackup(args []string) int {
 		return fail(err)
 	}
 	m, err := backup.Write(ctx, db, f, backup.Options{Org: *org, SiteDir: c.site, AppsDir: c.apps, ModulesDir: c.modulesDir(), ConnectorsDir: c.connectorsDir(),
-		FilesDir: *files, Version: Version,
+		FilesDir: *files, Blobs: blobs, Version: Version,
 		Now: func() time.Time { return now }})
 	if err == nil {
 		err = f.Sync() // on disk before the rename makes it look complete
@@ -94,6 +119,45 @@ func cmdBackup(args []string) int {
 	return 0
 }
 
+// backupToS3 streams one archive into the backup bucket, then applies the retention flags to its scope.
+func backupToS3(ctx context.Context, c *common, o backup.Options, keep, keepDays, partMB int) int {
+	t, err := backupTarget(c.db)
+	if err != nil {
+		return fail(err)
+	}
+	db, err := c.pool(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer db.Close()
+	now := o.Now()
+	name := backup.ArchiveName(o.Org, now)
+	m, size, err := t.Write(ctx, db, name, o, partMB)
+	if err != nil {
+		return fail(err)
+	}
+	var rows int64
+	for _, tb := range m.Tables {
+		rows += tb.Rows
+	}
+	fmt.Printf("backup s3://%s/%s%s: %d bytes, %d table(s), %d row(s), %d file(s)\n", t.C.Bucket(), t.Prefix, name, size, len(m.Tables), rows, len(m.Files))
+	if len(m.KEKIDs) > 0 {
+		fmt.Printf("connector secrets are encrypted: keep RANGKA_MASTER_KEY (id %s) apart from this archive\n", strings.Join(m.KEKIDs, ", "))
+	}
+	who := o.Org
+	if who == "" {
+		who = "all"
+	}
+	deleted, err := t.Retain(ctx, who, keep, keepDays, now, name)
+	for _, d := range deleted {
+		fmt.Printf("retention: deleted %s\n", d)
+	}
+	if err != nil {
+		return fail(fmt.Errorf("retention (the new archive is stored): %w", err))
+	}
+	return 0
+}
+
 // cmdRestore rebuilds an archive into an empty database: rangka restore <file> --db <url> [--into dir] [--files dir].
 func cmdRestore(args []string) int {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
@@ -101,12 +165,36 @@ func cmdRestore(args []string) int {
 	c.flags(fs)
 	into := fs.String("into", "", "directory for the archived site/, apps/, modules/ and connectors/ (default ./restore-<archive name>)")
 	files := fs.String("files", envOr("RANGKA_FILES_DIR", ""), "uploads directory (default: $RANGKA_FILES_DIR, else the archived system.rk files.path, else ./data/files; relative to the working directory)")
+	fromS3 := fs.Bool("s3", false, "the archive is a name in the backup bucket (rangka backup list), not a file")
 	fs.Parse(reorder(args))
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: rangka restore <file> --db <url> [--into dir] [--files dir]")
+		fmt.Fprintln(os.Stderr, "usage: rangka restore <file> | --s3 <archive name> --db <url> [--into dir] [--files dir]")
 		return 2
 	}
 	archive := fs.Arg(0)
+	// with RANGKA_FILES_DRIVER=s3 the blobs go into the attachments bucket (contract 0097 §6)
+	blobs, err := blobStore(nil, c.db)
+	if err != nil {
+		return fail(err)
+	}
+	if *fromS3 {
+		t, err := backupTarget(c.db)
+		if err != nil {
+			return fail(err)
+		}
+		tmp, err := os.MkdirTemp("", "rangka-restore-s3-")
+		if err != nil {
+			return fail(err)
+		}
+		defer os.RemoveAll(tmp)
+		local := filepath.Join(tmp, filepath.Base(archive))
+		n, err := t.Download(context.Background(), archive, local)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("downloaded s3://%s/%s%s (%d bytes)\n", t.C.Bucket(), t.Prefix, archive, n)
+		archive = local
+	}
 	if *into == "" {
 		base := filepath.Base(archive)
 		base = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(base, ".gz"), ".tgz"), ".tar")
@@ -122,7 +210,7 @@ func cmdRestore(args []string) int {
 	// before the site is rebased to <into>/site, where no cache lives (contract 0004 §4)
 	cacheDir := c.packagesDir()
 	var missing []string
-	m, err := backup.Restore(ctx, db, archive, backup.RestoreOptions{Version: Version, Into: *into, FilesDir: *files,
+	m, err := backup.Restore(ctx, db, archive, backup.RestoreOptions{Version: Version, Into: *into, FilesDir: *files, Blobs: blobs,
 		Registry: func(d backup.Dirs) (*meta.Registry, error) {
 			// only what the archive holds: never the host's modules or connectors next to --apps
 			rc := c

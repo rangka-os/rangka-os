@@ -18,8 +18,12 @@ Usage:
   rangka migrate  --apps <dir> [--site <dir>] --db <url> [--dry-run] [--allow-destructive] [--rollback n]
   rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
   rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open]
-  rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file] [--org id] [--files dir]
-  rangka restore  <file> --db <url> [--into dir] [--files dir]
+  rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file | --to s3 [--keep N] [--keep-days D]] [--org id] [--files dir]
+  rangka backup list [--org id] [--json]
+    (archives in the backup bucket, contract 0097)
+  rangka restore  <file> | --s3 <archive name> --db <url> [--into dir] [--files dir]
+  rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source]
+    (moves attachments between the files dir and the S3 bucket; resumable, checksums verified, contract 0097)
   rangka user add <email> --org <id> --role <role> [--outlets a,b] [--record USR-001] [--name "..."] [--reset-password] [--create-org] [--db <url>]
   rangka user remove <email> --org <id> [--db <url>]
   rangka user unlock <email> [--ip <address>] [--db <url>]
@@ -69,7 +73,8 @@ Settings can also come from the environment or a .env file in the current direct
   DATABASE_URL, RANGKA_APPS, RANGKA_SITE, RANGKA_CONNECTORS, RANGKA_FIXTURES, RANGKA_ORG, RANGKA_ORG_NAME (serve: display name), RANGKA_ADDR,
   RANGKA_OWNER_EMAIL, RANGKA_OWNER_PASSWORD (seed), RANGKA_USER_PASSWORD (user add: new accounts or --reset-password),
   RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver),
-  RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups). Values already set in the environment win.
+  RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups),
+  RANGKA_FILES_DRIVER (local or s3) and RANGKA_S3_* (the bucket, endpoint and key pair, contract 0097). Values already set in the environment win.
 
 Start a new project: npm create @rangka-os@latest my-shop
 `)
@@ -105,6 +110,8 @@ func main() {
 		code = cmdBackup(os.Args[2:])
 	case "restore":
 		code = cmdRestore(os.Args[2:])
+	case "files":
+		code = cmdFiles(os.Args[2:])
 	case "scheduler":
 		code = cmdScheduler(os.Args[2:])
 	case "sandbox":

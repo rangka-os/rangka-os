@@ -1,0 +1,179 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/backup"
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/s3"
+	"github.com/rangka-os/rangka-os/kernel/internal/server"
+)
+
+// s3Options guard the CLI's S3 connections like serve's: never the database, never the listen address serve uses
+// (RANGKA_ADDR, default :8080), contract 0097 §2.
+func s3Options(dbURL string) (s3.Options, error) {
+	g, err := s3.NewGuard(dbURL, envOr("RANGKA_ADDR", ":8080"))
+	if err != nil {
+		return s3.Options{}, err
+	}
+	return s3.Options{Guard: g}, nil
+}
+
+// blobStore is the attachments store when the operator chose the s3 driver (contract 0097 §1), else nil (the files
+// dir is used). reg may be nil.
+func blobStore(reg *meta.Registry, dbURL string) (files.Store, error) {
+	if reg != nil && reg.SystemConfig("files.enabled") == false {
+		return nil, nil
+	}
+	d, err := server.FilesDriver(reg, os.Getenv)
+	if err != nil || d != "s3" {
+		return nil, err
+	}
+	o, err := s3Options(dbURL)
+	if err != nil {
+		return nil, err
+	}
+	return files.S3FromEnv(os.Getenv, o)
+}
+
+// backupTarget is the backup bucket (RANGKA_S3_* with RANGKA_S3_BACKUP_BUCKET and _PREFIX).
+func backupTarget(dbURL string) (*backup.S3Target, error) {
+	o, err := s3Options(dbURL)
+	if err != nil {
+		return nil, err
+	}
+	return backup.S3TargetFromEnv(os.Getenv, o)
+}
+
+// cmdBackupList prints the archives in the backup bucket: rangka backup list [--org id] [--json].
+func cmdBackupList(args []string) int {
+	fs := flag.NewFlagSet("backup list", flag.ExitOnError)
+	var c common
+	c.flags(fs)
+	org := fs.String("org", "", "only this organisation's archives (all: whole-database archives)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	fs.Parse(reorder(args))
+	t, err := backupTarget(c.db)
+	if err != nil {
+		return fail(err)
+	}
+	list, err := t.List(context.Background(), *org)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		out := make([]map[string]any, len(list))
+		for i, a := range list {
+			out[i] = map[string]any{"name": a.Name, "org": a.Who, "at": a.At.Format(time.RFC3339), "size": a.Size}
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return 0
+	}
+	if len(list) == 0 {
+		fmt.Printf("no archives in s3://%s/%s\n", t.C.Bucket(), t.Prefix)
+		return 0
+	}
+	for _, a := range list {
+		fmt.Printf("%s\t%s\t%d\n", a.Name, a.At.Format(time.RFC3339), a.Size)
+	}
+	return 0
+}
+
+// cmdFiles is rangka files migrate (contract 0097 §5).
+func cmdFiles(args []string) int {
+	if len(args) == 0 || args[0] != "migrate" {
+		fmt.Fprintln(os.Stderr, "usage: rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source]")
+		return 2
+	}
+	fs := flag.NewFlagSet("files migrate", flag.ExitOnError)
+	var c common
+	c.flags(fs)
+	to := fs.String("to", "", "s3 or local: where the attachments go")
+	dir := fs.String("files-dir", envOr("RANGKA_FILES_DIR", ""), "the local attachments directory (default: $RANGKA_FILES_DIR, else system.rk files.path, else ./data/files)")
+	org := fs.String("org", "", "move one organisation's attachments only")
+	verify := fs.Bool("verify", false, "read back and hash a blob already at the target instead of trusting its size")
+	del := fs.Bool("delete-source", false, "remove each source blob once its copy is verified")
+	quiet := fs.Bool("quiet", false, "print only the summary and failures")
+	fs.Parse(reorder(args[1:]))
+	if *to != "s3" && *to != "local" {
+		fmt.Fprintln(os.Stderr, "rangka files migrate: --to s3 or --to local")
+		return 2
+	}
+	ctx := context.Background()
+	var reg *meta.Registry
+	if *dir == "" && c.site != "" {
+		var err error
+		if reg, err = c.registry(); err != nil {
+			return fail(err)
+		}
+	}
+	local, err := files.NewLocal(backup.FilesDir(reg, *dir))
+	if err != nil {
+		return fail(err)
+	}
+	o, err := s3Options(c.db)
+	if err != nil {
+		return fail(err)
+	}
+	remote, err := files.S3FromEnv(os.Getenv, o)
+	if err != nil {
+		return fail(err)
+	}
+	if err := remote.Check(ctx); err != nil {
+		return fail(err)
+	}
+	db, err := c.pool(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer db.Close()
+	sql := "select org_id, sha256 from rk_attachments"
+	var qargs []any
+	if *org != "" {
+		sql += " where org_id = $1"
+		qargs = append(qargs, *org)
+	}
+	r, err := db.Query(ctx, sql+` group by org_id, sha256 order by org_id collate "C", sha256 collate "C"`, qargs...)
+	if err != nil {
+		return fail(err)
+	}
+	blobs := make([]files.Blob, len(r.Rows))
+	for i, row := range r.Rows {
+		blobs[i] = files.Blob{Org: row[0].(string), Sum: row[1].(string)}
+	}
+	var from, dst files.Store = local, remote
+	if *to == "local" {
+		from, dst = remote, local
+	}
+	fmt.Printf("moving %d blob(s) from %s to %s\n", len(blobs), from.Root(), dst.Root())
+	rep, err := files.Migrate(ctx, blobs, from, dst, files.MigrateOptions{Verify: *verify, DeleteSource: *del,
+		Progress: func(b files.Blob, what string) {
+			if !*quiet {
+				fmt.Printf("%s/%s %s\n", b.Org, b.Sum, what)
+			}
+		}})
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Printf("%d copied (%d bytes), %d already there, %d source(s) deleted, %d failed\n", rep.Copied, rep.Bytes, rep.Skipped, rep.Deleted, len(rep.Failed))
+	for _, f := range rep.Failed {
+		fmt.Fprintln(os.Stderr, "rangka: failed:", f)
+	}
+	if len(rep.Failed) > 0 {
+		fmt.Fprintln(os.Stderr, "rangka: fix the failures and run the same command again; it skips what is already there")
+		return 1
+	}
+	if *to == "s3" {
+		fmt.Println("done: set RANGKA_FILES_DRIVER=s3 (and keep the RANGKA_S3_* variables) for serve, then restart it")
+	} else {
+		fmt.Println("done: unset RANGKA_FILES_DRIVER (or set it to local) for serve, then restart it")
+	}
+	return 0
+}

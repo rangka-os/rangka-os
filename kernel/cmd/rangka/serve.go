@@ -125,7 +125,7 @@ func parseServe(args []string) (server.Config, string, error) {
 // logSecretEnv names the environment variables whose values never appear in a JSON log line.
 var logSecretEnv = []string{
 	"RANGKA_INTERNAL_TOKEN", "RANGKA_AI_SECRET", "RANGKA_MASTER_KEY", "RANGKA_HOST_NOTICES_SECRET", "RANGKA_USER_PASSWORD",
-	"VAULT_TOKEN", "DATABASE_URL",
+	"VAULT_TOKEN", "DATABASE_URL", "RANGKA_S3_SECRET_ACCESS_KEY", "RANGKA_S3_SESSION_TOKEN",
 }
 
 // registerLogSecrets tells the log redactor the secrets this process knows at start: the database URL and its

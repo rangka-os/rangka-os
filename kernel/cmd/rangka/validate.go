@@ -99,7 +99,8 @@ func containsEq(s string) bool {
 func isBoolFlag(a string) bool {
 	switch a {
 	case "--json", "-json", "--dev-open", "-dev-open", "--dry-run", "-dry-run", "--reset", "-reset",
-		"--allow-unsigned-packages", "-allow-unsigned-packages":
+		"--allow-unsigned-packages", "-allow-unsigned-packages",
+		"--s3", "-s3", "--verify", "-verify", "--delete-source", "-delete-source", "--quiet", "-quiet":
 		return true
 	}
 	return false

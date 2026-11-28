@@ -279,7 +279,7 @@ func TestDBMySQL(t *testing.T) {
 	for _, q := range []string{
 		"CREATE DATABASE " + name,
 		"CREATE TABLE " + name + ".items (id BIGINT PRIMARY KEY, sku VARCHAR(40), name VARCHAR(80), price DECIMAL(14,2), updated_at TIMESTAMP(3), made DATETIME, meta JSON, photo VARBINARY(10))",
-		"INSERT INTO " + name + ".items VALUES (1, 'KOPI-1', 'Kopi Gayo', 12500.50, '2026-11-01 01:00:00', '2026-11-01 08:00:00', '{\"origin\": \"Gayo\"}', 0x0102ff), (2, 'TEH-1', 'Teh', 99999999999.99, '2026-11-02 01:00:00', NULL, NULL, NULL)",
+		"INSERT INTO " + name + ".items VALUES (1, 'KOPI-1', 'Kopi Gayo', 12500.50, '2026-11-01 01:00:00', '2026-11-01 08:00:00', '{\"origin\": \"Gayo\"}', 0x0102ff), (2, 'TEH-1', 'Teh', 99999999999.99, '2026-11-02 01:00:00', NULL, NULL, NULL), (3, 'GULA-1', 'Gula', 1, '2026-11-03 01:00:00', NULL, NULL, NULL), (4, 'SUSU-1', 'Susu', 2, '2026-11-04 01:00:00', NULL, NULL, NULL)",
 		"CREATE TABLE " + name + ".touches (n INT)",
 		"CREATE USER IF NOT EXISTS 'ext_writer'@'%' IDENTIFIED BY 'writer-pass-0094'",
 		"ALTER USER 'ext_writer'@'%' IDENTIFIED BY 'writer-pass-0094'",
@@ -302,7 +302,7 @@ func TestDBMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := out["rows"].([]any)
-	if len(rows) != 2 || out["truncated"] != false {
+	if len(rows) != 3 || out["truncated"] != true { // max_rows 3: the query is cancelled, not read to the end
 		t.Fatalf("rows %v", out)
 	}
 	r0 := rows[0].(map[string]any)

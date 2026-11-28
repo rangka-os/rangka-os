@@ -23,6 +23,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -438,6 +439,7 @@ var (
 // subscriptionLoop keeps one subscription connected until ctx ends: it reconnects with backoff, waits longer after a
 // refused login, and audits each change of state once.
 func (rt *Runtime) subscriptionLoop(ctx context.Context, org string, s Subscription) {
+	ctx = pg.WithOrg(ctx, org) // as a poll job runs: the org's rows only
 	backoff := subBackoffMin
 	last := ""
 	for ctx.Err() == nil {

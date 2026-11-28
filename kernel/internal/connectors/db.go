@@ -274,7 +274,10 @@ func dbPostgres(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial pgconn
 	for _, n := range names {
 		args = append(args, dbParam(in[n]))
 	}
-	rows, err := tx.Query(ctx, text, args...)
+	// a cut result cancels the query instead of reading the rest of a large table to the end
+	qctx, qcancel := context.WithCancel(ctx)
+	defer qcancel()
+	rows, err := tx.Query(qctx, text, args...)
 	if err != nil {
 		return pgError(err)
 	}
@@ -290,6 +293,7 @@ func dbPostgres(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial pgconn
 	for rows.Next() {
 		if len(res.rows) >= res.max {
 			res.truncated = true
+			qcancel()
 			break
 		}
 		raw := rows.RawValues()
@@ -303,7 +307,7 @@ func dbPostgres(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial pgconn
 			return err
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil && !res.truncated {
 		return pgError(err)
 	}
 	return nil
@@ -435,7 +439,9 @@ func dbMySQL(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial func(ctx 
 	for _, n := range names {
 		args = append(args, dbParam(in[n]))
 	}
-	rows, err := stmt.QueryContext(ctx, args...)
+	qctx, qcancel := context.WithCancel(ctx)
+	defer qcancel()
+	rows, err := stmt.QueryContext(qctx, args...)
 	if err != nil {
 		return myError(err)
 	}
@@ -459,6 +465,7 @@ func dbMySQL(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial func(ctx 
 	for rows.Next() {
 		if len(res.rows) >= res.max {
 			res.truncated = true
+			qcancel() // the driver drops the connection instead of reading the rest
 			break
 		}
 		if err := rows.Scan(ptrs...); err != nil {
@@ -475,7 +482,7 @@ func dbMySQL(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial func(ctx 
 			return err
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil && !res.truncated {
 		return myError(err)
 	}
 	return nil

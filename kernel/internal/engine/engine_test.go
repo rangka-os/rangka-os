@@ -256,6 +256,14 @@ func TestDealRulesAndList(t *testing.T) {
 	if _, _, err := e.List(ctx, a, "deal", ListOpts{Filter: "stage =="}); err == nil {
 		t.Fatal("bad filter accepted")
 	}
+	// contract 0087 §1: split() turns one text into a list, so a list filter (client scope, no evaluation budget yet)
+	// refuses it; the other text functions are allowed
+	if _, _, err := e.List(ctx, a, "deal", ListOpts{Filter: "stage.split('').exists(x, x == 'w')"}); err == nil || !strings.Contains(err.Error(), "split()") {
+		t.Fatalf("split in a filter: %v", err)
+	}
+	if _, n, err := e.List(ctx, a, "deal", ListOpts{Filter: "sha256(stage) != '' && stage.indexOf('o') >= -1"}); err != nil || n == 0 {
+		t.Fatalf("text functions in a filter: %d %v", n, err)
+	}
 }
 
 func TestConvertLead(t *testing.T) {

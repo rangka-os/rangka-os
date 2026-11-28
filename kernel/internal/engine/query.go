@@ -115,6 +115,14 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		if err != nil {
 			return nil, badRequest("filter: " + err.Error())
 		}
+		// a list filter runs on every row without an evaluation budget: split() could turn one text field into
+		// thousands of items per row, so it is refused here and stays available to flows, rules and connectors
+		// (contract 0087 §1)
+		for _, n := range cel.MethodNames(opts.Filter) {
+			if n == "split" {
+				return nil, badRequest("filter: split() is not available in a list filter (contract 0087)")
+			}
+		}
 		prog = p
 	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")

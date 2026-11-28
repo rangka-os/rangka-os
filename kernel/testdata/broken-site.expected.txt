@@ -393,11 +393,12 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-site/config.rk:9:9  error  naming_field  numbering/deal  naming token {customer} must be followed by "-"
 ../broken-site/config.rk:10:11  error  reset_needs_date  numbering/faktur  reset yearly needs {YY} or {YYYY} in the pattern, or numbers repeat
 crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activity_log" is not defined in config.rk numbering and the model gives no default pattern
+../broken-site/config.rk:23:8  warn   org_id_reserved  orgs/all  org id "all" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)
 ../broken-site/config.rk:22:55  error  nested_orgs  orgs/pt_beta/config/orgs  org "pt_beta" config cannot contain orgs
 ../broken-site/config.rk:5:32  error  bad_dpp_ratio  tax/dpp_ratio  dpp_ratio "11:12" must be two positive whole numbers like 11/12
 ../broken-site/config.rk:22:102  error  bad_dpp_ratio  orgs/pt_beta/config/tax/dpp_ratio  dpp_ratio "0/12" must be two positive whole numbers like 11/12
 ../broken-site/config.rk:6:34  warn   org_pkp_ignored  org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
-../broken-site/config.rk:23:117  warn   org_pkp_ignored  orgs/pt_delta/config/org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
+../broken-site/config.rk:24:117  warn   org_pkp_ignored  orgs/pt_delta/config/org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
 ../broken-site/themes/kopi_senja.rk:9:9  error  low_contrast  color/link  link #aaaaaa on surface #ffffff is 2.32:1 in light; needs 4.5:1
 ../broken-site/themes/kopi_senja.rk:10:13  error  low_contrast  color/selected  selected-ink #f08a6b on selected #579dff is 1.11:1 in dark; needs 4.5:1
 ../broken-site/layouts/crm_first.rk:12:18  error  unknown_model  nav/create/1  "leads" is not a model; did you mean "lead"?
@@ -442,7 +443,8 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/custom/app.crm.rk:5:9  warn   unknown_group  menu_labels/CRMM  "CRMM" is not a menu group or sub-menu of crm; did you mean "CRM"?
 ../broken-site/custom/app.gudang.rk:3:6  error  name_mismatch  app  app overlay app "sales" must match the file name "app.gudang"
 ../broken-site/custom/app.gudang.rk:3:6  error  unknown_app  app  "gudang" is not an app or module
+../broken-site/config.rk:23:8  warn   letterhead_missing  orgs/all  org "all" has no letterheads/all.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
-../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
+../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-411 error(s), 35 warning(s)
+411 error(s), 37 warning(s)

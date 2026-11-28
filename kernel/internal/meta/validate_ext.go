@@ -676,6 +676,9 @@ func (v *validator) site(all map[string]vis) {
 			}
 		}
 		for _, id := range sortedKeys(asMap(c["orgs"])) {
+			if id == "all" || strings.HasPrefix(id, "_") {
+				v.rep.extra("warning", cfg.Path, "orgs/"+id, "org_id_reserved", fmt.Sprintf(`org id "%s" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)`, id))
+			}
 			if _, nested := asMap(asMap(asMap(c["orgs"])[id])["config"])["orgs"]; nested {
 				v.rep.extra("error", cfg.Path, "orgs/"+id+"/config/orgs", "nested_orgs", fmt.Sprintf(`org "%s" config cannot contain orgs`, id))
 			}

@@ -4160,6 +4160,8 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
             rep.add("error", mp, "naming/series", "unknown_series", f'series "{series}" is not defined in config.rk numbering and the model gives no default pattern')
         orgs = cfg.get("orgs") if isinstance(cfg.get("orgs"), dict) else {}
         for oid in sorted(orgs):
+            if oid == "all" or oid.startswith("_"):
+                rep.add("warning", cp, f"orgs/{oid}", "org_id_reserved", f'org id "{oid}" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)')
             oc = orgs[oid].get("config") if isinstance(orgs[oid], dict) else None
             if isinstance(oc, dict) and "orgs" in oc:
                 rep.add("error", cp, f"orgs/{oid}/config/orgs", "nested_orgs", f'org "{oid}" config cannot contain orgs')

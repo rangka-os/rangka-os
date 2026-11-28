@@ -57,11 +57,11 @@ type Settings struct {
 }
 
 const cols = `org_id, enabled, label, idp_entity_id, idp_sso_url, idp_certs, metadata_url, attr_email, attr_name,
-	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, sp_key_pem, sp_cert_pem, updated_by, updated_at`
+	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, coalesce(k.key_pem, ''), coalesce(k.cert_pem, ''), updated_by, updated_at`
 
 // Load reads org's settings; ErrNotFound when it has none.
 func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
-	res, err := q.Query(ctx, "select "+cols+" from rk_org_sso where org_id = $1", org)
+	res, err := q.Query(ctx, "select "+cols+" from rk_org_sso left join rk_sso_keys k on k.sp_org = org_id where org_id = $1", org)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,36 @@ func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
 	if s.RoleMap == nil {
 		s.RoleMap = []RoleRule{}
 	}
+	if s.SPKeyPEM == "" || s.SPCertPEM == "" {
+		// restored from an organisation archive, which leaves keys out: a new pair (the IdP gets the new certificate)
+		if err := ensureSPKey(ctx, q, s, time.Now()); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+// ensureSPKey stores a key pair for s.Org unless one exists, and loads the stored one into s.
+func ensureSPKey(ctx context.Context, q pg.Querier, s *Settings, now time.Time) error {
+	if s.SPKeyPEM == "" || s.SPCertPEM == "" {
+		k, c, err := NewSPKey(s.Org, now)
+		if err != nil {
+			return err
+		}
+		s.SPKeyPEM, s.SPCertPEM = k, c
+	}
+	if _, err := q.Query(ctx, "insert into rk_sso_keys (sp_org, key_pem, cert_pem) values ($1, $2, $3) on conflict (sp_org) do nothing",
+		s.Org, s.SPKeyPEM, s.SPCertPEM); err != nil {
+		return err
+	}
+	res, err := q.Query(ctx, "select key_pem, cert_pem from rk_sso_keys where sp_org = $1", s.Org)
+	if err != nil {
+		return err
+	}
+	if len(res.Rows) > 0 {
+		s.SPKeyPEM, s.SPCertPEM = res.Rows[0][0].(string), res.Rows[0][1].(string)
+	}
+	return nil
 }
 
 func strs(v any) []string {
@@ -100,29 +129,25 @@ func strs(v any) []string {
 
 // Save writes s (insert or replace). A row without an SP key pair gets one first.
 func Save(ctx context.Context, q pg.Querier, s *Settings, now time.Time) error {
-	if s.SPKeyPEM == "" || s.SPCertPEM == "" {
-		k, c, err := NewSPKey(s.Org, now)
-		if err != nil {
-			return err
-		}
-		s.SPKeyPEM, s.SPCertPEM = k, c
+	if err := ensureSPKey(ctx, q, s, now); err != nil {
+		return err
 	}
 	rm := s.RoleMap
 	if rm == nil {
 		rm = []RoleRule{}
 	}
 	_, err := q.Query(ctx, `insert into rk_org_sso (org_id, enabled, label, idp_entity_id, idp_sso_url, idp_certs, metadata_url,
-		attr_email, attr_name, attr_groups, role_map, jit, jit_role, domains, sso_required, scim_role, sp_key_pem, sp_cert_pem, updated_by, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		attr_email, attr_name, attr_groups, role_map, jit, jit_role, domains, sso_required, scim_role, updated_by, updated_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18)
 		on conflict (org_id) do update set enabled = excluded.enabled, label = excluded.label, idp_entity_id = excluded.idp_entity_id,
 		idp_sso_url = excluded.idp_sso_url, idp_certs = excluded.idp_certs, metadata_url = excluded.metadata_url,
 		attr_email = excluded.attr_email, attr_name = excluded.attr_name, attr_groups = excluded.attr_groups,
 		role_map = excluded.role_map, jit = excluded.jit, jit_role = excluded.jit_role, domains = excluded.domains,
-		sso_required = excluded.sso_required, scim_role = excluded.scim_role, sp_key_pem = excluded.sp_key_pem,
-		sp_cert_pem = excluded.sp_cert_pem, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+		sso_required = excluded.sso_required, scim_role = excluded.scim_role, updated_by = excluded.updated_by,
+		updated_at = excluded.updated_at`,
 		s.Org, s.Enabled, s.Label, s.IDPEntityID, s.IDPSSOURL, pg.Array(nonNil(s.IDPCerts)), s.MetadataURL, s.AttrEmail,
 		s.AttrName, s.AttrGroups, pg.JSON{V: rm}, s.JIT, s.JITRole, pg.Array(nonNil(s.Domains)), s.SSORequired, s.SCIMRole,
-		s.SPKeyPEM, s.SPCertPEM, s.UpdatedBy, now)
+		s.UpdatedBy, now)
 	return err
 }
 

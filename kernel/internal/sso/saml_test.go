@@ -271,3 +271,33 @@ func TestRoleForAndDomain(t *testing.T) {
 		t.Fatal("domain match")
 	}
 }
+
+// Fix round 1 (review L2): an AES-CBC EncryptedAssertion is decrypted only inside a signed Response; GCM is fine
+// unsigned.
+func TestParseResponseCBCNeedsSignedResponse(t *testing.T) {
+	s, idp, o := setup(t)
+	spCert, _ := ParseCert(s.SPCertPEM)
+	id, err := parse(s, idp.EncryptedResponseWith(o, spCert, true), nil)
+	wantInvalid(t, "CBC in an unsigned response", id, err)
+	if id, err := parse(s, idp.SignElement(idp.EncryptedResponseWith(o, spCert, true)), nil); err != nil || id.NameID != "sari@corp.example" {
+		t.Fatalf("CBC in a signed response: %v %v", id, err)
+	}
+	if _, err := parse(s, idp.EncryptedResponseWith(o, spCert, false), nil); err != nil {
+		t.Fatalf("GCM unsigned: %v", err)
+	}
+}
+
+// Fix round 1 (review I1, probe TestProbeDTD): any DTD in a SAMLResponse is refused, used or not.
+func TestParseResponseRefusesDTD(t *testing.T) {
+	s, idp, o := setup(t)
+	sr := idp.SignedAssertionResponse(o)
+	lol := `<!DOCTYPE r [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>`
+	for name, x := range map[string]string{
+		"entity in NameID": `<!DOCTYPE samlp:Response [<!ENTITY e "sari">]>` + strings.Replace(sr, ">sari@corp.example<", ">&e;@corp.example<", 1),
+		"unused laughs":    lol + sr,
+		"external entity":  `<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]>` + strings.Replace(sr, ">sari@corp.example<", ">&x;<", 1),
+	} {
+		id, err := parse(s, x, nil)
+		wantInvalid(t, name, id, err)
+	}
+}

@@ -1025,11 +1025,19 @@ create table if not exists rk_org_sso (
   domains       text[] not null default '{}',
   sso_required  boolean not null default false,
   scim_role     text not null default '',
-  sp_key_pem    text not null default '',       -- the organisation's SP private key (decrypts assertions, signs requests)
-  sp_cert_pem   text not null default '',
   updated_by    text not null default '',
   updated_at    timestamptz not null default now()
 );
+-- each organisation's SP key pair (decrypts assertions, signs AuthnRequests). Like rk_keys it has no org_id column on
+-- purpose: an organisation's archive leaves it out (contract 0096 §1), and the kernel makes a new pair when it is missing.
+create table if not exists rk_sso_keys (
+  sp_org     text primary key,
+  key_pem    text not null,
+  cert_pem   text not null,
+  created_at timestamptz not null default now()
+);
+alter table rk_org_sso drop column if exists sp_key_pem;
+alter table rk_org_sso drop column if exists sp_cert_pem;
 create table if not exists rk_saml_requests (
   request_id   text primary key,              -- the AuthnRequest ID; InResponseTo must name it
   org_id       text not null,

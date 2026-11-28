@@ -1,6 +1,7 @@
 package sso
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/xml"
@@ -61,8 +62,11 @@ func (s *Settings) ServiceProvider(base string, now time.Time, replay saml.Asser
 		AssertionConsumerServiceBindings: []string{saml.HTTPPostBinding},
 		Clock:                            dsig.NewFakeClockAt(now),
 		RejectSHA1Signatures:             true,
-		ReplayCache:                      replay,
-		AllowIDPInitiated:                false,
+		// an AES-CBC EncryptedAssertion is decrypted only inside a Response the IdP signed (padding oracles); GCM is
+		// authenticated and always accepted
+		RequireSignedResponseForCBC: true,
+		ReplayCache:                 replay,
+		AllowIDPInitiated:           false,
 	}
 	return sp, nil
 }
@@ -144,6 +148,9 @@ func (s *Settings) ParseResponse(base string, now time.Time, samlResponse, reque
 	}
 	if len(raw) > MaxResponse {
 		return nil, &ErrInvalid{"SAMLResponse too large"}
+	}
+	if bytes.Contains(raw, []byte("<!DOCTYPE")) || bytes.Contains(raw, []byte("<!ENTITY")) {
+		return nil, &ErrInvalid{"DTD in SAMLResponse"}
 	}
 	sp, err := s.ServiceProvider(base, now, replay)
 	if err != nil {

@@ -211,9 +211,17 @@ func (i *IdP) SignedResponse(o Opts) string {
 
 // EncryptedResponse is a Response carrying the signed Assertion encrypted to spCert (RSA-OAEP, AES-256-GCM).
 func (i *IdP) EncryptedResponse(o Opts, spCert *x509.Certificate) string {
+	return i.EncryptedResponseWith(o, spCert, false)
+}
+
+// EncryptedResponseWith is EncryptedResponse with AES-256-CBC instead of GCM when cbc is set.
+func (i *IdP) EncryptedResponseWith(o Opts, spCert *x509.Certificate, cbc bool) string {
 	plain := i.SignElement(i.AssertionXML(o))
 	enc := xmlenc.OAEP()
 	enc.BlockCipher = xmlenc.AES256GCM
+	if cbc {
+		enc.BlockCipher = xmlenc.AES256CBC
+	}
 	el, err := enc.Encrypt(spCert, []byte(plain), nil)
 	if err != nil {
 		panic(err)

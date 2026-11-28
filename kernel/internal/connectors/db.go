@@ -13,12 +13,15 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -242,6 +245,8 @@ func dbPostgres(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial pgconn
 	pc.SSLCertMode = "disable"
 	pc.ConnectTimeout = dbConnect
 	pc.DialFunc = dial
+	// a row larger than the budget is refused by the protocol reader before it is buffered (review M4)
+	pc.MaxProtocolMessageBodyLen = dbMaxBytes + 64<<10
 	pc.RuntimeParams = map[string]string{"application_name": "rangka-connector"}
 	pc.KerberosSrvName, pc.KerberosSpn = "", ""
 	pc.ValidateConnect, pc.AfterConnect, pc.AfterNetConnect = nil, nil, nil
@@ -365,6 +370,10 @@ func pgError(err error) error {
 		}
 		return fmt.Errorf("postgres: %s (%s)", pe.Message, pe.Code)
 	}
+	var big *pgproto3.ExceededMaxBodyLenErr
+	if errors.As(err, &big) {
+		return &jobs.Permanent{Err: fmt.Errorf("%w: a row is over %d MiB: select fewer or smaller columns", ErrDBTooLarge, dbMaxBytes>>20)}
+	}
 	msg := err.Error()
 	switch {
 	case errors.Is(err, ErrEgressRefused):
@@ -390,7 +399,14 @@ func dbMySQL(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial func(ctx 
 	cfg.User, cfg.Passwd, cfg.DBName = s.user, s.password, s.database
 	cfg.Net, cfg.Addr = "tcp", net.JoinHostPort(s.host, strconv.Itoa(s.port))
 	cfg.TLS = tlsCfg
-	cfg.DialFunc = dial
+	budget := &byteBudget{left: dbMaxBytes + 1<<20}
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &budgetConn{Conn: c, b: budget}, nil
+	}
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = dbConnect, timeout+5*time.Second, dbConnect
 	cfg.AllowAllFiles, cfg.MultiStatements, cfg.InterpolateParams = false, false, false
 	cfg.AllowCleartextPasswords, cfg.AllowOldPasswords, cfg.AllowNativePasswords = false, false, true
@@ -409,6 +425,15 @@ func dbMySQL(ctx context.Context, s *dbSetup, tlsCfg *tls.Config, dial func(ctx 
 		return myError(err)
 	}
 	defer conn.Close()
+	err = dbMySQLRead(ctx, conn, st, in, timeout, res)
+	if err != nil && budget.over.Load() {
+		return &jobs.Permanent{Err: fmt.Errorf("%w: the answer is over %d MiB: select fewer or smaller columns", ErrDBTooLarge, dbMaxBytes>>20)}
+	}
+	return err
+}
+
+// dbMySQLRead runs the statement on an open connection: read-only session and transaction, a prepared statement.
+func dbMySQLRead(ctx context.Context, conn *sql.Conn, st *sqlcheck.Statement, in map[string]any, timeout time.Duration, res *dbResult) error {
 	for _, q := range []string{"SET SESSION TRANSACTION READ ONLY", "SET SESSION time_zone = '+00:00'"} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return myError(err)
@@ -569,4 +594,36 @@ func myError(err error) error {
 		return &jobs.Permanent{Err: fmt.Errorf("%w: %v", ErrDBTLS, err)}
 	}
 	return err
+}
+
+// byteBudget bounds what one database call reads from the network, so a huge row is refused before the driver
+// buffers it whole (review M4).
+type byteBudget struct {
+	mu   sync.Mutex
+	left int
+	over atomic.Bool
+}
+
+type budgetConn struct {
+	net.Conn
+	b *byteBudget
+}
+
+func (c *budgetConn) Read(p []byte) (int, error) {
+	c.b.mu.Lock()
+	left := c.b.left
+	c.b.mu.Unlock()
+	if left <= 0 {
+		c.b.over.Store(true)
+		c.Conn.Close()
+		return 0, fmt.Errorf("%w: read budget spent", ErrDBTooLarge)
+	}
+	if len(p) > left {
+		p = p[:left]
+	}
+	n, err := c.Conn.Read(p)
+	c.b.mu.Lock()
+	c.b.left -= n
+	c.b.mu.Unlock()
+	return n, err
 }

@@ -62,6 +62,8 @@ actions:
     db: {query: 'SELECT rk_ext_touch() AS touched'}
   - name: two_statements
     db: {query: 'SELECT 1; DELETE FROM items'}
+  - name: huge
+    db: {query: 'SELECT repeat(sku, 1000000) AS big FROM items WHERE id = 1'}
   - name: twice
     db: {query: 'SELECT id, sku AS id FROM items'}
     output: {first: 'rows[0]'}
@@ -204,6 +206,10 @@ func TestDBPostgres(t *testing.T) {
 	if _, err := rt.Call(ctx, "o1", "gudang_db", "twice", nil); !errors.As(err, &perm) || !strings.Contains(err.Error(), "db_columns") {
 		t.Fatalf("duplicate column: %v", err)
 	}
+	// review M4: a 6 MB row is refused by the protocol reader before it is buffered
+	if _, err := rt.Call(ctx, "o1", "gudang_db", "huge", nil); !errors.As(err, &perm) || !strings.Contains(err.Error(), "db_too_large: a row is over") {
+		t.Fatalf("huge row: %v", err)
+	}
 
 	// a user that may write still cannot: the transaction is read-only (layer 2)
 	rt2 := transportRT(t, map[string]string{"gudang_db": dbConnector}, dbAuth("127.0.0.1", front, name, "ext_writer", "writer-pass-0094", ca.PEM))
@@ -330,6 +336,10 @@ func TestDBMySQL(t *testing.T) {
 	var perm *jobs.Permanent
 	if _, err := rt.Call(ctx, "o1", "gudang_db", "sneaky_write", nil); !errors.As(err, &perm) || !strings.Contains(err.Error(), "db_read_only") {
 		t.Fatalf("write through a function: %v", err)
+	}
+	// review M4: a 6 MB answer runs out of the read budget before the driver buffers it
+	if _, err := rt.Call(ctx, "o1", "gudang_db", "huge", nil); !errors.As(err, &perm) || !strings.Contains(err.Error(), "db_too_large") {
+		t.Fatalf("huge row: %v", err)
 	}
 	other := newTestCA(t, "127.0.0.1")
 	wrongCA := transportRT(t, map[string]string{"gudang_db": conn}, dbAuth(host, port, name, "ext_writer", "writer-pass-0094", other.PEM))

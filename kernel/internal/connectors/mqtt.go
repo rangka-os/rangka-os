@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -104,7 +105,7 @@ func mqttClientID(org, connector, role string) string {
 
 // mqttClient builds a client that dials through the egress policy and speaks MQTT 3.1.1 over TLS. Reconnects are
 // the kernel's (the subscription loop), never paho's.
-func (rt *Runtime) mqttClient(connector string, s *mqttSetup, id string, clean bool, rec *dialRecord) (*paho.ClientOptions, error) {
+func (rt *Runtime) mqttClient(connector string, s *mqttSetup, id string, clean bool, rec *dialRecord, over *atomic.Bool) (*paho.ClientOptions, error) {
 	tlsCfg, err := transportTLS(s.tlsMode, s.ca, s.serverName, s.host)
 	if err != nil {
 		return nil, &jobs.Permanent{Err: fmt.Errorf("%w: %v", ErrMQTTTLS, err)}
@@ -125,7 +126,7 @@ func (rt *Runtime) mqttClient(connector string, s *mqttSetup, id string, clean b
 			raw.Close()
 			return nil, fmt.Errorf("%w: %v", ErrMQTTTLS, err)
 		}
-		return tc, nil
+		return &mqttGuard{Conn: tc, max: mqttMaxPacket, over: over}, nil
 	})
 	o.SetClientID(id)
 	o.SetUsername(s.user)
@@ -252,7 +253,7 @@ func (rt *Runtime) callMQTT(ctx context.Context, org, connector, action string, 
 	nonce := make([]byte, 3)
 	rand.Read(nonce) //nolint:errcheck // crypto/rand does not fail
 	rec := &dialRecord{}
-	o, err := rt.mqttClient(connector, s, mqttClientID(org, connector, "publish")+"-"+hex.EncodeToString(nonce), true, rec)
+	o, err := rt.mqttClient(connector, s, mqttClientID(org, connector, "publish")+"-"+hex.EncodeToString(nonce), true, rec, &atomic.Bool{})
 	if err != nil {
 		return nil, rt.failCoded(ctx, org, connector, action, s.scrub, err, mqttCodes, false)
 	}
@@ -563,7 +564,8 @@ func (rt *Runtime) subscribeOnce(ctx context.Context, org string, s Subscription
 		return errSubSkip{"no_triggers"}
 	}
 	rec := &dialRecord{}
-	o, err := rt.mqttClient(s.Connector, setup, mqttClientID(org, s.Connector, "subscribe"), false, rec)
+	over := &atomic.Bool{}
+	o, err := rt.mqttClient(s.Connector, setup, mqttClientID(org, s.Connector, "subscribe"), false, rec, over)
 	if err != nil {
 		return err
 	}
@@ -661,6 +663,9 @@ func (rt *Runtime) subscribeOnce(ctx context.Context, org string, s Subscription
 		case <-ctx.Done():
 			return nil
 		case err := <-failed:
+			if over.Load() {
+				return fmt.Errorf("%w: the broker sent a packet over %d KiB: the connection was dropped before reading it (set the broker's message size limit)", ErrMQTTTooLarge, mqttMaxPacket>>10)
+			}
 			return err
 		case <-tick.C:
 			now, err := rt.renderMQTT(ctx, org, s.Connector, c)
@@ -728,4 +733,61 @@ func storable(v any) any {
 		return out
 	}
 	return v
+}
+
+// mqttMaxPacket is the largest packet read from a broker: a payload at the limit with the longest topic. Anything
+// bigger drops the connection before the client allocates it (review M4).
+const mqttMaxPacket = mqttMaxPayload + 65535 + 64
+
+// mqttGuard follows the MQTT fixed headers in the bytes a connection reads and refuses a packet whose remaining
+// length is over max, before the client reads its body.
+type mqttGuard struct {
+	net.Conn
+	max  int
+	over *atomic.Bool
+	mu   sync.Mutex
+	// parser state: 0 = at a fixed header, 1 = in the remaining length, 2 = in the body
+	state, mul, val, nlen, left int
+}
+
+func (g *mqttGuard) Read(p []byte) (int, error) {
+	n, err := g.Conn.Read(p)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := 0; i < n; i++ {
+		switch g.state {
+		case 0:
+			g.state, g.mul, g.val, g.nlen = 1, 1, 0, 0
+		case 1:
+			b := p[i]
+			g.val += int(b&127) * g.mul
+			g.mul *= 128
+			g.nlen++
+			if b&128 != 0 {
+				if g.nlen >= 4 {
+					g.Conn.Close()
+					return i, fmt.Errorf("%w: a malformed packet length", ErrMQTTTooLarge)
+				}
+				continue
+			}
+			if g.val > g.max {
+				g.over.Store(true)
+				g.Conn.Close()
+				return i, fmt.Errorf("%w: a packet of %d bytes", ErrMQTTTooLarge, g.val)
+			}
+			if g.val == 0 {
+				g.state = 0
+			} else {
+				g.state, g.left = 2, g.val
+			}
+		case 2:
+			skip := min(g.left, n-i)
+			i += skip - 1
+			g.left -= skip
+			if g.left == 0 {
+				g.state = 0
+			}
+		}
+	}
+	return n, err
 }

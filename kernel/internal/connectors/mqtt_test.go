@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,4 +319,54 @@ func TestMQTTPoisonMessage(t *testing.T) {
 	if n := subscribed(); n != 1 {
 		t.Fatalf("%d reconnects for one poison message", n-1)
 	}
+}
+
+// Review M4: the guard follows MQTT fixed headers across reads and refuses an oversize packet before its body.
+func TestMQTTGuard(t *testing.T) {
+	small := []byte{0x30, 0x05, 0, 1, 'a', 'h', 'i', 0xd0, 0x00} // PUBLISH (5 bytes), PINGRESP
+	big := []byte{0x30, 0x80, 0x80, 0x40}                        // PUBLISH of 1 MiB: refused after its length
+	a, b := net.Pipe()
+	defer a.Close()
+	over := &atomic.Bool{}
+	g := &mqttGuard{Conn: b, max: 1000, over: over}
+	go func() {
+		for _, c := range append(append([]byte{}, small...), big...) {
+			a.Write([]byte{c}) // one byte at a time: the parser keeps its state across reads
+		}
+	}()
+	buf := make([]byte, 1)
+	read := 0
+	for {
+		n, err := g.Read(buf)
+		read += n
+		if err != nil {
+			if !errors.Is(err, ErrMQTTTooLarge) || !over.Load() || read != len(small)+3 {
+				t.Fatalf("after %d bytes: %v", read, err)
+			}
+			return
+		}
+	}
+}
+
+// Review M4: a broker that sends a packet over the limit loses the connection before the client allocates it.
+func TestMQTTOversizePacket(t *testing.T) {
+	subBackoffMin = time.Second
+	ca := newTestCA(t, "127.0.0.1")
+	const pass = "broker-pass-0094"
+	b := startBroker(t, ca, "rangka", pass)
+	rt := transportRT(t, map[string]string{"pabrik_mqtt": mqttConnector}, mqttAuth(b.port, pass, ca.PEM))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt.StartSubscriptions(ctx)
+	rt.SetSubscriptions("o1", []Subscription{{Connector: "pabrik_mqtt", Triggers: []string{"reading_received"}}})
+	defer rt.StopSubscriptions()
+	waitUntil(t, "the subscription", func() bool {
+		return countRows(t, rt, "select count(*) from rk_audit where kind = 'connector.subscribed'") == 1
+	})
+	if err := b.srv.Publish("factory/pabrik-1/L1/temperature", make([]byte, 1<<20), false, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the refusal", func() bool {
+		return countRows(t, rt, "select count(*) from rk_audit where kind = 'connector.error' and data->>'code' = 'mqtt_too_large'") == 1
+	})
 }

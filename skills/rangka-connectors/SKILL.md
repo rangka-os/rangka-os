@@ -143,13 +143,13 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
     text. The database user is the real fence (the statement check is a second one): tell the owner to create a
     user that can read the needed tables and nothing else, and to give you the server's CA certificate when it is
     not from a public CA. Postgres (run by an administrator):
-    `CREATE ROLE rangka_reader LOGIN PASSWORD '...'; GRANT CONNECT ON DATABASE gudang TO rangka_reader;`
-    `GRANT USAGE ON SCHEMA public TO rangka_reader; GRANT SELECT ON items, prices TO rangka_reader;`
+    `CREATE ROLE gudang_reader LOGIN PASSWORD '...'; GRANT CONNECT ON DATABASE gudang TO gudang_reader;`
+    `GRANT USAGE ON SCHEMA public TO gudang_reader; GRANT SELECT ON items, prices TO gudang_reader;`
     `REVOKE EXECUTE ON FUNCTION pg_logical_emit_message(boolean, text, text), pg_logical_emit_message(boolean, text, bytea) FROM PUBLIC;`
     `REVOKE EXECUTE ON FUNCTION pg_advisory_lock(bigint), pg_try_advisory_lock(bigint) FROM PUBLIC;`
     `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` and no `dblink` or
     `postgres_fdw` extension the role can use. MySQL:
-    `CREATE USER 'rangka_reader'@'%' IDENTIFIED BY '...' REQUIRE SSL; GRANT SELECT ON gudang.items TO 'rangka_reader'@'%';`
+    `CREATE USER 'gudang_reader'@'%' IDENTIFIED BY '...' REQUIRE SSL; GRANT SELECT ON gudang.items TO 'gudang_reader'@'%';`
     with no `EXECUTE` grant and no UDFs such as `sys_exec` installed. Say plainly that these lines are for their
     database administrator, and that revoking from `PUBLIC` affects every user of that database.
   - MQTT: a top-level `mqtt:` block (`broker`, `port`, `username`, `password: '{auth.<secret>}'`, `ca`) over TLS;

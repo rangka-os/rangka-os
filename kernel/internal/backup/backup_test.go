@@ -589,9 +589,10 @@ func TestOrgBackup(t *testing.T) {
 	// the tenant's plan and AI credits (contract 0028) belong to the installation, not to one org, and so do
 	// upstream sign-ins in flight (contract 0042, ten-minute rows) and wrong PINs per device (contract 0058 §2,
 	// fifteen-minute rows), and the scheduler's pause (contract 0070), the sign-in counters (contract 0099 §7),
-	// two-factor sign-in (contract 0100 §9) and which connectors were seen with environments (contract 0079 §2);
-	// consent states in flight (contract 0090) are never archived
-	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan",
+	// two-factor sign-in (contract 0100 §9), which connectors were seen with environments (contract 0079 §2) and the
+	// installation's random id (contract 0094 §2.1: an org restored elsewhere connects to its MQTT broker as that
+	// installation); consent states in flight (contract 0090) are never archived
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan",
 		"rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}

@@ -115,9 +115,9 @@ func (s *Server) runNoticePushJob(ctx context.Context, j *jobs.Job) (any, error)
 			if j.Attempt > 1 { // a refusal counts once per notice, not once per retry of the job (re-review N2)
 				break
 			}
-			// a refused VAPID authorization: several members seeing it is the kernel's JWT (unhealthy, logged), and
-			// then it counts against nobody's device (re-review 2 R1)
-			if r.Code == push.CodeVAPIDRefused && s.Push.NoteVAPIDRefused(strconv.FormatInt(user, 10)) {
+			// a refused VAPID authorization: several members seeing it on one push service is the kernel's JWT for
+			// that service (the host is down, logged), and then it counts against no device there (re-review 3 S1)
+			if r.Code == push.CodeVAPIDRefused && s.Push.NoteVAPIDRefused(push.HostKey(d.Endpoint), strconv.FormatInt(user, 10)) {
 				break
 			}
 			var gone bool

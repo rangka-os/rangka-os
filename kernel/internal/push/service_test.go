@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -669,8 +670,9 @@ func (refuser) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, errors.New("egress_refused: 10.0.0.5 is not a public address")
 }
 
-// Re-review 2 R1: one member's refusals never mark Web Push unhealthy; a second member's within the window do, until
-// a delivery succeeds; refusals older than the window do not count.
+// Re-review 2 R1, re-review 3 S1-S3: per push-service host, one member's refusals never mark it down; a second
+// member's within the window do, until a delivery to that host (deliveries elsewhere do not count); refusals older
+// than the window do not count; a host's log lines are spaced VAPIDLogEvery apart.
 func TestNoteVAPIDRefused(t *testing.T) {
 	pub, priv := testVAPID(t)
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
@@ -678,24 +680,59 @@ func TestNoteVAPIDRefused(t *testing.T) {
 	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:a@b.c"})
 	s.Now = func() time.Time { return now }
 	s.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	const apple, chrome = "web.push.apple.com", "fcm.googleapis.com"
 	for i := 0; i < 5; i++ {
-		if s.NoteVAPIDRefused("1") || !s.Healthy(KindWebPush) {
-			t.Fatal("one member turned Web Push unhealthy")
+		if s.NoteVAPIDRefused(apple, "1") || !s.Healthy(KindWebPush) {
+			t.Fatal("one member marked the host down")
 		}
 	}
+	if s.NoteVAPIDRefused(chrome, "2") {
+		t.Fatal("members on different hosts counted together")
+	}
 	now = now.Add(VAPIDRefusedWindow + time.Minute)
-	if s.NoteVAPIDRefused("2") || !s.Healthy(KindWebPush) {
+	if s.NoteVAPIDRefused(apple, "2") || !s.Healthy(KindWebPush) {
 		t.Fatal("a refusal outside the window counted")
 	}
 	now = now.Add(time.Minute)
-	if !s.NoteVAPIDRefused("3") || s.Healthy(KindWebPush) || !s.VAPIDRefusedDown() {
-		t.Fatal("two members within the window: still healthy")
+	if !s.NoteVAPIDRefused(apple, "3") || s.Healthy(KindWebPush) || fmt.Sprint(s.VAPIDDownHosts()) != "["+apple+"]" {
+		t.Fatalf("two members on one host within the window: healthy=%v down=%v", s.Healthy(KindWebPush), s.VAPIDDownHosts())
 	}
-	if len(logs) != 1 || !strings.Contains(logs[0], "RANGKA_VAPID_SUBJECT") || strings.Contains(logs[0], priv) {
+	if len(logs) != 1 || !strings.Contains(logs[0], apple) || !strings.Contains(logs[0], "RANGKA_VAPID_SUBJECT") || strings.Contains(logs[0], priv) {
 		t.Fatalf("log: %v", logs)
 	}
-	s.markUp(KindWebPush)
-	if s.VAPIDRefusedDown() || s.NoteVAPIDRefused("4") {
-		t.Fatal("a delivery did not start the count again")
+	// a delivery to another host changes nothing for this one
+	s.vapidDelivered(chrome)
+	if !s.NoteVAPIDRefused(apple, "4") || s.Healthy(KindWebPush) {
+		t.Fatal("a delivery elsewhere cleared the host")
+	}
+	// a delivery to the host clears it; flipping again within VAPIDLogEvery logs nothing more
+	s.vapidDelivered(apple)
+	if !s.Healthy(KindWebPush) || len(s.VAPIDDownHosts()) != 0 || s.NoteVAPIDRefused(apple, "5") {
+		t.Fatal("a delivery to the host did not clear it and start the count again")
+	}
+	if !s.NoteVAPIDRefused(apple, "6") || len(logs) != 1 {
+		t.Fatalf("flip lines within %v: %v", VAPIDLogEvery, logs)
+	}
+	now = now.Add(VAPIDLogEvery)
+	s.vapidDelivered(apple)
+	if len(logs) != 2 || !strings.Contains(logs[1], "delivers again at "+apple) {
+		t.Fatalf("log after %v: %v", VAPIDLogEvery, logs)
+	}
+}
+
+// Re-review 3 S3: concurrent refusals and deliveries keep one consistent state (run with -race).
+func TestNoteVAPIDRefusedConcurrent(t *testing.T) {
+	pub, priv := testVAPID(t)
+	s := New(Config{VAPIDPublic: pub, VAPIDPrivate: NewSecret(priv), Subject: "mailto:a@b.c"})
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); s.NoteVAPIDRefused("h", strconv.Itoa(i)) }()
+		go func() { defer wg.Done(); s.vapidDelivered("h"); _ = s.Healthy(KindWebPush) }()
+	}
+	wg.Wait()
+	s.vapidDelivered("h")
+	if !s.Healthy(KindWebPush) {
+		t.Fatal("unhealthy after a final delivery")
 	}
 }

@@ -151,7 +151,7 @@ func openWebPush(t *testing.T, msg []byte, b *fakeBrowser) []byte {
 // pushEnv is kopi-senja with push configured against the fake (VAPID and FCM), the fake's loopback address on the
 // egress allow-list and the endpoint host list, and a flow with a push step to the owner. strict is the policy the
 // kernel applies to endpoints.
-func pushEnv(t *testing.T, f *fakePushService, allowLoopback bool) *env {
+func pushEnv(t *testing.T, f *fakePushService, allowLoopback bool, more ...*fakePushService) *env {
 	pub, priv, err := push.GenerateVAPID()
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,11 @@ func pushEnv(t *testing.T, f *fakePushService, allowLoopback bool) *env {
 	t.Setenv(push.EnvVAPIDPublic, pub)
 	t.Setenv(push.EnvVAPIDPrivate, priv)
 	t.Setenv(push.EnvVAPIDSubject, "mailto:ops@kopisenja.id")
-	t.Setenv(push.EnvEndpointHosts, strings.TrimPrefix(f.srv.URL, "https://")) // 127.0.0.1:<port>: a port other than 443 is listed
+	hosts := []string{strings.TrimPrefix(f.srv.URL, "https://")} // 127.0.0.1:<port>: a port other than 443 is listed
+	for _, m := range more {                                     // more push services (another port each; the same test certificate)
+		hosts = append(hosts, strings.TrimPrefix(m.srv.URL, "https://"))
+	}
+	t.Setenv(push.EnvEndpointHosts, strings.Join(hosts, ","))
 	k, _ := rsa.GenerateKey(rand.Reader, 2048)
 	der, _ := x509.MarshalPKCS8PrivateKey(k)
 	cred, _ := json.Marshal(map[string]string{"type": "service_account", "project_id": "kopi-senja-app", "client_email": "rangka@kopi-senja-app.iam.gserviceaccount.com",

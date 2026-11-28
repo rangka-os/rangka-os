@@ -12,6 +12,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,54 +58,105 @@ type Service struct {
 	Log func(format string, args ...any)
 
 	healthMu sync.Mutex
-	down     map[string]string    // transport -> the last operator-side code, until a delivery on it succeeds
-	vapidBad map[string]time.Time // member -> when their push service last refused the VAPID authorization
+	down     map[string]string // transport -> the last operator-side code, until a delivery on it succeeds
+	// per push-service host (HostKey): who saw it refuse the VAPID authorization and when, since when it is down,
+	// and when its state was last logged (re-review 3 S1, S2)
+	vapidBad    map[string]map[string]time.Time
+	vapidDown   map[string]time.Time
+	vapidLogged map[string]time.Time
 }
 
 // CodeVAPIDRefused is the Result.Code of a Web Push 401 or 403: the push service refused the VAPID authorization.
 const CodeVAPIDRefused = "vapid_refused"
 
-// VAPIDRefusedMembers members whose push services refuse the VAPID authorization within VAPIDRefusedWindow mark Web
-// Push unhealthy: one member (who can register a subscription made for another server) never does, a fault in the
-// kernel's JWT (every member's push service refuses it) does at the second member's notice.
+// VAPIDRefusedMembers members whose subscriptions on one push service (one host) are refused the VAPID authorization
+// within VAPIDRefusedWindow mark that host down: one member (who can register a subscription made for another
+// server) never does; a fault in the kernel's JWT for that service (a clock off by hours, a subject the service
+// rejects) does at the second member's notice. Members, not organisations: most kernels hold one organisation.
+// VAPIDLogEvery spaces the log lines about one host.
 const (
 	VAPIDRefusedMembers = 2
 	VAPIDRefusedWindow  = time.Hour
+	VAPIDLogEvery       = 10 * time.Minute
 )
 
-// vapidRefusedCode is the fixed reason of that state: the server log names what to check, never a value.
-const vapidRefusedCode = "vapid_refused: push services of several members refused the VAPID authorization (check the server clock and RANGKA_VAPID_SUBJECT)"
+// HostKey is the push service an endpoint belongs to for the health of refused VAPID authorizations: its host and
+// port as written (real push services are on 443, so the host).
+func HostKey(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
+}
 
-// NoteVAPIDRefused records that member's push service answered a Web Push with 401 or 403; at VAPIDRefusedMembers
-// distinct members within VAPIDRefusedWindow Web Push is marked unhealthy and the server log says why. It reports
-// whether Web Push is now unhealthy for this reason (the caller then keeps the devices untouched).
-func (s *Service) NoteVAPIDRefused(member string) bool {
+// NoteVAPIDRefused records that member's subscription on host (HostKey) was refused the VAPID authorization (a Web
+// Push 401 or 403). At VAPIDRefusedMembers distinct members within VAPIDRefusedWindow the host is down: Web Push is
+// unhealthy and the server log names the host and what to check (at most once per VAPIDLogEvery). It reports
+// whether the host is down (the caller then keeps the device untouched).
+func (s *Service) NoteVAPIDRefused(host, member string) bool {
 	now := s.now()
 	s.healthMu.Lock()
 	if s.vapidBad == nil {
-		s.vapidBad = map[string]time.Time{}
+		s.vapidBad, s.vapidDown, s.vapidLogged = map[string]map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 	}
-	s.vapidBad[member] = now
-	n := 0
-	for m, at := range s.vapidBad {
+	seen := s.vapidBad[host]
+	if seen == nil {
+		seen = map[string]time.Time{}
+		s.vapidBad[host] = seen
+	}
+	seen[member] = now
+	for m, at := range seen {
 		if now.Sub(at) > VAPIDRefusedWindow {
-			delete(s.vapidBad, m)
-			continue
+			delete(seen, m)
 		}
-		n++
+	}
+	_, down := s.vapidDown[host]
+	logIt := false
+	if !down && len(seen) >= VAPIDRefusedMembers {
+		down, s.vapidDown[host] = true, now
+		logIt = s.vapidLogTurn(host, now)
 	}
 	s.healthMu.Unlock()
-	if n >= VAPIDRefusedMembers {
-		s.markDown(KindWebPush, vapidRefusedCode)
+	if logIt && s.Log != nil {
+		s.Log("push: webpush is failing on the server side at %s: vapid_refused, its push service refuses the VAPID authorization for several members (check the server clock and RANGKA_VAPID_SUBJECT; devices are kept)", host)
 	}
-	return s.VAPIDRefusedDown()
+	return down
 }
 
-// VAPIDRefusedDown reports whether Web Push is unhealthy because of refused VAPID authorizations.
-func (s *Service) VAPIDRefusedDown() bool {
+// vapidLogTurn reports whether a line about host may be logged now (at most one per VAPIDLogEvery); healthMu held.
+func (s *Service) vapidLogTurn(host string, now time.Time) bool {
+	if at, ok := s.vapidLogged[host]; ok && now.Sub(at) < VAPIDLogEvery {
+		return false
+	}
+	s.vapidLogged[host] = now
+	return true
+}
+
+// vapidDelivered clears host's refusal count and down state after a delivery to it.
+func (s *Service) vapidDelivered(host string) {
+	s.healthMu.Lock()
+	_, was := s.vapidDown[host]
+	delete(s.vapidDown, host)
+	delete(s.vapidBad, host)
+	logIt := was && s.vapidLogTurn(host, s.now())
+	s.healthMu.Unlock()
+	if logIt && s.Log != nil {
+		s.Log("push: webpush delivers again at %s", host)
+	}
+}
+
+// VAPIDDownHosts are the push-service hosts that are down for refused VAPID authorizations (for the server log and
+// tests; never shown to members).
+func (s *Service) VAPIDDownHosts() []string {
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
-	return s.down[KindWebPush] == vapidRefusedCode
+	out := make([]string, 0, len(s.vapidDown))
+	for h := range s.vapidDown {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // New builds the service from the configuration. A transport whose configuration is wrong stays off, with the
@@ -212,8 +265,9 @@ func (s *Service) StatusError() string {
 	return "misconfigured: see the server log"
 }
 
-// Healthy reports whether a transport delivered since its last operator-side failure (a revoked FCM key, a VAPID
-// key the push service refuses, a host the list no longer allows). A transport that is off is not healthy.
+// Healthy reports whether a transport delivered since its last operator-side failure (a revoked FCM key, a host the
+// list no longer allows); Web Push is also unhealthy while any push-service host is down for refused VAPID
+// authorizations (NoteVAPIDRefused). A transport that is off is not healthy.
 func (s *Service) Healthy(kind string) bool {
 	if (kind == KindWebPush && !s.WebPush()) || (kind == KindFCM && !s.FCM()) {
 		return false
@@ -221,7 +275,7 @@ func (s *Service) Healthy(kind string) bool {
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
 	_, bad := s.down[kind]
-	return !bad
+	return !bad && (kind != KindWebPush || len(s.vapidDown) == 0)
 }
 
 func (s *Service) markDown(kind, code string) {
@@ -241,9 +295,6 @@ func (s *Service) markUp(kind string) {
 	s.healthMu.Lock()
 	_, was := s.down[kind]
 	delete(s.down, kind)
-	if kind == KindWebPush && was {
-		s.vapidBad = nil // a delivery proves the JWT works for some service: counting starts again
-	}
 	s.healthMu.Unlock()
 	if was && s.Log != nil {
 		s.Log("push: %s delivers again", kind)
@@ -337,6 +388,9 @@ func (s *Service) Send(ctx context.Context, d Device, p Payload) Result {
 		}
 		if err == nil {
 			s.markUp(d.Kind)
+			if d.Kind == KindWebPush {
+				s.vapidDelivered(HostKey(d.Endpoint))
+			}
 			return Result{Outcome: Sent, Status: http.StatusCreated, Tries: try}
 		}
 		var se *sendError
@@ -472,8 +526,8 @@ func (s *Service) sendWebPush(ctx context.Context, d Device, p Payload) error {
 		// another key (rows made with an older key of this kernel are never sent to, so only a client that
 		// registered someone else's subscription), or the kernel's own JWT: a clock off by hours, a subject the
 		// service rejects, a signing fault (Mozilla answers 401, Apple and Google 403). The device cannot tell
-		// which, so it is a refusal, never gone; NoteVAPIDRefused turns the transport unhealthy when several
-		// members see it (re-review 2 R1)
+		// which, so it is a refusal, never gone; NoteVAPIDRefused marks that push service's host down when
+		// several members see it there (re-review 2 R1, re-review 3 S1)
 		return &sendError{status: st, code: CodeVAPIDRefused, retryAfter: -1}
 	default:
 		return &sendError{status: st, code: http.StatusText(st), transient: retryable(st), retryAfter: parseRetryAfter(res.Header.Get("Retry-After"), s.now())}

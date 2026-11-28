@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -383,5 +384,66 @@ func TestPushVAPIDRefusedKeepsDevices(t *testing.T) {
 	waitJobDone(t, owner, get(n, "jobs", 0).(float64))
 	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 0 {
 		t.Fatalf("refusals spanning a day did not delete: %d left", n)
+	}
+}
+
+// Re-review 3 S1: one push service refuses the VAPID authorization (Apple-like, 403) while another delivers
+// (Chrome-like). The refusing host is down after the second member, its devices are not struck through more than 5
+// notices spanning more than a day, Web Push reads unhealthy and the server log names that host only.
+func TestPushVAPIDRefusedPerHost(t *testing.T) {
+	chrome, apple := newFakePushService(t), newFakePushService(t)
+	apple.reply = func(kind, id string) (int, string) { return http.StatusForbidden, `{"reason":"BadJwtToken"}` }
+	e := pushEnv(t, chrome, true, apple)
+	ctx := context.Background()
+	if _, err := auth.EnsureUser(ctx, e.s.DB, "owner2@kopisenja.id", "Pemilik 2", "rahasia-789", "kopi-senja", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	var logs []string
+	e.s.Push.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	owner, owner2 := e.userEnv("ceo@saga.co.id", "rangka-demo"), e.userEnv("owner2@kopisenja.id", "rahasia-789")
+	owner.must(201, "POST", "/api/v1/me/push/devices", chrome.browser(t, "c1"))
+	owner.must(201, "POST", "/api/v1/me/push/devices", apple.browser(t, "a1"))
+	owner2.must(201, "POST", "/api/v1/me/push/devices", apple.browser(t, "a2"))
+	appleHost, chromeHost := strings.TrimPrefix(apple.srv.URL, "https://"), strings.TrimPrefix(chrome.srv.URL, "https://")
+	for i := 0; i < store.PushRemoveAfter+2; i++ {
+		n := get(owner.must(200, "POST", "/api/v1/flows/push_check/run", map[string]any{"event": map[string]any{"item": "x" + strconv.Itoa(i)}}).JSON, "notifications", 0)
+		for _, j := range get(n, "jobs").([]any) {
+			waitJobDone(t, owner, j.(float64))
+		}
+		// the next notice comes 6 hours later: the refusals span well over a day
+		if _, err := e.s.DB.Exec(ctx, "update rk_push_subscriptions set failing_since = failing_since - interval '6 hours'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countRows(e, "select 1 from rk_push_subscriptions"); n != 3 {
+		t.Fatalf("the refusing host's devices were struck off: %d left", n)
+	}
+	if v := dbOne(e, "select max(failures) from rk_push_subscriptions"); v != int64(1) && v != int32(1) {
+		t.Fatalf("strikes while the host is down: %v", v)
+	}
+	if got := len(chrome.payloads("c1")); got != store.PushRemoveAfter+2 {
+		t.Fatalf("the delivering host got %d of %d", got, store.PushRemoveAfter+2)
+	}
+	if down := e.s.Push.VAPIDDownHosts(); len(down) != 1 || down[0] != appleHost {
+		t.Fatalf("down hosts: %v", down)
+	}
+	st := get(owner.must(200, "GET", "/api/v1/system/status", nil).JSON, "capabilities", "notify", "push").(map[string]any)
+	if st["webpush_healthy"] != false {
+		t.Fatalf("status: %v", st)
+	}
+	if b, _ := json.Marshal(st); strings.Contains(string(b), appleHost) && !strings.Contains(fmt.Sprint(st["endpoint_hosts"]), appleHost) {
+		t.Fatalf("the status names the down host: %s", b)
+	}
+	failing := 0
+	for _, l := range logs {
+		if strings.Contains(l, "vapid_refused") {
+			failing++
+			if !strings.Contains(l, appleHost) || strings.Contains(l, chromeHost) {
+				t.Fatalf("log line: %q", l)
+			}
+		}
+	}
+	if failing != 1 {
+		t.Fatalf("failing lines: %d (%v)", failing, logs)
 	}
 }

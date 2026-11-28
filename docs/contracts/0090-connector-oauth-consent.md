@@ -62,10 +62,13 @@ auth:
   `state`, `scope`, `code_challenge`, `code_challenge_method`.
 - `pkce`: the kernel sends `code_challenge` (S256 of a 43-character random verifier) and `code_challenge_method=S256`
   on every start and `code_verifier` on the exchange. `pkce: false` is for a vendor that refuses the parameters and
-  is a validator warning; plain PKCE is never used.
+  is a validator warning; plain PKCE is never used. A public client (an owner or site app without a client secret)
+  never runs without PKCE (RFC 9700 §2.1.1): the start answers `409 pkce_required`.
 - `issuer`: when the vendor's authorization response carries `iss` (RFC 9207), it must equal this value. A callback
-  that carries `iss` for a connector without `issuer`, or another value, is refused (`issuer_mismatch`). A callback
-  without `iss` is accepted (most vendors do not send it); the state still names the connector (§4).
+  that carries `iss` for a connector without `issuer`, or another value, is refused (`issuer_mismatch`). A connector
+  that declares `issuer` requires `iss` on every callback (RFC 9207 §2.4, `issuer_mismatch` when it is missing); declare
+  it for every vendor that sends `iss`. Without `issuer` a callback without `iss` is accepted; the state still names the
+  connector (§4). A host app's callback comes from the host, which checks the vendor's `iss` itself (§3.3).
 - `userinfo`: after the exchange the kernel sends `GET url` with the new access token and keeps the text at the
   dotted path `account` (`email`, `user.login`, `data.name`) as the connected account's label, at most 200
   characters. It is shown in the Console; it is not a credential. A failed userinfo call leaves the label empty and
@@ -121,6 +124,8 @@ oauth_apps:
 - `client_secret` is a `${VAR}` read with the site's secrets driver (0017 §2, the same reading as `notify.email`); a
   literal is `secret_literal` in the validators and reads as unset in the kernel; a platform variable is
   `platform_env`. A public client (PKCE only) leaves `client_secret` out.
+- `connectors:` limits the `system.rk` app to those connectors; the environment app has no such list (it serves every
+  catalogue connector that names it).
 - Whoever runs the kernel may set the app in the environment instead: `RANGKA_OAUTH_APP_<APP>_CLIENT_ID` and
   `RANGKA_OAUTH_APP_<APP>_CLIENT_SECRET` (`<APP>` upper case). It wins over `system.rk`, as `RANGKA_SECRETS_DRIVER`
   does (0017 §2): a company that controls `system.rk` cannot replace the operator's app. These are platform
@@ -144,7 +149,7 @@ verifier; the host keeps the client secret and talks to the vendor's token endpo
      browser to `return_uri?state=<kernel state>&handoff=<one-time code>` (or `&error=<code>`). The vendor's code
      stays at the host.
   3. **Exchange.** The kernel's callback checks its state (§4), then
-     `POST {host}/v1/connector-oauth/exchange {handoff, state, code_verifier}` → the vendor's token answer
+     `POST {host}/v1/connector-oauth/exchange {handoff, state, code_verifier, org, connector}` → the vendor's token answer
      (`access_token`, `refresh_token`, `expires_in`, `scope`). The host redeems the vendor code with its client secret
      and the verifier. A handoff is single use, lives 5 minutes, and is valid only for the tenant token and the state
      it was issued for, so a handoff copied to another kernel or replayed is refused.
@@ -153,7 +158,8 @@ verifier; the host keeps the client secret and talks to the vendor's token endpo
   5. **Revoke.** `POST {host}/v1/connector-oauth/revoke {app, org, connector, token, token_type_hint}` → `204`.
 - The host answers `401` to an unknown tenant token, `404 app_unknown` for an app it does not serve, `400` with
   `{error: <code>}` when the vendor refused. The kernel maps a `4xx` to a failed consent or refresh and a `5xx` or a
-  network failure to `oauth_unavailable` (consent) or a retried refresh.
+  network failure to `oauth_unavailable` (consent) or a retried refresh: the tokens are kept, no `connector.needs_auth`
+  is audited, the call is retried like a `5xx` and a poll waits for its next slot.
 - The tokens are the tenant's own (they act for the business's account only), so they may live in the tenant kernel.
   The host keeps a record per (tenant, org, connector) to answer revocation and the vendor's audits.
 - Residual risk, accepted as for any shared app: a tenant can send its authorize URL to someone else, who then
@@ -173,14 +179,15 @@ travel in clear on anything else).
   `rk_oauth_states`: the SHA-256 of the state (never the state), org, connector, the person, the app's source and
   name, a fingerprint of the app's client (SHA-256 of source, name and client id), a fingerprint of the connector's
   non-secret auth fields (the account the consent is for), the verifier, the scopes, `return_to`, and an expiry of
-  10 minutes. Expired rows are swept on every start.
+  10 minutes. Expired rows of every org are swept on every start and callback and every minute by the kernel's
+  chores; `rk_oauth_states` is never written to a backup archive (org or whole).
 - `return_to` is a same-site path that passes the 0042 rule (`auth.SafePath`) and starts with `/console/` or `/app/`;
   anything else becomes `/console/#/connectors`. It is the only place the callback sends the browser (no open
   redirect).
 - Rate limit: 10 starts per person and org, refilled one per 30 seconds (`429 rate_limited`, `Retry-After`).
 - Refusals: `409 consent_unsupported` (no `auth.consent`), `409 oauth_app_missing` (no source available),
   `409 issuer_not_https`, `409 secrets_read_only_driver`, `409 secrets_key_missing`, `409 secret_host_provided`,
-  `409 consent_field_missing`, `502 oauth_unavailable` (the host's start failed).
+  `409 consent_field_missing`, `409 pkce_required`, `502 oauth_unavailable` (the host's start failed).
 
 **Callback.** `GET /api/v1/connectors/oauth/callback?state=…&code=…` (or `&error=…`, `&iss=…`, `&handoff=…`). It always
 answers `302` to the stored `return_to` (or `/console/#/connectors` when the state is unknown) with
@@ -188,7 +195,8 @@ answers `302` to the stored `return_to` (or `/console/#/connectors` when the sta
 and `Referrer-Policy: no-referrer`. No token, code, state or vendor text is ever put in the redirect.
 1. Rate limit: 30 callbacks per client address, refilled one per 6 seconds (`code=rate_limited`).
 2. The caller must be signed in with a session (`code=signed_out`; the state is kept, so signing in and pressing the
-   link again within 10 minutes still works).
+   link again within 10 minutes still works), and must still be allowed to manage the connector's keys with the roles
+   they hold now (owner or `connector_auth`, `code=forbidden`; the state is kept too).
 3. The state row is deleted by the statement that reads it, and only when it matches the state's hash, the signed-in
    person and the current org. Another person's callback neither consumes it nor connects anything
    (`code=invalid_state`); a used, unknown or expired state is `invalid_state` too.
@@ -204,7 +212,8 @@ and `Referrer-Policy: no-referrer`. No token, code, state or vendor text is ever
    the same host, and it dials through the platform's egress policy (0017 §5). A host app exchanges through the host
    (§3.3). `4xx` or an answer without `access_token` is `code=exchange_failed`; a network error, `429` or `5xx` is
    `code=oauth_unavailable`.
-8. Store under one advisory lock per (org, connector) (the refresh's lock): `access_token`, `refresh_token` (deleted
+8. Store in one transaction under one advisory lock per (org, connector) (the refresh's lock), so either everything
+   or nothing is written: `access_token`, `refresh_token` (deleted
    when the answer has none: it belonged to an earlier grant), `expires_at` (deleted when the answer has none) as
    secrets of the org with `set_by` the person (0017 §2: encrypted, versioned, scrubbed); then the connection row
    (`rk_oauth_connections`: org, connector, app source and name, client fingerprint, account label, scopes granted,
@@ -237,7 +246,8 @@ owner's fields, as today.
 
 ### 6. Logs, URLs and errors
 - The request log prints the callback without its query string (it carries the code and the state), as it does for
-  0042's callback.
+  0042's callback. A reverse proxy in front of the kernel logs it with the query unless its operator drops it; the
+  code is single use and bound to the PKCE verifier.
 - Nothing the vendor or the host sends is echoed to the browser or the log, except an OAuth error code that matches
   `^[a-z_]{1,64}$`.
 - Tokens never appear in a URL: the authorize URL carries the state and the PKCE challenge, the redirect carries the

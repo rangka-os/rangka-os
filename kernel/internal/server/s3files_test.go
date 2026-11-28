@@ -240,6 +240,10 @@ func TestS3FilesStart(t *testing.T) {
 	if err := open(string(orig)); err != nil {
 		t.Fatalf("503: %v", err)
 	}
+	srv.Fail = func(*http.Request) int { return 429 }
+	if err := open(string(orig)); err != nil {
+		t.Fatalf("429: %v", err)
+	}
 	srv.Fail = nil
 	// an unreachable store logs and starts
 	t.Setenv("RANGKA_S3_ENDPOINT", "http://127.0.0.1:1")

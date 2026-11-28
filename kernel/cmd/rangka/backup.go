@@ -176,6 +176,9 @@ func cmdRestore(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if blobs == nil && *live {
+		return fail(fmt.Errorf("--into-live-bucket applies to the s3 files driver only (RANGKA_FILES_DRIVER=s3)"))
+	}
 	if blobs != nil {
 		if filesSet {
 			return fail(fmt.Errorf("--files: RANGKA_FILES_DRIVER=s3 restores the attachments into %s; unset it to restore into a directory", blobs.Root()))

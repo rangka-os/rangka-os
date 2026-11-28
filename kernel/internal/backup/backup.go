@@ -559,7 +559,7 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 		} else if _, err := os.Stat(o.FilesDir); errors.Is(err, fs.ErrNotExist) {
 			where += " does not exist"
 		}
-		return nil, fmt.Errorf("%w: %d attachment blob(s) not found (%s): %s; point --files-dir or RANGKA_FILES_DIR at the directory rangka serve uses",
+		return nil, fmt.Errorf("%w: %d attachment blob(s) not found (%s): %s; point --files-dir or RANGKA_FILES_DIR at the directory rangka serve uses, or, when serve keeps attachments in S3, set RANGKA_FILES_DRIVER=s3 and the RANGKA_S3_* variables as for serve",
 			ErrMissingBlobs, len(missing), where, listSome(missing))
 	}
 	for _, e := range entries {

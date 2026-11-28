@@ -229,7 +229,10 @@ func (o *object) Read(p []byte) (int, error) {
 	if o.off == o.size && o.hashing && (err == nil || err == io.EOF) {
 		o.hashing = false
 		if got := hex.EncodeToString(o.h.Sum(nil)); got != o.sum {
-			return n, fmt.Errorf("files: %s hashes to %s, not to its name: the stored blob is damaged", o.key, got)
+			// hold the last bytes back: the response stays short of its Content-Length, so an HTTP client sees
+			// an unexpected EOF, never a clean 200 with damaged bytes (review 18.14a N5)
+			o.off -= int64(n)
+			return 0, fmt.Errorf("files: %s hashes to %s, not to its name: the stored blob is damaged", o.key, got)
 		}
 	}
 	return n, err
@@ -250,7 +253,11 @@ func (o *object) Seek(offset int64, whence int) (int64, error) {
 	if to < 0 {
 		return 0, errors.New("files: negative position")
 	}
-	if to != o.off && o.read {
+	switch {
+	case to == 0: // back to the start (http.ServeContent sniffs, then seeks back): hash afresh
+		o.h.Reset()
+		o.hashing = true
+	case to != o.off && o.read:
 		o.hashing = false // a range: the bytes no longer run in order from 0
 	}
 	if to != o.off && o.body != nil {

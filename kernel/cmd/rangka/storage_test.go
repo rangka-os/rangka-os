@@ -178,6 +178,10 @@ func TestBackupToS3Command(t *testing.T) {
 	if r, err := rdb.Query(context.Background(), "select body from notes"); err != nil || len(r.Rows) != 1 || r.Rows[0][0] != "halo" {
 		t.Fatalf("restored: %v %v", r, err)
 	}
+	// --into-live-bucket without the s3 driver is an error (review 18.14a N6)
+	if code := cmdRestore([]string{name, "--s3", "--into-live-bucket", "--db", testdb.New(t), "--apps", apps, "--into", filepath.Join(dir, "r6")}); code != 1 {
+		t.Fatalf("--into-live-bucket without s3: exit %d", code)
+	}
 	// with the s3 driver, --files is an error, and a used prefix is refused (review 18.14a M2)
 	t.Setenv("RANGKA_FILES_DRIVER", "s3")
 	srv.SetObject("files", "files/kopi-senja/ab/"+strings.Repeat("a", 64), []byte("x"))

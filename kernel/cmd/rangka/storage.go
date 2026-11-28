@@ -41,8 +41,14 @@ func blobStore(reg *meta.Registry, dbURL string) (files.Store, error) {
 		}
 	}
 	d, _, err := server.FilesDriver(nil, os.Getenv)
-	if err != nil || d != "s3" {
+	if err != nil {
 		return nil, err
+	}
+	if d != "s3" {
+		if reg != nil && reg.SystemConfig("files.driver") == "s3" {
+			fmt.Fprintln(os.Stderr, "rangka: warning: system.rk says files.driver: s3 but RANGKA_FILES_DRIVER is not s3: the uploads directory is used; set RANGKA_FILES_DRIVER=s3 and RANGKA_S3_* as for serve")
+		}
+		return nil, nil
 	}
 	o, err := s3Options(dbURL)
 	if err != nil {

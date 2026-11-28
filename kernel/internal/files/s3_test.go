@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,6 +330,42 @@ func TestS3StorePrintsNoSecret(t *testing.T) {
 			if strings.Contains(out, srv.SecretKey) || strings.Contains(out, hex.EncodeToString([]byte(srv.SecretKey))) {
 				t.Fatalf("shape %d %s: %s", i, verb, out)
 			}
+		}
+	}
+}
+
+// a damaged blob downloaded whole never reaches the client as a clean response (review 18.14a N5)
+func TestS3DamagedDownloadIsCutShort(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	st := newS3(t, srv)
+	for _, size := range []int{20, 900000} {
+		data := bytes.Repeat([]byte("x"), size)
+		sum, _, err := st.Put("kopi-senja", bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := files.BlobRel("kopi-senja", sum)
+		bad := bytes.Clone(data)
+		bad[len(bad)-1] = 'y'
+		srv.SetObject("rangka", "files/"+rel, bad)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f, err := files.OpenFor(r.Context(), st, "kopi-senja", sum)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			defer f.Close()
+			http.ServeContent(w, r, "", time.Time{}, f)
+		}))
+		res, err := http.Get(ts.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rerr := io.ReadAll(res.Body)
+		res.Body.Close()
+		ts.Close()
+		if rerr == nil {
+			t.Fatalf("%d bytes: the client got a clean response", size)
 		}
 	}
 }

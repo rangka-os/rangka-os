@@ -608,9 +608,9 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 		defer cancel()
 		if err := st.Check(cctx); err != nil {
 			// only a refusal that will not go away by itself stops the start: credentials, the bucket, the
-			// endpoint being the kernel's own; a 5xx or a network failure is transient (review 18.14a L7)
+			// endpoint being the kernel's own; a 5xx, a 429 or a network failure is transient (review 18.14a L7)
 			var se *s3.Error
-			if errors.As(err, &se) && (se.Auth() || se.Code == "NoSuchBucket" || se.Status < 500) || errors.Is(err, s3.ErrOwnAddress) {
+			if errors.As(err, &se) && (se.Auth() || se.Code == "NoSuchBucket" || se.Status < 500 && se.Status != http.StatusTooManyRequests) || errors.Is(err, s3.ErrOwnAddress) {
 				return nil, fmt.Errorf("files: the s3 store refused the start check: %w", err)
 			}
 			// the store is unreachable right now: start anyway, attachments fail until it answers

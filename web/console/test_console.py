@@ -470,6 +470,12 @@ with sync_playwright() as pw:
         # a declaration changed since activation: it says so and sends again only after Konfirmasi ulang (H1)
         page.locator(".rk-table tbody tr", has_text="Laporan harian").first.click()
         page.wait_for_selector(".rk-drawer .rk-alert:has-text('berubah sejak diaktifkan')", timeout=5000)
+        # a stale view is refused (re-review 18.9): confirm and activate carry the declaration_hash the page showed
+        r = page.evaluate("""async () => { const a = RangkaConsole.api;
+          const c = await a.confirmWebhook('site.laporan_harian', 'stale').then(() => 'ok', e => e.status + ' ' + e.code);
+          const s = await a.rotateWebhookSecret('site.data_harian').then(() => 'ok', e => e.status + ' ' + e.code); return c + '|' + s; }""")
+        if r != "409 declaration_changed|409 declaration_changed":
+            fail(f"{width} webhooks: stale confirm/activate gave {r}")
         page.get_by_role("button", name="Konfirmasi ulang").click()
         page.wait_for_function("!document.querySelector('.rk-drawer').innerText.includes('berubah sejak diaktifkan')", timeout=5000)
         page.get_by_role("button", name="Tutup").first.click()

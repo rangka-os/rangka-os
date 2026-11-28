@@ -1654,13 +1654,18 @@
     function act(promise, ok, after) {
       setBusy(true);
       return promise.then(function (r) { setBusy(false); if (ok) ctx.toast("ok", ok); if (after) after(r); p.onChanged(); setRev(function (x) { return x + 1; }); },
-        function (e) { setBusy(false); ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message); });
+        function (e) {
+          setBusy(false);
+          // the declaration changed while this page was open: reload it so the owner reviews what is declared now
+          if (e.code === "declaration_changed") { ctx.toast("warn", "Deklarasi berubah", "Pengaturan dimuat ulang. Periksa lagi, lalu ulangi."); p.onChanged(); return; }
+          ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message);
+        });
     }
     var declared = w.source === "site";
     var st = hookState(w);
     var dialog = null;
     if (dlg === "rotate") dialog = h(R.Dialog, { variant: "confirm", icon: "key", title: w.secret && w.secret.set ? "Ganti rahasia?" : "Buat rahasia?", confirmLabel: w.secret && w.secret.set ? "Ganti rahasia" : "Buat rahasia",
-      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.rotateWebhookSecret(w.id), null, function (r) { setSecret({ value: r.secret_value, previous: r.previous_valid_until }); }); } },
+      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.rotateWebhookSecret(w.id, declared && !(w.secret && w.secret.set) ? w.declaration_hash : undefined), null, function (r) { setSecret({ value: r.secret_value, previous: r.previous_valid_until }); }); } },
       w.secret && w.secret.set ? "Rahasia baru langsung dipakai. Rahasia lama masih ikut menandatangani selama 24 jam supaya penerima sempat berganti." : "Webhook mulai mengirim setelah rahasianya dibuat. Rahasia hanya ditampilkan sekali.");
     if (dlg === "delete") dialog = h(R.Dialog, { variant: "danger", icon: "delete", title: "Hapus webhook ini?", confirmLabel: "Hapus",
       onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.deleteWebhook(w.id), "Webhook dihapus", function () { p.onClose(); }); } },
@@ -1669,7 +1674,7 @@
     return h(R.Drawer, { title: w.label || w.name || w.id, subtitle: hookHost(w.url) + (declared ? " · system.rk" : ""), icon: "send", wide: true, onClose: p.onClose, headerActions: hookLoz(w) },
       secret ? h(R.DrawerSection, null, h(SecretOnce, { secret: secret.value, previous: secret.previous })) : null,
       w.declaration_changed ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Deklarasi di system.rk berubah sejak diaktifkan",
-        actions: h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.confirmWebhook(w.id), "Deklarasi dikonfirmasi ulang"); } }, "Konfirmasi ulang") },
+        actions: h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.confirmWebhook(w.id, w.declaration_hash), "Deklarasi dikonfirmasi ulang"); } }, "Konfirmasi ulang") },
         "Webhook ini berhenti mengirim untuk usaha ini sampai pemilik memeriksa pengaturan di bawah (alamat, kejadian, filter, izin data) dan mengonfirmasi ulang.")) : null,
       st[1] === "Dimatikan otomatis" ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Dimatikan setelah " + num(w.consecutive_failures) + " pengiriman gagal berturut-turut" },
         "Periksa alamat penerima dan jawabannya di log di bawah, lalu nyalakan lagi. Pengiriman yang gagal bisa dikirim ulang.")) : null,

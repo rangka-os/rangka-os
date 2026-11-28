@@ -538,10 +538,10 @@
         { id: "wh_3b1f0a9c2d4e", source: "api", name: "", label: "Gudang pusat", url: "https://wms.contoh.id/rangka/events?token=***", events: ["sales_invoice.submitted", "sales_invoice.cancelled"],
           filter: "outlet == 'OUT-01'", role: "sales_manager", rate_per_minute: 60, enabled: true, active: true, disabled_reason: "", consecutive_failures: 0,
           secret: { set: true, created_at: minsAgo(60 * 24 * 9), previous_valid_until: null }, created_by: "ceo@saga.co.id", created_at: minsAgo(60 * 24 * 9) },
-        { id: "site.data_harian", source: "site", name: "data_harian", declared: true, label: "Gudang data harian", url: "https://data.contoh.id/masuk", events: ["deal.*"],
+        { id: "site.data_harian", source: "site", name: "data_harian", declared: true, declaration_hash: "5d1f0c9a7e3b2a4c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e", label: "Gudang data harian", url: "https://data.contoh.id/masuk", events: ["deal.*"],
           filter: "", role: "owner", rate_per_minute: 120, enabled: true, active: false, disabled_reason: "", consecutive_failures: 0,
           secret: { set: false, created_at: null, previous_valid_until: null }, created_by: "", created_at: null },
-        { id: "site.laporan_harian", source: "site", name: "laporan_harian", declared: true, declaration_changed: true, label: "Laporan harian", url: "https://laporan.contoh.id/masuk", events: ["sales_invoice.submitted"],
+        { id: "site.laporan_harian", source: "site", name: "laporan_harian", declared: true, declaration_changed: true, declaration_hash: "9a8b7c6d5e4f30211a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081", label: "Laporan harian", url: "https://laporan.contoh.id/masuk", events: ["sales_invoice.submitted"],
           filter: "", role: "owner", rate_per_minute: 60, enabled: true, active: false, disabled_reason: "", consecutive_failures: 0,
           secret: { set: true, created_at: minsAgo(60 * 24 * 30), previous_valid_until: null }, created_by: "ceo@saga.co.id", created_at: minsAgo(60 * 24 * 30) }],
       deliveries: { "wh_3b1f0a9c2d4e": [
@@ -603,17 +603,19 @@
         audit(me().user.email, "webhook.deleted", "webhook/" + id, "webhook " + w.label + " dihapus");
         return reply({});
       },
-      rotate: function (id) {
+      rotate: function (id, expect) {
         var no = hookOwner(); if (no) return no;
         var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site" && !w.secret.set && expect !== w.declaration_hash) return fail(409, "declaration_changed", "Deklarasi webhook ini berubah sejak halaman ini dimuat.", { declaration_hash: w.declaration_hash });
         var had = w.secret.set, until = had ? new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
         w.secret = { set: true, created_at: nowIso(), previous_valid_until: until };
         audit(me().user.email, "webhook.secret_rotated", "webhook/" + id, had ? "rahasia webhook " + w.label + " diganti" : "rahasia webhook " + w.label + " dibuat");
         return reply({ id: id, secret_value: demoSecret(), previous_valid_until: until });
       },
-      confirm: function (id) {
+      confirm: function (id, expect) {
         var no = hookOwner(); if (no) return no;
         var w = hookOf(id); if (!w || w.source !== "site") return fail(404, "not_found", "no webhook " + id);
+        if (expect !== w.declaration_hash) return fail(409, "declaration_changed", "Deklarasi webhook ini berubah sejak halaman ini dimuat.", { declaration_hash: w.declaration_hash });
         w.declaration_changed = false;
         audit(me().user.email, "webhook.confirmed", "webhook/" + id, "deklarasi webhook " + w.label + " dikonfirmasi ulang");
         return reply(hookPublic(w));
@@ -1036,8 +1038,9 @@
       createWebhook: pick(function (body) { return post("/api/v1/webhooks", body); }, function (body) { return demo.webhooks.create(body); }),
       patchWebhook: pick(function (id, body) { return http("PATCH", "/api/v1/webhooks/" + encodeURIComponent(id), body); }, function (id, body) { return demo.webhooks.patch(id, body); }),
       deleteWebhook: pick(function (id) { return http("DELETE", "/api/v1/webhooks/" + encodeURIComponent(id)); }, function (id) { return demo.webhooks.remove(id); }),
-      rotateWebhookSecret: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/secret"); }, function (id) { return demo.webhooks.rotate(id); }),
-      confirmWebhook: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/confirm"); }, function (id) { return demo.webhooks.confirm(id); }),
+      /* expect: the declaration_hash the owner was viewing; required to activate or confirm a declared webhook (409 declaration_changed when stale) */
+      rotateWebhookSecret: pick(function (id, expect) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/secret", expect ? { expect_declaration: expect } : {}); }, function (id, expect) { return demo.webhooks.rotate(id, expect); }),
+      confirmWebhook: pick(function (id, expect) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/confirm", { expect_declaration: expect }); }, function (id, expect) { return demo.webhooks.confirm(id, expect); }),
       testWebhook: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/test"); }, function (id) { return demo.webhooks.test(id); }),
       webhookDeliveries: pick(function (id) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries?limit=100").then(list); }, function (id) { return demo.webhooks.deliveries(id).then(list); }),
       webhookDelivery: pick(function (id, msg) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries/" + encodeURIComponent(msg)); }, function (id, msg) { return demo.webhooks.delivery(id, msg); }),

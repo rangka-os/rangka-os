@@ -113,3 +113,48 @@ func TestConnectorTestAuthFlag(t *testing.T) {
 		t.Fatalf("bad --auth: %d", code)
 	}
 }
+
+func TestConnectorTestSkipsFoldersWithoutConnector(t *testing.T) {
+	dir := t.TempDir()
+	capture(t)
+	connectorSDK([]string{"connector", "new", "acme", "-o", dir})
+	os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
+	b := capture(t)
+	if code, _ := connectorSDK([]string{"connector", "test", "-q", filepath.Join(dir, "acme"), filepath.Join(dir, "docs")}); code != 0 {
+		t.Fatalf("a folder without connector.rk is skipped: %d %s", code, b.String())
+	}
+	if code, _ := connectorSDK([]string{"connector", "test", filepath.Join(dir, "docs")}); code != 2 {
+		t.Fatalf("nothing to test: %d", code)
+	}
+}
+
+func TestConnectorPackFromInsideTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	capture(t)
+	connectorSDK([]string{"connector", "new", "acme", "-o", dir})
+	conn := filepath.Join(dir, "acme")
+	wd, _ := os.Getwd()
+	t.Cleanup(func() { os.Chdir(wd) })
+	if err := os.Chdir(conn); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // the default archive name lands in the folder: refused every time, nothing written
+		if code, _ := connectorSDK([]string{"connector", "pack", "."}); code != 1 {
+			t.Fatalf("run %d: %d", i, code)
+		}
+		if _, err := os.Stat(filepath.Join(conn, "acme-0.1.0.tar.gz")); err == nil {
+			t.Fatal("wrote the archive into the folder")
+		}
+	}
+	if code, _ := connectorSDK([]string{"connector", "pack", ".", "-o", "../acme.tar.gz"}); code != 0 {
+		t.Fatalf("-o outside: %d", code)
+	}
+	first, _ := os.ReadFile(filepath.Join(dir, "acme.tar.gz"))
+	if code, _ := connectorSDK([]string{"connector", "pack", ".", "-o", "../acme.tar.gz"}); code != 0 {
+		t.Fatalf("second -o outside: %d", code)
+	}
+	second, _ := os.ReadFile(filepath.Join(dir, "acme.tar.gz"))
+	if !bytes.Equal(first, second) {
+		t.Fatal("packing twice from inside the folder gives different bytes")
+	}
+}

@@ -166,8 +166,15 @@ func cmdConnectorTest(args []string) int {
 	w := out()
 	code := 0
 	var all []*connkit.Result
+	tested := 0
 	for _, dir := range fs.Args() {
 		res, err := connkit.Test(dir, o)
+		if errors.Is(err, connkit.ErrNoConnector) {
+			// `test */` over a catalogue meets docs/, tests/ and folders still being written: noted, not an error
+			fmt.Fprintf(os.Stderr, "note: %s skipped: no connector.rk\n", dir)
+			continue
+		}
+		tested++
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "rangka connector test:", err)
 			code = 2
@@ -181,6 +188,10 @@ func cmdConnectorTest(args []string) int {
 			continue
 		}
 		printResult(w, res, quiet)
+	}
+	if tested == 0 {
+		fmt.Fprintln(os.Stderr, "rangka connector test: no folder with a connector.rk")
+		return 2
 	}
 	if asJSON {
 		enc := json.NewEncoder(w)
@@ -257,14 +268,19 @@ func cmdConnectorPack(args []string) int {
 	if fs.NArg() != 1 {
 		return sdkUsage(nil)
 	}
+	if dest == "" {
+		name, err := connkit.ArchiveName(fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "rangka connector pack:", err)
+			return 2
+		}
+		dest = name
+	}
 	var buf bytes.Buffer
-	m, notes, err := connkit.Pack(fs.Arg(0), &buf)
+	m, notes, err := connkit.Pack(fs.Arg(0), dest, &buf)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rangka connector pack:", err)
 		return 1
-	}
-	if dest == "" {
-		dest = m.Name + "-" + m.Version + ".tar.gz"
 	}
 	if err := os.WriteFile(dest, buf.Bytes(), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, "rangka connector pack:", err)

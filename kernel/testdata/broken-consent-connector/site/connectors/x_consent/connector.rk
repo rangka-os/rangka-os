@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0090 §3, broken: a company connector names a shared app.
+name: x_consent
+label: {id: Persetujuan perusahaan}
+version: 0.1.0
+hosts: [api.vendor.co, auth.vendor.co]
+auth:
+  type: oauth2
+  token_url: https://auth.vendor.co/token
+  consent:
+    app: google
+    authorize_url: https://auth.vendor.co/authorize
+    scopes: [read]
+  fields:
+    - {name: client_id, label: {id: Client ID}, required: false}
+    - {name: client_secret, label: {id: Client secret}, secret: true, required: false}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true, required: false}
+actions:
+  - name: me
+    label: {id: Saya}
+    request:
+      method: GET
+      url: https://api.vendor.co/me

@@ -1930,6 +1930,120 @@ def platform_env(name):
     return name == "DATABASE_URL" or name.startswith(PLATFORM_ENV_PREFIXES)
 
 
+CONSENT_RESERVED_PARAMS = ("response_type", "client_id", "redirect_uri", "state", "scope", "code_challenge", "code_challenge_method")
+CONSENT_FIELDS = ("client_id", "client_secret", "access_token", "refresh_token")
+
+
+def consent_hosts(c):
+    """kernel meta.ConsentHosts: hosts:, else experimental.hosts, lower case; and whether either is a list."""
+    raw = c.get("hosts")
+    if not isinstance(raw, list):
+        exp = c.get("experimental") if isinstance(c.get("experimental"), dict) else {}
+        raw = exp.get("hosts")
+    if not isinstance(raw, list):
+        return [], False
+    return [h.lower() for h in raw if isinstance(h, str)], True
+
+
+def check_consent(rep, p, cn, c):
+    """Contract 0090 §1 and §7: auth.consent on an oauth2 refresh-token connector, every consent URL on a declared
+    host, well-formed scopes, no kernel-owned parameter, the four OAuth fields optional (the credentials secret), and
+    no shared app for a company connector."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    cs = auth.get("consent")
+    if not isinstance(cs, dict):
+        return
+    if auth.get("type") != "oauth2":
+        rep.add("error", p, "auth/consent", "oauth_consent_invalid", "auth.consent needs auth.type: oauth2 (contract 0090 §1)")
+    if "grant" in auth and auth.get("grant") != "refresh_token":
+        rep.add("error", p, "auth/grant", "oauth_consent_invalid", f'auth.consent needs the refresh_token grant, not "{pystr(auth.get("grant"))}" (contract 0090 §1)')
+    au = cs.get("authorize_url") if isinstance(cs.get("authorize_url"), str) else ""
+    if "?" in au or "#" in au:
+        rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_invalid", "auth.consent.authorize_url has a query string or fragment: put parameters in auth.consent.params (contract 0090 §1)")
+    if "app" in cs and cn.startswith("x_"):
+        rep.add("error", p, "auth/consent/app", "oauth_consent_app", f'company connector "{cn}" cannot name auth.consent.app: a company connector uses the owner\'s own OAuth app (contract 0090 §3)')
+    fields, index = {}, {}
+    for i, f in enumerate(auth.get("fields") if isinstance(auth.get("fields"), list) else []):
+        if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] not in fields:
+            fields[f["name"]], index[f["name"]] = f, i
+    if au:
+        rest = au.split("://", 1)[1] if "://" in au else au
+        cut = min([rest.index(ch) for ch in "/?#" if ch in rest] or [len(rest)])
+        host_part, path = rest[:cut], rest[cut:]
+        if "{" in host_part:
+            rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_placeholder", "auth.consent.authorize_url has a placeholder in its host: write the vendor's host (contract 0090 §1)")
+        for m in re.finditer(r"\{([^{}]*)\}", path):
+            name = m.group(1)
+            f = fields.get(name[5:]) if name.startswith("auth.") else None
+            if f is None or f.get("secret") is True:
+                rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_placeholder", f"auth.consent.authorize_url placeholder {{{name}}} must be {{auth.<field>}} of a declared auth field that is not secret (contract 0090 §1)")
+    hosts, declared = consent_hosts(c)
+    if not declared:
+        rep.add("error", p, "auth/consent", "oauth_consent_host", f'connector "{cn}" declares auth.consent without hosts: list the authorize, token, userinfo and revoke hosts (contract 0090 §1)')
+    else:
+        ui = cs.get("userinfo") if isinstance(cs.get("userinfo"), dict) else {}
+        for where, name, raw in (("auth/token_url", "auth.token_url", auth.get("token_url")),
+                                 ("auth/consent/authorize_url", "auth.consent.authorize_url", cs.get("authorize_url")),
+                                 ("auth/consent/userinfo/url", "auth.consent.userinfo.url", ui.get("url")),
+                                 ("auth/consent/revoke_url", "auth.consent.revoke_url", cs.get("revoke_url"))):
+            if not isinstance(raw, str) or not raw:
+                continue
+            host = url_host(raw)
+            if "{" in host or host in hosts:
+                continue
+            rep.add("error", p, where, "oauth_consent_host", f'{name} sends the consent to {host}, which is not in hosts ({", ".join(hosts)}) (contract 0090 §1)')
+    sep = cs.get("scope_separator") if isinstance(cs.get("scope_separator"), str) and cs.get("scope_separator") else " "
+    seen = set()
+    for i, x in enumerate(cs.get("scopes") if isinstance(cs.get("scopes"), list) else []):
+        if not isinstance(x, str) or not x or any(ch in x for ch in " \t\r\n") or sep in x:
+            rep.add("error", p, f"auth/consent/scopes/{i}", "oauth_consent_scopes", f'auth.consent scope "{pystr(x)}" is empty or has whitespace or the separator (contract 0090 §1)')
+            continue
+        if x in seen:
+            rep.add("error", p, f"auth/consent/scopes/{i}", "oauth_consent_scopes", f'auth.consent scope "{x}" appears twice (contract 0090 §1)')
+        seen.add(x)
+    params = cs.get("params") if isinstance(cs.get("params"), dict) else {}
+    for k in sorted(params):
+        if k in CONSENT_RESERVED_PARAMS:
+            rep.add("error", p, f"auth/consent/params/{k}", "oauth_consent_params", f"auth.consent.params sets {k}, which the kernel sends itself (contract 0090 §1)")
+        elif isinstance(params[k], str) and "{" in params[k]:
+            rep.add("error", p, f"auth/consent/params/{k}", "oauth_consent_params", f"auth.consent.params.{k} has a placeholder: parameters are literal text (contract 0090 §1)")
+    for n in CONSENT_FIELDS:
+        f = fields.get(n)
+        if f is None:
+            rep.add("error", p, "auth/fields", "oauth_consent_fields", f'auth.consent needs auth field "{n}" (contract 0090 §1)')
+            continue
+        at = f"auth/fields/{index[n]}"
+        if f.get("required") is not False:
+            rep.add("error", p, at, "oauth_consent_fields", f'auth field "{n}" must be required: false: with a shared OAuth app the owner sets none of it (contract 0090 §1)')
+        if n != "client_id" and f.get("secret") is not True:
+            rep.add("error", p, at, "oauth_consent_fields", f'auth field "{n}" must be secret: true (contract 0090 §1)')
+    if cs.get("pkce") is False:
+        rep.add("warn", p, "auth/consent/pkce", "oauth_consent_no_pkce", "auth.consent.pkce is false: the code is not bound to this kernel; use it only for a vendor that refuses PKCE (contract 0090 §1)")
+
+
+def check_oauth_apps(rep, sysdoc, conns):
+    """Contract 0090 §3.2: system.rk oauth_apps client_secret is a ${VAR} reference, no value reads a platform
+    variable, and connectors: names connectors."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("oauth_apps"), dict):
+        return
+    p, apps = sysdoc[0], sysdoc[1]["oauth_apps"]
+    conns = conns or {}
+    for app in sorted(apps):
+        a = apps[app]
+        if not isinstance(a, dict):
+            continue
+        for key in ("client_id", "client_secret"):
+            ref = SECRET_REF.match(a[key]) if isinstance(a.get(key), str) else None
+            where = f"oauth_apps/{app}/{key}"
+            if ref and platform_env(ref.group(1)):
+                rep.add("error", p, where, "platform_env", f'oauth_apps.{app}.{key} reads ${{{ref.group(1)}}}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)')
+            elif key == "client_secret" and key in a and not ref:
+                rep.add("error", p, where, "secret_literal", f"oauth_apps.{app}.client_secret is secret: bind it to a ${{VAR}} reference, not a literal (contract 0090 §3.2)")
+        for i, x in enumerate(a.get("connectors") if isinstance(a.get("connectors"), list) else []):
+            if isinstance(x, str) and x not in conns:
+                rep.add("error", p, f"oauth_apps/{app}/connectors/{i}", "unknown_connector", f'"{x}" is not a connector{suggest(x, conns)}')
+
+
 def check_mail(rep, p, c):
     """Contract 0068 §1: a mail: action needs the connector's mail: block; mail.password is exactly {auth.<secret
     field>}, and no other value in mail: names a secret field. With mail.auth xoauth2 or oauthbearer (contract 0091)
@@ -2745,6 +2859,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_secret_hosts(rep, p, c)
             check_oauth_grants(rep, p, c)
             check_account_hosts(rep, p, cn, c)
+            check_consent(rep, p, cn, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
             check_request_bodies(rep, p, cn, c)
@@ -3507,6 +3622,7 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
     check_auth_upstream(rep, sdocs.get("system.rk"))
     check_two_factor_roles(rep, sdocs.get("system.rk"), apps)
     check_notify_email(rep, sdocs.get("system.rk"))
+    check_oauth_apps(rep, sdocs.get("system.rk"), conns)
     check_maps(rep, sdocs.get("system.rk"))
     themes = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("themes/")}
     layouts = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("layouts/")}

@@ -45,7 +45,8 @@ validate: build
 # the company connector sites (contract 0033: valid, and broken with every connector code), the host connector
 # sites (contract 0063: valid, and broken with both host connector codes), the connector tier and environment sites
 # (contract 0079: valid, and broken with every certification and environment code), the account host sites (contract
-# 0082: valid, and broken with every account host code), the broken apps copy,
+# 0082: valid, and broken with every account host code), the consent connector sites (contract 0090: valid, and broken
+# with every consent code), the broken apps copy,
 # the broken apps + broken site (overlays, theme contrast) + broken connectors, and the
 # contract 0001 layout (modules/ + apps/), valid and broken, print formats + letterheads, valid and broken, and
 # processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073), valid and broken, and connector field mappings (contract 0081), valid and broken.
@@ -63,6 +64,8 @@ compare-python: build
 	            "testdata/modules-apps/apps --site testdata/broken-connector-tiers/site --connectors testdata/broken-connector-tiers/connectors" \
 	            "testdata/modules-apps/apps --site testdata/account-hosts/site --connectors testdata/account-hosts/connectors" \
 	            "testdata/modules-apps/apps --site testdata/broken-account-hosts/site --connectors testdata/broken-account-hosts/connectors" \
+	            "testdata/modules-apps/apps --site testdata/consent-connector/site --connectors testdata/consent-connector/connectors" \
+	            "testdata/modules-apps/apps --site testdata/broken-consent-connector/site --connectors testdata/broken-consent-connector/connectors" \
 	            "$(APPS) --site testdata/rate-site --connectors $(CONN)" "$(APPS) --site testdata/theme-site --connectors $(CONN)" "$(APPS) --site testdata/broken-rate-site --connectors $(CONN)" \
 	            "testdata/broken-apps --site testdata/broken-site --connectors testdata/broken-connectors" \
 	            "testdata/order-page/apps --site testdata/order-page/site" "testdata/broken-order-page/apps --site testdata/broken-order-page/site" \

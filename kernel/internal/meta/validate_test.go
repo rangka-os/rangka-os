@@ -183,6 +183,24 @@ func TestHostConnectorValid(t *testing.T) {
 	}
 }
 
+// Connector OAuth consent (contract 0090 §7): every consent code, and secret_literal, platform_env and
+// unknown_connector in system.rk oauth_apps.
+func TestBrokenConsentConnectorMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-consent-connector.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-consent-connector/site", ConnectorsDir: "testdata/broken-consent-connector/connectors"})
+}
+
+// The valid consent fixture has only the pkce warning, and Consent reads auth.consent.
+func TestConsentConnectorValid(t *testing.T) {
+	reg, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/consent-connector/site", ConnectorsDir: "../../testdata/consent-connector/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	if rep.Print(&buf); len(rep.All()) != 1 || rep.All()[0].Code != "oauth_consent_no_pkce" {
+		t.Fatalf("expected only oauth_consent_no_pkce:\n%s", buf.String())
+	}
+	if cs := Consent(AsMap(reg.Connectors["sheets_demo"].Data)); cs == nil || cs["app"] != "google" {
+		t.Fatalf("Consent(sheets_demo) = %v", cs)
+	}
+}
+
 func TestHostPrivate(t *testing.T) {
 	for h, want := range map[string]bool{
 		"10.0.0.5": true, "127.0.0.1": true, "::1": true, "[::1]": true, "localhost": true, "app.localhost": true,

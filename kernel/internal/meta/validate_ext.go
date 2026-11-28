@@ -169,6 +169,7 @@ func (v *validator) more() {
 			v.secretHosts(d, c)
 			v.oauthGrants(d, c)
 			v.accountHosts(cn, d, c)
+			v.consent(cn, d, c)
 			v.pollTriggers(d, c)
 			v.mail(d, c)
 			v.requestBodies(cn, d, c)
@@ -471,6 +472,7 @@ func (v *validator) site(all map[string]vis) {
 	v.authUpstream()
 	v.twoFactorRoles()
 	v.notifyEmail()
+	v.oauthApps()
 	v.mapsSettings()
 	apps := v.reg.App
 	var appNames []string // apps and 0.4 units: what plans and config.apps name

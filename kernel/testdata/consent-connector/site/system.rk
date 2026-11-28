@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/system.json
+# Contract 0090 §3.2: the installation's OAuth apps. The client secret is a ${VAR} read with the secrets driver; a
+# public client leaves it out.
+db: {driver: postgres, url: '${DATABASE_URL}'}
+secrets: {driver: db}
+oauth_apps:
+  google:
+    client_id: 1234-abc.apps.googleusercontent.com
+    client_secret: '${GOOGLE_OAUTH_CLIENT_SECRET}'
+    connectors: [sheets_demo]
+  microsoft:
+    client_id: 0f1e2d3c-public-client

@@ -204,10 +204,75 @@ func WriteActions(c map[string]any) []string {
 			}
 			continue
 		}
+		if op, ok := am["sftp"].(string); ok { // contract 0093 §6: get and list read
+			if n, _ := am["name"].(string); n != "" && op != "get" && op != "list" {
+				out = append(out, n)
+			}
+			continue
+		}
+		if g := AsMap(AsMap(am["request"])["graphql"]); g != nil { // contract 0093 §4: a document without a mutation reads
+			q, _ := g["query"].(string)
+			if ops := GraphQLOperations(q); !ops["mutation"] && !ops["subscription"] {
+				continue
+			}
+		}
 		if m, _ := AsMap(am["request"])["method"].(string); strings.ToUpper(m) != "GET" {
 			if n, _ := am["name"].(string); n != "" {
 				out = append(out, n)
 			}
+		}
+	}
+	return out
+}
+
+// GraphQLOperations lists the operation keywords of a GraphQL document at its top level (query, mutation,
+// subscription; a bare selection set is a query). Comments and strings are skipped (contract 0093 §4); the scanner
+// is the same as graphql_operations in rangka_validate.py.
+func GraphQLOperations(doc string) map[string]bool {
+	out := map[string]bool{}
+	depth := 0
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' {
+				i++
+			}
+		case strings.HasPrefix(doc[i:], `"""`):
+			end := strings.Index(doc[i+3:], `"""`)
+			if end < 0 {
+				return out
+			}
+			i += end + 6
+		case c == '"':
+			i++
+			for i < len(doc) && doc[i] != '"' && doc[i] != '\n' {
+				if doc[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			i++
+		case c == '{' || c == '(' || c == '[':
+			if c == '{' && depth == 0 && len(out) == 0 {
+				out["query"] = true
+			}
+			depth++
+			i++
+		case c == '}' || c == ')' || c == ']':
+			depth--
+			i++
+		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			j := i
+			for j < len(doc) && (doc[j] == '_' || doc[j] >= 'a' && doc[j] <= 'z' || doc[j] >= 'A' && doc[j] <= 'Z' || doc[j] >= '0' && doc[j] <= '9') {
+				j++
+			}
+			if w := doc[i:j]; depth == 0 && (w == "query" || w == "mutation" || w == "subscription") {
+				out[w] = true
+			}
+			i = j
+		default:
+			i++
 		}
 	}
 	return out

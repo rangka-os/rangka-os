@@ -2,6 +2,7 @@ package meta
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -136,5 +137,44 @@ func TestMoneyTouchingForEach(t *testing.T) {
 		if got := moneyReg(conn, map[string]map[string]any{"f": c.f}, payModels).MoneyTouching("x_omilo"); got != c.want {
 			t.Errorf("%s: got %v want %v", name, got, c.want)
 		}
+	}
+}
+
+// Contract 0093 §4, §6: a GraphQL document without a mutation reads; sftp get and list read.
+func TestWriteActionsTransports(t *testing.T) {
+	for doc, want := range map[string]string{
+		"{shop {name}}":                          "query",
+		"query Q { orders { id } }":              "query",
+		"# mutation in a comment\nquery { a }":   "query",
+		`query { a(s: "mutation {") }`:           "query",
+		"query { mutation { x } }":               "query",
+		"mutation M($a: Int) { set(a: $a) }":     "mutation",
+		"fragment F on X { a } mutation { b }":   "mutation,query",
+		`query { a(s: """ mutation """) } `:      "query",
+		"subscription S { orderCreated { id } }": "subscription",
+	} {
+		ops := GraphQLOperations(doc)
+		got := []string{}
+		for _, k := range []string{"mutation", "query", "subscription"} {
+			if ops[k] {
+				got = append(got, k)
+			}
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%q: got %v, want %s", doc, got, want)
+		}
+	}
+	c := map[string]any{"actions": []any{
+		map[string]any{"name": "read_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "query { a }"}}},
+		map[string]any{"name": "write_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "mutation { a }"}}},
+		map[string]any{"name": "soap", "request": map[string]any{"method": "POST", "soap": map[string]any{"body": "<a/>"}}},
+		map[string]any{"name": "ls", "sftp": "list"},
+		map[string]any{"name": "fetch", "sftp": "get"},
+		map[string]any{"name": "up", "sftp": "put"},
+		map[string]any{"name": "mv", "sftp": "move"},
+		map[string]any{"name": "rm", "sftp": "delete"},
+	}}
+	if got := strings.Join(WriteActions(c), ","); got != "write_gql,soap,up,mv,rm" {
+		t.Fatalf("WriteActions: %s", got)
 	}
 }

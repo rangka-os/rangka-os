@@ -422,6 +422,63 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 		out.Body = body.rendered
 	}
+	if g := meta.AsMap(req["graphql"]); g != nil {
+		// GraphQL (contract 0093 §4): the query as written, the variables rendered like a JSON body
+		out.Body = graphqlBody(g, render)
+		setDefault(out.Headers, "Accept", "application/graphql-response+json, application/json")
+	}
+	if sp := meta.AsMap(req["soap"]); sp != nil {
+		// SOAP (contract 0093 §3): the kernel builds the envelope; the WS-Security password is put in here, never by
+		// a template
+		var creds *soapCreds
+		if ws := meta.AsMap(sp["security"]); ws != nil {
+			pw, _ := ws["password"].(string)
+			m := placeholder.FindStringSubmatch(pw)
+			field, isAuth := "", false
+			if m != nil && m[0] == pw {
+				field, isAuth = strings.CutPrefix(m[1], "auth.")
+			}
+			if !isAuth || !sec[field] {
+				return nil, fmt.Errorf("%w: soap.security.password of %s.%s must be {auth.<secret field>}", errSOAPBody, connector, action)
+			}
+			val, have, err := r.authValue(ctx, org, connector, field)
+			if err != nil {
+				return nil, err
+			}
+			if !have {
+				return nil, fmt.Errorf("%w: %s.%s is not set", ErrNeedsAuth, connector, field)
+			}
+			carries = true
+			scrub.Add(field, val)
+			user := ""
+			if u := template(ws["username"], false, lookup); u != nil {
+				user = fmt.Sprint(u)
+			}
+			creds = &soapCreds{username: user, password: val, kind: orDefault(meta.Str(ws, "password_type"), "text")}
+		}
+		if lookupErr == nil {
+			env, err := buildSOAP(sp, lookup, creds)
+			if err != nil {
+				return nil, err
+			}
+			out.Body = nil
+			out.BodyBytes = env.body
+			out.ContentType = env.contentType
+			for k := range out.Headers {
+				if strings.EqualFold(k, "SOAPAction") || strings.EqualFold(k, "Content-Type") {
+					delete(out.Headers, k)
+				}
+			}
+			if env.soapAction != "" {
+				out.Headers["SOAPAction"] = env.soapAction
+			}
+			setDefault(out.Headers, "Accept", env.accept)
+		}
+	} else if format, _ := responseSpec(a); format == "xml" {
+		setDefault(out.Headers, "Accept", "application/xml")
+	} else if format == "soap" {
+		setDefault(out.Headers, "Accept", "text/xml, application/soap+xml")
+	}
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
@@ -498,7 +555,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		}
 		return nil, fmt.Errorf("url %q does not render to an absolute URL", scrub.String(out.URL))
 	}
-	if body.present && out.Method != "GET" {
+	if body.present && out.BodyBytes == nil && out.Method != "GET" {
 		if err := r.encode(ctx, org, req, body, out); err != nil {
 			return nil, err
 		}
@@ -675,6 +732,22 @@ func (r *Resolver) renderBasic(ctx context.Context, org, connector string, c, sp
 		return "", fmt.Errorf("%w: the user name holds ':' or a control character, or the password a control character (%s)", ErrBasicInvalid, connector)
 	}
 	return base64.StdEncoding.EncodeToString([]byte(parts[0] + ":" + parts[1])), nil
+}
+
+// setDefault sets a header unless the action declares it (in any case).
+func setDefault(h map[string]string, name, value string) {
+	if _, ok := headerIn(h, name); !ok {
+		h[name] = value
+	}
+}
+
+func headerIn(h map[string]string, name string) (string, bool) {
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // missingAuth lists the auth fields the connector needs that are not set for the org: every required field, and the

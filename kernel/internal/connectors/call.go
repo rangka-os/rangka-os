@@ -72,6 +72,8 @@ type CallError struct {
 	Retryable bool
 	// Duration is how long the request took when one was sent (audited as duration_ms, contract 0080 §1)
 	Duration time.Duration
+	// Code is the audit code when it is not call_failed (soap_fault, graphql_error, response_xml: contract 0093)
+	Code string
 }
 
 func (e *CallError) Error() string { return e.Message }
@@ -177,14 +179,10 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	took := time.Since(start)
-	text := req.scrub.String(string(raw))
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, rt.fail(ctx, org, connector, action, req, &CallError{Status: resp.StatusCode, Retryable: retryable(a, resp.StatusCode),
-			Message: fmt.Sprintf("%s.%s: HTTP %d: %s", connector, action, resp.StatusCode, cut(text)), Duration: took})
-	}
-	var parsed any
-	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &parsed) != nil {
-		parsed = text
+	parsed, cerr := readAnswer(a, resp.StatusCode, raw, req.scrub, connector+"."+action)
+	if cerr != nil {
+		cerr.Duration = took
+		return nil, rt.fail(ctx, org, connector, action, req, cerr)
 	}
 	out := mapOutput(a, parsed, answerMeta(resp.StatusCode, resp.Header, resp.Request.URL))
 	out = req.scrub.Value(out).(map[string]any)
@@ -344,6 +342,51 @@ func MaxAttempts(a map[string]any) int {
 	return 1
 }
 
+// readAnswer reads a vendor's answer by the action's response: (contract 0093 §1): JSON (else the scrubbed text),
+// XML, or a SOAP envelope whose Fault fails the call; a GraphQL action's errors fail it too (§4). A non-2xx answer
+// is an error with its scrubbed text, as before, or the SOAP fault it carries.
+func readAnswer(a map[string]any, status int, raw []byte, scrub *Scrubber, name string) (any, *CallError) {
+	format, lists := responseSpec(a)
+	ok := status >= 200 && status <= 299
+	if format == "soap" && len(bytes.TrimSpace(raw)) > 0 {
+		body, fault, err := readSOAP(raw)
+		if fault != nil {
+			return nil, &CallError{Status: status, Code: "soap_fault", Retryable: fault.retryable(a), Message: scrub.String(fault.message())}
+		}
+		if ok {
+			if err != nil {
+				return nil, &CallError{Status: status, Code: "response_xml", Message: cut(scrub.String(name + ": " + err.Error()))}
+			}
+			return applyLists(body, lists), nil
+		}
+	}
+	text := scrub.String(string(raw))
+	if !ok {
+		return nil, &CallError{Status: status, Retryable: retryable(a, status), Message: fmt.Sprintf("%s: HTTP %d: %s", name, status, cut(text))}
+	}
+	switch format {
+	case "xml":
+		v, err := parseXML(raw)
+		if err != nil {
+			return nil, &CallError{Status: status, Code: "response_xml", Message: cut(scrub.String(name + ": " + err.Error()))}
+		}
+		return applyLists(v, lists), nil
+	case "soap": // an empty 2xx answer: nothing in Body
+		return map[string]any{}, nil
+	}
+	var parsed any
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &parsed) != nil {
+		parsed = text
+	}
+	if graphqlSpec(a) != nil {
+		if e := graphqlCheck(a, parsed, scrub); e != nil {
+			e.Status = status
+			return nil, e
+		}
+	}
+	return parsed, nil
+}
+
 func cut(s string) string {
 	if len(s) > maxStored {
 		return s[:maxStored] + "…"
@@ -433,6 +476,9 @@ func (rt *Runtime) fail(ctx context.Context, org, connector, action string, req 
 		code, permanent = "oauth2_token_unavailable", false
 	case errors.As(err, &ce):
 		permanent = !ce.Retryable
+		if ce.Code != "" {
+			code = ce.Code
+		}
 	}
 	data := map[string]any{"action": action, "code": code}
 	if req != nil && req.Host != "" {

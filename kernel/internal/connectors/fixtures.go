@@ -94,3 +94,19 @@ func evalMapping(spec, vars map[string]any) (map[string]any, map[string]error) {
 	}
 	return out, errs
 }
+
+// Masked is a copy of the request for display (`rangka connector test`): every secret value it carries, in each form
+// the scrubber knows (plain, base64, URL-encoded, a Basic header the kernel built), is replaced by [redacted:<field>].
+func (r *Rendered) Masked() *Rendered {
+	out := *r
+	out.URL = r.scrub.String(r.URL)
+	out.Headers = make(map[string]string, len(r.Headers))
+	for k, v := range r.Headers {
+		out.Headers[k] = r.scrub.String(v)
+	}
+	out.Body = r.scrub.Value(r.Body)
+	if r.BodyBytes != nil {
+		out.BodyBytes = []byte(r.scrub.String(string(r.BodyBytes)))
+	}
+	return &out
+}

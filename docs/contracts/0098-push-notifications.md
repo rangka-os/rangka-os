@@ -1,6 +1,6 @@
 # 0098: Push notifications (Web Push and FCM) with per-device subscriptions
 
-Status: proposed (28 Nov 2026) · Owner: rangka-os (kernel, web app) · Affects: operators (environment), app and site
+Status: proposed, built (28 Nov 2026; see "As built") · Owner: rangka-os (kernel, web app) · Affects: operators (environment), app and site
 flows (`notify` with `channel: push`), rangka-cloud (nothing changes: hosted push through the frame stays, 0074 §6),
 Omilo / native apps (FCM tokens) · Builds on: 0017 (platform variables, egress), 0066 (notices), 0074 §6 (the
 service worker's `push` view), 0010 (row-level security)
@@ -143,9 +143,9 @@ takes a user id, so nobody can target or read another person's devices.
   §2): **public addresses only**, whatever `RANGKA_CONNECTOR_EGRESS` says, with `RANGKA_CONNECTOR_EGRESS_ALLOW`
   still honoured. The check runs on the connection itself after DNS (a name that resolves to an internal address,
   or a redirect to one, is refused) and redirects are not followed.
-- On subscribe the kernel also refuses up front: a scheme other than `https`, user info, a fragment, an IP-literal
-  or `localhost` host, an endpoint over 1024 bytes, a host that resolves to a non-public address, and a host not in
-  the push-service list.
+- On subscribe the kernel also refuses up front: a scheme other than `https`, user info, a fragment, spaces or a
+  backslash, an endpoint over 1024 bytes, a host not in the push-service list, and a host with any address the
+  policy refuses (an IP literal is checked as its own address).
 - The list (`RANGKA_PUSH_ENDPOINT_HOSTS`): by default the browsers' push services, matched as the host or a
   subdomain: `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `push.services.mozilla.com`,
   `notify.windows.com`, `push.apple.com`. An operator can replace it (comma separated) or switch it off with `any`;
@@ -182,3 +182,50 @@ takes a user id, so nobody can target or read another person's devices.
 - App authors keep writing `channel: push`; it starts reaching phones where the operator configured push.
 - rangka-cloud may keep its own push through the frame; a hosted kernel with the variables set would also push
   directly to browsers that subscribe outside the frame.
+
+## As built (28 Nov 2026, branch feat/push-notifications)
+
+- `kernel/internal/push`: `Config`/`FromEnv` (the variables of §1), `Secret` (masks for every verb, `%#v`, JSON and
+  nesting; `Config`, `Service` and the VAPID and FCM holders print without keys), `Encrypt` (RFC 8291, tested
+  against the RFC's Appendix A vector: header, ciphertext and the user agent's decryption), the VAPID JWT (ES256,
+  r||s), the FCM service-account flow (RS256 assertion, token cached until a minute before expiry, one retry on
+  401), `Payload` (the truncation of §3, measured on the JSON so escaped characters count), `CheckEndpoint`,
+  `CheckToken` and `Service.Send` (the answers table of §3; 3 tries, 1 s and 2 s backoff with up to 25 % jitter,
+  `Retry-After` as seconds or an HTTP date, over 30 s ends the tries). Standard library only: no Web Push library
+  was added (`webpush-go` is MIT but sporadically maintained, and the code it would replace is small and now
+  vector-tested).
+- FCM `INVALID_ARGUMENT` deletes the token only when a field violation names `message.token` or the message mentions
+  "registration token"; other `INVALID_ARGUMENT` answers (a bad payload) count as refusals.
+- `connectors.Egress.Strict()` (the company-connector policy: public only, the platform allow-list kept) and
+  `Egress.Guard(client)`. Web Push uses `Strict().Guard` with redirects off; FCM uses the platform policy. An egress
+  refusal is final (no retry) and counts as a refusal of that device.
+- `rk_push_subscriptions` (§2) in `store/system.sql`; `store.SavePushSubscription` serialises a member's saves
+  with an advisory lock so two at once cannot pass the cap. The table has `org_id`, so it is in org and
+  whole-database backups like the other member tables: endpoints and browser keys are the browser's, not the
+  operator's credentials, and a restore on a kernel with other VAPID keys loses them after five refused sends.
+- Engine: `notify` with `channel: push` and push on (`Notices.Push` from the environment, `engine.PushSiteOn` from
+  `system.rk`) passes a tally to the notice; `op.notice` queues `notice_push` per newly told member (so the
+  0066 dedupe, read check, outlet narrowing and rate cap apply), at most `engine.PushMaxRecipients` = 50, the rest
+  counted in the step's `push_skipped`. A step whose notice has no valid kind or nobody to tell queues nothing
+  (`driver: push`, no `jobs`). Job attempts: 4.
+- Server: `newPush` builds the service at start and logs a transport that stays off and why; `runNoticePushJob`
+  sends to at most 4 devices at once; results update `last_used_at`, delete gone rows, count refusals
+  (`store.PushRemoveAfter` = 5). The job result is `{devices, sent, removed, refused, failed}`; audit data adds
+  `codes` (outcome:status-or-code counts) and never an endpoint, token, title or text. An all-gone job is not
+  audited (only cleanup happened).
+- API as §2, plus `ResetPushLimiter` for tests. The subscribe bucket is in process memory (as the portal's): under
+  several processes each has its own. The bucket is taken before the endpoint checks, so probing costs the same as
+  subscribing; the kind and label checks come first.
+- Status: `capabilities.notify.push` `{driver, ok, webpush, fcm, enabled, error?, endpoint_hosts ("any" or the
+  list), devices, sent_24h, failed_24h}`.
+- CLI: `rangka push keys`; `serve` registers `RANGKA_VAPID_PRIVATE_KEY` and `RANGKA_FCM_CREDENTIALS` values with the
+  log redactor (a credentials file's content is never logged; its path is redacted as a precaution).
+- Web: `pwa.js` native path (§5) with `vapidKey`, `subscriptionBody`, `deviceLabel` unit-tested; `api.js`
+  `pushInfo`, `pushSubscribe`, `pushRemove`; `shell.js` passes the api to `pwa.start`. A framed page keeps the
+  relay. `sw.js` unchanged apart from comments.
+- Not changed: `schema/0.5/system.json` (`notify.push` keeps `driver: fcm | log`, `project`, `credentials`; the last
+  two are never read and `serve` logs a warning when set), so the Go and Python validators are untouched.
+- Tests: `internal/push` (vector, round trip, VAPID verify, masking for every verb, config, truncation, endpoint
+  checks, Web Push and FCM against TLS fakes: retries, Retry-After, dead tokens, 401 refresh, egress refusal),
+  `internal/connectors` (`TestEgressStrictGuard`), `cmd/rangka` (`TestPushKeys`), `internal/server`
+  (`TestNotifyPushReachesDevices`, `TestPushDeviceIsolation`, `TestPushSubscribeChecks`, `TestPushNotConfigured`).

@@ -317,6 +317,12 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	if st, ok := fstore.(*files.S3); ok {
+		if err := claimFiles(ctx, db, st, cfg.Logf); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	e := engine.New(db, reg)
 	e.Now = cfg.Now
 	e.Log = logFor(logx.CompFlow)
@@ -624,6 +630,36 @@ func openFiles(ctx context.Context, cfg Config, reg *meta.Registry, logf func(st
 		return nil, fmt.Errorf("files: %w", err)
 	}
 	return l, nil
+}
+
+// claimFiles makes the bucket prefix this database's (contract 0097 §6, review 18.14a N1): its owner marker must
+// name this database's rk_installation id, or there is none yet and it is claimed now (an install from before
+// markers keeps working). A marker naming another database (a restored copy started with production's bucket)
+// stops the start unless RANGKA_S3_ADOPT=1. A store that does not answer is logged: the first upload or delete
+// claims it, and is refused if the prefix turns out to be another database's.
+func claimFiles(ctx context.Context, db *pg.Pool, st *files.S3, logf func(string, ...any)) error {
+	id, err := store.InstallationID(ctx, db)
+	if err != nil {
+		return fmt.Errorf("files: %w", err)
+	}
+	name, err := store.DatabaseName(ctx, db)
+	if err != nil {
+		return fmt.Errorf("files: %w", err)
+	}
+	adopt := files.AdoptFromEnv(os.Getenv)
+	st.SetOwner(files.Owner{ID: id, Database: name, Adopt: adopt, Override: files.EnvAdopt + "=1"})
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err = st.Claim(cctx)
+	switch {
+	case errors.Is(err, files.ErrForeignPrefix):
+		return err
+	case err != nil:
+		logf("files: could not check who owns %s (uploads and deletes check it first): %v", st.Root(), err)
+	case adopt:
+		logf("files: %s=1: %s now names this database as its owner; unset %s", files.EnvAdopt, st.Root(), files.EnvAdopt)
+	}
+	return nil
 }
 
 // FilesDriver is the attachments driver (contract 0097 §1): RANGKA_FILES_DRIVER, else local. system.rk files.driver:

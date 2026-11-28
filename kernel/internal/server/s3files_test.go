@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,9 +18,11 @@ import (
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3"
 	"github.com/rangka-os/rangka-os/kernel/internal/s3/s3test"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
@@ -249,5 +252,65 @@ func TestS3FilesStart(t *testing.T) {
 	t.Setenv("RANGKA_S3_ENDPOINT", "http://127.0.0.1:1")
 	if err := open(string(orig)); err != nil {
 		t.Fatalf("unreachable: %v", err)
+	}
+}
+
+// TestS3FilesOwner (review 18.14a N1): serve claims the prefix for its database at start (also one that already holds
+// blobs but no marker, an install from before markers), another database's start is refused, and RANGKA_S3_ADOPT=1
+// takes the prefix over.
+func TestS3FilesOwner(t *testing.T) {
+	srv := s3test.New(t, "rangka")
+	setS3Env(t, srv)
+	old := "files/kopi-senja/ab/ab" + strings.Repeat("0", 62)
+	srv.SetObject("rangka", old, []byte("from before markers"))
+	e := newEnv(t, false, nil)
+	ctx := context.Background()
+	id, err := store.InstallationID(ctx, e.s.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := func() files.Marker {
+		t.Helper()
+		o, ok := srv.Object("rangka", "files/"+files.OwnerKey)
+		if !ok {
+			t.Fatal("no owner marker")
+		}
+		var m files.Marker
+		if err := json.Unmarshal(o.Data, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := owner(); m.Installation != id || m.Database == "" {
+		t.Fatalf("marker %+v, installation %s", m, id)
+	}
+	if _, ok := srv.Object("rangka", old); !ok {
+		t.Fatal("the existing blob is gone")
+	}
+	// a copy of the database (another rk_installation) with production's bucket: refused at start
+	cfg := e.s.Cfg
+	cfg.DatabaseURL = testdb.New(t)
+	_, err = New(ctx, cfg)
+	if !errors.Is(err, files.ErrForeignPrefix) || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "RANGKA_S3_ADOPT=1") {
+		t.Fatalf("copy start: %v", err)
+	}
+	if m := owner(); m.Installation != id {
+		t.Fatal("the refused start changed the marker")
+	}
+	// adopt: the copy replaces production
+	t.Setenv("RANGKA_S3_ADOPT", "1")
+	var logged []string
+	cfg.Logf = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	s2, err := New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	id2, _ := store.InstallationID(ctx, s2.DB)
+	if m := owner(); m.Installation != id2 || id2 == id {
+		t.Fatalf("adopted marker %+v", m)
+	}
+	if !strings.Contains(strings.Join(logged, "\n"), "unset RANGKA_S3_ADOPT") {
+		t.Fatalf("no adopt notice: %v", logged)
 	}
 }

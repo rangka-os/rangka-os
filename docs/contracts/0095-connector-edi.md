@@ -67,10 +67,11 @@ syntax version 4. The release character makes the next character literal; a rele
 repetition position).
 
 **Character sets** (UNB S001 0001). `UNOA` (level A: `A-Z 0-9 space . , - ( ) / = ' + : ? ! " % & * ; < >`) and
-`UNOB` (printable ASCII) are checked byte by byte; `UNOC`...`UNOK` and `UNOL` are ISO 8859-1, -2, -5, -7, -3, -4, -6,
--8, -9, -15, decoded to UTF-8; `UNOW` and `UNOY` are UTF-8 and must be valid. `UNOX` (ISO 2022 code extension) is
-refused. Another identifier (`IATB` in the IATA example below) must be valid UTF-8. A character outside the set is
-`edi_charset`. Control characters (below 0x20, and 0x7F) are refused everywhere except CR/LF after a terminator.
+`UNOB` (level B: level A plus `a-z`) are checked character by character, strictly: lower case under `UNOA`, which
+some real traffic sends, is refused; `UNOC`...`UNOK` and `UNOL` are ISO 8859-1, -2, -5, -7, -3, -4, -6, -8, -9, -15,
+decoded to UTF-8; `UNOW` and `UNOY` are UTF-8 and must be valid; the IATA identifiers `IATA` and `IATB` (the example
+below) carry levels A and B. `UNOX` (ISO 2022 code extension) and any other identifier (a typo such as `UNOZ`) are
+refused rather than guessed. A character outside the set is `edi_charset`. Control characters (below 0x20, and 0x7F) are refused everywhere except CR/LF after a terminator.
 
 **X12.** The interchange starts with `ISA`, which is fixed width (106 characters): the element separator is the
 character after `ISA`, the component separator is ISA16 (position 105), the segment terminator the character after
@@ -86,9 +87,14 @@ refused, a follow-up). The envelope's mandatory values must be present: UNB synt
 recipient, date, time and control reference; UNH reference and type; ISA06/ISA08, ISA09, ISA10 and ISA13 as digits
 where the standard says so; GS01, GS04-GS06, GS08; ST01 and ST02. A separator inside an ISA value is refused.
 
-**Limits** (`edi_limit`): 8 MiB of input (the hook body is 1 MB anyway, 0017 §7), 100,000 segments, 10,000
-messages, 64 KiB per segment, 999 elements per segment, 99 components per element, 99 repetitions. The tree's depth
-is fixed by its shape. Parsing is one pass over the bytes, linear in the input.
+**Limits** (`edi_limit`): 8 MiB of input for a file (`edi.DefaultLimits`), 1 MiB for a webhook body and for
+`edi_parse` (`edi.TextLimits`, the hook body limit of 0017 §7 and the text-argument limit of 0087), 100,000
+segments, 10,000 messages, 64 KiB per segment, 512 elements per segment, 2,048 values (components) per segment, 99
+components per element, 99 repetitions; per interchange at most 200,000 elements and 400,000 values. Every limit is
+checked while tokenizing, before the value is kept, so the tree's memory is bounded whatever its shape (a file of
+segments holding hundreds of empty elements stops at the totals). The tree's depth is fixed by its shape. Parsing is
+one pass over the bytes, linear in the input. Render (and the CEL map form it reads) refuses a tree over the same
+limits, so whatever it writes reads back.
 
 **Errors** carry a code, the 1-based segment number, its tag and the byte offset: `edi_syntax: segment 7 (DTM) at
 byte 214: release character at the end of the input`. They never echo more than the tag of the input.
@@ -111,6 +117,11 @@ byte 214: release character at the end of the input`. They never echo more than 
 - X12 without groups gets one GS whose functional id comes from the first message type (`850 PO`, `855 PR`,
   `856 SH`, `810 IN`, `997 FA`, `846 IB`, `940 OW`, `945 SW`, `820 RA`, `204 SM`, `214 QM`; another type is
   `edi_render` unless the group is given).
+- A header's composites stay component lists: `version` (UNH S009 after the type, UNG S008) is written over the
+  header only when it differs from the header's own components, so an escaped `:` inside a component is kept as a
+  character. A tree built without a header segment splits `version` on `:`; a component holding a literal `:` needs
+  the header `segment`.
+- A message without a type is `edi_render`, whatever else it holds.
 - Rendering a parsed tree gives the input bytes back when its counts were right and its line breaks are the same
   after every segment (tested on every sample). A release character before a character that needs none is dropped.
   The fuzz test checks that whatever Parse accepts renders and parses back to the same tree.
@@ -145,6 +156,16 @@ a flow), so a CONTRL/997 with rejections is a follow-up. The ack is rendered and
 
 The helpers are pure. A model's field or rule may not call them (`flow_only_function`): devices compute model
 expressions offline with `engine.js`, which does not carry EDI.
+
+**Client filters and budgets.** A records list filter (`?filter=`, engine `matching`) is written by the client and
+runs on every row; the kernel refuses any `edi_*` call there (400 `filter: edi_parse() is not available in a list
+filter`), as 0087 does for `split()`. The helpers stay in connectors and flows, whose expressions come from reviewed
+files. When the CEL evaluation budget of 0088 lands, whichever branch merges second makes the helpers charge it:
+`edi_parse` costs its input size / 64 plus one step per element of the tree it builds, `edi_render` its output size
+/ 64, the query helpers one step per segment they walk; the list-filter refusal stays until a budgeted filter has
+been measured on a 1 MiB interchange. A 0081 mapping preview evaluates the mapping's own reviewed expressions, so
+the helpers are allowed there and charged by the same budget. A helper never panics: the shapes that did are render
+errors, and the helper boundary recovers any other as an evaluation error.
 
 ### 5. How EDI enters and leaves
 **Built now:**

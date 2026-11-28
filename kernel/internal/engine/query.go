@@ -123,6 +123,14 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 				return nil, badRequest("filter: split() is not available in a list filter (contract 0087)")
 			}
 		}
+		// a list filter is written by the client and runs on every row without an evaluation budget: the EDI
+		// helpers build a whole interchange tree from one text field, so they are refused here and stay
+		// available to connectors and flows (contract 0095 §4; the split() refusal of 0087 is the same rule)
+		for _, fn := range cel.FunctionNames(p) {
+			if cel.IsEDIFunction(fn) {
+				return nil, badRequest("filter: " + fn + "() is not available in a list filter (contract 0095)")
+			}
+		}
 		prog = p
 	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")

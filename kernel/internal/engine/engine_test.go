@@ -264,6 +264,16 @@ func TestDealRulesAndList(t *testing.T) {
 	if _, n, err := e.List(ctx, a, "deal", ListOpts{Filter: "sha256(stage) != '' && stage.indexOf('o') >= -1"}); err != nil || n == 0 {
 		t.Fatalf("text functions in a filter: %d %v", n, err)
 	}
+	// contract 0095 §4: a client list filter refuses the EDI helpers, wherever they sit in the expression
+	for _, f := range []string{"edi_parse(notes).messages.size() == 1", "notes != '' && [1].exists(x, edi_value({'tag': 'X', 'elements': [notes]}, 1) == 'a')"} {
+		if _, _, err := e.List(ctx, a, "deal", ListOpts{Filter: f}); err == nil || !strings.Contains(err.Error(), "is not available in a list filter") {
+			t.Fatalf("EDI helper in a filter %q: %v", f, err)
+		}
+	}
+	// a field or text merely named like one is not a call
+	if _, _, err := e.List(ctx, a, "deal", ListOpts{Filter: "stage != 'edi_parse('"}); err != nil {
+		t.Fatalf("text naming a helper: %v", err)
+	}
 }
 
 func TestConvertLead(t *testing.T) {

@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087: sign_invalid ({request.body} in the SigV4 region and service, which go into the Authorization header)
+name: sigv4_body_bad
+label: {id: SigV4 body bad}
+summary: {id: Isi permintaan di region dan service SigV4.}
+version: 1.0.0
+hosts: [sts.amazonaws.com]
+auth:
+  type: hmac
+  fields:
+    - {name: access_key_id, label: {id: Access key ID}}
+    - {name: secret_access_key, label: {id: Secret access key}, secret: true}
+  sign: {alg: aws-sigv4, service: '{request.body}', region: '{request.body}', key_id: access_key_id, key: secret_access_key}
+actions:
+  - name: ping
+    request: {method: GET, url: https://sts.amazonaws.com/}

@@ -211,7 +211,7 @@ func (v *validator) smallGaps(d *rk.Doc, c map[string]any, isSecret func(string)
 	auth := asMap(c["auth"])
 	sg, hasSign := auth["sign"].(map[string]any)
 	if hasSign {
-		for _, k := range []string{"headers", "value"} {
+		for _, k := range []string{"headers", "value", "region", "service"} {
 			for _, s := range stringsIn(sg[k]) {
 				if strings.Contains(s, "{request.body}") {
 					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("{request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.%s (contract 0087)", k))
@@ -232,10 +232,15 @@ func (v *validator) smallGaps(d *rk.Doc, c map[string]any, isSecret func(string)
 	if auth["type"] != "basic" {
 		v.rep.extra("error", d.Path, "auth/basic", "basic_invalid", fmt.Sprintf(`auth.basic goes with auth.type basic, not "%s" (contract 0087)`, pyStr(auth["type"])))
 	}
-	fields := map[string]bool{}
+	fields, settings := map[string]bool{}, map[string]bool{}
 	for _, x := range asList(auth["fields"]) {
 		if n, ok := asMap(x)["name"].(string); ok {
 			fields[n] = true
+		}
+	}
+	for _, x := range asList(c["settings"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			settings[n] = true
 		}
 	}
 	namedSecret := false
@@ -248,6 +253,8 @@ func (v *validator) smallGaps(d *rk.Doc, c map[string]any, isSecret func(string)
 				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.basic.%s: it takes {auth.<field>} and {settings.<field>} (contract 0087)`, ph, k))
 			case m[1] == "auth" && !fields[m[2]]:
 				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`auth.basic.%s names auth.%s, which is not an auth field (contract 0087)`, k, m[2]))
+			case m[1] == "settings" && !settings[m[2]]:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`auth.basic.%s names settings.%s, which is not a setting (contract 0087)`, k, m[2]))
 			case m[1] == "auth" && isSecret(m[2]):
 				namedSecret = true
 			}

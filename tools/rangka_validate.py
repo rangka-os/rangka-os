@@ -1404,7 +1404,7 @@ def check_small_gaps(rep, p, c, secret):
     auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
     sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
     if sg is not None:
-        for k in ("headers", "value"):
+        for k in ("headers", "value", "region", "service"):
             if any("{request.body}" in t for t in _strings(sg.get(k))):
                 rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"{{request.body}} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.{k} (contract 0087)")
     for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
@@ -1416,6 +1416,7 @@ def check_small_gaps(rep, p, c, secret):
     if auth.get("type") != "basic":
         rep.add("error", p, "auth/basic", "basic_invalid", f'auth.basic goes with auth.type basic, not "{pystr(auth.get("type"))}" (contract 0087)')
     fields = {f.get("name") for f in (auth.get("fields") if isinstance(auth.get("fields"), list) else []) if isinstance(f, dict) and isinstance(f.get("name"), str)}
+    settings = {x.get("name") for x in (c.get("settings") if isinstance(c.get("settings"), list) else []) if isinstance(x, dict) and isinstance(x.get("name"), str)}
     named_secret = False
     for k in ("username", "password"):
         tpl = bs.get(k) if isinstance(bs.get(k), str) else ""
@@ -1425,6 +1426,8 @@ def check_small_gaps(rep, p, c, secret):
                 rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f'unknown placeholder "{ph}" in auth.basic.{k}: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0087)')
             elif m.group(1) == "auth" and m.group(2) not in fields:
                 rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f"auth.basic.{k} names auth.{m.group(2)}, which is not an auth field (contract 0087)")
+            elif m.group(1) == "settings" and m.group(2) not in settings:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f"auth.basic.{k} names settings.{m.group(2)}, which is not a setting (contract 0087)")
             elif m.group(1) == "auth" and m.group(2) in secret:
                 named_secret = True
     if not named_secret:

@@ -287,7 +287,7 @@ catalogue or for a company (`x_<name>`) ([contract 0089](https://github.com/rang
 ```bash
 rangka connector new acme_pay --auth hmac --category payments     # acme_pay/ that validates and passes its fixtures
 rangka connector test acme_pay                                      # validate, fixtures, requests; exit 1 on a failure
-rangka connector test */ -q                                         # every connector of a folder, failures only
+rangka connector test */ -q                                         # every connector of a folder (others skipped)
 rangka connector pack acme_pay                                      # acme_pay-0.1.0.tar.gz
 rangka connector pack --verify acme_pay-0.1.0.tar.gz
 ```
@@ -309,13 +309,19 @@ rangka connector pack --verify acme_pay-0.1.0.tar.gz
     object per event.
   - Requests use `auth.<field>` for keys that are not secret, a declared host for a field that names the URL's host,
     and leave optional fields empty. `--auth <field>=<value>` sets one (repeat it for several).
+  - A request whose host comes from an auth field, in a connector that lists `experimental.hosts_needed`, is a
+    warning until the kernel supports account hosts (contract 0082); any other refused host fails.
+  - A name pinned to `null` excuses only an absent field; an expression that fails for another reason (a type
+    error, say) always fails.
   - `--fixture <file>` checks one fixture; `--json` prints the results, with what each fixture evaluated to; `-q`
-    prints failures and the summary only. Exit 0 when everything passes, 1 when a check fails, 2 for a usage error or
-    a folder without `connector.rk`.
+    prints failures and the summary only. Folders without `connector.rk` are skipped with a note. Exit 0 when
+    everything passes, 1 when a check fails, 2 for a usage error or when no folder has a `connector.rk`.
 - **`pack`** writes `<name>-<version>.tar.gz`: every file under `<name>/`, sorted, with fixed times and owners, and a
   manifest `rangka-connector.json` first (name, version, schema and the SHA-256 of each file). The same folder packs
   to the same bytes. It refuses a connector with validator errors, symlinks, and files that look like secrets
-  (`.env`, `*.pem`, `*.key`, `*.p12`, `id_rsa`, ...); `.git` and `__pycache__` are left out. `--verify` checks an
+  (`.env`, `*.pem`, `*.key`, `*.p12`, `id_rsa`, ...) or hold a private key (a PEM private key block, an OpenSSH key,
+  a PKCS#12 bundle), older archives in the folder, and an output path inside the folder (run it from the parent, or
+  pass `-o ../<file>`); `.git` and `__pycache__` are left out. `--verify` checks an
   archive against its manifest and validates the connector inside.
 
 ## Settings from the environment

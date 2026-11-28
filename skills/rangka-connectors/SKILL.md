@@ -93,6 +93,11 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
 - The authorization code flow (a person signing in at the vendor's page) cannot be drafted: the kernel cannot obtain
   that token (`auth_unsupported` in the spec summary). Tell the owner in plain words that this system needs a sign-in
   method Rangka does not support yet, keep it in `later`, and offer manual entry meanwhile.
+- A mailbox (read or send email) is never a company connector: use the catalogue's mail connectors (contract 0068).
+  Gmail, Google Workspace and Microsoft 365 mailboxes that refuse passwords need the catalogue's OAuth2 mailbox
+  connectors (`mail.auth: xoauth2`, contract 0091), which an `x_` connector cannot be. A mail error
+  `connector_needs_auth` after the server refused a fresh token (audit code `mail_oauth_refused`) means the owner must
+  connect the mailbox again with the mail scope, or turn IMAP, POP or SMTP AUTH on for that mailbox.
 - Do not put `requires:` in the change set (the schema has no such key: 422). The kernel lists the missing keys under
   `preview.requires` once you preview it; name them in the change-set summary so the owner sees what to fill in. Ask
   for the key where the owner enters it (the connector setup form), not in chat: it would sit in the conversation

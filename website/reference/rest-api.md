@@ -612,6 +612,13 @@ auth:
     - {name: expires_at, label: {id: Expires at}, required: false}
 ```
 
+A mail connector (contracts 0068, 0091) logs in with `mail.password` by default. With `mail.auth: xoauth2` or
+`oauthbearer` the connector is `auth.type: oauth2` and the kernel sends its `access_token` for `mail.username` over
+SASL (IMAP `AUTHENTICATE`, POP3 `AUTH`, SMTP `AUTH`), only over TLS. A refused login refreshes the token once and tries
+again; a second refusal drops the token, audits `connector.needs_auth` with code `mail_oauth_refused` and fails
+`connector_needs_auth`. The validator reports `mail_oauth_invalid` for a connector that is not oauth2, lacks a secret
+`access_token` or `mail.username`, or still sets `mail.password`.
+
 ## AI chat
 
 The embedded assistant Zafdoz (contract 0020). The kernel relays the chat to the rangka-ai sidecar set with

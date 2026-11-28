@@ -154,7 +154,7 @@ func Send(ctx context.Context, s Server, cred Credentials, from string, rcpts []
 		switch up := " " + strings.ToUpper(mechs) + " "; {
 		case cred.bearer():
 			if !strings.Contains(up, " "+cred.saslName()+" ") {
-				return fmt.Errorf("%w: %s does not offer %s (%s)", ErrAuth, s.Host, cred.saslName(), mechs)
+				return fmt.Errorf("%w: %s does not offer %s (%s)", ErrConfig, s.Host, cred.saslName(), mechs)
 			}
 			b, err := newBearer(cred, s)
 			if err != nil {

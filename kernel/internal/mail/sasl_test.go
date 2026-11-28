@@ -97,7 +97,7 @@ func TestIMAPOAuth(t *testing.T) {
 	// a server that does not offer the mechanism gets no token
 	s := mailtest.StartIMAP(t, c, false, oauthUser, "pw-12345")
 	_, err := mail.FetchIMAP(ctx, mail.Server{Host: "127.0.0.1", Port: s.Port, Security: "tls"}, bearer(mail.MechXOAUTH2, goodToken), mail.IMAPRequest{Baseline: true}, mail.Options{TLS: c.Client})
-	if !errors.Is(err, mail.ErrAuth) || !strings.Contains(err.Error(), "XOAUTH2") {
+	if !errors.Is(err, mail.ErrConfig) || !strings.Contains(err.Error(), "XOAUTH2") {
 		t.Fatalf("no AUTH=XOAUTH2: %v", err)
 	}
 }
@@ -193,7 +193,7 @@ func TestSMTPOAuth(t *testing.T) {
 	// a server that does not offer the mechanism gets no token; nor does one that does not offer STARTTLS
 	s := mailtest.StartSMTP(t, c, false, oauthUser, "pw-12345", nil)
 	err := mail.Send(ctx, mail.Server{Host: "127.0.0.1", Port: s.Port, Security: "tls"}, bearer(mail.MechXOAUTH2, goodToken), oauthUser, []string{"a@b.id"}, msg, mail.Options{TLS: c.Client})
-	if !errors.Is(err, mail.ErrAuth) || !strings.Contains(err.Error(), "XOAUTH2") || len(s.SASL()) != 0 {
+	if !errors.Is(err, mail.ErrConfig) || !strings.Contains(err.Error(), "XOAUTH2") || len(s.SASL()) != 0 {
 		t.Fatalf("no XOAUTH2: %v", err)
 	}
 	plain := mailtest.StartSMTP(t, c, true, oauthUser, "pw-12345", func(s *mailtest.SMTP) { s.OAuth, s.NoStartTLS = true, true })

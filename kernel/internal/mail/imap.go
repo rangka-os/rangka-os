@@ -164,7 +164,8 @@ func FetchIMAP(ctx context.Context, s Server, cred Credentials, req IMAPRequest,
 }
 
 // imapLogin is LOGIN with a password, or AUTHENTICATE XOAUTH2 / OAUTHBEARER with a token (contract 0091 §2): the
-// server must offer the mechanism, else the token is not sent. A refusal is ErrAuth.
+// server must offer the mechanism, else the token is not sent (ErrConfig: the token is not the problem). A refusal
+// is ErrAuth.
 func imapLogin(c *imapclient.Client, s Server, cred Credentials) error {
 	if !cred.bearer() {
 		if err := c.Login(cred.Username, cred.Password).Wait(); err != nil {
@@ -181,7 +182,7 @@ func imapLogin(c *imapclient.Client, s Server, cred Credentials) error {
 		return err
 	}
 	if !c.Caps().Has(imap.Cap("AUTH=" + cred.saslName())) {
-		return fmt.Errorf("%w: %s does not offer AUTH=%s", ErrAuth, s.Host, cred.saslName())
+		return fmt.Errorf("%w: %s does not offer AUTH=%s", ErrConfig, s.Host, cred.saslName())
 	}
 	if err := c.Authenticate(b); err != nil {
 		var ie *imap.Error

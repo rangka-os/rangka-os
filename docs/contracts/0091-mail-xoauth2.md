@@ -66,10 +66,10 @@ base64-encoded:
 
 - **IMAP**: `AUTHENTICATE XOAUTH2 <base64>` when the server offers `SASL-IR`, else `AUTHENTICATE XOAUTH2` and the
   response after the server's `+`. The server must offer `AUTH=XOAUTH2` (or `AUTH=OAUTHBEARER`); otherwise the login
-  fails `mail_auth` without sending the token.
+  fails `mail_config` without sending the token (not retried, the token is kept: the server, not the token, is wrong).
 - **POP3**: `AUTH XOAUTH2`, then the response after the server's `+` (RFC 5034; no initial response on the command
   line, which Microsoft wants and the 255-octet line limit needs).
-- **SMTP**: `AUTH XOAUTH2 <base64>`. The `EHLO` answer must list the mechanism in `AUTH`; otherwise `mail_auth`
+- **SMTP**: `AUTH XOAUTH2 <base64>`. The `EHLO` answer must list the mechanism in `AUTH`; otherwise `mail_config`
   without sending the token.
 - A refusal comes as a continuation carrying a base64 JSON status (Google:
   `{"status":"400","schemes":"Bearer","scope":"https://mail.google.com/"}`) followed by a final refusal. The kernel
@@ -105,7 +105,8 @@ base64-encoded:
 - Egress (0017 §5, 0068 §4) applies unchanged.
 
 ### 5. Errors
-0068 §5 plus: `mail_config` for a `mail.auth` the kernel cannot use (§1), and `connector_needs_auth` for an unset
+0068 §5 plus: `mail_config` for a `mail.auth` the kernel cannot use (§1) or a server that does not offer the
+mechanism (§2), and `connector_needs_auth` for an unset
 access token or user name, a failed refresh, and a second refusal (§3). Audit codes: `oauth2_refresh_failed` (0017),
 `mail_oauth_refused` (new).
 

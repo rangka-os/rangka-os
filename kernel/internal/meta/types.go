@@ -19,10 +19,10 @@ var SystemFields = map[string]bool{"name": true, "status": true, "created_by": t
 
 // Methods of the CEL dialect (rangka_validate.py METHODS): the macros (cel parse.go macro()) and what cel
 // eval.go method() runs. Keep the three in step.
-var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"}
+var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"}
 
 // Functions of the CEL dialect (rangka_validate.py FUNCTIONS).
-var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
+var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query"}
 
 // Globals readable in expressions (org and tax: contract 0010 §8).
 var Globals = map[string]bool{"user": true, "org": true, "tax": true, "true": true, "false": true, "null": true, "event": true}

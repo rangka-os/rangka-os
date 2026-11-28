@@ -1459,6 +1459,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		}
 		return best, nil
 	}
+	if out, ok, err := textFunc(n.Fn, args); ok {
+		return out, err
+	}
 	return nil, errf("unknown function %s()", n.Fn)
 }
 
@@ -1570,6 +1573,11 @@ func method(name string, t any, args []any) (any, error) {
 		return join(t, args)
 	}
 	s, isStr := t.(string)
+	if isStr {
+		if out, ok, err := textMethod(name, s, args); ok {
+			return out, err
+		}
+	}
 	if isStr && len(args) == 1 {
 		a, ok := Unwrap(args[0]).(string)
 		if !ok {

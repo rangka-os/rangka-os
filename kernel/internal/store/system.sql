@@ -1080,3 +1080,29 @@ create table if not exists rk_scim_users (
   primary key (org_id, user_id)
 );
 create unique index if not exists rk_scim_users_name on rk_scim_users (org_id, lower(user_name));
+-- a member's devices for push notifications (contract 0098 §2): Web Push subscriptions (endpoint, p256dh, auth) and
+-- FCM registration tokens (endpoint holds the token). Scoped to the membership: removing the member or the user
+-- removes them. key_hash = sha256(endpoint): the same browser in the same org is one row, whoever subscribed it last.
+create table if not exists rk_push_subscriptions (
+  id           text primary key,              -- psh_<random>
+  org_id       text not null,
+  user_id      bigint not null,
+  kind         text not null check (kind in ('webpush', 'fcm')),
+  endpoint     text not null,
+  key_hash     text not null,
+  p256dh       bytea,
+  auth         bytea,
+  platform     text not null default 'web',
+  label        text not null default '',
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz,
+  failures     int not null default 0,
+  last_error   text not null default '',
+  foreign key (org_id, user_id) references rk_members (org_id, user_id) on delete cascade,
+  unique (org_id, key_hash)
+);
+create index if not exists rk_push_subscriptions_user_idx on rk_push_subscriptions (org_id, user_id);
+alter table rk_push_subscriptions enable row level security;
+alter table rk_push_subscriptions force row level security;
+drop policy if exists rk_org on rk_push_subscriptions;
+create policy rk_org on rk_push_subscriptions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

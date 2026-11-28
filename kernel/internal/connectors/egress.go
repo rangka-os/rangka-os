@@ -30,6 +30,9 @@ var ErrEgressRefused = errors.New("egress_refused")
 type Egress struct {
 	Public bool
 	Allow  []*net.IPNet
+	// Private is RANGKA_CONNECTOR_PRIVATE_NETS: networks the db: and mqtt: connections of company connectors whose
+	// block says network: private may reach (contract 0094 §3); HTTP, mail and SFTP never use it
+	Private []*net.IPNet
 	// lookup replaces DNS for names (tests); the resolved address is still checked on the connection
 	lookup func(ctx context.Context, host string) ([]string, error)
 }
@@ -55,6 +58,11 @@ func EgressFromEnv(getenv func(string) string) (Egress, error) {
 		}
 		e.Allow = append(e.Allow, n)
 	}
+	p, err := ParsePrivateNets(getenv("RANGKA_CONNECTOR_PRIVATE_NETS"))
+	if err != nil {
+		return e, err
+	}
+	e.Private = p
 	return e, nil
 }
 
@@ -207,5 +215,5 @@ func (e Egress) Transport() http.RoundTripper {
 // forCompany is the policy for a company connector (contract 0033 §2): always public addresses only, whatever the
 // platform's RANGKA_CONNECTOR_EGRESS says, with the platform's allow-list (RANGKA_CONNECTOR_EGRESS_ALLOW) still honoured.
 func (e Egress) forCompany() Egress {
-	return Egress{Public: true, Allow: e.Allow, lookup: e.lookup}
+	return Egress{Public: true, Allow: e.Allow, Private: e.Private, lookup: e.lookup}
 }

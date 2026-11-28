@@ -241,6 +241,13 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(egress.Private) > 0 { // contract 0094 §3: the operator's allowance is logged at every start
+		nets := make([]string, len(egress.Private))
+		for i, n := range egress.Private {
+			nets[i] = n.String()
+		}
+		cfg.Logf("connectors: company db: and mqtt: connectors with network: private may reach %s (RANGKA_CONNECTOR_PRIVATE_NETS)", strings.Join(nets, ", "))
+	}
 	var upstreamHTTP *http.Client
 	if t := egress.Transport(); t != nil {
 		upstreamHTTP = &http.Client{Transport: t}
@@ -675,6 +682,9 @@ func (s *Server) Start(ctx context.Context) {
 	go func() { defer s.wg.Done(); s.expireSandboxes(ctx) }()
 	go func() { defer s.wg.Done(); s.repairMemberRecords(ctx) }()
 	s.Queue.Start(ctx)
+	// MQTT subscriptions live as long as the server (contract 0094 §2.4)
+	s.Connectors.StartSubscriptions(ctx)
+	s.Connectors.SetSubscriptions(s.Cfg.Org, connectors.Subscriptions(s.Engine.Reg()))
 }
 
 // expireSandboxes deletes a ruang coba unused for sandbox.IdleDays (contract 0052 §1), at start and every hour.
@@ -907,6 +917,7 @@ func (s *Server) Reload(ctx context.Context) error {
 	s.Sched.SetStagger(time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second)
 	s.Sched.SetFlows(reg, s.Cfg.Org)
 	s.Sched.SetPolls(s.Cfg.Org, pollSpecs(reg))
+	s.Connectors.SetSubscriptions(s.Cfg.Org, connectors.Subscriptions(reg))
 	s.Cfg.Logf("metadata reloaded: %d models, %d dashboards", len(reg.Models), len(reg.Dashboards))
 	return nil
 }

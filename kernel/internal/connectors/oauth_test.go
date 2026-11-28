@@ -173,7 +173,7 @@ const ccFields = `  fields:
 
 func auditText(t *testing.T, rt *Runtime) string {
 	t.Helper()
-	res, err := rt.DB.Query(context.Background(), "select kind || ' ' || summary || ' ' || coalesce(data::text, '') from rk_audit")
+	res, err := rt.DB.Query(context.Background(), "select kind || ' ' || summary || ' ' || coalesce(data::text, '') from rk_audit order by id")
 	if err != nil {
 		t.Fatal(err)
 	}

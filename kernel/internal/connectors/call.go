@@ -58,6 +58,8 @@ type Runtime struct {
 	flights sync.Map
 	// Apps is the OAuth app registry's environment (contract 0090 §3): installation apps and the host.
 	Apps OAuthApps
+	// subs are the MQTT subscriptions the kernel keeps open (contract 0094 §2.4)
+	subs subs
 }
 
 // maxResponse is how much of a vendor's answer the kernel reads; stored responses are cut to 4 KB after scrubbing.
@@ -157,6 +159,12 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	}
 	if sftpOp(a) != "" { // an sftp action (contract 0093 §6)
 		return rt.callSFTP(ctx, org, connector, action, c, a, input)
+	}
+	if dbOp(a) != nil { // a database read (contract 0094 §1)
+		return rt.callDB(ctx, org, connector, action, c, a, input)
+	}
+	if mqttOp(a) != nil { // an MQTT publish (contract 0094 §2.2)
+		return rt.callMQTT(ctx, org, connector, action, c, a, input)
 	}
 	oauth := meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2"
 	var req *Rendered

@@ -46,10 +46,12 @@ func EmitChecked(spec map[string]any, body, itemValue any, scope, extra map[stri
 		return map[string]any{"item": itemValue}, nil
 	}
 	vars := map[string]any{"body": body}
-	for k, v := range extra {
+	for k, v := range meta.AsMap(body) {
 		vars[k] = v
 	}
-	for k, v := range meta.AsMap(body) {
+	// the kernel's own variables (an each: item, confirmed, an MQTT topic, the request's headers) win over a body key
+	// of the same name, so a sender cannot pose as them (contract 0094 §2.3)
+	for k, v := range extra {
 		vars[k] = v
 	}
 	for k, v := range scope {

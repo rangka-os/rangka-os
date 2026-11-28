@@ -11,9 +11,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
@@ -267,6 +269,20 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			return nil, err
 		}
 		return &Rendered{Method: "SFTP", URL: setup.addr(), Headers: map[string]string{}, Secret: true, Host: setup.host, scrub: setup.scrub}, nil
+	}
+	if dbOp(a) != nil { // a database read (contract 0094 §1): the server and the password, checked as Call will use them
+		s, err := r.renderDB(ctx, org, connector, c)
+		if err != nil {
+			return nil, err
+		}
+		return &Rendered{Method: "DB", URL: net.JoinHostPort(s.host, strconv.Itoa(s.port)), Headers: map[string]string{}, Secret: true, Host: s.host, scrub: s.scrub}, nil
+	}
+	if mqttOp(a) != nil { // an MQTT publish (contract 0094 §2.2)
+		s, err := r.renderMQTT(ctx, org, connector, c)
+		if err != nil {
+			return nil, err
+		}
+		return &Rendered{Method: "MQTT", URL: net.JoinHostPort(s.host, strconv.Itoa(s.port)), Headers: map[string]string{}, Secret: true, Host: s.host, scrub: s.scrub}, nil
 	}
 	req := meta.AsMap(a["request"])
 	set := settings(c)

@@ -152,7 +152,7 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	}
 	// 8. the record uids the archive did not have, after the verify (it checks the rows as archived); a backfill that
 	// cannot finish here is finished by the restored kernel at start
-	_, _, _ = store.BackfillRIDs(pg.WithOrg(ctx, ""), db, time.Now().Add(time.Hour))
+	_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute)
 	return m, nil
 }
 

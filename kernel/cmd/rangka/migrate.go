@@ -56,10 +56,15 @@ func cmdMigrate(args []string) int {
 			return fail(err)
 		}
 		// the record uids of rows from before contract 0101, in batches with the tables online (serve does it too)
-		if _, n, err := store.BackfillRIDs(pg.WithOrg(ctx, ""), db, time.Now().Add(24*time.Hour)); err != nil {
+		done, n, err := store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, time.Hour)
+		if err != nil {
 			return fail(err)
-		} else if n > 0 {
+		}
+		if n > 0 {
 			fmt.Printf("-- %d record uids filled\n", n)
+		}
+		if !done {
+			fmt.Println("-- some record uids are still empty (rows held, or a large table): rangka serve finishes them")
 		}
 	}
 	printSteps(res.Steps, res.Refused)

@@ -63,3 +63,11 @@ test("passwordProblem: length in characters, then the two copies", () => {
   assert.strictEqual(A.passwordProblem("kata-sandi-panjang", "kata-sandi-panjang", 12), "");
   assert.strictEqual(A.passwordProblem("dua-belas-12", undefined), "");
 });
+
+test("secondStepOf reads the step of a 401 two_factor_required (a session held for its second step)", () => {
+  assert.strictEqual(A.secondStepOf({ error: { code: "two_factor_required", step: "two_factor_enrol" } }), "two_factor_enrol");
+  assert.strictEqual(A.secondStepOf({ error: { code: "two_factor_required", step: "two_factor" } }), "two_factor");
+  assert.strictEqual(A.secondStepOf({ error: { code: "unauthenticated" } }), "");
+  assert.strictEqual(A.secondStepOf({ error: { code: "two_factor_required", step: "nope" } }), "");
+  assert.strictEqual(A.secondStepOf(null), "");
+});

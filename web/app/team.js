@@ -303,8 +303,11 @@
       if (securing) return;
       setSecuring(true);
       var call = kind === "unlock" ? ctx.api.unlockMember(m.user_id) : ctx.api.resetMemberTwoFactor(m.user_id);
-      call.then(function () {
-        setSecuring(false); setDialog(null); reload();
+      call.then(function (b) {
+        setSecuring(false); reload();
+        // the one-time enrolment code the person needs to enrol again (contract 0100 §3): shown once, handed over by the owner
+        if (kind === "reset" && b && b.enrol_code) { setDialog({ kind: "enrolCode", member: m, code: b.enrol_code }); return; }
+        setDialog(null);
         ctx.toast("ok", kind === "unlock" ? "Akses masuk " + (m.full_name || m.email) + " dibuka" : "Verifikasi dua langkah " + (m.full_name || m.email) + " direset",
           kind === "unlock" ? "Dia bisa mencoba masuk lagi sekarang." : "Dia diberi tahu dan perlu mengaktifkannya lagi kalau perannya wajib.");
       }, function (e) { setSecuring(false); setDialog(null); ctx.toast("bad", "Tidak bisa menyimpan", errText(e)); });
@@ -355,6 +358,12 @@
         onClose: function () { if (!securing) setDialog(null); }, onConfirm: function () { secure(dialog.kind, sm); } },
         unlock ? "Akunnya dikunci sementara karena banyak percobaan masuk yang gagal. Buka hanya kalau kamu yakin itu dia sendiri."
           : "Kode dari HP-nya tidak berlaku lagi dan semua sesinya diakhiri. Lakukan hanya kalau dia memintanya, misalnya HP-nya hilang.");
+    } else if (dialog && dialog.kind === "enrolCode") {
+      var em = dialog.member;
+      dlg = h(R.Dialog, { title: "Kode aktivasi untuk " + (em.full_name || em.email), onClose: function () { setDialog(null); },
+        footer: [h(R.Button, { key: "ok", variant: "primary", onClick: function () { setDialog(null); } }, "Selesai")] },
+        h("p", null, "Berikan kode ini langsung kepadanya, misalnya bertatap muka atau lewat telepon. Dia memerlukannya untuk mengaktifkan verifikasi dua langkah lagi. Berlaku 72 jam, sekali pakai, dan tidak ditampilkan lagi."),
+        h("p", { className: "ap-enrol-secret" }, h("code", { "data-enrol-code": dialog.code }, dialog.code)));
     } else if (dialog && dialog.kind === "link") {
       dlg = h(LinkDialog, { ctx: ctx, name: dialog.name, link: dialog.link, onClose: function () { setDialog(null); } });
     }

@@ -2,14 +2,32 @@ package server
 
 import (
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
 const (
 	evilOrigin    = "https://evil.kopi.example"    // a sibling host under the same registrable domain
 	consoleOrigin = "https://console.kopi.example" // an origin the operator lists in RANGKA_CORS_ORIGINS
 )
+
+// newCatalogueEnv is newEnv from this repo's v0 catalogue alone (no sibling rangka-connectors checkout), so the
+// CORS tests run wherever a database is set and never skip for a missing sibling.
+func newCatalogueEnv(t *testing.T, devOpen bool) *env {
+	t.Helper()
+	return newEnvWith(t, devOpen, func(dir string) (string, string) {
+		for _, p := range []string{testdb.Catalogue("apps"), testdb.Catalogue("fixtures"), testdb.Catalogue("sites")} {
+			if out, err := exec.Command("cp", "-r", p, filepath.Join(dir, filepath.Base(p))).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		}
+		return filepath.Join(dir, "apps"), filepath.Join(dir, "sites", "kopi-senja")
+	})
+}
 
 // from sends the request with these headers (Origin, Sec-Fetch-Site) and the env's own credential.
 func (e *env) from(hdr map[string]string, status int, method, path string, body any) *resp {
@@ -56,7 +74,7 @@ func wantVaryOrigin(t *testing.T, r *resp, what string) {
 // headers the browser just cannot read the answer).
 func TestCORSAllowList(t *testing.T) {
 	t.Setenv("RANGKA_CORS_ORIGINS", consoleOrigin+", https://nope/*")
-	e := newEnv(t, false, nil)
+	e := newCatalogueEnv(t, false)
 	e.login()
 
 	// a sibling origin: the read is answered (the server cannot stop the request) but carries no CORS headers
@@ -110,21 +128,32 @@ func TestCORSAllowList(t *testing.T) {
 }
 
 // --dev-open answers without a credential, so it must not widen CORS: a foreign origin gets no CORS headers and
-// its writes are refused; the kernel's own origin still works.
+// its writes are refused; the kernel's own origin still works; a Host that is not local is refused.
 func TestCORSDevOpen(t *testing.T) {
 	t.Setenv("RANGKA_CORS_ORIGINS", "")
-	e := newEnv(t, true, nil)
+	e := newCatalogueEnv(t, true)
 	noCORS(t, e.from(map[string]string{"Origin": "http://localhost:5173"}, 200, "GET", "/api/v1/meta", nil), "dev-open GET")
 	e.from(map[string]string{"Origin": "http://localhost:5173"}, 403, "POST", "/api/v1/notices/read", nil)
 	e.from(map[string]string{"Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST"}, 403, "OPTIONS", "/mcp", nil)
 	e.from(map[string]string{"Origin": e.ts.URL, "Sec-Fetch-Site": "same-origin"}, 200, "POST", "/api/v1/notices/read", nil)
+	// DNS rebinding: a name that is not localhost, loopback or the issuer's host gets nothing, not even a read
+	req, _ := http.NewRequest("GET", e.ts.URL+"/api/v1/meta", nil)
+	req.Host = "rebind.attacker.example"
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 403 {
+		t.Fatalf("dev-open with a rebinding Host = %d, want 403", res.StatusCode)
+	}
 }
 
 // The OpenID endpoints public clients call from browsers answer any origin with "*" and no credentials; the
 // token endpoint reads no cookie, so a foreign origin's post reaches it (and fails on its own terms).
 func TestCORSOAuthPublic(t *testing.T) {
 	t.Setenv("RANGKA_CORS_ORIGINS", "")
-	e := newEnv(t, false, nil)
+	e := newCatalogueEnv(t, false)
 	e.login()
 	for _, p := range []string{"/.well-known/openid-configuration", "/oauth/jwks"} {
 		r := e.from(map[string]string{"Origin": evilOrigin}, 200, "GET", p, nil)

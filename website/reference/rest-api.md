@@ -399,7 +399,9 @@ suffix matches, so a sibling host under the same domain is not allowed unless it
   `Sec-Fetch-Site`, so does an `Origin` that names the requested host, or the `X-Forwarded-Host` of a
   `RANGKA_TRUSTED_PROXIES` proxy). A request with neither header (curl, servers) is not affected. Bearer requests,
   signed webhooks under `/hooks/`, customer portal routes under `/p/`, `/oauth/token` and `/_rangka/` are exempt.
-- `--dev-open` does not widen any of this.
+- `--dev-open` does not widen any of this. It also answers only a `Host` that is `localhost`, `*.localhost`, a
+  loopback address or the host of `auth.issuer` (`403 host_not_allowed` otherwise), so a DNS-rebinding page cannot
+  act as the owner. To reach a dev-open kernel by another name or a LAN address, set `auth.issuer` to it.
 
 The CRM app's own endpoints, generated from its models with examples, are in the
 [CRM API reference](/api/crm/index.html).

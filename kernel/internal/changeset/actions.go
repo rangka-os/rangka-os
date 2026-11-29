@@ -976,6 +976,10 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 		}
 		return cs, err
 	}
+	if next, ok := files["config.rk"]; ok { // contract 0101 §10: who moved the history retention, old → new
+		// the change is applied and its changeset.applied entry written: a failed extra entry does not undo it
+		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, prev["config.rk"], next)
+	}
 	return cs, nil
 }
 

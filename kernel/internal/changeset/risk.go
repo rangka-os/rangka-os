@@ -208,6 +208,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 }
 
 func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[string]any) map[string]bool) {
+	assessRetention(a, old, nw) // contract 0101 §10: a lower retention erases history
 	changed := changedKeys(old, nw)
 	if len(changed) == 0 {
 		a.raise("low", "config.rk unchanged")

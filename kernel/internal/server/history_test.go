@@ -174,3 +174,44 @@ func TestCounterHistoryOverhead(t *testing.T) {
 		t.Fatalf("record history adds %.1f%% to the counter path (limit 10%%)", overhead)
 	}
 }
+
+// N3: erasing a record's history needs a browser session; a cashier PIN session is refused before anything else.
+func TestEraseHistoryRefusesPinSession(t *testing.T) {
+	e := newEnv(t, false, func(apps, site string) { roleKey(t, apps, "sales_manager", "desk: false") })
+	id := staffMember(e, "mgr@kopisenja.id", "sales_manager", "OUT-01")
+	withPin(e, "mgr@kopisenja.id", "1357")
+	e.login()
+	d, _ := e.pair("OUT-01", "Kasir 1")
+	d.must(200, "POST", "/auth/device/unlock", unlockBody(id, "1357"))
+	r := d.must(403, "DELETE", "/api/v1/versions/sales_invoice/6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", nil)
+	if errCodeOf(r) != "human_required" {
+		t.Fatalf("PIN erase: %s", r.Body)
+	}
+}
+
+// m3: a change set that lowers history.retention_days is high risk with the reason; its apply is audited, old → new.
+func TestHistoryRetentionChangeSet(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	cs := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Riwayat setahun", "ops": []any{map[string]any{"op": "patch", "path": "config.rk",
+		"patch": []any{map[string]any{"op": "add", "path": "/history", "value": map[string]any{"retention_days": 365}}}}}}).JSON
+	if cs["risk"] != "high" {
+		t.Fatalf("lowered retention: risk %v", cs["risk"])
+	}
+	reasons := fmt.Sprint(cs) // the reason is in the proposal's history note
+	if !strings.Contains(reasons, "lowers config.history.retention_days from 3650 to 365") {
+		t.Fatalf("reason missing: %v", reasons)
+	}
+	id := cs["id"].(string)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/validate", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/preview", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/approve", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/apply", nil)
+	au := e.must(200, "GET", "/api/v1/system/audit?kind=history.retention_changed", nil).JSON["data"].([]any)
+	if len(au) != 1 || get(au[0], "actor") != "ceo@saga.co.id" || !strings.Contains(get(au[0], "summary").(string), "3650 → 365") {
+		t.Fatalf("retention audit: %v", au)
+	}
+	if s := e.s.Engine.HistoryRetentionDays("kopi-senja"); s != 365 {
+		t.Fatalf("retention after apply = %d", s)
+	}
+}

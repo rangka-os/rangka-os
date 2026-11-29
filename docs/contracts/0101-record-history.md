@@ -53,8 +53,21 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   step adds the column nullable and then sets the default for new rows only (both instant; the step is `medium` risk
   with a note). The existing rows are filled outside the migration: `rangka serve` at start and every minute, the tick
   of a request-only kernel within its budget, and `rangka migrate` after it migrates, 5,000 rows per statement, each in
-  its own transaction, so a restart goes on where it stopped. A table whose rows are all filled is made `not null`
-  through a check added `not valid` and validated (no long exclusive lock), then dropped.
+  its own transaction, so a restart goes on where it stopped. Rows a writer holds are skipped (`for update skip
+  locked`) and taken by a later batch. One process backfills at a time (an advisory lock; the others skip the run).
+- **Tightening.** A table counts as filled only when no row is left without a uid (checked after a batch fills
+  nothing). Its column is then made `not null` through a check added `not valid` and validated, then dropped. Each of
+  these steps runs with `lock_timeout = 2s`, so it never queues the table behind a long reader (a backup's snapshot, a
+  report); on a timeout, or any failure, the check is dropped at once and the table waits for the next run. A failed
+  run never leaves a constraint that refuses writes.
+- **Engine writes** never depend on the backfill: `store.Update` sets `_rid = coalesce(_rid, gen_random_uuid())` with
+  every save of a document.
+- **Disk.** The backfill writes every old row once, so a table needs room for about twice its size until vacuum reuses
+  the space, as a rewrite would; release notes say so.
+- **Restore** of an archive taken before the backfill finished: the restore loads every document table with the column
+  nullable, verifies the rows as archived, then runs the backfill, which fills the uids and tightens the columns the
+  same safe way (a restored kernel finishes it at start if the restore could not). This covers whole and org archives
+  and a change set's pre-migration backup.
 - **Until a row is filled** its history is empty: the versions route answers no versions (and no uid), never another
   record's by name. A write to such a row gives it its uid in the write's transaction, so no version is lost.
 - **Uniqueness** rests on `gen_random_uuid()` and on rows only ever being inserted (no unique index: it would cost
@@ -190,7 +203,8 @@ than 64 KiB of hidden values in one save; accepted.
 - **Bounded reads.** One request reads at most 2,000 versions and 2 MiB of stored history, each version charged 256
   bytes on top of its size (50 versions per query, so at most 40 queries); when it stops early it answers what it has
   and `next`, even with no version the caller may see, so many versions hidden from the caller cannot make one request
-  heavy. The web tab then offers "Muat lebih lama" without the empty-state text.
+  heavy. The web tab then offers "Muat lebih lama" without the empty-state text. The query has two shapes, the first
+  page without a cursor and later pages with `id < $cursor`, so both seek the `(org_id, rid, id desc)` index.
 - **Paging.** Newest first. `?limit=` 1 to 100 (default 50) and `?before=<id>` (the `next` of the previous page).
   `id` and the cursor are the installation-wide sequence of `rk_record_versions` (m6): their increments say roughly how
   much the whole installation writes, and a gap can mean a version left out. Accepted: no values or names leak, and a
@@ -251,7 +265,8 @@ Fields with `hidden: true` are left out, as on the form.
   nothing brings it back but a backup. A change set that lowers the effective value of the site or of an org is
   `high` risk, so only the owner approves it, with the reason "lowers … from N to M days: record history older than
   that is erased at the next purge". Every applied change of the effective value is audited as
-  `history.retention_changed` (who, the scope, old → new, the change set).
+  `history.retention_changed` (who, the scope, old → new, the change set). A revert counts the same: reverting a change
+  set lowers the retention when it restores a lower value, which makes the revert `high` (the owner only) and audited.
 - Not `audit.retention_days`: that key is installation-wide (`system.rk`, an admin change) and its 365-day default is
   too short for business records; Indonesian tax law asks for ten years of bookkeeping, hence the default.
 - A deleted record keeps its versions (with the final `deleted` one) until the retention purges them: #350 restores

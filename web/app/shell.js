@@ -55,6 +55,7 @@
     if (parts[0] === "pengaturan" && parts[1] === "tim" && parts.length === 2) return { kind: "team" };
     if (parts[0] === "pengaturan" && parts[1] === "tampilan" && parts.length === 2) return { kind: "appearance" };
     if (parts[0] === "pengaturan" && parts[1] === "notifikasi" && parts.length === 2) return { kind: "noticePrefs" }; // contract 0066 §4.1
+    if (parts[0] === "pengaturan" && parts[1] === "keamanan" && parts.length === 2) return { kind: "security" }; // contracts 0099, 0100
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
@@ -529,6 +530,7 @@
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
       case "noticePrefs": return "pengaturan/notifikasi";
+      case "security": return "pengaturan/keamanan";
       case "mulai": return "mulai";
       case "work": return home && home === "#/w/" + route.screen ? "home" : "w/" + route.screen;
       default: return null;
@@ -762,7 +764,12 @@
       if (busy) return;
       setBusy(true);
       setErr(null);
-      api.login(email, pw).then(function () { setBusy(false); p.onDone(); }, function (x) {
+      api.login(email, pw).then(function (b) {
+        setBusy(false);
+        // a second step (contract 0100 §4): the kernel holds a pending session until the code or the enrolment
+        var step = RA.signInStep ? RA.signInStep(b) : "";
+        if (step && p.onStep) p.onStep(step, email); else p.onDone();
+      }, function (x) {
         setBusy(false);
         setErr(x.status === 401 ? "Email atau kata sandi salah" : x.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : x.message);
       });
@@ -791,6 +798,8 @@
   function SignInOptions(p) {
     var ps = useState(null), prov = ps[0], setProv = ps[1];
     var os = useState(false), ownerForm = os[0], setOwnerForm = os[1];
+    var ss = useState(null), step = ss[0], setStep = ss[1]; // {step, email} while a second step is asked
+    function restart() { api.logout().then(null, function () {}); setStep(null); }
     useEffect(function () {
       var live = true, settled = false, timer;
       function settle(x) { global.clearTimeout(timer); if (live && !settled) { settled = true; setProv(x); } }
@@ -798,8 +807,17 @@
       api.providers().then(settle);
       return function () { live = false; global.clearTimeout(timer); };
     }, []);
+    if (step && step.step === "two_factor" && RA.TwoFactorStep) {
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Verifikasi dua langkah"),
+        h(RA.TwoFactorStep, { api: api, idPrefix: p.idPrefix, onDone: function () { p.onDone(); }, onRestart: restart }));
+    }
+    if (step && step.step === "two_factor_enrol" && RA.TwoFactorEnrol) {
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Aktifkan verifikasi dua langkah"),
+        h("p", { className: "ap-muted" }, "Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja."),
+        h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", onDone: function () { p.onDone(); }, onCancel: restart }));
+    }
     if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
-    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone });
+    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em) { setStep({ step: st, email: em }); } });
     var buttons = prov.upstream.map(function (u) {
       return h("a", { key: u.id, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream", href: upstreamHref(u.id) }, "Masuk dengan " + u.label);
     });
@@ -827,7 +845,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", noticePrefs: "NoticePrefsPage", work: "WorkScreenView", mulai: "MulaiPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -840,7 +858,7 @@
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "noticePrefs" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
   }
 
   function Page(p) {
@@ -1474,6 +1492,7 @@
       }
       else if (k === "appearance") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/tampilan"); }
       else if (k === "noticePrefs") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/notifikasi"); }
+      else if (k === "security") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/keamanan"); }
       else if (k === "tour") { setNavOpen(false); replayTour(); }
       else if (k === "logout" || k === "switch") logout();
       else if (k.indexOf("co:") === 0) { if (features.orgs) switchOrg(orgByLabel(orgs, k.slice(3))); }
@@ -1527,7 +1546,8 @@
     function topAccountExtra() {
       return accountExtra().concat([{ heading: "Pengaturan", items: [
         { key: "appearance", icon: "palette", label: "Tema dan tampilan" },
-        { key: "noticePrefs", icon: "bell", label: "Notifikasi" }] }],
+        { key: "noticePrefs", icon: "bell", label: "Notifikasi" },
+        { key: "security", icon: "shield", label: "Keamanan" }] }],
         RA.tour ? [{ heading: "Bantuan", items: [{ key: "tour", icon: "map", label: "Ulangi tur" }] }] : []);
     }
 
@@ -1550,7 +1570,8 @@
       }), ["-", { heading: "Tema" }], [["light", "sun", "Terang"], ["dark", "moon", "Gelap"], ["system", "settings", "Ikuti sistem"]].map(function (t) {
         return { label: t[2], icon: t[1], checked: theme === t[0], onSelect: function () { account("theme:" + t[0]); } };
       }), [{ label: "Tema dan tampilan", icon: "palette", onSelect: function () { account("appearance"); } },
-        { label: "Notifikasi", icon: "bell", onSelect: function () { account("noticePrefs"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
+        { label: "Notifikasi", icon: "bell", onSelect: function () { account("noticePrefs"); } },
+        { label: "Keamanan", icon: "shield", onSelect: function () { account("security"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
         return [{ heading: g.heading }].concat(g.items.map(function (it) {
           return { label: it.label, icon: it.icon, checked: it.on, onSelect: function () { account(it.key); } };
         }), ["-"]);

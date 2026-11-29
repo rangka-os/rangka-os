@@ -335,8 +335,16 @@ recipients (its spec §3 and §8).
   variable without the other, or a bad URL, is logged and the host is not told. The call adds `Accept:
   application/json` and `User-Agent: rangka-kernel`; redirects are not followed. A 429's `Retry-After` is capped at
   6 h. Any status other than 200/202/429/5xx stops the job with `notice.host_refused`.
-- **Rate (§3).** The 60 per minute cap is counted per organisation and minute in `rk_notice_rate`, outside the emitting
-  transaction; `notice.dropped` is written once per past minute with the kinds and counts.
+- **Rate (§3), amended by 0103 §5 (30 Nov 2026).** Every notice event takes a slot: one row of `rk_notice_slots`
+  (org, minute, budget, kind, dropped), written **in the emitting transaction**. It never takes a second pool
+  connection (taking the slot on its own connection while the unit of work held its transaction connection deadlocked
+  a full pool, with no timeout) and shares no counter row with other writers, and a rolled-back unit gives its slot
+  back. Two budgets per organisation and minute: `system` (approvals, flows, change sets, exceptions: 60) and
+  `mention` (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices. Concurrent
+  units do not see each other's uncommitted slots, so a cap may be passed by at most the number of connections
+  writing notices at once. `notice.dropped` is written once per organisation and past minute with the dropped kinds
+  and counts. `rk_notice_rate` is no longer written (kept so older archives restore). Titles and texts lose hidden
+  format characters (bidi controls, zero-width characters) with the control characters.
 - **Inbox (§4.1).** `rk_notices` has a `seq` column for the sort and the cursor. The notice event is SSE only:
   `rk_event_log` and the poll endpoint of 0040 §4 are not built in the kernel yet; the web app also polls
   `GET /notices` every 60 s while visible.

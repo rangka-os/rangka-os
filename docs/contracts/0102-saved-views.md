@@ -157,6 +157,7 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
 | Method | Path | Body / answer |
 | --- | --- | --- |
 | GET | `/views/{model}` | `{data: [view], default: id or null, can_share}`; views in name order, the caller's own first |
+| GET | `/views/{model}/{id}` | one view as the caller sees it |
 | POST | `/views/{model}` | a view (§3) → 201 view, plus `warnings` when sharing (§4.2) |
 | PATCH | `/views/{model}/{id}` | any keys of §3 → 200 view |
 | DELETE | `/views/{model}/{id}` | 204; its role defaults go with it |
@@ -185,7 +186,7 @@ model's `views:` keys.
 
 ### 8. Web app
 
-- The list header shows a **view picker** before the view-type tabs: "Tampilan: <name>" (or "Tampilan: Semua data"
+- The list bar shows a **view picker** beside the view-type tabs: "Tampilan: <name>" (or "Tampilan: Semua data"
   when none is picked), with the caller's own views under "Tampilan saya", shared ones under "Tampilan tim", and
   unusable ones disabled with their reason. Picking one loads its view type, rows, filter, columns, sort, group and
   board into the screen.
@@ -193,10 +194,13 @@ model's `views:` keys.
   view from what is on screen: a name, and for a view manager "Bagikan ke" with role chips and "Semua anggota"),
   **"Simpan perubahan"** (the picked view, when the caller may edit it), **"Ganti nama…"**, **"Hapus tampilan"** (with
   a confirmation), and for a view manager **"Jadikan bawaan untuk peran…"**.
-- The quick filters are saved as `filter_rows` (`in` rows); search text is not saved.
+- The quick filters are saved as `filter_rows` (`in` rows); search text is not saved. Rows the screen has no quick
+  filter for, and the view's CEL `filter`, are kept as they are and sent with the quick filters as the list's filter.
+- While a change set is previewed (0015) the picker lists no views: views name the live fields.
 - **The localStorage entry stays, as "terakhir dipakai".** It keeps what the person last had on screen in this
-  browser (as today) plus the id of the view they picked. A list opens with: the picked view when it is still listed
-  and usable, else the role default, else the stored settings, else the model's `views:`. Existing entries are not
+  browser (as today) plus the id of the view they picked (`saved`; `""` when they picked "Semua data"). A list opens
+  with: the picked view when it is still listed and usable; else, unless they picked "Semua data", the role default;
+  else the stored settings, else the model's `views:`. Existing entries are not
   turned into server views: every model a person ever opened would become a saved view nobody named, and the server
   would be written to on first load. The entry is read exactly as before, so nothing is lost.
 - Indonesian copy: "Simpan tampilan", "Simpan perubahan", "Ganti nama", "Hapus tampilan", "Tampilan saya",

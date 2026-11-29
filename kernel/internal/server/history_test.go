@@ -4,12 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
 // GET /api/v1/r/{model}/{name}/versions (contract 0101 §7): read permission and row scope as the record route,
@@ -249,5 +254,65 @@ func TestHistoryRetentionRevert(t *testing.T) {
 	au := e.must(200, "GET", "/api/v1/system/audit?kind=history.retention_changed", nil).JSON["data"].([]any)
 	if len(au) != 2 || !strings.Contains(get(au[0], "summary").(string), "5000 → 3650") || get(au[0], "actor") != "ceo@saga.co.id" {
 		t.Fatalf("retention audit: %v", au)
+	}
+}
+
+// S1: a request-only kernel with RANGKA_DB_POOL=2: the first tick of an instance returns at once when there is nothing
+// to fill, and within its budget when there is, its own queries never waiting for a connection.
+func TestTickPoolOfTwoWithBackfill(t *testing.T) {
+	t.Setenv("RANGKA_DB_POOL", "2")
+	for _, fill := range []bool{false, true} {
+		url := testdb.New(t)
+		auth.BcryptCost = 4
+		dir := t.TempDir()
+		for _, p := range []string{testdb.Catalogue("apps"), testdb.Catalogue("fixtures"), testdb.Catalogue("sites")} {
+			if err := exec.Command("cp", "-r", p, filepath.Join(dir, filepath.Base(p))).Run(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := Config{AppsDir: filepath.Join(dir, "apps"), SiteDir: filepath.Join(dir, "sites", "kopi-senja"), DatabaseURL: url,
+			Addr: ":0", Schemas: schema.Embedded(), Version: "test", Now: fixedNow, Logf: func(string, ...any) {},
+			FilesDir: t.TempDir(), RequestOnly: true, InternalToken: "x"}
+		ctx := pg.WithOrg(context.Background(), "")
+		reg, err := LoadRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, err := pg.NewPool(ctx, url, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Seed(ctx, pool, reg, SeedOptions{Org: "kopi-senja", FixturesDir: filepath.Join(dir, "fixtures"),
+			Email: "ceo@saga.co.id", Password: "rangka-demo", UserRecord: "USR-001", Now: fixedNow}); err != nil {
+			t.Fatal(err)
+		}
+		if fill { // an upgraded database whose uid backfill has not run: rows to fill
+			if _, err := pool.Exec(ctx, `alter table r_deal alter column _rid drop not null`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `update r_deal set _rid = null`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pool.Close()
+		s, err := New(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		start := time.Now()
+		rep, err := s.Tick(c, 5*time.Second)
+		took := time.Since(start)
+		cancel()
+		if err != nil || rep.Skipped || took > 6*time.Second || (!fill && took > 2*time.Second) {
+			t.Fatalf("fill=%v: tick %+v %v after %v", fill, rep, err, took)
+		}
+		if fill {
+			r, err := s.DB.Query(ctx, `select count(*) from r_deal where _rid is null`)
+			if err != nil || r.Rows[0][0].(int64) != 0 {
+				t.Fatalf("the tick left deals without uid: %v %v", r, err)
+			}
+		}
+		s.Close()
 	}
 }

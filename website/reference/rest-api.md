@@ -37,6 +37,27 @@ Files on records (contract 0011). Not to be confused with `/files`, which serves
 
 `files: {enabled: false}` in `system.rk` answers 501 `files_disabled`.
 
+## Comments
+
+Comments and @mentions on a document record (contract 0103). Listing and adding need read permission on the record, row
+scope included; a record the caller may not read answers 403 or 404 as `GET /r/{model}/{name}` does. Session or token of
+a person; a `members:write` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters), `mention_unknown`, `mention_no_access`, `too_many_mentions` (over 10); 429 `mention_rate` (over 50 mentions an hour) |
+| PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
+| DELETE | `/r/{model}/{name}/comments/{id}` | 204; the comment stays as a tombstone. The author within 15 minutes, or the owner at any time (audited) |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=` → `{data: [{id, name}]}`: up to 20 members who may read the record, names only |
+
+A comment is `{id, model, record, author: {id, name, kind: user|assistant|system}, body, mentions, created_at, edited_at,
+edited, deleted, can_edit, can_delete}`. `body` is a markdown subset (`**bold**`, `*italic*`, `` `code` ``,
+`[text](https://…)`, `-` and `1.` lists); clients draw it as text and elements, never as HTML, and open only http, https
+and mailto links. A mention is `@[Name](user:<id>)`; the kernel rewrites the name to the member's own. Each newly
+mentioned member gets a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices). A
+submit moves a record's comments to its number; a delete removes them.
+
 ## Approvals
 
 Document approvals (contract 0007). A `submit`, `cancel` or action that matches an approval policy does not run; it
@@ -64,7 +85,7 @@ can read its record and who work at its outlet. Session or token of the person; 
 | GET | `/notices/prefs` | `{mail: {available, managed_by: kernel\|host}, kinds: [{kind, label, severity, mail}]}`: whether a kind also goes to the person's email |
 | PUT | `/notices/prefs` | `{kinds: {<kind>: true\|false}}` (`*` for every kind) → the prefs. 409 `managed_by_host` when a host runs the kernel (it keeps the choices) |
 
-`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `app.<module>.<notice or flow>` or `site.<flow>`;
+`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `app.<module>.<notice or flow>` or `site.<flow>`;
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 

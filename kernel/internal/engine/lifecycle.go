@@ -558,6 +558,7 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "created", nil, rec)
 	if err := o.event(m, rec, "created"); err != nil {
 		return nil, err
 	}
@@ -734,6 +735,7 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "updated", cur, rec)
 	if err := o.voidApprovals(m.Name, name, ""); err != nil {
 		return nil, err
 	}
@@ -806,6 +808,7 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 			return err
 		}
+		o.version(m, "deleted", cur, nil)
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {
 			return err
 		}
@@ -941,6 +944,10 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	if newName != name {
+		o.renameVersions(m, name, newName) // before this write's own version, which carries the new name
+	}
+	o.version(m, "submitted", stored, rec)
 	if newName != name {
 		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
 			return nil, err
@@ -1078,6 +1085,7 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, err
 	}
+	o.version(m, "cancelled", before, rec)
 	if err := o.runHooks(m, rec, m.OnCancel); err != nil {
 		return nil, err
 	}
@@ -1166,6 +1174,7 @@ func (o *op) amend(model, name string) (*Result, error) {
 	if err := store.Insert(o.ctx, o.tx, o.registry(), a.Org, m, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "created", nil, rec)
 	if err := o.event(m, rec, "created"); err != nil {
 		return nil, err
 	}
@@ -1191,7 +1200,7 @@ func (o *op) runHooks(m *meta.Model, rec store.Record, hooks []string) error {
 			}
 			continue
 		}
-		if _, err := callHook(fn, &HookCtx{op: o, Model: m, Record: rec}); err != nil {
+		if _, err := callHook(h, fn, &HookCtx{op: o, Model: m, Record: rec}); err != nil {
 			return fmt.Errorf("hook %s: %w", h, err)
 		}
 	}

@@ -407,6 +407,22 @@
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };
     api.dashboard = function (name, period) { return json("GET", root() + "/dashboards/" + enc(name) + qs([["period", period]])); };
 
+    /* ----- saved views (contract 0102) */
+    /** GET /api/v1/views/{model} → {data: [view], default: id | null, can_share}; while a change set is previewed, none
+     *  (the views name the live fields). */
+    api.views = function (model) {
+      if (previewing) return Promise.resolve({ data: [], default: null, can_share: false });
+      return json("GET", "/api/v1/views/" + enc(model));
+    };
+    /** POST /api/v1/views/{model} {name, view_type, filter_rows, filter, columns, sort, group_by, board, shared_with} → the view
+     *  (with warnings when a role it is shared with cannot use it). */
+    api.createView = function (model, body) { return json("POST", "/api/v1/views/" + enc(model), body); };
+    api.updateView = function (model, id, body) { return json("PATCH", "/api/v1/views/" + enc(model) + "/" + enc(id), body); };
+    api.deleteView = function (model, id) { return json("DELETE", "/api/v1/views/" + enc(model) + "/" + enc(id)); };
+    /** PUT /api/v1/views/{model}/defaults/{role} {view}: the role's default view (owner and head office only). */
+    api.setViewDefault = function (model, role, id) { return json("PUT", "/api/v1/views/" + enc(model) + "/defaults/" + enc(role), { view: id }); };
+    api.clearViewDefault = function (model, role) { return json("DELETE", "/api/v1/views/" + enc(model) + "/defaults/" + enc(role)); };
+
     /* ----- approvals */
     api.approvals = function (o) {
       o = o || {};

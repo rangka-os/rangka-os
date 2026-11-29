@@ -6,8 +6,10 @@
  * debounced 300 ms, the quick filters become one CEL clause per filter (`field in ['a','b']`, joined with ` && `), and
  * the page size is 20. The toolbar has search and quick filters, Urutkan, Kolom and the view switcher (Daftar, Papan
  * when the model has views.kanban or a writable select field with options, Kelompok, Laporan). The view, sort, columns,
- * group field and board field are kept per person in localStorage (rk.list.<org>.<model>); in Ubah, Kolom also offers
- * "Jadikan bawaan untuk semua" (a change set on views.list.columns).
+ * group field and board field are kept per person in localStorage (rk.list.<org>.<model>, "terakhir dipakai", with the
+ * id of the saved view picked last); in Ubah, Kolom also offers "Jadikan bawaan untuk semua" (a change set on
+ * views.list.columns). The "Tampilan" picker before the view tabs is RangkaApp.ViewPicker (views.js, contract 0102):
+ * saved views, personal and shared, loaded from GET /api/v1/views/<model>.
  * - Papan: views.kanban as written; without it (or when the person picks another field in "Papan: …", shown when there
  *   is more than one) a board on that select field, cards with the record title and two list columns.
  * - Daftar: a checkbox column; selected rows show the bulk bar (count and "Hapus pilihan").
@@ -204,13 +206,15 @@
       sort: sort,
       columns: cols.length ? cols : listColumns(mm).map(colName),
       group: groupFields(meta, model).indexOf(saved.group) >= 0 ? saved.group : null,
-      board: boardFields(meta, model).indexOf(saved.board) >= 0 ? saved.board : null
+      board: boardFields(meta, model).indexOf(saved.board) >= 0 ? saved.board : null,
+      saved: typeof saved.saved === "string" ? saved.saved : null // the picked saved view; "" = Semua data (views.js)
     };
   }
 
   function saveListPrefs(storage, org, model, prefs) {
     try {
-      if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null }));
+      if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
+        saved: typeof prefs.saved === "string" ? prefs.saved : null }));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -692,8 +696,13 @@
     var brs = useState(null), bulkResult = brs[0], setBulkResult = brs[1]; // the last "Ajukan" answer, shown in a dialog
     var seq = useRef(0), aseq = useRef(0), gseq = useRef({});
     var filters = useQuickFilters(ctx, m, mm);
-    // a list opened from Terkait (contract 0106 §9) keeps the route's filter under the quick filters
-    var filter = andFilter(buildFilter(fval, filters), p.routeFilter || "");
+    // saved views (views.js, contract 0102): the list the kernel answers, the view on screen and what it adds besides
+    // the quick filters (its other rows and its CEL filter)
+    var vls = useState(null), vlist = vls[0], setVlist = vls[1];
+    var pks = useState(null), picked = pks[0], setPicked = pks[1];
+    var vbs = useState(null), vbase = vbs[0], setVbase = vbs[1];
+    // a list opened from Terkait (contract 0106 §9) keeps the route's filter under the quick filters and the view
+    var filter = andFilter(andFilter(vbase ? vbase.extra : "", buildFilter(fval, filters)), p.routeFilter || "");
     var board = view === "kanban";
 
     function setPrefs(patch) {
@@ -701,6 +710,55 @@
       setPrefsState(next);
       saveListPrefs(localStore(), org, m, next);
     }
+
+    /* ---- saved views */
+    function applyView(v) {
+      if (!RA.viewState) return;
+      if (!v) {
+        setPicked(null); setVbase(null); setFval({}); setPage(1);
+        setPrefs({ saved: "" });
+        return;
+      }
+      var st = RA.viewState(v, filters, { columns: listColumns(mm).map(colName), sort: (views.list || {}).sort || null });
+      var np = Object.assign({}, prefs, st.prefs, { saved: v.id });
+      np.columns = np.columns.filter(function (c) { return knownColumn(mm, c); });
+      if (!np.columns.length) np.columns = listColumns(mm).map(colName);
+      if (availableViews(ctx.meta, m).indexOf(np.view) < 0) np.view = "list";
+      st.body = RA.viewBody(np, st.fval, filters, st);
+      setPrefsState(np);
+      saveListPrefs(localStore(), org, m, np);
+      setFval(st.fval);
+      setVbase(st);
+      setPicked(v);
+      setPage(1);
+    }
+    /** Reload the views; pick: a view id to apply, null for none, undefined to keep the screen (the picked view's
+     *  name, sharing and defaults are refreshed). */
+    function loadViews(pick) {
+      if (!ctx.api.views) return;
+      ctx.api.views(m).then(function (l) {
+        setVlist(l);
+        var find = function (id) { return id && (l.data || []).filter(function (x) { return x.id === id; })[0]; };
+        if (pick === undefined) { if (picked) { if (find(picked.id)) setPicked(find(picked.id)); else applyView(null); } return; }
+        var v = find(pick);
+        if (v) applyView(v);
+        else applyView(null);
+      }, function () { setVlist({ data: [], default: null, can_share: false }); });
+    }
+    useEffect(function () {
+      var dead = false;
+      if (!ctx.api.views || !RA.initialView) return undefined;
+      ctx.api.views(m).then(function (l) {
+        if (dead) return;
+        setVlist(l);
+        var id = RA.initialView(l, prefs.saved);
+        var v = id && (l.data || []).filter(function (x) { return x.id === id; })[0];
+        if (v) applyView(v);
+      }, function () { if (!dead) setVlist({ data: [], default: null, can_share: false }); });
+      return function () { dead = true; };
+    }, [m, ctx.me && ctx.me.org]);
+    function currentView() { return RA.viewBody(prefs, fval, filters, vbase); }
+    var viewDirty = !!(picked && vbase && RA.sameView && !RA.sameView(currentView(), vbase.body));
 
     useEffect(function () {
       var t = setTimeout(function () { setDq(query.trim()); setPage(1); }, DEBOUNCE_MS);
@@ -832,7 +890,11 @@
     var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
-    var toolbar = h("div", { className: "rk-tbar ap-list-bar ap-views" }, viewTabs, filterBar, tools);
+    var picker = RA.ViewPicker && vlist ? h(RA.ViewPicker, { key: "vp", ctx: ctx, model: m, list: vlist, picked: picked, dirty: viewDirty, readOnly: ctx.readOnly,
+      current: currentView, onPick: applyView,
+      onSaved: function (v) { loadViews(v.id); }, onRefresh: function () { loadViews(); },
+      onDeleted: function () { loadViews(null); } }) : null;
+    var toolbar = h("div", { className: "rk-tbar ap-list-bar ap-views" }, picker, viewTabs, filterBar, tools);
     if (p.routeFilter) {
       toolbar = h(React.Fragment, null, toolbar, h("div", { className: "ap-routefilter", role: "status" },
         h(R.Icon, { name: "filter" }),
@@ -933,6 +995,7 @@
   }
 
   RA.ListView = ListView;
+  RA.ToolMenu = ToolMenu;
   RA.Kanban = Kanban;
   RA.cellFor = cellFor;
   RA.useNarrow = useNarrow;

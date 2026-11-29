@@ -56,6 +56,7 @@
     "api.js",
     "engine.js",
     "list.js",
+    "views.js",
     "fields.js",
     "workflow.js",
     "form.js",

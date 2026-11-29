@@ -38,7 +38,18 @@
 
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || (typeof v === "string" ? v : ""); }
 
-  function celQuote(v) { return "'" + String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'"; }
+  function celQuote(v) {
+    // the kernel's one quoting rule (engine/views.go celQuote): \\ and ' escaped, \n \r \t, every other control
+    // character and U+2028/2029 as \uXXXX, so a value never ends the literal or the line
+    return "'" + String(v == null ? "" : v).replace(/[\\'\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, function (c) {
+      if (c === "\\") return "\\\\";
+      if (c === "'") return "\\'";
+      if (c === "\n") return "\\n";
+      if (c === "\r") return "\\r";
+      if (c === "\t") return "\\t";
+      return "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4);
+    }) + "'";
+  }
 
   /** inClause("status", ["paid","draft"]) → "status in ['paid','draft']". */
   function inClause(field, values) { return field + " in [" + values.map(celQuote).join(", ") + "]"; }

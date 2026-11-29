@@ -101,3 +101,11 @@ test("shareRoles: meta roles but owner, by label", () => {
   assert.deepStrictEqual(r, [{ value: "head_office", label: "Kantor pusat" }, { value: "outlet_staff", label: "Staf outlet" }, { value: "x", label: "x" }]);
   assert.deepStrictEqual(plain(A.shareRoles(null)), []);
 });
+
+test("rowsCEL quotes every value as the kernel does: newlines, tabs, control characters and separators escaped", () => {
+  const A = load();
+  assert.strictEqual(A.rowsCEL([{ field: "n", op: "eq", value: "a\nb\r\tc" }]), "n == 'a\\nb\\r\\tc'");
+  assert.strictEqual(A.rowsCEL([{ field: "n", op: "eq", value: "x\u0001\u007f\u0085 " }]), "n == 'x\\u0001\\u007f\\u0085\\u2028'");
+  assert.strictEqual(A.rowsCEL([{ field: "n", op: "in", value: ["O'Neil", "a\\b", "Ñoño 中文 😀"] }]), "n in ['O\\'Neil', 'a\\\\b', 'Ñoño 中文 😀']");
+  assert.ok(!/[\n\r]/.test(A.rowsCEL([{ field: "n", op: "contains", value: "1\n2\r3" }])), "a literal never spans lines");
+});

@@ -1088,7 +1088,7 @@ func (p *pilot) runHook(fn Hook, model, name string, args map[string]any) error 
 		if err != nil {
 			return err
 		}
-		_, err = callHook(fn, &HookCtx{op: o, Model: m, Record: rec, Args: args})
+		_, err = callHook("", fn, &HookCtx{op: o, Model: m, Record: rec, Args: args})
 		return err
 	})
 }

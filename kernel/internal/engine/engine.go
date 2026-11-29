@@ -228,6 +228,11 @@ type op struct {
 	override bool
 	// exceptions are the head-office exceptions of a device write, written when the unit commits
 	exceptions []pendingException
+	// versions and renames are the record history of the unit (contract 0101), written just before it commits;
+	// flow, flowRun and hook attribute them to the flow run or hook writing at the time
+	versions            []store.NewVersion
+	renames             []store.VersionRename
+	flow, flowRun, hook string
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -355,6 +360,12 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 		}
 		if len(o.counters) > 0 && nameTaken(err) {
 			return false, &staleCounter{refs: o.counters, err: err}
+		}
+		return false, err
+	}
+	if err := o.flushVersions(); err != nil { // contract 0101 §2: the unit's history, one statement
+		if tx.Conflicted() {
+			return true, fmt.Errorf("%w: %v", errConflict, err)
 		}
 		return false, err
 	}

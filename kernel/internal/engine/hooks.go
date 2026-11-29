@@ -188,7 +188,7 @@ func (o *op) runAction(model, name, action string, args map[string]any, opts Act
 	if hook == nil {
 		return nil, &StatusError{501, "hook_not_implemented", "hook " + act.Hook + " is not implemented in this kernel"}
 	}
-	res, err := callHook(hook, &HookCtx{op: o, Model: m, Record: rec, Args: args})
+	res, err := callHook(act.Hook, hook, &HookCtx{op: o, Model: m, Record: rec, Args: args})
 	if err != nil {
 		return nil, err
 	}

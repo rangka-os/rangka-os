@@ -121,6 +121,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
 | `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |
@@ -155,6 +156,7 @@ absent meta key turns it off and its buttons disappear.
 | Approvals | `GET /api/v1/approvals` exists |
 | Print | `meta.models[m].prints` (or a top-level `meta.prints`) lists formats and `can.print` is not `false`. Cetak checks with `HEAD …/print?as=html` (403/404 become a message), then opens the HTML view in a new tab; on `501 pdf_unavailable` Unduh PDF offers "Cetak dari browser" (HTML view + `window.print()`) |
 | Attachments | `GET /api/v1/r/<model>/<name>/attachments` exists and is not `501 files_disabled` |
+| Riwayat tab | A saved record whose model does not set `track_changes: false`; it reads `GET /api/v1/r/<model>/<name>/versions` |
 | Imports | `meta.imports` is not empty |
 | Processes | `GET /api/v1/processes` answers 200 with at least one process; 404, 403 or any failure turns the "Proses bisnis" entry and `#/proses` off. The canvas is read only: no edit form, no layout save |
 | Buttons per action | `meta.models[m].can[action]` when present |

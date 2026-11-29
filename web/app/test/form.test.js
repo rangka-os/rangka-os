@@ -115,6 +115,18 @@ test("docPanelSections: info, attachments, approvals, print in that order, each 
   assert.strictEqual(ids(saved, {}, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
 });
 
+test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with every section first (contract 0101 §9)", () => {
+  const A = load();
+  const layout = [{ section: "A", fields: ["a"] }, { section: "B", fields: ["b"] }];
+  assert.deepStrictEqual(plain(A.withHistoryTab([], layout)), [
+    { value: "Rincian", label: "Rincian", sections: [0, 1] },
+    { value: "__riwayat", label: "Riwayat", sections: [] }
+  ]);
+  const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
+  assert.deepStrictEqual(plain(A.withHistoryTab(own, layout)).map((t) => t.label), ["Rincian", "Barang", "Riwayat"]);
+  assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
+});
+
 test("formTabs: a section's tab carries to the sections after it; untabbed sections before any tab go to Rincian", () => {
   const A = load();
   assert.deepStrictEqual(plain(A.formTabs([{ section: "A", fields: [] }, { section: "B", fields: [] }])), [], "no tab → no tabs");

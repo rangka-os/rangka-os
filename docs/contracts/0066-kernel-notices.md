@@ -237,7 +237,8 @@ members named by `emails`, minus members whose outlets exclude `to.outlet`, minu
   `PUT` answers `409 managed_by_host`, and the page links to the host's settings.
 - Realtime: SSE `event: notice` with the item on `GET /api/v1/events`, to that person only; the same event in
   `rk_event_log` for polling clients (0040 §4).
-- MCP: `rangka_notices` (read-only, the caller's own inbox). No tool can create a notice.
+- MCP: `rangka_notices` (read-only, the caller's own inbox). No tool can create a notice, except a mention in
+  `rangka_comment_add` (contract 0103 §5).
 
 **Web app (0065 slot).** The top bar's notifications button opens a panel: unread count on the button, the newest 50
 grouped by day, "Tandai semua dibaca", each item a link to `link`. The 48px phone bar gets the same button. A `high`

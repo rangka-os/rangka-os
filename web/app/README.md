@@ -116,6 +116,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `shell.js` | Router, sign-in, the shell from `layout.shell` (sidebar or top nav), ⌘K, density, org switcher, 401 handling, Ubah state and the menu editor; mounts last |
 | `ubah.js` | Change-set op builders (pure), Ubah helpers, and the shared Ubah UI: mode toggle, bar, preview banner, change-set card, add dialogs |
 | `list.js` | List (server search, quick filters, sort, pages) and kanban |
+| `views.js` | Saved views in lists (contract 0102): the Tampilan picker, Simpan tampilan, rename, share, role defaults, delete |
 | `form.js` | Form, field editors, link search, child grid, live preview, lifecycle bar, actions, server errors |
 | `fields.js` | Field editors and read-only renderers |
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |

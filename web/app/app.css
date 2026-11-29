@@ -1553,3 +1553,17 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-qtot b { font-size: 24px; } .ap-qtot span { font-size: 21px; } .ap-qtot small { font-size: 17px; }
   .ap-work-queue .ap-qfoot .rk-btn { min-height: 60px; font-size: 20px; }
 }
+
+/* saved views (views.js, contract 0102): the "Tampilan" picker leads the list bar; a long name is cut, never wraps */
+.ap-main .ap-views > .ap-view-picker { display: inline-flex; min-width: 0; max-width: 100%; }
+.ap-view-picker .ap-toolmenu { min-width: 0; max-width: 100%; }
+.ap-view-picker .ap-toolmenu > .rk-btn { max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-view-picker .ap-toolmenu-pop { max-width: min(22rem, calc(100vw - 32px)); }
+.ap-view-form { display: grid; gap: 12px; }
+.ap-view-share { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ap-view-share legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
+.ap-view-hint { margin: 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 767px) {
+  .ap-main .ap-views > .ap-view-picker { flex: 1 1 100%; }
+  .ap-view-picker .ap-toolmenu > .rk-btn { max-width: calc(100vw - 32px); min-height: var(--touch); }
+}

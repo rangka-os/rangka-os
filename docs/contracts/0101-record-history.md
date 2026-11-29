@@ -1,0 +1,197 @@
+# 0101 Record history: field-level before and after on every write
+
+Status: implemented in rangka-os (29 Nov 2026) · Owner of the change: rangka-os (kernel store and engine, REST, MCP,
+schema 0.5 and both validators, web app form) · Affects: rangka-apps (may set `track_changes: false` on high-volume
+models; nothing breaks without it) · Builds on: 0007 (approvals), 0010 (row scope), 0026 (append-only ledgers), 0027
+(field visibility), 0030 §6 (idempotency), 0058 (device writes) · Issue: rangka-os/rangka-os#349 (epic #332) · Next:
+#350 (soft delete, Sampah), #352 (record timeline)
+
+## Context
+
+- Every record write leaves one audit entry `record.<op>` (`engine/engine.go` `event`) with a summary such as
+  `penjualan JUAL-00012 updated`. Nobody can tell who changed a price or a quantity, or what it was before.
+- `system.rk` `audit.retention_days` is in the schema, but nothing purges `rk_audit` (it grows forever).
+- Records live in `r_<model>` tables under row-level security per org (`rk_org_ok`), and a save rewrites the child rows
+  of a document (delete then insert, row `name` kept when the client sends it).
+
+## Decision
+
+### 1. Storage
+
+One table, per org, under the same row-level security policy as the model tables:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | bigserial | Primary key; the list cursor (§7) |
+| `org_id` | text | The organisation |
+| `model`, `name` | text | The record (its name now: a submit renames the versions of a draft with it, §2) |
+| `op` | text | `created`, `updated`, `submitted`, `cancelled` or `deleted` |
+| `at` | timestamptz | When the write's transaction started |
+| `actor` | text | Who: a member's email, or `system` / `flow:<name>` for the kernel |
+| `actor_kind` | text | `person`, `token` (API or OIDC token), `assistant`, `device` (a paired device alone) or `system` |
+| `via` | text | The channel: `api`, `mcp`, `import`, `device` (a paired device's outbox, 0058), `portal`, `schedule`, `job`, `connector`, or `''` for kernel-internal work |
+| `flow`, `run_id` | text | The flow and the run that wrote it, when a flow did |
+| `hook` | text | The hook (an `on_submit` hook, an automation or an action) that wrote it, when one did |
+| `token_id` | bigint | The `rk_tokens.id` of an API token, else null |
+| `device` | text | The paired device's code, else `''` |
+| `changes` | jsonb | The diff (§3) |
+
+Indexes: `(org_id, model, name, id desc)` for the record's list, `(org_id, at)` for the purge. The list orders by
+`id`, not `at`: every version of one transaction has the same `at`, and `id` is unique and grows with insert order.
+No foreign keys: a version outlives its record (§10), and nothing points at `rk_sessions` or `rk_users` (a restore
+loads tables in foreign-key order, and a reference to a session row broke restores before).
+
+### 2. Capture point
+
+- **In the engine, inside the write's transaction, after validation, from the values it actually stored.** `before`
+  is the record the engine read under its row lock (`lockLoad`), never a value the client sent; `after` is the record
+  as written (child rows carry the names the store gave them). A client cannot forge history.
+- **One version per store write** of a document: create, update, submit, cancel, amend (a `created` version of the new
+  draft), delete, and a hook's `SetSubmitted` on a submitted record (a payment raising `paid_amount`). The submit's
+  version is taken right after its own write, before its `on_submit` hooks run, so a hook's change is its own version
+  with `hook` set.
+- **Batched.** The versions of a unit of work are kept in memory and written with one `insert … select from
+  jsonb_to_recordset($1)` just before the transaction commits. A rolled-back unit (a refused rule, a lost race that is
+  retried, an import with errors, a dry run) writes none. An import's input rolled back to its savepoint drops its own
+  versions.
+- **Renames.** A submit renames `DRAFT-xxxx`: the versions already stored and the ones in memory follow it, in the
+  same statement as the insert.
+- **Not versions:** demo seed data and module defaults (0076), schema migrations and their backfills, the link renames a
+  submit makes in other records, and writes to models that opt out (§6).
+
+### 3. The diff
+
+```json
+{"fields": {"price": {"old": 18000, "new": 20000}, "pin": {"changed": true}},
+ "tables": {"items": {"added":   [{"row": "a1b2c3", "idx": 3, "values": {"menu": "MNU-0004", "qty": 1}}],
+                      "removed": [{"row": "d4e5f6", "idx": 2, "values": {"menu": "MNU-0002", "qty": 2}}],
+                      "changed": [{"row": "g7h8i9", "idx": 1, "fields": {"qty": {"old": 1, "new": 2}}}]}},
+ "truncated": true}
+```
+
+- Only changed fields. `updated` holds old and new; `created` holds only `new`, for the fields that are not empty (not
+  null and not the type's zero); `deleted` is `{}` (#350 copies the whole record into Sampah); `submitted` and
+  `cancelled` hold what their own write changed (a submit's `name` change from the draft name to the number, the
+  fields its recompute moved).
+- Child rows are matched by row `name`: a row only in `after` is added, only in `before` removed, in both and different
+  is changed with its field diffs. `idx` is the row's position (in `after`, or `before` for a removed row). Moving a
+  row is not a change.
+- Values are compared as JSON, with an empty value read as the field type's zero, so a stored `null` and `""` are the
+  same and an untouched field never shows.
+
+### 4. What is left out or cut
+
+| What | Why | Stored |
+| --- | --- | --- |
+| Computed fields (`compute:`) and money twins (`money_of`) | Derived from fields that are stored; the record recomputes them | Nothing |
+| `created_at`, `modified_at`, `created_by`, `docstatus`, `owner` | System columns; `op` and `at` say it | Nothing |
+| A field with `track_changes: false` | Secrets (a PIN, a key a connector record keeps) and noisy fields | `{"changed": true}`, never a value |
+| `image`, `signature`, `attach` fields | They hold an attachment id, never bytes (0011) | The id |
+| A value over 4 KiB of JSON (long text, a big `json` field) | Bound the row | A string is cut at 4 KiB on a character boundary; another value becomes `null`; the entry gets `"truncated": true` |
+| A version over 64 KiB | Bound the row | Fields after the budget keep `{"changed": true}` only; rows after it keep `row` and `idx` only; the version gets `"truncated": true` |
+
+The model schema has no password type; a field that holds a secret sets `track_changes: false`.
+
+### 5. Attribution
+
+- `actor`: the actor's id (the member's email; `system` or `flow:<name>` for kernel work).
+- `actor_kind`: `system` for kernel actors (schedules, kernel-started flows, seeds); else from how the request was
+  authenticated: `person` (a browser session or a cashier PIN), `token` (an API token or an OIDC access token),
+  `assistant` (an assistant token), `device` (a paired device writing as itself).
+- `via` is the channel the unit of work entered by. The REST router sets `api`, `/mcp` sets `mcp`, an import commit
+  `import`, a paired device's outbox `device` (with `device` = its code), an order page `portal`, a scheduled flow job
+  `schedule`, any other queued job `job`, a connector event `connector`.
+- `flow` and `run_id` are set on every version a flow step writes (the run id is the flow's run token, also on the
+  flow's audit entries), and `hook` on every version a hook writes, whatever the channel: a person saving a sale whose
+  flow updates a stock row gives that stock row's version `actor` = the person, `via` = `api`, `flow` = the flow.
+- `token_id` is the API token's id (not its secret); the token's owner is already `actor`.
+
+### 6. Opt-out
+
+- Model key `track_changes: false` (default `true`): the model's writes leave no versions. A child model has no key of
+  its own: its rows are part of the document's versions (validator error `track_changes_child`).
+- Field key `track_changes: false`: the field's changes are recorded as `{"changed": true}` (§4). Not on a table field
+  (validator error `track_changes_table`; set it on the child model's fields).
+- `append_only` models (0026) are never tracked: a ledger row is written once and never changed, so the row is its own
+  history.
+- Both validators check both keys with the same codes; the JSON schema carries them in `model.json`.
+- Default for the counter: tracked. A sale's lines are child rows of the sale, so they are in its versions; editing a
+  price or quantity on a draft sale is exactly what an owner needs to see. The measured overhead on the counter path
+  is in the implementation report; the decision is to keep sales tracked.
+- Suggested opt-outs for rangka-apps (their owner decides): stock and lot balances (`stock_balance`,
+  `stock_lot_balance`: kernel-maintained totals that change on every sale line, their moves are the history),
+  `stock_move` (written once by the stock hooks, never edited), `kitchen_ticket` (status steps many times a minute;
+  the stamps on the ticket already say when), `attendance_summary` (recomputed).
+
+### 7. Reading: `GET /api/v1/r/{model}/{name}/versions`
+
+- **Permission.** The caller must be able to read the record now: the same check as `GET /r/{model}/{name}` (the
+  model's `read` grant with its `if:` evaluated on the record as it is now, then the row scope). A record the caller
+  may not read answers exactly as that route does (403 `permission_denied`); a record that no longer exists is 404.
+  So the list never reveals a record the caller cannot open.
+- **Masking.** Decided at read time, by the caller's current permissions on each field, with the rules the form uses
+  (0027): a field `hidden_for` every role the caller holds is left out of every version, in the document and in child
+  rows (the owner and kernel actors see every field). A field the model no longer has is shown only to the owner. A
+  `track_changes: false` field shows as changed without values. A version left with nothing the caller may see is
+  left out entirely, except `created`, `submitted`, `cancelled` and `deleted`, which the caller can tell happened from
+  the record itself; so neither a value nor the existence of a hidden field leaks through the list. Current rules
+  rather than the rules at write time: a role that lost a field stops seeing its past values at once, and the rules
+  are the ones an owner can read in the model today.
+- **Paging.** Newest first. `?limit=` 1 to 100 (default 50) and `?before=<id>` (the `next` of the previous page).
+  Answer:
+
+```json
+{"data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "actor": "kasir@kopi.id", "actor_kind": "person",
+           "via": "api", "flow": "", "run_id": "", "hook": "", "token_id": null, "device": "",
+           "fields":  [{"field": "buyer", "label": "Pembeli", "old": "Budi", "new": "Bu Sari"}],
+           "tables":  [{"field": "items", "label": "Barang", "rows": [
+                        {"op": "changed", "row": "g7h8i9", "idx": 1, "fields": [{"field": "qty", "label": "Jml", "old": 1, "new": 2}]},
+                        {"op": "added", "row": "a1b2c3", "idx": 3, "values": {"menu": "MNU-0004", "qty": 1}}]}],
+           "truncated": false}],
+ "next": "811"}
+```
+
+`fields` follow the model's field order; an entry may carry `changed: true` (no values) or `truncated: true`. `next`
+is null on the last page.
+
+### 8. MCP
+
+Tool `rangka_record_versions` (`model`, `name`, `limit?`, `before?`) answers the same body under the same rules. It is
+a read tool, so the embedded assistant may use it.
+
+### 9. Web: the Riwayat tab
+
+A saved record of a tracked model gets a tab bar `Rincian | Riwayat` (the form's own tabs, then Riwayat). Riwayat lists
+the versions newest first: who (the member, or "Sistem"), when, how ("lewat API", "lewat impor", "dari perangkat K1",
+"oleh alur <flow>"), the action ("membuat", "mengubah", "mengajukan", "membatalkan", "menghapus"), then each field as
+label, old → new, and the child rows as "Baris n ditambah / dihapus / diubah" with their fields. A field without values
+reads "diubah (nilai tidak disimpan)"; a cut value ends with "…" and a note. Masked fields are not shown at all (§7),
+so the tab never says "disembunyikan". "Muat lebih lama" loads the next page. Empty: "Belum ada riwayat perubahan."
+Fields with `hidden: true` are left out, as on the form.
+
+### 10. Retention
+
+- `config.rk` `history: {retention_days}` (minimum 30, default 3650), settable per org under `orgs.<id>.config` (0010).
+  The kernel purges versions older than that once an hour (`rangka serve`, and the scheduler tick of a request-only
+  kernel).
+- Not `audit.retention_days`: that key is installation-wide (`system.rk`, an admin change) and its 365-day default is
+  too short for business records; Indonesian tax law asks for ten years of bookkeeping, hence the default.
+- A deleted record keeps its versions (with the final `deleted` one) until the retention purges them: #350 restores
+  from Sampah and the history must still be there.
+
+### 11. Backups
+
+`rk_record_versions` has an `org_id` column, so it is in org archives (its org's rows) and whole-database archives
+(without the ruang coba), and restore loads it like any org table; its `id` sequence is reset with the others. It
+holds
+business history, so it is never left out.
+
+### 12. Performance
+
+No extra round trip per record: one insert per unit of work (with a submit's rename in the same statement), JSONB, two
+secondary indexes. The diff is computed in memory from the records the engine already holds.
+
+## What stays out
+
+- Soft delete and Sampah (#350), the record timeline that merges versions, comments, approvals and notices (#352), an
+  "as of date" view, restoring a field to an old value, and history for metadata (change sets have their own).

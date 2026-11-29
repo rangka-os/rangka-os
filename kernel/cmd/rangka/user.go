@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
@@ -27,6 +29,11 @@ func (e usageError) Error() string { return e.msg }
 const userUsage = `usage: rangka user add <email> --org <id> --role <role> [--outlets a,b] [--record USR-001] [--name "..."]
                        [--reset-password] [--create-org] [--allow-linked] [--db <url>] [--apps <dir> [--site <dir>]]
        rangka user remove <email> --org <id> [--db <url>] [--apps <dir> [--site <dir>]]
+       rangka user unlock <email> [--ip <address>] [--db <url>]
+       rangka user two-factor-reset <email> [--db <url>] [--apps <dir> [--site <dir>]]
+unlock clears the sign-in lock of the account (contract 0099 §3), and with --ip also that address's lock.
+two-factor-reset removes the account's two-factor sign-in and ends its sessions (contract 0100 §7); with --apps the
+person is told in the app.
 The email may also be given as --email <e>. The password comes from $RANGKA_USER_PASSWORD (or --password <p>)
 and is needed only for a new account or with --reset-password. --db defaults to $DATABASE_URL, --org to $RANGKA_ORG.
 Every outlet must be an existing outlet record of the organisation. With --apps (default $RANGKA_APPS) the member's
@@ -46,7 +53,8 @@ type userArgs struct {
 	Password      string // --password, else $RANGKA_USER_PASSWORD
 	ResetPassword bool
 	CreateOrg     bool
-	AllowLinked   bool // add an existing account that is linked to upstream sign-in and not yet in the org
+	AllowLinked   bool   // add an existing account that is linked to upstream sign-in and not yet in the org
+	IP            string // unlock: also clear this address's lock
 	// metadata for the employee record sync (contract 0056 §2); no apps directory = no sync here
 	Apps, Site, Modules, Connectors string
 }
@@ -54,8 +62,8 @@ type userArgs struct {
 // parseUserArgs reads the arguments after `rangka user`: the sub command, the email (positional, anywhere among
 // the flags, or --email) and the flags. Every error is a usageError.
 func parseUserArgs(args []string) (*userArgs, error) {
-	if len(args) == 0 || (args[0] != "add" && args[0] != "remove") {
-		return nil, usageError{"unknown or missing subcommand (want: add or remove)"}
+	if len(args) == 0 || (args[0] != "add" && args[0] != "remove" && args[0] != "unlock" && args[0] != "two-factor-reset") {
+		return nil, usageError{"unknown or missing subcommand (want: add, remove, unlock or two-factor-reset)"}
 	}
 	ua := &userArgs{Sub: args[0]}
 	fs := flag.NewFlagSet("user "+ua.Sub, flag.ContinueOnError)
@@ -68,6 +76,9 @@ func parseUserArgs(args []string) (*userArgs, error) {
 	fs.StringVar(&ua.Connectors, "connectors", os.Getenv("RANGKA_CONNECTORS"), "connectors directory")
 	var email, outlets string
 	fs.StringVar(&email, "email", "", "email address (or give it as the first argument)")
+	if ua.Sub == "unlock" {
+		fs.StringVar(&ua.IP, "ip", "", "also clear the lock of this client address")
+	}
 	if ua.Sub == "add" {
 		fs.StringVar(&ua.Role, "role", "", "role of the member")
 		fs.StringVar(&outlets, "outlets", "", "outlet codes the member works at, comma separated (empty clears)")
@@ -104,7 +115,7 @@ func parseUserArgs(args []string) (*userArgs, error) {
 	if ua.Email == "" {
 		missing = append(missing, "email")
 	}
-	if strings.TrimSpace(ua.Org) == "" {
+	if strings.TrimSpace(ua.Org) == "" && (ua.Sub == "add" || ua.Sub == "remove") {
 		missing = append(missing, "--org")
 	}
 	if ua.Sub == "add" && strings.TrimSpace(ua.Role) == "" {
@@ -178,6 +189,10 @@ func runUser(args []string) error {
 	}
 	defer pool.Close()
 
+	if ua.Sub == "unlock" || ua.Sub == "two-factor-reset" {
+		return runUserSecurity(ctx, pool, ua)
+	}
+
 	res, err := pool.Query(ctx, `select u.id, coalesce(m.role, '') from rk_users u
 		left join rk_members m on m.user_id = u.id and m.org_id = $2 where u.email = $1`, ua.Email, ua.Org)
 	if err != nil {
@@ -240,6 +255,10 @@ func runUser(args []string) error {
 	}
 
 	password := ua.Password
+	// contract 0099 §1: the operator may set a short password, with a warning (the app's own rule is system.rk's)
+	if (!exists || ua.ResetPassword) && utf8.RuneCountInString(ua.Password) < auth.DefaultPasswordMinLength {
+		fmt.Fprintf(os.Stderr, "rangka user: warning: the password is shorter than %d characters (auth.password_min_length)\n", auth.DefaultPasswordMinLength)
+	}
 	if !exists && ua.Name == "" {
 		ua.Name = ua.Email
 	}
@@ -314,6 +333,63 @@ func runUser(args []string) error {
 	}
 	fmt.Fprintf(userOut, "user %s is %s in %s\n", ua.Email, ua.Role, ua.Org)
 	syncUserRecord(ctx, pool, ua, id)
+	return nil
+}
+
+// runUserSecurity runs `rangka user unlock` and `rangka user two-factor-reset`, audited with actor cli.
+func runUserSecurity(ctx context.Context, pool *pg.Pool, ua *userArgs) error {
+	res, err := pool.Query(ctx, "select id from rk_users where email = $1", ua.Email)
+	if err != nil {
+		return err
+	}
+	if ua.Sub == "unlock" {
+		// an unknown email is unlocked too: its keys count like a real account's (contract 0099 §4)
+		was, err := auth.UnlockAccount(ctx, pool, ua.Email, time.Now())
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(ua.IP) != "" {
+			if err := auth.UnlockAddress(ctx, pool, ua.IP); err != nil {
+				return err
+			}
+			fmt.Fprintf(userOut, "address %s unlocked\n", auth.AddressKey(ua.IP))
+		}
+		store.Audit(ctx, pool, "", "cli", "auth.unlocked", "user/"+ua.Email, "sign-in unlocked from the CLI", map[string]any{"was_locked": was, "address": ua.IP})
+		if was {
+			fmt.Fprintf(userOut, "%s unlocked\n", ua.Email)
+		} else {
+			fmt.Fprintf(userOut, "%s was not locked; its counts are cleared\n", ua.Email)
+		}
+		return nil
+	}
+	if len(res.Rows) == 0 {
+		return fmt.Errorf("no user %s", ua.Email)
+	}
+	id := res.Rows[0][0].(int64)
+	had, err := auth.ResetTwoFactor(ctx, pool, id)
+	if err != nil {
+		return err
+	}
+	store.Audit(ctx, pool, "", "cli", "auth.two_factor_reset", "user/"+ua.Email, "two-factor sign-in reset from the CLI", map[string]any{"had_two_factor": had})
+	if had {
+		fmt.Fprintf(userOut, "two-factor sign-in of %s reset; its sessions ended\n", ua.Email)
+	} else {
+		fmt.Fprintf(userOut, "%s had no two-factor sign-in; its sessions ended\n", ua.Email)
+	}
+	if strings.TrimSpace(ua.Apps) == "" {
+		fmt.Fprintf(userOut, "notice: not sent here (no --apps)\n")
+		return nil
+	}
+	c := common{apps: ua.Apps, site: ua.Site, modules: ua.Modules, connectors: ua.Connectors}
+	reg, err := c.registry()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rangka user: notice not sent: %v\n", err)
+		return nil
+	}
+	engine.New(pool, reg).NoticeAccount(ctx, id, "kernel.auth.two_factor_reset",
+		fmt.Sprintf("kernel.auth.two_factor_reset:%d:%d", id, time.Now().Unix()), "Verifikasi dua langkahmu direset",
+		"Verifikasi dua langkahmu direset oleh operator server. Kalau kamu tidak memintanya, hubungi pemilik usaha.", "/app/#/pengaturan/keamanan")
+	fmt.Fprintf(userOut, "notice sent\n")
 	return nil
 }
 

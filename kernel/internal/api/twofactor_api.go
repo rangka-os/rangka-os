@@ -181,6 +181,10 @@ func (s *Server) confirmTwoFactor(w http.ResponseWriter, r *http.Request) {
 		twoFactorError(w, err)
 		return
 	}
+	if err := s.Auth.MarkSessionTwoFactor(r.Context(), sessionCookie(r)); err != nil {
+		fail(w, err)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"recovery_codes": codes})
 }
 

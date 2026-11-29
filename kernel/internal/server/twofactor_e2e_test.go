@@ -75,6 +75,9 @@ func totpNow(t *testing.T, secret string, c *testClock) string {
 func TestTwoFactorEnrolAndSignInEndToEnd(t *testing.T) {
 	e, c := twoFactorEnv(t)
 	login := map[string]any{"email": "ceo@saga.co.id", "password": "rangka-demo"}
+	if p := e.must(200, "GET", "/auth/providers", nil).JSON; p["password_min_length"] != 12.0 {
+		t.Fatalf("providers: %v", p)
+	}
 
 	// 1. the password alone: enrolment, not a session
 	r := e.must(200, "POST", "/auth/login", login)
@@ -227,6 +230,9 @@ func TestLockoutAndOwnerActionsHTTP(t *testing.T) {
 	ren := rina.must(200, "POST", "/auth/two-factor/enrol", map[string]any{"password": "rahasia-panjang-1"}).JSON
 	rina.must(200, "POST", "/auth/two-factor/confirm", map[string]any{"code": totpNow(t, ren["secret"].(string), c)})
 	rina.must(200, "GET", "/api/v1/me/security", nil)
+	if r, _ := e.s.DB.Query(ctx, "select bool_and(two_factor) from rk_sessions where user_id = $1 and stage = ''", id); r.Rows[0][0] != true {
+		t.Fatal("the session that confirmed the enrolment does not record its second step")
+	}
 	ownerID := get(owner.must(200, "GET", "/auth/me", nil).JSON, "user", "id").(float64)
 	owner.must(403, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", int64(ownerID)), nil) // not their own
 	rina.must(403, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", int64(ownerID)), nil)  // not an owner

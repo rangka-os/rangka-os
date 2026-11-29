@@ -594,7 +594,39 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 	if v.Op == "updated" && len(item.Fields) == 0 && len(item.Tables) == 0 {
 		return item, false
 	}
+	if item.Truncated && e.hidesAny(reg, a, m) {
+		// the cut may have been in a field a cannot see: say so only when a visible value was cut
+		item.Truncated = false
+		for _, f := range item.Fields {
+			item.Truncated = item.Truncated || f.Truncated
+		}
+		for _, t := range item.Tables {
+			for _, r := range t.Rows {
+				for _, f := range r.Fields {
+					item.Truncated = item.Truncated || f.Truncated
+				}
+			}
+		}
+	}
 	return item, true
+}
+
+// hidesAny reports whether a field of m or of one of its child models is hidden from a.
+func (e *Engine) hidesAny(reg *meta.Registry, a Actor, m *meta.Model) bool {
+	if unrestricted(a) {
+		return false
+	}
+	if len(e.hiddenFields(a, m)) > 0 {
+		return true
+	}
+	for _, f := range m.Fields {
+		if f.Type == "table" {
+			if cm := reg.Model(f.Of); cm != nil && len(e.hiddenFields(a, cm)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func fieldIndex(m *meta.Model, name string) int {

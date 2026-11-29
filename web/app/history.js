@@ -7,7 +7,7 @@
  * form. "Muat lebih lama" loads the next page. rev changes after every save, which reloads the first page.
  *
  * Pure helpers (unit-tested in test/history.test.js): historyAction, historyWho, historyVia, historyTime, historyText,
- * historyEntries.
+ * historyEntries, historyView.
  */
 (function (global) {
   "use strict";
@@ -159,6 +159,15 @@
     return { fields: fields, rows: rows };
   }
 
+  /** What the tab shows for a loaded page: "list" (versions), "more" (none on this page but next: the server stopped
+   *  at its read bound, so only "Muat lebih lama"), "empty" (no history at all), "loading" (nothing yet). */
+  function historyView(items, next) {
+    if (!items) return "loading";
+    if (items.length) return "list";
+    return next ? "more" : "empty";
+  }
+
+  RA.historyView = historyView;
   RA.historyAction = historyAction;
   RA.historyWho = historyWho;
   RA.historyVia = historyVia;
@@ -226,8 +235,10 @@
     if (s.items === null && !s.error) return h("div", { className: "ap-hist" }, h(R.Skeleton, { lines: 4 }), h("span", { className: "rk-sr", role: "status" }, "Memuat riwayat…"));
     return h("section", { className: "ap-hist", "aria-label": "Riwayat perubahan" },
       s.error ? h(R.Alert, { tone: "bad", title: s.error }, h(R.Button, { size: "sm", onClick: function () { load(null); } }, "Coba lagi")) : null,
-      s.items && !s.items.length ? h(R.EmptyState, { title: "Belum ada riwayat perubahan." },
+      // an empty page with next (the server stopped at its read bound): older changes may still come
+      historyView(s.items, s.next) === "empty" ? h(R.EmptyState, { title: "Belum ada riwayat perubahan." },
         "Setiap simpan, ajukan, dan batal dicatat di sini: siapa, kapan, dan nilai sebelum dan sesudahnya.") : null,
+      historyView(s.items, s.next) === "more" ? h("p", { className: "ap-hist-muted" }, "Belum ada perubahan yang bisa kamu lihat di bagian ini.") : null,
       s.items && s.items.length ? h("ol", { className: "ap-hist-list" }, s.items.map(function (v) { return h(Item, { key: v.id, v: v, ctx: ctx, model: p.model }); })) : null,
       s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih lama")) : null);
   }

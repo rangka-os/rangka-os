@@ -797,3 +797,24 @@ func TestActionResultRedacted(t *testing.T) {
 		t.Fatalf("record in the result: %v", rec)
 	}
 }
+
+// R4: an approval-gated action's hook result reaches the approver redacted like RunAction's: no uid anywhere.
+func TestApprovedActionResultRedacted(t *testing.T) {
+	e, _ := approvalSetup(t, "", convertPolicy)
+	e.Hooks["crm.convert_lead"] = func(h *HookCtx) (map[string]any, error) {
+		return map[string]any{"record": h.Record, "more": []any{copyRecord(h.Record)}}, nil
+	}
+	ctx := context.Background()
+	out, err := e.RunAction(ctx, rep, "lead", "LEAD-00031", "convert", nil, ActionOpts{})
+	if err != nil || !out.Held {
+		t.Fatalf("held: %+v %v", out, err)
+	}
+	d, err := e.Approve(ctx, mgr, out.Approvals[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(d.Action)
+	if strings.Contains(string(b), "_rid") || d.Action["record"] == nil {
+		t.Fatalf("approved action result: %s", b)
+	}
+}

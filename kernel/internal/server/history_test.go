@@ -215,3 +215,39 @@ func TestHistoryRetentionChangeSet(t *testing.T) {
 		t.Fatalf("retention after apply = %d", s)
 	}
 }
+
+// R6: reverting a change set that raised the retention lowers it again: high risk (owner only) and audited.
+func TestHistoryRetentionRevert(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	if _, err := auth.EnsureUser(context.Background(), e.s.DB, "mgr@kopisenja.id", "Manajer", "rahasia-123", "kopi-senja", "sales_manager", "USR-004"); err != nil {
+		t.Fatal(err)
+	}
+	mgr := loginAs(e, "mgr@kopisenja.id", "rahasia-123")
+	cs := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Riwayat lebih lama", "ops": []any{map[string]any{"op": "patch", "path": "config.rk",
+		"patch": []any{map[string]any{"op": "add", "path": "/history", "value": map[string]any{"retention_days": 5000}}}}}}).JSON
+	if cs["risk"] == "high" {
+		t.Fatalf("raising the retention: risk %v", cs["risk"])
+	}
+	id := cs["id"].(string)
+	for _, step := range []string{"validate", "preview", "approve", "apply"} {
+		e.must(200, "POST", "/api/v1/changesets/"+id+"/"+step, nil)
+	}
+	if d := e.s.Engine.HistoryRetentionDays("kopi-senja"); d != 5000 {
+		t.Fatalf("after apply: %d", d)
+	}
+	if r := mgr.do("POST", "/api/v1/changesets/"+id+"/revert", nil); r.Status != 403 || errCode(r) != "owner_required" {
+		t.Fatalf("a sales_manager lowered the retention by revert: %d %s", r.Status, r.Body)
+	}
+	if d := e.s.Engine.HistoryRetentionDays("kopi-senja"); d != 5000 {
+		t.Fatalf("the refused revert changed the retention: %d", d)
+	}
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/revert", nil)
+	if d := e.s.Engine.HistoryRetentionDays("kopi-senja"); d != 3650 {
+		t.Fatalf("after revert: %d", d)
+	}
+	au := e.must(200, "GET", "/api/v1/system/audit?kind=history.retention_changed", nil).JSON["data"].([]any)
+	if len(au) != 2 || !strings.Contains(get(au[0], "summary").(string), "5000 → 3650") || get(au[0], "actor") != "ceo@saga.co.id" {
+		t.Fatalf("retention audit: %v", au)
+	}
+}

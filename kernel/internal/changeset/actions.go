@@ -1236,6 +1236,12 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 			risk = "high"
 		}
 	}
+	// a revert that lowers the history retention erases history like an apply that lowers it (contract 0101 §10)
+	if prev, ok := cs.previous["config.rk"]; ok {
+		if retentionLowered(current["config.rk"], prev) {
+			risk = "high"
+		}
+	}
 	if risk == "high" && !hasRole(a, "owner") {
 		return nil, &Error{403, "owner_required", "reverting a high-risk change set needs the owner", nil}
 	}
@@ -1247,7 +1253,13 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		s.Reload(ctx)
 		return nil, &Error{500, "revert_failed", "revert failed and was undone: " + err.Error(), nil}
 	}
-	return cs, s.transition(ctx, cs, a, "reverted", "previous file versions restored (added columns stay; their data is kept)", false)
+	if err := s.transition(ctx, cs, a, "reverted", "previous file versions restored (added columns stay; their data is kept)", false); err != nil {
+		return cs, err
+	}
+	if prev, ok := cs.previous["config.rk"]; ok { // who moved the retention back, old → new
+		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, current["config.rk"], prev)
+	}
+	return cs, nil
 }
 
 // notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site

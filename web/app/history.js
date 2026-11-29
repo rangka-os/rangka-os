@@ -128,6 +128,13 @@
     (v.tables || []).forEach(function (t) {
       var tf = fieldOf(models, model, t.field), child = tf && tf.of;
       if (tf && tf.hidden) return;
+      if (t.counts) { // a version too large to keep its rows: how many changed (contract 0101 §4)
+        var c = t.counts, parts = [];
+        if (c.added) parts.push(c.added + " baris ditambah");
+        if (c.removed) parts.push(c.removed + " baris dihapus");
+        if (c.changed) parts.push(c.changed + " baris diubah");
+        if (parts.length) rows.push({ title: (t.label || t.field) + " · " + parts.join(", ") + " (rinciannya terlalu besar untuk disimpan)", op: "counts" });
+      }
       (t.rows || []).forEach(function (r) {
         var verb = r.op === "added" ? "ditambah" : r.op === "removed" ? "dihapus" : "diubah";
         var row = { title: (t.label || t.field) + " · baris " + r.idx + " " + verb, op: r.op };

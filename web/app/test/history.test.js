@@ -109,3 +109,9 @@ test("historyEntries: a changed row with nothing left to show is dropped", () =>
   const v = { op: "updated", fields: [], tables: [{ field: "items", label: "Barang", rows: [{ op: "changed", row: "r", idx: 1, fields: [] }] }] };
   assert.deepStrictEqual(plain(A.historyEntries(v, MODELS, "penjualan").rows), []);
 });
+
+test("historyEntries: a version too large to keep its rows says how many changed", () => {
+  const v = { op: "created", fields: [], tables: [{ field: "items", label: "Barang", rows: [], counts: { added: 10000, removed: 0 } }] };
+  assert.deepStrictEqual(plain(A.historyEntries(v, MODELS, "penjualan").rows),
+    [{ title: "Barang · 10000 baris ditambah (rinciannya terlalu besar untuk disimpan)", op: "counts" }]);
+});

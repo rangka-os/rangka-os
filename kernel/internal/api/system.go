@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/mail"
@@ -106,7 +107,19 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 			clients = append(clients, map[string]any{"id": c.ID, "label": c.Label, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "public": c.Public})
 		}
 	}
-	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen}
+	// contracts 0099 §1, 0100 §8: the sign-in rules in force (a breach list is reported as set, never its path)
+	tfRoles := []string{}
+	if s.Auth.TwoFactorRoles != nil {
+		tfRoles = append(tfRoles, s.Auth.TwoFactorRoles()...)
+	}
+	breach := map[string]any{"online": false, "list": false}
+	if s.Auth.Breach != nil {
+		if b := s.Auth.Breach(); b != nil {
+			breach = map[string]any{"online": b.Online, "list": b.List != ""}
+		}
+	}
+	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen, "two_factor": s.Auth.TwoFactorMode(),
+		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach}
 	apps := []any{}
 	for _, name := range reg.AppOrder() {
 		a := reg.App[name]
@@ -350,14 +363,35 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	tf, locked, err := s.memberSecurity(r.Context(), res.Rows)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	out := []any{}
 	for _, row := range res.Rows {
 		var seen any
 		if t, ok := row[5].(time.Time); ok {
 			seen = t.UTC().Format(time.RFC3339)
 		}
-		out = append(out, map[string]any{"id": row[0], "email": row[1], "name": row[2], "roles": []any{row[3]}, "two_factor": false,
-			"status": "active", "last_seen_at": seen, "record": row[4]})
+		out = append(out, map[string]any{"id": row[0], "email": row[1], "name": row[2], "roles": []any{row[3]}, "two_factor": tf[row[0].(int64)],
+			"locked": locked[row[1].(string)], "status": "active", "last_seen_at": seen, "record": row[4]})
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
+}
+
+// memberSecurity reads, for member rows whose first column is the user id and second the email, which accounts have
+// two-factor on (contract 0100 §8) and which are locked now (contract 0099 §3).
+func (s *Server) memberSecurity(ctx context.Context, rows [][]any) (map[int64]bool, map[string]bool, error) {
+	ids, emails := []int64{}, []string{}
+	for _, r := range rows {
+		ids = append(ids, r[0].(int64))
+		emails = append(emails, r[1].(string))
+	}
+	tf, err := auth.EnabledUsers(ctx, s.DB, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	locked, err := auth.LockedEmails(ctx, s.DB, emails, s.Auth.Clock())
+	return tf, locked, err
 }

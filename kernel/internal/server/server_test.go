@@ -98,6 +98,7 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 	if err != nil {
 		t.Fatal(err)
 	}
+	relaxTwoFactor(s)
 	s.Start(ctx)
 	ts := httptest.NewServer(s.Handler())
 	jar, _ := cookiejar.New(nil)
@@ -113,6 +114,17 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 		time.Sleep(10 * time.Millisecond)
 	}
 	return e
+}
+
+// relaxTwoFactor: most test sites leave auth.two_factor out, which reads as owners (contract 0100 §1). The tests sign
+// the owner in with a password alone unless their site sets auth.two_factor, as the contract 0100 tests do.
+func relaxTwoFactor(s *Server) {
+	s.Auth.TwoFactor = func() any {
+		if v := s.Engine.Reg().SystemConfig("auth.two_factor"); v != nil {
+			return v
+		}
+		return auth.TwoFactorOptional
+	}
 }
 
 type resp struct {

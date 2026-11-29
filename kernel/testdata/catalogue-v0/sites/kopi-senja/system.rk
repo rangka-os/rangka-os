@@ -14,7 +14,7 @@ notify:
 auth:
   issuer: http://localhost:8080
   session_ttl: 24h
-  two_factor: owners
+  two_factor: optional   # kernel tests sign the owner in with a password alone; contract 0100 tests set owners
   clients:
     - id: omilo
       label: Omilo

@@ -56,6 +56,11 @@ func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, c *caller) {
 		fail(w, err)
 		return
 	}
+	tf, locked, err := s.memberSecurity(r.Context(), res.Rows)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	members := []map[string]any{}
 	for _, row := range res.Rows {
 		access := "pending"
@@ -63,7 +68,7 @@ func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, c *caller) {
 			access = "active"
 		}
 		members = append(members, map[string]any{"user_id": row[0], "email": row[1], "full_name": row[2], "role": row[3],
-			"outlets": textList(row[4]), "record": row[5], "access": access})
+			"outlets": textList(row[4]), "record": row[5], "access": access, "two_factor": tf[row[0].(int64)], "locked": locked[row[1].(string)]})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"managed_by": s.teamManagedBy(), "members": members})
 }
@@ -253,7 +258,7 @@ func (s *Server) useSigninLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	tok, u, err := s.Auth.UseSigninLink(r.Context(), body.Token, body.Password)
+	res, err := s.Auth.UseSigninLink(r.Context(), body.Token, body.Password, s.ClientIP(r))
 	var pd *auth.ErrPasswordDisabled
 	switch {
 	case errors.Is(err, auth.ErrLinkInvalid):
@@ -262,6 +267,9 @@ func (s *Server) useSigninLink(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrWeakPassword):
 		writeError(w, http.StatusUnprocessableEntity, "weak_password", err.Error())
 		return
+	case errors.Is(err, auth.ErrBreachedPassword):
+		writeError(w, http.StatusUnprocessableEntity, "breached_password", err.Error())
+		return
 	case errors.As(err, &pd):
 		writeError(w, http.StatusForbidden, "password_disabled", pd.Message)
 		return
@@ -269,8 +277,7 @@ func (s *Server) useSigninLink(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	http.SetCookie(w, s.Auth.SessionCookie(tok, int(s.Auth.SessionTTL.Seconds())))
-	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+	writeSignIn(w, r, s.Auth, res, nil)
 }
 
 // isServiceAccount reports whether the account (by "email" or "id") is the service member of an integration key.

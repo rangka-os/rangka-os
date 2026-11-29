@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,26 +33,54 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	tok, u, err := s.Auth.LoginAs(r.Context(), body.Email, body.Password, org, body.System)
-	if errors.Is(err, auth.ErrBadLogin) {
-		writeError(w, 401, "bad_login", err.Error())
+	res, err := s.Auth.SignIn(r.Context(), auth.SignIn{Email: body.Email, Password: body.Password, Org: org, System: body.System,
+		IP: s.ClientIP(r), KnownUser: s.Auth.KnownUser(r)})
+	if signInError(w, err) {
 		return
 	}
-	if errors.Is(err, auth.ErrNoMembership) {
-		writeError(w, 403, "no_membership", err.Error())
-		return
-	}
+	writeSignIn(w, r, s.Auth, res, nil)
+}
+
+// signInError answers the refusals of a password sign-in or its second step; false when err is nil.
+func signInError(w http.ResponseWriter, err error) bool {
 	var pd *auth.ErrPasswordDisabled
-	if errors.As(err, &pd) {
+	var tm *auth.ErrTooManyAttempts
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &tm): // contract 0099 §4: one answer for every key, real account or not
+		w.Header().Set("Retry-After", strconv.Itoa(tm.RetrySeconds()))
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", err.Error())
+	case errors.Is(err, auth.ErrBadLogin):
+		writeError(w, 401, "bad_login", err.Error())
+	case errors.Is(err, auth.ErrNoMembership):
+		writeError(w, 403, "no_membership", err.Error())
+	case errors.As(err, &pd):
 		writeError(w, 403, "password_disabled", pd.Message)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, auth.ErrTwoFactorInvalid):
+		writeError(w, 401, "two_factor_invalid", err.Error())
+	case errors.Is(err, auth.ErrPendingInvalid):
+		writeError(w, 401, "two_factor_expired", err.Error())
+	default:
 		fail(w, err)
+	}
+	return true
+}
+
+// writeSignIn answers a sign-in: a full session sets its cookie (and rk_known) and answers {user}; a pending one
+// (contract 0100 §4) sets the pending cookie and answers {step}. extra is merged into a full answer.
+func writeSignIn(w http.ResponseWriter, r *http.Request, a *auth.Service, res *auth.SignInResult, extra map[string]any) {
+	if res.Step != "" {
+		http.SetCookie(w, a.SessionCookie(res.Token, int(auth.PendingTTL.Seconds())))
+		writeJSON(w, 200, map[string]any{"step": res.Step, "expires_in": int(auth.PendingTTL.Seconds())})
 		return
 	}
-	http.SetCookie(w, s.Auth.SessionCookie(tok, int(s.Auth.SessionTTL.Seconds())))
-	writeJSON(w, 200, map[string]any{"user": u})
+	a.SetSignedIn(w, r, res)
+	out := map[string]any{"user": res.User}
+	for k, v := range extra {
+		out[k] = v
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

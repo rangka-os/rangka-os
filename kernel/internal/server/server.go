@@ -120,6 +120,21 @@ func intCfg(reg *meta.Registry, path string, def int) int {
 	return def
 }
 
+// breachCheck is system.rk auth.breached_passwords (contract 0099 §1): nil when neither the online check nor a list
+// is on. A relative list path is read from the site directory.
+func breachCheck(reg *meta.Registry, siteDir string, logf func(string, ...any)) *auth.BreachCheck {
+	m := meta.AsMap(reg.SystemConfig("auth.breached_passwords"))
+	online, _ := m["online"].(bool)
+	list, _ := m["list"].(string)
+	if !online && list == "" {
+		return nil
+	}
+	if list != "" && !filepath.IsAbs(list) {
+		list = filepath.Join(siteDir, list)
+	}
+	return &auth.BreachCheck{Online: online, List: list, Log: logf}
+}
+
 func strCfg(reg *meta.Registry, path, def string) string {
 	if v, ok := reg.SystemConfig(path).(string); ok && v != "" {
 		return v
@@ -274,7 +289,19 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["notice_mail"] = s.runNoticeMailJob
 	s.Auth = &auth.Service{DB: db, Issuer: issuer, SessionTTL: ttl, DevOpen: cfg.DevOpen, DefaultOrg: cfg.Org, Now: cfg.Now,
 		Clients: func() []auth.Client { return clients(s.Engine.Reg()) }, Upstreams: ups, UpstreamHTTP: upstreamHTTP, Log: cfg.Logf,
-		Password: func() any { return s.Engine.Reg().SystemConfig("auth.password") }}
+		Password: func() any { return s.Engine.Reg().SystemConfig("auth.password") },
+		// contract 0100 §1: an absent auth.two_factor reads as owners (TwoFactorMode)
+		TwoFactor:      func() any { return s.Engine.Reg().SystemConfig("auth.two_factor") },
+		TwoFactorRoles: func() []string { return meta.StrList(s.Engine.Reg().SystemConfig("auth.two_factor_roles")) },
+		PasswordMin:    func() int { return intCfg(s.Engine.Reg(), "auth.password_min_length", 0) },
+		Breach:         func() *auth.BreachCheck { return breachCheck(s.Engine.Reg(), cfg.SiteDir, cfg.Logf) }}
+	s.Auth.Notify = func(ctx context.Context, n auth.Notice) { // contracts 0099 §5, 0100 §7
+		link := n.Link
+		if link == "" {
+			link = "/app/#/pengaturan/keamanan"
+		}
+		e.NoticeAccount(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link)
+	}
 	s.Auth.OnFirstSignIn = func(ctx context.Context, userID int64) { // contract 0056 §2: pending → active
 		ms, err := auth.Memberships(ctx, db, userID)
 		if err != nil {
@@ -342,6 +369,13 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.API.Secrets = &secrets.Service{DB: db, Reg: e.Reg, KEK: kek, Now: cfg.Now, Vault: secrets.VaultFromEnv(nil), Log: cfg.Logf, Platform: platformSecrets}
 	if d := platformSecrets.Driver; (d == "file" || d == "vault") && platformSecrets.Path == "" {
 		cfg.Logf("secrets: RANGKA_SECRETS_DRIVER=%s without RANGKA_SECRETS_PATH; connector secrets read as unset", d)
+	}
+	// TOTP secrets are sealed under the kernel data key (contract 0100 §3); the address of a sign-in honours
+	// RANGKA_TRUSTED_PROXIES (contract 0099 §3)
+	s.Auth.Sealer = s.API.Secrets
+	s.Auth.ClientIP = s.API.ClientIP
+	if kek == nil && s.Auth.TwoFactorMode() != auth.TwoFactorOff {
+		cfg.Logf("auth: two-factor secrets are stored without encryption: set RANGKA_MASTER_KEY (run rangka keygen)")
 	}
 	if kek == nil && s.API.Secrets.Driver() == "db" {
 		cfg.Logf("secrets: driver db without RANGKA_MASTER_KEY; connector secrets cannot be set (run rangka keygen)")
@@ -561,6 +595,9 @@ func (s *Server) noticeChores(ctx context.Context) {
 		s.Cfg.Logf("devices: offline check: %v", err)
 	} else if n > 0 {
 		s.Cfg.Logf("devices: %d offline", n)
+	}
+	if err := auth.PruneThrottle(ctx, s.DB, now); err != nil && ctx.Err() == nil { // contract 0099 §7
+		s.Cfg.Logf("auth: prune sign-in counters: %v", err)
 	}
 }
 

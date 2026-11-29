@@ -52,6 +52,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
+| [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |
 
 The base contract (v0) follows.
 

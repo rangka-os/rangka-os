@@ -28,7 +28,7 @@ One table, per org, under the same row-level security policy as the model tables
 | `op` | text | `created`, `updated`, `submitted`, `cancelled` or `deleted` |
 | `at` | timestamptz | When the write's transaction started |
 | `actor` | text | Who: a member's email, or `system` / `flow:<name>` for the kernel |
-| `actor_kind` | text | `person`, `token` (API or OIDC token), `assistant`, `device` (a paired device alone) or `system` |
+| `actor_kind` | text | `person`, `token` (API or OIDC token), `assistant`, `device` (a paired device alone), `guest` (an order page, 0073) or `system` |
 | `via` | text | The channel: `api`, `mcp`, `import`, `device` (a paired device's outbox, 0058), `portal`, `schedule`, `job`, `connector`, or `''` for kernel-internal work |
 | `flow`, `run_id` | text | The flow and the run that wrote it, when a flow did |
 | `hook` | text | The hook (an `on_submit` hook, an automation or an action) that wrote it, when one did |
@@ -50,8 +50,9 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   draft), delete, and a hook's `SetSubmitted` on a submitted record (a payment raising `paid_amount`). The submit's
   version is taken right after its own write, before its `on_submit` hooks run, so a hook's change is its own version
   with `hook` set.
-- **Batched.** The versions of a unit of work are kept in memory and written with one `insert … select from
-  jsonb_to_recordset($1)` just before the transaction commits. A rolled-back unit (a refused rule, a lost race that is
+- **Batched.** The versions of a unit of work are kept in memory and written with one multi-row `insert … values`
+  just before the transaction commits (kernel queries are planned on every call, and a `jsonb_to_recordset` form cost
+  twice as much to plan). A rolled-back unit (a refused rule, a lost race that is
   retried, an import with errors, a dry run) writes none. An import's input rolled back to its savepoint drops its own
   versions.
 - **Renames.** A submit renames `DRAFT-xxxx`: the versions already stored and the ones in memory follow it, in the
@@ -97,12 +98,14 @@ The model schema has no password type; a field that holds a secret sets `track_c
 - `actor`: the actor's id (the member's email; `system` or `flow:<name>` for kernel work).
 - `actor_kind`: `system` for kernel actors (schedules, kernel-started flows, seeds); else from how the request was
   authenticated: `person` (a browser session or a cashier PIN), `token` (an API token or an OIDC access token),
-  `assistant` (an assistant token), `device` (a paired device writing as itself).
+  `assistant` (an assistant token), `device` (a paired device writing as itself), `guest` (an order page's guest,
+  whose actor is `portal:<link id>`).
 - `via` is the channel the unit of work entered by. The REST router sets `api`, `/mcp` sets `mcp`, an import commit
   `import`, a paired device's outbox `device` (with `device` = its code), an order page `portal`, a scheduled flow job
   `schedule`, any other queued job `job`, a connector event `connector`.
-- `flow` and `run_id` are set on every version a flow step writes (the run id is the flow's run token, also on the
-  flow's audit entries), and `hook` on every version a hook writes, whatever the channel: a person saving a sale whose
+- `flow` and `run_id` are set on every version a flow step writes (`run_id` is the id of that run of the flow's steps,
+  the stem of its notices' ids in 0066 §2; a run resumed after `wait:` gets a new one), and `hook` on every version a
+  hook writes (an `on_submit`/`on_cancel` hook, an automation's `do`, an action's hook), whatever the channel: a person saving a sale whose
   flow updates a stock row gives that stock row's version `actor` = the person, `via` = `api`, `flow` = the flow.
 - `token_id` is the API token's id (not its secret); the token's owner is already `actor`.
 
@@ -116,8 +119,8 @@ The model schema has no password type; a field that holds a secret sets `track_c
   history.
 - Both validators check both keys with the same codes; the JSON schema carries them in `model.json`.
 - Default for the counter: tracked. A sale's lines are child rows of the sale, so they are in its versions; editing a
-  price or quantity on a draft sale is exactly what an owner needs to see. The measured overhead on the counter path
-  is in the implementation report; the decision is to keep sales tracked.
+  price or quantity on a draft sale is exactly what an owner needs to see. The overhead measured on the counter path
+  is about 5% (§12), under the 10% bound, so sales stay tracked.
 - Suggested opt-outs for rangka-apps (their owner decides): stock and lot balances (`stock_balance`,
   `stock_lot_balance`: kernel-maintained totals that change on every sale line, their moves are the history),
   `stock_move` (written once by the stock hooks, never edited), `kitchen_ticket` (status steps many times a minute;
@@ -162,8 +165,9 @@ a read tool, so the embedded assistant may use it.
 ### 9. Web: the Riwayat tab
 
 A saved record of a tracked model gets a tab bar `Rincian | Riwayat` (the form's own tabs, then Riwayat). Riwayat lists
-the versions newest first: who (the member, or "Sistem"), when, how ("lewat API", "lewat impor", "dari perangkat K1",
-"oleh alur <flow>"), the action ("membuat", "mengubah", "mengajukan", "membatalkan", "menghapus"), then each field as
+the versions newest first: who (the member, "Sistem", or "Tamu (halaman pesan)"), when, how ("lewat token API", "lewat
+asisten", "lewat MCP", "lewat impor", "dari perangkat K1", "terjadwal", "oleh alur <flow label>", "otomatis (<hook>)";
+a person in the app writes through the API too, so that says nothing), the action ("membuat", "mengubah", "mengajukan", "membatalkan", "menghapus"), then each field as
 label, old → new, and the child rows as "Baris n ditambah / dihapus / diubah" with their fields. A field without values
 reads "diubah (nilai tidak disimpan)"; a cut value ends with "…" and a note. Masked fields are not shown at all (§7),
 so the tab never says "disembunyikan". "Muat lebih lama" loads the next page. Empty: "Belum ada riwayat perubahan."
@@ -183,13 +187,15 @@ Fields with `hidden: true` are left out, as on the form.
 
 `rk_record_versions` has an `org_id` column, so it is in org archives (its org's rows) and whole-database archives
 (without the ruang coba), and restore loads it like any org table; its `id` sequence is reset with the others. It
-holds
-business history, so it is never left out.
+holds business history, so it is never left out.
 
 ### 12. Performance
 
 No extra round trip per record: one insert per unit of work (with a submit's rename in the same statement), JSONB, two
-secondary indexes. The diff is computed in memory from the records the engine already holds.
+secondary indexes. The diff is computed in memory from the records the engine already holds (about 11 µs for a
+document with three rows). Measured on the counter path of `testdata/screens` (a sale with two lines and a payment:
+create with an Idempotency-Key, then submit with another; `TestCounterHistoryOverhead`, `RANGKA_PERF=1`), 150 sales
+each way, interleaved: median 9.3 ms with history and 8.9 ms without, about 5% (three runs: 5.1%, 4.8%, 4.9%).
 
 ## What stays out
 

@@ -15,6 +15,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
+| GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
 | GET | `/export/r/{model}` | `?filter=&q=&sort=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
@@ -23,6 +24,42 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
 | POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
+
+## Record history
+
+Every write to a document leaves a version with who, when, how and the before and after of each field it changed,
+child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md)).
+`GET /r/{model}/{name}/versions` answers them newest first:
+
+```json
+{"data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "actor": "kasir@kopi.id", "actor_kind": "person",
+           "via": "api", "flow": "", "run_id": "", "hook": "", "token_id": null, "device": "",
+           "fields": [{"field": "buyer", "label": "Pembeli", "old": "Budi", "new": "Bu Sari"}],
+           "tables": [{"field": "items", "label": "Barang", "rows": [
+             {"op": "changed", "row": "g7h8i9", "idx": 1, "fields": [{"field": "qty", "label": "Jml", "old": 1, "new": 2}]},
+             {"op": "added", "row": "a1b2c3", "idx": 3, "values": {"menu": "MNU-0004", "qty": 1}}]}],
+           "truncated": false}],
+ "next": "811"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `op` | `created` (fields hold only `new`, the values it started with), `updated`, `submitted`, `cancelled`, `deleted` |
+| `actor`, `actor_kind` | Who: a member's email, or `system` / `flow:<name>`; `person`, `token`, `assistant`, `device`, `guest` or `system` |
+| `via` | `api`, `mcp`, `import`, `device` (a paired device's outbox), `portal`, `schedule`, `job`, `connector`, or `""` |
+| `flow`, `run_id`, `hook` | The flow run or the hook that wrote it |
+| `token_id`, `device` | The API token's id; the paired device's code |
+| `fields[].changed` | The field changed but its values are not kept (`track_changes: false`) |
+| `truncated` | A value over 4 KiB, or a version over 64 KiB, was cut |
+
+- **Who may read it:** whoever may read the record now (the model's `read` grant with its `if:` on the record as it is
+  now, and the row scope): the same 403 and 404 as `GET /r/{model}/{name}`.
+- **Masking:** fields hidden from the caller (`hidden_for`) by the current rules are left out of every version, rows
+  included, and an update with nothing left to show is left out whole.
+- **Left out:** computed fields, system columns, demo seeds and migrations; models with `track_changes: false` and
+  `append_only` ledgers keep no history.
+- **Retention:** `config.rk` `history: {retention_days}` (default 3650, at least 30, per org under `orgs.<id>.config`);
+  older versions are purged hourly. A deleted record keeps its versions until then.
 
 ## Attachments
 
@@ -119,6 +156,7 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | `submit`, `cancel`, `amend` | the same name |
 | `GET /r/{model}/{name}/print` | `print` |
 | `GET` attachments of a record | `read` |
+| `GET` versions of a record | `read` |
 | `POST` attachments of a record, `DELETE /attachments/{id}` | `write` |
 | `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create` |
 

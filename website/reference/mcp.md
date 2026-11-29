@@ -10,6 +10,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_get_file` | `path` | `{path, kind, layer, text, parsed}` |
 | `rangka_query` | `model`, `filter?`, `sort?`, `limit?` (1–500) | Records |
 | `rangka_get_record` | `model`, `name` | One record |
+| `rangka_record_versions` | `model`, `name`, `limit?` (1–100), `before?` | The record's change history, newest first, as `GET /api/v1/r/{model}/{name}/versions` (contract 0101); fields hidden from the caller are left out |
 | `rangka_dashboard` | `name`, `period?` | Computed widgets |
 | `rangka_system_status` | — | The same as `GET /api/v1/system/status` |
 | `rangka_changeset_propose` | `title`, `reason?`, `ops` (`create`, `replace`, `patch`, `delete` on a change-set path) | The change set, `status: proposed`, with risk and layers |

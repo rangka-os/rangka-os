@@ -425,6 +425,10 @@
       },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
+      unlockMember: function (userId) {
+        Object.keys(db.members).forEach(function (org) { db.members[org].forEach(function (m) { if (String(m.id) === String(userId)) m.locked = false; }); });
+        return reply(null);
+      },
       file: function (path) { var f = db.files[path]; return f ? reply({ path: f.path, kind: f.kind, layer: f.layer, text: f.text, parsed: f.parsed, sha: f.sha, source: f.source }) : fail(404, "not_found", "no metadata file " + path); },
       files: function () { return reply({ data: fileList() }); },
       subscribe: function (fn, models) { var l = { fn: fn, models: models }; listeners.push(l); startStream(); return function () { listeners = listeners.filter(function (x) { return x !== l; }); if (!listeners.length && timer) { clearInterval(timer); timer = null; } }; },
@@ -553,6 +557,9 @@
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),
       members: pick(function (id) { return get("/api/v1/orgs/" + encodeURIComponent(id) + "/members").then(list); }, function (id) { return demo.members(id).then(list); }),
+      /** DELETE /api/v1/members/{user_id}/lock → 204: an owner unlocks a member's sign-in in the session's org (contract 0099 §3). */
+      unlockMember: pick(function (userId) { return http("DELETE", "/api/v1/members/" + encodeURIComponent(String(userId)) + "/lock"); },
+        function (userId) { return demo.unlockMember(userId); }),
 
       /** SSE: fn({event, data, at}). Returns an unsubscribe function. */
       subscribe: function (fn, o) {

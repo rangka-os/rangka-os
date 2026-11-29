@@ -609,6 +609,36 @@ test("providers: password policy and upstream list, defaults when unanswered", a
   assert.strictEqual(old.password, true);
   assert.strictEqual(old.upstream.length, 0);
   assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).password, true);
+  // the password minimum (contract 0099 §1): the kernel's, else 12
+  assert.strictEqual(p.minLength, 12);
+  assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [], password_min_length: 16 })]) }).providers()).minLength, 16);
+  assert.strictEqual(old.minLength, 12);
+});
+
+test("two-factor and Keamanan calls (contracts 0099, 0100)", async () => {
+  const f = stub((url, init) => (init.method === "DELETE" ? json(204) : json(200, { ok: true })));
+  const api = RA({ fetch: f });
+  await api.verifyTwoFactor(" 123456 ");
+  await api.enrolTwoFactor();
+  await api.enrolTwoFactor("rahasia");
+  await api.confirmTwoFactor("654321");
+  await api.security();
+  await api.disableTwoFactor("111111");
+  await api.renewRecoveryCodes("222222");
+  await api.changePassword("lama", "baru-yang-panjang");
+  await api.resetMemberTwoFactor(7);
+  await api.unlockMember(8);
+  assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["POST", "/auth/two-factor/verify"], ["POST", "/auth/two-factor/enrol"],
+    ["POST", "/auth/two-factor/enrol"], ["POST", "/auth/two-factor/confirm"], ["GET", "/api/v1/me/security"], ["DELETE", "/api/v1/me/two-factor"],
+    ["POST", "/api/v1/me/two-factor/recovery-codes"], ["POST", "/api/v1/me/password"], ["DELETE", "/api/v1/members/7/two-factor"], ["DELETE", "/api/v1/members/8/lock"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { code: "123456" });
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), {});
+  assert.deepStrictEqual(JSON.parse(f.calls[2].init.body), { password: "rahasia" });
+  assert.deepStrictEqual(JSON.parse(f.calls[7].init.body), { current: "lama", password: "baru-yang-panjang" });
+  // a limited sign-in keeps its code and message
+  const g = stub([json(429, { error: { code: "too_many_attempts", message: "Terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit." } })]);
+  const e = await rejected(RA({ fetch: g }).login("a@b.id", "x"));
+  assert.deepStrictEqual([e.status, e.code], [429, "too_many_attempts"]);
 });
 
 test("Halaman publik calls", async () => {

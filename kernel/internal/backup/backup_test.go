@@ -109,6 +109,21 @@ func (s *source) backup(t *testing.T, org string) string {
 	return path
 }
 
+// versions writes two versions of deal DEAL-00011 in org (created, then updated), as the engine would.
+func (s *source) versions(t *testing.T, org string) {
+	t.Helper()
+	tok := int64(7)
+	vs := []store.NewVersion{
+		{Model: "deal", Name: "DEAL-00011", Op: "created", Actor: "ceo@saga.co.id", ActorKind: "person", Via: "api",
+			Changes: json.RawMessage(`{"fields":{"value":{"new":1}}}`)},
+		{Model: "deal", Name: "DEAL-00011", Op: "updated", Actor: "ceo@saga.co.id", ActorKind: "token", Via: "mcp", TokenID: &tok,
+			Changes: json.RawMessage(`{"fields":{"value":{"old":1,"new":2}}}`)},
+	}
+	if err := store.WriteVersions(pg.WithOrg(context.Background(), org), s.db, org, vs, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func restoreOpts(t *testing.T) backup.RestoreOptions {
 	d := t.TempDir()
 	return backup.RestoreOptions{Version: version, Into: filepath.Join(d, "r"), FilesDir: filepath.Join(d, "files"), Registry: loadRegistry}
@@ -141,6 +156,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if err := store.InsertAttachment(ctx, s.db, att); err != nil {
 		t.Fatal(err)
 	}
+	s.versions(t, "kopi-senja") // record history is business history: archived and restored (contract 0101 §11)
 	archive := s.backup(t, "")
 
 	dst := pool(t, testdb.New(t))
@@ -208,10 +224,20 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(o.Into, "apps", "crm")); err != nil {
 		t.Error("apps not extracted:", err)
 	}
+	const deals = "select count(*) from rk_record_versions where model = 'deal'" // the seed's user sync has its own
+	if n1, n2 := count(t, s.db, deals), count(t, dst, deals); n1 != 2 || n2 != 2 {
+		t.Errorf("record versions %d, restored %d", n1, n2)
+	}
+	if vs, err := store.ListVersions(ctx, dst, "kopi-senja", "deal", "DEAL-00011", 0, 10); err != nil || len(vs) != 2 || vs[0].Op != "updated" ||
+		!strings.Contains(string(vs[0].Changes), `"old": 1`) && !strings.Contains(string(vs[0].Changes), `"old":1`) {
+		t.Errorf("restored versions = %+v, %v", vs, err)
+	}
 	// sequences continue after the restored ids
 	if _, err := dst.Exec(ctx, "insert into rk_audit (kind) values ('restore.test')"); err != nil {
 		t.Fatal(err)
 	}
+	s2 := &source{db: dst}
+	s2.versions(t, "kopi-senja")
 	if _, err := dst.Exec(ctx, "insert into rk_migrations (statements) values ('{}')"); err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +564,8 @@ func TestOrgBackup(t *testing.T) {
 		t.Fatal("second org has no leads")
 	}
 	// an attachment in each org, and the installation's OIDC signing key (rk_keys)
+	s.versions(t, "kopi-senja")
+	s.versions(t, "toko-lain")
 	own := s.attach(t, "kopi-senja", "DEAL-00011", []byte("%PDF-1.4 kopi-senja\n"))
 	other := s.attach(t, "toko-lain", "DEAL-00011", []byte("%PDF-1.4 toko-lain\n"))
 	if _, err := (&auth.Service{DB: s.db}).SignJWT(ctx, map[string]any{"sub": "x"}); err != nil {
@@ -608,6 +636,12 @@ func TestOrgBackup(t *testing.T) {
 		if n1, n2 := count(t, s.db, q), count(t, dst, q); n1 != n2 {
 			t.Errorf("%s: %d kopi-senja rows, restored %d", tbl, n1, n2)
 		}
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id = 'kopi-senja' and model = 'deal'"); n != 2 {
+		t.Errorf("own record versions restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id <> 'kopi-senja'"); n != 0 {
+		t.Errorf("the other org's record versions restored: %d", n)
 	}
 	if n := count(t, dst, "select count(*) from rk_orgs where id <> 'kopi-senja'"); n != 0 {
 		t.Errorf("%d other orgs restored", n)

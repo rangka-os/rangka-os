@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -34,31 +37,53 @@ type VersionRename struct {
 	To    string `json:"to_name"`
 }
 
-const versionCols = `model text, name text, op text, actor text, actor_kind text, via text, flow text, run_id text, hook text,
-	token_id bigint, device text, changes jsonb`
-
 // WriteVersions inserts vs for org in their order and applies renames to the versions already stored, in one
-// statement (one round trip for a unit of work, contract 0101 §12).
+// statement (one round trip for a unit of work, contract 0101 §12). A plain multi-row VALUES list: kernel queries
+// are planned on every call, and it plans in a fraction of the time a jsonb_to_recordset does.
 func WriteVersions(ctx context.Context, q pg.Querier, org string, vs []NewVersion, renames []VersionRename) error {
 	if len(vs) == 0 && len(renames) == 0 {
 		return nil
 	}
-	if vs == nil {
-		vs = []NewVersion{}
+	var b strings.Builder
+	args := make([]any, 0, 1+12*len(vs)+3*len(renames))
+	args = append(args, org)
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
-	ins := `insert into rk_record_versions (org_id, model, name, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes)
-		select $1, x.model, x.name, x.op, x.actor, x.actor_kind, x.via, x.flow, x.run_id, x.hook, x.token_id, x.device, x.changes
-		from rows from (jsonb_to_recordset($2::jsonb) as (` + versionCols + `)) with ordinality
-			as x(model, name, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes, ord)
-		order by x.ord`
-	if len(renames) == 0 {
-		_, err := q.Exec(ctx, ins, org, pg.JSON{V: vs})
+	for i, r := range renames {
+		if i == 0 {
+			b.WriteString("with ")
+		} else {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "ren%d as (update rk_record_versions set name = %s where org_id = $1 and model = %s and name = %s returning 1)",
+			i, arg(r.To), arg(r.Model), arg(r.From))
+	}
+	if len(vs) == 0 {
+		if len(renames) > 0 {
+			b.WriteString(" select 1")
+		}
+		_, err := q.Exec(ctx, b.String(), args...)
 		return err
 	}
-	sql := `with ren as (update rk_record_versions v set name = r.to_name
-			from jsonb_to_recordset($3::jsonb) as r(model text, from_name text, to_name text)
-			where v.org_id = $1 and v.model = r.model and v.name = r.from_name returning 1) ` + ins
-	_, err := q.Exec(ctx, sql, org, pg.JSON{V: vs}, pg.JSON{V: renames})
+	b.WriteString(" insert into rk_record_versions (org_id, model, name, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes) values ")
+	for i, v := range vs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		var tok any
+		if v.TokenID != nil {
+			tok = *v.TokenID
+		}
+		changes := string(v.Changes)
+		if changes == "" {
+			changes = "{}"
+		}
+		fmt.Fprintf(&b, "($1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint, %s, %s::jsonb)", arg(v.Model), arg(v.Name), arg(v.Op), arg(v.Actor),
+			arg(v.ActorKind), arg(v.Via), arg(v.Flow), arg(v.RunID), arg(v.Hook), arg(tok), arg(v.Device), arg(changes))
+	}
+	_, err := q.Exec(ctx, b.String(), args...)
 	return err
 }
 

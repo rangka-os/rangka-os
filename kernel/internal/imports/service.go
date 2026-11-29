@@ -376,7 +376,8 @@ func (s *Service) Commit(ctx context.Context, a engine.Actor, name, id string) (
 		}
 		return nil
 	}
-	res, err := s.Engine.CreateMany(ctx, a, im.Model, inputs, engine.ManyOpts{Before: before})
+	// the records' history says they came from an import (contract 0101 §5)
+	res, err := s.Engine.CreateMany(engine.WithVia(ctx, "import"), a, im.Model, inputs, engine.ManyOpts{Before: before})
 	if err != nil {
 		return nil, err
 	}

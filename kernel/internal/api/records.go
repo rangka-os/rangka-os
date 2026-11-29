@@ -75,6 +75,26 @@ func (s *Server) computeRecord(w http.ResponseWriter, r *http.Request, c *caller
 	writeJSON(w, http.StatusOK, res)
 }
 
+// listVersions answers GET /api/v1/r/{model}/{name}/versions: the record's history for the caller (contract 0101
+// §7), newest first, ?limit= (1-100) and ?before=<next of the previous page>.
+func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller) {
+	var before int64
+	if b := r.URL.Query().Get("before"); b != "" {
+		n, err := strconv.ParseInt(b, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "before must be the next of the previous page")
+			return
+		}
+		before = n
+	}
+	page, err := s.Engine.Versions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), before, intParam(r, "limit", 50))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	rec, err := s.Engine.Get(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
 	if err != nil {

@@ -91,6 +91,22 @@ func Actor(p *auth.Principal) engine.Actor {
 	return a
 }
 
+// Source is how a principal's writes are attributed in the record history (contract 0101 §5): via is the channel.
+func Source(p *auth.Principal, via string) engine.Source {
+	kind := "person" // a browser session, a cashier PIN, dev-open
+	switch p.Via {
+	case "token", "oidc":
+		kind = "token"
+	case "ai":
+		kind = "assistant"
+	case "device":
+		if p.User == nil {
+			kind = "device"
+		}
+	}
+	return engine.Source{Via: via, Kind: kind, TokenID: p.TokenID}
+}
+
 // ChangeActor converts a principal into a change-set actor.
 func ChangeActor(p *auth.Principal) changeset.Actor {
 	kind := "user"
@@ -179,6 +195,7 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			return
 		}
 		c := &caller{p: p, actor: Actor(p)}
+		r = r.WithContext(engine.WithSource(r.Context(), Source(p, "api")))
 		if strings.HasSuffix(c.actor.Org, sandbox.Suffix) { // a request in the ruang coba keeps it alive (contract 0052 §1)
 			if err := sandbox.Touch(r.Context(), s.DB, c.actor.Org, time.Now()); err != nil && s.Log != nil {
 				s.Log("sandbox: touch %s: %v", c.actor.Org, err)
@@ -217,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	// guarded record routes: the guard checks the permission, then the stream's handler runs
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/print", s.recordGuard("print", s.printRecord))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/attachments", s.recordGuard("read", s.listAttachments))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/versions", a(s.listVersions))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/attachments", s.recordGuard("write", s.uploadAttachment))
 	mux.HandleFunc("GET /api/v1/dashboards/{name}", a(s.getDashboard))
 	mux.HandleFunc("GET /api/v1/screens/{name}", a(s.getScreen))
@@ -358,7 +376,7 @@ func (s *Server) Handler() http.Handler {
 			if err != nil || p == nil || p.User == nil || p.Via == "pin" || !mcp.RequireScope(p) {
 				return nil, err
 			}
-			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: p.User.ID}, nil
+			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: p.User.ID, Source: Source(p, "mcp")}, nil
 		},
 		Engine:    func() *engine.Engine { return s.Engine },
 		Changes:   s.Changes,

@@ -1,0 +1,142 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+)
+
+// GET /api/v1/r/{model}/{name}/versions (contract 0101 §7): read permission and row scope as the record route,
+// attribution of a session, an API token and MCP, paging.
+func TestRecordVersionsAPI(t *testing.T) {
+	owner, staff := scopedEnv(t, []string{"OUT-01"})
+	inv := func(outlet string) string {
+		return owner.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": outlet,
+			"items": []any{map[string]any{"item": "BRG-0044", "qty": 2}}}).JSON["name"].(string)
+	}
+	own, other := inv("OUT-01"), inv("OUT-02")
+	owner.must(200, "PATCH", "/api/v1/r/sales_invoice/"+own, map[string]any{"notes": "satu"})
+	staff.must(200, "PATCH", "/api/v1/r/sales_invoice/"+own, map[string]any{"notes": "dua"})
+	owner.must(200, "PATCH", "/api/v1/r/sales_invoice/"+other, map[string]any{"notes": "rahasia outlet lain"})
+
+	v := staff.must(200, "GET", "/api/v1/r/sales_invoice/"+own+"/versions", nil).JSON
+	data := v["data"].([]any)
+	if len(data) != 3 || v["next"] != nil {
+		t.Fatalf("staff versions: %v", v)
+	}
+	if get(data[0], "op") != "updated" || get(data[0], "actor") != "staff@example.test" || get(data[0], "actor_kind") != "person" || get(data[0], "via") != "api" {
+		t.Fatalf("newest: %v", data[0])
+	}
+	if get(data[0], "fields", 0, "field") != "notes" || get(data[0], "fields", 0, "old") != "satu" || get(data[0], "fields", 0, "new") != "dua" {
+		t.Fatalf("diff: %v", get(data[0], "fields"))
+	}
+	if get(data[2], "op") != "created" || get(data[2], "tables", 0, "rows", 0, "op") != "added" {
+		t.Fatalf("created: %v", data[2])
+	}
+	// another outlet's record: the record route's 403, never its history
+	assertDenied(t, staff.do("GET", "/api/v1/r/sales_invoice/"+other, nil), "sales_invoice", "read")
+	assertDenied(t, staff.do("GET", "/api/v1/r/sales_invoice/"+other+"/versions", nil), "sales_invoice", "read")
+	owner.must(404, "GET", "/api/v1/r/sales_invoice/INV-NOPE/versions", nil)
+	owner.must(400, "GET", "/api/v1/r/sales_invoice/"+own+"/versions?before=x", nil)
+
+	// paging
+	p1 := owner.must(200, "GET", "/api/v1/r/sales_invoice/"+own+"/versions?limit=2", nil).JSON
+	next, _ := p1["next"].(string)
+	if len(p1["data"].([]any)) != 2 || next == "" {
+		t.Fatalf("page 1: %v", p1)
+	}
+	p2 := owner.must(200, "GET", "/api/v1/r/sales_invoice/"+own+"/versions?limit=2&before="+next, nil).JSON
+	if len(p2["data"].([]any)) != 1 || p2["next"] != nil || get(p2, "data", 0, "op") != "created" {
+		t.Fatalf("page 2: %v", p2)
+	}
+
+	// an API token: kind token with its id; MCP: via mcp, and the tool lists the history under the same rules
+	tok := personToken(owner, "ceo@saga.co.id", "kopi-senja")
+	tok.must(200, "PATCH", "/api/v1/r/sales_invoice/"+own, map[string]any{"notes": "tiga"})
+	id := dbOne(owner, "select id from rk_tokens order by id desc limit 1").(int64)
+	newest := owner.must(200, "GET", "/api/v1/r/sales_invoice/"+own+"/versions?limit=1", nil).JSON
+	if get(newest, "data", 0, "actor_kind") != "token" || get(newest, "data", 0, "token_id") != float64(id) {
+		t.Fatalf("token write: %v", newest)
+	}
+	m := call(tok, "rangka_record_versions", map[string]any{"model": "sales_invoice", "name": own, "limit": 10})
+	if d, _ := m["data"].([]any); len(d) != 4 || get(d[0], "fields", 0, "new") != "tiga" {
+		t.Fatalf("mcp versions: %v", m)
+	}
+}
+
+// The counter path of testdata/screens (a sale: create with an Idempotency-Key, then submit with another), timed with
+// the history on and off (penjualan's TrackChanges flipped), interleaved so drift hits both. Set RANGKA_PERF=1 to
+// run it; RANGKA_PERF_SALES sets the sales per side (default 150). It fails above 10% overhead (contract 0101 §12).
+func TestCounterHistoryOverhead(t *testing.T) {
+	if os.Getenv("RANGKA_PERF") == "" {
+		t.Skip("set RANGKA_PERF=1 to measure the counter write path with and without record history")
+	}
+	n := 150
+	if s := os.Getenv("RANGKA_PERF_SALES"); s != "" {
+		fmt.Sscan(s, &n)
+	}
+	owner, _, _ := screensEnv(t)
+	if _, err := auth.EnsureUser(context.Background(), owner.s.DB, "kasir@example.test", "Kasir", "rangka-demo", "kopi-senja", "kasir", ""); err != nil {
+		t.Fatal(err)
+	}
+	kasir := &env{t: t, ts: owner.ts, jar: newJar()}
+	kasir.must(200, "POST", "/auth/login", map[string]any{"email": "kasir@example.test", "password": "rangka-demo"})
+	kopi := owner.must(201, "POST", "/api/v1/r/menu", map[string]any{"menu_name": "Kopi susu", "category": "Minuman", "price": 18000}).JSON["name"].(string)
+	teh := owner.must(201, "POST", "/api/v1/r/menu", map[string]any{"menu_name": "Teh", "category": "Minuman", "price": 8000}).JSON["name"].(string)
+	shift := kasir.must(201, "POST", "/api/v1/r/sesi_kasir", map[string]any{"opening_cash": 100000}).JSON["name"].(string)
+	date := fixedNow().Format("2006-01-02")
+	model := owner.s.Engine.Reg().Model("penjualan")
+	seq := 0
+	sale := func() time.Duration {
+		seq++
+		body := map[string]any{"shift": shift, "date": date, "buyer": "Pembeli",
+			"items":    []any{map[string]any{"menu": kopi, "qty": 2}, map[string]any{"menu": teh, "qty": 1}},
+			"payments": []any{map[string]any{"method": "cash", "amount": 50000}}}
+		start := time.Now()
+		d := withKey(kasir, fmt.Sprintf("perf-%d", seq)).must(201, "POST", "/api/v1/r/penjualan", body).JSON
+		withKey(kasir, fmt.Sprintf("perf-%d-s", seq)).must(200, "POST", "/api/v1/r/penjualan/"+d["name"].(string)+"/submit", nil)
+		return time.Since(start)
+	}
+	for i := 0; i < 20; i++ { // warm up both paths
+		model.TrackChanges = i%2 == 0
+		sale()
+	}
+	var on, off []time.Duration
+	for i := 0; i < 2*n; i++ {
+		model.TrackChanges = i%2 == 0
+		d := sale()
+		if model.TrackChanges {
+			on = append(on, d)
+		} else {
+			off = append(off, d)
+		}
+	}
+	model.TrackChanges = true
+	med := func(ds []time.Duration) time.Duration {
+		s := append([]time.Duration(nil), ds...)
+		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+		return s[len(s)/2]
+	}
+	mean := func(ds []time.Duration) time.Duration {
+		var sum time.Duration
+		for _, d := range ds {
+			sum += d
+		}
+		return sum / time.Duration(len(ds))
+	}
+	mOn, mOff := med(on), med(off)
+	overhead := float64(mOn-mOff) / float64(mOff) * 100
+	t.Logf("counter sale (create + submit, %d per side): median with history %v, without %v, overhead %.1f%%; mean %v vs %v (%.1f%%)",
+		n, mOn, mOff, overhead, mean(on), mean(off), float64(mean(on)-mean(off))/float64(mean(off))*100)
+	if c := dbOne(owner, "select count(*) from rk_record_versions where model = 'penjualan'").(int64); c < int64(2*n/2) {
+		t.Fatalf("history on wrote %d versions", c)
+	}
+	if overhead > 10 {
+		t.Fatalf("record history adds %.1f%% to the counter path (limit 10%%)", overhead)
+	}
+}

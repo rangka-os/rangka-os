@@ -100,20 +100,32 @@ func assessRetention(a *Assessment, old, nw map[string]any) {
 	}
 }
 
-// auditRetention writes history.retention_changed for every scope whose effective retention an applied config.rk
-// change moved: who, the scope, old → new.
-func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID string, prev, next *string) error {
-	load := func(t *string) map[string]any {
-		if t == nil {
-			return map[string]any{}
-		}
-		d, err := rk.LoadBytes("config.rk", []byte(*t))
-		if err != nil {
-			return map[string]any{}
-		}
-		return meta.AsMap(d.Data)
+// configMap reads config.rk text (nil or unreadable: empty).
+func configMap(t *string) map[string]any {
+	if t == nil {
+		return map[string]any{}
 	}
-	for _, c := range retentionChanges(load(prev), load(next)) {
+	d, err := rk.LoadBytes("config.rk", []byte(*t))
+	if err != nil {
+		return map[string]any{}
+	}
+	return meta.AsMap(d.Data)
+}
+
+// retentionLowered reports whether going from config.rk text from to text to lowers any effective retention.
+func retentionLowered(from, to *string) bool {
+	for _, c := range retentionChanges(configMap(from), configMap(to)) {
+		if c.To < c.From {
+			return true
+		}
+	}
+	return false
+}
+
+// auditRetention writes history.retention_changed for every scope whose effective retention an applied config.rk
+// change moved (an apply or a revert): who, the scope, old → new.
+func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID string, prev, next *string) error {
+	for _, c := range retentionChanges(configMap(prev), configMap(next)) {
 		summary := fmt.Sprintf("%s: %d → %d hari (change set %s)", c.where(), c.From, c.To, csID)
 		data := map[string]any{"scope": c.Scope, "from": c.From, "to": c.To, "changeset": csID, "lowered": c.To < c.From}
 		if err := store.Audit(pg.WithOrg(ctx, ""), s.DB, org, a.ID, "history.retention_changed", "config.rk", summary, data); err != nil {

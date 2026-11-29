@@ -678,6 +678,9 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 	if d != nil && d.Record != nil { // contract 0027: the approver gets the record as they may see it
 		e.Redact(a, e.Reg().Model(d.Approval.Model), d.Record)
 	}
+	if d != nil && d.Action != nil { // an approved action's hook result, as RunAction gives it (contract 0101 §1a)
+		e.redactActionResult(a, d.Approval.Model, d.Action)
+	}
 	return d, nil
 }
 

@@ -632,3 +632,6 @@ alter table rk_sessions add column if not exists proof_hash text not null defaul
 alter table rk_sessions add column if not exists proof_until timestamptz;
 alter table rk_sessions add column if not exists proof_sent_at timestamptz;
 alter table rk_sessions add column if not exists proven boolean not null default false;
+-- a session held by the rule of contract 0100 §4 (it should have passed the second step and did not): before it may
+-- enrol it proves the password again when no other proof applies
+alter table rk_sessions add column if not exists held boolean not null default false;

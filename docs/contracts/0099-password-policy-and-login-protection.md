@@ -112,7 +112,10 @@ under up to three **keys**, all made from what the caller typed, never from whet
   carries `rk_known` (`__Host-rk_known` on an https issuer), an HttpOnly cookie (180 days, a token the kernel signs with
   its OIDC key: `typ: known`, the account id and the account's `known_gen`). A try from it with that account's email
   passes the **pair, address and account locks**. It still meets the pair's delays (at most 60 s between tries) and
-  still counts its failures, so a stolen cookie buys no fast guessing. Raising `rk_users.known_gen` revokes every
+  still counts its failures on every key. Its tries also count on a key of their own, `k:<user id>:<known_gen>`: the
+  **5th wrong try carrying the cookie** locks that key (15 minutes, doubling like the others), and from then on the
+  cookie passes no lock until a full sign-in clears the key. So a stolen cookie buys at most 5 guesses past the locks,
+  whatever addresses it is sent from (minors after re-review, N3). Raising `rk_users.known_gen` revokes every
   `rk_known` of the account: a password change (`POST /api/v1/me/password` gives the asking browser a fresh one,
   `rangka user add --reset-password`), a two-factor reset (owner or CLI), and `POST /api/v1/me/sign-out-everywhere`
   ("Keluar dari semua perangkat" in Pengaturan → Keamanan, which also ends every session).
@@ -122,7 +125,9 @@ under up to three **keys**, all made from what the caller typed, never from whet
 - **Behind a proxy the kernel was not told about**, every client has the proxy's address, so one client can keep the
   address lock on for everyone on a new browser. The first request that carries `X-Forwarded-For` or `Forwarded` while
   `RANGKA_TRUSTED_PROXIES` is empty logs "auth: requests carry X-Forwarded-For but RANGKA_TRUSTED_PROXIES is not set …"
-  once, and `/system/status` reports `capabilities.auth.untrusted_forwarding: true`.
+  once, and `/system/status` reports `capabilities.auth.untrusted_forwarding: true`. It can be a false alarm: anyone
+  who reaches the kernel directly can send such a header. Read it as "check whether a proxy sits in front", not as
+  proof of one.
 - **Owner unlock** clears the account key and every pair key of that account: `DELETE /api/v1/members/{user_id}/lock`
   (an owner with a browser session; audited `auth.unlocked`), the Tim page's "Buka kunci", and on the server
   `rangka user unlock <email> [--ip <address>]` (`--ip` also clears that address's key). An owner cannot unlock an
@@ -171,7 +176,8 @@ rk_auth_throttle (
 ```
 
 Rows untouched for 2 days are pruned by `rangka serve` every minute, and the table is held at **100 000 rows**
-(`auth.ThrottleMaxRows`): past it the least recently touched rows that are not locked now are dropped. IPv6 gives an
+(`auth.ThrottleMaxRows`): past it rows are evicted in the order of the re-review section below (address and pair keys
+first; never an account key with a real count or lock memory). IPv6 gives an
 attacker as many /64 address keys as their bandwidth allows; locked keys are never dropped early. The table is in **no backup archive**, org or whole database
 (`backup.neverTables`, listed in the manifest's `excluded`): counters are short-lived state, and a restore that
 brought back a lock would lock people out of a new copy for no reason.
@@ -198,6 +204,17 @@ brought back a lock would lock people out of a new copy for no reason.
 - **L2:** the breached-password list must be inside the site directory (`server.siteFile`). Test:
   `TestBreachListInsideSite` (absolute, `..`, an escaping symlink and a missing file refused).
 - **I3, I5, I6:** the egress note, the 100 000-row cap (test `TestPruneThrottleBounds`) and the 72-byte note, above.
+
+## Minors after re-review (29 Nov 2026)
+
+- **N3:** the known browser's own key `k:<user id>:<known_gen>` (§3). Test `TestStolenKnownCookieLocks`: 200 wrong
+  tries from 200 addresses with the cookie give at most 15 answers of 401 before 429, and the right password is then
+  refused until an unlock.
+- **N5:** past the 100 000-row cap the prune evicts address and pair keys first (those without recent lock memory
+  first), then other keys with at most one failure and no lock memory, least recently touched first. A key locked
+  now, and an account, known-browser or mail key with two or more failures or a lock in the last 24 hours, is never
+  evicted. Test `TestPruneThrottleKeepsAccountCounts` (an account key with 9 failures and one with lock memory
+  survive; one-failure junk goes before counted rows).
 
 ## As built
 

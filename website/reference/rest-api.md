@@ -397,7 +397,7 @@ adds `password_min_length`.
 | --- | --- | --- |
 | POST | `/api/v1/me/password` | `{current, password}` from a browser session → `204`; ends every other session of the account. `401 bad_login`, `409 no_password` (upstream only), `422 weak_password`, `422 breached_password`, `429 too_many_attempts` |
 | DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked`; `403 unlock_elsewhere` when the account belongs to an organisation where the caller is not an owner |
-| POST | `/api/v1/me/sign-out-everywhere` | Ends every session of the caller (this one too) and revokes their `rk_known` → `204` |
+| POST | `/api/v1/me/sign-out-everywhere` | Ends every session of the caller (this one too) and revokes their `rk_known` → `204`; API tokens keep working |
 
 ### Two-factor sign-in
 
@@ -413,7 +413,7 @@ of a person who now must use it (opened before the upgrade, before a promotion, 
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`, `503 two_factor_key_missing` (a sealed secret and no or another `RANGKA_MASTER_KEY`). A code works once |
-| POST | `/auth/two-factor/enrol` | `{password?, enrol_code?, email_code?}` → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). The password only from a full session. From a pending session: the enrolment code an owner or the operator handed over after a reset (`403 enrol_code_required`, `422 enrol_code_invalid`), else, when the kernel mails (SMTP), a mailed code (`202 {step: "email_code", to}`, then `{email_code}`; `422 email_code_invalid`; `502 mail_unavailable`). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
+| POST | `/auth/two-factor/enrol` | `{password?, enrol_code?, email_code?}` → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). The password only from a full session. From a pending session: the enrolment code an owner or the operator handed over after a reset, owed until an enrolment is confirmed (`403 enrol_code_required`, `422 enrol_code_invalid`, `403 enrol_code_expired` after 72 hours until a new reset), else, when the kernel mails (SMTP), a mailed code (`202 {step: "email_code", to}`, then `{email_code}`; `422 email_code_invalid`; `502 mail_unavailable`; at most 3 mails per account per hour, then `429`), else, for a session held because it never passed the second step, the current password (`403 password_required`, `401 bad_login`). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
 | POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid`. Every confirmation sends the notice `kernel.auth.two_factor_enabled` to the person, and to the other owners when the person is an owner, with the time and the address |
 | GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {min_length, can_change, breached_check}}` |
 | DELETE | `/api/v1/me/two-factor` | `{code}` → `204`; `403 two_factor_required` when the person must use it |

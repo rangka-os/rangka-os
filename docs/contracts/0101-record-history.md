@@ -24,7 +24,9 @@ One table, per org, under the same row-level security policy as the model tables
 | --- | --- | --- |
 | `id` | bigserial | Primary key; the list cursor (§7) |
 | `org_id` | text | The organisation |
-| `model`, `name` | text | The record (its name now: a submit renames the versions of a draft with it, §2) |
+| `model` | text | The record's model |
+| `rid` | uuid | The record's incarnation: `r_<model>._rid` (§1a). The history of a record is its rid's versions |
+| `name` | text | The record's name when the version was written (a draft's `DRAFT-xxxx`, then its number) |
 | `op` | text | `created`, `updated`, `submitted`, `cancelled` or `deleted` |
 | `at` | timestamptz | When the write's transaction started |
 | `actor` | text | Who: a member's email, or `system` / `flow:<name>` for the kernel |
@@ -36,16 +38,34 @@ One table, per org, under the same row-level security policy as the model tables
 | `device` | text | The paired device's code, else `''` |
 | `changes` | jsonb | The diff (§3) |
 
-Indexes: `(org_id, model, name, id desc)` for the record's list, `(org_id, at)` for the purge. The list orders by
+Indexes: `(org_id, rid, id desc)` for the record's list, `(org_id, model, name)` to find a deleted record's
+incarnations by name (§7a), `(org_id, at)` for the purge. The list orders by
 `id`, not `at`: every version of one transaction has the same `at`, and `id` is unique and grows with insert order.
 No foreign keys: a version outlives its record (§10), and nothing points at `rk_sessions` or `rk_users` (a restore
 loads tables in foreign-key order, and a reference to a session row broke restores before).
+
+#### 1a. The record incarnation (`_rid`)
+
+- Every document table (`r_<model>` of a model that is not a child) has `_rid uuid not null default
+  gen_random_uuid()`. The database sets it on insert; nothing updates it. A migration adds the column to existing tables
+  and gives every existing row its own uid. No field can be called `_rid` (field names start with a letter).
+- **Kept** by a submit's renaming (`DRAFT-xxxx` → its number): the same row, the same history.
+- **New** for an amendment (amend inserts a new draft, linked by `amended_from`), for a record created again with a
+  deleted record's name (by hand, an import with `name`, a colliding `DRAFT-` name, a v0 counter re-seeded from the
+  live names), and for every other insert. So a name used again never shows the old record's versions, and a submit
+  never merges another draft's history.
+- A deleted record's versions keep its rid: the owner reaches them by uid (§7a), #350 restores by it.
+- It stays inside the kernel: records leave without it (`engine.Redact` drops it); the versions page names it `uid`.
+- Versions written by builds of this branch before rid have none and are never listed (the table never shipped).
 
 ### 2. Capture point
 
 - **In the engine, inside the write's transaction, after validation, from the values it actually stored.** `before`
   is the record the engine read under its row lock (`lockLoad`), never a value the client sent; `after` is the record
   as written (child rows carry the names the store gave them). A client cannot forge history.
+- **One buffer per unit of work.** Every op of the unit shares it, including the op an approval runs the held verb
+  in (submit, cancel, an action, a flow's rest) with its hooks, so a verb run by an approval records like one run
+  directly.
 - **One version per store write** of a document: create, update, submit, cancel, amend (a `created` version of the new
   draft), delete, and a hook's `SetSubmitted` on a submitted record (a payment raising `paid_amount`). The submit's
   version is taken right after its own write, before its `on_submit` hooks run, so a hook's change is its own version
@@ -55,8 +75,8 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   twice as much to plan). A rolled-back unit (a refused rule, a lost race that is
   retried, an import with errors, a dry run) writes none. An import's input rolled back to its savepoint drops its own
   versions.
-- **Renames.** A submit renames `DRAFT-xxxx`: the versions already stored and the ones in memory follow it, in the
-  same statement as the insert.
+- **No renames.** A submit keeps the row's `_rid`, so its history follows the number without touching stored
+  versions; each version keeps the name it was written under.
 - **Not versions:** demo seed data and module defaults (0076), schema migrations and their backfills, the link renames a
   submit makes in other records, and writes to models that opt out (§6).
 
@@ -89,9 +109,13 @@ loads tables in foreign-key order, and a reference to a session row broke restor
 | A field with `track_changes: false` | Secrets (a PIN, a key a connector record keeps) and noisy fields | `{"changed": true}`, never a value |
 | `image`, `signature`, `attach` fields | They hold an attachment id, never bytes (0011) | The id |
 | A value over 4 KiB of JSON (long text, a big `json` field) | Bound the row | A string is cut at 4 KiB on a character boundary; another value becomes `null`; the entry gets `"truncated": true` |
-| A version over 64 KiB | Bound the row | Fields after the budget keep `{"changed": true}` only; rows after it keep `row` and `idx` only; the version gets `"truncated": true` |
+| A version over 64 KiB of JSON | Bound the row | Every byte counts (rows, keys, markers). Past the cap the tables keep counts only (`added_n`, `removed_n`, `changed_n`); if still over, every field keeps `{"changed": true}`; the version gets `"truncated": true`. The API answers the counts as `tables[].counts` |
 
 The model schema has no password type; a field that holds a secret sets `track_changes: false`.
+
+Known limit (m5): the value budget is spent in field order, so past 64 KiB of hidden values a visible field later in
+the order reads "changed" without values, which tells a viewer that something large changed before it. It needs more
+than 64 KiB of hidden values in one save; accepted.
 
 ### 5. Attribution
 
@@ -118,6 +142,8 @@ The model schema has no password type; a field that holds a secret sets `track_c
 - `append_only` models (0026) are never tracked: a ledger row is written once and never changed, so the row is its own
   history.
 - Both validators check both keys with the same codes; the JSON schema carries them in `model.json`.
+- `GET /meta` gives every document model `track_changes` as the kernel decides it (false for `append_only` too), so
+  the web app shows Riwayat only where there is a history.
 - Default for the counter: tracked. A sale's lines are child rows of the sale, so they are in its versions; editing a
   price or quantity on a draft sale is exactly what an owner needs to see. The overhead measured on the counter path
   is about 5% (§12), under the 10% bound, so sales stay tracked.
@@ -132,6 +158,8 @@ The model schema has no password type; a field that holds a secret sets `track_c
   model's `read` grant with its `if:` evaluated on the record as it is now, then the row scope). A record the caller
   may not read answers exactly as that route does (403 `permission_denied`); a record that no longer exists is 404.
   So the list never reveals a record the caller cannot open.
+- **Which history.** The record's own incarnation: the versions with its current `_rid` (§1a), whatever names they
+  were written under. Another record that once had the name (deleted, then the name used again) is never shown.
 - **Masking.** Decided at read time, by the caller's current permissions on each field, with the rules the form uses
   (0027): a field `hidden_for` every role the caller holds is left out of every version, in the document and in child
   rows (the owner and kernel actors see every field). A field the model no longer has is shown only to the owner. A
@@ -139,12 +167,25 @@ The model schema has no password type; a field that holds a secret sets `track_c
   left out entirely, except `created`, `submitted`, `cancelled` and `deleted`, which the caller can tell happened from
   the record itself; so neither a value nor the existence of a hidden field leaks through the list. Current rules
   rather than the rules at write time: a role that lost a field stops seeing its past values at once, and the rules
-  are the ones an owner can read in the model today.
+  are the ones an owner can read in the model today. A table field `hidden_for` the caller hides all its rows, in
+  the record (`Redact`), in what a client save may write, and in the history.
+- **The current-permission model, both ways (m7).** The record check is on the record as it is now. A record moved
+  to another outlet (or reassigned, under a read `if:` such as `assigned_to == user.name`) shows its whole earlier
+  history, written while those viewers could not read it, to its new viewers; the people who lost it no longer see
+  any of it. For fields: hidden then and visible now shows the past values; visible then and hidden now hides them.
+  A viewer cannot flip a rule to gain access, because writing carries the same `if:`. Keeping the row-scope key per
+  version and filtering on it is possible later if a business needs it.
+- **Bounded reads.** One request decodes at most 2 MiB of stored history (25 versions per query); when it stops early
+  it answers what it has and `next`, so a record with many large versions hidden from the caller cannot make one
+  request heavy.
 - **Paging.** Newest first. `?limit=` 1 to 100 (default 50) and `?before=<id>` (the `next` of the previous page).
-  Answer:
+  `id` and the cursor are the installation-wide sequence of `rk_record_versions` (m6): their increments say roughly how
+  much the whole installation writes, and a gap can mean a version left out. Accepted: no values or names leak, and a
+  per-org sequence would cost a counter row update on every write. Answer:
 
 ```json
-{"data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "actor": "kasir@kopi.id", "actor_kind": "person",
+{"uid": "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f",
+ "data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "name": "JUAL-00012", "actor": "kasir@kopi.id", "actor_kind": "person",
            "via": "api", "flow": "", "run_id": "", "hook": "", "token_id": null, "device": "",
            "fields":  [{"field": "buyer", "label": "Pembeli", "old": "Budi", "new": "Bu Sari"}],
            "tables":  [{"field": "items", "label": "Barang", "rows": [
@@ -154,8 +195,20 @@ The model schema has no password type; a field that holds a secret sets `track_c
  "next": "811"}
 ```
 
-`fields` follow the model's field order; an entry may carry `changed: true` (no values) or `truncated: true`. `next`
-is null on the last page.
+`fields` follow the model's field order; an entry may carry `changed: true` (no values) or `truncated: true`. A table
+too large to keep its rows has `rows: []` and `counts: {added, removed, changed}` (`changed` left out for a caller
+with hidden fields in the rows). `next` is null on the last page.
+
+#### 7a. The owner's routes by uid
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/v1/versions/{model}?name=<name>` | `{data: [{uid, names, first_at, last_at, versions, deleted}]}`: every incarnation ever called that name, newest first (a deleted customer, the record that took its name later) |
+| GET | `/api/v1/versions/{model}/{uid}` | That incarnation's history, live or deleted, as §7 (paging too) |
+| DELETE | `/api/v1/versions/{model}/{uid}` | Erases that incarnation's history (§10a) → `{erased: n}` |
+
+The owner only (403 `permission_denied` otherwise); DELETE also needs a person (a browser session; 403
+`human_required` for tokens). A malformed uid is 400.
 
 ### 8. MCP
 
@@ -176,26 +229,37 @@ Fields with `hidden: true` are left out, as on the form.
 ### 10. Retention
 
 - `config.rk` `history: {retention_days}` (minimum 30, default 3650), settable per org under `orgs.<id>.config` (0010).
-  The kernel purges versions older than that once an hour (`rangka serve`, and the scheduler tick of a request-only
-  kernel).
+  The kernel purges versions older than that once an hour (`rangka serve` in its own loop, and the tick of a
+  request-only kernel), 5,000 rows per statement, for at most 30 seconds per purge; the rest waits for the next one.
+- **Lowering `retention_days` erases history.** The next purges delete every version older than the new value, and
+  nothing brings it back but a backup. A change to `config.rk` is a change set, which the owner approves (0015); treat
+  a lower value as an erasure.
 - Not `audit.retention_days`: that key is installation-wide (`system.rk`, an admin change) and its 365-day default is
   too short for business records; Indonesian tax law asks for ten years of bookkeeping, hence the default.
 - A deleted record keeps its versions (with the final `deleted` one) until the retention purges them: #350 restores
   from Sampah and the history must still be there.
 
+#### 10a. Erasing one record's history
+
+The owner erases one incarnation's versions with `DELETE /api/v1/versions/{model}/{uid}` (§7a), found by name with
+`GET /api/v1/versions/{model}?name=`. It is audited as `history.erased` (who, the model, the uid, how many versions)
+and cannot be undone. It is the path for a person's data erased on request (UU PDP, #385): delete the record, then
+its history. Backups made before still hold the versions until they expire.
+
 ### 11. Backups
 
 `rk_record_versions` has an `org_id` column, so it is in org archives (its org's rows) and whole-database archives
-(without the ruang coba), and restore loads it like any org table; its `id` sequence is reset with the others. It
+(without the ruang coba), and restore loads it like any org table; its `id` sequence is reset with the others. The
+model tables' `_rid` column is archived and restored with the rows, so restored versions still match their records. It
 holds business history, so it is never left out.
 
 ### 12. Performance
 
-No extra round trip per record: one insert per unit of work (with a submit's rename in the same statement), JSONB, two
-secondary indexes. The diff is computed in memory from the records the engine already holds (about 11 µs for a
+No extra round trip per record: one insert per unit of work, JSONB, three secondary indexes. The diff is computed in memory from the records the engine already holds (about 11 µs for a
 document with three rows). Measured on the counter path of `testdata/screens` (a sale with two lines and a payment:
 create with an Idempotency-Key, then submit with another; `TestCounterHistoryOverhead`, `RANGKA_PERF=1`), 150 sales
-each way, interleaved: median 9.3 ms with history and 8.9 ms without, about 5% (three runs: 5.1%, 4.8%, 4.9%).
+each way, interleaved: median 9.3 ms with history and 8.9 ms without, about 5% (three runs: 5.1%, 4.8%, 4.9%). After
+the incarnation id (fix round 1): 3.8%, 4.2%, 4.8% (the `_rid` default and `returning` cost both sides alike).
 
 ## What stays out
 

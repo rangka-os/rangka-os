@@ -101,6 +101,11 @@ still applies at the next sign-in. A session in a pending state (§4) is refused
   at once, from the same browser, without asking for the password again (the upgrade nudge: an owner signed in when
   the release arrives enrols from that session). The session can mint no token, authorize no OAuth client, set no
   PIN, pair no device and do no owner action until it passes.
+- **Not held, by design.** API tokens minted before the rule applied keep working (they act as the token, never as a
+  person: `Human()` is false, so they reach no owner action, mint no token and approve nothing); removing the member, or
+  a role change, revokes them (0043 §4). OIDC access tokens are stateless, last an hour and take the current role at each use. PIN
+  sessions (a paired device, §2) and upstream sessions (§2) are not held. `POST /api/v1/me/sign-out-everywhere` ends
+  sessions and forgets known browsers but leaves API tokens working.
 - **Role changes end sessions.** Every change of a member's role ends their sessions (and API tokens) in that
   organisation: through the member API and Tim as before (0043 §4), and now also `rangka user add` with a new role.
   Not only the changes that newly require two-factor: the rule is simpler to reason about, and a session never
@@ -120,19 +125,30 @@ still applies at the next sign-in. A session in a pending state (§4) is refused
 Whoever holds the password of a person who must use two-factor and has not enrolled reaches the pending `enrol`
 state. Before the secret is shown (`POST /auth/two-factor/enrol` from that state):
 
-1. **An enrolment code**, when one is open for the account: after an owner's reset (`DELETE
+1. **An enrolment code**, when one is owed by the account: after an owner's reset (`DELETE
    /api/v1/members/{user_id}/two-factor` answers `200 {enrol_code, expires_in}`, shown once in Tim) or the operator's
-   (`rangka user two-factor-reset` prints it). `xxxx-xxxx-xxxx`, 72 hours, one use, stored as SHA-256 in
+   (`rangka user two-factor-reset` prints it). `xxxx-xxxx-xxxx`, valid 72 hours, stored as SHA-256 in
    `rk_two_factor_grants`; the owner or operator hands it over in person or by phone. Without it: 403
-   `enrol_code_required`; wrong: 422 `enrol_code_invalid`.
+   `enrol_code_required`; wrong: 422 `enrol_code_invalid`. The code is spent by the **confirmed enrolment**, not by
+   being typed: a pending session that ran out after typing it leaves it owed, and the next session needs it again.
+   Once its 72 hours are over the requirement stays: 403 `enrol_code_expired` ("minta pemilik usaha mereset lagi"),
+   until an owner or the operator issues a new one.
 2. Else, **when the kernel mails itself** (`notify.email` driver `smtp`), a 6-digit code mailed to the account's
    address: the first call answers `202 {step: "email_code", to: "c***@saga.co.id"}` (a second call within a minute
    sends no second mail), then `{email_code}`; 10 minutes, wrong: 422 `email_code_invalid`. When the mail server
-   cannot be reached: 502 `mail_unavailable` (the person asks an owner for a reset and its enrolment code). A kernel
-   whose notices go to a host and that has no SMTP of its own asks for nothing here.
-3. Else nothing more is asked (a kernel that cannot mail and no reset).
+   cannot be reached: 502 `mail_unavailable` (the person asks an owner for a reset and its enrolment code). At most
+   **3 mails per account per hour**, whatever the sessions (the account's `m:` key of `rk_auth_throttle`); past it 429
+   `too_many_attempts` with `Retry-After`. A kernel whose notices go to a host and that has no SMTP of its own asks
+   for nothing here.
+3. Else, for a session **held** by §4 (it never passed the second step and its password was checked long ago, if by
+   this person at all), the **current password** again: 403 `password_required`, then `{password}`; wrong: 401
+   `bad_login` (counted on the throttle like any password).
+4. Else nothing more is asked: the session has just passed the password, and the kernel can neither mail nor holds a
+   reset code.
 
-Wrong codes count on the pending session's tries; the 5th ends it. `auth.enrol_proven` is audited with how.
+Wrong codes (enrolment code, mailed code, the first TOTP code of the confirmation) count on the throttle's keys of the
+account (contract 0099 §3), as second-step codes do, and on the pending session's tries; the 5th ends the session.
+`auth.enrol_proven` is audited with how.
 
 Every confirmed enrolment (from the pending state or Pengaturan → Keamanan) raises **`kernel.auth.two_factor_enabled`**
 (severity high, so it is mailed when the kernel mails): to the person, "Verifikasi dua langkah untuk akunmu diaktifkan
@@ -225,6 +241,21 @@ rk_sessions + stage text not null default '', two_factor boolean not null defaul
   `rk_known` (0099 §3).
 - **Also fixed:** `POST /auth/org` answered a refused switch (`ErrSwitchNeedsTwoFactor`) with a 500; it is now 403
   `two_factor_required` as §4 says.
+
+## Minors after re-review (29 Nov 2026)
+
+- **N1:** a held session proves the password again (§5a, 3). Tests `TestHeldSessionReentersPassword` (auth) and
+  `TestStaleSessionHeldHTTP` (403 `password_required`, 401 with a wrong password, 200 with the right one).
+- **N2:** the enrolment code is deleted in the confirmation's transaction; an expired one answers 403
+  `enrol_code_expired` until a new reset. Test `TestEnrolProofByEnrolCode` (owed again by a new session after being
+  typed, gone after the confirmation, expired stays required, a new code works).
+- **N4:** 3 enrolment code mails per account and hour; wrong enrolment, mailed and confirmation codes count on the
+  account key. Test `TestEnrolMailsPerAccount`.
+- **N6:** every 503 `two_factor_key_missing` carries the fixed message only; the detail (key ids, the underlying
+  error) is logged. Test in `TestEnrolmentProofAndNoticesHTTP` (a full session renewing its codes under another KEK).
+- **Info:** a pending session (held or from a sign-in) answers every request with 401 `two_factor_required` and its
+  `step`, not only the first; the web app keeps an open second-step dialog when a plain 401 arrives alongside
+  (`nextExpired`, `web/app/test/security.test.js`). What is not held is listed in §4.
 
 ## As built
 

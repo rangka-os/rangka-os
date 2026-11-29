@@ -166,22 +166,18 @@ func TestCommentMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// a member who cannot read the record is refused, by name; the comment is not saved
-	r := rep.do("POST", dealPath, map[string]any{"body": mention(rep2ID, "Budi") + " lihat ini"})
-	if r.Status != 422 || get(r.JSON, "errors", 0, "code") != "mention_no_access" || !strings.Contains(get(r.JSON, "errors", 0, "message").(string), "Budi") {
-		t.Fatalf("mention without access: %d %s", r.Status, r.Body)
-	}
-	// no such user and a user of another org: the same answer
-	var msgs []any
-	for _, id := range []int64{987654, betaID} {
-		r := rep.do("POST", dealPath, map[string]any{"body": mention(id, "Siapa")})
-		if r.Status != 422 || get(r.JSON, "errors", 0, "code") != "mention_unknown" {
+	// a member who cannot read the record, no such user and a user of another org: refused, with one answer that
+	// names nobody; the comment is not saved
+	var answers []string
+	for _, id := range []int64{rep2ID, 987654, betaID} {
+		r := rep.do("POST", dealPath, map[string]any{"body": mention(id, "Siapa") + " lihat ini"})
+		if r.Status != 422 || get(r.JSON, "errors", 0, "code") != "mention_refused" {
 			t.Fatalf("mention %d: %d %s", id, r.Status, r.Body)
 		}
-		msgs = append(msgs, get(r.JSON, "errors", 0, "message"))
+		answers = append(answers, string(r.Body))
 	}
-	if msgs[0] != msgs[1] {
-		t.Fatalf("the answers differ: %v", msgs)
+	if answers[0] != answers[1] || answers[1] != answers[2] || strings.Contains(answers[0], "Budi") {
+		t.Fatalf("the answers differ or name someone: %v", answers)
 	}
 	if l := rep.must(200, "GET", dealPath, nil).JSON; len(rowsOf(&resp{JSON: l})) != 0 {
 		t.Fatalf("a refused comment was saved: %v", l)
@@ -195,7 +191,7 @@ func TestCommentMentions(t *testing.T) {
 			t.Fatalf("mentionable shows e-mails: %v", ms)
 		}
 	}
-	if strings.Join(names, ",") != "Dede Kurniawan,Manajer,Sari" && strings.Join(names, ",") != "ceo,Manajer,Sari" {
+	if strings.Join(names, ",") != "Dede Kurniawan,Manajer,Sari" {
 		t.Fatalf("mentionable: %v", names)
 	}
 	if q := rep.must(200, "GET", dealPath+"/mentionable?q=man", nil).JSON; len(rowsOf(&resp{JSON: q})) != 1 || get(q, "data", 0, "id") != float64(mgrID) {
@@ -257,11 +253,11 @@ func TestCommentMentions(t *testing.T) {
 		t.Fatalf("11 mentions: %d %s", r.Status, r.Body)
 	}
 	// at most 50 mentions an hour per author, tombstones included
-	if _, err := e.s.DB.Exec(ctx, `insert into rk_comments (id, org_id, model, record, author, body, mentions, created_at, deleted)
+	if _, err := e.s.DB.Exec(ctx, `insert into rk_comments (id, org_id, model, record, author, body, notified, created_at, deleted)
 		values ('cmt_rate', 'kopi-senja', 'deal', 'DEAL-00011', 'rep@kopisenja.id', '', array_fill(1::bigint, array[47]), $1, true)`, fixedNow()); err != nil {
 		t.Fatal(err)
 	}
-	// 47 + the 2 of the edited comment = 49: one more fits, two do not
+	// 47 notices sent + the 2 of the edited comment = 49: one more fits, two do not
 	if r := rep.do("POST", dealPath, map[string]any{"body": mention(mgrID, "a") + " " + mention(ownerID, "b")}); r.Status != 429 || get(r.JSON, "error", "code") != "mention_rate" {
 		t.Fatalf("over the mention rate: %d %s", r.Status, r.Body)
 	}
@@ -305,7 +301,7 @@ func TestCommentsRowScope(t *testing.T) {
 	if !has(p1) || has(p2) {
 		t.Fatalf("mentionable: OUT-01 %v, OUT-02 %v", has(p1), has(p2))
 	}
-	if r := owner.do("POST", p2, map[string]any{"body": mention(staffID, "Staf") + " cek"}); r.Status != 422 || get(r.JSON, "errors", 0, "code") != "mention_no_access" {
+	if r := owner.do("POST", p2, map[string]any{"body": mention(staffID, "Staf") + " cek"}); r.Status != 422 || get(r.JSON, "errors", 0, "code") != "mention_refused" {
 		t.Fatalf("mention staff on OUT-02: %d %s", r.Status, r.Body)
 	}
 	owner.must(201, "POST", p1, map[string]any{"body": mention(staffID, "Staf") + " cek"})
@@ -326,7 +322,7 @@ func TestCommentsMCP(t *testing.T) {
 		t.Fatalf("assistant comment: %v", c)
 	}
 	items, _ := inbox(t, mgr, "")
-	if len(items) != 1 || !strings.HasPrefix(get(items[0], "title").(string), "Asisten untuk ") {
+	if len(items) != 1 || !strings.HasPrefix(get(items[0], "title").(string), "Asisten (atas nama ") {
 		t.Fatalf("manager's notice of the assistant's mention: %v", items)
 	}
 	l := call(ai, "rangka_comments", map[string]any{"model": "deal", "name": "DEAL-00011"})

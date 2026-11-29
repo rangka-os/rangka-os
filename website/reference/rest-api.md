@@ -146,16 +146,16 @@ a person; a `members:write` token gets 403 `scope_limited`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
-| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters), `mention_unknown`, `mention_no_access`, `too_many_mentions` (over 10); 429 `mention_rate` (over 50 mentions an hour) |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour, 5 for the assistant's comments per organisation) |
 | PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
 | DELETE | `/r/{model}/{name}/comments/{id}` | 204; the comment stays as a tombstone. The author within 15 minutes, or the owner at any time (audited) |
-| GET | `/r/{model}/{name}/comments/mentionable` | `?q=` → `{data: [{id, name}]}`: up to 20 members who may read the record, names only |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, names only |
 
 A comment is `{id, model, record, author: {id, name, kind: user|assistant|system}, body, mentions, created_at, edited_at,
 edited, deleted, can_edit, can_delete}`. `body` is a markdown subset (`**bold**`, `*italic*`, `` `code` ``,
 `[text](https://…)`, `-` and `1.` lists); clients draw it as text and elements, never as HTML, and open only http, https
 and mailto links. A mention is `@[Name](user:<id>)`; the kernel rewrites the name to the member's own. Each newly
-mentioned member gets a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices). A
+mentioned member is told once per comment with a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices; the assistant's mentions are inbox only, without links in the excerpt). Mentions have their own budget of 30 notices per minute per organisation, apart from the 60 of every other notice. A
 submit moves a record's comments to its number; a delete removes them.
 
 ## Approvals

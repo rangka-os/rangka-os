@@ -21,6 +21,7 @@ type Comment struct {
 	AuthorKind string // user | assistant | system
 	Body       string
 	Mentions   []int64
+	Notified   []int64 // every member ever told about the comment; only grows (contract 0103 §5)
 	CreatedAt  time.Time
 	EditedAt   *time.Time
 	Deleted    bool
@@ -28,7 +29,7 @@ type Comment struct {
 	Seq        int64
 }
 
-const commentCols = "id, org_id, model, record, author, author_kind, body, mentions, created_at, edited_at, deleted, deleted_by, seq"
+const commentCols = "id, org_id, model, record, author, author_kind, body, mentions, created_at, edited_at, deleted, deleted_by, seq, notified"
 
 // NewCommentID is cmt_<random>.
 func NewCommentID() string {
@@ -39,7 +40,7 @@ func NewCommentID() string {
 
 func scanComment(r []any) Comment {
 	c := Comment{ID: str(r[0]), Org: str(r[1]), Model: str(r[2]), Record: str(r[3]), Author: str(r[4]), AuthorKind: str(r[5]),
-		Body: str(r[6]), Mentions: int64s(r[7]), Deleted: r[10] == true, DeletedBy: str(r[11]), Seq: toInt(r[12])}
+		Body: str(r[6]), Mentions: int64s(r[7]), Deleted: r[10] == true, DeletedBy: str(r[11]), Seq: toInt(r[12]), Notified: int64s(r[13])}
 	c.CreatedAt, _ = r[8].(time.Time)
 	if t, ok := r[9].(time.Time); ok {
 		c.EditedAt = &t
@@ -149,15 +150,28 @@ func DeleteRecordComments(ctx context.Context, q pg.Querier, org, model, record 
 	return err
 }
 
-// MentionsSince counts the mentions in the author's comments created at or after since (tombstones included),
-// leaving out the comment except.
-func MentionsSince(ctx context.Context, q pg.Querier, org, author string, since time.Time, except string) (int64, error) {
-	res, err := q.Query(ctx, `select coalesce(sum(cardinality(mentions)), 0) from rk_comments
-		where org_id = $1 and author = $2 and created_at >= $3 and id <> $4`, org, author, since, except)
+// SetCommentNotified stores the members told about a comment (the caller passes the grown set).
+func SetCommentNotified(ctx context.Context, q pg.Querier, org, id string, notified []int64) error {
+	_, err := q.Exec(ctx, "update rk_comments set notified = ($3::text[])::bigint[] where org_id = $1 and id = $2", org, id, idArray(notified))
+	return err
+}
+
+// NotifiedSince counts the mention notices sent for comments created at or after since: the author's (author != ""),
+// or the assistant's in the whole organisation (author == "", kind assistant). Tombstones count.
+func NotifiedSince(ctx context.Context, q pg.Querier, org, author string, since time.Time) (int64, error) {
+	res, err := q.Query(ctx, `select coalesce(sum(cardinality(notified)), 0) from rk_comments
+		where org_id = $1 and created_at >= $3 and (case when $2 = '' then author_kind = 'assistant' else author = $2 end)`, org, author, since)
 	if err != nil {
 		return 0, err
 	}
 	return toInt(res.Rows[0][0]), nil
+}
+
+// LockMentionRate serialises mention writes of one key (an author, or the organisation's assistant) until the
+// transaction ends, so two writes never both pass the hourly count (a transaction-level advisory lock, contract 0040).
+func LockMentionRate(ctx context.Context, q pg.Querier, org, key string) error {
+	_, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtext($1))", "rk_comments:mentions:"+org+":"+key)
+	return err
 }
 
 // LockRecordKeyShare takes a key-share lock on a record row until the transaction ends: a delete or a rename of the

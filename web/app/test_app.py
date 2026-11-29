@@ -1697,7 +1697,7 @@ def test_team_invite_link(page, ctx):
         p2.get_by_role("heading", name="Buat kata sandi").wait_for(timeout=10000)
         p2.get_by_label("Kata sandi baru").fill("pendek")
         p2.get_by_role("button", name="Simpan dan masuk").click()
-        p2.get_by_text("Kata sandi minimal 8 karakter.").wait_for(timeout=5000)
+        p2.get_by_text("Kata sandi minimal 12 karakter.").wait_for(timeout=5000)
         if ctx.args.shots:
             p2.screenshot(path=os.path.join(ctx.args.shots, f"team-signin-link-{ctx.args.width}.png"))
         p2.get_by_label("Kata sandi baru").fill("rahasia-tim-123")

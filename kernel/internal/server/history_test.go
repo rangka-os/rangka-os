@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,32 @@ func TestRecordVersionsAPI(t *testing.T) {
 		t.Fatalf("page 2: %v", p2)
 	}
 
+	// the incarnation id never leaves the kernel in a record; the page names it as uid
+	if _, ok := owner.must(200, "GET", "/api/v1/r/sales_invoice/"+own, nil).JSON["_rid"]; ok {
+		t.Fatal("_rid in a record")
+	}
+	if l := owner.must(200, "GET", "/api/v1/r/sales_invoice?limit=5", nil).JSON; strings.Contains(fmt.Sprint(l), "_rid") {
+		t.Fatal("_rid in a list")
+	}
+	uid, _ := p1["uid"].(string)
+	if len(uid) != 36 {
+		t.Fatalf("page uid %q", uid)
+	}
+	m := owner.must(200, "GET", "/api/v1/meta", nil).JSON
+	if get(m, "models", "sales_invoice", "track_changes") != true {
+		t.Fatalf("meta track_changes: %v", get(m, "models", "sales_invoice", "track_changes"))
+	}
+	// the owner's routes by uid: the staff member is refused; the owner reads, finds by name and erases (a person only)
+	staff.must(403, "GET", "/api/v1/versions/sales_invoice/"+uid, nil)
+	staff.must(403, "DELETE", "/api/v1/versions/sales_invoice/"+uid, nil)
+	if d := owner.must(200, "GET", "/api/v1/versions/sales_invoice/"+uid, nil).JSON["data"].([]any); len(d) != 3 {
+		t.Fatalf("by uid: %v", d)
+	}
+	if inc := owner.must(200, "GET", "/api/v1/versions/sales_invoice?name="+own, nil).JSON["data"].([]any); len(inc) != 1 || get(inc[0], "uid") != uid {
+		t.Fatalf("incarnations: %v", inc)
+	}
+	owner.must(400, "GET", "/api/v1/versions/sales_invoice/not-a-uid", nil)
+
 	// an API token: kind token with its id; MCP: via mcp, and the tool lists the history under the same rules
 	tok := personToken(owner, "ceo@saga.co.id", "kopi-senja")
 	tok.must(200, "PATCH", "/api/v1/r/sales_invoice/"+own, map[string]any{"notes": "tiga"})
@@ -63,9 +90,16 @@ func TestRecordVersionsAPI(t *testing.T) {
 	if get(newest, "data", 0, "actor_kind") != "token" || get(newest, "data", 0, "token_id") != float64(id) {
 		t.Fatalf("token write: %v", newest)
 	}
-	m := call(tok, "rangka_record_versions", map[string]any{"model": "sales_invoice", "name": own, "limit": 10})
-	if d, _ := m["data"].([]any); len(d) != 4 || get(d[0], "fields", 0, "new") != "tiga" {
-		t.Fatalf("mcp versions: %v", m)
+	mv := call(tok, "rangka_record_versions", map[string]any{"model": "sales_invoice", "name": own, "limit": 10})
+	if d, _ := mv["data"].([]any); len(d) != 4 || get(d[0], "fields", 0, "new") != "tiga" {
+		t.Fatalf("mcp versions: %v", mv)
+	}
+	tok.must(403, "DELETE", "/api/v1/versions/sales_invoice/"+uid, nil) // erase needs the owner in person
+	if r := owner.must(200, "DELETE", "/api/v1/versions/sales_invoice/"+uid, nil).JSON; r["erased"] != 4.0 {
+		t.Fatalf("erase: %v", r)
+	}
+	if d := owner.must(200, "GET", "/api/v1/r/sales_invoice/"+own+"/versions", nil).JSON["data"].([]any); len(d) != 0 {
+		t.Fatalf("after erase: %v", d)
 	}
 }
 

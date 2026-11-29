@@ -263,6 +263,9 @@ const moneyAlias = "rk_text__"
 // selectList is the select list for a model's table: every column plus each money column as text.
 func selectList(m *meta.Model) string {
 	out := "*"
+	if !m.IsChild {
+		out += ", _rid::text as _rid_text"
+	}
 	for _, f := range m.Fields {
 		if f.Type == "money" && IsColumn(f) {
 			out += fmt.Sprintf(", %s::text as %s", pg.QuoteIdent(f.Name), pg.QuoteIdent(moneyAlias+f.Name))
@@ -297,9 +300,14 @@ func readMoney(m *meta.Model, f *meta.Field, t string) (money.Decimal, error) {
 }
 
 // fromRow builds a record from a table row.
+// RIDKey is the record key that carries the row's incarnation id (_rid) inside the kernel. Records leave the kernel
+// without it (engine.Redact drops it).
+const RIDKey = "_rid"
+
 func fromRow(m *meta.Model, row map[string]any) (Record, error) {
 	r := Record{"name": row["name"]}
 	if !m.IsChild {
+		r[RIDKey] = str(row["_rid_text"])
 		r["created_by"] = str(row["created_by"])
 		r["created_at"] = ts(row["created_at"])
 		r["modified_at"] = ts(row["modified_at"])
@@ -542,13 +550,18 @@ func Insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		ph[i] = fmt.Sprintf("$%d", i+1)
 		qc[i] = pg.QuoteIdent(c)
 	}
-	sql := fmt.Sprintf("insert into %s (%s) values (%s) returning created_at, modified_at", pg.QuoteIdent(TableName(m.Name)), strings.Join(qc, ", "), strings.Join(ph, ", "))
+	ret := "created_at, modified_at"
+	if !m.IsChild {
+		ret += ", _rid::text"
+	}
+	sql := fmt.Sprintf("insert into %s (%s) values (%s) returning %s", pg.QuoteIdent(TableName(m.Name)), strings.Join(qc, ", "), strings.Join(ph, ", "), ret)
 	res, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return err
 	}
 	if !m.IsChild {
 		r["created_at"], r["modified_at"] = ts(res.Rows[0][0]), ts(res.Rows[0][1])
+		r[RIDKey] = str(res.Rows[0][2])
 	}
 	return writeChildren(ctx, q, reg, org, m, r)
 }

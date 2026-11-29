@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
@@ -72,6 +75,10 @@ type tableChange struct {
 	Added   []rowChange `json:"added,omitempty"`
 	Removed []rowChange `json:"removed,omitempty"`
 	Changed []rowChange `json:"changed,omitempty"`
+	// the counts that replace the rows of a version past historyVersionBytes (fitVersion)
+	AddedN   int `json:"added_n,omitempty"`
+	RemovedN int `json:"removed_n,omitempty"`
+	ChangedN int `json:"changed_n,omitempty"`
 }
 
 type changeSet struct {
@@ -293,19 +300,66 @@ func diffRecord(reg *meta.Registry, m *meta.Model, opName string, before, after 
 
 // ---------- capture
 
+// historyBuf is the record history a unit of work collects (contract 0101 §2): every op of the unit shares it (an
+// approval's inner op too), and runOnce writes it just before the commit.
+type historyBuf struct {
+	versions []store.NewVersion
+}
+
+// fitVersion encodes cs within historyVersionBytes, counting every byte of the stored JSON: past the cap the tables
+// keep only how many rows were added, removed and changed, then the fields keep only that they changed, and the
+// version is marked truncated.
+func fitVersion(cs changeSet) []byte {
+	b, err := json.Marshal(cs)
+	if err != nil {
+		return []byte("{}")
+	}
+	if len(b) <= historyVersionBytes {
+		return b
+	}
+	cs.Truncated = true
+	for name, t := range cs.Tables {
+		cs.Tables[name] = &tableChange{AddedN: len(t.Added) + t.AddedN, RemovedN: len(t.Removed) + t.RemovedN, ChangedN: len(t.Changed) + t.ChangedN}
+	}
+	if b, err = json.Marshal(cs); err == nil && len(b) <= historyVersionBytes {
+		return b
+	}
+	for name, c := range cs.Fields {
+		cs.Fields[name] = &fieldChange{Changed: true, Truncated: c.Truncated || c.Old != nil || c.New != nil}
+	}
+	if b, err = json.Marshal(cs); err == nil && len(b) <= historyVersionBytes {
+		return b
+	}
+	return []byte(`{"truncated":true}`)
+}
+
+// ridOf is the incarnation id a write's records carry (after first: a create knows it only after the insert).
+func ridOf(before, after store.Record) string {
+	if after != nil {
+		if r := str(after[store.RIDKey]); r != "" {
+			return r
+		}
+	}
+	if before != nil {
+		return str(before[store.RIDKey])
+	}
+	return ""
+}
+
 // version records one store write of document m (contract 0101 §2). before is nil for a create, after nil for a
-// delete. Nothing is recorded for a model that opts out.
+// delete. Nothing is recorded for a model that opts out, or outside a unit of work that keeps history.
 func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
-	if m == nil || !m.TrackChanges || m.IsChild {
+	if o.hist == nil || m == nil || !m.TrackChanges || m.IsChild {
+		return
+	}
+	rid := ridOf(before, after)
+	if rid == "" {
+		o.e.Log("history: %s %s has no _rid; version not recorded", m.Name, str(after["name"]))
 		return
 	}
 	cs := diffRecord(o.registry(), m, opName, before, after)
 	if opName == "updated" && cs.empty() {
 		return // a save that changed nothing the history keeps
-	}
-	b, err := json.Marshal(cs)
-	if err != nil {
-		b = []byte("{}")
 	}
 	name := ""
 	if after != nil {
@@ -314,8 +368,8 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 		name = str(before["name"])
 	}
 	src := sourceOf(o.ctx)
-	v := store.NewVersion{Model: m.Name, Name: name, Op: opName, Actor: o.actor.ID, Via: src.Via, Flow: o.flow, RunID: o.flowRun,
-		Hook: o.hook, Changes: b}
+	v := store.NewVersion{Model: m.Name, RID: rid, Name: name, Op: opName, Actor: o.actor.ID, Via: src.Via, Flow: o.flow, RunID: o.flowRun,
+		Hook: o.hook, Changes: fitVersion(cs)}
 	if src.TokenID != 0 {
 		id := src.TokenID
 		v.TokenID = &id
@@ -334,29 +388,16 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 	default:
 		v.ActorKind = "person"
 	}
-	o.versions = append(o.versions, v)
+	o.hist.versions = append(o.hist.versions, v)
 }
 
-// renameVersions makes the versions of model/from, stored and pending, follow a rename to to (a submit).
-func (o *op) renameVersions(m *meta.Model, from, to string) {
-	if m == nil || !m.TrackChanges {
-		return
-	}
-	for i := range o.versions {
-		if o.versions[i].Model == m.Name && o.versions[i].Name == from {
-			o.versions[i].Name = to
-		}
-	}
-	o.renames = append(o.renames, store.VersionRename{Model: m.Name, From: from, To: to})
-}
-
-// flushVersions writes the unit's versions (and renames) in one statement; runOnce calls it before commit.
+// flushVersions writes the unit's versions in one statement; runOnce calls it before commit.
 func (o *op) flushVersions() error {
-	if len(o.versions) == 0 && len(o.renames) == 0 {
+	if o.hist == nil || len(o.hist.versions) == 0 {
 		return nil
 	}
-	err := store.WriteVersions(o.ctx, o.tx, o.actor.Org, o.versions, o.renames)
-	o.versions, o.renames = nil, nil
+	err := store.WriteVersions(o.ctx, o.tx, o.actor.Org, o.hist.versions)
+	o.hist.versions = nil
 	return err
 }
 
@@ -381,11 +422,20 @@ type VersionRow struct {
 	Fields []VersionField             `json:"fields,omitempty"`
 }
 
-// VersionTable is the row changes of one table field.
+// VersionTable is the row changes of one table field. Counts replaces Rows in a version too large to keep its rows
+// (contract 0101 §4).
 type VersionTable struct {
-	Field string       `json:"field"`
-	Label string       `json:"label"`
-	Rows  []VersionRow `json:"rows"`
+	Field  string        `json:"field"`
+	Label  string        `json:"label"`
+	Rows   []VersionRow  `json:"rows"`
+	Counts *VersionCount `json:"counts,omitempty"`
+}
+
+// VersionCount is how many rows a version added, removed and changed when it was too large to keep them.
+type VersionCount struct {
+	Added   int `json:"added"`
+	Removed int `json:"removed"`
+	Changed int `json:"changed,omitempty"`
 }
 
 // VersionItem is one version as a caller sees it.
@@ -393,6 +443,7 @@ type VersionItem struct {
 	ID        string         `json:"id"`
 	At        string         `json:"at"`
 	Op        string         `json:"op"`
+	Name      string         `json:"name"` // the record's name when it was written (a draft's, before its number)
 	Actor     string         `json:"actor"`
 	ActorKind string         `json:"actor_kind"`
 	Via       string         `json:"via"`
@@ -406,48 +457,122 @@ type VersionItem struct {
 	Truncated bool           `json:"truncated"`
 }
 
-// VersionPage is a page of a record's history, newest first; Next is the cursor of the following page (nil on the
-// last).
+// VersionPage is a page of a record's history, newest first; UID is the record incarnation's id, Next the cursor of
+// the following page (nil on the last).
 type VersionPage struct {
+	UID  string        `json:"uid"`
 	Data []VersionItem `json:"data"`
 	Next *string       `json:"next"`
 }
 
+// historyReadBytes bounds the stored history one read decodes (contract 0101 §7): a page stops early, with next, when
+// it has read this much.
+const historyReadBytes = 2 << 20
+
 // Versions lists the history of model/name for a, newest first: limit 1 to 100 (default 50), before the id cursor of
-// the previous page. a must be able to read the record now (the same check and the same errors as Get); every field
-// hidden from a by the current rules is left out, and an update left with nothing a may see is left out whole.
+// the previous page. a must be able to read the record now (the same check and the same errors as Get); the history is
+// the record's own incarnation (its _rid), never another record's that once had the name. Every field hidden from a by
+// the current rules is left out, and an update left with nothing a may see is left out whole.
 func (e *Engine) Versions(ctx context.Context, a Actor, model, name string, before int64, limit int) (*VersionPage, error) {
+	if _, err := e.Get(ctx, a, model, name); err != nil {
+		return nil, err
+	}
+	m := e.Reg().Model(model)
+	rid, err := store.RecordRID(ctx, e.DB, a.Org, m.Name, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, notFound(model + " " + name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return e.versionsOf(ctx, a, m, rid, before, limit)
+}
+
+// VersionsByUID is the history of the record incarnation uid of model, live or deleted (contract 0101 §7a): the owner
+// only, who sees every field.
+func (e *Engine) VersionsByUID(ctx context.Context, a Actor, model, uid string, before int64, limit int) (*VersionPage, error) {
+	m, err := e.historyModel(a, model, uid)
+	if err != nil {
+		return nil, err
+	}
+	return e.versionsOf(ctx, a, m, uid, before, limit)
+}
+
+// Incarnations lists, for the owner, the record incarnations of model that were ever called name, newest first, so a
+// deleted record's history can be found by its name (contract 0101 §7a).
+func (e *Engine) Incarnations(ctx context.Context, a Actor, model, name string) ([]store.Incarnation, error) {
+	m, err := e.historyModel(a, model, "")
+	if err != nil {
+		return nil, err
+	}
+	return store.ListIncarnations(ctx, e.DB, a.Org, m.Name, name)
+}
+
+// EraseVersions deletes every version of the record incarnation uid of model, for the owner, with an audit entry
+// history.erased (contract 0101 §10a: a person's data erased on request). It reports how many versions went.
+func (e *Engine) EraseVersions(ctx context.Context, a Actor, model, uid string) (int64, error) {
+	m, err := e.historyModel(a, model, uid)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = e.run(ctx, a, func(o *op) error {
+		var err error
+		if n, err = store.EraseVersions(o.ctx, o.tx, a.Org, m.Name, uid); err != nil {
+			return err
+		}
+		return store.Audit(o.ctx, o.tx, a.Org, a.ID, "history.erased", m.Name+"/"+uid,
+			fmt.Sprintf("riwayat %s %s dihapus (%d versi)", m.Name, uid, n), map[string]any{"model": m.Name, "uid": uid, "versions": n})
+	})
+	return n, err
+}
+
+var uidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// historyModel checks an owner-only history route: the owner (or a kernel actor), a document model, a well-formed uid
+// ("" when the route takes none).
+func (e *Engine) historyModel(a Actor, model, uid string) (*meta.Model, error) {
+	if !unrestricted(a) {
+		return nil, Denied(model, "history")
+	}
+	m := e.Reg().Model(model)
+	if m == nil || m.IsChild {
+		return nil, notFound("model " + model)
+	}
+	if uid != "" && !uidRe.MatchString(uid) {
+		return nil, badRequest("uid must be a record uid (from the versions answer or the incarnations list)")
+	}
+	return m, nil
+}
+
+// versionsOf pages the versions of incarnation rid of m for a: up to limit items, and no more than historyReadBytes
+// of stored history read.
+func (e *Engine) versionsOf(ctx context.Context, a Actor, m *meta.Model, rid string, before int64, limit int) (*VersionPage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 100 {
 		limit = 100
 	}
-	if _, err := e.Get(ctx, a, model, name); err != nil {
-		return nil, err
-	}
 	reg := e.Reg()
-	m := reg.Model(model)
-	page := &VersionPage{Data: []VersionItem{}}
-	cursor := before
-	batch := limit + 1
-	if batch < 50 {
-		batch = 50
-	}
-	for round := 0; round < 20; round++ {
-		vs, err := store.ListVersions(ctx, e.DB, a.Org, m.Name, name, cursor, batch)
+	page := &VersionPage{UID: rid, Data: []VersionItem{}}
+	cursor, read := before, 0
+	const batch = 25 // at most 25 × 64 KiB decoded per round
+	for {
+		vs, err := store.ListVersions(ctx, e.DB, a.Org, m.Name, rid, cursor, batch)
 		if err != nil {
 			return nil, err
 		}
 		for i, v := range vs {
 			cursor = v.ID
+			read += len(v.Changes)
 			item, ok := e.versionFor(reg, a, m, v)
-			if !ok {
-				continue
+			if ok {
+				page.Data = append(page.Data, item)
 			}
-			page.Data = append(page.Data, item)
-			if len(page.Data) == limit {
-				if i < len(vs)-1 || len(vs) == batch {
+			more := i < len(vs)-1 || len(vs) == batch
+			if len(page.Data) == limit || read >= historyReadBytes {
+				if more {
 					next := strconv.FormatInt(v.ID, 10)
 					page.Next = &next
 				}
@@ -458,9 +583,6 @@ func (e *Engine) Versions(ctx context.Context, a Actor, model, name string, befo
 			return page, nil
 		}
 	}
-	next := strconv.FormatInt(cursor, 10) // bounded work per request: the caller goes on from here
-	page.Next = &next
-	return page, nil
 }
 
 // historyLabel is a field's label for the history ("Nomor" for the name a submit gives).
@@ -551,7 +673,7 @@ func (e *Engine) maskValues(a Actor, m *meta.Model, in map[string]json.RawMessag
 func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.Version) (VersionItem, bool) {
 	var cs changeSet
 	_ = json.Unmarshal(v.Changes, &cs)
-	item := VersionItem{ID: strconv.FormatInt(v.ID, 10), At: v.At.UTC().Format(time.RFC3339), Op: v.Op, Actor: v.Actor,
+	item := VersionItem{ID: strconv.FormatInt(v.ID, 10), At: v.At.UTC().Format(time.RFC3339), Op: v.Op, Name: v.Name, Actor: v.Actor,
 		ActorKind: v.ActorKind, Via: v.Via, Flow: v.Flow, RunID: v.RunID, Hook: v.Hook, TokenID: v.TokenID, Device: v.Device,
 		Fields: e.maskFields(a, m, cs.Fields), Tables: []VersionTable{}, Truncated: cs.Truncated}
 	if item.Fields == nil {
@@ -565,6 +687,9 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 	for _, tn := range tables {
 		tf := m.Field(tn)
 		if tf == nil && !unrestricted(a) {
+			continue
+		}
+		if tf != nil && e.FieldHidden(a, m, tf) { // a table hidden from a: none of its rows (contract 0027)
 			continue
 		}
 		var cm *meta.Model
@@ -587,7 +712,16 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 		for _, r := range tc.Removed {
 			vt.Rows = append(vt.Rows, VersionRow{Op: "removed", Row: r.Row, Idx: r.Idx, Values: e.maskValues(a, cm, r.Values)})
 		}
-		if len(vt.Rows) > 0 {
+		if tc.AddedN+tc.RemovedN+tc.ChangedN > 0 {
+			vt.Counts = &VersionCount{Added: tc.AddedN, Removed: tc.RemovedN}
+			if !e.hidesAny(reg, a, cm) { // a changed row may have changed only fields a cannot see
+				vt.Counts.Changed = tc.ChangedN
+			}
+		}
+		if vt.Rows == nil {
+			vt.Rows = []VersionRow{}
+		}
+		if len(vt.Rows) > 0 || (vt.Counts != nil && vt.Counts.Added+vt.Counts.Removed+vt.Counts.Changed > 0) {
 			item.Tables = append(item.Tables, vt)
 		}
 	}
@@ -655,21 +789,38 @@ func (e *Engine) HistoryRetentionDays(org string) int {
 	return n
 }
 
-// PurgeHistory deletes, per organisation, the versions older than its retention, and reports how many went. ctx must
-// not be limited to one org (pg.WithOrg(ctx, "")).
+// Purge batches (contract 0101 §10): rows per statement, and how long one purge may run before it stops and leaves
+// the rest to the next one.
+const (
+	historyPurgeBatch  = 5000
+	historyPurgeBudget = 30 * time.Second
+)
+
+// PurgeHistory deletes, per organisation, the versions older than its retention, historyPurgeBatch rows per
+// statement and for at most historyPurgeBudget, and reports how many went. A lowered retention_days erases the older
+// history at the next purges. ctx must not be limited to one org (pg.WithOrg(ctx, "")).
 func (e *Engine) PurgeHistory(ctx context.Context, now time.Time) (int64, error) {
 	orgs, err := store.VersionOrgs(ctx, e.DB)
 	if err != nil {
 		return 0, err
 	}
+	deadline := time.Now().Add(historyPurgeBudget)
 	var total int64
 	for _, org := range orgs {
 		cutoff := now.Add(-time.Duration(e.HistoryRetentionDays(org)) * 24 * time.Hour)
-		n, err := store.PruneVersions(ctx, e.DB, org, cutoff)
-		if err != nil {
-			return total, err
+		for {
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				return total, ctx.Err()
+			}
+			n, err := store.PruneVersionsBatch(ctx, e.DB, org, cutoff, historyPurgeBatch)
+			if err != nil {
+				return total, err
+			}
+			total += n
+			if n < historyPurgeBatch {
+				break
+			}
 		}
-		total += n
 	}
 	return total, nil
 }

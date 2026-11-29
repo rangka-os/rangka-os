@@ -78,14 +78,9 @@ func (s *Server) computeRecord(w http.ResponseWriter, r *http.Request, c *caller
 // listVersions answers GET /api/v1/r/{model}/{name}/versions: the record's history for the caller (contract 0101
 // §7), newest first, ?limit= (1-100) and ?before=<next of the previous page>.
 func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller) {
-	var before int64
-	if b := r.URL.Query().Get("before"); b != "" {
-		n, err := strconv.ParseInt(b, 10, 64)
-		if err != nil || n <= 0 {
-			writeError(w, http.StatusBadRequest, "bad_request", "before must be the next of the previous page")
-			return
-		}
-		before = n
+	before, ok := versionCursor(w, r)
+	if !ok {
+		return
 	}
 	page, err := s.Engine.Versions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), before, intParam(r, "limit", 50))
 	if err != nil {
@@ -93,6 +88,65 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+// versionCursor reads ?before= of a history page (0 when absent); ok false after a 400.
+func versionCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	b := r.URL.Query().Get("before")
+	if b == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(b, 10, 64)
+	if err != nil || n <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "before must be the next of the previous page")
+		return 0, false
+	}
+	return n, true
+}
+
+// listIncarnations answers GET /api/v1/versions/{model}?name=: the owner's list of the record incarnations ever called
+// name, deleted ones included (contract 0101 §7a).
+func (s *Server) listIncarnations(w http.ResponseWriter, r *http.Request, c *caller) {
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "name is required")
+		return
+	}
+	list, err := s.Engine.Incarnations(r.Context(), c.actor, r.PathValue("model"), name)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": list})
+}
+
+// versionsByUID answers GET /api/v1/versions/{model}/{uid}: the owner's view of one incarnation's history.
+func (s *Server) versionsByUID(w http.ResponseWriter, r *http.Request, c *caller) {
+	before, ok := versionCursor(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.Engine.VersionsByUID(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"), before, intParam(r, "limit", 50))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// eraseVersions answers DELETE /api/v1/versions/{model}/{uid}: the owner erases one incarnation's history, audited
+// (contract 0101 §10a).
+func (s *Server) eraseVersions(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !c.p.Person() {
+		writeError(w, http.StatusForbidden, "human_required", "Menghapus riwayat hanya bisa dilakukan pemilik lewat aplikasi")
+		return
+	}
+	n, err := s.Engine.EraseVersions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"erased": n})
 }
 
 func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {

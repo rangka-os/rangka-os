@@ -944,10 +944,7 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
-	if newName != name {
-		o.renameVersions(m, name, newName) // before this write's own version, which carries the new name
-	}
-	o.version(m, "submitted", stored, rec)
+	o.version(m, "submitted", stored, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
 		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
 			return nil, err

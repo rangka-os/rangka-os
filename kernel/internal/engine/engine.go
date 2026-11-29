@@ -228,10 +228,9 @@ type op struct {
 	override bool
 	// exceptions are the head-office exceptions of a device write, written when the unit commits
 	exceptions []pendingException
-	// versions and renames are the record history of the unit (contract 0101), written just before it commits;
-	// flow, flowRun and hook attribute them to the flow run or hook writing at the time
-	versions            []store.NewVersion
-	renames             []store.VersionRename
+	// hist is the record history of the unit (contract 0101), shared by every op of it and written just before it
+	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
+	hist                *historyBuf
 	flow, flowRun, hook string
 }
 
@@ -348,7 +347,7 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 	if err != nil {
 		return false, err
 	}
-	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}}
+	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}, hist: &historyBuf{}}
 	defer tx.Rollback(ctx)
 	if err := fn(o); err != nil {
 		if tx.Conflicted() {

@@ -109,17 +109,19 @@ func (s *source) backup(t *testing.T, org string) string {
 	return path
 }
 
+const versionRID = "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
+
 // versions writes two versions of deal DEAL-00011 in org (created, then updated), as the engine would.
 func (s *source) versions(t *testing.T, org string) {
 	t.Helper()
 	tok := int64(7)
 	vs := []store.NewVersion{
-		{Model: "deal", Name: "DEAL-00011", Op: "created", Actor: "ceo@saga.co.id", ActorKind: "person", Via: "api",
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "created", Actor: "ceo@saga.co.id", ActorKind: "person", Via: "api",
 			Changes: json.RawMessage(`{"fields":{"value":{"new":1}}}`)},
-		{Model: "deal", Name: "DEAL-00011", Op: "updated", Actor: "ceo@saga.co.id", ActorKind: "token", Via: "mcp", TokenID: &tok,
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "updated", Actor: "ceo@saga.co.id", ActorKind: "token", Via: "mcp", TokenID: &tok,
 			Changes: json.RawMessage(`{"fields":{"value":{"old":1,"new":2}}}`)},
 	}
-	if err := store.WriteVersions(pg.WithOrg(context.Background(), org), s.db, org, vs, nil); err != nil {
+	if err := store.WriteVersions(pg.WithOrg(context.Background(), org), s.db, org, vs); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -228,7 +230,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if n1, n2 := count(t, s.db, deals), count(t, dst, deals); n1 != 2 || n2 != 2 {
 		t.Errorf("record versions %d, restored %d", n1, n2)
 	}
-	if vs, err := store.ListVersions(ctx, dst, "kopi-senja", "deal", "DEAL-00011", 0, 10); err != nil || len(vs) != 2 || vs[0].Op != "updated" ||
+	if vs, err := store.ListVersions(ctx, dst, "kopi-senja", "deal", versionRID, 0, 10); err != nil || len(vs) != 2 || vs[0].Op != "updated" ||
 		!strings.Contains(string(vs[0].Changes), `"old": 1`) && !strings.Contains(string(vs[0].Changes), `"old":1`) {
 		t.Errorf("restored versions = %+v, %v", vs, err)
 	}

@@ -784,3 +784,44 @@ alter table rk_attachments add column if not exists rid uuid;
 create index if not exists rk_attachments_rid_idx on rk_attachments (org_id, rid, created_at desc) where rid is not null;
 alter table rk_notices add column if not exists rid uuid;
 create index if not exists rk_notices_rid_idx on rk_notices (org_id, user_id, rid, at desc) where rid is not null;
+-- saved views (contract 0102): a person's or a team's list settings for one model. Org data, not metadata (no change
+-- set). The owner is the creator's e-mail (the actor id), as rk_tours keeps it: no user_id column (a backup reads
+-- user_id as rk_members.user_id) and no foreign key to rk_users or rk_sessions (restores load in key order). RLS like
+-- the model tables.
+create table if not exists rk_views (
+  id          text primary key,              -- vw_<random>
+  org_id      text not null,
+  model       text not null,
+  owner       text not null,
+  name        text not null,
+  view_type   text not null default 'list',
+  filter      text not null default '',      -- CEL, and-ed with filter_rows
+  filter_rows jsonb not null default '[]',
+  columns     text[] not null default '{}',
+  sort        text not null default '',
+  group_by    text not null default '',
+  board       text not null default '',
+  page_size   int not null default 0,        -- 0 = the list's own
+  shared_with text[] not null default '{}',  -- roles; '*' = every member; empty = personal
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create unique index if not exists rk_views_name_idx on rk_views (org_id, model, owner, lower(name));
+-- a role's default view of a model (contract 0102 §6); deleted with its view in the same transaction (no foreign key)
+create table if not exists rk_view_defaults (
+  org_id  text not null,
+  model   text not null,
+  role    text not null,
+  view_id text not null,
+  set_by  text not null default '',
+  at      timestamptz not null default now(),
+  primary key (org_id, model, role)
+);
+alter table rk_views enable row level security;
+alter table rk_views force row level security;
+drop policy if exists rk_org on rk_views;
+create policy rk_org on rk_views using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_view_defaults enable row level security;
+alter table rk_view_defaults force row level security;
+drop policy if exists rk_org on rk_view_defaults;
+create policy rk_org on rk_view_defaults using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

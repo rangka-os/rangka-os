@@ -556,8 +556,10 @@ func TestOrgBackup(t *testing.T) {
 	}
 	// the tenant's plan and AI credits (contract 0028) belong to the installation, not to one org, and so do
 	// upstream sign-ins in flight (contract 0042, ten-minute rows) and wrong PINs per device (contract 0058 §2,
-	// fifteen-minute rows), and the scheduler's pause (contract 0070)
-	if want := []string{"rk_ai_usage", "rk_device_unlock_fails", "rk_keys", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
+	// fifteen-minute rows), and the scheduler's pause (contract 0070), the sign-in counters (contract 0099 §7) and
+	// two-factor sign-in (contract 0100 §9)
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_device_unlock_fails", "rk_keys", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan",
+		"rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}
 	for _, ts := range m.Tables {
@@ -905,5 +907,57 @@ func TestMissingOptionalDirs(t *testing.T) {
 	_, err = backup.Write(ctx, s.db, io.Discard, backup.Options{SiteDir: s.site, AppsDir: gone + "/apps", FilesDir: s.files, Version: version, Now: fixedNow})
 	if err == nil {
 		t.Errorf("backup with a missing apps dir should fail")
+	}
+}
+
+// Two-factor sign-in travels with a whole-database archive and with no organisation's; the sign-in counters travel
+// with none (contracts 0099 §7, 0100 §9).
+func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
+	ctx := context.Background()
+	s := newSource(t)
+	a := &auth.Service{DB: s.db, TwoFactor: func() any { return "optional" }}
+	res, err := s.db.Query(ctx, "select id from rk_users where email = 'ceo@saga.co.id'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := res.Rows[0][0].(int64)
+	if _, err := a.BeginEnrol(ctx, uid, "ceo@saga.co.id"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Query(ctx, "update rk_two_factor set confirmed_at = now() where user_id = $1", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Query(ctx, "insert into rk_two_factor_recovery (user_id, code_hash) values ($1, 'h')", uid); err != nil {
+		t.Fatal(err)
+	}
+	a.SignIn(ctx, auth.SignIn{Email: "ceo@saga.co.id", Password: "salah", IP: "10.0.0.1"})
+	if n := count(t, s.db, "select count(*) from rk_auth_throttle"); n != 3 {
+		t.Fatalf("throttle rows %d", n)
+	}
+	whole := s.backup(t, "")
+	dst := pool(t, testdb.New(t))
+	m, err := backup.Restore(ctx, dst, whole, restoreOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle"}) {
+		t.Errorf("whole-database excluded = %v", m.Excluded)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor where confirmed_at is not null"); n != 1 {
+		t.Errorf("two-factor rows restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor_recovery"); n != 1 {
+		t.Errorf("recovery rows restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_auth_throttle"); n != 0 {
+		t.Errorf("sign-in counters restored: %d", n)
+	}
+	org := s.backup(t, "kopi-senja")
+	dst = pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, org, restoreOpts(t)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor"); n != 0 {
+		t.Errorf("an organisation archive restored %d two-factor rows", n)
 	}
 }

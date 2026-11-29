@@ -61,7 +61,8 @@ type Manifest struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Tables    []TableSum `json:"tables"`
 	Files     []FileSum  `json:"files"`
-	// Excluded lists the tables an org archive leaves out: installation-level tables without an org link
+	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters (neverTables), and in an
+	// org archive also the two-factor tables (kernelTables) and installation-level tables without an org link
 	// (rk_keys, …). Restore starts them empty; the kernel fills them as on first start.
 	Excluded []string `json:"excluded"`
 	// Absent lists the optional metadata directories (modules, connectors) that were configured but do not
@@ -187,15 +188,21 @@ func (t table) notSandbox() string {
 // them to know which metadata and migrations are applied.
 var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true}
 
-// scope returns the tables an archive of org holds and the names it leaves out: for one org, the tables
-// without an org link (no filter) other than installTables. org "" keeps every table.
+// neverTables are in no archive, whatever its scope: rk_auth_throttle holds short-lived sign-in counters and locks
+// (contract 0099 §7); a restore that brought one back would lock people out of the new copy for no reason.
+var neverTables = map[string]bool{"rk_auth_throttle": true}
+
+// kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
+// the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them
+// (with that key); an organisation archive leaves them out, and its members enrol again after a restore.
+var kernelTables = map[string]bool{"rk_two_factor": true, "rk_two_factor_recovery": true}
+
+// scope returns the tables an archive of org holds and the names it leaves out: neverTables always; for one org,
+// also kernelTables and the tables without an org link (no filter) other than installTables.
 func scope(tables []table, org string) (kept []table, excluded []string) {
 	excluded = []string{}
-	if org == "" {
-		return tables, excluded
-	}
 	for _, t := range tables {
-		if t.filter(org) == "" && !installTables[t.name] {
+		if neverTables[t.name] || (org != "" && (kernelTables[t.name] || t.filter(org) == "" && !installTables[t.name])) {
 			excluded = append(excluded, t.name)
 			continue
 		}

@@ -472,8 +472,11 @@ func (e *Engine) viewAnswer(ctx context.Context, a Actor, m *meta.Model, id stri
 }
 
 func (e *Engine) auditView(ctx context.Context, a Actor, kind string, v store.View) {
-	store.Audit(ctx, e.DB, a.Org, a.ID, kind, "view/"+v.ID, fmt.Sprintf("%s: %q shared with %s", v.Model, v.Name, strings.Join(v.SharedWith, ", ")),
-		map[string]any{"model": v.Model, "shared_with": v.SharedWith})
+	summary := fmt.Sprintf("%s: %q shared with %s", v.Model, v.Name, strings.Join(v.SharedWith, ", "))
+	if len(v.SharedWith) == 0 {
+		summary = fmt.Sprintf("%s: %q no longer shared", v.Model, v.Name)
+	}
+	store.Audit(ctx, e.DB, a.Org, a.ID, kind, "view/"+v.ID, summary, map[string]any{"model": v.Model, "shared_with": v.SharedWith})
 }
 
 // applyViewInput copies the keys sent in in onto v and checks their shape (lengths, sizes, kinds); field references

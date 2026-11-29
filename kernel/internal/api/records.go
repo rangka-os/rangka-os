@@ -137,7 +137,7 @@ func (s *Server) versionsByUID(w http.ResponseWriter, r *http.Request, c *caller
 // eraseVersions answers DELETE /api/v1/versions/{model}/{uid}: the owner erases one incarnation's history, audited
 // (contract 0101 §10a).
 func (s *Server) eraseVersions(w http.ResponseWriter, r *http.Request, c *caller) {
-	if !c.p.Person() {
+	if !c.p.Human() { // a browser session: not a token, a paired device or a cashier PIN session
 		writeError(w, http.StatusForbidden, "human_required", "Menghapus riwayat hanya bisa dilakukan pemilik lewat aplikasi")
 		return
 	}

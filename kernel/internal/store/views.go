@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -161,16 +162,26 @@ func UpdateView(ctx context.Context, q pg.Querier, org string, v View, at time.T
 	return err
 }
 
-// DeleteView removes a view and its role defaults.
-func DeleteView(ctx context.Context, q pg.Querier, org, model, id string) error {
-	if _, err := q.Exec(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and view_id = $3`, org, model, id); err != nil {
-		return err
+// DeleteView removes a view and its role defaults; it returns the roles whose default it was.
+func DeleteView(ctx context.Context, q pg.Querier, org, model, id string) ([]string, error) {
+	res, err := q.Query(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and view_id = $3 returning role`, org, model, id)
+	if err != nil {
+		return nil, err
 	}
-	res, err := q.Exec(ctx, `delete from rk_views where org_id = $1 and model = $2 and id = $3`, org, model, id)
-	if err == nil && res.RowsAffected() == 0 {
-		return ErrNotFound
+	gone, err := q.Exec(ctx, `delete from rk_views where org_id = $1 and model = $2 and id = $3`, org, model, id)
+	if err == nil && gone.RowsAffected() == 0 {
+		return nil, ErrNotFound
 	}
-	return err
+	return roleList(res), err
+}
+
+func roleList(res *pg.Result) []string {
+	var out []string
+	for _, r := range res.Rows {
+		out = append(out, str(r[0]))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ViewDefaults returns role → view id of model's role defaults.
@@ -194,23 +205,53 @@ func SetViewDefault(ctx context.Context, q pg.Querier, org, model, role, view, b
 	return err
 }
 
-// ClearViewDefault removes role's default for model; it reports whether there was one.
-func ClearViewDefault(ctx context.Context, q pg.Querier, org, model, role string) (bool, error) {
-	res, err := q.Exec(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and role = $3`, org, model, role)
-	if err != nil {
-		return false, err
+// ClearViewDefault removes role's default for model; it returns the view that was the default ("" when none).
+func ClearViewDefault(ctx context.Context, q pg.Querier, org, model, role string) (string, error) {
+	res, err := q.Query(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and role = $3 returning view_id`, org, model, role)
+	if err != nil || len(res.Rows) == 0 {
+		return "", err
 	}
-	return res.RowsAffected() > 0, nil
+	return str(res.Rows[0][0]), nil
 }
 
-// DropViewDefaultsExcept removes the defaults of view whose role is not in keep ('*' in keep keeps them all).
-func DropViewDefaultsExcept(ctx context.Context, q pg.Querier, org, model, view string, keep []string) error {
+// DropViewDefaultsExcept removes the defaults of view whose role is not in keep ('*' in keep keeps them all); it
+// returns the roles it removed.
+func DropViewDefaultsExcept(ctx context.Context, q pg.Querier, org, model, view string, keep []string) ([]string, error) {
 	for _, r := range keep {
 		if r == "*" {
-			return nil
+			return nil, nil
 		}
 	}
-	_, err := q.Exec(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and view_id = $3 and not (role = any($4))`,
+	res, err := q.Query(ctx, `delete from rk_view_defaults where org_id = $1 and model = $2 and view_id = $3 and not (role = any($4)) returning role`,
 		org, model, view, orEmpty(keep))
+	if err != nil {
+		return nil, err
+	}
+	return roleList(res), nil
+}
+
+// MoveViewOwner hands every view and default set by from to the address to, when a member's e-mail changes (contract
+// 0102 §2). Personal views the new address already owns are left over from a former member with that address and are
+// dropped first; a shared one whose name a moving view also uses gets its id added to its name.
+func MoveViewOwner(ctx context.Context, q pg.Querier, org, from, to string) error {
+	for _, sql := range []string{
+		`delete from rk_views where org_id = $1 and owner = $3 and cardinality(shared_with) = 0 and $2::text <> $3`,
+		`update rk_views v set name = v.name || ' (' || v.id || ')' where v.org_id = $1 and v.owner = $3 and exists (select 1 from rk_views o
+			where o.org_id = v.org_id and o.model = v.model and o.owner = $2 and lower(o.name) = lower(v.name))`,
+		`update rk_views set owner = $3 where org_id = $1 and owner = $2`,
+		`update rk_view_defaults set set_by = $3 where org_id = $1 and set_by = $2`,
+	} {
+		if _, err := q.Exec(ctx, sql, org, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteMemberViews removes the personal views of a member leaving org (contract 0102 §2), so a later member given
+// the same address never finds them. Their shared views stay, managed by the owner and head office.
+func DeleteMemberViews(ctx context.Context, q pg.Querier, org string, userID int64) error {
+	_, err := q.Exec(ctx, `delete from rk_views where org_id = $1 and cardinality(shared_with) = 0
+		and owner = (select email from rk_users where id = $2)`, org, userID)
 	return err
 }

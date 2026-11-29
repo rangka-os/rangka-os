@@ -24,6 +24,7 @@ const crewOutletModel = "# yaml-language-server: $schema=https://rangka-os.githu
 	"  - {name: outlet, type: link, to: outlet, label: {id: Outlet}}\n" +
 	"  - {name: shift, type: select, label: {id: Shift}, options: [{value: pagi, label: {id: Pagi}}, {value: malam, label: {id: Malam}}]}\n" +
 	"  - {name: pay, type: currency, label: {id: Upah}, in_list: true, hidden_for: [outlet_staff]}\n" +
+	"  - {name: bonus, type: currency, label: {id: Bonus}, hidden_for: [head_office]}\n" +
 	"permissions:\n  - {role: outlet_staff, read: true, export: true}\n  - {role: head_office, read: true}\n"
 
 const headOfficeRole = "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/role.json\n" +
@@ -321,12 +322,12 @@ func TestViewsHiddenFields(t *testing.T) {
 				listed = v.(map[string]any)
 			}
 		}
-		if listed == nil || listed["usable"] != false || listed["filter"] != "" || get(listed, "problems", 0, "code") != "field_hidden" {
+		if listed == nil || listed["usable"] != false || listed["filter"] != "" || get(listed, "problems", 0, "code") != "field_unavailable" {
 			t.Fatalf("staff listing of the oracle view: %v", listed)
 		}
 		for _, p := range []string{"/api/v1/r/crew?view=", "/api/v1/aggregate/crew?view=", "/api/v1/export/r/crew?view="} {
 			r := s.do("GET", p+oid, nil)
-			if r.Status != 403 || get(r.JSON, "error", "code") != "field_hidden" || strings.Contains(string(r.Body), "pay") || strings.Contains(string(r.Body), "Upah") {
+			if r.Status != 409 || get(r.JSON, "error", "code") != "view_unusable" || strings.Contains(string(r.Body), "pay") || strings.Contains(string(r.Body), "Upah") {
 				t.Fatalf("%s through the oracle view: %d %s", p, r.Status, r.Body)
 			}
 		}
@@ -339,17 +340,18 @@ func TestViewsHiddenFields(t *testing.T) {
 			t.Fatalf("filter row on a hidden field: %v", v)
 		}
 	}
-	// a creator cannot save a filter on what they cannot see
-	for _, body := range []map[string]any{
-		{"name": "a", "filter": "pay > 1"},
-		{"name": "b", "filter": "crew_name != '' && [pay].exists(x, x > 1)"},
-		{"name": "c", "filter_rows": []any{map[string]any{"field": "pay", "op": "gt", "value": 1}}},
-		{"name": "d", "columns": []any{"pay"}},
-		{"name": "e", "sort": "-pay"},
+	// a creator cannot save a filter on what they cannot see; a hidden field and one that does not exist get the same
+	// answer, which never names the field (review M-1, M-2)
+	for _, c := range []struct{ hidden, unknown map[string]any }{
+		{map[string]any{"name": "a", "filter": "pay > 1"}, map[string]any{"name": "a", "filter": "nosuch > 1"}},
+		{map[string]any{"name": "b", "filter": "crew_name != '' && [pay].exists(x, x > 1)"}, map[string]any{"name": "b", "filter": "crew_name != '' && [nosuch].exists(x, x > 1)"}},
+		{map[string]any{"name": "c", "filter_rows": []any{map[string]any{"field": "pay", "op": "gt", "value": 1}}}, map[string]any{"name": "c", "filter_rows": []any{map[string]any{"field": "nosuch", "op": "gt", "value": 1}}}},
+		{map[string]any{"name": "d", "columns": []any{"pay"}}, map[string]any{"name": "d", "columns": []any{"nosuch"}}},
+		{map[string]any{"name": "e", "sort": "-pay"}, map[string]any{"name": "e", "sort": "-nosuch"}},
 	} {
-		r := w.staff1.do("POST", "/api/v1/views/crew", body)
-		if r.Status != 422 || !strings.Contains(string(r.Body), "field_hidden") {
-			t.Fatalf("staff saved %v: %d %s", body, r.Status, r.Body)
+		h, u := w.staff1.do("POST", "/api/v1/views/crew", c.hidden), w.staff1.do("POST", "/api/v1/views/crew", c.unknown)
+		if h.Status != 422 || !strings.Contains(string(h.Body), "unknown_field") || strings.Contains(string(h.Body), "pay") || string(h.Body) != string(u.Body) {
+			t.Fatalf("staff saved %v: %d %s\nunknown: %d %s", c.hidden, h.Status, h.Body, u.Status, u.Body)
 		}
 	}
 }
@@ -397,7 +399,7 @@ func TestViewsFilterBudgetAndLimits(t *testing.T) {
 		w.owner.must(201, "POST", "/api/v1/views/crew", map[string]any{"name": fmt.Sprintf("ok %d", i), "filter": f})
 	}
 	w.owner.must(201, "POST", "/api/v1/views/sales_invoice", map[string]any{"name": "Baris", "filter": "items.exists(i, i.qty > 1) && customer.name != ''"})
-	if r := w.owner.do("POST", "/api/v1/views/sales_invoice", map[string]any{"name": "Baris salah", "filter": "items.exists(i, i.nope > 1)"}); r.Status != 422 || !strings.Contains(string(r.Body), "items.nope") && !strings.Contains(string(r.Body), "i.nope") {
+	if r := w.owner.do("POST", "/api/v1/views/sales_invoice", map[string]any{"name": "Baris salah", "filter": "items.exists(i, i.nope > 1)"}); r.Status != 422 || !strings.Contains(string(r.Body), "unknown_field") {
 		t.Fatalf("a missing child field: %d %s", r.Status, r.Body)
 	}
 
@@ -451,7 +453,7 @@ func TestViewsMissingFields(t *testing.T) {
 	}
 	c := by["vw_cols"]
 	if c["usable"] != true || fmt.Sprint(c["columns"]) != "[crew_name shift]" || c["sort"] != "" || c["group_by"] != "" || c["board"] != "" || len(c["problems"].([]any)) != 4 ||
-		get(c, "problems", 0, "code") != "field_missing" || get(c, "problems", 0, "field") != "old_rate" {
+		get(c, "problems", 0, "code") != "column_missing" || get(c, "problems", 0, "field") != "old_rate" {
 		t.Fatalf("missing columns: %v", c)
 	}
 	if got := crewNames(w.owner.must(200, "GET", "/api/v1/r/crew?sort=crew_name&view=vw_cols", nil)); got != "Ani,Citra" {
@@ -463,7 +465,7 @@ func TestViewsMissingFields(t *testing.T) {
 			t.Fatalf("%s: %v", id, v)
 		}
 		r := w.owner.do("GET", "/api/v1/r/crew?view="+id, nil)
-		if r.Status != 409 || get(r.JSON, "error", "code") != "view_stale" || !strings.Contains(get(r.JSON, "error", "message").(string), "old_rate") {
+		if r.Status != 409 || get(r.JSON, "error", "code") != "view_unusable" || !strings.Contains(get(r.JSON, "error", "message").(string), "old_rate") {
 			t.Fatalf("%s applied: %d %s", id, r.Status, r.Body)
 		}
 	}
@@ -473,8 +475,9 @@ func TestViewsMissingFields(t *testing.T) {
 	if by["vw_type"]["view_type"] != "list" || by["vw_type"]["usable"] != true {
 		t.Fatalf("an unknown view type: %v", by["vw_type"])
 	}
-	// saving fixes it: every key is checked again
-	w.owner.must(422, "PATCH", "/api/v1/views/crew/vw_filter", map[string]any{"name": "Filter baru"})
+	// a rename leaves the untouched filter alone; saving the filter fixes it
+	w.owner.must(200, "PATCH", "/api/v1/views/crew/vw_filter", map[string]any{"name": "Filter baru"})
+	w.owner.must(422, "PATCH", "/api/v1/views/crew/vw_filter", map[string]any{"filter": "old_rate > 6"})
 	w.owner.must(200, "PATCH", "/api/v1/views/crew/vw_filter", map[string]any{"filter": "pay > 5"})
 	w.owner.must(200, "GET", "/api/v1/r/crew?view=vw_filter", nil)
 }

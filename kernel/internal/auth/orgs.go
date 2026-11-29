@@ -91,6 +91,10 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	if _, err := q.Exec(ctx, "delete from rk_tours where org_id = $1 and email = (select email from rk_users where id = $2)", org, userID); err != nil {
 		return err
 	}
+	// and their personal saved views: a later member with the same address must not find them (contract 0102 §2)
+	if err := store.DeleteMemberViews(ctx, q, org, userID); err != nil {
+		return err
+	}
 	// and so does their inbox there (contract 0066 §4.1)
 	if err := store.DeleteMemberNotices(ctx, q, org, userID); err != nil {
 		return err

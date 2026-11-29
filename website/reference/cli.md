@@ -183,6 +183,7 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_ENV` | `production` turns on the backup before migrations |
 | `RANGKA_BACKUP_DIR` | where those backups go (default `<site>/backups`) |
 | `RANGKA_ADDR` | `--addr` |
+| `RANGKA_CORS_ORIGINS` | none (serve): browser origins, besides the kernel's own (the origin of `auth.issuer`), that may call `/api/`, `/mcp`, `/auth/` and `/oauth/` with credentials, such as a Console served from another host or `http://localhost:8000` in development. Exact `scheme://host[:port]` entries separated by commas or spaces; no wildcards or suffixes (an entry with `*`, a path or another scheme is logged and ignored). `--dev-open` adds nothing. See [REST API](/reference/rest-api#browsers-and-cors) |
 | `RANGKA_OWNER_EMAIL`, `RANGKA_OWNER_PASSWORD` | `--email`, `--password` (seed) |
 | `RANGKA_USER_PASSWORD` | the password for `user add` (new accounts or `--reset-password`); `--password` also works but lands in shell history |
 | `RANGKA_WEB`, `RANGKA_TEMPLATES` | `--web`, `--templates` |

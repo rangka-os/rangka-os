@@ -88,10 +88,16 @@
   }
 
   var LIST = /^\s{0,3}([-*+]|\d{1,3}[.)])\s+(.*)$/;
+  // invisible format characters that can disguise text: bidi embeddings, overrides and isolates, zero-width spaces and
+  // marks, the BOM, the soft hyphen (the zero-width joiner of emoji sequences stays)
+  var HIDDEN = /[\u00AD\u061C\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g;
+
+  /** Text without hidden format characters (bodies written before the kernel removed them, names). */
+  function stripHidden(s) { return String(s == null ? "" : s).replace(HIDDEN, ""); }
 
   /** A body → blocks: {t: "p", c} | {t: "ul"|"ol", start, items: [nodes]}; blank lines split paragraphs. */
   function commentBlocks(body) {
-    var lines = String(body == null ? "" : body).replace(/\r\n?/g, "\n").split("\n"), out = [], i = 0, m;
+    var lines = stripHidden(body).replace(/\r\n?/g, "\n").split("\n"), out = [], i = 0, m;
     while (i < lines.length) {
       if (!lines[i].trim()) { i++; continue; }
       if ((m = LIST.exec(lines[i]))) {
@@ -169,7 +175,8 @@
   /* ================================================================ React */
 
   RA.comments = { commentHref: commentHref, commentInline: commentInline, commentBlocks: commentBlocks, encodeMentions: encodeMentions,
-    decodeMentions: decodeMentions, mentionQuery: mentionQuery, insertMention: insertMention, commentTime: commentTime, commentError: commentError };
+    decodeMentions: decodeMentions, mentionQuery: mentionQuery, insertMention: insertMention, commentTime: commentTime, commentError: commentError,
+    stripHidden: stripHidden };
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -199,28 +206,34 @@
     }));
   }
 
-  /** The text area with the @ picker. p: {value, onChange(text), picked, onPicked(list), members (null until loaded),
-   *  onNeedMembers(), onSubmit, busy, label, id, autoFocus}. */
+  /** The text area with the @ picker. p: {value, onChange(text), picked, onPicked(list), members ({q, list}: the
+   *  kernel's answer for the query q), onQuery(q) (asks the kernel for the readers whose name contains q), onSubmit,
+   *  busy, label, id, autoFocus}. */
   function Composer(p) {
     var ta = useRef(null);
+    var caretAfter = useRef(null); // where the caret goes once the picked name is in the box
+    React.useLayoutEffect(function () {
+      var el = ta.current, at = caretAfter.current;
+      if (el && at != null && el.value === p.value) { caretAfter.current = null; el.focus(); el.setSelectionRange(at, at); }
+    }, [p.value]);
     var qs = useState(null), q = qs[0], setQ = qs[1];
     var as = useState(0), act = as[0], setAct = as[1];
-    var all = p.members || [];
-    var opts = q ? all.filter(function (m) { return !q.q || m.name.toLowerCase().indexOf(q.q.toLowerCase()) >= 0; }).slice(0, 8) : [];
+    var found = q && p.members && p.members.q === q.q ? p.members.list : null; // null while the kernel answers
+    var opts = found ? found.slice(0, 8) : [];
     var listId = p.id + "-mentions";
     function track(text, caret) {
       var nq = mentionQuery(text, caret);
       setQ(nq);
       setAct(0);
-      if (nq && !p.members) p.onNeedMembers();
+      if (nq && !(p.members && p.members.q === nq.q)) p.onQuery(nq.q);
     }
     function pick(m) {
       var el = ta.current, caret = el ? el.selectionStart : p.value.length;
       var r = insertMention(p.value, caret, q, m.name);
+      caretAfter.current = r.caret;
       p.onChange(r.text);
       if (!p.picked.some(function (x) { return x.id === m.id; })) p.onPicked(p.picked.concat([{ id: m.id, name: m.name }]));
       setQ(null);
-      setTimeout(function () { if (el) { el.focus(); el.setSelectionRange(r.caret, r.caret); } }, 0);
     }
     function onKey(e) {
       if (q && opts.length) {
@@ -245,7 +258,7 @@
         opts.length ? opts.map(function (m, i) {
           return h("li", { key: m.id, id: listId + "-" + m.id, role: "option", "aria-selected": i === act ? "true" : "false", className: i === act ? "on" : undefined,
             onMouseDown: function (e) { e.preventDefault(); pick(m); } }, h(R.Avatar, { name: m.name, size: 24 }), h("span", null, m.name));
-        }) : h("li", { className: "ap-cm-none", role: "option", "aria-disabled": "true" }, p.members ? "Tidak ada orang dengan akses ke dokumen ini yang cocok" : "Memuat…")) : null);
+        }) : h("li", { className: "ap-cm-none", role: "option", "aria-disabled": "true" }, found ? "Tidak ada orang dengan akses ke dokumen ini yang cocok" : "Memuat…")) : null);
   }
 
   function Comments(p) {
@@ -256,14 +269,14 @@
     var es = useState(null), loadErr = es[0], setLoadErr = es[1];
     var ts = useState(""), text = ts[0], setText = ts[1];
     var ps = useState([]), picked = ps[0], setPicked = ps[1];
-    var ms = useState(null), members = ms[0], setMembers = ms[1];
+    var ms = useState(null), members = ms[0], setMembers = ms[1]; // {q, list}
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
     var fs = useState(""), err = fs[0], setErr = fs[1];
     var eds = useState(null), editing = eds[0], setEditing = eds[1]; // {id, text, picked, err}
     var cds = useState(null), confirmDel = cds[0], setConfirmDel = cds[1];
     var ks = useState(0), tick = ks[0], setTick = ks[1];
     var off = useState(false), hidden = off[0], setHidden = off[1];
-    var loadingMembers = useRef(false);
+    var qTimer = useRef(null), qSeq = useRef(0);
 
     useEffect(function () {
       var dead = false;
@@ -287,12 +300,14 @@
     }, []);
     useEffect(function () { setMembers(null); setPicked([]); setText(""); setErr(""); setEditing(null); }, [p.model, p.name]);
 
-    function needMembers() {
-      if (members || loadingMembers.current) return;
-      loadingMembers.current = true;
-      var model = p.model, name = p.name;
-      api.mentionable(model, name).then(function (r) { loadingMembers.current = false; if (model === p.model && name === p.name) setMembers(r.data || []); },
-        function () { loadingMembers.current = false; setMembers([]); });
+    /** The kernel searches the readers of the record (debounced; the newest query wins). */
+    function queryMembers(q) {
+      if (qTimer.current) clearTimeout(qTimer.current);
+      var seq = ++qSeq.current;
+      qTimer.current = setTimeout(function () {
+        api.mentionable(p.model, p.name, q).then(function (r) { if (seq === qSeq.current) setMembers({ q: q, list: (r && r.data) || [] }); },
+          function () { if (seq === qSeq.current) setMembers({ q: q, list: [] }); });
+      }, 150);
     }
     function older() {
       if (!next) return;
@@ -341,7 +356,7 @@
     else if (!list) body = h(R.Skeleton, { variant: "card", height: 56 });
     else if (!shown.length) body = h("p", { className: "ap-muted ap-cm-empty" }, "Belum ada komentar. Tulis yang perlu diketahui orang lain tentang dokumen ini.");
     else body = h("ol", { className: "ap-cm-list", "aria-label": "Komentar" }, shown.map(function (c) {
-      var who = (c.author && c.author.name) || "";
+      var who = stripHidden((c.author && c.author.name) || "");
       var isEdit = editing && editing.id === c.id;
       return h("li", { key: c.id, className: "ap-cm-item" + (c.deleted ? " is-deleted" : ""), "data-id": c.id },
         h(R.Avatar, { name: who, size: 32 }),
@@ -356,7 +371,7 @@
               h(Composer, { id: "ap-cm-edit-" + c.id, label: "Ubah komentar", value: editing.text, picked: editing.picked, members: members, busy: busy, autoFocus: true,
                 onChange: function (v) { setEditing(function (x) { return Object.assign({}, x, { text: v }); }); },
                 onPicked: function (l) { setEditing(function (x) { return Object.assign({}, x, { picked: l }); }); },
-                onNeedMembers: needMembers, onSubmit: saveEdit }),
+                onQuery: queryMembers, onSubmit: saveEdit }),
               editing.err ? h("p", { className: "ap-cm-err", role: "alert" }, editing.err) : null,
               h("div", { className: "ap-cm-acts" },
                 h(R.Button, { size: "sm", variant: "primary", loading: busy, onClick: saveEdit }, "Simpan"),
@@ -372,7 +387,7 @@
       body,
       loadErr && loadErr.status === 403 ? null : h("div", { className: "ap-cm-new" },
         h(Composer, { id: "ap-cm-new", label: "Tulis komentar", value: text, picked: picked, members: members, busy: busy,
-          onChange: function (v) { setText(v); if (err) setErr(""); }, onPicked: setPicked, onNeedMembers: needMembers, onSubmit: send }),
+          onChange: function (v) { setText(v); if (err) setErr(""); }, onPicked: setPicked, onQuery: queryMembers, onSubmit: send }),
         err ? h("p", { className: "ap-cm-err", role: "alert" }, err) : null,
         h("div", { className: "ap-cm-foot" },
           h("span", { className: "ap-muted ap-cm-hint" }, "**tebal**, *miring*, `kode`, - daftar"),

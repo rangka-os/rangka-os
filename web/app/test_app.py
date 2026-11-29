@@ -3156,12 +3156,14 @@ def test_attachment_serving(page, ctx):
 def test_record_comments(page, ctx):
     """Contract 0103 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 (USR-003, the manager's
     deal; the sales rep may not read it) the owner mentions the manager through the @ picker, which leaves out the rep;
-    the body is drawn as markup, never as HTML; a hand-typed mention of the rep is refused under the composer; the
+    the picker asks the kernel for each query; the body is drawn as markup, never as HTML; a hand-typed mention of the
+    rep is refused under the composer; the
     owner edits and deletes a comment; the manager gets the notice. Nothing scrolls sideways."""
     h = owner_http(ctx)
     _, mem = h.call("GET", f"/api/v1/orgs/{ORG}/members")
     rep_id = next(m["id"] for m in mem["data"] if m["email"] == SALES[0])
     ctx.allow_http(422, r"/api/v1/r/deal/DEAL-00011/comments$")
+    reqs = watch_requests(page)
     open_route(page, ctx, "#/r/deal/DEAL-00011")
     wait_form(page, "Simpan")
     sec = panel_section(page, "Komentar")
@@ -3174,6 +3176,7 @@ def test_record_comments(page, ctx):
     box.type("Tolong @Man")
     picker = sec.locator(".ap-cm-picker")
     picker.get_by_text("Manajer Contoh", exact=True).wait_for(timeout=10000)
+    assert any("/comments/mentionable?q=Man" in u for m, u in reqs), f"the picker searched in the kernel, saw {reqs}"
     assert picker.get_by_text("Sales Contoh").count() == 0, "the rep cannot read the deal, so the picker leaves them out"
     pb = picker.bounding_box()
     assert pb and pb["x"] >= 0 and pb["x"] + pb["width"] <= ctx.args.width + 1, f"the picker fits the screen: {pb}"
@@ -3197,11 +3200,13 @@ def test_record_comments(page, ctx):
     safe = xss.locator("a", has_text="aman")
     assert safe.get_attribute("href") == "https://contoh.id" and safe.get_attribute("rel") == "noopener noreferrer" and safe.get_attribute("target") == "_blank"
     assert page.evaluate("() => window.__xss === undefined"), "nothing ran"
-    # a hand-typed mention of someone who may not read the deal is refused; the text stays
+    # a hand-typed mention of someone who may not read the deal is refused without naming them; the text stays
     typed = f"@[Sales Contoh](user:{rep_id}) lihat"
     box.fill(typed)
     sec.get_by_role("button", name="Kirim").click()
-    sec.locator(".ap-cm-err", has_text="Sales Contoh tidak bisa membuka DEAL-00011").wait_for(timeout=10000)
+    err = sec.locator(".ap-cm-err", has_text="tidak bisa membuka DEAL-00011")
+    err.wait_for(timeout=10000)
+    assert "Sales Contoh" not in err.inner_text(), "the refusal names nobody"
     assert box.input_value() == typed
     box.fill("")
     # edit and delete the owner's own comment

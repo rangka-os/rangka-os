@@ -112,3 +112,10 @@ test("commentError keeps the kernel's words", () => {
   assert.match(C.commentError({ status: 0 }), /^Server tidak terjangkau/);
   assert.match(C.commentError({ status: 403, code: "permission_denied", message: "x" }), /akses/);
 });
+
+test("hidden format characters are removed before drawing: bidi overrides and zero-width characters", () => {
+  const n = allNodes("cek ‮gnp.exe‬ [ba​nk](https://contoh.id) a‍b");
+  const texts = n.filter((x) => x.t === "text").map((x) => x.v).join("|");
+  assert.strictEqual(texts, "cek gnp.exe |bank| a‍b");
+  assert.strictEqual(C.stripHidden("Ri⁦na⁩﻿"), "Rina");
+});

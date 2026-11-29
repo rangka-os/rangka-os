@@ -65,6 +65,10 @@ type Field struct {
 	Raw                       map[string]any
 }
 
+// ValuesTracked reports whether the record history keeps the field's values (contract 0101 §4): false with
+// track_changes: false, whose changes are recorded as changed only.
+func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false }
+
 // IsNumeric reports whether the field holds a number.
 func (f *Field) IsNumeric() bool { return Numeric[f.Type] }
 
@@ -105,7 +109,10 @@ type Model struct {
 	Realtime                      bool
 	// AppendOnly (contract 0026): rows are written only by flows, hooks and seed; nobody, the owner included,
 	// creates them through the API or updates or deletes them. A correction is a new (reversing) row.
-	AppendOnly         bool
+	AppendOnly bool
+	// TrackChanges (contract 0101 §6): the model's writes leave field-level versions (rk_record_versions). False
+	// with track_changes: false and for append_only models. A child model's rows follow their document.
+	TrackChanges       bool
 	Fields             []*Field
 	Rules              []Rule
 	Actions            []Action
@@ -339,6 +346,8 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		Label: label(raw["label"]), IsSubmittable: boolean(raw, "is_submittable"), IsChild: boolean(raw, "is_child"),
 		Realtime: boolean(raw, "realtime"), AppendOnly: boolean(raw, "append_only"), Raw: raw, Doc: doc,
 		OnSubmit: strList(raw["on_submit"]), OnCancel: strList(raw["on_cancel"])}
+	// contract 0101 §6: tracked unless track_changes: false; a ledger row is its own history
+	m.TrackChanges = raw["track_changes"] != false && !m.AppendOnly
 	if nm := asMap(raw["naming"]); nm != nil {
 		m.NamingSeries, m.NamingPattern, m.NamingReset = str(nm, "series"), str(nm, "pattern"), str(nm, "reset")
 	}

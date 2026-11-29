@@ -402,6 +402,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			}
 		}
 		setOnceCheck(v.rep.add, p, i, f, boolean(m.Raw, "is_child"))
+		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
+			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
+		}
 		if of, _ := f["of"].(string); of != "" {
 			if x, ok := visible[of]; ok && !boolean(x.m.Raw, "is_child") {
 				v.rep.add("error", p, fmt.Sprintf("fields/%d/of", i), "not_child", fmt.Sprintf(`"%s" must set is_child: true to be used in a table field`, of))
@@ -467,6 +470,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	}
 	if boolean(m.Raw, "append_only") && boolean(m.Raw, "is_child") {
 		v.rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
+	}
+	if _, ok := m.Raw["track_changes"]; ok && boolean(m.Raw, "is_child") {
+		v.rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
 	}
 	if asMap(m.Raw["stock"]) != nil {
 		v.stock(p, m, fields, visible)

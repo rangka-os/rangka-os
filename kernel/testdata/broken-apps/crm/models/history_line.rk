@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# track_changes on a child model: its rows are part of the document's history (contract 0101)
+name: history_line
+label: {id: Baris riwayat}
+is_child: true
+track_changes: false
+fields:
+  - {name: note, type: data, label: {id: Catatan}, track_changes: false}

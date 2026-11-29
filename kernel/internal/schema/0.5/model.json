@@ -31,6 +31,11 @@
       "default": false,
       "description": "A ledger: rows are written only by flows, hooks and seed; nobody, the owner included, creates them through the API, updates or deletes them. A correction is a reversing row (contract 0026)."
     },
+    "track_changes": {
+      "type": "boolean",
+      "default": true,
+      "description": "Keep a field-level history of every write (who, when, before and after; contract 0101). false for high-volume models whose rows are history already. Not on a child model: its rows are part of the document's history. append_only models are never tracked."
+    },
     "naming": {
       "oneOf": [
         {
@@ -554,6 +559,11 @@
           "items": {
             "$ref": "#/$defs/name"
           }
+        },
+        "track_changes": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: the record history notes that this field changed, never its values (a PIN, a key, a noisy field; contract 0101 §4). Not on a table field."
         },
         "money": {
           "type": "boolean",

@@ -63,7 +63,8 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
 - A record the caller may not read, or that does not exist, answers as `GET /r/{model}/{name}` does (403
   `permission_denied` or 404). Its comments are never returned anywhere: not in the list, not over MCP, not in a
   notice (§5 re-checks every recipient).
-- Comment writes are refused while the plan makes the person or the record read-only (0028 §4, action `comment`).
+- Adding and editing are refused while the plan makes the person or the record read-only (0028 §4, action
+  `comment`). Deleting is not, so an owner can always remove a comment.
 - Comments are allowed on drafts, submitted and cancelled documents alike: a comment changes nothing in the record.
 - Only document models (not child models) take comments: a child model answers 404.
 - The 15 minutes and the right to edit or delete are decided by the kernel's clock; every listed comment carries

@@ -1,6 +1,6 @@
 # 0100: Two-factor sign-in (TOTP) with recovery codes
 
-Status: as built (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app, Console) ·
+Status: as built (29 Nov 2026; fix round 1 the same day) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app, Console) ·
 Affects: rangka-cloud (`withOwnerSession` signs in as an owner, who now has a second step), operators
 (`rangka user two-factor-reset`), backups · Builds on: 0017 (secrets: envelope encryption), 0042 (upstream sign-in),
 0055 (system sessions), 0056 (team, sign-in links), 0058 (PIN, paired devices), 0066 (notices), 0099 (throttle) ·
@@ -46,7 +46,7 @@ auth:
 | kernel as OIDC provider (`/oauth/authorize` form) | yes | the code is issued only after the second step; with a session the kernel already trusts, the session was full |
 | password change (`POST /api/v1/me/password`) | needs a full session | a full session already passed the second step |
 | upstream sign-in (0042) | no | the identity provider owns the second factor; the kernel cannot see whether it asked |
-| PIN on a paired device (0058 §2) | no | the device was paired by someone signed in fully, and owners and desk roles cannot use a PIN |
+| PIN on a paired device (0058 §2) | no | a PIN is set only from a recent full session, which passed the second step when the person needed one (a session that should have and did not is held, §4); the device was paired by someone signed in fully; owners cannot use a PIN. Under `everyone` or with `two_factor_roles`, a role allowed a PIN unlocks without a code: the PIN on that paired device is its second factor |
 | paired device alone, API token, OIDC access token | no | made by a full session (or the device pairing); they act as that credential, not as a sign-in |
 
 **No path around it.** Every path that ends in a full password session goes through the same decision
@@ -91,7 +91,20 @@ still applies at the next sign-in. A session in a pending state (§4) is refused
 - Confirming enrolment from the `enrol` state turns two-factor on, answers the recovery codes and makes the session
   full in the same way.
 - **Switching organisation** (`POST /auth/org`): a password session without the second step cannot move into an
-  organisation where the person's role must use it: 403 `two_factor_required`. A full session whose person confirms an
+  organisation where the person's role must use it: 403 `two_factor_required`.
+- **A session the second step should have covered is held (fix round 1).** A password or link session that did not
+  pass the second step, of a person who now must use two-factor, is turned into a pending session (stage `enrol`, or
+  `two_factor` when the person has enrolled meanwhile, at most 10 minutes) by the first thing that reads it: `Resolve`
+  (every API route, MCP, SSE), the OAuth session check and the PIN's recent sign-in. That covers the sessions open at
+  the upgrade, a promotion to owner, and a role joining `two_factor_roles`. The API answers **401
+  `two_factor_required`** with `error.step` (`two_factor_enrol` or `two_factor`); the web app opens the second step
+  at once, from the same browser, without asking for the password again (the upgrade nudge: an owner signed in when
+  the release arrives enrols from that session). The session can mint no token, authorize no OAuth client, set no
+  PIN, pair no device and do no owner action until it passes.
+- **Role changes end sessions.** Every change of a member's role ends their sessions (and API tokens) in that
+  organisation: through the member API and Tim as before (0043 §4), and now also `rangka user add` with a new role.
+  Not only the changes that newly require two-factor: the rule is simpler to reason about, and a session never
+  outlives the role it was opened under. A full session whose person confirms an
   enrolment (Pengaturan → Keamanan) counts as having passed it from then on.
 
 ### 5. Recovery codes
@@ -101,6 +114,31 @@ still applies at the next sign-in. A session in a pending state (§4) is refused
   (`abcd-efgh-jkmn-pqrs`, about 78 bits). Shown **once**; stored as SHA-256 (the codes are long random strings, so a
   slow hash adds nothing). Making new ones voids the old ones.
 - Each works once (conditional update on `used_at`). Spaces, dashes and case are ignored when typed.
+
+### 5a. Enrolment from the pending state: proof and notices (fix round 1)
+
+Whoever holds the password of a person who must use two-factor and has not enrolled reaches the pending `enrol`
+state. Before the secret is shown (`POST /auth/two-factor/enrol` from that state):
+
+1. **An enrolment code**, when one is open for the account: after an owner's reset (`DELETE
+   /api/v1/members/{user_id}/two-factor` answers `200 {enrol_code, expires_in}`, shown once in Tim) or the operator's
+   (`rangka user two-factor-reset` prints it). `xxxx-xxxx-xxxx`, 72 hours, one use, stored as SHA-256 in
+   `rk_two_factor_grants`; the owner or operator hands it over in person or by phone. Without it: 403
+   `enrol_code_required`; wrong: 422 `enrol_code_invalid`.
+2. Else, **when the kernel mails itself** (`notify.email` driver `smtp`), a 6-digit code mailed to the account's
+   address: the first call answers `202 {step: "email_code", to: "c***@saga.co.id"}` (a second call within a minute
+   sends no second mail), then `{email_code}`; 10 minutes, wrong: 422 `email_code_invalid`. When the mail server
+   cannot be reached: 502 `mail_unavailable` (the person asks an owner for a reset and its enrolment code). A kernel
+   whose notices go to a host and that has no SMTP of its own asks for nothing here.
+3. Else nothing more is asked (a kernel that cannot mail and no reset).
+
+Wrong codes count on the pending session's tries; the 5th ends it. `auth.enrol_proven` is audited with how.
+
+Every confirmed enrolment (from the pending state or Pengaturan → Keamanan) raises **`kernel.auth.two_factor_enabled`**
+(severity high, so it is mailed when the kernel mails): to the person, "Verifikasi dua langkah untuk akunmu diaktifkan
+pada <UTC time> dari alamat <client address>. Kalau bukan kamu, hubungi pemilik usaha sekarang."; and, when the person
+is an owner, to the other owners of each such organisation, "<name> mengaktifkan verifikasi dua langkah pada … dari
+alamat …", linking to Tim. No secret is in either. `auth.two_factor_enabled` audits the address.
 
 ### 6. Pengaturan → Keamanan, and turning it off
 
@@ -114,10 +152,12 @@ codes to save), makes new recovery codes, turns two-factor off (`DELETE /api/v1/
 
 - `DELETE /api/v1/members/{user_id}/two-factor` (an owner with a browser session, not their own account: they use a
   recovery code or the operator) removes the member's secret and recovery codes and ends every session of the account,
-  so the person signs in again and, if they must use it, enrols again. Refused with 403 `two_factor_reset_elsewhere`
+  so the person signs in again and, if they must use it, enrols again with the one-time enrolment code the answer
+  carries (`200 {enrol_code, expires_in}`, §5a); it also revokes the account's `rk_known` cookies. Refused with 403 `two_factor_reset_elsewhere`
   when the account belongs to an organisation where the caller is not an owner: an owner of one business must not
   weaken another business's member.
-- On the server: `rangka user two-factor-reset <email>` (no organisation check: the operator runs the installation).
+- On the server: `rangka user two-factor-reset <email>` (no organisation check: the operator runs the installation); it
+  prints the enrolment code.
 - Audit `auth.two_factor_reset` (actor the owner or `cli`, target `user/<email>`) and notice
   `kernel.auth.two_factor_reset` to the person (severity `high`, link `/app/#/pengaturan/keamanan`): "Verifikasi dua
   langkahmu direset oleh <who>. Kalau kamu tidak memintanya, hubungi pemilik usaha."
@@ -138,6 +178,13 @@ codes to save), makes new recovery codes, turns two-factor off (`DELETE /api/v1/
   archive cannot carry them. After an organisation restore, people who must use two-factor enrol again at their next
   sign-in.
 - `rk_auth_throttle` is in no archive (0099 §7).
+- **Without a KEK** (fix round 1, decided: keep them, warn loudly). A whole-database archive written by a kernel with
+  unsealed secrets counts them in the manifest (`unsealed_two_factor`) and `rangka backup` prints a warning on stderr
+  that the archive holds that many two-factor secrets unencrypted. Leaving them out would make every enrolled person
+  re-enrol after a restore and hide nothing the database itself does not already show.
+- **Restored without the key.** A sealed secret this kernel cannot open (no `RANGKA_MASTER_KEY`, or another one)
+  answers the second step with **503 `two_factor_key_missing`** ("Server belum bisa membaca verifikasi dua langkah:
+  kunci server (RANGKA_MASTER_KEY) belum dipasang atau berbeda. Hubungi operator server.") and logs it, not a 500.
 
 ### 10. Storage
 
@@ -156,6 +203,28 @@ rk_sessions + stage text not null default '', two_factor boolean not null defaul
   enrolled (and answer the second step) or move to an API token.
 - Upstream sign-in carries no second factor from the kernel's side; a business that needs one asks its identity
   provider for it.
+
+## Fix round 1 (security review, 29 Nov 2026)
+
+- **M1 (held sessions), §4.** `auth.Service.holdStaleSession`, called from `resolve`, `sessionPrincipal` and
+  `RecentSignIn`; `api.authed` answers 401 `two_factor_required` with the step; the web app opens the step at boot and
+  in the expired-session dialog. `rangka user add` with a new role now ends the member's sessions and tokens there.
+  Tests: `auth/fixround1_test.go` `TestStaleSessionIsHeld` (upgrade, `two_factor_roles`, promotion to owner, an enrolled
+  person held for a code, upstream untouched) and `server/twofactor_fix_test.go` `TestStaleSessionHeldHTTP` (the review's
+  probe: promoted while signed in, `POST /api/v1/tokens` → 401 `two_factor_required`, the same cookie enrols and then
+  mints; the upgrade; a role joining `two_factor_roles`), `cmd/rangka` (a role change ends sessions).
+- **M3 (enrolment takeover), §5a, §7.** Enrolment codes after a reset, mailed codes, notices to the person and the
+  other owners. Tests: `TestEnrolmentIsTold`, `TestEnrolProofByMail`, `TestEnrolProofByEnrolCode` (auth) and
+  `TestEnrolmentProofAndNoticesHTTP` (the mailed code, the notices in `rk_notices` with the address, the owner's reset
+  with its code, no mail when a code is due).
+- **L3, §9.** The manifest count and the warning; 503 `two_factor_key_missing`. Tests: `backup` `TestSealedTwoFactorRestores`
+  (a sealed secret restored with its KEK opens, another KEK does not), the count in `TestTwoFactorAndSignInCountersInArchives`,
+  `auth` `TestSealedSecretWithoutKey`, and the 503 over HTTP in `TestEnrolmentProofAndNoticesHTTP`.
+- **I1:** the PIN row of §2 now says what holds. **I4:** a pending session can no longer replace an unconfirmed secret
+  without the proof of §5a when one is asked. `POST /api/v1/me/sign-out-everywhere` ends every session and revokes
+  `rk_known` (0099 §3).
+- **Also fixed:** `POST /auth/org` answered a refused switch (`ErrSwitchNeedsTwoFactor`) with a 500; it is now 403
+  `two_factor_required` as §4 says.
 
 ## As built
 

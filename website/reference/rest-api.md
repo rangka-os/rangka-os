@@ -385,8 +385,10 @@ Every password try (`POST /auth/login`, the OAuth form, a second-step code, a wr
 Postgres under three keys made from the typed email and the client address: the pair (delays after 3 failures, locked at
 the 5th), the address (30 failures in 15 minutes) and the account (10 failures, from at least two addresses). Locks last
 15 minutes and double up to 4 hours. A refused try answers **`429 too_many_attempts`** with `Retry-After`, the same for an
-unknown email and a real one. A browser that finished a full sign-in keeps `rk_known` (180 days) and skips the account
-lock. A password that is set (`POST /auth/link`, `POST /api/v1/me/password`) needs `auth.password_min_length` characters
+unknown email and a real one. A browser that finished a full sign-in keeps `rk_known` (180 days; `__Host-rk_known` on
+https) and passes every lock for that account (not the pair's delays); a password change, a two-factor reset and
+signing out everywhere revoke it. `/system/status` `capabilities.auth.untrusted_forwarding` turns true when requests
+carry `X-Forwarded-For` while `RANGKA_TRUSTED_PROXIES` is empty. A password that is set (`POST /auth/link`, `POST /api/v1/me/password`) needs `auth.password_min_length` characters
 (default 12; `422 weak_password`) and, with `auth.breached_passwords`, is checked against known leaks (`422
 breached_password`; the online check sends only 5 hex characters of the SHA-1 and fails open). `GET /auth/providers`
 adds `password_min_length`.
@@ -394,7 +396,8 @@ adds `password_min_length`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/v1/me/password` | `{current, password}` from a browser session → `204`; ends every other session of the account. `401 bad_login`, `409 no_password` (upstream only), `422 weak_password`, `422 breached_password`, `429 too_many_attempts` |
-| DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked` |
+| DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked`; `403 unlock_elsewhere` when the account belongs to an organisation where the caller is not an owner |
+| POST | `/api/v1/me/sign-out-everywhere` | Ends every session of the caller (this one too) and revokes their `rk_known` → `204` |
 
 ### Two-factor sign-in
 
@@ -402,17 +405,20 @@ adds `password_min_length`.
 SHA-1, 6 digits, 30 s, ±1 step), enforced by `system.rk` `auth.two_factor` (`off`, `optional`, `owners` (default),
 `everyone`) and `auth.two_factor_roles`. A password sign-in that needs the second step answers `200 {"step":
 "two_factor"}` or `200 {"step": "two_factor_enrol"}` and sets a pending `rk_session` (10 minutes) that only the routes
-below accept; every other route treats it as no session.
+below accept; every other route treats it as no session. A full password session that never passed the second step,
+of a person who now must use it (opened before the upgrade, before a promotion, before a role joined
+`two_factor_roles`), is turned into such a pending session and answered **`401 two_factor_required`** with
+`error.step` (`two_factor_enrol` or `two_factor`).
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`. A code works once |
-| POST | `/auth/two-factor/enrol` | `{password?}` (the password only from a full session) → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
-| POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid` |
+| POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`, `503 two_factor_key_missing` (a sealed secret and no or another `RANGKA_MASTER_KEY`). A code works once |
+| POST | `/auth/two-factor/enrol` | `{password?, enrol_code?, email_code?}` → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). The password only from a full session. From a pending session: the enrolment code an owner or the operator handed over after a reset (`403 enrol_code_required`, `422 enrol_code_invalid`), else, when the kernel mails (SMTP), a mailed code (`202 {step: "email_code", to}`, then `{email_code}`; `422 email_code_invalid`; `502 mail_unavailable`). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
+| POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid`. Every confirmation sends the notice `kernel.auth.two_factor_enabled` to the person, and to the other owners when the person is an owner, with the time and the address |
 | GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {min_length, can_change, breached_check}}` |
 | DELETE | `/api/v1/me/two-factor` | `{code}` → `204`; `403 two_factor_required` when the person must use it |
 | POST | `/api/v1/me/two-factor/recovery-codes` | `{code}` → `{recovery_codes}`; the old codes stop working |
-| DELETE | `/api/v1/members/{user_id}/two-factor` | An owner resets a member (not themselves) → `204`, ends the member's sessions, audited `auth.two_factor_reset`, notice `kernel.auth.two_factor_reset` to the member. `403 two_factor_reset_elsewhere` when the account belongs to an organisation where the caller is not an owner |
+| DELETE | `/api/v1/members/{user_id}/two-factor` | An owner resets a member (not themselves) → `200 {enrol_code, expires_in}` (the one-time code the member needs to enrol again, 72 hours; hand it over yourself), ends the member's sessions, revokes their `rk_known`, audited `auth.two_factor_reset`, notice `kernel.auth.two_factor_reset` to the member. `403 two_factor_reset_elsewhere` when the account belongs to an organisation where the caller is not an owner |
 
 `GET /api/v1/orgs/{id}/members` and `GET /api/v1/team` report `two_factor` (a confirmed enrolment) and `locked`;
 `/system/status` `capabilities.auth` adds `two_factor`, `two_factor_roles`, `password_min_length` and

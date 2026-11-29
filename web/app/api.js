@@ -297,8 +297,15 @@
      *  "two_factor" | "two_factor_enrol"} with a pending session that only these calls accept. */
     /** POST /auth/two-factor/verify {code}: a 6-digit code or a recovery code → {user, recovery_left?}. */
     api.verifyTwoFactor = function (code) { return json("POST", "/auth/two-factor/verify", { code: String(code || "").trim() }); };
-    /** POST /auth/two-factor/enrol {password?} → {secret, uri, qr}; the password only from a full session. */
-    api.enrolTwoFactor = function (password) { return json("POST", "/auth/two-factor/enrol", password ? { password: password } : {}); };
+    /** POST /auth/two-factor/enrol {password?, enrol_code?, email_code?} → {secret, uri, qr}, or 202 {step: "email_code", to}
+     *  when the kernel just mailed a code; the password only from a full session, the codes only from a pending one. */
+    api.enrolTwoFactor = function (password, extra) {
+      var b = Object.assign({}, extra || {});
+      if (password) b.password = password;
+      return json("POST", "/auth/two-factor/enrol", b);
+    };
+    /** POST /api/v1/me/sign-out-everywhere: every session of the person ends, this one too, and known browsers are forgotten. */
+    api.signOutEverywhere = function () { return json("POST", "/api/v1/me/sign-out-everywhere"); };
     /** POST /auth/two-factor/confirm {code} → {recovery_codes, user?} (user when it signed a pending session in). */
     api.confirmTwoFactor = function (code) { return json("POST", "/auth/two-factor/confirm", { code: String(code || "").trim() }); };
     /** GET /api/v1/me/security → {two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {...}}. */
@@ -306,7 +313,8 @@
     api.disableTwoFactor = function (code) { return json("DELETE", "/api/v1/me/two-factor", { code: code }); };
     api.renewRecoveryCodes = function (code) { return json("POST", "/api/v1/me/two-factor/recovery-codes", { code: code }); };
     api.changePassword = function (current, password) { return json("POST", "/api/v1/me/password", { current: current, password: password }); };
-    /** The owner's member actions: reset a member's two-factor, unlock a member's sign-in. */
+    /** The owner's member actions: reset a member's two-factor (→ {enrol_code, expires_in}: the one-time code to hand
+     *  over), unlock a member's sign-in. */
     api.resetMemberTwoFactor = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/two-factor"); };
     api.unlockMember = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/lock"); };
     /** POST /auth/link {token, password} (contract 0056 §4): sets the first password of a new member from Tim's

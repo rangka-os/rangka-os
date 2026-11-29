@@ -9,7 +9,10 @@
  * RangkaApp.SecurityPage #/pengaturan/keamanan, for everyone signed in with a browser: two-factor state, turning it on
  * or off, new recovery codes, and the password change (POST /api/v1/me/password).
  *
- * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, recoveryText,
+ * Before a first enrolment from a pending session the kernel may ask for proof (contract 0100 §3): the enrolment code an
+ * owner handed over after a reset (403 enrol_code_required), or a code it mailed (202 {step: "email_code"}).
+ *
+ * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, secondStepOf, recoveryText,
  * twoFactorLabel, loginErrorText, passwordProblem.
  */
 (function (global) {
@@ -39,6 +42,12 @@
   function signInStep(body) {
     var s = body && body.step;
     return s === "two_factor" || s === "two_factor_enrol" ? s : "";
+  }
+
+  /** The step of a 401 two_factor_required answer body ({error: {code, step}}), else "". */
+  function secondStepOf(body) {
+    var e = body && body.error;
+    return e && e.code === "two_factor_required" ? signInStep({ step: e.step }) : "";
   }
 
   /** The text of the recovery codes file: what it is, when, and one code per line. */
@@ -78,6 +87,7 @@
   RA.codeKind = codeKind;
   RA.signInStep = signInStep;
   RA.recoveryText = recoveryText;
+  RA.secondStepOf = secondStepOf;
   RA.twoFactorLabel = twoFactorLabel;
   RA.loginErrorText = loginErrorText;
   RA.passwordProblem = passwordProblem;
@@ -143,17 +153,29 @@
    * p.onCancel; p.toast.
    */
   function TwoFactorEnrol(p) {
-    var ss = useState(p.needsPassword ? "password" : "start"), step = ss[0], setStep = ss[1];
+    var ss = useState(p.needsPassword ? "password" : "start"), step = ss[0], setStep = ss[1]; // + "proof"
+    var prs = useState(null), proof = prs[0], setProof = prs[1]; // {kind: "enrol_code" | "email_code", to}
+    var pcs = useState(""), proofCode = pcs[0], setProofCode = pcs[1];
     var es = useState(null), enrol = es[0], setEnrol = es[1];
     var ps = useState(""), pw = ps[0], setPw = ps[1];
     var cs = useState(""), code = cs[0], setCode = cs[1];
     var rs = useState(null), result = rs[0], setResult = rs[1];
     var ers = useState(null), err = ers[0], setErr = ers[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
-    function begin(password) {
+    function begin(password, extra) {
       setBusy(true);
       setErr(null);
-      p.api.enrolTwoFactor(password).then(function (e) { setBusy(false); setEnrol(e); setStep("scan"); }, function (x) { setBusy(false); setErr(x); if (!p.needsPassword) setStep("failed"); });
+      p.api.enrolTwoFactor(password, extra).then(function (e) {
+        setBusy(false);
+        if (e && e.step === "email_code") { setProof({ kind: "email_code", to: e.to }); setProofCode(""); setStep("proof"); return; }
+        setEnrol(e); setStep("scan");
+      }, function (x) {
+        setBusy(false);
+        if (x && x.code === "enrol_code_required") { setProof({ kind: "enrol_code" }); setStep("proof"); return; }
+        setErr(x);
+        if (x && (x.code === "enrol_code_invalid" || x.code === "email_code_invalid")) { setProofCode(""); return; }
+        if (!p.needsPassword) setStep("failed");
+      });
     }
     useEffect(function () { if (step === "start") begin(); }, []);
     function confirm(e) {
@@ -173,6 +195,25 @@
           onChange: function (e) { setPw(e.target.value); } }),
         h("div", { className: "ap-recovery-actions" },
           h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !pw }, "Lanjut"),
+          p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Batal") : null));
+    }
+    if (step === "proof" && proof) {
+      var mail = proof.kind === "email_code";
+      return h("form", { className: "ap-twofactor", noValidate: true, onSubmit: function (e) {
+        e.preventDefault();
+        if (busy || !proofCode.trim()) return;
+        var extra = {};
+        extra[proof.kind] = proofCode.trim();
+        begin(undefined, extra);
+      } },
+        h("p", { className: "ap-muted" }, mail ? "Kami mengirim kode 6 angka ke " + (proof.to || "emailmu") + ". Masukkan kode itu untuk mulai."
+          : "Verifikasi dua langkahmu baru direset. Masukkan kode aktivasi yang diberikan pemilik usaha atau operator."),
+        alert,
+        h(R.Field, { id: id + "-proof", label: mail ? "Kode dari email" : "Kode aktivasi", value: proofCode, autoFocus: true, required: true,
+          inputMode: mail ? "numeric" : "text", autoComplete: "one-time-code", onChange: function (e) { setProofCode(e.target.value); } }),
+        h("div", { className: "ap-recovery-actions" },
+          h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !proofCode.trim() }, "Lanjut"),
+          mail ? h(R.Button, { onClick: function () { begin(); }, disabled: busy }, "Kirim ulang") : null,
           p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Batal") : null));
     }
     if (step === "start") return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
@@ -285,6 +326,11 @@
       h(R.Card, { key: "tf", title: "Verifikasi dua langkah", className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
         h("div", { className: "ap-twofactor" }, body)),
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
+      h(R.Card, { key: "out", title: "Perangkat", className: "ap-security-card" },
+        h("p", { className: "ap-muted" }, "Keluar dari semua perangkat, termasuk yang ini. Browser yang sudah dikenal juga dilupakan."),
+        h("div", null, h(R.Button, { onClick: function () {
+          api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { ctx.toast("bad", "Tidak bisa keluar", loginErrorText(e)); });
+        } }, "Keluar dari semua perangkat"))),
       mode === "off" ? h(CodeDialog, { key: "off", title: "Matikan verifikasi dua langkah?", label: "Matikan", danger: true, onClose: function () { setMode(""); },
         act: function (code) { return api.disableTwoFactor(code).then(function () { setMode(""); ctx.toast("ok", "Verifikasi dua langkah dimatikan"); load(); }); } }) : null,
       mode === "codes" ? h(CodeDialog, { key: "codes", title: "Buat kode pemulihan baru?", label: "Buat kode baru", onClose: function () { setMode(""); },

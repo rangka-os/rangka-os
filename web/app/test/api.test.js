@@ -628,9 +628,13 @@ test("two-factor and Keamanan calls (contracts 0099, 0100)", async () => {
   await api.changePassword("lama", "baru-yang-panjang");
   await api.resetMemberTwoFactor(7);
   await api.unlockMember(8);
+  await api.enrolTwoFactor(undefined, { email_code: "123456" });
+  await api.signOutEverywhere();
   assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["POST", "/auth/two-factor/verify"], ["POST", "/auth/two-factor/enrol"],
     ["POST", "/auth/two-factor/enrol"], ["POST", "/auth/two-factor/confirm"], ["GET", "/api/v1/me/security"], ["DELETE", "/api/v1/me/two-factor"],
-    ["POST", "/api/v1/me/two-factor/recovery-codes"], ["POST", "/api/v1/me/password"], ["DELETE", "/api/v1/members/7/two-factor"], ["DELETE", "/api/v1/members/8/lock"]]);
+    ["POST", "/api/v1/me/two-factor/recovery-codes"], ["POST", "/api/v1/me/password"], ["DELETE", "/api/v1/members/7/two-factor"], ["DELETE", "/api/v1/members/8/lock"],
+    ["POST", "/auth/two-factor/enrol"], ["POST", "/api/v1/me/sign-out-everywhere"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[10].init.body), { email_code: "123456" });
   assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { code: "123456" });
   assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), {});
   assert.deepStrictEqual(JSON.parse(f.calls[2].init.body), { password: "rahasia" });

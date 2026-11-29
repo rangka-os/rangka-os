@@ -1,6 +1,6 @@
 # 0099: Password policy and login protection
 
-Status: draft (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app) · Affects:
+Status: as built (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app) · Affects:
 rangka-cloud (the owner sign-in of `withOwnerSession` meets the throttle and, with contract 0100, the second step),
 operators (`rangka user unlock`) · Builds on: 0017 (secrets, platform variables), 0042 (upstream sign-in), 0043
 (member API), 0055 (system sessions), 0056 (team and sign-in links), 0058 (PIN and paired devices), 0066 (notices) ·
@@ -27,7 +27,8 @@ A password is set or changed in three places:
 | --- | --- | --- |
 | `POST /auth/link` (0056 §4) | a new member, first password | minimum length, breached check |
 | `POST /api/v1/me/password` (new, §6) | the person, with their current password | minimum length, breached check |
-| `rangka user add` (new account, `--reset-password`), `rangka seed` | the operator | minimum length only as a warning on stderr |
+| `rangka user add` (new account, `--reset-password`) | the operator | a password under 12 characters is set with a warning on stderr |
+| `rangka seed` | the operator | none: its default is the demo password |
 
 - **Minimum length** `auth.password_min_length` in `system.rk`, default **12**, allowed 8 to 64. Counted in
   characters (runes). bcrypt reads 72 bytes, so a password longer than 72 bytes stays refused as today.
@@ -48,7 +49,7 @@ A password is set or changed in three places:
     It is off by default because it contacts an outside service; the address is fixed in the kernel (no `system.rk`
     key), so a company that controls `system.rk` cannot point the kernel's request somewhere else.
   - `list` names a file of upper- or lower-case SHA-1 hex hashes, one per line, optionally `HASH:count`, **sorted by
-    hash** (the corpus's "ordered by hash" download). The kernel binary-searches it on disk, so a file of any size
+    hash** (the corpus's "ordered by hash" download). A relative path is read from the site directory. The kernel binary-searches it on disk, so a file of any size
     works without loading it. A missing or unreadable file logs a warning and checks nothing.
   - **Fail open.** When the service does not answer within 3 seconds, answers an error, or the file cannot be read,
     the password is accepted and the kernel logs `breached-password check unavailable: …` (never the password or its
@@ -164,4 +165,33 @@ brought back a lock would lock people out of a new copy for no reason.
 
 ## As built
 
-To be filled in when built.
+Built on `feat/auth-hardening` (29 Nov 2026) as decided above, with these specifics:
+
+- **Code.** `kernel/internal/auth/throttle.go` (keys, `reserve` / `giveBack` / `failed` / `clearThrottle`, unlock,
+  pruning), `auth/policy.go` (minimum length, `BreachCheck` with the range query and the on-disk binary search),
+  `auth/service.go` (`SignIn`: throttle, then bcrypt, then the policy of 0042 §6, then `openSignIn` of contract 0100),
+  `auth/oidc.go` (the OAuth form answers 429 on its page), `api/authz.go` (`POST /auth/login`), `api/twofactor_api.go`
+  (`POST /api/v1/me/password`, `DELETE /api/v1/members/{user_id}/lock`), `cmd/rangka/user.go` (`rangka user unlock`).
+- **Constants** (not `system.rk` keys): pair delay after 3 failures, 1 s doubling to 60 s, pair lock at 5; address lock
+  at 30 within 15 minutes; account lock at 10; locks 15 minutes doubling to 4 hours; failures forgotten after 24 hours
+  (15 minutes for an address), locks after 24 hours.
+- **Known browser.** `rk_known` is signed with the OIDC RS256 key (`typ: known`, `uid`, 180 days); it never verifies as
+  an access token. It is set by every full password sign-in (`POST /auth/login`, the second step, the OAuth form).
+- **Notice.** `kernel.auth.locked` is raised in a goroutine after the answer, only for an existing account, through
+  `engine.NoticeAccount` (one event per organisation the person belongs to, `to.emails` = the person). Event id
+  `kernel.auth.locked:<user id>:<unix hour>`.
+- **Where the client address comes from:** `api.Server.ClientIP` (`RANGKA_TRUSTED_PROXIES` aware) is wired into
+  `auth.Service.ClientIP`, so the OAuth form uses the same address as `/auth/login`.
+- `rk_auth_throttle` is pruned every minute by the notice chores of `rangka serve` (rows untouched for 48 hours) and is
+  in `backup.neverTables`.
+- **Tests.** `auth/throttle_test.go`: brute force throttled (delays, lock, the right password refused while locked,
+  parallel bursts compare nothing), unknown and locked accounts answer the same (error, message, `Retry-After`), the pair
+  lock acts before the account lock (60 failures from one address leave the account key under 5; ten addresses lock
+  it; a known browser of that account gets in, another account's does not; owner unlock), the address lock and its
+  /64, the lock notice (an unknown email tells nobody), the policy rules, the online check (5-character prefix,
+  `Add-Padding`, padding rows, fail open with a log that holds neither the password nor its hash) and the sorted list.
+  `server/twofactor_e2e_test.go` `TestLockoutAndOwnerActionsHTTP`: identical status, `Retry-After` and body over HTTP
+  for an unknown and a real email; the owner sees `locked` in Tim and unlocks. `cmd/rangka/user_test.go`: unlock.
+- **Test sites.** `kernel/testdata/catalogue-v0/sites/kopi-senja/system.rk` now says `two_factor: optional`, and the
+  server test harness (`relaxTwoFactor`) reads an absent `auth.two_factor` as `optional`, so the existing suites keep
+  signing the owner in with a password alone; the contract 0100 tests set `owners`.

@@ -421,6 +421,7 @@ func (v *validator) site(all map[string]vis) {
 	}
 	v.connectorAuth()
 	v.authUpstream()
+	v.twoFactorRoles()
 	v.notifyEmail()
 	v.mapsSettings()
 	apps := v.reg.App

@@ -277,6 +277,21 @@ func (v *validator) authUpstream() {
 	}
 }
 
+// twoFactorRoles is contract 0100 §1 (check_two_factor_roles in rangka_validate.py): every role in system.rk
+// auth.two_factor_roles is a role of a module or app.
+func (v *validator) twoFactorRoles() {
+	d := v.reg.Site.Docs["system.rk"]
+	if d == nil {
+		return
+	}
+	roles := v.allRoleNames()
+	for i, x := range asList(asMap(asMap(d.Data)["auth"])["two_factor_roles"]) {
+		if r, ok := x.(string); ok && !roles[r] {
+			v.rep.extra("error", d.Path, fmt.Sprintf("auth/two_factor_roles/%d", i), "unknown_role", fmt.Sprintf(`role "%s" is not a role of any module or app%s`, r, suggest(r, keys(roles))))
+		}
+	}
+}
+
 // notifyEmail is contract 0017 §2 for system.rk notify.email (check_notify_email in rangka_validate.py): the password
 // is a ${VAR} reference, and no setting reads a platform variable.
 func (v *validator) notifyEmail() {

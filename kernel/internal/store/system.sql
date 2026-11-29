@@ -555,3 +555,29 @@ alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;
 create policy rk_org on rk_portal_links using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- comments on records (contract 0103): keyed by the record's current name; a submit moves them, a record delete removes
+-- them in its transaction. The author is the actor id (e-mail), as rk_views keeps it: no user_id column (a backup reads
+-- user_id as rk_members.user_id) and no foreign key to rk_users or rk_sessions (restores load in key order). mentions
+-- holds rk_users ids. RLS like the model tables.
+create table if not exists rk_comments (
+  id          text primary key,              -- cmt_<random>
+  org_id      text not null,
+  model       text not null,
+  record      text not null,
+  author      text not null,
+  author_kind text not null default 'user',  -- user | assistant | system
+  body        text not null default '',      -- '' once deleted
+  mentions    bigint[] not null default '{}',
+  created_at  timestamptz not null default now(),
+  edited_at   timestamptz,
+  deleted     boolean not null default false,
+  deleted_at  timestamptz,
+  deleted_by  text not null default '',
+  seq         bigserial                      -- arrival order: the list's sort and cursor
+);
+create index if not exists rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
+create index if not exists rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+alter table rk_comments enable row level security;
+alter table rk_comments force row level security;
+drop policy if exists rk_org on rk_comments;
+create policy rk_org on rk_comments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

@@ -42,7 +42,7 @@ func (e *Engine) CreateMany(ctx context.Context, a Actor, model string, inputs [
 			if _, err := o.tx.Exec(ctx, "savepoint many_input"); err != nil {
 				return err
 			}
-			kept := len(o.versions) // the history of an input rolled back to its savepoint goes with it (contract 0101 §2)
+			kept := len(o.hist.versions) // the history of an input rolled back to its savepoint goes with it (contract 0101 §2)
 			// imports are a public entry point: each record needs create and must be inside the actor's row
 			// scope; a refusal is not a per-input error and rolls back the whole run
 			res, err := o.create(model, in, CreateOpts{authorize: true, Guard: true, client: true})
@@ -51,7 +51,7 @@ func (e *Engine) CreateMany(ctx context.Context, a Actor, model string, inputs [
 				if _, err := o.tx.Exec(ctx, "rollback to savepoint many_input"); err != nil {
 					return err
 				}
-				o.versions = o.versions[:kept]
+				o.hist.versions = o.hist.versions[:kept]
 				out[i].Err = ve
 				failed = true
 				nameFailed = nameFailed || nameTaken(ve)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,8 +254,8 @@ func TestRecordHistorySubmitCancelAndRename(t *testing.T) {
 	if f := fieldOf(vs[1], "name"); f == nil || rawJSON(t, f.Old) != draft || rawJSON(t, f.New) != num || f.Label != "Nomor" {
 		t.Fatalf("submit names the draft: %+v", vs[1].Fields)
 	}
-	if r, _ := e.DB.Query(ctx, "select count(*) from rk_record_versions where name = $1", draft); toInt(r.Rows[0][0]) != 0 {
-		t.Fatal("versions left under the draft name")
+	if vs[2].Name != draft || vs[1].Name != num || vs[0].Name != num {
+		t.Fatalf("each version keeps the name it was written under: %s %s %s", vs[2].Name, vs[1].Name, vs[0].Name)
 	}
 	// create and submit in one unit: the pending create follows the rename too
 	in := map[string]any{"customer": "CUST-0058", "outlet": "OUT-01", "items": []any{map[string]any{"item": "BRG-0101", "qty": 1}}}
@@ -483,5 +484,196 @@ func TestDiffRecordBudget(t *testing.T) {
 	b, _ := json.Marshal(cs)
 	if len(b) > historyVersionBytes+8<<10 {
 		t.Fatalf("version is %d bytes", len(b))
+	}
+}
+
+// H1: a submit an approval runs records its versions, its hook's writes included, in the history of the record it
+// numbers.
+func TestRecordHistoryApprovedSubmit(t *testing.T) {
+	e, _ := approvalSetup(t, managerPolicy+"on_submit: [ledger.post_receivable]\n")
+	e.Hooks["ledger.post_receivable"] = func(h *HookCtx) (map[string]any, error) {
+		_, err := h.SetSubmitted("sales_invoice", str(h.Record["name"]), map[string]any{"paid_amount": moneyOut(1000)})
+		return nil, err
+	}
+	ctx := context.Background()
+	draft, res := heldInvoice(t, e)
+	d, err := e.Approve(ctx, mgr, res.Approvals[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	num := str(d.Record["name"])
+	vs := historyPage(t, e, rep, "sales_invoice", num)
+	var ops []string
+	for _, v := range vs {
+		ops = append(ops, v.Op+"/"+v.Actor+"/"+v.Hook)
+	}
+	if strings.Join(ops, ",") != "updated/rep@x/ledger.post_receivable,submitted/rep@x/,created/rep@x/" {
+		t.Fatalf("approved invoice history: %v", ops)
+	}
+	if vs[2].Name != draft || fieldOf(vs[0], "paid_amount") == nil {
+		t.Fatalf("draft name %s, hook fields %+v", vs[2].Name, vs[0].Fields)
+	}
+	if r, _ := e.DB.Query(ctx, "select count(*) from rk_record_versions where rid is null"); toInt(r.Rows[0][0]) != 0 {
+		t.Fatal("orphaned versions without an incarnation")
+	}
+}
+
+// H2: a record that takes a deleted record's name, by hand or through a colliding draft name, never shows the old
+// record's history.
+func TestRecordHistoryNameReuse(t *testing.T) {
+	e, owner := approvalSetupFiles(t, historyFiles, "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	keep := func(a Actor, model string, in map[string]any) string {
+		t.Helper()
+		var name string
+		if err := e.run(ctx, a, func(o *op) error {
+			r, err := o.create(model, in, CreateOpts{KeepName: true, authorize: true, Guard: true, client: true})
+			if err == nil {
+				name = str(r.Record["name"])
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	// P1: the owner's note, deleted; a rep re-creates its name and reads only their own record's history
+	old, err := e.Create(ctx, owner, "catatan_produk", map[string]any{"price": 999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(old.Record["name"])
+	if _, err := e.Update(ctx, owner, "catatan_produk", name, map[string]any{"price": 1234}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Delete(ctx, owner, "catatan_produk", name); err != nil {
+		t.Fatal(err)
+	}
+	keep(rep, "catatan_produk", map[string]any{"name": name, "price": 2})
+	vs := historyPage(t, e, rep, "catatan_produk", name)
+	if len(vs) != 1 || vs[0].Op != "created" || vs[0].Actor != rep.ID {
+		t.Fatalf("re-created name inherits history: %+v", vs)
+	}
+	if raw, _ := json.Marshal(vs); strings.Contains(string(raw), "1234") || strings.Contains(string(raw), "999") {
+		t.Fatalf("old values leak: %s", raw)
+	}
+	// the deleted record's history is still there for the owner, by its uid
+	inc, err := e.Incarnations(ctx, owner, "catatan_produk", name)
+	if err != nil || len(inc) != 2 || !inc[1].Deleted || inc[0].Deleted {
+		t.Fatalf("incarnations = %+v %v", inc, err)
+	}
+	gone, err := e.VersionsByUID(ctx, owner, "catatan_produk", inc[1].RID, 0, 10)
+	if err != nil || len(gone.Data) != 3 || gone.Data[0].Op != "deleted" {
+		t.Fatalf("deleted record by uid = %+v %v", gone, err)
+	}
+	var pe *PermissionError
+	if _, err := e.VersionsByUID(ctx, rep, "catatan_produk", inc[1].RID, 0, 10); !errors.As(err, &pe) {
+		t.Fatalf("a rep reads a deleted record's history by uid: %v", err)
+	}
+	if _, err := e.EraseVersions(ctx, rep, "catatan_produk", inc[1].RID); !errors.As(err, &pe) {
+		t.Fatalf("a rep erases history: %v", err)
+	}
+	// m8: the owner erases the deleted record's history, audited; the live record's stays
+	n, err := e.EraseVersions(ctx, owner, "catatan_produk", inc[1].RID)
+	if err != nil || n != 3 {
+		t.Fatalf("erase = %d %v", n, err)
+	}
+	if au, _ := store.ListAudit(ctx, e.DB, store.AuditFilter{Orgs: []string{owner.Org}, Kind: "history.erased"}); len(au) != 1 || au[0].Actor != owner.ID {
+		t.Fatalf("erase audit = %+v", au)
+	}
+	if len(historyPage(t, e, rep, "catatan_produk", name)) != 1 {
+		t.Fatal("the live record's history went with the erase")
+	}
+	var se *StatusError
+	if _, err := e.VersionsByUID(ctx, owner, "catatan_produk", "nope", 0, 10); !errors.As(err, &se) || se.Status != 400 {
+		t.Fatalf("bad uid = %v", err)
+	}
+
+	// P2: a deleted draft and a new draft on the same name, then submit: the number shows the new draft only
+	d1 := newInvoice(t, e, owner)
+	if err := e.Delete(ctx, owner, "sales_invoice", d1); err != nil {
+		t.Fatal(err)
+	}
+	d2 := keep(owner, "sales_invoice", map[string]any{"name": d1, "customer": "CUST-0012", "outlet": "OUT-01",
+		"items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}})
+	sub, err := e.Submit(ctx, owner, "sales_invoice", d2, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs = historyPage(t, e, owner, "sales_invoice", str(sub.Record["name"]))
+	if len(vs) != 2 || vs[0].Op != "submitted" || vs[1].Op != "created" {
+		t.Fatalf("colliding draft: %+v", vs)
+	}
+	if f := fieldOf(vs[1], "customer"); f == nil || rawJSON(t, f.New) != "CUST-0012" {
+		t.Fatalf("colliding draft shows another customer: %+v", vs[1].Fields)
+	}
+}
+
+// M1: a save of 10,000 rows stays within the version cap, with counts instead of rows.
+func TestRecordHistoryHugeTable(t *testing.T) {
+	e, owner := approvalSetupFiles(t, historyFiles, "")
+	ctx := context.Background()
+	parts := make([]any, 10000)
+	for i := range parts {
+		parts[i] = map[string]any{"part": fmt.Sprintf("Bahan nomor %05d dengan nama yang cukup panjang", i), "qty": i, "cost": 100}
+	}
+	res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "Besar", "price": 1, "parts": parts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.DB.Query(ctx, "select length(changes::text) from rk_record_versions where model = 'produk'")
+	if err != nil || len(r.Rows) != 1 || toInt(r.Rows[0][0]) > historyVersionBytes+1024 {
+		t.Fatalf("stored version size = %v %v", r.Rows, err)
+	}
+	v := historyPage(t, e, owner, "produk", str(res.Record["name"]))[0]
+	if !v.Truncated || len(v.Tables) != 1 || v.Tables[0].Counts == nil || v.Tables[0].Counts.Added != 10000 || len(v.Tables[0].Rows) != 0 {
+		t.Fatalf("huge version: %+v", v)
+	}
+	if f := fieldOf(v, "produk_name"); f == nil || rawJSON(t, f.New) != "Besar" {
+		t.Fatalf("fields kept when the rows are counted: %+v", v.Fields)
+	}
+}
+
+// A table field hidden from a role hides its rows, in the record and in its history (contract 0027).
+func TestRecordHistoryHiddenTable(t *testing.T) {
+	files := map[string]string{}
+	for k, v := range historyFiles {
+		files[k] = v
+	}
+	files["crm/models/produk.rk"] = strings.Replace(historyFiles["crm/models/produk.rk"],
+		"label: {id: Bahan}}", "label: {id: Bahan}, hidden_for: [sales_rep]}", 1)
+	e, owner := approvalSetupFiles(t, files, "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "Rahasia dapur", "parts": []any{map[string]any{"part": "Bumbu X", "qty": 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(res.Record["name"])
+	got, err := e.Get(ctx, rep, "produk", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["parts"]; ok {
+		t.Fatalf("rep sees a hidden table: %v", got)
+	}
+	if _, ok := got[store.RIDKey]; ok {
+		t.Fatal("the incarnation id left the kernel")
+	}
+	// a rep's save neither sets nor clears the hidden rows
+	if _, err := e.Update(ctx, rep, "produk", name, map[string]any{"produk_name": "Bumbu", "parts": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if own, _ := e.Get(ctx, owner, "produk", name); len(rows(own["parts"])) != 1 {
+		t.Fatalf("rep cleared hidden rows: %v", own["parts"])
+	}
+	for _, v := range historyPage(t, e, rep, "produk", name) {
+		if len(v.Tables) != 0 {
+			t.Fatalf("rep sees hidden rows in history: %+v", v.Tables)
+		}
+	}
+	if v := historyPage(t, e, owner, "produk", name); len(v[len(v)-1].Tables) != 1 {
+		t.Fatalf("owner history: %+v", v)
 	}
 }

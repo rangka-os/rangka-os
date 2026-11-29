@@ -130,6 +130,10 @@ func ModelTable(m *meta.Model) Table {
 		col("parent_field", "text", true, "")
 		col("idx", "integer", true, "0")
 	} else {
+		// the record's incarnation (contract 0101 §1): set on insert, kept by a submit's renaming, never reused; the record
+		// history is keyed on it, so a name used again is another record. No field can be called _rid (names start with
+		// a letter).
+		col("_rid", "uuid", true, "gen_random_uuid()")
 		col("created_by", "text", false, "")
 		if m.NamingOn == "device" { // the paired device the record was made on (contract 0058 §6)
 			col("created_device", "text", false, "")

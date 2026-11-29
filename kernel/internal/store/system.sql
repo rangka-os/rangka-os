@@ -635,18 +635,20 @@ alter table rk_sessions add column if not exists proven boolean not null default
 -- a session held by the rule of contract 0100 §4 (it should have passed the second step and did not): before it may
 -- enrol it proves the password again when no other proof applies
 alter table rk_sessions add column if not exists held boolean not null default false;
--- record history (contract 0101 §1): one row per store write of a document, the diff of the fields it changed. No
--- foreign keys: a version outlives its record (#350 Sampah) and never points at sessions or users (restore order).
--- RLS like the model tables.
+-- record history (contract 0101 §1): one row per store write of a document, the diff of the fields it changed, tied
+-- to the record's incarnation by rid (r_<model>._rid, kept across a submit's renaming; a re-created name is another
+-- incarnation). No foreign keys: a version outlives its record (#350 Sampah) and never points at sessions or users
+-- (restore order). RLS like the model tables.
 create table if not exists rk_record_versions (
   id         bigserial primary key,
   org_id     text not null,
   model      text not null,
-  name       text not null,
+  rid        uuid,                          -- the record's incarnation (r_<model>._rid)
+  name       text not null,                 -- the record's name when this version was written
   op         text not null,                 -- created, updated, submitted, cancelled, deleted
   at         timestamptz not null default now(),
   actor      text not null default '',
-  actor_kind text not null default '',      -- person, token, assistant, device, system
+  actor_kind text not null default '',      -- person, token, assistant, device, guest, system
   via        text not null default '',      -- api, mcp, import, device, portal, schedule, job, connector
   flow       text not null default '',
   run_id     text not null default '',
@@ -655,7 +657,11 @@ create table if not exists rk_record_versions (
   device     text not null default '',
   changes    jsonb not null default '{}'
 );
-create index if not exists rk_record_versions_record_idx on rk_record_versions (org_id, model, name, id desc);
+-- databases made by builds of this table before rid (never released): their versions have no rid and are never listed
+alter table rk_record_versions add column if not exists rid uuid;
+drop index if exists rk_record_versions_record_idx;
+create index if not exists rk_record_versions_rid_idx on rk_record_versions (org_id, rid, id desc);
+create index if not exists rk_record_versions_name_idx on rk_record_versions (org_id, model, name);
 create index if not exists rk_record_versions_at_idx on rk_record_versions (org_id, at);
 alter table rk_record_versions enable row level security;
 alter table rk_record_versions force row level security;

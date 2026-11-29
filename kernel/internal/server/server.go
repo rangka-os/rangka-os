@@ -599,8 +599,9 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 
 // Start runs the realtime listener, queue workers and scheduler until ctx ends.
 func (s *Server) Start(ctx context.Context) {
-	s.wg.Add(5)
-	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }() // also purges the record history, hourly
+	s.wg.Add(6)
+	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
+	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.Hub.Run(ctx, s.DB) }()
 	go func() { defer s.wg.Done(); s.Sched.Run(ctx) }()
 	go func() { defer s.wg.Done(); s.expireSandboxes(ctx) }()
@@ -633,7 +634,6 @@ func (s *Server) expireSandboxes(ctx context.Context) {
 func (s *Server) noticeChores(ctx context.Context) {
 	ctx = pg.WithOrg(ctx, "")
 	now := s.Engine.Now()
-	s.historyChores(ctx, now)
 	if err := store.FlushDroppedNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: %v", err)
 	}
@@ -654,8 +654,22 @@ func (s *Server) noticeChores(ctx context.Context) {
 // historyEvery is how often the record history is purged past each org's history.retention_days (contract 0101 §10).
 const historyEvery = time.Hour
 
-// historyChores purges the record history at most once per historyEvery: the first chores after start, then hourly.
-// It rides on the notice chores, so rangka serve and the tick of a request-only kernel both run it.
+// historyLoop purges the record history in rangka serve: a minute after start, then every historyEvery.
+func (s *Server) historyLoop(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now())
+		}
+	}
+}
+
+// historyChores purges the record history at most once per historyEvery (rangka serve's loop, and the tick of a
+// request-only kernel). One purge runs in batches for a bounded time (engine.PurgeHistory).
 func (s *Server) historyChores(ctx context.Context, now time.Time) {
 	last := s.historyPurged.Load()
 	if last != 0 && now.Sub(time.Unix(last, 0)) < historyEvery {

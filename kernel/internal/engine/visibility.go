@@ -104,12 +104,22 @@ func (e *Engine) hiddenFields(a Actor, m *meta.Model) map[string]bool {
 
 // Redact removes from rec, in place, the fields of m hidden from a, also inside the rows of its table fields, and
 // returns rec. Records leaving the kernel to a caller (Get, List, export, the result of a write) go through it.
+//
+// The row's incarnation id (store.RIDKey) never leaves the kernel. A table field hidden from a goes whole (its rows
+// with it), like any other hidden field.
 func (e *Engine) Redact(a Actor, m *meta.Model, rec store.Record) store.Record {
+	if rec != nil {
+		delete(rec, store.RIDKey)
+	}
 	if rec == nil || m == nil || unrestricted(a) {
 		return rec
 	}
 	for _, f := range m.Fields {
 		if f.Type == "table" {
+			if e.FieldHidden(a, m, f) {
+				delete(rec, f.Name)
+				continue
+			}
 			cm := e.Reg().Model(f.Of)
 			if cm == nil {
 				continue
@@ -155,6 +165,10 @@ func (e *Engine) dropHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, input 
 	}
 	for _, f := range m.Fields {
 		if f.Type == "table" {
+			if e.clientLocked(a, m, f) { // a table hidden from a (or read-only for a): a's rows are not written
+				delete(out, f.Name)
+				continue
+			}
 			cm := reg.Model(f.Of)
 			if l, ok := out[f.Name].([]any); ok && cm != nil {
 				rows := make([]any, len(l))
@@ -221,6 +235,10 @@ func (e *Engine) keepHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, patch 
 	}
 	for _, f := range m.Fields {
 		if f.Type == "table" {
+			if e.clientLocked(a, m, f) { // the merge keeps the stored rows
+				delete(out, f.Name)
+				continue
+			}
 			cm := reg.Model(f.Of)
 			l, ok := out[f.Name].([]any)
 			if !ok || cm == nil || e.lockedFields(a, cm) == nil {

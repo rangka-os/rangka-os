@@ -518,6 +518,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     if t and t not in visible:
                         rep.add("error", p, f"fields/{i}/{key}", "unknown_model", f'"{t}" is not a model in this app or its dependencies{suggest(t, visible)}')
                 check_set_once(rep, p, i, f, m.get("is_child") is True)
+                if "track_changes" in f and f.get("type") == "table":
+                    rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
                     rep.add("error", p, f"fields/{i}/of", "not_child", f'"{f["of"]}" must set is_child: true to be used in a table field')
                 for pk in f.get("peek", []):
@@ -551,6 +553,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 rep.add("error", p, "append_only", "append_only_submittable", "an append_only ledger is not a document: drop is_submittable (contract 0026)")
             if m.get("append_only") is True and m.get("is_child") is True:
                 rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
+            if "track_changes" in m and m.get("is_child") is True:
+                rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
             if isinstance(m.get("stock"), dict):
                 check_stock(rep, p, mname, m, fields, visible)
             for i, pr in enumerate(m.get("permissions", [])):

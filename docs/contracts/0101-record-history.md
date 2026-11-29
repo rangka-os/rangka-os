@@ -47,15 +47,27 @@ loads tables in foreign-key order, and a reference to a session row broke restor
 #### 1a. The record incarnation (`_rid`)
 
 - Every document table (`r_<model>` of a model that is not a child) has `_rid uuid not null default
-  gen_random_uuid()`. The database sets it on insert; nothing updates it. A migration adds the column to existing tables
-  and gives every existing row its own uid. No field can be called `_rid` (field names start with a letter).
+  gen_random_uuid()`. The database sets it on insert; nothing updates it. No field can be called `_rid` (field names
+  start with a letter).
+- **Online upgrade.** A volatile default would rewrite each existing table under an exclusive lock, so the migration
+  step adds the column nullable and then sets the default for new rows only (both instant; the step is `medium` risk
+  with a note). The existing rows are filled outside the migration: `rangka serve` at start and every minute, the tick
+  of a request-only kernel within its budget, and `rangka migrate` after it migrates, 5,000 rows per statement, each in
+  its own transaction, so a restart goes on where it stopped. A table whose rows are all filled is made `not null`
+  through a check added `not valid` and validated (no long exclusive lock), then dropped.
+- **Until a row is filled** its history is empty: the versions route answers no versions (and no uid), never another
+  record's by name. A write to such a row gives it its uid in the write's transaction, so no version is lost.
+- **Uniqueness** rests on `gen_random_uuid()` and on rows only ever being inserted (no unique index: it would cost
+  every write). A future path that copies rows (duplicate a record, clone an org) must leave `_rid` to its default,
+  or the copy shares the original's history (`store.Insert` says so).
 - **Kept** by a submit's renaming (`DRAFT-xxxx` → its number): the same row, the same history.
 - **New** for an amendment (amend inserts a new draft, linked by `amended_from`), for a record created again with a
   deleted record's name (by hand, an import with `name`, a colliding `DRAFT-` name, a v0 counter re-seeded from the
   live names), and for every other insert. So a name used again never shows the old record's versions, and a submit
   never merges another draft's history.
 - A deleted record's versions keep its rid: the owner reaches them by uid (§7a), #350 restores by it.
-- It stays inside the kernel: records leave without it (`engine.Redact` drops it); the versions page names it `uid`.
+- It stays inside the kernel: records leave without it (`engine.Redact` drops it, also from the record an action's
+  hook returns, and from anything else in an action's result); the versions page names it `uid`.
 - Versions written by builds of this branch before rid have none and are never listed (the table never shipped).
 
 ### 2. Capture point
@@ -175,9 +187,10 @@ than 64 KiB of hidden values in one save; accepted.
   any of it. For fields: hidden then and visible now shows the past values; visible then and hidden now hides them.
   A viewer cannot flip a rule to gain access, because writing carries the same `if:`. Keeping the row-scope key per
   version and filtering on it is possible later if a business needs it.
-- **Bounded reads.** One request decodes at most 2 MiB of stored history (25 versions per query); when it stops early
-  it answers what it has and `next`, so a record with many large versions hidden from the caller cannot make one
-  request heavy.
+- **Bounded reads.** One request reads at most 2,000 versions and 2 MiB of stored history, each version charged 256
+  bytes on top of its size (50 versions per query, so at most 40 queries); when it stops early it answers what it has
+  and `next`, even with no version the caller may see, so many versions hidden from the caller cannot make one request
+  heavy. The web tab then offers "Muat lebih lama" without the empty-state text.
 - **Paging.** Newest first. `?limit=` 1 to 100 (default 50) and `?before=<id>` (the `next` of the previous page).
   `id` and the cursor are the installation-wide sequence of `rk_record_versions` (m6): their increments say roughly how
   much the whole installation writes, and a gap can mean a version left out. Accepted: no values or names leak, and a
@@ -207,8 +220,9 @@ with hidden fields in the rows). `next` is null on the last page.
 | GET | `/api/v1/versions/{model}/{uid}` | That incarnation's history, live or deleted, as §7 (paging too) |
 | DELETE | `/api/v1/versions/{model}/{uid}` | Erases that incarnation's history (§10a) → `{erased: n}` |
 
-The owner only (403 `permission_denied` otherwise); DELETE also needs a person (a browser session; 403
-`human_required` for tokens). A malformed uid is 400.
+The owner only (403 `permission_denied` otherwise); DELETE also needs a browser session (403 `human_required` for an
+API or OIDC token, a paired device and a cashier PIN session). A malformed uid is 400. The route is cookie-authenticated
+and irreversible: this branch merges after `fix/cors-allow-list` (its origin allow-list refuses cross-origin writes).
 
 ### 8. MCP
 
@@ -230,10 +244,14 @@ Fields with `hidden: true` are left out, as on the form.
 
 - `config.rk` `history: {retention_days}` (minimum 30, default 3650), settable per org under `orgs.<id>.config` (0010).
   The kernel purges versions older than that once an hour (`rangka serve` in its own loop, and the tick of a
-  request-only kernel), 5,000 rows per statement, for at most 30 seconds per purge; the rest waits for the next one.
+  request-only kernel), 5,000 rows per statement, for at most 30 seconds per purge (on a request-only kernel no longer
+  than what is left of the tick's budget); the rest waits for the next one. The hourly throttle is per process: each
+  instance of a request-only kernel purges on its first tick, which only repeats harmless work.
 - **Lowering `retention_days` erases history.** The next purges delete every version older than the new value, and
-  nothing brings it back but a backup. A change to `config.rk` is a change set, which the owner approves (0015); treat
-  a lower value as an erasure.
+  nothing brings it back but a backup. A change set that lowers the effective value of the site or of an org is
+  `high` risk, so only the owner approves it, with the reason "lowers … from N to M days: record history older than
+  that is erased at the next purge". Every applied change of the effective value is audited as
+  `history.retention_changed` (who, the scope, old → new, the change set).
 - Not `audit.retention_days`: that key is installation-wide (`system.rk`, an admin change) and its 365-day default is
   too short for business records; Indonesian tax law asks for ten years of bookkeeping, hence the default.
 - A deleted record keeps its versions (with the final `deleted` one) until the retention purges them: #350 restores
@@ -244,7 +262,10 @@ Fields with `hidden: true` are left out, as on the form.
 The owner erases one incarnation's versions with `DELETE /api/v1/versions/{model}/{uid}` (§7a), found by name with
 `GET /api/v1/versions/{model}?name=`. It is audited as `history.erased` (who, the model, the uid, how many versions)
 and cannot be undone. It is the path for a person's data erased on request (UU PDP, #385): delete the record, then
-its history. Backups made before still hold the versions until they expire.
+its history. It erases the versions only. Values of the record may also remain in backups made before (until they
+expire), in `rk_idempotency` (the stored answers of writes sent with an `Idempotency-Key`, pruned after their time),
+in `rk_imports` (an import's preview and record names) and in approval requests' `args`; a full erasure request needs
+those handled too (#385).
 
 ### 11. Backups
 

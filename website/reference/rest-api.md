@@ -62,10 +62,11 @@ child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob
 - **Left out:** computed fields, system columns, demo seeds and migrations; models with `track_changes: false` and
   `append_only` ledgers keep no history.
 - **Current permissions, both ways:** a record moved to another outlet shows its earlier history to the new outlet; a
-  table field `hidden_for` the caller hides all its rows. One request reads at most 2 MiB of history and answers
-  `next` when it stops early.
+  table field `hidden_for` the caller hides all its rows. One request reads at most 2,000 versions or 2 MiB of history and
+  answers `next` when it stops early, even with no version shown.
 - **Retention:** `config.rk` `history: {retention_days}` (default 3650, at least 30, per org under `orgs.<id>.config`);
-  older versions are purged hourly, in batches. Lowering the value erases the older history at the next purge. A
+  older versions are purged hourly, in batches. Lowering the value erases the older history at the next purge, so a
+  change set that lowers it is high risk (the owner approves it) and is audited as `history.retention_changed`. A
   deleted record keeps its versions until then.
 
 The owner reaches any incarnation, deleted ones too, by its uid:
@@ -74,7 +75,7 @@ The owner reaches any incarnation, deleted ones too, by its uid:
 | --- | --- | --- |
 | GET | `/versions/{model}?name=<name>` | `{data: [{uid, names, first_at, last_at, versions, deleted}]}`: every incarnation ever called that name |
 | GET | `/versions/{model}/{uid}` | That incarnation's history, paged as above |
-| DELETE | `/versions/{model}/{uid}` | Erases it, audited as `history.erased` → `{erased: n}`; a person's session only (a request to erase someone's data) |
+| DELETE | `/versions/{model}/{uid}` | Erases it, audited as `history.erased` → `{erased: n}`; a browser session only (403 `human_required` for tokens, devices and PIN sessions) |
 
 Others get 403 `permission_denied`; a malformed uid is 400.
 

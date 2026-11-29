@@ -521,10 +521,9 @@ func childName() string {
 	return "ROW-" + hex.EncodeToString(b)
 }
 
-// Insert writes a new record and its child rows.
-// Insert writes a new row. Its record uid (_rid, contract 0101 §1a) is always left to the column default, whatever r
-// carries: a path that copies a record (duplicate, org clone) must go through here, never copy the column, or the
-// copy would share the original's history.
+// Insert writes a new record and its child rows. Its record uid (_rid, contract 0101 §1a) is always left to the column
+// default, whatever r carries: a path that copies a record (duplicate, org clone) must go through here, never copy the
+// column, or the copy would share the original's history.
 func Insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record) error {
 	cols := []string{"org_id", "name", "x"}
 	args := []any{org, r["name"], pg.JSON{V: xData(r)}}
@@ -614,6 +613,11 @@ func deleteChildren(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, oldName string, r Record) error {
 	sets := []string{"name = $3", "x = $4", "modified_at = now()"}
 	args := []any{org, oldName, r["name"], pg.JSON{V: xData(r)}}
+	ret := "modified_at"
+	if !m.IsChild { // a row the uid backfill has not reached gets its uid with this write (contract 0101 §1a)
+		sets = append(sets, "_rid = coalesce(_rid, gen_random_uuid())")
+		ret += ", _rid::text"
+	}
 	add := func(col string, v any) {
 		args = append(args, v)
 		sets = append(sets, fmt.Sprintf("%s = $%d", pg.QuoteIdent(col), len(args)))
@@ -628,7 +632,7 @@ func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		}
 		add(f.Name, sqlValue(f, r[f.Name]))
 	}
-	sql := fmt.Sprintf("update %s set %s where org_id = $1 and name = $2 returning modified_at", pg.QuoteIdent(TableName(m.Name)), strings.Join(sets, ", "))
+	sql := fmt.Sprintf("update %s set %s where org_id = $1 and name = $2 returning %s", pg.QuoteIdent(TableName(m.Name)), strings.Join(sets, ", "), ret)
 	res, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return err
@@ -637,6 +641,9 @@ func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		return ErrNotFound
 	}
 	r["modified_at"] = ts(res.Rows[0][0])
+	if !m.IsChild {
+		r[RIDKey] = str(res.Rows[0][1])
+	}
 	if err := deleteChildren(ctx, q, reg, org, m, oldName); err != nil {
 		return err
 	}

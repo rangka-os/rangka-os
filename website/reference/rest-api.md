@@ -377,5 +377,29 @@ data: {}
 `POST /auth/org {"org": "<id>"}` (switch a browser session to another org of the user; tokens have a fixed org: 400
 `org_fixed`; a password session into an org whose `auth.password` refuses this member's password: 403 `password_disabled`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
 
+## Browsers and CORS
+
+The web app, the Console and the canvas are served by the kernel and call it from its own origin. Another origin
+gets credentialed CORS only when it is allowed: the origin of `auth.issuer`, plus the exact origins in
+`RANGKA_CORS_ORIGINS` (see [CLI](/reference/cli#settings-from-the-environment)). There are no wildcards and no
+suffix matches, so a sibling host under the same domain is not allowed unless it is listed.
+
+- **Allowed origin** on `/api/`, `/mcp`, `/auth/` and `/oauth/`: `Access-Control-Allow-Origin: <origin>`,
+  `Access-Control-Allow-Credentials: true`, the allowed headers (`Authorization`, `Content-Type`, `Idempotency-Key`,
+  `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Rangka-Edge-Sync`) and methods; a preflight answers `204`.
+- **Any other origin**: no `Access-Control-*` headers, and a preflight answers `403 origin_not_allowed`.
+  Responses carry `Vary: Origin` either way.
+- **Public OpenID endpoints** (`/.well-known/openid-configuration`, `/oauth/jwks`, `/oauth/token`,
+  `/oauth/userinfo`): `Access-Control-Allow-Origin: *` without credentials, for any origin. None of them reads a
+  cookie.
+- **Writes from another origin.** A `POST`, `PUT`, `PATCH` or `DELETE` that does not send `Authorization: Bearer`
+  (so it would act through the `rk_session` or `rk_device` cookie, or as the `--dev-open` owner) answers
+  `403 origin_not_allowed` unless it comes from the kernel's own origin or an allowed one. The kernel reads
+  `Sec-Fetch-Site` (`same-origin` passes) and `Origin` (an allowed origin passes; from a browser without
+  `Sec-Fetch-Site`, so does an `Origin` that names the requested host, or the `X-Forwarded-Host` of a
+  `RANGKA_TRUSTED_PROXIES` proxy). A request with neither header (curl, servers) is not affected. Bearer requests,
+  signed webhooks under `/hooks/`, customer portal routes under `/p/`, `/oauth/token` and `/_rangka/` are exempt.
+- `--dev-open` does not widen any of this.
+
 The CRM app's own endpoints, generated from its models with examples, are in the
 [CRM API reference](/api/crm/index.html).

@@ -3233,6 +3233,85 @@ def test_attachment_serving(page, ctx):
 
 
 # ---------------------------------------------------------------------------------------------- imports (Task 10)
+def test_record_comments(page, ctx):
+    """Contract 0103 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 (USR-003, the manager's
+    deal; the sales rep may not read it) the owner mentions the manager through the @ picker, which leaves out the rep;
+    the body is drawn as markup, never as HTML; a hand-typed mention of the rep is refused under the composer; the
+    owner edits and deletes a comment; the manager gets the notice. Nothing scrolls sideways."""
+    h = owner_http(ctx)
+    _, mem = h.call("GET", f"/api/v1/orgs/{ORG}/members")
+    rep_id = next(m["id"] for m in mem["data"] if m["email"] == SALES[0])
+    ctx.allow_http(422, r"/api/v1/r/deal/DEAL-00011/comments$")
+    open_route(page, ctx, "#/r/deal/DEAL-00011")
+    wait_form(page, "Simpan")
+    sec = panel_section(page, "Komentar")
+    sec.locator(".ap-cm").wait_for(timeout=10000)
+    sec.get_by_text("Belum ada komentar", exact=False).wait_for(timeout=10000)
+    box = sec.get_by_label("Tulis komentar")
+    box.scroll_into_view_if_needed()
+    # the @ picker: members who may read the deal only
+    box.click()
+    box.type("Tolong @Man")
+    picker = sec.locator(".ap-cm-picker")
+    picker.get_by_text("Manajer Contoh", exact=True).wait_for(timeout=10000)
+    assert picker.get_by_text("Sales Contoh").count() == 0, "the rep cannot read the deal, so the picker leaves them out"
+    pb = picker.bounding_box()
+    assert pb and pb["x"] >= 0 and pb["x"] + pb["width"] <= ctx.args.width + 1, f"the picker fits the screen: {pb}"
+    shot(page, ctx, "comments-picker")
+    page.keyboard.press("Enter")
+    assert box.input_value() == "Tolong @Manajer Contoh ", box.input_value()
+    box.type("cek **stok** besok")
+    sec.get_by_role("button", name="Kirim").click()
+    item = sec.locator(".ap-cm-item").first
+    item.locator(".ap-cm-mention", has_text="@Manajer Contoh").wait_for(timeout=10000)
+    assert item.locator(".ap-cm-body strong").inner_text() == "stok"
+    assert box.input_value() == "", "the box empties after a send"
+    _, page_ = h.call("GET", "/api/v1/r/deal/DEAL-00011/comments")
+    assert re.match(r"^Tolong @\[Manajer Contoh\]\(user:\d+\) cek \*\*stok\*\* besok$", page_["data"][0]["body"]), page_["data"][0]
+    # markup only: HTML and unsafe links stay text
+    box.fill("<img src=x onerror=\"window.__xss=1\"> [klik](javascript:window.__xss=1) [aman](https://contoh.id)")
+    sec.get_by_role("button", name="Kirim").click()
+    xss = sec.locator(".ap-cm-item", has_text="<img src=x")
+    xss.wait_for(timeout=10000)
+    assert xss.locator("img").count() == 0 and xss.locator("a", has_text="klik").count() == 0, "no element from the text"
+    safe = xss.locator("a", has_text="aman")
+    assert safe.get_attribute("href") == "https://contoh.id" and safe.get_attribute("rel") == "noopener noreferrer" and safe.get_attribute("target") == "_blank"
+    assert page.evaluate("() => window.__xss === undefined"), "nothing ran"
+    # a hand-typed mention of someone who may not read the deal is refused; the text stays
+    typed = f"@[Sales Contoh](user:{rep_id}) lihat"
+    box.fill(typed)
+    sec.get_by_role("button", name="Kirim").click()
+    sec.locator(".ap-cm-err", has_text="Sales Contoh tidak bisa membuka DEAL-00011").wait_for(timeout=10000)
+    assert box.input_value() == typed
+    box.fill("")
+    # edit and delete the owner's own comment
+    xss.get_by_role("button", name="Ubah").click()
+    ed = sec.get_by_label("Ubah komentar")
+    ed.fill("sudah diganti")
+    sec.get_by_role("button", name="Simpan", exact=True).click()
+    changed = sec.locator(".ap-cm-item", has_text="sudah diganti")
+    changed.get_by_text("(diubah)").wait_for(timeout=10000)
+    changed.get_by_role("button", name="Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    sec.get_by_text("Komentar ini dihapus").wait_for(timeout=10000)
+    shot(page, ctx, "comments")
+    # every button on the phone is a finger wide, and the page never scrolls sideways
+    if ctx.args.width < 600:
+        for b in sec.locator(".ap-cm-foot .rk-btn, .ap-cm-acts .rk-btn").all():
+            bb = b.bounding_box()
+            assert bb and bb["height"] >= 40, f"button height {bb}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+    # the manager heard about it; the rep did not
+    _, inbox = Http(ctx.base).login(*MANAGER).call("GET", "/api/v1/notices")
+    n = next(x for x in inbox["data"] if x["kind"] == "kernel.comment.mentioned")
+    assert n["title"] == "Dede Kurniawan menyebutmu di DEAL-00011" or n["title"].endswith("menyebutmu di DEAL-00011"), n
+    assert n["text"] == "Tolong @Manajer Contoh cek stok besok", n
+    _, rep_inbox = Http(ctx.base).login(*SALES).call("GET", "/api/v1/notices")
+    assert not [x for x in rep_inbox["data"] if x["kind"] == "kernel.comment.mentioned"], rep_inbox
+
+
 def write_csv(ctx, tmp, filename, rows):
     text = csv_text(rows)
     register_csv(ctx, filename, text)

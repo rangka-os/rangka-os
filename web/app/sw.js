@@ -65,6 +65,7 @@
     "docs.js",
     "history.js",
     "trash.js",
+    "comments.js",
     "import.js",
     "../canvas/canvas.js",
     "process.js",

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
@@ -167,6 +168,20 @@ type trustedProxies struct {
 	once sync.Once
 	list []netip.Prefix
 	env  string // tests; "" = read RANGKA_TRUSTED_PROXIES
+	// untrusted is set by the first request that carries X-Forwarded-For or Forwarded while no proxy is trusted: the
+	// kernel probably sits behind a proxy whose address every client then shares (contract 0099 §3). Logged once and
+	// reported in /system/status.
+	untrusted atomic.Bool
+}
+
+// noteForwarded records (and logs once) a forwarding header on a request while RANGKA_TRUSTED_PROXIES is empty.
+func (t *trustedProxies) noteForwarded(r *http.Request, log func(format string, args ...any)) {
+	if len(t.list) > 0 || (r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("Forwarded") == "") {
+		return
+	}
+	if !t.untrusted.Swap(true) && log != nil {
+		log("auth: requests carry X-Forwarded-For but RANGKA_TRUSTED_PROXIES is not set: every client shares the proxy's address, so one client can lock password sign-in for everyone behind it; set RANGKA_TRUSTED_PROXIES to the proxy's address")
+	}
 }
 
 func (t *trustedProxies) load(log func(format string, args ...any)) {
@@ -207,6 +222,7 @@ func (t *trustedProxies) trusts(a netip.Addr) bool {
 // an address stops the walk at the last trusted one.
 func (t *trustedProxies) clientIP(r *http.Request, log func(format string, args ...any)) string {
 	t.load(log)
+	t.noteForwarded(r, log)
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr

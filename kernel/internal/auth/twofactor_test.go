@@ -59,7 +59,10 @@ func (f *fakeSealer) OpenKernel(_ context.Context, keyID string, ct, nonce []byt
 func tfEnv(t *testing.T, mode string, roles ...string) (context.Context, *Service, *clock, map[string]int64) {
 	t.Helper()
 	ctx, s, a := orgEnv(t)
+	// fast hashes here; restored after, since the PIN concurrency tests depend on the real cost's timing
+	cost := BcryptCost
 	BcryptCost = 4
+	t.Cleanup(func() { BcryptCost = cost })
 	ids := map[string]int64{"a@x.id": a}
 	for _, u := range []struct{ email, role string }{{"own@x.id", "owner"}, {"kasir@x.id", "cashier"}, {"fin@x.id", "finance"}} {
 		id, err := EnsureUser(ctx, s.DB, u.email, u.email, "rahasia-123", "pt_alpha", u.role, "")
@@ -93,7 +96,7 @@ func enrol(t *testing.T, s *Service, c *clock, uid int64, email string) ([]byte,
 	if !strings.HasPrefix(e.URI, "otpauth://totp/Rangka:") || !strings.Contains(e.URI, "secret="+e.Secret) || !strings.HasPrefix(e.QR, "data:image/png;base64,") {
 		t.Fatalf("enrolment %+v", e)
 	}
-	codes, err := s.ConfirmEnrol(t.Context(), uid, email, TOTPCode(secret, TOTPStep(c.now())))
+	codes, err := s.ConfirmEnrol(t.Context(), uid, email, TOTPCode(secret, TOTPStep(c.now())), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +181,7 @@ func TestTOTPReplayRefused(t *testing.T) {
 	e, _ := s2.BeginEnrol(t.Context(), ids2["fin@x.id"], "fin@x.id")
 	sec, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(e.Secret)
 	first := TOTPCode(sec, TOTPStep(c2.now()))
-	if _, err := s2.ConfirmEnrol(t.Context(), ids2["fin@x.id"], "fin@x.id", first); err != nil {
+	if _, err := s2.ConfirmEnrol(t.Context(), ids2["fin@x.id"], "fin@x.id", first, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s2.VerifySecondStep(t.Context(), pendingSignIn(t, s2, "fin@x.id", ""), first, ""); !errors.Is(err, ErrTwoFactorInvalid) {

@@ -591,3 +591,19 @@ create table if not exists rk_two_factor_recovery (
 alter table rk_sessions add column if not exists stage text not null default '';
 alter table rk_sessions add column if not exists two_factor boolean not null default false;
 alter table rk_sessions add column if not exists tries int not null default 0;
+-- the generation of the account's rk_known cookies (contract 0099 §3): a password change, a two-factor reset or "keluar
+-- dari semua perangkat" raises it, and every earlier rk_known stops counting
+alter table rk_users add column if not exists known_gen int not null default 0;
+-- proof before a first enrolment from a pending session (contract 0100 §3): an enrolment code an owner or the operator
+-- handed over after a reset (sha256, 72 hours, one use) ...
+create table if not exists rk_two_factor_grants (
+  user_id    bigint primary key references rk_users(id) on delete cascade,
+  code_hash  text not null,
+  created_by text not null default '',
+  expires_at timestamptz not null
+);
+-- ... or a code mailed to the account (sha256 on the pending session, 10 minutes); proven once either was right
+alter table rk_sessions add column if not exists proof_hash text not null default '';
+alter table rk_sessions add column if not exists proof_until timestamptz;
+alter table rk_sessions add column if not exists proof_sent_at timestamptz;
+alter table rk_sessions add column if not exists proven boolean not null default false;

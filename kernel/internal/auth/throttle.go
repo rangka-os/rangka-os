@@ -78,7 +78,8 @@ func AddressKey(ip string) string {
 }
 
 // attempt is one try: the typed email, the client address ("" = an internal call, counted on the account key only)
-// and whether it comes from a known browser of that account (it skips the account key's gate).
+// and whether it comes from a known browser of that account (it passes the locks of all three keys, not the pair's
+// delays).
 type attempt struct {
 	email, ip string
 	known     bool
@@ -212,7 +213,9 @@ func (s *Service) reserve(ctx context.Context, a attempt) (*reservation, error) 
 			return nil, err
 		}
 		r.normalise(now)
-		if r.lockedUntil != nil && !(k.kind == keyAccount && a.known) {
+		// a known browser of the typed account passes every lock (contract 0099 §3), not the pair's delays (at most
+		// pairDelayMax): a stolen cookie buys no fast guessing. Its failures still count.
+		if r.lockedUntil != nil && !a.known {
 			return nil, &ErrTooManyAttempts{RetryAfter: r.lockedUntil.Sub(now)}
 		}
 		if k.kind == keyPair && r.lastFail != nil {
@@ -329,6 +332,8 @@ type Notice struct {
 	UserID            int64
 	Kind, ID          string
 	Title, Text, Link string
+	// Owners sends it instead to the other owners of every organisation where UserID is an owner.
+	Owners bool
 }
 
 // UnlockAccount clears the account key and every pair key of email (owner unlock, rangka user unlock); it reports
@@ -390,9 +395,19 @@ func LockedEmails(ctx context.Context, q pg.Querier, emails []string, now time.T
 	return out, nil
 }
 
-// PruneThrottle drops keys untouched for two days (rangka serve).
+// ThrottleMaxRows bounds rk_auth_throttle: IPv6 gives an attacker as many /64 address keys as their bandwidth allows.
+const ThrottleMaxRows = 100000
+
+// PruneThrottle drops keys untouched for two days and, past ThrottleMaxRows, the least recently touched keys that are
+// not locked now (rangka serve, every minute). Locked keys are never dropped early.
 func PruneThrottle(ctx context.Context, q pg.Querier, now time.Time) error {
-	_, err := q.Query(ctx, `delete from rk_auth_throttle where (locked_until is null or locked_until < $1)
-		and coalesce(greatest(last_fail_at, last_lock_at), '-infinity') < $1`, now.Add(-48*time.Hour))
+	if _, err := q.Query(ctx, `delete from rk_auth_throttle where (locked_until is null or locked_until < $1)
+		and coalesce(greatest(last_fail_at, last_lock_at), '-infinity') < $1`, now.Add(-48*time.Hour)); err != nil {
+		return err
+	}
+	_, err := q.Query(ctx, `delete from rk_auth_throttle where key in (
+		select key from rk_auth_throttle where locked_until is null or locked_until <= $1
+		order by coalesce(greatest(last_fail_at, last_lock_at), '-infinity')
+		limit greatest((select count(*) from rk_auth_throttle) - $2, 0))`, now, ThrottleMaxRows)
 	return err
 }

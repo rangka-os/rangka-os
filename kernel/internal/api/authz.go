@@ -61,6 +61,8 @@ func signInError(w http.ResponseWriter, err error) bool {
 		writeError(w, 401, "two_factor_invalid", err.Error())
 	case errors.Is(err, auth.ErrPendingInvalid):
 		writeError(w, 401, "two_factor_expired", err.Error())
+	case errors.Is(err, auth.ErrSecretKeyMissing): // contract 0100 §9: the operator's fix, not a bare 500
+		writeError(w, 503, "two_factor_key_missing", auth.ErrSecretKeyMissing.Error())
 	default:
 		fail(w, err)
 	}
@@ -164,6 +166,9 @@ func (s *Server) switchOrg(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	case errors.As(err, &pd):
 		writeError(w, 403, "password_disabled", pd.Message)
+		return
+	case errors.Is(err, auth.ErrSwitchNeedsTwoFactor): // contract 0100 §4
+		writeError(w, 403, "two_factor_required", err.Error())
 		return
 	case errors.Is(err, auth.ErrUnauthenticated):
 		writeError(w, 401, "unauthenticated", err.Error())

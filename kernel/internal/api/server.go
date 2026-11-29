@@ -104,6 +104,8 @@ func ChangeActor(p *auth.Principal) changeset.Actor {
 }
 
 func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
+	s.proxies.load(s.Log)
+	s.proxies.noteForwarded(r, s.Log) // contract 0099 §3: a proxy nobody told the kernel about
 	p, err := s.Auth.Resolve(r)
 	// shaping (contract 0040 §9): a credential Resolve accepts takes the tenant's bucket from now on; one it does
 	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous or dev) is
@@ -162,6 +164,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		}
 		if errors.Is(err, auth.ErrDeviceRevoked) {
 			writeError(w, http.StatusUnauthorized, "device_revoked", auth.DeviceRevokedMessage)
+			return
+		}
+		var ns *auth.ErrNeedsSecondStep
+		if errors.As(err, &ns) { // contract 0100 §4: the session now waits for its second step
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}})
 			return
 		}
 		if err != nil && !errors.Is(err, auth.ErrUnauthenticated) {
@@ -329,6 +336,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/me/two-factor", a(s.deleteMyTwoFactor))
 	mux.HandleFunc("POST /api/v1/me/two-factor/recovery-codes", a(s.renewRecoveryCodes))
 	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
+	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/two-factor", a(s.resetMemberTwoFactor))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/lock", a(s.unlockMember))
 	mux.HandleFunc("POST /api/v1/edge/register", s.registerEdge)

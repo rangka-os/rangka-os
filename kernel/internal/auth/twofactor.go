@@ -2,8 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -229,6 +232,179 @@ func (s *Service) ttl() time.Duration {
 	return 24 * time.Hour
 }
 
+// ErrNeedsSecondStep is a full session that never passed the second step while its person now must use two-factor:
+// opened before the setting arrived, before a promotion to owner, or before the role joined auth.two_factor_roles
+// (contract 0100 §4). The session has just been turned into a pending one of Step, so it can only enrol or verify.
+// errors.Is(err, ErrUnauthenticated) holds: every reader treats it as no session.
+type ErrNeedsSecondStep struct{ Step string }
+
+func (e *ErrNeedsSecondStep) Error() string {
+	if e.Step == StepEnrol {
+		return "Peranmu wajib memakai verifikasi dua langkah. Aktifkan dulu untuk melanjutkan."
+	}
+	return "Masukkan kode verifikasi dua langkah untuk melanjutkan."
+}
+
+func (e *ErrNeedsSecondStep) Is(target error) bool { return target == ErrUnauthenticated }
+
+// holdStaleSession checks a full session (id: the hashed cookie) against the rule now in force. A password or link
+// session that did not pass the second step, of a person who must use two-factor, becomes a pending session (stage
+// enrol, or two_factor when the person has enrolled meanwhile) lasting at most PendingTTL, and *ErrNeedsSecondStep is
+// returned. Upstream, PIN and system-less checks are untouched: only methods that the second step covers.
+func (s *Service) holdStaleSession(ctx context.Context, id string, userID int64, method string, passed bool) error {
+	if passed || (method != SessionPassword && method != SessionLink) || s.TwoFactorMode() == TwoFactorOff {
+		return nil
+	}
+	must, err := s.MustUseTwoFactor(ctx, s.DB, userID)
+	if err != nil || !must {
+		return err
+	}
+	on, err := TwoFactorEnabled(ctx, s.DB, userID)
+	if err != nil {
+		return err
+	}
+	stage, step := stageEnrol, StepEnrol
+	if on {
+		stage, step = stageTwoFactor, StepTwoFactor
+	}
+	now := s.now()
+	if _, err := s.DB.Query(ctx, `update rk_sessions set stage = $2, tries = 0, expires_at = least(expires_at, $3) where id = $1 and stage = ''`,
+		id, stage, now.Add(PendingTTL)); err != nil {
+		return err
+	}
+	return &ErrNeedsSecondStep{Step: step}
+}
+
+// Proof before a first enrolment from a pending session (contract 0100 §3). Without it, whoever holds the password
+// of a person who has not enrolled binds their own phone. An enrolment code handed over by an owner or the operator
+// after a reset comes first; else, when the kernel can mail, a code mailed to the account.
+const (
+	EnrolCodeTTL  = 72 * time.Hour
+	mailCodeTTL   = 10 * time.Minute
+	mailCodeAgain = time.Minute
+)
+
+// Enrolment proof errors.
+var (
+	ErrEnrolCodeRequired = errors.New("Masukkan kode aktivasi yang diberikan pemilik usaha atau operator.")
+	ErrEnrolCodeInvalid  = errors.New("Kode aktivasi salah atau sudah tidak berlaku.")
+	ErrEmailCodeInvalid  = errors.New("Kode dari email salah atau sudah tidak berlaku.")
+)
+
+// ProofSent is EnrolProof's answer when it mailed a code: the person types it to go on. To is the masked address.
+type ProofSent struct{ To string }
+
+// MaskEmail shows an address as c***@saga.co.id.
+func MaskEmail(e string) string {
+	at := strings.LastIndex(e, "@")
+	if at < 1 {
+		return "***"
+	}
+	return e[:1] + "***" + e[at:]
+}
+
+// IssueEnrolCode stores a one-time enrolment code for the account (replacing an earlier one) and returns it: the owner
+// or operator who reset two-factor hands it over, and the next enrolment from a pending session needs it.
+func IssueEnrolCode(ctx context.Context, q pg.Querier, userID int64, by string, now time.Time) (string, error) {
+	code := NewRecoveryCode()[:14] // xxxx-xxxx-xxxx, about 59 bits, for 72 hours and one use
+	_, err := q.Query(ctx, `insert into rk_two_factor_grants (user_id, code_hash, created_by, expires_at) values ($1, $2, $3, $4)
+		on conflict (user_id) do update set code_hash = excluded.code_hash, created_by = excluded.created_by, expires_at = excluded.expires_at`,
+		userID, HashToken("rk_grant|"+normaliseCode(code)), by, now.Add(EnrolCodeTTL))
+	return code, err
+}
+
+// EnrolProof makes a pending enrolment prove more than the password before it may see a secret. It answers nil when
+// the session has proven itself (or no proof can be asked: no enrolment code and no mail), *ProofSent when it mailed a
+// code, else ErrEnrolCodeRequired / ErrEnrolCodeInvalid / ErrEmailCodeInvalid; the pendingMaxTries-th wrong code ends
+// the session (ErrPendingInvalid).
+func (s *Service) EnrolProof(ctx context.Context, p *Pending, enrolCode, emailCode string) (*ProofSent, error) {
+	res, err := s.DB.Query(ctx, "select proven, proof_hash, proof_until, proof_sent_at from rk_sessions where id = $1 and stage = $2", p.id, stageEnrol)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, ErrPendingInvalid
+	}
+	if res.Rows[0][0].(bool) {
+		return nil, nil
+	}
+	now := s.now()
+	g, err := s.DB.Query(ctx, "select code_hash from rk_two_factor_grants where user_id = $1 and expires_at > $2", p.UserID, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(g.Rows) > 0 {
+		if strings.TrimSpace(enrolCode) == "" {
+			return nil, ErrEnrolCodeRequired
+		}
+		gone, err := s.DB.Query(ctx, "delete from rk_two_factor_grants where user_id = $1 and code_hash = $2 and expires_at > $3 returning user_id",
+			p.UserID, HashToken("rk_grant|"+normaliseCode(enrolCode)), now)
+		if err != nil {
+			return nil, err
+		}
+		if len(gone.Rows) == 0 {
+			return nil, s.wrongProof(ctx, p, ErrEnrolCodeInvalid)
+		}
+		return nil, s.proven(ctx, p, "enrol_code")
+	}
+	if s.MailCode == nil || (s.CanMail != nil && !s.CanMail()) {
+		return nil, nil
+	}
+	if strings.TrimSpace(emailCode) == "" {
+		email, err := s.emailOf(ctx, p.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if sent := timePtr(res.Rows[0][3]); sent != nil && now.Sub(*sent) < mailCodeAgain {
+			return &ProofSent{To: MaskEmail(email)}, nil // just sent: no second mail
+		}
+		code := fmtCode(randomDigits())
+		if _, err := s.DB.Query(ctx, "update rk_sessions set proof_hash = $2, proof_until = $3, proof_sent_at = $4 where id = $1",
+			p.id, HashToken("rk_mailcode|"+code), now.Add(mailCodeTTL), now); err != nil {
+			return nil, err
+		}
+		body := "Kode untuk mengaktifkan verifikasi dua langkah di Rangka: " + code + "\n\nBerlaku 10 menit. Kalau kamu tidak sedang masuk ke Rangka, " +
+			"abaikan email ini dan segera ganti kata sandimu: ada orang lain yang tahu kata sandimu."
+		if err := s.MailCode(ctx, email, "Kode aktivasi verifikasi dua langkah", body); err != nil {
+			return nil, err
+		}
+		return &ProofSent{To: MaskEmail(email)}, nil
+	}
+	until := timePtr(res.Rows[0][2])
+	if res.Rows[0][1].(string) == "" || until == nil || !until.After(now) ||
+		res.Rows[0][1].(string) != HashToken("rk_mailcode|"+normaliseCode(emailCode)) {
+		return nil, s.wrongProof(ctx, p, ErrEmailCodeInvalid)
+	}
+	return nil, s.proven(ctx, p, "email_code")
+}
+
+func (s *Service) proven(ctx context.Context, p *Pending, how string) error {
+	_, err := s.DB.Query(ctx, "update rk_sessions set proven = true, proof_hash = '' where id = $1", p.id)
+	if err == nil {
+		if email, e := s.emailOf(ctx, p.UserID); e == nil {
+			store.Audit(ctx, s.DB, p.Org, email, "auth.enrol_proven", "user/"+email, "enrolment proof accepted ("+how+")", nil)
+		}
+	}
+	return err
+}
+
+func (s *Service) wrongProof(ctx context.Context, p *Pending, ret error) error {
+	res, err := s.DB.Query(ctx, "update rk_sessions set tries = tries + 1 where id = $1 returning tries", p.id)
+	if err == nil && len(res.Rows) > 0 && toInt64(res.Rows[0][0]) >= pendingMaxTries {
+		s.DB.Query(ctx, "delete from rk_sessions where id = $1", p.id)
+		return ErrPendingInvalid
+	}
+	return ret
+}
+
+func randomDigits() uint32 {
+	var b [4]byte
+	rand.Read(b[:])
+	return binary.BigEndian.Uint32(b[:]) % 1000000
+}
+
+func fmtCode(n uint32) string { return fmt.Sprintf("%06d", n) }
+
 // Pending is a session waiting for its second step.
 type Pending struct {
 	id     string
@@ -397,11 +573,26 @@ func (s *Service) loadSecret(ctx context.Context, userID int64, pending bool) (s
 	if keyID == "" {
 		return ct, last, "", nil
 	}
-	if s.Sealer == nil {
-		return nil, 0, "", errors.New("two-factor secret is sealed and this kernel has no key to open it")
+	if s.Sealer == nil || !s.Sealer.CanSeal() {
+		s.logf("auth: a two-factor secret is sealed and this kernel has no key-encryption key (RANGKA_MASTER_KEY) to open it")
+		return nil, 0, "", ErrSecretKeyMissing
 	}
 	secret, err = s.Sealer.OpenKernel(ctx, keyID, ct, nonce, secretAAD(userID))
-	return secret, last, keyID, err
+	if err != nil {
+		s.logf("auth: a two-factor secret does not open with this kernel's key-encryption key: %v", err)
+		return nil, 0, "", fmt.Errorf("%w: %v", ErrSecretKeyMissing, err)
+	}
+	return secret, last, keyID, nil
+}
+
+// ErrSecretKeyMissing is a sealed TOTP secret this kernel cannot open: no key-encryption key, or another one (a
+// whole-database archive restored without RANGKA_MASTER_KEY). The answer names the operator's fix, not a bare 500.
+var ErrSecretKeyMissing = errors.New("Server belum bisa membaca verifikasi dua langkah: kunci server (RANGKA_MASTER_KEY) belum dipasang atau berbeda. Hubungi operator server.")
+
+func (s *Service) logf(format string, args ...any) {
+	if s.Log != nil {
+		s.Log(format, args...)
+	}
 }
 
 // useTOTP accepts code once: the step it matches must come after the last accepted one, and the conditional update
@@ -510,8 +701,10 @@ func (s *Service) BeginEnrol(ctx context.Context, userID int64, email string) (*
 	return e, nil
 }
 
-// ConfirmEnrol turns two-factor on with the first valid code of the waiting secret and returns the recovery codes.
-func (s *Service) ConfirmEnrol(ctx context.Context, userID int64, email, code string) ([]string, error) {
+// ConfirmEnrol turns two-factor on with the first valid code of the waiting secret and returns the recovery codes. The
+// person is told (kernel.auth.two_factor_enabled, high) with the time and the address ip, and so are the other
+// owners when the person is an owner (contract 0100 §3): a takeover with a stolen password does not go unseen.
+func (s *Service) ConfirmEnrol(ctx context.Context, userID int64, email, code, ip string) ([]string, error) {
 	if s.TwoFactorMode() == TwoFactorOff {
 		return nil, ErrTwoFactorOff
 	}
@@ -543,10 +736,39 @@ func (s *Service) ConfirmEnrol(ctx context.Context, userID int64, email, code st
 	if err != nil {
 		return nil, err
 	}
-	if err := store.Audit(ctx, tx, "", email, "auth.two_factor_enabled", "user/"+email, "two-factor sign-in turned on", nil); err != nil {
+	if err := store.Audit(ctx, tx, "", email, "auth.two_factor_enabled", "user/"+email, "two-factor sign-in turned on",
+		map[string]any{"address": ip}); err != nil {
 		return nil, err
 	}
-	return codes, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	s.noticeEnabled(ctx, userID, email, ip)
+	return codes, nil
+}
+
+// noticeEnabled raises kernel.auth.two_factor_enabled: to the person, and to the other owners of every organisation
+// where the person is an owner. It names the time and the address, never a secret.
+func (s *Service) noticeEnabled(ctx context.Context, userID int64, email, ip string) {
+	if s.Notify == nil {
+		return
+	}
+	at := s.now().UTC().Format("2006-01-02 15:04") + " UTC"
+	where := ""
+	if ip != "" {
+		where = " dari alamat " + ip
+	}
+	id := "kernel.auth.two_factor_enabled:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(s.now().Unix(), 10)
+	ctx = context.WithoutCancel(ctx)
+	s.Notify(ctx, Notice{UserID: userID, Kind: "kernel.auth.two_factor_enabled", ID: id, Title: "Verifikasi dua langkah diaktifkan",
+		Text: "Verifikasi dua langkah untuk akunmu diaktifkan pada " + at + where + ". Kalau bukan kamu, hubungi pemilik usaha sekarang."})
+	name := email
+	if res, err := s.DB.Query(ctx, "select full_name from rk_users where id = $1", userID); err == nil && len(res.Rows) > 0 && strings.TrimSpace(res.Rows[0][0].(string)) != "" {
+		name = strings.TrimSpace(res.Rows[0][0].(string))
+	}
+	s.Notify(ctx, Notice{UserID: userID, Owners: true, Kind: "kernel.auth.two_factor_enabled", ID: id + ":owners", Title: "Pemilik lain mengaktifkan verifikasi dua langkah",
+		Text: name + " mengaktifkan verifikasi dua langkah pada " + at + where + ". Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.",
+		Link: "/app/#/pengaturan/tim"})
 }
 
 // MarkSessionTwoFactor records on the full session of cookie that it passed a second step: its person just confirmed
@@ -565,7 +787,7 @@ func (s *Service) ConfirmPendingEnrol(ctx context.Context, p *Pending, code, ip 
 	if err != nil {
 		return nil, nil, err
 	}
-	codes, err := s.ConfirmEnrol(ctx, p.UserID, email, code)
+	codes, err := s.ConfirmEnrol(ctx, p.UserID, email, code, ip)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -629,6 +851,9 @@ func ResetTwoFactor(ctx context.Context, q pg.Querier, userID int64) (bool, erro
 		return false, err
 	}
 	if _, err := q.Query(ctx, "delete from rk_sessions where user_id = $1", userID); err != nil {
+		return false, err
+	}
+	if err := ForgetKnownBrowsers(ctx, q, userID); err != nil {
 		return false, err
 	}
 	return len(res.Rows) > 0, nil
@@ -732,34 +957,51 @@ func (s *Service) ChangePassword(ctx context.Context, u *User, current, next, ip
 	if _, err := tx.Query(ctx, "delete from rk_sessions where user_id = $1 and id <> $2", u.ID, HashToken(keep)); err != nil {
 		return err
 	}
+	if err := ForgetKnownBrowsers(ctx, tx, u.ID); err != nil {
+		return err
+	}
 	if err := store.Audit(ctx, tx, u.Org, u.Email, "auth.password_changed", "user/"+u.Email, "password changed; other sessions ended", nil); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// Known browsers (contract 0099 §3): after a full password sign-in the browser keeps rk_known, a token the kernel
-// signs (typ known, the account id). A try from it skips the account key, so a spread attack cannot keep the
-// person out of their usual browser.
+// Known browsers (contract 0099 §3): after a full password sign-in the browser keeps rk_known (__Host-rk_known on an
+// https issuer), a token the kernel signs (typ known, the account id, the account's known_gen). A try from it passes
+// the locks of the throttle, so nobody can keep the person out of their usual browser. Raising rk_users.known_gen
+// (password change, two-factor reset, signing out everywhere) revokes every earlier one.
 const (
 	KnownCookieName = "rk_known"
 	KnownTTL        = 180 * 24 * time.Hour
 )
 
-// KnownCookie is the rk_known cookie for u.
+func (s *Service) knownName() string {
+	if strings.HasPrefix(s.Issuer, "https://") {
+		return "__Host-" + KnownCookieName
+	}
+	return KnownCookieName
+}
+
+// KnownCookie is the rk_known cookie for u (nil when it cannot be signed).
 func (s *Service) KnownCookie(ctx context.Context, u *User) *http.Cookie {
+	res, err := s.DB.Query(ctx, "select known_gen from rk_users where id = $1", u.ID)
+	if err != nil || len(res.Rows) == 0 {
+		return nil
+	}
 	now := s.now()
-	tok, err := s.SignJWT(ctx, map[string]any{"iss": s.Issuer, "typ": "known", "uid": u.ID, "iat": now.Unix(), "exp": now.Add(KnownTTL).Unix()})
+	tok, err := s.SignJWT(ctx, map[string]any{"iss": s.Issuer, "typ": "known", "uid": u.ID, "gen": toInt64(res.Rows[0][0]),
+		"iat": now.Unix(), "exp": now.Add(KnownTTL).Unix()})
 	if err != nil {
 		return nil
 	}
-	return &http.Cookie{Name: KnownCookieName, Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	return &http.Cookie{Name: s.knownName(), Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: strings.HasPrefix(s.Issuer, "https://"), MaxAge: int(KnownTTL.Seconds())}
 }
 
-// KnownUser is the account of the request's rk_known cookie, 0 when there is none or it does not verify.
+// KnownUser is the account of the request's rk_known cookie, 0 when there is none, it does not verify, or the
+// account's known_gen moved on since it was signed.
 func (s *Service) KnownUser(r *http.Request) int64 {
-	c, err := r.Cookie(KnownCookieName)
+	c, err := r.Cookie(s.knownName())
 	if err != nil || c.Value == "" {
 		return 0
 	}
@@ -768,5 +1010,28 @@ func (s *Service) KnownUser(r *http.Request) int64 {
 		return 0
 	}
 	uid, _ := claims["uid"].(float64)
+	gen, _ := claims["gen"].(float64)
+	res, err := s.DB.Query(r.Context(), "select known_gen from rk_users where id = $1", int64(uid))
+	if err != nil || len(res.Rows) == 0 || toInt64(res.Rows[0][0]) != int64(gen) {
+		return 0
+	}
 	return int64(uid)
+}
+
+// ForgetKnownBrowsers revokes every rk_known of the account.
+func ForgetKnownBrowsers(ctx context.Context, q pg.Querier, userID int64) error {
+	_, err := q.Query(ctx, "update rk_users set known_gen = known_gen + 1 where id = $1", userID)
+	return err
+}
+
+// SignOutEverywhere ends every session of u, the asking one too, and revokes its known browsers (POST
+// /api/v1/me/sign-out-everywhere).
+func (s *Service) SignOutEverywhere(ctx context.Context, u *User) error {
+	if _, err := s.DB.Query(ctx, "delete from rk_sessions where user_id = $1", u.ID); err != nil {
+		return err
+	}
+	if err := ForgetKnownBrowsers(ctx, s.DB, u.ID); err != nil {
+		return err
+	}
+	return store.Audit(ctx, s.DB, u.Org, u.Email, "auth.signed_out_everywhere", "user/"+u.Email, "every session ended, known browsers forgotten", nil)
 }

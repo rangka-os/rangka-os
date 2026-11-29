@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -620,8 +621,27 @@ func TestUserUnlockAndTwoFactorReset(t *testing.T) {
 	if len(res.Rows) != 2 || res.Rows[0][0] != "cli" || res.Rows[1][1] != "auth.two_factor_reset" {
 		t.Fatalf("audit %v", res.Rows)
 	}
-	if !strings.Contains(out.String(), "notice: not sent here (no --apps)") {
+	if !strings.Contains(out.String(), "notice: not sent here (no --apps)") || !regexp.MustCompile(`enrolment code \(72 hours, one use; give it to the person\): [a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}\n`).MatchString(out.String()) {
 		t.Fatalf("out: %s", out.String())
+	}
+	if res, _ := db.Query(ctx, "select count(*) from rk_two_factor_grants where user_id = $1", uid); res.Rows[0][0].(int64) != 1 {
+		t.Fatal("no enrolment code stored")
+	}
+	// a role change ends the member's sessions in the organisation (contract 0100 §4, as the member API does)
+	if _, _, err := s.Login(ctx, "own@x.id", "rahasia-panjang", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.EnsureUser(ctx, db, "kasir@x.id", "Kasir", "rahasia-panjang", "pt", "cashier", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Login(ctx, "kasir@x.id", "rahasia-panjang", ""); err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdUser([]string{"add", "kasir@x.id", "--org", "pt", "--role", "finance"}); code != 0 {
+		t.Fatalf("role change: exit %d", code)
+	}
+	if res, _ := db.Query(ctx, "select count(*) from rk_sessions s join rk_users u on u.id = s.user_id where u.email = 'kasir@x.id'"); res.Rows[0][0].(int64) != 0 {
+		t.Fatal("a role change left the member's sessions")
 	}
 	if code := cmdUser([]string{"two-factor-reset", "nobody@x.id"}); code != 1 {
 		t.Fatalf("unknown account: exit %d", code)

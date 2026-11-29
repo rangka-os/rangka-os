@@ -54,16 +54,20 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   with a note). The existing rows are filled outside the migration: `rangka serve` at start and every minute, the tick
   of a request-only kernel within its budget, and `rangka migrate` and a restore after their work, in runs of at most
   30 seconds (looped up to an hour for `rangka migrate`, ten minutes for a restore; serve finishes the rest).
-- **One connection, no snapshot.** A run first asks the catalog whether any document table still has a nullable
-  `_rid` (one cheap query; nothing else happens when none does). Otherwise it takes one pooled connection, a
-  session advisory lock on it (`hashtextextended('rk_rid_backfill', 101)`: one process backfills at a time, the others
-  skip the run), and does all its work on that connection in short transactions, so it never needs a second connection
-  (a request-only pool of 2 is enough) and holds no snapshot between statements (vacuum keeps working). The lock is
-  released when the run ends; a connection whose unlock fails is closed, never returned to the pool.
+- **One connection, no session state.** A run first asks the catalog whether any document table still has a nullable
+  `_rid` (one cheap query; nothing else happens when none does). Otherwise it takes one pooled connection and does its
+  work there in short transactions, so it never needs a second connection (a request-only pool of 2 is enough) and
+  holds no snapshot between statements (vacuum keeps working). Nothing it relies on outlives a transaction, so it
+  works behind a transaction pooler (contract 0040 §5): every batch and every constraint step first takes the table's
+  transaction advisory lock (`pg_try_advisory_xact_lock(hashtextextended('rk_rid_backfill|<table>', 101))`) and skips
+  its work when another runner holds it. Two runners interleave their batches on a table (each skips the other's
+  locked rows); the step that adds the check re-checks, under the lock, that no row is empty, so a runner never
+  tightens a table another is still filling.
 - **Batches** of 1,000 rows per statement, each its own transaction, so a restart goes on where it stopped. Rows a
   writer holds are skipped (`for update skip locked`) and taken by a later batch; a writer that needs a row of a running
   batch waits for that batch only (about 0.1–0.3 s at 1,000 rows on 2M rows; 0.5–0.8 s at 5,000). A table whose last
-  rows stay held gets 1.5 s, then the run goes on to the next table and comes back on a later run.
+  rows stay held, or that another runner keeps working, gets 1.5 s, then the run goes on to the next table and comes
+  back on a later run.
 - **Tightening.** A table counts as filled only when no row is left without a uid (checked after a batch fills
   nothing). Its column is then made `not null` through a check added `not valid` and validated, then dropped. Each of
   these steps runs with `lock_timeout = 2s`, so it never queues the table behind a long reader (a backup's snapshot, a

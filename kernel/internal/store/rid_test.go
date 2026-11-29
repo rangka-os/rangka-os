@@ -482,3 +482,56 @@ func TestRIDBackfillLeftoverCheck(t *testing.T) {
 	}
 	e.filledState(1000)
 }
+
+// Transaction pooling (contract 0040 §5): two runners whose statements go through a pool that hands a connection back
+// after every transaction, as a transaction pooler does. No lock outlives a transaction, so both make progress, none
+// skips forever, and the table ends filled and not null.
+func TestRIDBackfillTransactionPooling(t *testing.T) {
+	const rows = 100000
+	e, ctx := ridEnv(t, rows)
+	shared, err := pg.NewPool(ctx, e.db.Config().ConnString(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shared.Close()
+	filled := make([]int64, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range filled {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for end := time.Now().Add(time.Minute); time.Now().Before(end); {
+				todo, err := ridTodo(ctx, shared)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				if len(todo) == 0 {
+					return
+				}
+				d, n, err := backfillWith(ctx, shared, todo, time.Now().Add(5*time.Second))
+				filled[i] += n
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				if d {
+					return
+				}
+			}
+			errs[i] = fmt.Errorf("runner %d not done after a minute", i)
+		}(i)
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("runners: %v | %v", errs[0], errs[1])
+	}
+	if filled[0] == 0 || filled[1] == 0 || filled[0]+filled[1] != rows {
+		t.Fatalf("filled %d + %d of %d: both must make progress", filled[0], filled[1], rows)
+	}
+	e.filledState(rows)
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+		t.Fatalf("%d advisory locks left", n)
+	}
+}

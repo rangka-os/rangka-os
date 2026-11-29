@@ -119,7 +119,9 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 		}
 	}
 	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen, "two_factor": s.Auth.TwoFactorMode(),
-		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach}
+		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach,
+		// contract 0099 §3: requests arrived with forwarding headers while RANGKA_TRUSTED_PROXIES is empty
+		"untrusted_forwarding": s.proxies.untrusted.Load()}
 	apps := []any{}
 	for _, name := range reg.AppOrder() {
 		a := reg.App[name]

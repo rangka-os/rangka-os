@@ -75,12 +75,20 @@ func (s *Service) PinTTL() time.Duration {
 // PinRecentSignIn.
 func (s *Service) RecentSignIn(ctx context.Context, cookie string) (bool, error) {
 	now := s.now()
-	res, err := s.DB.Query(ctx, "select 1 from rk_sessions where id = $1 and expires_at > $2 and method <> $3 and created_at > $4 and stage = ''",
+	res, err := s.DB.Query(ctx, "select user_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and method <> $3 and created_at > $4 and stage = ''",
 		HashToken(cookie), now, SessionPin, now.Add(-PinRecentSignIn))
-	if err != nil {
+	if err != nil || len(res.Rows) == 0 {
 		return false, err
 	}
-	return len(res.Rows) > 0, nil
+	// a session the second step should have covered is no recent sign-in (contract 0100 §4)
+	if err := s.holdStaleSession(ctx, HashToken(cookie), res.Rows[0][0].(int64), res.Rows[0][1].(string), res.Rows[0][2].(bool)); err != nil {
+		var ns *ErrNeedsSecondStep
+		if errors.As(err, &ns) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // SetPIN stores a new PIN for a member of org and resets its failures. The caller checks the session is recent and

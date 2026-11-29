@@ -17,6 +17,7 @@ const (
 	msgSecurityForbidden = "Hanya orang yang masuk lewat browser yang bisa mengubah keamanan akunnya."
 	msgResetOwnAccount   = "Pakai kode pemulihan untuk akunmu sendiri, atau minta operator server meresetnya."
 	msgResetElsewhere    = "Akun ini juga anggota usaha lain. Hanya pemilik semua usahanya atau operator server yang bisa mereset verifikasi dua langkahnya."
+	msgUnlockElsewhere   = "Akun ini juga anggota usaha lain. Hanya pemilik semua usahanya atau operator server yang bisa membuka kuncinya."
 )
 
 // ClientIP is the client address of r: the connection's, or the right-most untrusted X-Forwarded-For hop behind a
@@ -124,15 +125,29 @@ func twoFactorError(w http.ResponseWriter, err error) {
 		writeError(w, 422, "weak_password", err.Error())
 	case errors.Is(err, auth.ErrBreachedPassword):
 		writeError(w, 422, "breached_password", err.Error())
+	case errors.Is(err, auth.ErrEnrolCodeRequired):
+		writeError(w, 403, "enrol_code_required", err.Error())
+	case errors.Is(err, auth.ErrEnrolCodeInvalid):
+		writeError(w, 422, "enrol_code_invalid", err.Error())
+	case errors.Is(err, auth.ErrEmailCodeInvalid):
+		writeError(w, 422, "email_code_invalid", err.Error())
+	case errors.Is(err, auth.ErrSecretKeyMissing):
+		writeError(w, 503, "two_factor_key_missing", err.Error())
 	default:
 		fail(w, err)
 	}
 }
 
-// POST /auth/two-factor/enrol {password}: a new TOTP secret waiting for its first code (the password only from a full
-// session: a stolen session must not bind its own phone).
+// POST /auth/two-factor/enrol {password, enrol_code, email_code}: a new TOTP secret waiting for its first code. From a
+// full session the current password is needed (a stolen session must not bind its own phone); from a pending session
+// the proof of contract 0100 §3: the enrolment code handed over after a reset, else a code mailed to the account
+// (202 {step: "email_code", to} when it was just sent).
 func (s *Server) enrolTwoFactor(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Password string }
+	var body struct {
+		Password  string
+		EnrolCode string `json:"enrol_code"`
+		EmailCode string `json:"email_code"`
+	}
 	if err := readJSON(r, &body); err != nil {
 		writeError(w, 400, "bad_json", err.Error())
 		return
@@ -144,6 +159,24 @@ func (s *Server) enrolTwoFactor(w http.ResponseWriter, r *http.Request) {
 	if c.user != nil {
 		if err := s.Auth.CheckCurrentPassword(r.Context(), c.user, body.Password, s.ClientIP(r)); err != nil {
 			twoFactorError(w, err)
+			return
+		}
+	} else {
+		sent, err := s.Auth.EnrolProof(r.Context(), c.pending, body.EnrolCode, body.EmailCode)
+		if err != nil && !errors.Is(err, auth.ErrEnrolCodeRequired) && !errors.Is(err, auth.ErrEnrolCodeInvalid) &&
+			!errors.Is(err, auth.ErrEmailCodeInvalid) && !errors.Is(err, auth.ErrPendingInvalid) {
+			if s.Log != nil {
+				s.Log("auth: enrolment code mail failed: %v", err)
+			}
+			writeError(w, http.StatusBadGateway, "mail_unavailable", "Email kode aktivasi belum bisa dikirim. Coba lagi, atau minta kode aktivasi ke pemilik usaha.")
+			return
+		}
+		if err != nil {
+			twoFactorError(w, err)
+			return
+		}
+		if sent != nil {
+			writeJSON(w, http.StatusAccepted, map[string]any{"step": "email_code", "to": sent.To})
 			return
 		}
 	}
@@ -176,7 +209,7 @@ func (s *Server) confirmTwoFactor(w http.ResponseWriter, r *http.Request) {
 		writeSignIn(w, r, s.Auth, res, map[string]any{"recovery_codes": codes})
 		return
 	}
-	codes, err := s.Auth.ConfirmEnrol(r.Context(), c.id, c.email, body.Code)
+	codes, err := s.Auth.ConfirmEnrol(r.Context(), c.id, c.email, body.Code, s.ClientIP(r))
 	if err != nil {
 		twoFactorError(w, err)
 		return
@@ -266,6 +299,24 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, c *calle
 		twoFactorError(w, err)
 		return
 	}
+	// the change revoked every rk_known of the account; this browser gets a new one
+	if k := s.Auth.KnownCookie(r.Context(), c.p.User); k != nil {
+		http.SetCookie(w, k)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// POST /api/v1/me/sign-out-everywhere: ends every session of the caller, this one too, and revokes their rk_known
+// cookies (contract 0099 §3).
+func (s *Server) signOutEverywhere(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !securityGuard(w, c) {
+		return
+	}
+	if err := s.Auth.SignOutEverywhere(r.Context(), c.p.User); err != nil {
+		fail(w, err)
+		return
+	}
+	http.SetCookie(w, s.Auth.SessionCookie("", -1))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -313,15 +364,7 @@ func (s *Server) resetMemberTwoFactor(w http.ResponseWriter, r *http.Request, c 
 		writeError(w, http.StatusForbidden, "forbidden", msgResetOwnAccount)
 		return
 	}
-	// an owner of one business must not weaken another business's member
-	res, err := s.DB.Query(ctx, `select 1 from rk_members m where m.user_id = $1 and m.org_id <> $2 and not exists (
-		select 1 from rk_members o where o.org_id = m.org_id and o.user_id = $3 and o.role = 'owner') limit 1`, id, c.actor.Org, c.p.User.ID)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if len(res.Rows) > 0 {
-		writeError(w, http.StatusForbidden, "two_factor_reset_elsewhere", msgResetElsewhere)
+	if !s.memberOnlyMine(w, r, c, id, "two_factor_reset_elsewhere", msgResetElsewhere) {
 		return
 	}
 	had, err := auth.ResetTwoFactor(ctx, s.DB, id)
@@ -329,10 +372,33 @@ func (s *Server) resetMemberTwoFactor(w http.ResponseWriter, r *http.Request, c 
 		fail(w, err)
 		return
 	}
+	// the next enrolment needs this code, which the owner hands over (contract 0100 §3, §7)
+	code, err := auth.IssueEnrolCode(ctx, s.DB, id, c.actor.ID, s.Auth.Clock())
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	store.Audit(ctx, s.DB, c.actor.Org, c.actor.ID, "auth.two_factor_reset", "user/"+email, "two-factor sign-in reset by an owner",
 		map[string]any{"had_two_factor": had})
 	s.Auth.NoticeTwoFactorReset(ctx, id, ownerName(c))
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]any{"enrol_code": code, "expires_in": int(auth.EnrolCodeTTL.Seconds())})
+}
+
+// memberOnlyMine refuses (403 code) an account that is a member of an organisation where the caller is not an owner:
+// an owner of one business must not weaken or unlock another business's member (contracts 0099 §3, 0100 §7). It has
+// answered when it returns false.
+func (s *Server) memberOnlyMine(w http.ResponseWriter, r *http.Request, c *caller, id int64, code, msg string) bool {
+	res, err := s.DB.Query(r.Context(), `select 1 from rk_members m where m.user_id = $1 and m.org_id <> $2 and not exists (
+		select 1 from rk_members o where o.org_id = m.org_id and o.user_id = $3 and o.role = 'owner') limit 1`, id, c.actor.Org, c.p.User.ID)
+	if err != nil {
+		fail(w, err)
+		return false
+	}
+	if len(res.Rows) > 0 {
+		writeError(w, http.StatusForbidden, code, msg)
+		return false
+	}
+	return true
 }
 
 func ownerName(c *caller) string {
@@ -347,8 +413,11 @@ func (s *Server) unlockMember(w http.ResponseWriter, r *http.Request, c *caller)
 	if !ownerGuard(w, c) {
 		return
 	}
-	_, email := s.memberOfCaller(w, r, c)
+	id, email := s.memberOfCaller(w, r, c)
 	if email == "" {
+		return
+	}
+	if !s.memberOnlyMine(w, r, c, id, "unlock_elsewhere", msgUnlockElsewhere) {
 		return
 	}
 	ctx := r.Context()

@@ -236,7 +236,9 @@ func TestLockoutAndOwnerActionsHTTP(t *testing.T) {
 	ownerID := get(owner.must(200, "GET", "/auth/me", nil).JSON, "user", "id").(float64)
 	owner.must(403, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", int64(ownerID)), nil) // not their own
 	rina.must(403, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", int64(ownerID)), nil)  // not an owner
-	owner.must(204, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", id), nil)
+	if r := owner.must(200, "DELETE", fmt.Sprintf("/api/v1/members/%d/two-factor", id), nil); len(r.JSON["enrol_code"].(string)) != 14 {
+		t.Fatalf("reset: %s", r.Body)
+	}
 	rina.must(401, "GET", "/api/v1/me/security", nil) // her sessions ended
 	res, _ := e.s.DB.Query(ctx, "select actor from rk_audit where kind = 'auth.two_factor_reset' and target = 'user/rina@kopisenja.id'")
 	if len(res.Rows) != 1 || res.Rows[0][0] != "ceo@saga.co.id" {

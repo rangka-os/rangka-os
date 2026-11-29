@@ -121,7 +121,8 @@ func intCfg(reg *meta.Registry, path string, def int) int {
 }
 
 // breachCheck is system.rk auth.breached_passwords (contract 0099 §1): nil when neither the online check nor a list
-// is on. A relative list path is read from the site directory.
+// is on. The list must be a file inside the site directory (siteFile): on a hosted kernel system.rk is the company's,
+// and it must not make the kernel read files of the host.
 func breachCheck(reg *meta.Registry, siteDir string, logf func(string, ...any)) *auth.BreachCheck {
 	m := meta.AsMap(reg.SystemConfig("auth.breached_passwords"))
 	online, _ := m["online"].(bool)
@@ -129,10 +130,43 @@ func breachCheck(reg *meta.Registry, siteDir string, logf func(string, ...any)) 
 	if !online && list == "" {
 		return nil
 	}
-	if list != "" && !filepath.IsAbs(list) {
-		list = filepath.Join(siteDir, list)
+	if list != "" {
+		p, err := siteFile(siteDir, list)
+		if err != nil {
+			logf("auth.breached_passwords.list: %v; the list is not used", err)
+			list = ""
+		} else {
+			list = p
+		}
+	}
+	if !online && list == "" {
+		return nil
 	}
 	return &auth.BreachCheck{Online: online, List: list, Log: logf}
+}
+
+// siteFile resolves rel inside the site directory: a relative path that stays inside after cleaning and after
+// following symbolic links. Absolute paths, "..", and links leading out are refused.
+func siteFile(siteDir, rel string) (string, error) {
+	if filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
+		return "", fmt.Errorf("%q is not a path inside the site directory", rel)
+	}
+	clean := filepath.Clean(rel)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%q leaves the site directory", rel)
+	}
+	root, err := filepath.EvalSymlinks(siteDir)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(filepath.Join(root, clean))
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", rel, err)
+	}
+	if real != root && !strings.HasPrefix(real, root+string(filepath.Separator)) {
+		return "", fmt.Errorf("%q leads out of the site directory", rel)
+	}
+	return real, nil
 }
 
 func strCfg(reg *meta.Registry, path, def string) string {
@@ -300,8 +334,21 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		if link == "" {
 			link = "/app/#/pengaturan/keamanan"
 		}
+		if n.Owners {
+			e.NoticeOwners(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link)
+			return
+		}
 		e.NoticeAccount(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link)
 	}
+	// contract 0100 §3: a code mailed before a first enrolment, when the kernel mails itself (notify.email smtp)
+	s.Auth.MailCode = func(ctx context.Context, to, subject, body string) error {
+		m := s.noticeSMTP.Load()
+		if m == nil {
+			return errors.New("notify.email is not smtp")
+		}
+		return m.Send(ctx, to, subject, body)
+	}
+	s.Auth.CanMail = func() bool { return s.noticeSMTP.Load() != nil }
 	s.Auth.OnFirstSignIn = func(ctx context.Context, userID int64) { // contract 0056 §2: pending → active
 		ms, err := auth.Memberships(ctx, db, userID)
 		if err != nil {

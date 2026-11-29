@@ -58,6 +58,11 @@ type Service struct {
 	Sealer Sealer
 	// Notify sends a kernel notice to one person in every organisation they belong to (contract 0066); nil = none.
 	Notify func(ctx context.Context, n Notice)
+	// MailCode mails a short message to one address, now (the kernel's notify.email SMTP); nil when the kernel does
+	// not mail. Contract 0100 §3: the proof before a first enrolment.
+	MailCode func(ctx context.Context, to, subject, body string) error
+	// CanMail reports whether MailCode can send now (nil: whenever MailCode is set).
+	CanMail func() bool
 	// ClientIP is the client address of a request (RANGKA_TRUSTED_PROXIES aware); nil uses the connection's.
 	ClientIP func(r *http.Request) string
 	// OnFirstSignIn runs after the account's first session set rk_users.signed_in_at (contract 0056 §2: the member
@@ -450,13 +455,17 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 	}
 	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
 		// a pending session (contract 0100 §4) is no session here
-		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, '') from rk_sessions where id = $1 and expires_at > $2 and stage = ''", HashToken(c.Value), s.now())
+		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, ''), method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", HashToken(c.Value), s.now())
 		if err != nil {
 			return nil, err
 		}
 		if len(res.Rows) > 0 {
 			if res.Rows[0][1].(string) == "" {
 				return nil, ErrUnauthenticated
+			}
+			// a session that never passed the second step while its person now must (contract 0100 §4)
+			if err := s.holdStaleSession(ctx, HashToken(c.Value), res.Rows[0][0].(int64), res.Rows[0][4].(string), res.Rows[0][5].(bool)); err != nil {
+				return nil, err
 			}
 			u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), res.Rows[0][1].(string))
 			if errors.Is(err, ErrNoMembership) {

@@ -32,8 +32,8 @@ const userUsage = `usage: rangka user add <email> --org <id> --role <role> [--ou
        rangka user unlock <email> [--ip <address>] [--db <url>]
        rangka user two-factor-reset <email> [--db <url>] [--apps <dir> [--site <dir>]]
 unlock clears the sign-in lock of the account (contract 0099 §3), and with --ip also that address's lock.
-two-factor-reset removes the account's two-factor sign-in and ends its sessions (contract 0100 §7); with --apps the
-person is told in the app.
+two-factor-reset removes the account's two-factor sign-in, ends its sessions and prints a one-time enrolment code
+the person needs to enrol again (contract 0100 §3, §7); with --apps the person is told in the app.
 The email may also be given as --email <e>. The password comes from $RANGKA_USER_PASSWORD (or --password <p>)
 and is needed only for a new account or with --reset-password. --db defaults to $DATABASE_URL, --org to $RANGKA_ORG.
 Every outlet must be an existing outlet record of the organisation. With --apps (default $RANGKA_APPS) the member's
@@ -303,6 +303,12 @@ func runUser(args []string) error {
 		if err := auth.ClearPIN(ctx, pool, ua.Org, id); err != nil {
 			return err
 		}
+		// and, as through the member API (contract 0043 §4), ends the person's sessions and tokens in this
+		// organisation: a session opened under the old role must not keep working under one that needs two-factor
+		// (contract 0100 §4)
+		if err := (&auth.Service{DB: pool}).RevokeMember(ctx, pool, id, ua.Org); err != nil {
+			return err
+		}
 	}
 	if exists {
 		if ua.ResetPassword {
@@ -311,6 +317,9 @@ func runUser(args []string) error {
 				return err
 			}
 			if _, err := pool.Query(ctx, "update rk_users set password_hash = $1 where id = $2", hash, id); err != nil {
+				return err
+			}
+			if err := auth.ForgetKnownBrowsers(ctx, pool, id); err != nil { // contract 0099 §3
 				return err
 			}
 			fmt.Fprintf(userOut, "account %s exists; password reset\n", ua.Email)
@@ -370,12 +379,18 @@ func runUserSecurity(ctx context.Context, pool *pg.Pool, ua *userArgs) error {
 	if err != nil {
 		return err
 	}
+	code, err := auth.IssueEnrolCode(ctx, pool, id, "cli", time.Now())
+	if err != nil {
+		return err
+	}
 	store.Audit(ctx, pool, "", "cli", "auth.two_factor_reset", "user/"+ua.Email, "two-factor sign-in reset from the CLI", map[string]any{"had_two_factor": had})
 	if had {
 		fmt.Fprintf(userOut, "two-factor sign-in of %s reset; its sessions ended\n", ua.Email)
 	} else {
 		fmt.Fprintf(userOut, "%s had no two-factor sign-in; its sessions ended\n", ua.Email)
 	}
+	// contract 0100 §3: the next enrolment needs it; hand it to the person yourself, never through their e-mail alone
+	fmt.Fprintf(userOut, "enrolment code (72 hours, one use; give it to the person): %s\n", code)
 	if strings.TrimSpace(ua.Apps) == "" {
 		fmt.Fprintf(userOut, "notice: not sent here (no --apps)\n")
 		return nil

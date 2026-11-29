@@ -365,8 +365,15 @@ func (s *Service) sessionPrincipal(r *http.Request) (*Principal, error) {
 		return nil, nil
 	}
 	// a PIN session (contract 0058 §2) never authorizes an OAuth client: the person signs in fully
-	res, err := s.DB.Query(r.Context(), "select user_id, org_id from rk_sessions where id = $1 and expires_at > $2 and method <> 'pin' and stage = ''", HashToken(c.Value), s.now())
+	res, err := s.DB.Query(r.Context(), "select user_id, org_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and method <> 'pin' and stage = ''", HashToken(c.Value), s.now())
 	if err != nil || len(res.Rows) == 0 {
+		return nil, err
+	}
+	if err := s.holdStaleSession(r.Context(), HashToken(c.Value), res.Rows[0][0].(int64), res.Rows[0][2].(string), res.Rows[0][3].(bool)); err != nil {
+		var ns *ErrNeedsSecondStep
+		if errors.As(err, &ns) {
+			return nil, nil // the person signs in again on this page
+		}
 		return nil, err
 	}
 	u, err := LoadUser(r.Context(), s.DB, res.Rows[0][0].(int64), res.Rows[0][1].(string))

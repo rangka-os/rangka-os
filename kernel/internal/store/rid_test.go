@@ -187,7 +187,7 @@ func TestRIDBackfillUnderWrites(t *testing.T) {
 		bw.Add(1)
 		go func(i int) {
 			defer bw.Done()
-			for try := 0; try < 50; try++ { // the minute loop, faster
+			for end := time.Now().Add(time.Minute); time.Now().Before(end); { // the minute loop, faster
 				done, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute))
 				if err != nil {
 					results[i] = err
@@ -198,7 +198,7 @@ func TestRIDBackfillUnderWrites(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			results[i] = fmt.Errorf("not done after 50 runs")
+			results[i] = fmt.Errorf("not done after a minute")
 		}(i)
 	}
 	bw.Wait()
@@ -232,7 +232,7 @@ func TestRIDBackfillHeldRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the run fills the rest, then waits on the held row until its deadline
-	done, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(1500*time.Millisecond))
+	done, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute)) // gives up on the held row after its grace
 	if err != nil || done {
 		t.Fatalf("run with a held row = %v %v", done, err)
 	}
@@ -285,36 +285,35 @@ func TestRIDBackfillLockTimeout(t *testing.T) {
 	e.filledState(20000)
 }
 
-// R5: both shapes of the history list seek the (org_id, rid, id desc) index.
+// R5: on a freshly created table autovacuum has not analyzed, both shapes of the history list, sent as the kernel sends
+// them (unnamed statements with bound values), seek the (org_id, rid, id desc) index without a sort, and the first
+// page takes milliseconds.
 func TestListVersionsUsesIndex(t *testing.T) {
 	e := newMigrateEnv(t)
 	e.mustMigrate(MigrateOpts{Source: "test"})
 	ctx := pg.WithOrg(e.ctx, "")
+	if _, err := e.db.Exec(ctx, "alter table rk_record_versions set (autovacuum_enabled = false)"); err != nil {
+		t.Fatal(err)
+	}
 	rid := "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
+	// 60,000 versions of one record among other records' versions, as a busy record would have
 	if _, err := e.db.Exec(ctx, `insert into rk_record_versions (org_id, model, rid, name, op, changes)
-		select 'o', 'produk', case when g % 10 = 0 then $1::uuid else gen_random_uuid() end, 'P', 'updated', '{}' from generate_series(1, 60000) g`, rid); err != nil {
+		select 'o', 'produk', case when g % 4 = 0 then gen_random_uuid() else $1::uuid end, 'P', 'updated', '{"fields":{"cost":{"old":1,"new":2}}}'
+		from generate_series(1, 80000) g`, rid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.Exec(ctx, "analyze rk_record_versions"); err != nil {
-		t.Fatal(err)
+	if n := e.count("select count(*) from pg_stat_user_tables where relname = 'rk_record_versions' and (last_analyze is not null or last_autoanalyze is not null)"); n != 0 {
+		t.Fatal("the table was analyzed: the test needs it fresh")
 	}
-	tx, err := e.db.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	const cols = `select id, changes::text from rk_record_versions where org_id = $1 and rid = $2::uuid and model = $3`
-	for _, q := range []string{
-		"set local plan_cache_mode = force_generic_plan",
-		"prepare first(text, text, text, int) as " + cols + " order by id desc limit $4",
-		"prepare later(text, text, text, bigint, int) as " + cols + " and id < $4 order by id desc limit $5",
+	const cols = `select id, changes::text from rk_record_versions where org_id = $1 and rid = $2::uuid`
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{cols + " order by id desc limit $3", []any{"o", rid, 50}},
+		{cols + " and id < $3 order by id desc limit $4", []any{"o", rid, 30000, 50}},
 	} {
-		if _, err := tx.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, x := range []string{"execute first('o', '" + rid + "', 'produk', 50)", "execute later('o', '" + rid + "', 'produk', 30000, 50)"} {
-		r, err := tx.Query(ctx, "explain "+x)
+		r, err := e.db.Query(ctx, "explain "+q.sql, q.args...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,10 +323,162 @@ func TestListVersionsUsesIndex(t *testing.T) {
 		}
 		p := strings.Join(plan, "\n")
 		if !strings.Contains(p, "rk_record_versions_rid_idx") || strings.Contains(p, "Sort") {
-			t.Fatalf("%s does not seek the index:\n%s", x, p)
-		}
-		if strings.HasPrefix(x, "execute later") && !strings.Contains(p, "Index Cond: ((org_id = $1) AND (rid = ($2)::uuid) AND (id < $4))") {
-			t.Fatalf("the cursor is not in the index condition:\n%s", p)
+			t.Fatalf("%s does not seek the uid index on an unanalyzed table:\n%s", q.sql, p)
 		}
 	}
+	start := time.Now()
+	vs, err := ListVersions(ctx, e.db, "o", "produk", rid, 0, 50)
+	if took := time.Since(start); err != nil || len(vs) != 50 || took > 100*time.Millisecond {
+		t.Fatalf("first page: %d versions, %v, %v", len(vs), took, err)
+	}
+	if vs[0].ID <= vs[1].ID {
+		t.Fatal("not newest first")
+	}
+	later, err := ListVersions(ctx, e.db, "o", "produk", rid, vs[49].ID, 50)
+	if err != nil || len(later) != 50 || later[0].ID >= vs[49].ID {
+		t.Fatalf("later page: %d %v", len(later), err)
+	}
+}
+
+// ridEnv2 is ridEnv with r_deal (100 rows) emptied too, so a run has two tables, r_deal first.
+func ridEnv2(t *testing.T, n, pool int) (*migrateEnv, context.Context) {
+	t.Helper()
+	e := newMigrateEnv(t)
+	big, err := pg.NewPool(e.ctx, e.db.Config().ConnString(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(big.Close)
+	e.db = big
+	e.mustMigrate(MigrateOpts{Source: "test"})
+	ctx := pg.WithOrg(e.ctx, "")
+	for _, q := range []string{`alter table r_deal drop column _rid`, `alter table r_lead drop column _rid`,
+		fmt.Sprintf(`insert into r_lead (org_id, name) select 'o', 'L-' || g from generate_series(1, %d) g`, n),
+		`insert into r_deal (org_id, name) select 'o', 'D-' || g from generate_series(1, 100) g`} {
+		if _, err := e.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.mustMigrate(MigrateOpts{Source: "test"})
+	return e, ctx
+}
+
+// S3: rows of one table that stay held cost that table a short grace, then the run fills the next table; the held
+// table finishes on a later run.
+func TestRIDBackfillHeldTableMovesOn(t *testing.T) {
+	e, ctx := ridEnv2(t, 20000, 8)
+	w, err := e.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Rollback(ctx)
+	if _, err := w.Exec(ctx, `update r_deal set modified_at = now() where ctid = (select ctid from r_deal where _rid is null limit 1 offset 5)`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	d, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute))
+	if took := time.Since(start); err != nil || d || took > 10*time.Second {
+		t.Fatalf("run with a held r_deal row = %v %v after %v", d, err, took)
+	}
+	if n := e.count("select count(*) from r_lead where _rid is null"); n != 0 {
+		t.Fatalf("r_lead left with %d empty rows behind the held r_deal row", n)
+	}
+	if n := e.count(`select count(*) from information_schema.columns where table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); n != 1 {
+		t.Fatal("r_lead not made not null")
+	}
+	w.Rollback(ctx)
+	if d, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute)); err != nil || !d {
+		t.Fatalf("after release = %v %v", d, err)
+	}
+}
+
+// S2: a run keeps no snapshot between its statements, so vacuum reclaims dead rows while it goes on.
+func TestRIDBackfillLetsVacuumReclaim(t *testing.T) {
+	e, ctx := ridEnv2(t, 400000, 8)
+	for _, q := range []string{`create table zz_vac (id int primary key, v int)`, `insert into zz_vac select g, 0 from generate_series(1, 10000) g`, `vacuum zz_vac`} {
+		if _, err := e.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute))
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := e.db.Exec(ctx, `update zz_vac set v = v + 1`); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed := false
+	for i := 0; i < 8 && !reclaimed; i++ {
+		select {
+		case <-done:
+			t.Fatal("the run ended before vacuum could be checked; make the table bigger")
+		default:
+		}
+		if _, err := e.db.Exec(ctx, `vacuum zz_vac`); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		reclaimed = e.count(`select n_dead_tup from pg_stat_user_tables where relname = 'zz_vac'`) == 0
+	}
+	running := true
+	select {
+	case <-done:
+		running = false
+	default:
+	}
+	<-done
+	if !reclaimed || !running {
+		t.Fatalf("vacuum reclaimed %v while the run was going on (%v)", reclaimed, running)
+	}
+}
+
+// S1: a pool of 2 with one connection held (a request-only tick's lock): with nothing to fill the run returns at once;
+// with work it runs on the one free connection and finishes.
+func TestRIDBackfillPoolOfTwo(t *testing.T) {
+	e, ctx := ridEnv2(t, 3000, 2)
+	tick, err := e.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tick.Rollback(ctx)
+	if _, err := tick.Query(ctx, "select 1"); err != nil {
+		t.Fatal(err)
+	}
+	c, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if d, n, err := BackfillRIDs(c, e.db, time.Now().Add(15*time.Second)); err != nil || !d || n != 3100 {
+		t.Fatalf("run with one free connection = %v %d %v", d, n, err)
+	}
+	start := time.Now()
+	if d, n, err := BackfillRIDs(c, e.db, time.Now().Add(15*time.Second)); err != nil || !d || n != 0 || time.Since(start) > time.Second {
+		t.Fatalf("nothing to fill = %v %d %v after %v", d, n, err, time.Since(start))
+	}
+	// the tick's own transaction still works, and the lock is not left on a pooled connection
+	if _, err := tick.Query(ctx, "select count(*) from r_lead"); err != nil {
+		t.Fatal(err)
+	}
+	tick.Rollback(ctx)
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+		t.Fatalf("%d advisory locks left", n)
+	}
+}
+
+// S6: a validated check an earlier run left behind (its last step and cleanup timed out) is replaced, and the column
+// made not null.
+func TestRIDBackfillLeftoverCheck(t *testing.T) {
+	e, ctx := ridEnv(t, 1000)
+	if _, err := e.db.Exec(ctx, `update r_lead set _rid = gen_random_uuid() where _rid is null`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`alter table r_lead add constraint r_lead_rid_nn check (_rid is not null) not valid`, `alter table r_lead validate constraint r_lead_rid_nn`} {
+		if _, err := e.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute)); err != nil || !d {
+		t.Fatalf("run = %v %v", d, err)
+	}
+	e.filledState(1000)
 }

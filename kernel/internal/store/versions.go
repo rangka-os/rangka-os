@@ -87,22 +87,27 @@ type Version struct {
 // ListVersions returns up to limit versions of the record incarnation rid of model in org, newest first, with an id
 // below before (0: from the newest).
 func ListVersions(ctx context.Context, q pg.Querier, org, model, rid string, before int64, limit int) ([]Version, error) {
-	// two shapes, so both seek the (org_id, rid, id desc) index: an "or" on the cursor keeps it out of the index
-	// condition of a generic plan
-	const cols = `select id, at, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes::text, name
-		from rk_record_versions where org_id = $1 and rid = $2::uuid and model = $3`
+	// shapes whose plan does not depend on statistics: equality on the leading columns of (org_id, rid, id desc),
+	// order by id desc, the cursor as id < $3 only on later pages (an "or" on it keeps it out of the index condition),
+	// and no other indexed column in the where (model is checked below), so even a table autovacuum has not analyzed
+	// yet seeks that index instead of sorting a record's versions found by another one
+	const cols = `select id, at, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes::text, name, model
+		from rk_record_versions where org_id = $1 and rid = $2::uuid`
 	var res *pg.Result
 	var err error
 	if before > 0 {
-		res, err = q.Query(ctx, cols+" and id < $4 order by id desc limit $5", org, rid, model, before, limit)
+		res, err = q.Query(ctx, cols+" and id < $3 order by id desc limit $4", org, rid, before, limit)
 	} else {
-		res, err = q.Query(ctx, cols+" order by id desc limit $4", org, rid, model, limit)
+		res, err = q.Query(ctx, cols+" order by id desc limit $3", org, rid, limit)
 	}
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Version, 0, len(res.Rows))
 	for _, r := range res.Rows {
+		if str(r[13]) != model { // a uid is one record's, of one model; another model's row is not this history
+			continue
+		}
 		v := Version{ID: toInt(r[0]), Op: str(r[2]), Actor: str(r[3]), ActorKind: str(r[4]), Via: str(r[5]), Flow: str(r[6]),
 			RunID: str(r[7]), Hook: str(r[8]), Device: str(r[10]), Changes: json.RawMessage(str(r[11])), Name: str(r[12])}
 		if t, ok := r[1].(time.Time); ok {
@@ -200,85 +205,136 @@ func RecordRID(ctx context.Context, q pg.Querier, org, model, name string) (stri
 const RIDColumn = "_rid"
 
 // ridBackfillBatch is how many rows one backfill statement fills.
-const ridBackfillBatch = 5000
+const ridBackfillBatch = 1000
 
 // ridLockTimeout bounds how long a constraint step waits for its table lock: it never queues a table behind a long
 // reader (a backup's snapshot, a report); on a timeout the table waits for the next run.
 const ridLockTimeout = "2s"
 
-// ridBackfillLock is the advisory lock key that lets one process backfill at a time.
-const ridBackfillLock = "rk_rid_backfill"
+// ridHeldGrace is how long a run waits for rows writers hold before it leaves the table for a later run and goes on
+// to the next table.
+const ridHeldGrace = 1500 * time.Millisecond
+
+// ridLockKey and ridLockSeed name the session advisory lock that lets one process backfill at a time; the seed keeps
+// it apart from the per-record locks (hashtext) and the other hashtextextended seeds (0, 2, 17, 53).
+const (
+	ridLockKey  = "rk_rid_backfill"
+	ridLockSeed = 101
+)
+
+// ridConn is the one connection a backfill run works on.
+type ridConn interface {
+	pg.Querier
+	Begin(ctx context.Context) (*pg.Tx, error)
+}
+
+// ridTodo lists the document tables whose record uid column is still nullable: one catalog query.
+func ridTodo(ctx context.Context, q pg.Querier) ([]string, error) {
+	res, err := q.Query(ctx, `select c.relname from pg_attribute a join pg_class c on c.oid = a.attrelid
+		where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname like 'r\_%'
+			and a.attname = $1 and not a.attnotnull and not a.attisdropped
+		order by 1`, RIDColumn)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, str(r[0]))
+	}
+	return out, nil
+}
 
 // BackfillRIDs gives every document table's rows without a uid one (contract 0101 §1a), ridBackfillBatch rows per
-// statement, each in its own transaction (resumable: a restart goes on with the rows still empty), until deadline.
-// Only one process backfills at a time (an advisory lock; the others return not done). A table counts as filled only
-// when no row is left without a uid; it is then made not null through a check added not valid and validated, each
-// step with a short lock timeout, and the check is dropped again whenever a step fails, so a failed run never leaves a
-// constraint that refuses writes. done reports that no table is left. ctx must not be limited to one org
-// (pg.WithOrg(ctx, "")).
+// statement, each in its own short transaction (resumable: a restart goes on with the rows still empty), until
+// deadline. With nothing to fill it returns at once after one catalog query. Otherwise it holds one pooled connection
+// for the run, takes a session advisory lock on it (one process backfills at a time; the others return not done) and
+// does all its work there, so it never needs a second connection and keeps no snapshot between statements. A table
+// counts as filled only when no row is left without a uid; rows writers hold are skipped, and a table whose last rows
+// stay held is left for a later run after ridHeldGrace. A filled table is made not null through a check added not
+// valid and validated, each step with a short lock timeout; a check a later step leaves behind is dropped again, so a
+// failed run never leaves a constraint that refuses writes. done reports that no table is left. ctx must not be
+// limited to one org (pg.WithOrg(ctx, "")).
 func BackfillRIDs(ctx context.Context, db *pg.Pool, deadline time.Time) (done bool, filled int64, err error) {
-	lock, err := db.Begin(ctx)
+	todo, err := ridTodo(ctx, db)
+	if err != nil || len(todo) == 0 {
+		return err == nil, 0, err
+	}
+	c, err := db.Acquire(ctx)
 	if err != nil {
 		return false, 0, err
 	}
-	defer lock.Rollback(ctx) //nolint:errcheck // releases the advisory lock; nothing is written in it
-	got, err := lock.Query(ctx, "select pg_try_advisory_xact_lock(hashtext($1))", ridBackfillLock)
+	locked := false
+	defer func() {
+		if r := recover(); r != nil {
+			c.Discard() // never back to the pool holding the lock
+			panic(r)
+		}
+		if locked { // a connection whose unlock did not run, or did not find the lock, is closed, never pooled
+			r, err := c.Query(context.WithoutCancel(ctx), "select pg_advisory_unlock(hashtextextended($1, $2))", ridLockKey, ridLockSeed)
+			if err != nil || len(r.Rows) != 1 || r.Rows[0][0] != true {
+				c.Discard()
+				return
+			}
+		}
+		c.Release()
+	}()
+	got, err := c.Query(ctx, "select pg_try_advisory_lock(hashtextextended($1, $2))", ridLockKey, ridLockSeed)
 	if err != nil {
 		return false, 0, err
 	}
 	if len(got.Rows) != 1 || got.Rows[0][0] != true {
 		return false, 0, nil // another process is backfilling
 	}
-	res, err := db.Query(ctx, `select table_name from information_schema.columns
-		where table_schema = 'public' and column_name = $1 and is_nullable = 'YES' and table_name like 'r\_%' order by 1`, RIDColumn)
-	if err != nil {
-		return false, 0, err
-	}
+	locked = true
 	done = true
-	for _, row := range res.Rows {
-		table := str(row[0])
-		ok, n, err := backfillTable(ctx, db, table, deadline)
+	for i, table := range todo {
+		ok, n, err := backfillTable(ctx, c, table, deadline)
 		filled += n
 		if err != nil {
 			return false, filled, err
 		}
-		if !ok {
-			done = false
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				return false, filled, ctx.Err()
-			}
+		done = done && ok
+		if i < len(todo)-1 && (time.Now().After(deadline) || ctx.Err() != nil) {
+			return false, filled, ctx.Err()
 		}
 	}
 	return done, filled, nil
 }
 
 // backfillTable fills one table's empty uids and makes the column not null; ok false when it must wait for a later run
-// (the deadline, or a lock it could not get in time).
-func backfillTable(ctx context.Context, db *pg.Pool, table string, deadline time.Time) (ok bool, filled int64, err error) {
+// (the deadline, rows writers keep holding, or a lock it could not get in time).
+func backfillTable(ctx context.Context, c ridConn, table string, deadline time.Time) (ok bool, filled int64, err error) {
 	t := pg.QuoteIdent(table)
+	var heldSince time.Time
 	for {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return false, filled, ctx.Err()
 		}
 		// skip locked: a row a writer holds is left for a later batch instead of making the batch (and the deadline)
 		// wait for that writer
-		r, err := db.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where ctid in (select ctid from %s where _rid is null limit %d for update skip locked)`,
+		r, err := c.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where ctid in (select ctid from %s where _rid is null limit %d for update skip locked)`,
 			t, t, ridBackfillBatch))
 		if err != nil {
 			return false, filled, err
 		}
 		filled += r.RowsAffected()
 		if r.RowsAffected() > 0 {
+			heldSince = time.Time{}
 			continue
 		}
 		// a batch can fill nothing while rows are still empty: their writers hold them (skipped while locked, or
 		// changed after the batch's snapshot); the table counts as filled only when no row is left empty
-		left, err := db.Query(ctx, fmt.Sprintf("select 1 from %s where _rid is null limit 1", t))
+		left, err := c.Query(ctx, fmt.Sprintf("select 1 from %s where _rid is null limit 1", t))
 		if err != nil {
 			return false, filled, err
 		}
 		if len(left.Rows) == 0 {
 			break
+		}
+		if heldSince.IsZero() {
+			heldSince = time.Now()
+		} else if time.Since(heldSince) > ridHeldGrace {
+			return false, filled, nil // held for long: the next table, and this one on a later run
 		}
 		select {
 		case <-ctx.Done():
@@ -289,9 +345,9 @@ func backfillTable(ctx context.Context, db *pg.Pool, table string, deadline time
 	if time.Now().After(deadline) {
 		return false, filled, nil
 	}
-	c := pg.QuoteIdent(identName(table + "_rid_nn"))
+	cn := pg.QuoteIdent(identName(table + "_rid_nn"))
 	step := func(stmts ...string) error {
-		tx, err := db.Begin(ctx)
+		tx, err := c.Begin(ctx)
 		if err != nil {
 			return err
 		}
@@ -306,18 +362,19 @@ func backfillTable(ctx context.Context, db *pg.Pool, table string, deadline time
 		}
 		return tx.Commit(ctx)
 	}
-	cleanup := func() { _ = step(fmt.Sprintf("alter table %s drop constraint if exists %s", t, c)) }
-	if err := step(fmt.Sprintf("alter table %s drop constraint if exists %s", t, c),
-		fmt.Sprintf("alter table %s add constraint %s check (_rid is not null) not valid", t, c)); err != nil {
-		cleanup()
+	// a check left by an earlier run (validated or not) is replaced in the same transaction as the new one is added;
+	// when that step fails it rolls back whole, so nothing is left to clean up
+	if err := step(fmt.Sprintf("alter table %s drop constraint if exists %s", t, cn),
+		fmt.Sprintf("alter table %s add constraint %s check (_rid is not null) not valid", t, cn)); err != nil {
 		return false, filled, lockWait(err)
 	}
+	cleanup := func() { _ = step(fmt.Sprintf("alter table %s drop constraint if exists %s", t, cn)) }
 	// validate scans under a lock that lets reads and writes go on; set not null then skips its own scan
-	if err := step(fmt.Sprintf("alter table %s validate constraint %s", t, c)); err != nil {
+	if err := step(fmt.Sprintf("alter table %s validate constraint %s", t, cn)); err != nil {
 		cleanup()
 		return false, filled, lockWait(err)
 	}
-	if err := step(fmt.Sprintf("alter table %s alter column _rid set not null", t), fmt.Sprintf("alter table %s drop constraint %s", t, c)); err != nil {
+	if err := step(fmt.Sprintf("alter table %s alter column _rid set not null", t), fmt.Sprintf("alter table %s drop constraint %s", t, cn)); err != nil {
 		cleanup()
 		return false, filled, lockWait(err)
 	}
@@ -360,4 +417,33 @@ func FillRID(ctx context.Context, q pg.Querier, org, model, name string) (string
 		return "", ErrNotFound
 	}
 	return str(res.Rows[0][0]), nil
+}
+
+// ridRunLength is how long one backfill run may take when a caller loops runs (rangka migrate, a restore): short
+// runs keep each run's lock and work bounded, as serve's minute loop does.
+const ridRunLength = 30 * time.Second
+
+// BackfillRIDsFor loops BackfillRIDs in runs of ridRunLength until it is done or total has passed (then the restored
+// or migrated kernel's serve loop finishes it), and reports whether it is done and how many uids it filled.
+func BackfillRIDsFor(ctx context.Context, db *pg.Pool, total time.Duration) (done bool, filled int64, err error) {
+	end := time.Now().Add(total)
+	for {
+		run := time.Now().Add(ridRunLength)
+		if run.After(end) {
+			run = end
+		}
+		d, n, err := BackfillRIDs(ctx, db, run)
+		filled += n
+		if err != nil || d {
+			return d, filled, err
+		}
+		if !time.Now().Add(time.Second).Before(end) {
+			return false, filled, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, filled, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }

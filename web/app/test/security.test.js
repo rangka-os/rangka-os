@@ -71,3 +71,12 @@ test("secondStepOf reads the step of a 401 two_factor_required (a session held f
   assert.strictEqual(A.secondStepOf({ error: { code: "two_factor_required", step: "nope" } }), "");
   assert.strictEqual(A.secondStepOf(null), "");
 });
+
+test("nextExpired keeps the second-step dialog when a plain 401 arrives alongside", () => {
+  assert.strictEqual(A.nextExpired(false, "two_factor_enrol"), "two_factor_enrol");
+  assert.strictEqual(A.nextExpired("two_factor_enrol", ""), "two_factor_enrol");
+  assert.strictEqual(A.nextExpired("two_factor", undefined), "two_factor");
+  assert.strictEqual(A.nextExpired(true, "two_factor"), "two_factor");
+  assert.strictEqual(A.nextExpired(false, ""), true);
+  assert.strictEqual(A.nextExpired(true, ""), true);
+});

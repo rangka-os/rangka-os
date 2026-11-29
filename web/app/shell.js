@@ -1075,7 +1075,7 @@
 
     useEffect(function () {
       boot.cacheListener.fn = function () { setCacheRev(function (x) { return x + 1; }); };
-      onExpired = function (step) { setExpired(step || true); };
+      onExpired = function (step) { setExpired(function (prev) { return RA.nextExpired ? RA.nextExpired(prev, step) : step || true; }); };
       toastImpl = toast;
       // ?preview=<id> that could not be opened (403, 404, 409 preview_permissions …): say why, the live app is shown
       if (boot.previewErr) toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError ? RA.ubahError(boot.previewErr) : boot.previewErr.message);

@@ -12,7 +12,7 @@
  * Before a first enrolment from a pending session the kernel may ask for proof (contract 0100 §3): the enrolment code an
  * owner handed over after a reset (403 enrol_code_required), or a code it mailed (202 {step: "email_code"}).
  *
- * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, secondStepOf, recoveryText,
+ * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, secondStepOf, nextExpired, recoveryText,
  * twoFactorLabel, loginErrorText, passwordProblem.
  */
 (function (global) {
@@ -48,6 +48,13 @@
   function secondStepOf(body) {
     var e = body && body.error;
     return e && e.code === "two_factor_required" ? signInStep({ step: e.step }) : "";
+  }
+
+  /** What the expired-session dialog shows after a 401 (prev: what it shows now, true for "Sesi kamu berakhir" or a
+   *  step): a step wins, and a step already open is never replaced by a plain 401 that arrived alongside it. */
+  function nextExpired(prev, step) {
+    if (step) return step;
+    return typeof prev === "string" && prev ? prev : true;
   }
 
   /** The text of the recovery codes file: what it is, when, and one code per line. */
@@ -88,6 +95,7 @@
   RA.signInStep = signInStep;
   RA.recoveryText = recoveryText;
   RA.secondStepOf = secondStepOf;
+  RA.nextExpired = nextExpired;
   RA.twoFactorLabel = twoFactorLabel;
   RA.loginErrorText = loginErrorText;
   RA.passwordProblem = passwordProblem;
@@ -172,6 +180,8 @@
       }, function (x) {
         setBusy(false);
         if (x && x.code === "enrol_code_required") { setProof({ kind: "enrol_code" }); setStep("proof"); return; }
+        // a session held for its second step proves the password again (contract 0100 §5a)
+        if (x && x.code === "password_required") { setStep("password"); return; }
         setErr(x);
         if (x && (x.code === "enrol_code_invalid" || x.code === "email_code_invalid")) { setProofCode(""); return; }
         if (!p.needsPassword) setStep("failed");
@@ -327,7 +337,7 @@
         h("div", { className: "ap-twofactor" }, body)),
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
       h(R.Card, { key: "out", title: "Perangkat", className: "ap-security-card" },
-        h("p", { className: "ap-muted" }, "Keluar dari semua perangkat, termasuk yang ini. Browser yang sudah dikenal juga dilupakan."),
+        h("p", { className: "ap-muted" }, "Keluar dari semua perangkat, termasuk yang ini. Browser yang sudah dikenal juga dilupakan. Token API yang sudah dibuat tetap berlaku."),
         h("div", null, h(R.Button, { onClick: function () {
           api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { ctx.toast("bad", "Tidak bisa keluar", loginErrorText(e)); });
         } }, "Keluar dari semua perangkat"))),

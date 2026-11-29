@@ -92,8 +92,10 @@ type Server struct {
 	noticeSMTP atomic.Pointer[notices.SMTP]
 	// historyPurged is when the record history was last purged (Unix seconds; contract 0101 §10)
 	historyPurged atomic.Int64
-	reload        sync.Mutex
-	wg            sync.WaitGroup
+	// ridsFilled is set once no document table has rows without a record uid (contract 0101 §1a)
+	ridsFilled atomic.Bool
+	reload     sync.Mutex
+	wg         sync.WaitGroup
 }
 
 // LoadRegistry validates the metadata directories and refuses to continue on errors.
@@ -563,23 +565,47 @@ func (s *Server) noticeChores(ctx context.Context) {
 // historyEvery is how often the record history is purged past each org's history.retention_days (contract 0101 §10).
 const historyEvery = time.Hour
 
-// historyLoop purges the record history in rangka serve: a minute after start, then every historyEvery.
+// historyLoop runs the history chores in rangka serve: at start, then every minute (the purge itself hourly).
 func (s *Server) historyLoop(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	if !s.ridsFilled.Load() { // an upgrade's record uids start filling at once
+		s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now())
+			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
 		}
 	}
 }
 
-// historyChores purges the record history at most once per historyEvery (rangka serve's loop, and the tick of a
-// request-only kernel). One purge runs in batches for a bounded time (engine.PurgeHistory).
-func (s *Server) historyChores(ctx context.Context, now time.Time) {
+// historyChores fills the record uids an upgrade left empty (store.BackfillRIDs, every run until none is left) and
+// purges the record history at most once per historyEvery (rangka serve's loop, and the tick of a request-only kernel).
+// Both work in batches until deadline (zero: their own bound). The hourly throttle lives in this process: each
+// instance of a request-only kernel purges on its first tick, which repeats harmless work.
+func (s *Server) historyChores(ctx context.Context, now, deadline time.Time) {
+	if !s.ridsFilled.Load() {
+		d := deadline
+		if d.IsZero() {
+			d = time.Now().Add(30 * time.Second)
+		}
+		done, n, err := store.BackfillRIDs(ctx, s.DB, d)
+		if err != nil && ctx.Err() == nil {
+			s.Cfg.Logf("history: record uid backfill: %v", err)
+		}
+		if n > 0 {
+			s.Cfg.Logf("history: %d record uids filled", n)
+		}
+		if done {
+			s.ridsFilled.Store(true)
+		}
+	}
+	if !deadline.IsZero() && time.Now().After(deadline) {
+		return
+	}
 	last := s.historyPurged.Load()
 	if last != 0 && now.Sub(time.Unix(last, 0)) < historyEvery {
 		return
@@ -587,7 +613,7 @@ func (s *Server) historyChores(ctx context.Context, now time.Time) {
 	if !s.historyPurged.CompareAndSwap(last, now.Unix()) {
 		return // another run took this turn
 	}
-	n, err := s.Engine.PurgeHistory(ctx, now)
+	n, err := s.Engine.PurgeHistory(ctx, now, deadline)
 	if err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("history: purge: %v", err)
 	}

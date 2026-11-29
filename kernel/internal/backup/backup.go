@@ -71,6 +71,9 @@ type Manifest struct {
 	// KEKIDs names the key-encryption keys that wrap the archived org data keys (contract 0017 §2): the archive holds
 	// ciphertext and wrapped keys only, so a restore on another machine needs RANGKA_MASTER_KEY with one of these ids.
 	KEKIDs []string `json:"kek_ids,omitempty"`
+	// UnsealedTwoFactor counts the two-factor secrets the archive holds unencrypted: written by a kernel without
+	// RANGKA_MASTER_KEY (contract 0100 §9). rangka backup warns about them; they are as good as the phones' codes.
+	UnsealedTwoFactor int64 `json:"unsealed_two_factor,omitempty"`
 }
 
 // TableSum is a table's row count and the SHA-256 of its canonical COPY text (see Sums).
@@ -399,6 +402,16 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 			for _, row := range r.Rows {
 				m.KEKIDs = append(m.KEKIDs, row[0].(string))
 			}
+		}
+		for _, t := range tables {
+			if t.name != "rk_two_factor" {
+				continue
+			}
+			r, err := tx.Query(ctx, "select count(*) from rk_two_factor where key_id = ''")
+			if err != nil {
+				return err
+			}
+			m.UnsealedTwoFactor = r.Rows[0][0].(int64)
 		}
 		if blobs, err = attachmentBlobs(ctx, tx, o.Org); err != nil {
 			return err

@@ -82,6 +82,11 @@ func cmdBackup(args []string) int {
 		rows += t.Rows
 	}
 	fmt.Printf("backup %s: %d table(s), %d row(s), %d file(s)\n", *out, len(m.Tables), rows, len(m.Files))
+	if m.UnsealedTwoFactor > 0 { // contract 0100 §9
+		fmt.Fprintf(os.Stderr, "WARNING: this archive holds %d two-factor secret(s) UNENCRYPTED (the kernel has no RANGKA_MASTER_KEY): "+
+			"whoever reads the archive can make those people's sign-in codes. Keep it as safe as the database, or set RANGKA_MASTER_KEY "+
+			"(rangka keygen) and let each secret be sealed at its next use before backing up.\n", m.UnsealedTwoFactor)
+	}
 	if len(m.KEKIDs) > 0 {
 		fmt.Printf("connector secrets are encrypted: keep RANGKA_MASTER_KEY (id %s) apart from this archive\n", strings.Join(m.KEKIDs, ", "))
 	}

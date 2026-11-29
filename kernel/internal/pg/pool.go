@@ -413,8 +413,8 @@ func Transient(err error) bool {
 }
 
 // Conn is one pooled connection held by its caller (Pool.Acquire), outside any transaction unless the caller begins
-// one: session state set on it (an advisory lock, a setting) stays until the caller undoes it. Release returns it to
-// the pool; Discard closes it instead (for a connection whose session state could not be undone).
+// one. Release returns it to the pool. Callers keep no session state on it (contract 0040 §5: the kernel works behind
+// a transaction pooler).
 type Conn struct {
 	c *pgxpool.Conn
 }
@@ -450,8 +450,3 @@ func (c *Conn) Begin(ctx context.Context) (*Tx, error) {
 
 // Release returns the connection to the pool.
 func (c *Conn) Release() { c.c.Release() }
-
-// Discard closes the connection instead of returning it to the pool.
-func (c *Conn) Discard() {
-	_ = c.c.Hijack().Close(context.Background())
-}

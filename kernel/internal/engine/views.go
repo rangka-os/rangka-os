@@ -27,6 +27,7 @@ const (
 	ViewMaxFilter    = 4096 // characters of CEL
 	ViewMaxRows      = 20   // filter rows
 	ViewMaxInValues  = 100  // values of an in / not_in row
+	ViewMaxValue     = 1000 // characters of one text value of a row
 	ViewMaxColumns   = 50
 	ViewMaxPageSize  = 200
 	viewEveryoneRole = "*"
@@ -98,7 +99,6 @@ type ViewOut struct {
 	Warnings   []Issue       `json:"warnings,omitempty"`
 	// effective is the filter the view applies (rows and filter), set only when the view is usable
 	effective string
-	hidden    bool // the filter reads a field hidden from the viewer
 }
 
 // ViewList is GET /views/{model}.
@@ -108,7 +108,7 @@ type ViewList struct {
 	CanShare bool      `json:"can_share"`
 }
 
-const msgViewHidden = "Tampilan ini menyaring kolom yang tidak bisa kamu lihat, jadi tidak bisa kamu pakai."
+const msgViewUnavailable = "Tampilan ini memakai kolom yang tidak ada atau tidak bisa kamu lihat, jadi tidak bisa kamu pakai."
 
 var errViewNotFound = &StatusError{Status: 404, Code: "view_not_found", Msg: "Tampilan tidak ditemukan."}
 
@@ -229,22 +229,20 @@ func (e *Engine) visibleView(ctx context.Context, a Actor, model, id string) (*m
 }
 
 // ApplyView narrows opts by view id as a sees it (§4.1, §6): the view's filter and-ed with opts.Filter, its sort when
-// opts has none and its page size when limitSet is false. A view whose filter reads a field hidden from a is 403
-// field_hidden; one whose filter reads a field that is gone is 409 view_stale.
+// opts has none and its page size when limitSet is false. A view a cannot use (§4.2–§4.4) is 409 view_unusable.
 func (e *Engine) ApplyView(ctx context.Context, a Actor, model, id string, opts ListOpts, limitSet bool) (ListOpts, *ViewOut, error) {
 	out, err := e.GetView(ctx, a, model, id)
 	if err != nil {
 		return opts, nil, err
 	}
 	if !out.Usable {
-		if out.hidden {
-			return opts, out, &StatusError{Status: 403, Code: "field_hidden", Msg: msgViewHidden}
-		}
 		var msgs []string
 		for _, p := range out.Problems {
-			msgs = append(msgs, p.Message)
+			if p.Code != "column_missing" {
+				msgs = append(msgs, p.Message)
+			}
 		}
-		return opts, out, &StatusError{Status: 409, Code: "view_stale", Msg: strings.Join(msgs, " ")}
+		return opts, out, &StatusError{Status: 409, Code: "view_unusable", Msg: strings.Join(msgs, " ")}
 	}
 	opts.Filter = andCEL(out.effective, opts.Filter)
 	if opts.Sort == "" {
@@ -266,6 +264,20 @@ func andCEL(a, b string) string {
 	return "(" + a + ") && (" + b + ")"
 }
 
+// viewCheck names the keys a save checks (§4.2): a create checks every key; an update only the keys it sends, so a
+// view manager may rename, unshare or share again a view whose untouched filter reads a field hidden from them, and
+// no answer names a field the stored view reads. share is set when shared_with changes.
+type viewCheck struct {
+	filter, rows, columns, sort, group, board, share bool
+}
+
+var checkAll = viewCheck{true, true, true, true, true, true, true}
+
+func checkOf(in ViewInput) viewCheck {
+	return viewCheck{filter: in.Filter != nil, rows: in.FilterRows != nil, columns: in.Columns != nil, sort: in.Sort != nil,
+		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil}
+}
+
 // CreateView saves a new view owned by a.
 func (e *Engine) CreateView(ctx context.Context, a Actor, model string, in ViewInput) (*ViewOut, error) {
 	m, err := e.viewsModel(a, model)
@@ -285,7 +297,7 @@ func (e *Engine) CreateView(ctx context.Context, a Actor, model string, in ViewI
 	if len(v.SharedWith) > 0 && !IsViewManager(a) {
 		return nil, errViewShare
 	}
-	warnings, err := e.checkView(a, m, &v)
+	warnings, err := e.checkView(a, m, &v, checkAll)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +340,7 @@ func (e *Engine) UpdateView(ctx context.Context, a Actor, model, id string, in V
 	if wasShared && !nowShared {
 		v.Owner = a.ID // an unshared view becomes the personal view of whoever unshared it (§5)
 	}
-	warnings, err := e.checkView(a, m, &v)
+	warnings, err := e.checkView(a, m, &v, checkOf(in))
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +361,8 @@ func (e *Engine) UpdateView(ctx context.Context, a Actor, model, id string, in V
 	if err := store.UpdateView(ctx, tx, a.Org, v, e.Now()); err != nil {
 		return nil, viewStoreErr(err)
 	}
-	if err := store.DropViewDefaultsExcept(ctx, tx, a.Org, m.Name, v.ID, v.SharedWith); err != nil {
+	dropped, err := store.DropViewDefaultsExcept(ctx, tx, a.Org, m.Name, v.ID, v.SharedWith)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -358,6 +371,7 @@ func (e *Engine) UpdateView(ctx context.Context, a Actor, model, id string, in V
 	if wasShared || nowShared {
 		e.auditView(ctx, a, map[bool]string{true: "view.updated", false: "view.shared"}[wasShared], v)
 	}
+	e.auditDropped(ctx, a, v, dropped, "unshared")
 	return e.viewAnswer(ctx, a, m, v.ID, warnings)
 }
 
@@ -375,7 +389,8 @@ func (e *Engine) DeleteView(ctx context.Context, a Actor, model, id string) erro
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := store.DeleteView(ctx, tx, a.Org, m.Name, v.ID); err != nil {
+	dropped, err := store.DeleteView(ctx, tx, a.Org, m.Name, v.ID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errViewNotFound
 		}
@@ -387,6 +402,7 @@ func (e *Engine) DeleteView(ctx context.Context, a Actor, model, id string) erro
 	if len(v.SharedWith) > 0 {
 		e.auditView(ctx, a, "view.deleted", v)
 	}
+	e.auditDropped(ctx, a, v, dropped, "deleted")
 	return nil
 }
 
@@ -413,6 +429,10 @@ func (e *Engine) SetViewDefault(ctx context.Context, a Actor, model, role, id st
 	if !sharedWithRole(v, role) {
 		return &ValidationError{Errors: []Issue{{Field: "view", Code: "not_shared_with_role", Message: "Bagikan tampilan ini ke peran " + role + " dulu sebelum menjadikannya bawaan."}}, Warnings: []Issue{}}
 	}
+	// a shared view is always traceable when saved; one stored before that rule is refused as a default too (§4.4)
+	if _, untraceable, err := e.filterRefs(m, v.Filter); v.Filter != "" && (err != nil || untraceable) {
+		return &ValidationError{Errors: []Issue{{Field: "view", Code: "filter_untraceable", Message: msgUntraceable}}, Warnings: []Issue{}}
+	}
 	if err := store.SetViewDefault(ctx, e.DB, a.Org, m.Name, role, v.ID, a.ID, e.Now()); err != nil {
 		return err
 	}
@@ -429,12 +449,13 @@ func (e *Engine) ClearViewDefault(ctx context.Context, a Actor, model, role stri
 	if err != nil {
 		return err
 	}
-	had, err := store.ClearViewDefault(ctx, e.DB, a.Org, m.Name, role)
+	id, err := store.ClearViewDefault(ctx, e.DB, a.Org, m.Name, role)
 	if err != nil {
 		return err
 	}
-	if had {
-		store.Audit(ctx, e.DB, a.Org, a.ID, "view.default_cleared", "view/"+m.Name, m.Name+": default of "+role+" cleared", map[string]any{"model": m.Name, "role": role})
+	if id != "" {
+		store.Audit(ctx, e.DB, a.Org, a.ID, "view.default_cleared", "view/"+id, m.Name+": default of "+role+" cleared",
+			map[string]any{"model": m.Name, "roles": []string{role}, "reason": "cleared"})
 	}
 	return nil
 }
@@ -477,6 +498,15 @@ func (e *Engine) auditView(ctx context.Context, a Actor, kind string, v store.Vi
 		summary = fmt.Sprintf("%s: %q no longer shared", v.Model, v.Name)
 	}
 	store.Audit(ctx, e.DB, a.Org, a.ID, kind, "view/"+v.ID, summary, map[string]any{"model": v.Model, "shared_with": v.SharedWith})
+}
+
+// auditDropped records the role defaults an unshare or a delete took with it (§5).
+func (e *Engine) auditDropped(ctx context.Context, a Actor, v store.View, roles []string, reason string) {
+	if len(roles) == 0 {
+		return
+	}
+	store.Audit(ctx, e.DB, a.Org, a.ID, "view.default_cleared", "view/"+v.ID, fmt.Sprintf("%s: default of %s cleared (view %s)", v.Model, strings.Join(roles, ", "), reason),
+		map[string]any{"model": v.Model, "roles": roles, "reason": reason})
 }
 
 // applyViewInput copies the keys sent in in onto v and checks their shape (lengths, sizes, kinds); field references
@@ -620,7 +650,7 @@ func (e *Engine) boardState(a Actor, m *meta.Model, name string) int {
 
 // viewRef is a field a view's filter reads: model's field, found at path (customer.credit_limit, items.qty).
 type viewRef struct {
-	model *meta.Model // nil when the field's model is unknown (the name is gone)
+	model *meta.Model
 	field string
 	path  string
 }
@@ -629,15 +659,23 @@ type viewRef struct {
 // over (nil when the range is not a table field).
 type viewBound map[string]*meta.Model
 
+// viewGlobals are the globals a filter may select members of (user.roles, org.pkp): never a record of the model.
+var viewGlobals = map[string]bool{"user": true, "device": true, "org": true, "tax": true}
+
 // filterRefs returns the fields a filter expression reads, in the order found: top-level names that are fields of m,
-// link.field on every hop, x.field on the loop variable of a macro over a table, index reads with a literal key,
-// and option('field', …). A name that is neither a field nor a kernel name comes back too (its model has no such
-// field: it is gone). An expression it cannot follow further (a value computed at run time) is still evaluated with
-// fields hidden from the viewer read as zero (contract 0027), so a missed reference never shows a value.
-func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
+// link.field on every hop, x.field on the loop variable of a macro over a table, items[i].field, index reads with a
+// literal key, and option('field', …). A name that is neither a field nor a kernel name comes back too (its model has
+// no such field: it is gone).
+//
+// untraceable is true when the expression reads a member it cannot follow to a field (§4.4): a member or a computed
+// key of a value built at run time ({'a': co}['a'].budget, [co][0].budget, (c ? co : co).budget, co['bud' + 'get']),
+// the loop variable of a macro over anything but a table field (lines.map(r, r).exists(x, x.cost > 1)), or a macro
+// over a record's keys. Such a filter is still evaluated with fields hidden from the viewer read as zero (contract
+// 0027), so it never shows a value; it may not be shared.
+func (e *Engine) filterRefs(m *meta.Model, src string) (refs []viewRef, untraceable bool, err error) {
 	p, err := cel.Compile(src)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	reg := e.Reg()
 	var out []viewRef
@@ -647,14 +685,18 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 		}
 		out = append(out, viewRef{model: mm, field: name, path: path})
 	}
-	// field is the field an expression names and the model it belongs to: a top-level name, x.f on a link or a
-	// table row variable, or x['f'] on one
 	var field func(x cel.Expr, b viewBound) (*meta.Model, string, string)
-	// recordOf is the model of a record-valued expression (a link, a row variable) and its path
+	var rowsOf func(x cel.Expr, b viewBound) *meta.Model
+	// recordOf is the model of a record-valued expression (a link, a table row variable, items[i]) and its path
 	recordOf := func(x cel.Expr, b viewBound) (*meta.Model, string) {
-		if id, ok := x.(*cel.Ident); ok {
-			if cm, ok := b[id.Name]; ok {
-				return cm, id.Name
+		switch n := x.(type) {
+		case *cel.Ident:
+			if cm, ok := b[n.Name]; ok {
+				return cm, n.Name
+			}
+		case *cel.Index:
+			if cm := rowsOf(n.X, b); cm != nil {
+				return cm, "[]"
 			}
 		}
 		mm, name, path := field(x, b)
@@ -694,8 +736,7 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 		}
 		return nil, "", ""
 	}
-	// rowsOf is the child model of a table-valued expression
-	rowsOf := func(x cel.Expr, b viewBound) *meta.Model {
+	rowsOf = func(x cel.Expr, b viewBound) *meta.Model {
 		mm, name, _ := field(x, b)
 		if mm == nil {
 			return nil
@@ -705,22 +746,44 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 		}
 		return nil
 	}
+	// global is a member chain rooted at a global (user.roles): its members are not record fields
+	var global func(x cel.Expr, b viewBound) bool
+	global = func(x cel.Expr, b viewBound) bool {
+		switch n := x.(type) {
+		case *cel.Ident:
+			_, isVar := b[n.Name]
+			return !isVar && viewGlobals[n.Name] && m.Field(n.Name) == nil
+		case *cel.Select:
+			return global(n.X, b)
+		}
+		return false
+	}
 	var walk func(x cel.Expr, b viewBound)
 	walk = func(x cel.Expr, b viewBound) {
 		switch n := x.(type) {
-		case *cel.Ident, *cel.Select, *cel.Has:
+		case *cel.Ident:
 			if mm, name, path := field(x, b); mm != nil {
 				member(mm, name, path)
 			}
-			switch n := x.(type) {
-			case *cel.Select:
-				walk(n.X, b)
-			case *cel.Has:
-				walk(n.X, b)
+		case *cel.Select:
+			if mm, name, path := field(x, b); mm != nil {
+				member(mm, name, path)
+			} else if !global(n.X, b) {
+				untraceable = true
 			}
+			walk(n.X, b)
+		case *cel.Has:
+			if mm, name, path := field(x, b); mm != nil {
+				member(mm, name, path)
+			} else if !global(n.X, b) {
+				untraceable = true
+			}
+			walk(n.X, b)
 		case *cel.Index:
 			if mm, name, path := field(x, b); mm != nil {
 				member(mm, name, path)
+			} else if rm, _ := recordOf(n.X, b); rm != nil {
+				untraceable = true // a record read with a key computed at run time
 			}
 			walk(n.X, b)
 			walk(n.I, b)
@@ -747,7 +810,11 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 				if l, ok := n.Args[0].(*cel.Lit); ok {
 					if f, ok := l.V.(string); ok {
 						member(m, f, f)
+					} else {
+						untraceable = true
 					}
+				} else {
+					untraceable = true
 				}
 			}
 			if n.Target != nil {
@@ -758,6 +825,9 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 			}
 		case *cel.Comp:
 			walk(n.Range, b)
+			if rm, _ := recordOf(n.Range, b); rm != nil {
+				untraceable = true // a macro over a record's keys
+			}
 			inner := viewBound{}
 			for k, v := range b {
 				inner[k] = v
@@ -772,7 +842,7 @@ func (e *Engine) filterRefs(m *meta.Model, src string) ([]viewRef, error) {
 		}
 	}
 	walk(p.Root, viewBound{})
-	return out, nil
+	return out, untraceable, nil
 }
 
 // rowsCEL compiles filter rows to CEL clauses joined with &&.
@@ -800,11 +870,40 @@ func rowsCEL(rows []FilterRow) string {
 	return strings.Join(parts, " && ")
 }
 
-// celLiteral writes a string, number or boolean as a CEL literal (strings single-quoted, \ and ' escaped).
+// celQuote is the one way a text becomes a CEL string literal: single-quoted, with \ and ' escaped, \n \r \t as
+// escapes and every other control character (C0, DEL, C1) and the line and paragraph separators as \uXXXX, so a
+// value can never end the literal or the line. Other characters are kept as they are (UTF-8).
+func celQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('\'')
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\'':
+			b.WriteString(`\'`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r >= 0x7f && r <= 0x9f || r == 0x2028 || r == 0x2029:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// celLiteral writes a string, number or boolean as a CEL literal.
 func celLiteral(v any) string {
 	switch x := v.(type) {
 	case string:
-		return "'" + strings.ReplaceAll(strings.ReplaceAll(x, `\`, `\\`), "'", `\'`) + "'"
+		return celQuote(x)
 	case bool:
 		return strconv.FormatBool(x)
 	case float64:
@@ -817,10 +916,13 @@ func celLiteral(v any) string {
 	return "''"
 }
 
-// scalar reports whether v is a value a filter row may compare with: a string, a finite number or a boolean.
+// scalar reports whether v is a value a filter row may compare with: a string of at most ViewMaxValue characters, a
+// finite number or a boolean.
 func scalar(v any) bool {
 	switch x := v.(type) {
-	case string, bool:
+	case string:
+		return utf8.RuneCountInString(x) <= ViewMaxValue
+	case bool:
 		return true
 	case float64:
 		return !math.IsNaN(x) && !math.IsInf(x, 0) && math.Abs(x) < 1e15
@@ -828,8 +930,11 @@ func scalar(v any) bool {
 	return false
 }
 
-// checkRows checks the shape of filter rows (ops and values) and returns the issues.
-func checkRows(rows []FilterRow) []Issue {
+var msgRowValue = fmt.Sprintf("Nilai filter harus teks (paling panjang %d karakter), angka atau ya/tidak.", ViewMaxValue)
+
+// checkRows checks the shape of filter rows (ops and values; contains only on a text field of m) and returns the
+// issues.
+func checkRows(m *meta.Model, rows []FilterRow) []Issue {
 	var issues []Issue
 	for i, r := range rows {
 		at := fmt.Sprintf("filter_rows[%d]", i)
@@ -846,69 +951,98 @@ func checkRows(rows []FilterRow) []Issue {
 			}
 			for _, v := range vals {
 				if !scalar(v) {
-					issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Nilai filter harus teks, angka atau ya/tidak."})
+					issues = append(issues, Issue{Field: at, Code: "bad_value", Message: msgRowValue})
 					break
 				}
 			}
 		case "contains":
-			if _, ok := r.Value.(string); !ok {
-				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Nilai filter \"berisi\" harus teks."})
+			s, ok := r.Value.(string)
+			if !ok || utf8.RuneCountInString(s) > ViewMaxValue {
+				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: fmt.Sprintf("Nilai filter \"berisi\" harus teks, paling panjang %d karakter.", ViewMaxValue)})
+			} else if f := m.Field(r.Field); f != nil && (f.IsNumeric() || f.Type == "check" || f.Type == "table") {
+				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Filter \"berisi\" hanya untuk kolom teks."})
 			}
 		default:
 			if !scalar(r.Value) {
-				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Nilai filter harus teks, angka atau ya/tidak."})
+				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: msgRowValue})
 			}
 		}
 	}
 	return issues
 }
 
-// checkView checks v's references as saved by a (§4.2): every field exists and a sees it. It returns the warnings
-// for the roles v is shared with that cannot use it.
-func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View) ([]Issue, error) {
+const (
+	msgColumnUnavailable = "Kolom ini tidak ada atau tidak bisa kamu lihat."
+	msgFilterUnavailable = "Filter memakai kolom yang tidak ada atau tidak bisa kamu lihat."
+	msgUntraceable       = "Filter tampilan tim harus menyebut setiap kolom secara langsung (mis. pelanggan.batas_kredit atau items.all(b, b.qty > 0)), tanpa kunci yang dihitung atau nilai bentukan. Simpan sebagai tampilan pribadi, atau tulis ulang filternya."
+)
+
+// checkView checks the keys of v that chk names, as saved by a (§4.2): every field exists and a sees it, and the
+// filter the view runs (rows and filter) compiles within ViewMaxFilter. A field that does not exist and one hidden
+// from a get the same code and words, and the words never name the field, so a save is no oracle for hidden field
+// names. A shared view's filter must be traceable (§4.4). It returns the warnings for the roles v is shared with that
+// cannot use it.
+func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View, chk viewCheck) ([]Issue, error) {
 	var issues []Issue
 	bad := func(field, code, msg string) { issues = append(issues, Issue{Field: field, Code: code, Message: msg}) }
-	state := func(key, name string, st int) {
-		switch st {
-		case refMissing:
-			bad(key, "unknown_field", "Kolom "+name+" tidak ada di daftar ini.")
-		case refHidden:
-			bad(key, "field_hidden", "Kolom "+name+" tidak bisa kamu lihat.")
+	state := func(key string, st int) {
+		if st != refOK {
+			bad(key, "unknown_field", msgColumnUnavailable)
 		}
 	}
-	for i, c := range v.Columns {
-		state(fmt.Sprintf("columns[%d]", i), c, e.columnState(a, m, c, false))
+	if chk.columns {
+		for i, c := range v.Columns {
+			state(fmt.Sprintf("columns[%d]", i), e.columnState(a, m, c, false))
+		}
 	}
-	if v.Sort != "" {
-		state("sort", strings.TrimPrefix(v.Sort, "-"), e.columnState(a, m, strings.TrimPrefix(v.Sort, "-"), false))
+	if chk.sort && v.Sort != "" {
+		state("sort", e.columnState(a, m, strings.TrimPrefix(v.Sort, "-"), false))
 	}
-	if v.GroupBy != "" {
-		state("group_by", v.GroupBy, e.groupState(a, m, v.GroupBy))
+	if chk.group && v.GroupBy != "" {
+		state("group_by", e.groupState(a, m, v.GroupBy))
 	}
-	if v.Board != "" {
-		state("board", v.Board, e.boardState(a, m, v.Board))
+	if chk.board && v.Board != "" {
+		state("board", e.boardState(a, m, v.Board))
 	}
 	rows := decodeRows(v.FilterRows)
-	issues = append(issues, checkRows(rows)...)
-	for i, r := range rows {
-		state(fmt.Sprintf("filter_rows[%d]", i), r.Field, e.columnState(a, m, r.Field, true))
+	if chk.rows {
+		issues = append(issues, checkRows(m, rows)...)
+		for i, r := range rows {
+			state(fmt.Sprintf("filter_rows[%d]", i), e.columnState(a, m, r.Field, true))
+		}
 	}
 	var refs []viewRef
+	var untraceable bool
 	if v.Filter != "" {
 		var err error
-		if refs, err = e.filterRefs(m, v.Filter); err != nil {
+		refs, untraceable, err = e.filterRefs(m, v.Filter)
+		if err != nil && chk.filter {
 			bad("filter", "bad_filter", "Filter tidak bisa dibaca: "+err.Error())
 		}
-		for _, r := range refs {
-			switch {
-			case r.model.Field(r.field) == nil:
-				bad("filter", "unknown_field", "Kolom "+r.path+" tidak ada.")
-			case e.FieldHidden(a, r.model, r.model.Field(r.field)):
-				bad("filter", "field_hidden", "Kolom "+r.path+" tidak bisa kamu lihat.")
+		if chk.filter {
+			for _, r := range refs {
+				if f := r.model.Field(r.field); f == nil || e.FieldHidden(a, r.model, f) {
+					bad("filter", "unknown_field", msgFilterUnavailable)
+					break
+				}
 			}
 		}
 	}
-	if len(v.SharedWith) > 0 {
+	if (chk.filter || chk.rows) && len(issues) == 0 {
+		eff := andCEL(rowsCEL(rows), v.Filter)
+		if utf8.RuneCountInString(eff) > ViewMaxFilter {
+			bad("filter", "too_long", fmt.Sprintf("Filter tampilan ini, baris filter termasuk, paling panjang %d karakter.", ViewMaxFilter))
+		} else if eff != "" {
+			if _, err := cel.Compile(eff); err != nil {
+				bad("filter", "bad_filter", "Filter tampilan ini tidak bisa dibaca.")
+			}
+		}
+	}
+	shared := len(v.SharedWith) > 0
+	if shared && (chk.filter || chk.share) && untraceable {
+		bad("filter", "filter_untraceable", msgUntraceable)
+	}
+	if shared && chk.share {
 		known := e.knownRoles()
 		for _, r := range v.SharedWith {
 			if r != viewEveryoneRole && !known[r] {
@@ -918,6 +1052,9 @@ func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View) ([]Issue, erro
 	}
 	if len(issues) > 0 {
 		return nil, &ValidationError{Errors: issues, Warnings: []Issue{}}
+	}
+	if !chk.filter && !chk.rows && !chk.share {
+		return nil, nil
 	}
 	return e.shareWarnings(a, m, v, rows, refs), nil
 }
@@ -980,20 +1117,21 @@ func (e *Engine) knownRoles() map[string]bool {
 	return out
 }
 
-// resolveView is v as a sees it (§4.2, §4.3).
+// resolveView is v as a sees it (§4.2–§4.4). A filter that reads a field hidden from a or gone, or (for anyone but its
+// author) a filter the reference check cannot follow, makes the view unusable for a with the same code and words;
+// only its author learns which fields are gone, and only when none is hidden from them. The filter text and rows are
+// shown when the view is usable, or to its author when nothing it reads is hidden from them.
 func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[string]string) ViewOut {
+	author := v.Owner == a.ID
 	out := ViewOut{ID: v.ID, Model: v.Model, Owner: v.Owner, Name: v.Name, ViewType: v.ViewType, Filter: v.Filter, PageSize: v.PageSize,
-		SharedWith: append([]string{}, v.SharedWith...), Mine: v.Owner == a.ID, CanEdit: canEditView(a, v), Usable: true,
-		Problems: []ViewProblem{}, DefaultFor: []string{}, Columns: []string{}, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
+		SharedWith: append([]string{}, v.SharedWith...), Mine: author, CanEdit: canEditView(a, v), Usable: true,
+		Problems: []ViewProblem{}, DefaultFor: []string{}, Columns: []string{}, FilterRows: []FilterRow{}, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 	if !contains(ViewTypes, out.ViewType) {
 		out.ViewType = "list"
 	}
-	gone := func(name, msg string) {
-		out.Problems = append(out.Problems, ViewProblem{Code: "field_missing", Field: name, Message: msg})
-	}
 	keep := func(name string, st int) bool {
-		if st == refMissing {
-			gone(name, "Kolom "+name+" sudah tidak ada, jadi tidak dipakai di tampilan ini.")
+		if st == refMissing && out.CanEdit { // whoever can fix it learns which column is gone
+			out.Problems = append(out.Problems, ViewProblem{Code: "column_missing", Field: name, Message: "Kolom " + name + " sudah tidak ada, jadi tidak dipakai di tampilan ini."})
 		}
 		return st == refOK
 	}
@@ -1011,54 +1149,63 @@ func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[
 	if v.Board != "" && keep(v.Board, e.boardState(a, m, v.Board)) {
 		out.Board = v.Board
 	}
-	stale := func(name string) {
-		out.Usable = false
-		out.Problems = append(out.Problems, ViewProblem{Code: "field_missing", Field: name, Message: "Kolom " + name + " sudah tidak ada. Ubah atau hapus tampilan ini."})
-	}
+	var missing []string
+	hidden, broken, opaque := false, false, false
 	rows := decodeRows(v.FilterRows)
-	if len(checkRows(rows)) > 0 {
-		out.Usable = false
-		out.Problems = append(out.Problems, ViewProblem{Code: "bad_filter", Message: "Filter tampilan ini tidak bisa dibaca. Ubah atau hapus tampilan ini."})
+	if len(checkRows(m, rows)) > 0 {
+		broken = true
 	}
 	for _, r := range rows {
 		switch e.columnState(a, m, r.Field, true) {
 		case refMissing:
-			stale(r.Field)
+			missing = append(missing, r.Field)
 		case refHidden:
-			out.hidden = true
+			hidden = true
 		}
 	}
 	if v.Filter != "" {
-		refs, err := e.filterRefs(m, v.Filter)
+		refs, untraceable, err := e.filterRefs(m, v.Filter)
 		if err != nil {
-			out.Usable = false
-			out.Problems = append(out.Problems, ViewProblem{Code: "bad_filter", Message: "Filter tampilan ini tidak bisa dibaca. Ubah atau hapus tampilan ini."})
+			broken = true
 		}
+		opaque = untraceable && !author
 		for _, r := range refs {
 			f := r.model.Field(r.field)
 			switch {
 			case f == nil:
-				stale(r.path)
+				missing = append(missing, r.path)
 			case e.FieldHidden(a, r.model, f):
-				out.hidden = true
+				hidden = true
 			}
 		}
 	}
-	if out.hidden {
-		out.Usable = false
-		out.Problems = append(out.Problems, ViewProblem{Code: "field_hidden", Message: msgViewHidden})
+	if !broken && !hidden && !opaque && len(missing) == 0 {
+		eff := andCEL(rowsCEL(rows), v.Filter)
+		if _, err := cel.Compile(eff); eff != "" && err != nil {
+			broken = true
+		}
 	}
-	if out.Usable {
+	switch {
+	case hidden || opaque || len(missing) > 0 && !author:
+		out.Usable = false
+		out.Problems = append(out.Problems, ViewProblem{Code: "field_unavailable", Message: msgViewUnavailable})
+	case len(missing) > 0:
+		out.Usable = false
+		for _, f := range missing {
+			out.Problems = append(out.Problems, ViewProblem{Code: "field_missing", Field: f, Message: "Kolom " + f + " sudah tidak ada. Ubah atau hapus tampilan ini."})
+		}
+	case broken:
+		out.Usable = false
+		out.Problems = append(out.Problems, ViewProblem{Code: "bad_filter", Message: "Filter tampilan ini tidak bisa dibaca. Ubah atau hapus tampilan ini."})
+	}
+	switch {
+	case out.Usable:
 		out.FilterRows = rows
 		out.effective = andCEL(rowsCEL(rows), v.Filter)
-	} else {
-		// the viewer learns that the view exists, not what it tests (§4.2); a stale view's owner still sees it to fix
-		out.FilterRows = []FilterRow{}
-		if out.hidden {
-			out.Filter = ""
-		} else {
-			out.FilterRows = rows
-		}
+	case author && !hidden:
+		out.FilterRows = rows // its author fixes it
+	default:
+		out.Filter = "" // the viewer learns that the view exists, not what it tests
 	}
 	for role, id := range defaults {
 		if id == v.ID {

@@ -395,6 +395,10 @@ func (s *Server) writeMember(ctx context.Context, tx *pg.Tx, org string, in memb
 		if _, err := tx.Exec(ctx, "update rk_tours set email = $1 where email = $2", email, targetEmail); err != nil {
 			return 0, false, err
 		}
+		// and so do their saved views and the role defaults they set (contract 0102 §2); accountOnlyHere above: this org only
+		if err := store.MoveViewOwner(ctx, tx, org, targetEmail, email); err != nil {
+			return 0, false, err
+		}
 	}
 	outlets := []string{}
 	switch {

@@ -555,3 +555,39 @@ alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;
 create policy rk_org on rk_portal_links using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- login protection (contract 0099 §3, §7): failures and locks per key, made from what the caller typed (never from
+-- whether the account exists): p:<sha256 email>|<address> (pair), i:<address> (address, IPv6 by /64), a:<sha256 email>
+-- (account). In no backup archive; rows untouched for 2 days are pruned by rangka serve.
+create table if not exists rk_auth_throttle (
+  key          text primary key,
+  fails        int not null default 0,
+  last_fail_at timestamptz,
+  locked_until timestamptz,
+  locks        int not null default 0,          -- locks since the key last cleared: each doubles the next one
+  last_lock_at timestamptz
+);
+create index if not exists rk_auth_throttle_touched on rk_auth_throttle (greatest(last_fail_at, last_lock_at));
+-- two-factor sign-in (contract 0100 §3, §10): one TOTP secret per account, sealed under the _kernel data key of
+-- rk_org_keys (key_id = its dek_id; '' = stored unsealed by a kernel without a KEK). confirmed_at is null while the
+-- enrolment waits for its first code. last_step is the last accepted 30-second step: a code works once.
+create table if not exists rk_two_factor (
+  user_id      bigint primary key references rk_users(id) on delete cascade,
+  secret       bytea not null,
+  nonce        bytea not null default '\x',
+  key_id       text not null default '',
+  confirmed_at timestamptz,
+  last_step    bigint not null default 0,
+  created_at   timestamptz not null default now()
+);
+-- recovery codes (contract 0100 §5): sha256 of each code; used_at set when it is used (once)
+create table if not exists rk_two_factor_recovery (
+  user_id   bigint not null references rk_users(id) on delete cascade,
+  code_hash text not null,
+  used_at   timestamptz,
+  primary key (user_id, code_hash)
+);
+-- a session waiting for its second step (contract 0100 §4): stage two_factor or enrol ('' = full); two_factor is true
+-- on a full session that passed one; tries counts wrong codes in a pending session (the 5th ends it)
+alter table rk_sessions add column if not exists stage text not null default '';
+alter table rk_sessions add column if not exists two_factor boolean not null default false;
+alter table rk_sessions add column if not exists tries int not null default 0;

@@ -26,6 +26,7 @@ fields:
   - {name: produk_name, type: data, label: {id: Nama}}
   - {name: price, type: currency, label: {id: Harga}}
   - {name: cost, type: currency, label: {id: Modal}, hidden_for: [sales_rep]}
+  - {name: cost_note, type: text, label: {id: Catatan modal}, hidden_for: [sales_rep]}
   - {name: pin, type: data, label: {id: PIN kasir}, track_changes: false}
   - {name: notes, type: text, label: {id: Catatan}}
   - {name: margin, type: currency, label: {id: Margin}, compute: price - cost}
@@ -327,6 +328,16 @@ func TestRecordHistoryMasking(t *testing.T) {
 	if len(bv[0].Tables) != 1 || bv[0].Tables[0].Rows[0].Op != "changed" {
 		t.Fatalf("manager sees the row's cost change: %+v", bv[0].Tables)
 	}
+	// a cut in a hidden field is not told to the rep; a visible change in the same version still shows
+	if _, err := e.Update(ctx, owner, "produk", name, map[string]any{"price": 9500, "cost_note": strings.Repeat("m", 6000)}); err != nil {
+		t.Fatal(err)
+	}
+	if v := historyPage(t, e, rep, "produk", name)[0]; v.Truncated || fieldOf(v, "price") == nil || fieldOf(v, "cost_note") != nil {
+		t.Fatalf("rep: %+v", v)
+	}
+	if v := historyPage(t, e, owner, "produk", name)[0]; !v.Truncated || fieldOf(v, "cost_note") == nil {
+		t.Fatalf("owner: %+v", v)
+	}
 	// the read rule's if: is evaluated on the record now: renamed to Rahasia, the rep cannot open its history
 	if _, err := e.Update(ctx, owner, "produk", name, map[string]any{"produk_name": "Rahasia"}); err != nil {
 		t.Fatal(err)
@@ -345,7 +356,7 @@ func TestRecordHistoryMasking(t *testing.T) {
 	}
 	cur, _ := strconv.ParseInt(*p1.Next, 10, 64)
 	p2, err := e.Versions(ctx, owner, "produk", name, cur, 10)
-	if err != nil || len(p2.Data) != 3 || p2.Next != nil || p2.Data[2].Op != "created" {
+	if err != nil || len(p2.Data) != 4 || p2.Next != nil || p2.Data[3].Op != "created" {
 		t.Fatalf("page 2: %+v %v", p2, err)
 	}
 }

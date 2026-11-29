@@ -6,8 +6,11 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+
+	"golang.org/x/net/idna"
 )
 
 // corsOrigins are the browser origins that may call the kernel with credentials: the kernel's own origin (the
@@ -54,12 +57,29 @@ func normOrigin(raw string) (string, bool) {
 	if err != nil || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return "", false
 	}
-	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
 	if (scheme != "http" && scheme != "https") || host == "" {
 		return "", false
 	}
-	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-		port = ""
+	// browsers send an internationalised host as punycode
+	if !isASCII(host) {
+		a, err := idna.Lookup.ToASCII(host)
+		if err != nil || a == "" {
+			return "", false
+		}
+		host = strings.ToLower(a)
+	}
+	port := ""
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", false
+		}
+		if !(scheme == "http" && n == 80) && !(scheme == "https" && n == 443) {
+			port = strconv.Itoa(n)
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return "", false
 	}
 	if port == "" && strings.Contains(host, ":") { // IPv6 literal
 		return scheme + "://[" + host + "]", true
@@ -68,6 +88,15 @@ func normOrigin(raw string) (string, bool) {
 		return scheme + "://" + host, true
 	}
 	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // issuerOrigin is the origin of auth.issuer, which may carry a path; "" when it is not an http(s) URL.
@@ -115,10 +144,14 @@ func publicOAuthPath(p string) bool {
 // either way, only its answer is hidden.
 func (s *Server) cors(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Auth != nil && s.Auth.DevOpen && !s.devOpenHost(r.Host) {
+			writeError(w, http.StatusForbidden, "host_not_allowed", "a --dev-open kernel answers only on localhost, a loopback address or the auth.issuer host")
+			return
+		}
 		o := r.Header.Get("Origin")
 		preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
 		switch {
-		case publicOAuthPath(r.URL.Path):
+		case publicOAuthPath(r.URL.EscapedPath()):
 			w.Header().Add("Vary", "Origin")
 			if o != "" {
 				w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -129,7 +162,7 @@ func (s *Server) cors(h http.Handler) http.Handler {
 					return
 				}
 			}
-		case corsPath(r.URL.Path):
+		case corsPath(r.URL.EscapedPath()):
 			w.Header().Add("Vary", "Origin")
 			if o != "" && s.originAllowed(o) {
 				w.Header().Set("Access-Control-Allow-Origin", o)
@@ -173,7 +206,8 @@ func (s *Server) sameOriginWrite(r *http.Request) bool {
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		return true
 	}
-	p := r.URL.Path
+	// the escaped path, as the mux routes it: "/p%2Fx" is one segment there, not a portal route
+	p := r.URL.EscapedPath()
 	if strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/_rangka/") || p == "/oauth/token" {
 		return true
 	}
@@ -226,4 +260,25 @@ func (s *Server) requestHostOrigin(r *http.Request, o string) bool {
 	}
 	first, _, _ := strings.Cut(fwd, ",")
 	return same(first)
+}
+
+// devOpenHost reports whether a --dev-open kernel answers a request sent to host (the Host header): localhost,
+// *.localhost, a loopback address or the host of auth.issuer. Any other name could be a DNS-rebinding domain
+// pointed at this machine, whose page is same-origin to itself and would act as the owner without a credential.
+func (s *Server) devOpenHost(host string) bool {
+	h := host
+	if hh, _, err := net.SplitHostPort(host); err == nil {
+		h = hh
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if a, err := netip.ParseAddr(h); err == nil && a.Unmap().IsLoopback() {
+		return true
+	}
+	if u, err := url.Parse(strings.TrimSpace(s.Auth.Issuer)); err == nil && u.Hostname() != "" {
+		return strings.EqualFold(u.Hostname(), h)
+	}
+	return false
 }

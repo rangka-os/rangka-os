@@ -115,3 +115,10 @@ test("historyEntries: a version too large to keep its rows says how many changed
   assert.deepStrictEqual(plain(A.historyEntries(v, MODELS, "penjualan").rows),
     [{ title: "Barang · 10000 baris ditambah (rinciannya terlalu besar untuk disimpan)", op: "counts" }]);
 });
+
+test("historyView: an empty page with next offers more, never the empty state", () => {
+  assert.strictEqual(A.historyView(null, null), "loading");
+  assert.strictEqual(A.historyView([], null), "empty");
+  assert.strictEqual(A.historyView([], "17613"), "more");
+  assert.strictEqual(A.historyView([{ id: "1" }], "1"), "list");
+});

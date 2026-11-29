@@ -16,6 +16,7 @@ func TestCommentBodyAndPlain(t *testing.T) {
 		"a\x00b\x07c\td e":          "abc\tde",
 		"bad \xff utf8":             "bad  utf8",
 		"<script>alert(1)</script>": "<script>alert(1)</script>",
+		"cek \u202Egnp.exe\u202C \u2066x\u2069 a\u200Bb\uFEFF \U0001F468\u200D\U0001F373": "cek gnp.exe x ab \U0001F468\u200D\U0001F373",
 	} {
 		if got := NormalizeCommentBody(in); got != want {
 			t.Errorf("NormalizeCommentBody(%q) = %q, want %q", in, got, want)
@@ -35,6 +36,28 @@ func TestCommentBodyAndPlain(t *testing.T) {
 		if got := CommentPlain(in, 140); got != want {
 			t.Errorf("CommentPlain(%q) = %q, want %q", in, got, want)
 		}
+	}
+	for in, want := range map[string]string{
+		"buka https://evil.example/login?x=1 atau www.evil.example dan mailto:a@b.id [klik](https://x.id)": "buka [tautan] atau [tautan] dan [tautan] klik",
+		"**penting** ftp://x.y/z": "penting [tautan]",
+	} {
+		if got := CommentPlainNoLinks(in, 140); got != want {
+			t.Errorf("CommentPlainNoLinks(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := NoticePlain("Ri\u202Ena \u200Bx", 80); got != "Rina x" {
+		t.Errorf("NoticePlain drops format characters: %q", got)
+	}
+	for full, want := range map[string]string{"  ": "Anggota #7", "\u202E\u200B": "Anggota #7", "Rina\u2066": "Rina"} {
+		if got := commentName(full, 7); got != want {
+			t.Errorf("commentName(%q) = %q, want %q", full, got, want)
+		}
+	}
+	if _, err := precheckCommentBody(strings.Repeat("@[x](user:1) ", 21)); err == nil || !strings.Contains(err.Error(), "paling banyak") {
+		t.Errorf("21 mention tokens: %v", err)
+	}
+	if _, err := precheckCommentBody(strings.Repeat("a", 20000)); err == nil {
+		t.Error("an oversize body passes the precheck")
 	}
 	if ids := commentMentionIDs("@[a](user:3) @[b](user:5) @[c](user:3) @[d](user:x) @[e](user:1234567890123456789)"); len(ids) != 2 || ids[0] != 3 || ids[1] != 5 {
 		t.Errorf("mention ids: %v", ids)

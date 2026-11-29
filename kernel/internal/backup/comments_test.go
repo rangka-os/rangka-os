@@ -25,6 +25,9 @@ func (s *source) comments(t *testing.T, org string) {
 			t.Fatal(err)
 		}
 	}
+	if err := store.SetCommentNotified(ctx, s.db, org, "cmt_"+org+"_a", []int64{7}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.TombstoneComment(ctx, s.db, org, "cmt_"+org+"_b", "ceo@saga.co.id", fixedNow()); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +50,7 @@ func TestCommentsRoundTrip(t *testing.T) {
 		}
 		a, b := cs[1], cs[0] // newest first
 		if a.ID != "cmt_"+org+"_a" || a.Author != "pergi@"+org+".test" || a.Body != "@[Budi](user:7) cek **stok**" || len(a.Mentions) != 1 ||
-			a.Mentions[0] != 7 || a.Deleted || !a.CreatedAt.Equal(fixedNow()) {
+			a.Mentions[0] != 7 || len(a.Notified) != 1 || a.Deleted || !a.CreatedAt.Equal(fixedNow()) {
 			t.Errorf("%s: restored comment %+v", org, a)
 		}
 		if b.AuthorKind != "assistant" || !b.Deleted || b.Body != "" || b.DeletedBy != "ceo@saga.co.id" {

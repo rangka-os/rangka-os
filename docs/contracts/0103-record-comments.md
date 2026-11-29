@@ -31,6 +31,7 @@ create table rk_comments (
   author_kind text not null default 'user',     -- user | assistant | system
   body        text not null default '',         -- the markdown subset of §3; '' once deleted
   mentions    bigint[] not null default '{}',   -- rk_users ids of the members the body mentions
+  notified    bigint[] not null default '{}',   -- every member ever told about this comment; only grows (§5)
   created_at  timestamptz not null default now(),
   edited_at   timestamptz,                      -- the last edit; null = never edited
   deleted     boolean not null default false,   -- a tombstone (§4)
@@ -49,7 +50,9 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
   user ids but is not called `user_id`, so it does not narrow archives.
 - **Author kinds.** `user`: a person, by session or token. `assistant`: the embedded assistant (auth `Via ai`) writing
   for the person it acts for; `author` is that person, so their own rights apply and the comment shows as the
-  assistant's. `system`: kernel-internal actors; no route writes it yet (reserved for flows, #352).
+  assistant's. `system`: kernel-internal actors; no route writes it yet (reserved for flows, #352). An external MCP
+  client signed in through OIDC (an AI tool the person connected) writes as `user`: the person chose to act through
+  it, and only the embedded assistant runs on text the person did not write.
 
 ### 2. Permissions
 
@@ -72,8 +75,13 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
 
 ### 3. The body
 
-- **Size:** 1 to 4,000 characters after trimming (422 `required`, `too_long`). Carriage returns become `\n`; other
-  control characters except `\n` and `\t` are removed. NUL is removed.
+- **Size:** 1 to 4,000 characters after trimming (422 `required`, `too_long`), counted before mentions are relabelled,
+  and checked before any lock is taken or any mention is resolved. A request body over 64 KB is 413 `too_long` unread.
+  At most 20 mention tokens (repeats included) and 10 distinct members (422 `too_many_mentions`).
+- **Characters.** Carriage returns become `\n`; other control characters except `\n` and `\t` are removed, NUL
+  included. Hidden format characters (Unicode `Cf`: bidi embeddings, overrides and isolates, zero-width spaces and
+  marks, the BOM) are removed from bodies, names and notice texts, so they cannot disguise a link text or a name; the
+  zero-width joiner of emoji sequences stays. The web app strips them again when it draws an older body.
 - **The markdown subset** the web app renders: `**bold**`, `*italic*` or `_italic_`, `` `code` ``, `[text](url)`,
   bulleted (`- `, `* `) and numbered (`1. `) lists, paragraphs and line breaks, and mentions. Anything else (headings,
   tables, images, quotes, raw HTML) is shown as the text it is.
@@ -83,8 +91,8 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
 - **No unfurling.** The kernel never fetches a link in a comment (no previews, no SSRF surface), and neither does the
   web app.
 - **Mentions** are written `@[Label](user:<id>)`, where `<id>` is the member's `rk_users` id. The kernel replaces every
-  label with the member's current name (their full name, else the part of the e-mail before `@`) when it saves, so a
-  label cannot claim to be someone else. The web app's composer shows `@Name` and writes the token for the members
+  label with the member's current name (their full name, else "Anggota #<id>"; never any part of an e-mail) when it
+  saves, so a label cannot claim to be someone else. The web app's composer shows `@Name` and writes the token for the members
   picked from the list (§6).
 
 ### 4. Editing and deleting
@@ -99,30 +107,46 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
 
 ### 5. Mentions and notices
 
-- **Resolution.** Every `user:<id>` in a body must be a member of the organisation. An id that is not (no such user, or
-  a user of another organisation) is refused with one message for both, 422 `mention_unknown` "Orang yang disebut
-  tidak ada di tim ini.", so nobody learns whether a user exists elsewhere.
-- **Read access at mention time.** A member who may not read the record (role permission, `if:`, row scope) is refused:
-  422 `mention_no_access` "<Name> tidak bisa membuka <record>, jadi tidak bisa disebut." The comment is not saved. The
-  name is shown because the author picked a member of their own team.
+- **Resolution.** Every `user:<id>` in a body must be a member of the organisation who may read the record at mention
+  time (role permission, `if:`, row scope). Anything else (no such user, a user of another organisation, a member
+  who may not read the record) is refused with one answer that names nobody, 422 `mention_refused` "Ada orang yang
+  disebut yang tidak bisa membuka <record> atau tidak ada di tim ini. Pilih orang dari daftar saat mengetik @." The
+  comment is not saved. A member who may not read the record is never in the caller's picker for it, so naming them
+  would tell the caller something they could not see; nobody learns whether a user exists elsewhere.
 - **No role or everyone mentions.** `@semua` or a role would tell many people at once and bypass the per-person read
   check that makes a mention safe; a flow's `notify` step (0066) is the tool for telling a role.
-- **Rate limits.** At most 10 distinct members per comment (422 `too_many_mentions`). At most 50 mentions per author per
-  rolling hour, counted from the author's comments created in that hour, tombstones included (429 `mention_rate`).
-- **The notice.** Each newly mentioned member (other than the author) gets one notice of the built-in kind
-  `kernel.comment.mentioned` through 0066:
-  - id `kernel.comment.mentioned:<comment id>:<user id>`, so an edit tells only members it adds, and a member removed
-    and added again is not told twice;
+- **Told once per comment.** `notified` holds every member a notice about the comment was written for; it only grows.
+  A write tells the mentioned members not in it (and never the author); removing a mention and adding it back tells
+  nobody again and takes no notice slot.
+- **Rate limits** (counted in notices sent, i.e. the `notified` sets of comments created in the last hour, tombstones
+  included, so neither an edit nor a delete resets them):
+  - at most 50 per author per rolling hour (429 `mention_rate`);
+  - at most 5 per organisation per rolling hour for the assistant's comments (429 `mention_rate`), on top of the
+    author's 50;
+  - each count runs under a transaction-level advisory lock (per author; per organisation for the assistant;
+    contract 0040 allows no session locks), so concurrent writes are counted one after another.
+- **The notice.** Each member to tell gets one notice of the built-in kind `kernel.comment.mentioned` through 0066:
+  - id `kernel.comment.mentioned:<comment id>:<user id>`;
   - severity `info`; to `emails: [<member>]`; record = the comment's record, so 0066 §4.1 checks read access again
     when it writes the row;
-  - title "<author> menyebutmu di <record>" (for the assistant: "Asisten untuk <author> menyebutmu di <record>"), text: the
-    comment as plain text, markup removed, cut to 140 characters. Nothing else from the record: no field values;
+  - title "<author> menyebutmu di <record>"; text: the comment as plain text, markup removed, cut to 140 characters.
+    Nothing else from the record: no field values;
   - link `/app/#/r/<model>/<record>`; data `{model, name, comment}`;
   - **mail** goes out per the recipient's notice choices (Pengaturan › Notifikasi). The kind's default is **on**: a
-    mention is addressed to one person. With a host configured, the host mails per its own preferences (0066 §4.2).
+    mention is addressed to one person. With a host configured, the host mails per its own preferences (0066 §4.2);
   - **WhatsApp** is not sent by the kernel (0066 "Not in this contract"). A host that forwards notices to WhatsApp does
     so for this kind like any other.
-  - the 60 notices per minute and organisation cap (0066 §3) applies.
+- **The assistant's mentions** (author kind `assistant`) are inbox only: never mailed, whatever the recipient chose,
+  and never posted to the host (which would mail them). The title says so: "Asisten (atas nama <author>) menyebutmu di
+  <record>", and every address in the excerpt (`scheme://…`, `www.…`, `mailto:…`) becomes "[tautan]". Text the
+  assistant reads (a customer's note, a received mail) can steer it, so its reach is the inbox of people who may
+  already open the record, five times an hour. The MCP layer has no confirm step to borrow (only `rangka_approve`
+  needs a person, and it decides, it does not confirm); a later contract may turn an assistant's mention into a
+  proposal the person confirms.
+- **A budget of their own.** Mention notices count against a per-organisation budget of 30 per minute, separate from
+  the 60 of every other notice (0066 §3 as amended): a mention flood never drops an approval request. Past the budget
+  the mention is dropped and counted (`notice.dropped`); the member is not added to `notified`, so a later edit can
+  still tell them.
 - 0066 §4.1 said "No tool can create a notice". A mention in `rangka_comment_add` (§8) is the one way an MCP call
   raises one, under every rule above.
 
@@ -162,10 +186,10 @@ Session or token of a person (`/api/v1`). A `members:write` or `secrets:host` to
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before` for older comments, null at the end. `limit` 1–200 |
-| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long`, `mention_unknown`, `mention_no_access`, `too_many_mentions`; 429 `mention_rate` |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long`, `mention_refused`, `too_many_mentions`; 413 `too_long` (request over 64 KB); 429 `mention_rate` |
 | PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
 | DELETE | `/r/{model}/{name}/comments/{id}` | 204. 403 `not_author`, 409 `edit_window_passed` |
-| GET | `/r/{model}/{name}/comments/mentionable` | `?q=` → `{data: [{id, name}]}`: the members who may read the record, at most 20, the caller included; names only, never e-mails |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, by name, `limit` 1–50, the caller included; `next` is the next offset, null at the end. Names only, never e-mails |
 
 A comment:
 
@@ -199,7 +223,8 @@ person, in the app, within 15 minutes, or by the owner.
   pages. Each comment: initials, name, "Asisten" beside an assistant's comment, the time ("baru saja", "5 mnt lalu",
   "14.05", "27 Okt"), "(diubah)" when edited, and the body drawn as §3 says. A tombstone reads "Komentar ini dihapus".
 - **Composer:** a text area ("Tulis komentar… ketik @ untuk menyebut orang") and "Kirim". Typing `@` opens a list of the
-  members who may read the record (`…/mentionable`), filtered as the person types; arrow keys, Enter and Escape work;
+  members who may read the record; each query goes to `…/mentionable?q=` (debounced, the newest answer wins), so
+  every reader can be found however many there are; the list opens above the box; arrow keys, Enter and Escape work;
   picking one writes `@Name` and remembers the pick. On send, every remembered `@Name` still in the text becomes the
   token of §3. Ctrl/⌘+Enter sends. A hint under the box names the markup: "**tebal**, *miring*, `kode`, - daftar".
 - **Edit / Hapus** show on a comment while `can_edit` / `can_delete`; Hapus asks first ("Hapus komentar ini?").

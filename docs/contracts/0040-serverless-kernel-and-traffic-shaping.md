@@ -108,7 +108,8 @@ Many instances can serve one business at once.
   5 minutes without input.
 
 ### 5. Database connections
-- In request-only mode the pool defaults to 2 connections (`RANGKA_DB_POOL`), closes idle connections after 60 s,
+- In request-only mode the pool defaults to 3 connections (`RANGKA_DB_POOL`: one for a tick's lock, two for work; 2
+  works too, the tick's chores need one connection at a time), closes idle connections after 60 s,
   and sets `application_name = 'rangka-request-only'`.
 - No connection proxy is required. The kernel must still work behind one (RDS Proxy, PgBouncer in transaction mode).
   Today `rangka.org` is a session setting, which makes a proxy pin connections. With `RANGKA_DB_TX_SCOPE=1` the

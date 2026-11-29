@@ -52,14 +52,24 @@ loads tables in foreign-key order, and a reference to a session row broke restor
 - **Online upgrade.** A volatile default would rewrite each existing table under an exclusive lock, so the migration
   step adds the column nullable and then sets the default for new rows only (both instant; the step is `medium` risk
   with a note). The existing rows are filled outside the migration: `rangka serve` at start and every minute, the tick
-  of a request-only kernel within its budget, and `rangka migrate` after it migrates, 5,000 rows per statement, each in
-  its own transaction, so a restart goes on where it stopped. Rows a writer holds are skipped (`for update skip
-  locked`) and taken by a later batch. One process backfills at a time (an advisory lock; the others skip the run).
+  of a request-only kernel within its budget, and `rangka migrate` and a restore after their work, in runs of at most
+  30 seconds (looped up to an hour for `rangka migrate`, ten minutes for a restore; serve finishes the rest).
+- **One connection, no snapshot.** A run first asks the catalog whether any document table still has a nullable
+  `_rid` (one cheap query; nothing else happens when none does). Otherwise it takes one pooled connection, a
+  session advisory lock on it (`hashtextextended('rk_rid_backfill', 101)`: one process backfills at a time, the others
+  skip the run), and does all its work on that connection in short transactions, so it never needs a second connection
+  (a request-only pool of 2 is enough) and holds no snapshot between statements (vacuum keeps working). The lock is
+  released when the run ends; a connection whose unlock fails is closed, never returned to the pool.
+- **Batches** of 1,000 rows per statement, each its own transaction, so a restart goes on where it stopped. Rows a
+  writer holds are skipped (`for update skip locked`) and taken by a later batch; a writer that needs a row of a running
+  batch waits for that batch only (about 0.1–0.3 s at 1,000 rows on 2M rows; 0.5–0.8 s at 5,000). A table whose last
+  rows stay held gets 1.5 s, then the run goes on to the next table and comes back on a later run.
 - **Tightening.** A table counts as filled only when no row is left without a uid (checked after a batch fills
   nothing). Its column is then made `not null` through a check added `not valid` and validated, then dropped. Each of
   these steps runs with `lock_timeout = 2s`, so it never queues the table behind a long reader (a backup's snapshot, a
-  report); on a timeout, or any failure, the check is dropped at once and the table waits for the next run. A failed
-  run never leaves a constraint that refuses writes.
+  report); on a timeout the table waits for the next run. When the add step fails it rolls back whole (nothing to
+  drop); when a later step fails the check is dropped at once. A check an earlier run left behind (validated or not) is
+  replaced in the add step's own transaction. A failed run never leaves a constraint that refuses writes.
 - **Engine writes** never depend on the backfill: `store.Update` sets `_rid = coalesce(_rid, gen_random_uuid())` with
   every save of a document.
 - **Disk.** The backfill writes every old row once, so a table needs room for about twice its size until vacuum reuses
@@ -203,8 +213,10 @@ than 64 KiB of hidden values in one save; accepted.
 - **Bounded reads.** One request reads at most 2,000 versions and 2 MiB of stored history, each version charged 256
   bytes on top of its size (50 versions per query, so at most 40 queries); when it stops early it answers what it has
   and `next`, even with no version the caller may see, so many versions hidden from the caller cannot make one request
-  heavy. The web tab then offers "Muat lebih lama" without the empty-state text. The query has two shapes, the first
-  page without a cursor and later pages with `id < $cursor`, so both seek the `(org_id, rid, id desc)` index.
+  heavy. The web tab then offers "Muat lebih lama" without the empty-state text. The query's plan does not depend on
+  statistics: equality on `org_id` and `rid` (the leading columns of `(org_id, rid, id desc)`), `order by id desc`,
+  `id < $cursor` only on later pages, and no other indexed column in the `where` (the model is checked on the rows), so
+  even a table autovacuum has not analyzed yet seeks that index.
 - **Paging.** Newest first. `?limit=` 1 to 100 (default 50) and `?before=<id>` (the `next` of the previous page).
   `id` and the cursor are the installation-wide sequence of `rk_record_versions` (m6): their increments say roughly how
   much the whole installation writes, and a gap can mean a version left out. Accepted: no values or names leak, and a

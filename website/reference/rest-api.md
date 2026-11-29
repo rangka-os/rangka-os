@@ -375,7 +375,48 @@ data: {}
 
 `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (user with outlets, every org membership, the current org),
 `POST /auth/org {"org": "<id>"}` (switch a browser session to another org of the user; tokens have a fixed org: 400
-`org_fixed`; a password session into an org whose `auth.password` refuses this member's password: 403 `password_disabled`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
+`org_fixed`; a password session into an org whose `auth.password` refuses this member's password: 403 `password_disabled`;
+a password session without the second step into an org where the role must use two-factor: 403 `two_factor_required`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
+
+### Password policy and login protection
+
+[Contract 0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md).
+Every password try (`POST /auth/login`, the OAuth form, a second-step code, a wrong current password) is counted in
+Postgres under three keys made from the typed email and the client address: the pair (delays after 3 failures, locked at
+the 5th), the address (30 failures in 15 minutes) and the account (10 failures, from at least two addresses). Locks last
+15 minutes and double up to 4 hours. A refused try answers **`429 too_many_attempts`** with `Retry-After`, the same for an
+unknown email and a real one. A browser that finished a full sign-in keeps `rk_known` (180 days) and skips the account
+lock. A password that is set (`POST /auth/link`, `POST /api/v1/me/password`) needs `auth.password_min_length` characters
+(default 12; `422 weak_password`) and, with `auth.breached_passwords`, is checked against known leaks (`422
+breached_password`; the online check sends only 5 hex characters of the SHA-1 and fails open). `GET /auth/providers`
+adds `password_min_length`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/v1/me/password` | `{current, password}` from a browser session → `204`; ends every other session of the account. `401 bad_login`, `409 no_password` (upstream only), `422 weak_password`, `422 breached_password`, `429 too_many_attempts` |
+| DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked` |
+
+### Two-factor sign-in
+
+[Contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md). TOTP (RFC 6238,
+SHA-1, 6 digits, 30 s, ±1 step), enforced by `system.rk` `auth.two_factor` (`off`, `optional`, `owners` (default),
+`everyone`) and `auth.two_factor_roles`. A password sign-in that needs the second step answers `200 {"step":
+"two_factor"}` or `200 {"step": "two_factor_enrol"}` and sets a pending `rk_session` (10 minutes) that only the routes
+below accept; every other route treats it as no session.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`. A code works once |
+| POST | `/auth/two-factor/enrol` | `{password?}` (the password only from a full session) → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
+| POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid` |
+| GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {min_length, can_change, breached_check}}` |
+| DELETE | `/api/v1/me/two-factor` | `{code}` → `204`; `403 two_factor_required` when the person must use it |
+| POST | `/api/v1/me/two-factor/recovery-codes` | `{code}` → `{recovery_codes}`; the old codes stop working |
+| DELETE | `/api/v1/members/{user_id}/two-factor` | An owner resets a member (not themselves) → `204`, ends the member's sessions, audited `auth.two_factor_reset`, notice `kernel.auth.two_factor_reset` to the member. `403 two_factor_reset_elsewhere` when the account belongs to an organisation where the caller is not an owner |
+
+`GET /api/v1/orgs/{id}/members` and `GET /api/v1/team` report `two_factor` (a confirmed enrolment) and `locked`;
+`/system/status` `capabilities.auth` adds `two_factor`, `two_factor_roles`, `password_min_length` and
+`breached_passwords: {online, list}`.
 
 ## Browsers and CORS
 

@@ -525,6 +525,23 @@ create table if not exists rk_notice_rate (
   audited boolean not null default false,
   primary key (org_id, minute)
 );
+-- (rk_notice_rate is no longer written: slots moved to rk_notice_slots; kept so older archives restore.)
+-- the per-minute caps (§3 as amended by 0103 §5): one row per notice event, written in the emitting transaction (no
+-- second connection, no row lock shared with other writers; a rolled-back unit gives its slot back). budget is system
+-- (approvals, flows, the kernel) or mention (comment mentions), each with its own cap. Dropped rows are audited once.
+create table if not exists rk_notice_slots (
+  org_id  text not null,
+  minute  timestamptz not null,
+  budget  text not null,
+  kind    text not null,
+  dropped boolean not null default false,
+  audited boolean not null default false
+);
+create index if not exists rk_notice_slots_idx on rk_notice_slots (org_id, minute, budget);
+alter table rk_notice_slots enable row level security;
+alter table rk_notice_slots force row level security;
+drop policy if exists rk_org on rk_notice_slots;
+create policy rk_org on rk_notice_slots using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 alter table rk_notices enable row level security;
 alter table rk_notices force row level security;
 drop policy if exists rk_org on rk_notices;
@@ -710,6 +727,7 @@ create table if not exists rk_comments (
   author_kind text not null default 'user',  -- user | assistant | system
   body        text not null default '',      -- '' once deleted
   mentions    bigint[] not null default '{}',
+  notified    bigint[] not null default '{}', -- every member ever told about this comment; only grows (0103 §5)
   created_at  timestamptz not null default now(),
   edited_at   timestamptz,
   deleted     boolean not null default false,
@@ -717,6 +735,7 @@ create table if not exists rk_comments (
   deleted_by  text not null default '',
   seq         bigserial                      -- arrival order: the list's sort and cursor
 );
+alter table rk_comments add column if not exists notified bigint[] not null default '{}';
 create index if not exists rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
 create index if not exists rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
 alter table rk_comments enable row level security;

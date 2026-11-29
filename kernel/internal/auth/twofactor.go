@@ -549,6 +549,13 @@ func (s *Service) ConfirmEnrol(ctx context.Context, userID int64, email, code st
 	return codes, tx.Commit(ctx)
 }
 
+// MarkSessionTwoFactor records on the full session of cookie that it passed a second step: its person just confirmed
+// an enrolment (contract 0100 §4), so it may move into an organisation where the role must use two-factor.
+func (s *Service) MarkSessionTwoFactor(ctx context.Context, cookie string) error {
+	_, err := s.DB.Query(ctx, "update rk_sessions set two_factor = true where id = $1 and stage = ''", HashToken(cookie))
+	return err
+}
+
 // ConfirmPendingEnrol confirms the enrolment of a pending session (stage enrol) and makes it a full session.
 func (s *Service) ConfirmPendingEnrol(ctx context.Context, p *Pending, code, ip string) (*SignInResult, []string, error) {
 	if p == nil || p.Stage != stageEnrol {

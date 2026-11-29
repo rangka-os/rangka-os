@@ -1,0 +1,225 @@
+# 0103 Record comments and @mentions
+
+Status: implemented in rangka-os (30 Nov 2026) · Owner of the change: rangka-os (kernel store and engine, REST, MCP,
+web app form) · Affects: rangka-apps (none: no `.rk` key changes), rangka-ai (the assistant may list and add comments
+over MCP), rangka-cloud (private: a new built-in notice kind reaches the host as any other, 0066 §3) · Builds on: 0007
+(approvals), 0010 (row scope), 0011 (attachments), 0027 (field visibility), 0066 (notices) · Issue:
+rangka-os/rangka-os#353 (epic #333); the record timeline (#352) will read these rows
+
+## Context
+
+- People talk about a purchase order or an invoice in a WhatsApp group, away from the record. The next person who
+  opens the record sees none of it, and the group has people who may not open the record at all.
+- The kernel already has what a discussion needs around it: read permissions with row scope (0010 §5), an inbox with
+  per-person mail choices (0066), the audit log, and files on records (0011), which are the closest relative of a
+  comment: they belong to a record, follow its read permission and move with it when a submit names it.
+- Records are identified by `(model, name)`. A submit renames `DRAFT-xxxx` to its number; a deleted record's name can
+  be used again. A branch not yet on main adds a per-record incarnation id `_rid` to every document table (record
+  history, 0101 there). Comments must not depend on it, and must be easy to move onto it (§7).
+
+## Decision
+
+### 1. Storage
+
+```sql
+create table rk_comments (
+  id          text primary key,                 -- cmt_<random>
+  org_id      text not null,
+  model       text not null,                    -- a document model (not a child model)
+  record      text not null,                    -- the record's current name
+  author      text not null,                    -- the actor id: the person's e-mail, or 'system'
+  author_kind text not null default 'user',     -- user | assistant | system
+  body        text not null default '',         -- the markdown subset of §3; '' once deleted
+  mentions    bigint[] not null default '{}',   -- rk_users ids of the members the body mentions
+  created_at  timestamptz not null default now(),
+  edited_at   timestamptz,                      -- the last edit; null = never edited
+  deleted     boolean not null default false,   -- a tombstone (§4)
+  deleted_at  timestamptz,
+  deleted_by  text not null default '',
+  seq         bigserial                         -- arrival order: the list's sort and cursor
+);
+create index rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
+create index rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+```
+
+- Row-level security per org (`rk_org_ok(org_id)`), like `rk_notices` and the model tables.
+- **No foreign keys and no `user_id` column.** The author is the actor id (the member's e-mail), as `rk_tours` and
+  `rk_views` keep it: a backup reads a `user_id` column as `rk_members.user_id` and would drop the comments of a member
+  who left, and a reference to `rk_sessions` or `rk_users` breaks restores (loaded in foreign-key order). `mentions` holds
+  user ids but is not called `user_id`, so it does not narrow archives.
+- **Author kinds.** `user`: a person, by session or token. `assistant`: the embedded assistant (auth `Via ai`) writing
+  for the person it acts for; `author` is that person, so their own rights apply and the comment shows as the
+  assistant's. `system`: kernel-internal actors; no route writes it yet (reserved for flows, #352).
+
+### 2. Permissions
+
+| Act | Who |
+| --- | --- |
+| List, add | Anyone who may **read** the record: the model's read permission with its `if:` and the row scope (0010 §5), evaluated on the stored record, as `GET /r/{model}/{name}` |
+| Edit | The author only, within **15 minutes** of `created_at`, while not deleted |
+| Delete | The author within 15 minutes; a member with role `owner` at any time. Both audited |
+| Mentionable list | Anyone who may read the record |
+
+- A record the caller may not read, or that does not exist, answers as `GET /r/{model}/{name}` does (403
+  `permission_denied` or 404). Its comments are never returned anywhere: not in the list, not over MCP, not in a
+  notice (§5 re-checks every recipient).
+- Comment writes are refused while the plan makes the person or the record read-only (0028 §4, action `comment`).
+- Comments are allowed on drafts, submitted and cancelled documents alike: a comment changes nothing in the record.
+- Only document models (not child models) take comments: a child model answers 404.
+- The 15 minutes and the right to edit or delete are decided by the kernel's clock; every listed comment carries
+  `can_edit` and `can_delete` for the caller, so a client never computes them.
+
+### 3. The body
+
+- **Size:** 1 to 4,000 characters after trimming (422 `required`, `too_long`). Carriage returns become `\n`; other
+  control characters except `\n` and `\t` are removed. NUL is removed.
+- **The markdown subset** the web app renders: `**bold**`, `*italic*` or `_italic_`, `` `code` ``, `[text](url)`,
+  bulleted (`- `, `* `) and numbered (`1. `) lists, paragraphs and line breaks, and mentions. Anything else (headings,
+  tables, images, quotes, raw HTML) is shown as the text it is.
+- **Rendering is strict.** Clients draw the subset as elements and text nodes, never as HTML: a `<script>` in a
+  comment is the text `<script>`. A link opens only `http:`, `https:` or `mailto:` addresses, in a new tab with
+  `rel="noopener noreferrer"`; any other target (`javascript:`, `data:`, a relative path) shows the link text only.
+- **No unfurling.** The kernel never fetches a link in a comment (no previews, no SSRF surface), and neither does the
+  web app.
+- **Mentions** are written `@[Label](user:<id>)`, where `<id>` is the member's `rk_users` id. The kernel replaces every
+  label with the member's current name (their full name, else the part of the e-mail before `@`) when it saves, so a
+  label cannot claim to be someone else. The web app's composer shows `@Name` and writes the token for the members
+  picked from the list (§6).
+
+### 4. Editing and deleting
+
+- `PATCH` replaces the body (same rules as §3) and sets `edited_at`; the API shows `edited: true`. The previous text is
+  not kept (an edit within 15 minutes corrects a typo; the timeline of #352 shows the comment as it is now).
+- `DELETE` makes the comment a tombstone: `deleted`, `deleted_at`, `deleted_by`, the body emptied. The list keeps the
+  tombstone in its place (`deleted: true`, no body), so a reply below it still reads in order. Mentions stay on the row
+  (ids only) so a delete cannot reset the mention rate (§5).
+- Audit kinds: `comment.added`, `comment.edited`, `comment.deleted`, target `<model>/<record>`, data `{id, mentions,
+  chars}` (never the body); a delete by the owner of someone else's comment adds `{by_owner: true, author}`.
+
+### 5. Mentions and notices
+
+- **Resolution.** Every `user:<id>` in a body must be a member of the organisation. An id that is not (no such user, or
+  a user of another organisation) is refused with one message for both, 422 `mention_unknown` "Orang yang disebut
+  tidak ada di tim ini.", so nobody learns whether a user exists elsewhere.
+- **Read access at mention time.** A member who may not read the record (role permission, `if:`, row scope) is refused:
+  422 `mention_no_access` "<Name> tidak bisa membuka <record>, jadi tidak bisa disebut." The comment is not saved. The
+  name is shown because the author picked a member of their own team.
+- **No role or everyone mentions.** `@semua` or a role would tell many people at once and bypass the per-person read
+  check that makes a mention safe; a flow's `notify` step (0066) is the tool for telling a role.
+- **Rate limits.** At most 10 distinct members per comment (422 `too_many_mentions`). At most 50 mentions per author per
+  rolling hour, counted from the author's comments created in that hour, tombstones included (429 `mention_rate`).
+- **The notice.** Each newly mentioned member (other than the author) gets one notice of the built-in kind
+  `kernel.comment.mentioned` through 0066:
+  - id `kernel.comment.mentioned:<comment id>:<user id>`, so an edit tells only members it adds, and a member removed
+    and added again is not told twice;
+  - severity `info`; to `emails: [<member>]`; record = the comment's record, so 0066 §4.1 checks read access again
+    when it writes the row;
+  - title "<author> menyebutmu di <record>" (for the assistant: "Asisten untuk <author> menyebutmu di <record>"), text: the
+    comment as plain text, markup removed, cut to 140 characters. Nothing else from the record: no field values;
+  - link `/app/#/r/<model>/<record>`; data `{model, name, comment}`;
+  - **mail** goes out per the recipient's notice choices (Pengaturan › Notifikasi). The kind's default is **on**: a
+    mention is addressed to one person. With a host configured, the host mails per its own preferences (0066 §4.2).
+  - **WhatsApp** is not sent by the kernel (0066 "Not in this contract"). A host that forwards notices to WhatsApp does
+    so for this kind like any other.
+  - the 60 notices per minute and organisation cap (0066 §3) applies.
+- 0066 §4.1 said "No tool can create a notice". A mention in `rangka_comment_add` (§8) is the one way an MCP call
+  raises one, under every rule above.
+
+### 6. Lifecycle of the record
+
+| Record event | Comments |
+| --- | --- |
+| Submit renames `DRAFT-xxxx` to its number | Moved to the new name in the submit's transaction, as attachments and approvals are |
+| Cancel | Stay; commenting goes on |
+| Amend | Stay on the cancelled original. The amended draft is a new record and starts without comments; its Info links the original |
+| Delete | Deleted in the record delete's transaction, tombstones included, so a record created again under the same name never shows them |
+
+- **Concurrency.** Adding a comment locks the record row `for key share` in its transaction, so a delete or a submit
+  rename running at the same time waits for it, and then moves or deletes the new comment too.
+- **Retention.** Comments live as long as their record. Tombstones are kept with it. Org and whole-database archives
+  carry `rk_comments` like any other org table (no special handling).
+
+### 7. The record incarnation (`_rid`), when it lands
+
+`_rid` (a uuid every document row gets on insert, kept by a submit's rename) is not on main. Until it is, comments are
+keyed by `(org_id, model, record)` and the two cases a name alone gets wrong are handled by moving and deleting rows
+(§6): a submit moves them, a delete removes them, so a name used again starts empty. When `_rid` merges:
+
+1. add `rid uuid` to `rk_comments`, set on insert from the record row read under the `for key share` lock of §6;
+2. backfill `rid` from `r_<model>._rid` by `(org_id, record)`. This is exact: every comment row belongs to the live
+   record of that name, because deletes remove comments with the record;
+3. list by `rid` (rows still without one by name, as now);
+4. keep the submit move (it keeps `record`, the name shown and audited, current) and turn the delete into a tombstone
+   by `rid` if #350 (restore a deleted record) wants deleted records' comments back. Until then the delete stays.
+
+No API shape changes: `rid` stays inside the kernel, as 0101 keeps `_rid`.
+
+### 8. API
+
+Session or token of a person (`/api/v1`). A `members:write` or `secrets:host` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before` for older comments, null at the end. `limit` 1–200 |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long`, `mention_unknown`, `mention_no_access`, `too_many_mentions`; 429 `mention_rate` |
+| PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
+| DELETE | `/r/{model}/{name}/comments/{id}` | 204. 403 `not_author`, 409 `edit_window_passed` |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=` → `{data: [{id, name}]}`: the members who may read the record, at most 20, the caller included; names only, never e-mails |
+
+A comment:
+
+```json
+{"id": "cmt_…", "model": "purchase_order", "record": "PO-0012",
+ "author": {"id": "rina@toko.id", "name": "Rina", "kind": "user"},
+ "body": "@[Budi](user:7) cek stok **besok** ya", "mentions": [7],
+ "created_at": "2026-11-30T03:04:05Z", "edited_at": null, "edited": false, "deleted": false,
+ "can_edit": true, "can_delete": true}
+```
+
+A tombstone has `"deleted": true`, `"body": ""` and `"mentions": []`. `author.id` is the e-mail, as attachments show
+`created_by`. Realtime: none in this contract. The form does not listen to the event stream; the web app reloads the
+comments when the page becomes visible again and after the person's own changes.
+
+**MCP** (§5's notice rules apply):
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `rangka_comments` | `model`, `name`, `before?` | The record's newest 50 comments, as `GET …/comments` |
+| `rangka_comment_add` | `model`, `name`, `body` | The new comment, as `POST …/comments`. Called by the embedded assistant, the comment's `author.kind` is `assistant` |
+
+Both are open to the embedded assistant. There is no MCP edit or delete: the assistant's mistakes are deleted by the
+person, in the app, within 15 minutes, or by the owner.
+
+### 9. Web app
+
+- **Komentar** is a section of the form's side panel (`DocPanel`, after Lampiran) on a saved record; on a phone the
+  panel sits below the form, so the section is full width there.
+- The list shows the oldest of the loaded page first, newest at the bottom, with "Muat komentar sebelumnya" for older
+  pages. Each comment: initials, name, "Asisten" beside an assistant's comment, the time ("baru saja", "5 mnt lalu",
+  "14.05", "27 Okt"), "(diubah)" when edited, and the body drawn as §3 says. A tombstone reads "Komentar ini dihapus".
+- **Composer:** a text area ("Tulis komentar… ketik @ untuk menyebut orang") and "Kirim". Typing `@` opens a list of the
+  members who may read the record (`…/mentionable`), filtered as the person types; arrow keys, Enter and Escape work;
+  picking one writes `@Name` and remembers the pick. On send, every remembered `@Name` still in the text becomes the
+  token of §3. Ctrl/⌘+Enter sends. A hint under the box names the markup: "**tebal**, *miring*, `kode`, - daftar".
+- **Edit / Hapus** show on a comment while `can_edit` / `can_delete`; Hapus asks first ("Hapus komentar ini?").
+- Errors from §5 show under the composer in the kernel's words; the text stays in the box.
+- At 400 px wide the composer and its picker fit the screen, and every button is at least 40 px high.
+
+## Contract changes
+
+**rangka-os**
+- Kernel: `rk_comments` (RLS), the engine's comment unit of work, the submit move and the delete in the record's
+  transaction, the built-in notice kind `kernel.comment.mentioned` (listed in Pengaturan › Notifikasi), audit kinds of
+  §4, the routes of §8, MCP `rangka_comments` and `rangka_comment_add`.
+- Web app: `comments.js` (the section, the renderer, the composer and its picker), `api.js` calls, unit tests, a
+  Playwright scenario at phone width.
+- Docs: REST and MCP references.
+
+**rangka-ai**: may list and add comments through the two tools.
+
+## Not in this contract
+
+- Reactions, threads (replies to a comment), pinning, attachments in a comment.
+- Mentioning roles or everyone (§5).
+- Realtime comment events on the event stream.
+- The record timeline that merges comments, history and approvals (#352).

@@ -522,6 +522,9 @@ func childName() string {
 }
 
 // Insert writes a new record and its child rows.
+// Insert writes a new row. Its record uid (_rid, contract 0101 §1a) is always left to the column default, whatever r
+// carries: a path that copies a record (duplicate, org clone) must go through here, never copy the column, or the
+// copy would share the original's history.
 func Insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record) error {
 	cols := []string{"org_id", "name", "x"}
 	args := []any{org, r["name"], pg.JSON{V: xData(r)}}

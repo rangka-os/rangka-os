@@ -184,3 +184,69 @@ func RecordRID(ctx context.Context, q pg.Querier, org, model, name string) (stri
 	}
 	return str(res.Rows[0][0]), nil
 }
+
+// RIDColumn is the record incarnation column of every document table (contract 0101 §1a). Rows are only ever created
+// by an insert that leaves it to its default: a future path that copies rows (duplicate a record, clone an org) must
+// not copy it, or two records would share one history.
+const RIDColumn = "_rid"
+
+// ridBackfillBatch is how many rows one backfill statement fills.
+const ridBackfillBatch = 5000
+
+// BackfillRIDs gives every document table's rows without a uid one, ridBackfillBatch rows per statement, each in its
+// own transaction (resumable: a restart goes on with the rows still empty), until deadline. A table whose rows are
+// all filled is made not null through a validated check, without a long exclusive lock. done reports that no table is
+// left to fill. ctx must not be limited to one org (pg.WithOrg(ctx, "")).
+func BackfillRIDs(ctx context.Context, db *pg.Pool, deadline time.Time) (done bool, filled int64, err error) {
+	res, err := db.Query(ctx, `select table_name from information_schema.columns
+		where table_schema = 'public' and column_name = $1 and is_nullable = 'YES' and table_name like 'r\_%' order by 1`, RIDColumn)
+	if err != nil {
+		return false, 0, err
+	}
+	for _, row := range res.Rows {
+		t := pg.QuoteIdent(str(row[0]))
+		for {
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				return false, filled, ctx.Err()
+			}
+			r, err := db.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where ctid in (select ctid from %s where _rid is null limit %d)`,
+				t, t, ridBackfillBatch))
+			if err != nil {
+				return false, filled, err
+			}
+			filled += r.RowsAffected()
+			if r.RowsAffected() < ridBackfillBatch {
+				break
+			}
+		}
+		// not null without scanning under an exclusive lock: a check added not valid, validated under a weaker lock,
+		// lets set not null skip its scan
+		c := pg.QuoteIdent(identName(str(row[0]) + "_rid_nn"))
+		for _, stmt := range []string{
+			fmt.Sprintf("alter table %s drop constraint if exists %s", t, c),
+			fmt.Sprintf("alter table %s add constraint %s check (_rid is not null) not valid", t, c),
+			fmt.Sprintf("alter table %s validate constraint %s", t, c),
+			fmt.Sprintf("alter table %s alter column _rid set not null", t),
+			fmt.Sprintf("alter table %s drop constraint %s", t, c),
+		} {
+			if _, err := db.Exec(ctx, stmt); err != nil {
+				return false, filled, fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+	}
+	return true, filled, nil
+}
+
+// FillRID gives model/name in org a uid when the backfill has not reached it yet, and returns it (inside the write's
+// transaction, so a version written meanwhile is not lost).
+func FillRID(ctx context.Context, q pg.Querier, org, model, name string) (string, error) {
+	tn := pg.QuoteIdent(TableName(model))
+	res, err := q.Query(ctx, fmt.Sprintf(`update %s set _rid = coalesce(_rid, gen_random_uuid()) where org_id = $1 and name = $2 returning _rid::text`, tn), org, name)
+	if err != nil {
+		return "", err
+	}
+	if len(res.Rows) == 0 {
+		return "", ErrNotFound
+	}
+	return str(res.Rows[0][0]), nil
+}

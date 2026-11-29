@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -353,9 +354,15 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 		return
 	}
 	rid := ridOf(before, after)
-	if rid == "" {
-		o.e.Log("history: %s %s has no _rid; version not recorded", m.Name, str(after["name"]))
-		return
+	if rid == "" { // a row the background backfill has not reached yet (contract 0101 §1a)
+		if after != nil {
+			if r, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, str(after["name"])); err == nil {
+				rid = r
+			}
+		}
+		if rid == "" { // a delete of such a row: its history starts and ends with this version
+			rid = newUUID()
+		}
 	}
 	cs := diffRecord(o.registry(), m, opName, before, after)
 	if opName == "updated" && cs.empty() {
@@ -465,9 +472,14 @@ type VersionPage struct {
 	Next *string       `json:"next"`
 }
 
-// historyReadBytes bounds the stored history one read decodes (contract 0101 §7): a page stops early, with next, when
-// it has read this much.
-const historyReadBytes = 2 << 20
+// Bounds on one history read (contract 0101 §7): a page stops early, with next, when it has read historyReadRows
+// versions or historyReadBytes of stored history, each version charged historyRowCost on top of its size, so many
+// small versions hidden from the reader cost as much as a few large ones.
+const (
+	historyReadBytes = 2 << 20
+	historyReadRows  = 2000
+	historyRowCost   = 256
+)
 
 // Versions lists the history of model/name for a, newest first: limit 1 to 100 (default 50), before the id cursor of
 // the previous page. a must be able to read the record now (the same check and the same errors as Get); the history is
@@ -484,6 +496,9 @@ func (e *Engine) Versions(ctx context.Context, a Actor, model, name string, befo
 	}
 	if err != nil {
 		return nil, err
+	}
+	if rid == "" { // not backfilled yet: no history, never another record's by name (contract 0101 §1a)
+		return &VersionPage{Data: []VersionItem{}}, nil
 	}
 	return e.versionsOf(ctx, a, m, rid, before, limit)
 }
@@ -556,8 +571,8 @@ func (e *Engine) versionsOf(ctx context.Context, a Actor, m *meta.Model, rid str
 	}
 	reg := e.Reg()
 	page := &VersionPage{UID: rid, Data: []VersionItem{}}
-	cursor, read := before, 0
-	const batch = 25 // at most 25 × 64 KiB decoded per round
+	cursor, read, rows := before, 0, 0
+	const batch = 50 // at most 50 × 64 KiB fetched per round; 40 rounds reach historyReadRows
 	for {
 		vs, err := store.ListVersions(ctx, e.DB, a.Org, m.Name, rid, cursor, batch)
 		if err != nil {
@@ -565,13 +580,14 @@ func (e *Engine) versionsOf(ctx context.Context, a Actor, m *meta.Model, rid str
 		}
 		for i, v := range vs {
 			cursor = v.ID
-			read += len(v.Changes)
+			read += len(v.Changes) + historyRowCost
+			rows++
 			item, ok := e.versionFor(reg, a, m, v)
 			if ok {
 				page.Data = append(page.Data, item)
 			}
 			more := i < len(vs)-1 || len(vs) == batch
-			if len(page.Data) == limit || read >= historyReadBytes {
+			if len(page.Data) == limit || read >= historyReadBytes || rows >= historyReadRows {
 				if more {
 					next := strconv.FormatInt(v.ID, 10)
 					page.Next = &next
@@ -797,14 +813,17 @@ const (
 )
 
 // PurgeHistory deletes, per organisation, the versions older than its retention, historyPurgeBatch rows per
-// statement and for at most historyPurgeBudget, and reports how many went. A lowered retention_days erases the older
-// history at the next purges. ctx must not be limited to one org (pg.WithOrg(ctx, "")).
-func (e *Engine) PurgeHistory(ctx context.Context, now time.Time) (int64, error) {
+// statement, until deadline (at most historyPurgeBudget from now; zero = that), and reports how many went. A lowered
+// retention_days erases the older history at the next purges. ctx must not be limited to one org
+// (pg.WithOrg(ctx, "")).
+func (e *Engine) PurgeHistory(ctx context.Context, now, deadline time.Time) (int64, error) {
 	orgs, err := store.VersionOrgs(ctx, e.DB)
 	if err != nil {
 		return 0, err
 	}
-	deadline := time.Now().Add(historyPurgeBudget)
+	if limit := time.Now().Add(historyPurgeBudget); deadline.IsZero() || deadline.After(limit) {
+		deadline = limit
+	}
 	var total int64
 	for _, org := range orgs {
 		cutoff := now.Add(-time.Duration(e.HistoryRetentionDays(org)) * 24 * time.Hour)
@@ -835,4 +854,13 @@ func (e *Engine) FlowJobVia(flow string, args map[string]any) string {
 		return "connector"
 	}
 	return "job"
+}
+
+// newUUID is a random (version 4) UUID.
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

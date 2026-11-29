@@ -441,7 +441,7 @@ func TestRecordHistoryRetention(t *testing.T) {
 	if _, err := e.DB.Exec(ctx, `update rk_record_versions set at = now() - interval '3651 days' where changes->'fields'->'produk_name'->>'new' = 'Lama'`); err != nil {
 		t.Fatal(err)
 	}
-	n, err := e.PurgeHistory(ctx, time.Now())
+	n, err := e.PurgeHistory(ctx, time.Now(), time.Time{})
 	if err != nil || n != 1 {
 		t.Fatalf("purge = %d %v", n, err)
 	}
@@ -675,5 +675,125 @@ func TestRecordHistoryHiddenTable(t *testing.T) {
 	}
 	if v := historyPage(t, e, owner, "produk", name); len(v[len(v)-1].Tables) != 1 {
 		t.Fatalf("owner history: %+v", v)
+	}
+}
+
+// N1: a record the uid backfill has not reached has no history, never another record's by name; its next write gives
+// it a uid and starts its history.
+func TestRecordHistoryBeforeBackfill(t *testing.T) {
+	e, owner := approvalSetupFiles(t, historyFiles, "")
+	ctx := context.Background()
+	old, err := e.Create(ctx, owner, "catatan_produk", map[string]any{"price": 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(old.Record["name"])
+	if err := e.Delete(ctx, owner, "catatan_produk", name); err != nil {
+		t.Fatal(err)
+	}
+	// a row from before the uid, with the deleted record's name
+	if _, err := e.DB.Exec(ctx, `alter table r_catatan_produk alter column _rid drop not null`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(ctx, `insert into r_catatan_produk (org_id, name, price, _rid) values ($1, $2, 7, null)`, owner.Org, name); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Versions(ctx, owner, "catatan_produk", name, 0, 10)
+	if err != nil || len(p.Data) != 0 || p.UID != "" {
+		t.Fatalf("a row without uid shows history: %+v %v", p, err)
+	}
+	if _, err := e.Update(ctx, owner, "catatan_produk", name, map[string]any{"price": 8}); err != nil {
+		t.Fatal(err)
+	}
+	vs := historyPage(t, e, owner, "catatan_produk", name)
+	if len(vs) != 1 || vs[0].Op != "updated" || rawJSON(t, fieldOf(vs[0], "price").Old) != 7.0 {
+		t.Fatalf("after the first write: %+v", vs)
+	}
+}
+
+// N2: thousands of versions hidden from a reader cost a bounded number of rows per request; the page answers next.
+func TestRecordHistoryHiddenFlood(t *testing.T) {
+	e, owner := approvalSetupFiles(t, historyFiles, "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "Banjir", "cost": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(res.Record["name"])
+	rid, err := store.RecordRID(ctx, e.DB, owner.Org, "produk", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for b := 0; b < 20; b++ { // 20,000 updates of the hidden cost only
+		vs := make([]store.NewVersion, 1000)
+		for i := range vs {
+			vs[i] = store.NewVersion{Model: "produk", RID: rid, Name: name, Op: "updated", Actor: owner.ID, ActorKind: "system",
+				Changes: json.RawMessage(fmt.Sprintf(`{"fields":{"cost":{"old":%d,"new":%d}}}`, b*1000+i, b*1000+i+1))}
+		}
+		if err := store.WriteVersions(ctx, e.DB, owner.Org, vs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	p, err := e.Versions(ctx, rep, "produk", name, 0, 1)
+	took := time.Since(start)
+	if err != nil || len(p.Data) != 0 || p.Next == nil {
+		t.Fatalf("rep page = %+v %v", p, err)
+	}
+	cur, _ := strconv.ParseInt(*p.Next, 10, 64)
+	var scanned int64
+	if r, _ := e.DB.Query(ctx, "select count(*) from rk_record_versions where rid = $1::uuid and id >= $2", rid, cur); r != nil {
+		scanned = toInt(r.Rows[0][0])
+	}
+	if scanned > historyReadRows || took > 2*time.Second {
+		t.Fatalf("one request scanned %d versions in %v (cap %d)", scanned, took, historyReadRows)
+	}
+	// following next reaches the created version in bounded steps
+	pages := 1
+	for p.Next != nil && len(p.Data) == 0 {
+		cur, _ := strconv.ParseInt(*p.Next, 10, 64)
+		if p, err = e.Versions(ctx, rep, "produk", name, cur, 1); err != nil {
+			t.Fatal(err)
+		}
+		pages++
+	}
+	if len(p.Data) != 1 || p.Data[0].Op != "created" || pages > 20000/historyReadRows+2 {
+		t.Fatalf("after %d pages: %+v", pages, p.Data)
+	}
+	if o, _ := e.Versions(ctx, owner, "produk", name, 0, 1); len(o.Data) != 1 || o.Next == nil {
+		t.Fatalf("owner page: %+v", o)
+	}
+}
+
+// N4: an action's result leaves like a GET: no incarnation id, no field hidden from the caller.
+func TestActionResultRedacted(t *testing.T) {
+	files := map[string]string{}
+	for k, v := range historyFiles {
+		files[k] = v
+	}
+	files["crm/models/produk.rk"] = historyFiles["crm/models/produk.rk"] + `actions:
+  - {name: tandai, label: {id: Tandai}, hook: crm.mark_won}
+`
+	e, owner := approvalSetupFiles(t, files, "")
+	e.Hooks["crm.mark_won"] = func(h *HookCtx) (map[string]any, error) {
+		return map[string]any{"record": h.Record, "nested": []any{map[string]any{"copy": copyRecord(h.Record)}}}, nil
+	}
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "P", "cost": 777})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.RunAction(ctx, rep, "produk", str(res.Record["name"]), "tandai", nil, ActionOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out.Result)
+	if strings.Contains(string(raw), "_rid") { // anywhere, the nested copy included
+		t.Fatalf("action result leaks: %s", raw)
+	}
+	if rec := out.Result["record"].(store.Record); rec["cost"] != nil || rec["produk_name"] != "P" {
+		t.Fatalf("record in the result: %v", rec)
 	}
 }

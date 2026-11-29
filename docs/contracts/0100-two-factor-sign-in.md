@@ -1,6 +1,6 @@
 # 0100: Two-factor sign-in (TOTP) with recovery codes
 
-Status: draft (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app, Console) ·
+Status: as built (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app, Console) ·
 Affects: rangka-cloud (`withOwnerSession` signs in as an owner, who now has a second step), operators
 (`rangka user two-factor-reset`), backups · Builds on: 0017 (secrets: envelope encryption), 0042 (upstream sign-in),
 0055 (system sessions), 0056 (team, sign-in links), 0058 (PIN, paired devices), 0066 (notices), 0099 (throttle) ·
@@ -91,7 +91,8 @@ still applies at the next sign-in. A session in a pending state (§4) is refused
 - Confirming enrolment from the `enrol` state turns two-factor on, answers the recovery codes and makes the session
   full in the same way.
 - **Switching organisation** (`POST /auth/org`): a password session without the second step cannot move into an
-  organisation where the person's role must use it: 403 `two_factor_required`.
+  organisation where the person's role must use it: 403 `two_factor_required`. A full session whose person confirms an
+  enrolment (Pengaturan → Keamanan) counts as having passed it from then on.
 
 ### 5. Recovery codes
 
@@ -158,4 +159,39 @@ rk_sessions + stage text not null default '', two_factor boolean not null defaul
 
 ## As built
 
-To be filled in when built.
+Built on `feat/auth-hardening` (29 Nov 2026) as decided above, with these specifics:
+
+- **Code.** `kernel/internal/auth/totp.go` (RFC 6238, recovery codes), `auth/twofactor.go` (modes, `secondStep` and
+  `openSignIn`, pending sessions, verify, enrol and confirm, disable, renew, reset, the `rk_known` cookie),
+  `auth/service.go` (`Resolve`, `SwitchOrg` and the OAuth session check ignore a pending session; `startSession`
+  records `two_factor`), `auth/signin_link.go` (the link ends in `openSignIn`), `auth/oidc.go` (the code form and the
+  enrolment note on the kernel's sign-in page), `secrets/kernel_seal.go` (`SealKernel` / `OpenKernel`, scope
+  `_kernel`), `api/twofactor_api.go`, `api/system.go` (members `two_factor` and `locked`, `capabilities.auth`),
+  `engine.NoticeAccount`, `cmd/rangka/user.go` (`rangka user two-factor-reset`, the notice only with `--apps`),
+  `backup.kernelTables`.
+- **Web.** `web/app/security.js`: the second step and enrolment inside the sign-in screen (also after a sign-in
+  link), Pengaturan → Keamanan (`#/pengaturan/keamanan`, in the account menu for everyone), the recovery codes with
+  Salin and Unduh and a "saved" check before Selesai. The QR is the kernel's PNG (the `rsc.io/qr` encoder already used for
+  QRIS); no new JS dependency. Tim shows "2 langkah" and "Terkunci" with "Buka kunci" and "Reset 2 langkah"; the
+  Console's member table shows a locked sign-in with "Buka kunci" for an owner in their own organisation.
+- **`/system` reports the real value:** `GET /api/v1/orgs/{id}/members` (`two_factor` from `rk_two_factor`, no longer
+  hard-coded `false`) and `capabilities.auth.two_factor`.
+- **Audit kinds:** `auth.login` (data `two_factor: enrol | totp | recovery`), `auth.two_factor_failed`,
+  `auth.two_factor_enabled`, `auth.two_factor_disabled`, `auth.recovery_codes_created`, `auth.two_factor_reset`.
+- **Without a KEK** the secret is stored unsealed (`key_id = ''`), `rangka serve` logs "auth: two-factor secrets are
+  stored without encryption: set RANGKA_MASTER_KEY (run rangka keygen)" when `two_factor` is not `off`, and the next
+  accepted code seals it once a KEK is set.
+- **Tests.** `auth/twofactor_test.go`: the RFC 6238 vectors, the ±1 drift window (±2 refused), replays (the same code,
+  an older step after a newer one, two racing requests with one code, the enrolment's confirming code), recovery codes
+  (stored as SHA-256 only, case and spacing ignored, once each, renewal voids the old ones), the secret sealed at rest
+  and sealed later when stored without a KEK, a pending session refused by `Resolve`, the OAuth session check,
+  `SwitchOrg` and `RecentSignIn` and expiring after 10 minutes, the 5th wrong code ending it and counting on the
+  throttle, a new token on promotion, per-role enforcement for every mode and `two_factor_roles` (and an absent key
+  as `owners`), every sign-in path (password, system session, the OAuth form, switching organisation, upstream
+  without a step), the sign-in link opening enrolment instead of a session, the owner's reset.
+  `server/twofactor_e2e_test.go` `TestTwoFactorEnrolAndSignInEndToEnd` drives it all over HTTP against a real kernel
+  with a KEK. `web/app/test_app.py` `test_two_factor_enrol_and_sign_in` does it in Chromium at 1280 and 400 px.
+  `secrets/kernel_seal_test.go`, `backup` (`TestTwoFactorAndSignInCountersInArchives`), `cmd/rangka`
+  (`TestUserUnlockAndTwoFactorReset`) and `web/app/test/security.test.js`.
+- **Follow-ups:** an `amr`/`acr` check of upstream id_tokens for businesses that want proof of the provider's second
+  factor; passkeys (`auth.passkeys`) as a second factor.

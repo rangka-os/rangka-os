@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -113,6 +114,11 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if err := addMissing(ctx, db, m.Tables); err != nil {
 		return nil, partly(err)
 	}
+	// the record uid may be empty in an archive taken before its backfill finished (contract 0101 §1a): load with the
+	// column nullable; the backfill below fills it and makes it not null again the safe way
+	if err := ridNullable(ctx, db); err != nil {
+		return nil, partly(err)
+	}
 	// 5. the rows, in one transaction
 	if err := load(ctx, db, m.Tables, tmp); err != nil {
 		return nil, partly(err)
@@ -144,7 +150,24 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	}); len(missing) > 0 {
 		return nil, partly(fmt.Errorf("%w: %d attachment blob(s) missing from %s: %s", ErrVerify, len(missing), files, listSome(missing)))
 	}
+	// 8. the record uids the archive did not have, after the verify (it checks the rows as archived); a backfill that
+	// cannot finish here is finished by the restored kernel at start
+	_, _, _ = store.BackfillRIDs(pg.WithOrg(ctx, ""), db, time.Now().Add(time.Hour))
 	return m, nil
+}
+
+// ridNullable drops not null from every document table's record uid before the rows are loaded.
+func ridNullable(ctx context.Context, db *pg.Pool) error {
+	tables, err := store.RIDTables(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, t := range tables {
+		if _, err := db.Exec(ctx, fmt.Sprintf("alter table %s alter column %s drop not null", pg.QuoteIdent(t), pg.QuoteIdent(store.RIDColumn))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // extract reads every regular entry of a tar.gz into dir and returns the manifest and the entry names.

@@ -1041,3 +1041,85 @@ func TestSealedTwoFactorRestores(t *testing.T) {
 		t.Fatal("another KEK opened it")
 	}
 }
+
+// halfFilled puts the source in the state the online uid step leaves until its backfill finishes: r_deal nullable,
+// some rows without a uid (contract 0101 §1a).
+func (s *source) halfFilled(t *testing.T) int64 {
+	t.Helper()
+	ctx := pg.WithOrg(context.Background(), "")
+	for _, q := range []string{
+		`alter table r_deal alter column _rid drop not null`,
+		`update r_deal set _rid = null where right(name, 1) in ('0','2','4','6','8')`,
+	} {
+		if _, err := s.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := count(t, s.db, "select count(*) from r_deal where _rid is null")
+	if n == 0 {
+		t.Fatal("no deal without uid")
+	}
+	return n
+}
+
+// wholeUIDs checks a restored database: every deal has its own uid and the column is not null again.
+func wholeUIDs(t *testing.T, db *pg.Pool, deals int64) {
+	t.Helper()
+	if n := count(t, db, "select count(*) from r_deal where _rid is null"); n != 0 {
+		t.Fatalf("%d restored deals without uid", n)
+	}
+	if n := count(t, db, "select count(distinct _rid) from r_deal"); n != deals {
+		t.Fatalf("%d distinct uids for %d deals", n, deals)
+	}
+	if n := count(t, db, "select count(*) from information_schema.columns where table_name = 'r_deal' and column_name = '_rid' and is_nullable = 'NO'"); n != 1 {
+		t.Fatal("the restored uid column is not not null")
+	}
+}
+
+// R2: an archive taken before the uid backfill finished restores, whole and per org; the restore fills the uids and
+// tightens the column the safe way.
+func TestRestoreHalfBackfilled(t *testing.T) {
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal where org_id = 'kopi-senja'")
+	for _, org := range []string{"", "kopi-senja"} {
+		archive := s.backup(t, org)
+		dst := pool(t, testdb.New(t))
+		if _, err := backup.Restore(context.Background(), dst, archive, restoreOpts(t)); err != nil {
+			t.Fatalf("restore of a half-backfilled %q archive: %v", org, err)
+		}
+		wholeUIDs(t, dst, deals)
+	}
+}
+
+// R2: the pre-migration backup a change set takes while the backfill is unfinished restores too.
+func TestRestorePreMigrateHalfBackfilled(t *testing.T) {
+	t.Setenv("RANGKA_ENV", "production")
+	ctx := context.Background()
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal")
+	p := filepath.Join(s.apps, "crm", "models", "deal.rk")
+	b, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(b), "rules:\n", "  - name: region_note\n    type: data\n    label: {id: Catatan wilayah}\nrules:\n", 1)), 0o644)
+	reg, err := loadRegistry(backup.Dirs{Apps: s.apps, Site: s.site})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	before := server.PreMigrateBackup(s.db, backup.Options{SiteDir: s.site, AppsDir: s.apps, FilesDir: s.files, Version: version}, dir)
+	if _, err := store.MigrateWith(ctx, s.db, reg, store.MigrateOpts{Source: "changeset", Before: before}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "rangka-all-*-pre-migrate.tar.gz"))
+	if len(m) != 1 {
+		t.Fatalf("pre-migrate archives: %v", m)
+	}
+	// the archive is of the files before the change: restore it with those
+	os.WriteFile(p, b, 0o644)
+	dst := pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, m[0], restoreOpts(t)); err != nil {
+		t.Fatalf("restore of the pre-migrate archive: %v", err)
+	}
+	wholeUIDs(t, dst, deals)
+}

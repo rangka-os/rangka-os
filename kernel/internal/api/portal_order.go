@@ -352,7 +352,7 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 		writeError(w, http.StatusConflict, "order_too_many_recent", "Sudah banyak pesanan dari meja ini dalam 10 menit. Panggil pelayan ya.")
 		return
 	}
-	res, err := s.Engine.Create(ctx, hit.actor, p.Model, input)
+	res, err := s.Engine.Create(portalSource(ctx), hit.actor, p.Model, input)
 	if err != nil {
 		status, _ := failBody(err)
 		if status >= 500 {
@@ -522,7 +522,7 @@ func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *porta
 		return
 	}
 	// conditional: a cashier's accept between the read and this write turns the cancel into a conflict
-	if _, err := s.Engine.UpdateIf(ctx, hit.actor, m.Name, name, map[string]any{p.StatusField: p.StatusCancel},
+	if _, err := s.Engine.UpdateIf(portalSource(ctx), hit.actor, m.Name, name, map[string]any{p.StatusField: p.StatusCancel},
 		map[string]any{p.StatusField: rec[p.StatusField]}); err != nil {
 		writeError(w, http.StatusConflict, "order_not_cancellable", late)
 		return
@@ -608,4 +608,10 @@ func (s *Server) portalQRSheet(w http.ResponseWriter, r *http.Request, c *caller
 		out = append(out, link)
 	}
 	writeJSON(w, 200, map[string]any{"data": out, "page": p.Name, "label": p.Label.Text()})
+}
+
+// portalSource attributes an order page's writes in the record history: a guest, through the portal (contract 0101
+// §5).
+func portalSource(ctx context.Context) context.Context {
+	return engine.WithSource(ctx, engine.Source{Via: "portal", Kind: "guest"})
 }

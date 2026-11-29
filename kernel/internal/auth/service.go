@@ -89,6 +89,9 @@ type Principal struct {
 	Chat bool
 	// System marks a system session (contract 0055 §2): nothing it does counts as the member's activity.
 	System bool
+	// TokenID is the rk_tokens.id of an API token (Via "token" or "ai"), else 0; the record history names it
+	// (contract 0101 §5).
+	TokenID int64
 	// Device is the paired device the request came from (contract 0058 §2): set with Via "device" (the device
 	// alone, no User) and on a person's session sent from a paired browser.
 	Device *Device
@@ -405,7 +408,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		tok := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 		if strings.HasPrefix(tok, "rk_") {
 			res, err := s.DB.Query(ctx, `update rk_tokens set last_used_at = now(), req_count = case when req_day = current_date then req_count + 1 else 1 end, req_day = current_date where token_hash = $1 and (expires_at is null or expires_at > $2)
-				returning user_id, org_id, array_to_string(scopes, ' ')`, HashToken(tok), s.now())
+				returning user_id, org_id, array_to_string(scopes, ' '), id`, HashToken(tok), s.now())
 			if err != nil {
 				return nil, err
 			}
@@ -423,7 +426,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 				return nil, err
 			}
 			scope := res.Rows[0][2].(string)
-			p := &Principal{User: u, Via: "token", Scope: scope}
+			p := &Principal{User: u, Via: "token", Scope: scope, TokenID: res.Rows[0][3].(int64)}
 			if p.HasScope(ScopeAssistant) {
 				p.Via = "ai"
 			}

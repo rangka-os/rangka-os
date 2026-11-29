@@ -641,3 +641,15 @@ func (e *Engine) PurgeHistory(ctx context.Context, now time.Time) (int64, error)
 	}
 	return total, nil
 }
+
+// FlowJobVia is the channel a queued flow job's writes are attributed to (contract 0101 §5): schedule for a job the
+// scheduler queued, connector for a flow on a connector event, else job.
+func (e *Engine) FlowJobVia(flow string, args map[string]any) string {
+	if _, ok := args["scheduled_at"]; ok {
+		return "schedule"
+	}
+	if f := e.Reg().Flows[flow]; f != nil && flowConnector(e, f) != "" {
+		return "connector"
+	}
+	return "job"
+}

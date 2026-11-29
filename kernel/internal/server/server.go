@@ -91,8 +91,10 @@ type Server struct {
 	// noticeSMTP mails notices on a kernel without a host (system.rk notify.email driver smtp, contract 0066 §4.2);
 	// swapped when a change set reloads system.rk.
 	noticeSMTP atomic.Pointer[notices.SMTP]
-	reload     sync.Mutex
-	wg         sync.WaitGroup
+	// historyPurged is when the record history was last purged (Unix seconds; contract 0101 §10)
+	historyPurged atomic.Int64
+	reload        sync.Mutex
+	wg            sync.WaitGroup
 }
 
 // LoadRegistry validates the metadata directories and refuses to continue on errors.
@@ -598,7 +600,7 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 // Start runs the realtime listener, queue workers and scheduler until ctx ends.
 func (s *Server) Start(ctx context.Context) {
 	s.wg.Add(5)
-	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
+	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }() // also purges the record history, hourly
 	go func() { defer s.wg.Done(); s.Hub.Run(ctx, s.DB) }()
 	go func() { defer s.wg.Done(); s.Sched.Run(ctx) }()
 	go func() { defer s.wg.Done(); s.expireSandboxes(ctx) }()
@@ -631,6 +633,7 @@ func (s *Server) expireSandboxes(ctx context.Context) {
 func (s *Server) noticeChores(ctx context.Context) {
 	ctx = pg.WithOrg(ctx, "")
 	now := s.Engine.Now()
+	s.historyChores(ctx, now)
 	if err := store.FlushDroppedNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: %v", err)
 	}
@@ -645,6 +648,28 @@ func (s *Server) noticeChores(ctx context.Context) {
 	}
 	if err := auth.PruneThrottle(ctx, s.DB, now); err != nil && ctx.Err() == nil { // contract 0099 §7
 		s.Cfg.Logf("auth: prune sign-in counters: %v", err)
+	}
+}
+
+// historyEvery is how often the record history is purged past each org's history.retention_days (contract 0101 §10).
+const historyEvery = time.Hour
+
+// historyChores purges the record history at most once per historyEvery: the first chores after start, then hourly.
+// It rides on the notice chores, so rangka serve and the tick of a request-only kernel both run it.
+func (s *Server) historyChores(ctx context.Context, now time.Time) {
+	last := s.historyPurged.Load()
+	if last != 0 && now.Sub(time.Unix(last, 0)) < historyEvery {
+		return
+	}
+	if !s.historyPurged.CompareAndSwap(last, now.Unix()) {
+		return // another run took this turn
+	}
+	n, err := s.Engine.PurgeHistory(ctx, now)
+	if err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("history: purge: %v", err)
+	}
+	if n > 0 {
+		s.Cfg.Logf("history: purged %d versions past retention", n)
 	}
 }
 
@@ -772,6 +797,7 @@ func (s *Server) runActionJob(ctx context.Context, j *jobs.Job) (any, error) {
 		a.ID = "queue"
 	}
 	args := meta.AsMap(j.Args["args"])
+	ctx = engine.WithVia(ctx, "job") // contract 0101 §5
 	res, err := s.Engine.RunAction(ctx, a, meta.Str(j.Args, "model"), meta.Str(j.Args, "name"), meta.Str(j.Args, "action"), args, engine.ActionOpts{FromQueue: true})
 	if err != nil {
 		var se *engine.StatusError
@@ -801,6 +827,7 @@ func (s *Server) runFlowJob(ctx context.Context, j *jobs.Job) (any, error) {
 	if r, ok := j.Args["resume"].(int64); ok {
 		start = int(r)
 	}
+	ctx = engine.WithVia(ctx, s.Engine.FlowJobVia(name, j.Args)) // contract 0101 §5
 	out, err := s.Engine.RunFlowResume(ctx, a, name, meta.AsMap(j.Args["event"]), start, meta.AsMap(j.Args["vars"]), j.Args["manual"] == true, meta.AsMap(j.Args["flow_key"]), engine.FlowJobResume(j.Args))
 	var perm *jobs.Permanent
 	if err != nil && (j.Attempt >= j.MaxAttempts || errors.As(err, &perm)) {

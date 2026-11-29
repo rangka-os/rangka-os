@@ -424,7 +424,7 @@ func (s *Server) portalOrderRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "order_too_many_recent", "Sudah banyak permintaan dari meja ini dalam 10 menit. Panggil pelayan langsung ya.")
 		return
 	}
-	res, err := s.Engine.Create(ctx, hit.actor, p.Model, input)
+	res, err := s.Engine.Create(portalSource(ctx), hit.actor, p.Model, input)
 	if err != nil {
 		if status, _ := failBody(err); status >= 500 {
 			s.portalMiss(w, http.StatusInternalServerError, err, nil)

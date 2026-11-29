@@ -22,6 +22,10 @@ Usage:
   rangka restore  <file> --db <url> [--into dir] [--files dir]
   rangka user add <email> --org <id> --role <role> [--outlets a,b] [--record USR-001] [--name "..."] [--reset-password] [--create-org] [--db <url>]
   rangka user remove <email> --org <id> [--db <url>]
+  rangka user unlock <email> [--ip <address>] [--db <url>]
+    (clears a sign-in lock, contract 0099; --ip also clears that address's lock)
+  rangka user two-factor-reset <email> [--db <url>]
+    (removes an account's two-factor sign-in and ends its sessions, contract 0100)
     (the email may also be --email <e>; the password comes from RANGKA_USER_PASSWORD or --password, new accounts or --reset-password only)
   rangka numbering set <org> <series> <next> [--period 2026|2026-11] [--apps <dir>] [--site <dir>] [--db <url>]
     (once at go-live: continue the client's own numbering; never lowers a counter or reissues a name)

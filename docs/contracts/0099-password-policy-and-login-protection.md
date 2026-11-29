@@ -1,6 +1,6 @@
 # 0099: Password policy and login protection
 
-Status: as built (29 Nov 2026) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app) · Affects:
+Status: as built (29 Nov 2026; fix round 1 the same day) · Owner of the change: rangka-os (schema, validators, kernel, CLI, web app) · Affects:
 rangka-cloud (the owner sign-in of `withOwnerSession` meets the throttle and, with contract 0100, the second step),
 operators (`rangka user unlock`) · Builds on: 0017 (secrets, platform variables), 0042 (upstream sign-in), 0043
 (member API), 0055 (system sessions), 0056 (team and sign-in links), 0058 (PIN and paired devices), 0066 (notices) ·
@@ -49,13 +49,19 @@ A password is set or changed in three places:
     It is off by default because it contacts an outside service; the address is fixed in the kernel (no `system.rk`
     key), so a company that controls `system.rk` cannot point the kernel's request somewhere else.
   - `list` names a file of upper- or lower-case SHA-1 hex hashes, one per line, optionally `HASH:count`, **sorted by
-    hash** (the corpus's "ordered by hash" download). A relative path is read from the site directory. The kernel binary-searches it on disk, so a file of any size
+    hash** (the corpus's "ordered by hash" download). It must be a **relative path inside the site directory**: an
+    absolute path, `..`, or a symbolic link that leads out is refused (logged, and the list is not used). On a hosted
+    kernel `system.rk` is the company's, and it must not make the kernel read files of the host. The kernel binary-searches it on disk, so a file of any size
     works without loading it. A missing or unreadable file logs a warning and checks nothing.
   - **Fail open.** When the service does not answer within 3 seconds, answers an error, or the file cannot be read,
     the password is accepted and the kernel logs `breached-password check unavailable: …` (never the password or its
     hash). Refusing every new password while a third party is down would lock new members out.
   - A hit answers 422 `breached_password`: "Kata sandi ini pernah bocor di internet. Pilih kata sandi lain."
   - The check runs when a password is set or changed, **never at sign-in**: sign-in sends nothing outside.
+  - The online request uses its own HTTP client (3-second timeout), not the connector egress transport: it does not
+    follow an operator's connector egress policy. The address is fixed, so it reaches nothing else.
+- bcrypt reads 72 bytes, so with a high `password_min_length` a long password of non-ASCII characters can be refused as
+  too long (`Kata sandi paling panjang 72 byte.`); minimums above 24 are not advised.
 - `GET /auth/providers` adds `password_min_length`, so the sign-in link page and Pengaturan → Keamanan say the rule
   before the person types.
 
@@ -96,18 +102,32 @@ under up to three **keys**, all made from what the caller typed, never from whet
   comes from `RANGKA_TRUSTED_PROXIES` (0040 §9). A caller without an address (an internal call) uses the account key
   only.
 
-**What an attacker cannot do with it: lock the owner out for good.**
+**What it guarantees about locking the owner out (corrected in fix round 1).**
 
 - From one address, the pair lock acts before the account lock: a pair adds to the account key only until it locks
   once (at most 5 failures in 24 hours), and the pair's delays and doubling locks slow it further. The account lock
   needs failures from at least two addresses: only a spread attack reaches it.
-- Every lock is temporary (at most 4 hours) and the account lock is released by a full sign-in from a **known
-  browser**: a browser where this account finished a full password sign-in before carries `rk_known`, an HttpOnly
-  cookie (180 days, a token the kernel signs with its OIDC key, `typ: known`, the account id). A try from it skips
-  the account key (not the pair or address keys) and still counts as a failure when wrong.
+- Every lock is temporary (at most 4 hours).
+- **On a known browser no lock keeps the person out.** A browser where this account finished a full password sign-in
+  carries `rk_known` (`__Host-rk_known` on an https issuer), an HttpOnly cookie (180 days, a token the kernel signs with
+  its OIDC key: `typ: known`, the account id and the account's `known_gen`). A try from it with that account's email
+  passes the **pair, address and account locks**. It still meets the pair's delays (at most 60 s between tries) and
+  still counts its failures, so a stolen cookie buys no fast guessing. Raising `rk_users.known_gen` revokes every
+  `rk_known` of the account: a password change (`POST /api/v1/me/password` gives the asking browser a fresh one,
+  `rangka user add --reset-password`), a two-factor reset (owner or CLI), and `POST /api/v1/me/sign-out-everywhere`
+  ("Keluar dari semua perangkat" in Pengaturan → Keamanan, which also ends every session).
+- **On a new browser** the person can be kept out for the length of a lock: by anyone who shares their address
+  (office NAT, café, carrier NAT) through the address lock, and by anyone who knows their email through the pair lock
+  from that address, or a spread attack through the account lock. Owner or CLI unlock ends it.
+- **Behind a proxy the kernel was not told about**, every client has the proxy's address, so one client can keep the
+  address lock on for everyone on a new browser. The first request that carries `X-Forwarded-For` or `Forwarded` while
+  `RANGKA_TRUSTED_PROXIES` is empty logs "auth: requests carry X-Forwarded-For but RANGKA_TRUSTED_PROXIES is not set …"
+  once, and `/system/status` reports `capabilities.auth.untrusted_forwarding: true`.
 - **Owner unlock** clears the account key and every pair key of that account: `DELETE /api/v1/members/{user_id}/lock`
   (an owner with a browser session; audited `auth.unlocked`), the Tim page's "Buka kunci", and on the server
-  `rangka user unlock <email> [--ip <address>]` (`--ip` also clears that address's key).
+  `rangka user unlock <email> [--ip <address>]` (`--ip` also clears that address's key). An owner cannot unlock an
+  account that belongs to an organisation where they are not an owner: 403 `unlock_elsewhere` (the same rule as the
+  two-factor reset of 0100 §7); the operator can.
 
 ### 4. Answers that do not tell whether an account exists
 
@@ -150,7 +170,9 @@ rk_auth_throttle (
 )
 ```
 
-Rows untouched for 2 days are pruned by `rangka serve`. The table is in **no backup archive**, org or whole database
+Rows untouched for 2 days are pruned by `rangka serve` every minute, and the table is held at **100 000 rows**
+(`auth.ThrottleMaxRows`): past it the least recently touched rows that are not locked now are dropped. IPv6 gives an
+attacker as many /64 address keys as their bandwidth allows; locked keys are never dropped early. The table is in **no backup archive**, org or whole database
 (`backup.neverTables`, listed in the manifest's `excluded`): counters are short-lived state, and a restore that
 brought back a lock would lock people out of a new copy for no reason.
 
@@ -162,6 +184,20 @@ brought back a lock would lock people out of a new copy for no reason.
   is next set.
 - A spread attack can still keep an account locked for up to 4 hours at a time when the owner is on a new browser;
   the owner, another owner or the operator unlocks it.
+
+## Fix round 1 (security review, 29 Nov 2026)
+
+- **M2:** a known browser of the typed account passes the address and pair locks as well as the account lock (§3,
+  above); `rk_known` carries `known_gen` and is revocable; untrusted forwarding is logged and reported. Test:
+  `auth/fixround1_test.go` `TestKnownBrowserPassesAddressAndPairLocks` (31 junk logins and the owner's own pair locked
+  from one address, then the owner on a known browser signs in; a revoked cookie no longer counts) and
+  `server/twofactor_fix_test.go` `TestKnownBrowserAfterAddressLockHTTP` (the same over HTTP, plus
+  `untrusted_forwarding`).
+- **L1:** owner unlock refuses an account that is a member where the caller is not an owner (403 `unlock_elsewhere`).
+  Test: `TestUnlockElsewhereRefusedHTTP`.
+- **L2:** the breached-password list must be inside the site directory (`server.siteFile`). Test:
+  `TestBreachListInsideSite` (absolute, `..`, an escaping symlink and a missing file refused).
+- **I3, I5, I6:** the egress note, the 100 000-row cap (test `TestPruneThrottleBounds`) and the 72-byte note, above.
 
 ## As built
 

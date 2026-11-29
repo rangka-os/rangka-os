@@ -63,6 +63,7 @@
     "ubah.js",
     "dashboard.js",
     "docs.js",
+    "history.js",
     "import.js",
     "../canvas/canvas.js",
     "process.js",

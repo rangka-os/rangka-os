@@ -1586,3 +1586,21 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
 .ap-pub-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ap-pub-acts a.rk-btn { text-decoration: none; }
 .ap-pub-form { display: flex; flex-direction: column; gap: 16px; }
+/* Riwayat: the record's history on the form (history.js, contract 0101 §9) */
+.ap-hist { padding: 4px 0 16px; }
+.ap-hist-list { list-style: none; margin: 0; padding: 0; }
+.ap-hist-item { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ap-hist-item:first-child { padding-top: 4px; }
+.ap-hist-head { font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-hist-head b { font-weight: 600; }
+.ap-hist-meta { color: var(--muted); }
+.ap-hist-lines { list-style: none; margin: 6px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); }
+.ap-hist-line { display: flex; flex-wrap: wrap; gap: 4px 8px; font: 400 14px/20px var(--font-sans); color: var(--ink); padding: 2px 0; }
+.ap-hist-label { color: var(--muted); min-width: 120px; }
+.ap-hist-val s { color: var(--muted); }
+.ap-hist-val b { font-weight: 600; }
+.ap-hist-muted { color: var(--muted); font: 400 13px/18px var(--font-sans); margin: 6px 0 0; }
+.ap-hist-row { margin-top: 8px; }
+.ap-hist-rowtitle { font: 500 13px/18px var(--font-sans); color: var(--ink); }
+.ap-hist-more { padding-top: 12px; }
+@media (max-width: 600px) { .ap-hist-label { min-width: 0; width: 100%; } }

@@ -6,7 +6,8 @@
  *
  * Page (Frappe document page): the header has the breadcrumb (app / model), the document number as title (a draft or
  * a non-submittable record: its title), the status pill and the actions; the form layout's tabs (a section's `tab`
- * holds for the sections after it) sit under it. Sections are titled groups divided by a line, fields in two columns
+ * holds for the sections after it) sit under it; a saved record of a tracked model adds Riwayat last (history.js, contract
+ * 0101 §9), with "Rincian" first when the form has no tabs of its own. Sections are titled groups divided by a line, fields in two columns
  * from 900px, child tables inline. Rangka.DocPanel on the right (below the form at <= 1100px) holds the sections of
  * docPanelSections: Info (lifecycle steps, number, amended from, created by/at, modified at), Lampiran (docs.js),
  * Persetujuan (approvals.js) and Cetak (docs.js DocTools).
@@ -29,7 +30,7 @@
  * the record the server answered is handed to the next view, so it shows exactly that answer.
  *
  * Pure helpers (unit-tested in test/form.test.js): writableBody, ruleField, mapServerErrors, lifecycleSteps, docPanelSections,
- * formTabs.
+ * formTabs, withHistoryTab.
  */
 (function (global) {
   "use strict";
@@ -111,6 +112,14 @@
   function labelText(v) {
     if (v && typeof v === "object") return v.id || v.en || "";
     return v == null ? "" : String(v);
+  }
+
+  var HISTORY_TAB = "__riwayat";
+
+  /** The form's tabs plus Riwayat last (contract 0101 §9); a form without tabs gets "Rincian" (every section) first. */
+  function withHistoryTab(tabs, layout) {
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
+    return base.concat([{ value: HISTORY_TAB, label: "Riwayat", sections: [] }]);
   }
 
   /** The form layout's tabs: [{value, label, sections: [index]}], [] when no section names a tab. A section's `tab` holds
@@ -230,6 +239,7 @@
   RA.lifecycleSteps = lifecycleSteps;
   RA.docPanelSections = docPanelSections;
   RA.formTabs = formTabs;
+  RA.withHistoryTab = withHistoryTab;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -572,7 +582,12 @@
     if (extra.length) layout = layout.concat([{ section: { id: "Lainnya" }, fields: extra }]);
 
     var tabs = formTabs(layout);
+    // Riwayat (contract 0101 §9): a saved record of a tracked model gets the tab after the form's own ("Rincian" alone
+    // when the form has none)
+    var histOn = !isNew && mm.track_changes !== false && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
+    if (histOn) tabs = withHistoryTab(tabs, layout);
     var activeTab = tabs.filter(function (t) { return t.value === tab; })[0] || tabs[0] || null;
+    var onHistory = !!activeTab && activeTab.value === HISTORY_TAB;
     function onTab(i) { return !activeTab || activeTab.sections.indexOf(i) >= 0; }
     function namesOf(s) { return s.columns ? [].concat.apply([], s.columns) : s.fields || []; }
     function srvErrIn(i) { return namesOf(layout[i]).some(function (n) { return srvErr.fields[n]; }); }
@@ -804,9 +819,10 @@
             sumEl,
             lockNote,
             // While a request is in flight every editor is disabled: an edit typed now would be replaced by the answer.
+            onHistory ? h(RA.RecordHistory, { ctx: ctx, model: m, name: rec.name, rev: apRev }) :
             h("fieldset", { className: "ap-form-fields", disabled: !!busy, "aria-busy": busy ? "true" : undefined },
               sectionEls),
-            hiddenBlank || (ro && showEmpty) ? h("div", { className: "ap-docempty" },
+            !onHistory && (hiddenBlank || (ro && showEmpty)) ? h("div", { className: "ap-docempty" },
               h(R.Button, { variant: "quiet", size: "sm", onClick: function () { setShowEmpty(!showEmpty); } },
                 showEmpty ? "Sembunyikan kolom kosong" : "Tampilkan " + hiddenBlank + " kolom kosong")) : null),
           h(R.DocPanel, { sections: panel }))),

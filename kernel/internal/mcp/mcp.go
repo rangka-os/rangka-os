@@ -265,7 +265,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_views": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -291,8 +291,11 @@ func tools() []any {
 	return []any{
 		map[string]any{"name": "rangka_meta", "title": "Installation metadata", "description": "Apps, models (fields, rules, views), dashboards, theme and layout of this installation (GET /api/v1/meta).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_get_file", "title": "Read a .rk file", "description": "Raw .rk text and parsed JSON of a metadata file by change-set path, e.g. apps/crm/models/deal.rk, system.rk, themes/kopi_senja.rk.", "inputSchema": obj(map[string]any{"path": strp("change-set path")}, "path"), "annotations": ro},
-		map[string]any{"name": "rangka_query", "title": "Query records", "description": "List records of a model with an optional CEL filter (stage != 'won'), sort (-field) and limit.", "inputSchema": obj(map[string]any{
-			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}}, "model"), "annotations": ro},
+		map[string]any{"name": "rangka_query", "title": "Query records", "description": "List records of a model with an optional CEL filter (stage != 'won'), sort (-field) and limit. view applies a saved view (an id from rangka_views): its filter and-ed with filter, its sort and page size when none is given; evaluated as the caller (contract 0102).", "inputSchema": obj(map[string]any{
+			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
+			"view": strp("saved view id (vw_…)")}, "model"), "annotations": ro},
+		map[string]any{"name": "rangka_views", "title": "Saved views", "description": "The saved views of a model the caller sees (contract 0102): their own and the team's, each with filter, filter_rows, columns, sort, group_by, view_type, usable and problems, plus the caller's default view. Apply one with rangka_query view.",
+			"inputSchema": obj(map[string]any{"model": strp("model name")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows.", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_system_status", "title": "System status", "description": "Kernel version, capabilities (db, cache, queue, scheduler, realtime …), apps and counts.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -356,11 +359,25 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if limit == 0 {
 			limit = 50
 		}
-		rows, total, err := e.List(ctx, c.Actor, sarg(args, "model"), engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit})
+		opts := engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit}
+		var view *engine.ViewOut
+		if id := sarg(args, "view"); id != "" {
+			var err error
+			if opts, view, err = e.ApplyView(ctx, c.Actor, sarg(args, "model"), id, opts, iarg(args, "limit") > 0); err != nil {
+				return nil, err
+			}
+		}
+		rows, total, err := e.List(ctx, c.Actor, sarg(args, "model"), opts)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"data": rows, "total": total}, nil
+		out := map[string]any{"data": rows, "total": total}
+		if view != nil {
+			out["view"] = map[string]any{"id": view.ID, "name": view.Name, "columns": view.Columns, "problems": view.Problems}
+		}
+		return out, nil
+	case "rangka_views":
+		return e.ListViews(ctx, c.Actor, sarg(args, "model"))
 	case "rangka_get_record":
 		return e.Get(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
 	case "rangka_dashboard":

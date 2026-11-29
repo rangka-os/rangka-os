@@ -8,7 +8,11 @@ import (
 )
 
 func (s *Server) listRecords(w http.ResponseWriter, r *http.Request, c *caller) {
-	rows, total, err := s.Engine.List(r.Context(), c.actor, r.PathValue("model"), listOptsOf(r))
+	opts, _, ok := s.withView(w, r, c, listOptsOf(r), true)
+	if !ok {
+		return
+	}
+	rows, total, err := s.Engine.List(r.Context(), c.actor, r.PathValue("model"), opts)
 	if err != nil {
 		fail(w, err)
 		return
@@ -29,7 +33,10 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
-	opts := engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q")}
+	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q")}, false)
+	if !ok {
+		return
+	}
 	res, err := s.Engine.Aggregate(r.Context(), c.actor, r.PathValue("model"), opts, q.Get("group"), fns)
 	if err != nil {
 		fail(w, err)

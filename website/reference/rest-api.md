@@ -32,7 +32,8 @@ child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob
 `GET /r/{model}/{name}/versions` answers them newest first:
 
 ```json
-{"data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "actor": "kasir@kopi.id", "actor_kind": "person",
+{"uid": "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f",
+ "data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "name": "JUAL-00012", "actor": "kasir@kopi.id", "actor_kind": "person",
            "via": "api", "flow": "", "run_id": "", "hook": "", "token_id": null, "device": "",
            "fields": [{"field": "buyer", "label": "Pembeli", "old": "Budi", "new": "Bu Sari"}],
            "tables": [{"field": "items", "label": "Barang", "rows": [
@@ -50,7 +51,9 @@ child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob
 | `flow`, `run_id`, `hook` | The flow run or the hook that wrote it |
 | `token_id`, `device` | The API token's id; the paired device's code |
 | `fields[].changed` | The field changed but its values are not kept (`track_changes: false`) |
-| `truncated` | A value over 4 KiB, or a version over 64 KiB, was cut |
+| `name` | The record's name when the version was written (a draft's, before its number) |
+| `truncated` | A value over 4 KiB, or a version over 64 KiB, was cut; a table then answers `rows: []` and `counts: {added, removed, changed}` |
+| `uid` | The record's incarnation. A record created again with a deleted record's name is another incarnation and never shows the old one's history |
 
 - **Who may read it:** whoever may read the record now (the model's `read` grant with its `if:` on the record as it is
   now, and the row scope): the same 403 and 404 as `GET /r/{model}/{name}`.
@@ -58,8 +61,22 @@ child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob
   included, and an update with nothing left to show is left out whole.
 - **Left out:** computed fields, system columns, demo seeds and migrations; models with `track_changes: false` and
   `append_only` ledgers keep no history.
+- **Current permissions, both ways:** a record moved to another outlet shows its earlier history to the new outlet; a
+  table field `hidden_for` the caller hides all its rows. One request reads at most 2 MiB of history and answers
+  `next` when it stops early.
 - **Retention:** `config.rk` `history: {retention_days}` (default 3650, at least 30, per org under `orgs.<id>.config`);
-  older versions are purged hourly. A deleted record keeps its versions until then.
+  older versions are purged hourly, in batches. Lowering the value erases the older history at the next purge. A
+  deleted record keeps its versions until then.
+
+The owner reaches any incarnation, deleted ones too, by its uid:
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/versions/{model}?name=<name>` | `{data: [{uid, names, first_at, last_at, versions, deleted}]}`: every incarnation ever called that name |
+| GET | `/versions/{model}/{uid}` | That incarnation's history, paged as above |
+| DELETE | `/versions/{model}/{uid}` | Erases it, audited as `history.erased` → `{erased: n}`; a person's session only (a request to erase someone's data) |
+
+Others get 403 `permission_denied`; a malformed uid is 400.
 
 ## Attachments
 

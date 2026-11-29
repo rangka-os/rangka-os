@@ -268,7 +268,7 @@ func (s *Service) holdStaleSession(ctx context.Context, id string, userID int64,
 		stage, step = stageTwoFactor, StepTwoFactor
 	}
 	now := s.now()
-	if _, err := s.DB.Query(ctx, `update rk_sessions set stage = $2, tries = 0, expires_at = least(expires_at, $3) where id = $1 and stage = ''`,
+	if _, err := s.DB.Query(ctx, `update rk_sessions set stage = $2, tries = 0, held = true, expires_at = least(expires_at, $3) where id = $1 and stage = ''`,
 		id, stage, now.Add(PendingTTL)); err != nil {
 		return err
 	}
@@ -289,6 +289,9 @@ var (
 	ErrEnrolCodeRequired = errors.New("Masukkan kode aktivasi yang diberikan pemilik usaha atau operator.")
 	ErrEnrolCodeInvalid  = errors.New("Kode aktivasi salah atau sudah tidak berlaku.")
 	ErrEmailCodeInvalid  = errors.New("Kode dari email salah atau sudah tidak berlaku.")
+	ErrEnrolCodeExpired  = errors.New("Kode aktivasi sudah kedaluwarsa. Minta pemilik usaha mereset lagi untuk kode baru.")
+	ErrPasswordRequired  = errors.New("Masukkan kata sandimu untuk mulai.")
+	ErrMailUnavailable   = errors.New("Email kode aktivasi belum bisa dikirim. Coba lagi, atau minta kode aktivasi ke pemilik usaha.")
 )
 
 // ProofSent is EnrolProof's answer when it mailed a code: the person types it to go on. To is the masked address.
@@ -313,12 +316,16 @@ func IssueEnrolCode(ctx context.Context, q pg.Querier, userID int64, by string, 
 	return code, err
 }
 
-// EnrolProof makes a pending enrolment prove more than the password before it may see a secret. It answers nil when
-// the session has proven itself (or no proof can be asked: no enrolment code and no mail), *ProofSent when it mailed a
-// code, else ErrEnrolCodeRequired / ErrEnrolCodeInvalid / ErrEmailCodeInvalid; the pendingMaxTries-th wrong code ends
-// the session (ErrPendingInvalid).
-func (s *Service) EnrolProof(ctx context.Context, p *Pending, enrolCode, emailCode string) (*ProofSent, error) {
-	res, err := s.DB.Query(ctx, "select proven, proof_hash, proof_until, proof_sent_at from rk_sessions where id = $1 and stage = $2", p.id, stageEnrol)
+// EnrolProof makes a pending enrolment prove more than the password before it may see a secret (contract 0100 §5a).
+// In order: the enrolment code an owner or the operator handed over after a reset (ErrEnrolCodeRequired,
+// ErrEnrolCodeInvalid, ErrEnrolCodeExpired once its 72 hours are over: the requirement stays until an enrolment is
+// confirmed); else, when the kernel can mail, a code mailed to the account (*ProofSent when it was just mailed, at most
+// mailCodesPerHour per account; ErrEmailCodeInvalid); else, for a session held by the rule of §4, the current
+// password again (ErrPasswordRequired, ErrBadLogin). nil means the session has proven itself, or (a session that
+// just passed the password, no code and no mail) nothing more can be asked. Wrong codes count on the throttle's keys
+// of the account (contract 0099 §3) and on the session: the pendingMaxTries-th ends it (ErrPendingInvalid).
+func (s *Service) EnrolProof(ctx context.Context, p *Pending, enrolCode, emailCode, password, ip string) (*ProofSent, error) {
+	res, err := s.DB.Query(ctx, "select proven, proof_hash, proof_until, proof_sent_at, held from rk_sessions where id = $1 and stage = $2", p.id, stageEnrol)
 	if err != nil {
 		return nil, err
 	}
@@ -328,55 +335,119 @@ func (s *Service) EnrolProof(ctx context.Context, p *Pending, enrolCode, emailCo
 	if res.Rows[0][0].(bool) {
 		return nil, nil
 	}
+	email, err := s.emailOf(ctx, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	att := attempt{email: email, ip: ip}
 	now := s.now()
-	g, err := s.DB.Query(ctx, "select code_hash from rk_two_factor_grants where user_id = $1 and expires_at > $2", p.UserID, now)
+	g, err := s.DB.Query(ctx, "select code_hash, expires_at from rk_two_factor_grants where user_id = $1", p.UserID)
 	if err != nil {
 		return nil, err
 	}
 	if len(g.Rows) > 0 {
+		if exp := timePtr(g.Rows[0][1]); exp == nil || !exp.After(now) {
+			return nil, ErrEnrolCodeExpired
+		}
 		if strings.TrimSpace(enrolCode) == "" {
 			return nil, ErrEnrolCodeRequired
 		}
-		gone, err := s.DB.Query(ctx, "delete from rk_two_factor_grants where user_id = $1 and code_hash = $2 and expires_at > $3 returning user_id",
-			p.UserID, HashToken("rk_grant|"+normaliseCode(enrolCode)), now)
+		taken, err := s.reserve(ctx, att)
 		if err != nil {
 			return nil, err
 		}
-		if len(gone.Rows) == 0 {
+		if g.Rows[0][0].(string) != HashToken("rk_grant|"+normaliseCode(enrolCode)) {
+			s.failed(ctx, taken)
 			return nil, s.wrongProof(ctx, p, ErrEnrolCodeInvalid)
 		}
+		s.giveBack(ctx, taken)
+		// the code stays until an enrolment is confirmed (ConfirmEnrol deletes it)
 		return nil, s.proven(ctx, p, "enrol_code")
 	}
-	if s.MailCode == nil || (s.CanMail != nil && !s.CanMail()) {
-		return nil, nil
-	}
-	if strings.TrimSpace(emailCode) == "" {
-		email, err := s.emailOf(ctx, p.UserID)
+	if s.MailCode != nil && (s.CanMail == nil || s.CanMail()) {
+		if strings.TrimSpace(emailCode) == "" {
+			if sent := timePtr(res.Rows[0][3]); sent != nil && now.Sub(*sent) < mailCodeAgain {
+				return &ProofSent{To: MaskEmail(email)}, nil // just sent: no second mail
+			}
+			if err := s.takeMailSlot(ctx, email); err != nil {
+				return nil, err
+			}
+			code := fmtCode(randomDigits())
+			if _, err := s.DB.Query(ctx, "update rk_sessions set proof_hash = $2, proof_until = $3, proof_sent_at = $4 where id = $1",
+				p.id, HashToken("rk_mailcode|"+code), now.Add(mailCodeTTL), now); err != nil {
+				return nil, err
+			}
+			body := "Kode untuk mengaktifkan verifikasi dua langkah di Rangka: " + code + "\n\nBerlaku 10 menit. Kalau kamu tidak sedang masuk ke Rangka, " +
+				"abaikan email ini dan segera ganti kata sandimu: ada orang lain yang tahu kata sandimu."
+			if err := s.MailCode(ctx, email, "Kode aktivasi verifikasi dua langkah", body); err != nil {
+				s.logf("auth: enrolment code mail failed: %v", err)
+				return nil, ErrMailUnavailable
+			}
+			return &ProofSent{To: MaskEmail(email)}, nil
+		}
+		taken, err := s.reserve(ctx, att)
 		if err != nil {
 			return nil, err
 		}
-		if sent := timePtr(res.Rows[0][3]); sent != nil && now.Sub(*sent) < mailCodeAgain {
-			return &ProofSent{To: MaskEmail(email)}, nil // just sent: no second mail
+		until := timePtr(res.Rows[0][2])
+		if res.Rows[0][1].(string) == "" || until == nil || !until.After(now) ||
+			res.Rows[0][1].(string) != HashToken("rk_mailcode|"+normaliseCode(emailCode)) {
+			s.failed(ctx, taken)
+			return nil, s.wrongProof(ctx, p, ErrEmailCodeInvalid)
 		}
-		code := fmtCode(randomDigits())
-		if _, err := s.DB.Query(ctx, "update rk_sessions set proof_hash = $2, proof_until = $3, proof_sent_at = $4 where id = $1",
-			p.id, HashToken("rk_mailcode|"+code), now.Add(mailCodeTTL), now); err != nil {
+		s.giveBack(ctx, taken)
+		return nil, s.proven(ctx, p, "email_code")
+	}
+	if res.Rows[0][4].(bool) { // a held session (§4): its password was checked long ago, if ever by this person
+		if password == "" {
+			return nil, ErrPasswordRequired
+		}
+		if err := s.CheckCurrentPassword(ctx, &User{ID: p.UserID, Email: email, Org: p.Org}, password, ip); err != nil {
+			if errors.Is(err, ErrBadLogin) {
+				return nil, s.wrongProof(ctx, p, err)
+			}
 			return nil, err
 		}
-		body := "Kode untuk mengaktifkan verifikasi dua langkah di Rangka: " + code + "\n\nBerlaku 10 menit. Kalau kamu tidak sedang masuk ke Rangka, " +
-			"abaikan email ini dan segera ganti kata sandimu: ada orang lain yang tahu kata sandimu."
-		if err := s.MailCode(ctx, email, "Kode aktivasi verifikasi dua langkah", body); err != nil {
-			return nil, err
-		}
-		return &ProofSent{To: MaskEmail(email)}, nil
+		return nil, s.proven(ctx, p, "password")
 	}
-	until := timePtr(res.Rows[0][2])
-	if res.Rows[0][1].(string) == "" || until == nil || !until.After(now) ||
-		res.Rows[0][1].(string) != HashToken("rk_mailcode|"+normaliseCode(emailCode)) {
-		return nil, s.wrongProof(ctx, p, ErrEmailCodeInvalid)
-	}
-	return nil, s.proven(ctx, p, "email_code")
+	return nil, nil
 }
+
+// mailCodesPerHour bounds the enrolment code mails per account (contract 0100 §5a): a new password sign-in makes a new
+// pending session, so the per-session minute alone would let a password holder flood the mailbox.
+const mailCodesPerHour = 3
+
+// takeMailSlot counts one enrolment code mail on the account's m: key; past mailCodesPerHour in the last hour it
+// answers *ErrTooManyAttempts.
+func (s *Service) takeMailSlot(ctx context.Context, email string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	key := "m:" + emailKey(email)
+	if _, err := tx.Query(ctx, "insert into rk_auth_throttle (key) values ($1) on conflict (key) do nothing", key); err != nil {
+		return err
+	}
+	r, err := readThrottle(ctx, tx, key, true)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	r.normalise(now)
+	if r.fails >= mailCodesPerHour && r.lastFail != nil {
+		return &ErrTooManyAttempts{RetryAfter: r.lastFail.Add(mailWindow).Sub(now)}
+	}
+	if r.fails == 0 {
+		r.lastFail = &now // the window starts with the first mail
+	}
+	if _, err := tx.Query(ctx, "update rk_auth_throttle set fails = $2, last_fail_at = $3 where key = $1", key, r.fails+1, tsArg(r.lastFail)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+const mailWindow = time.Hour
 
 func (s *Service) proven(ctx context.Context, p *Pending, how string) error {
 	_, err := s.DB.Query(ctx, "update rk_sessions set proven = true, proof_hash = '' where id = $1", p.id)
@@ -736,6 +807,10 @@ func (s *Service) ConfirmEnrol(ctx context.Context, userID int64, email, code, i
 	if err != nil {
 		return nil, err
 	}
+	// the enrolment code of a reset is spent by the enrolment it allowed, not before (contract 0100 §5a)
+	if _, err := tx.Query(ctx, "delete from rk_two_factor_grants where user_id = $1", userID); err != nil {
+		return nil, err
+	}
 	if err := store.Audit(ctx, tx, "", email, "auth.two_factor_enabled", "user/"+email, "two-factor sign-in turned on",
 		map[string]any{"address": ip}); err != nil {
 		return nil, err
@@ -787,7 +862,17 @@ func (s *Service) ConfirmPendingEnrol(ctx context.Context, p *Pending, code, ip 
 	if err != nil {
 		return nil, nil, err
 	}
+	// a wrong first code counts on the account's keys and on the session, like any second-step code (contract 0099 §3)
+	taken, err := s.reserve(ctx, attempt{email: email, ip: ip})
+	if err != nil {
+		return nil, nil, err
+	}
 	codes, err := s.ConfirmEnrol(ctx, p.UserID, email, code, ip)
+	if errors.Is(err, ErrTwoFactorInvalid) {
+		s.failed(ctx, taken)
+		return nil, nil, s.wrongProof(ctx, p, err)
+	}
+	s.giveBack(ctx, taken)
 	if err != nil {
 		return nil, nil, err
 	}

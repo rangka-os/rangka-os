@@ -181,37 +181,37 @@ func TestEnrolProofByMail(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	p, _ := s.PendingSession(ctx, res.Token)
-	sent, err := s.EnrolProof(ctx, p, "", "")
+	sent, err := s.EnrolProof(ctx, p, "", "", "", "")
 	if err != nil || sent == nil || sent.To != "o***@x.id" || len(mails) != 1 || !strings.HasPrefix(mails[0], "own@x.id|") {
 		t.Fatalf("mailed: %+v %v %v", sent, err, mails)
 	}
 	code := regexp.MustCompile(`\b\d{6}\b`).FindString(mails[0])
 	// asking again within a minute sends no second mail
-	if sent, _ := s.EnrolProof(ctx, p, "", ""); sent == nil || len(mails) != 1 {
+	if sent, _ := s.EnrolProof(ctx, p, "", "", "", ""); sent == nil || len(mails) != 1 {
 		t.Fatal("a second mail at once")
 	}
-	if _, err := s.EnrolProof(ctx, p, "", "000000"); !errors.Is(err, ErrEmailCodeInvalid) && code != "000000" {
+	if _, err := s.EnrolProof(ctx, p, "", "000000", "", ""); !errors.Is(err, ErrEmailCodeInvalid) && code != "000000" {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if sent, err := s.EnrolProof(ctx, p, "", code); err != nil || sent != nil {
+	if sent, err := s.EnrolProof(ctx, p, "", code, "", ""); err != nil || sent != nil {
 		t.Fatalf("right code: %+v %v", sent, err)
 	}
-	if sent, err := s.EnrolProof(ctx, p, "", ""); err != nil || sent != nil || len(mails) != 1 {
+	if sent, err := s.EnrolProof(ctx, p, "", "", "", ""); err != nil || sent != nil || len(mails) != 1 {
 		t.Fatal("a proven session is asked again")
 	}
 	// an expired code is refused, and five wrong codes end the session
 	res, _ = s.SignIn(ctx, SignIn{Email: "own@x.id", Password: "rahasia-123"})
 	p2, _ := s.PendingSession(ctx, res.Token)
 	c.add(2 * time.Minute)
-	s.EnrolProof(ctx, p2, "", "")
+	s.EnrolProof(ctx, p2, "", "", "", "")
 	c.add(mailCodeTTL + time.Second)
 	code2 := regexp.MustCompile(`\b\d{6}\b`).FindString(mails[len(mails)-1])
-	if _, err := s.EnrolProof(ctx, p2, "", code2); !errors.Is(err, ErrEmailCodeInvalid) && !errors.Is(err, ErrPendingInvalid) {
+	if _, err := s.EnrolProof(ctx, p2, "", code2, "", ""); !errors.Is(err, ErrEmailCodeInvalid) && !errors.Is(err, ErrPendingInvalid) {
 		t.Fatalf("expired code: %v", err)
 	}
 	var last error
 	for i := 0; i < pendingMaxTries; i++ {
-		_, last = s.EnrolProof(ctx, p2, "", "111111")
+		_, last = s.EnrolProof(ctx, p2, "", "111111", "", "")
 	}
 	if !errors.Is(last, ErrPendingInvalid) {
 		t.Fatalf("five wrong codes: %v", last)
@@ -220,7 +220,7 @@ func TestEnrolProofByMail(t *testing.T) {
 	s.MailCode = nil
 	res, _ = s.SignIn(ctx, SignIn{Email: "own@x.id", Password: "rahasia-123"})
 	p3, _ := s.PendingSession(ctx, res.Token)
-	if sent, err := s.EnrolProof(ctx, p3, "", ""); sent != nil || err != nil {
+	if sent, err := s.EnrolProof(ctx, p3, "", "", "", ""); sent != nil || err != nil {
 		t.Fatalf("no mail: %+v %v", sent, err)
 	}
 }
@@ -242,17 +242,28 @@ func TestEnrolProofByEnrolCode(t *testing.T) {
 	}
 	res, _ := s.SignIn(ctx, SignIn{Email: "own@x.id", Password: "rahasia-123"})
 	p, _ := s.PendingSession(ctx, res.Token)
-	if _, err := s.EnrolProof(ctx, p, "", ""); !errors.Is(err, ErrEnrolCodeRequired) {
+	if _, err := s.EnrolProof(ctx, p, "", "", "", ""); !errors.Is(err, ErrEnrolCodeRequired) {
 		t.Fatalf("no code: %v", err)
 	}
-	if _, err := s.EnrolProof(ctx, p, "aaaa-bbbb-cccc", ""); !errors.Is(err, ErrEnrolCodeInvalid) {
+	if _, err := s.EnrolProof(ctx, p, "aaaa-bbbb-cccc", "", "", ""); !errors.Is(err, ErrEnrolCodeInvalid) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if sent, err := s.EnrolProof(ctx, p, strings.ToUpper(code), ""); err != nil || sent != nil {
+	if sent, err := s.EnrolProof(ctx, p, strings.ToUpper(code), "", "", ""); err != nil || sent != nil {
 		t.Fatalf("right code: %v", err)
 	}
-	if r, _ := s.DB.Query(ctx, "select count(*) from rk_two_factor_grants"); r.Rows[0][0].(int64) != 0 {
-		t.Fatal("the code works twice")
+	// the code stays owed until an enrolment is confirmed (review N2): a new pending session needs it again
+	res2, _ := s.SignIn(ctx, SignIn{Email: "own@x.id", Password: "rahasia-123"})
+	pAgain, _ := s.PendingSession(ctx, res2.Token)
+	if _, err := s.EnrolProof(ctx, pAgain, "", "", "", ""); !errors.Is(err, ErrEnrolCodeRequired) {
+		t.Fatalf("a new session after the code was accepted: %v", err)
+	}
+	e, _ := s.BeginEnrol(ctx, p.UserID, "own@x.id")
+	sec, _ := decodeB32(e.Secret)
+	if _, _, err := s.ConfirmPendingEnrol(ctx, p, TOTPCode(sec, TOTPStep(c.now())), ""); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.DB.Query(ctx, "select count(*) from rk_two_factor_grants where user_id = $1", ids["own@x.id"]); r.Rows[0][0].(int64) != 0 {
+		t.Fatal("the confirmed enrolment left its code")
 	}
 	// it expires after 72 hours
 	IssueEnrolCode(ctx, s.DB, ids["fin@x.id"], "cli", c.now())
@@ -261,8 +272,16 @@ func TestEnrolProofByEnrolCode(t *testing.T) {
 	res, _ = s.SignIn(ctx, SignIn{Email: "fin@x.id", Password: "rahasia-123"})
 	p2, _ := s.PendingSession(ctx, res.Token)
 	s.MailCode = nil
-	if sent, err := s.EnrolProof(ctx, p2, "", ""); err != nil || sent != nil {
-		t.Fatalf("an expired code still asked for: %v", err)
+	if _, err := s.EnrolProof(ctx, p2, "", "", "", ""); !errors.Is(err, ErrEnrolCodeExpired) {
+		t.Fatalf("an expired code must say so, not drop the requirement (review N2): %v", err)
+	}
+	if _, err := s.EnrolProof(ctx, p2, "", "", "", ""); !errors.Is(err, ErrEnrolCodeExpired) {
+		t.Fatal("the requirement dropped on the second ask")
+	}
+	// a new reset issues a new code
+	code2, _ := IssueEnrolCode(ctx, s.DB, ids["fin@x.id"], "a@x.id", c.now())
+	if sent, err := s.EnrolProof(ctx, p2, code2, "", "", ""); err != nil || sent != nil {
+		t.Fatalf("a fresh code: %v", err)
 	}
 }
 

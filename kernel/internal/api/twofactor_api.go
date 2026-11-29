@@ -131,8 +131,14 @@ func twoFactorError(w http.ResponseWriter, err error) {
 		writeError(w, 422, "enrol_code_invalid", err.Error())
 	case errors.Is(err, auth.ErrEmailCodeInvalid):
 		writeError(w, 422, "email_code_invalid", err.Error())
-	case errors.Is(err, auth.ErrSecretKeyMissing):
-		writeError(w, 503, "two_factor_key_missing", err.Error())
+	case errors.Is(err, auth.ErrSecretKeyMissing): // the fixed text; the detail is in the log (review N6)
+		writeError(w, 503, "two_factor_key_missing", auth.ErrSecretKeyMissing.Error())
+	case errors.Is(err, auth.ErrEnrolCodeExpired):
+		writeError(w, 403, "enrol_code_expired", err.Error())
+	case errors.Is(err, auth.ErrPasswordRequired):
+		writeError(w, 403, "password_required", err.Error())
+	case errors.Is(err, auth.ErrMailUnavailable):
+		writeError(w, http.StatusBadGateway, "mail_unavailable", err.Error())
 	default:
 		fail(w, err)
 	}
@@ -162,15 +168,7 @@ func (s *Server) enrolTwoFactor(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		sent, err := s.Auth.EnrolProof(r.Context(), c.pending, body.EnrolCode, body.EmailCode)
-		if err != nil && !errors.Is(err, auth.ErrEnrolCodeRequired) && !errors.Is(err, auth.ErrEnrolCodeInvalid) &&
-			!errors.Is(err, auth.ErrEmailCodeInvalid) && !errors.Is(err, auth.ErrPendingInvalid) {
-			if s.Log != nil {
-				s.Log("auth: enrolment code mail failed: %v", err)
-			}
-			writeError(w, http.StatusBadGateway, "mail_unavailable", "Email kode aktivasi belum bisa dikirim. Coba lagi, atau minta kode aktivasi ke pemilik usaha.")
-			return
-		}
+		sent, err := s.Auth.EnrolProof(r.Context(), c.pending, body.EnrolCode, body.EmailCode, body.Password, s.ClientIP(r))
 		if err != nil {
 			twoFactorError(w, err)
 			return

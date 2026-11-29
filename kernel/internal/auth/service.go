@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -156,8 +157,9 @@ func (s *Service) SignIn(ctx context.Context, in SignIn) (*SignInResult, error) 
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	att := attempt{email: email, ip: in.IP}
 	if in.KnownUser != 0 { // only a request with a verified rk_known cookie reads the account here
-		if r, err := s.DB.Query(ctx, "select 1 from rk_users where id = $1 and email = $2", in.KnownUser, email); err == nil && len(r.Rows) > 0 {
+		if r, err := s.DB.Query(ctx, "select known_gen from rk_users where id = $1 and email = $2", in.KnownUser, email); err == nil && len(r.Rows) > 0 {
 			att.known = true
+			att.knownKey = "k:" + strconv.FormatInt(in.KnownUser, 10) + ":" + strconv.FormatInt(toInt64(r.Rows[0][0]), 10)
 		}
 	}
 	res, err := s.reserve(ctx, att)
@@ -499,6 +501,16 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 	}
 	if s.DevOpen {
 		return s.devPrincipal(ctx)
+	}
+	// a pending session (no device either) answers with its step every time, so the web app keeps the second step open
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
+		if pend, err := s.PendingSession(ctx, c.Value); err == nil && pend != nil {
+			step := StepTwoFactor
+			if pend.Stage == stageEnrol {
+				step = StepEnrol
+			}
+			return nil, &ErrNeedsSecondStep{Step: step}
+		}
 	}
 	return nil, nil
 }

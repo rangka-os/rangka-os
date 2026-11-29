@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 )
 
 // M1 (review probe P9): a member promoted to owner while signed in cannot use the old session to mint a token; it is
@@ -31,10 +32,18 @@ func TestStaleSessionHeldHTTP(t *testing.T) {
 	if r.Status != 401 || errCode(r) != "two_factor_required" || get(r.JSON, "error", "step") != auth.StepEnrol {
 		t.Fatalf("token from a stale session: %d %s", r.Status, r.Body)
 	}
-	rina.must(401, "GET", "/api/v1/team", nil)
-	rina.must(401, "GET", "/auth/me", nil)
-	// the same cookie enrols (no mail here, no enrolment code), then works again
-	en := rina.must(200, "POST", "/auth/two-factor/enrol", map[string]any{}).JSON
+	// every later request on the held cookie still names the step (re-review info), so the app keeps the dialog
+	for _, path := range []string{"/api/v1/team", "/auth/me"} {
+		if r := rina.do("GET", path, nil); r.Status != 401 || errCode(r) != "two_factor_required" || get(r.JSON, "error", "step") != auth.StepEnrol {
+			t.Fatalf("%s on the held cookie: %d %s", path, r.Status, r.Body)
+		}
+	}
+	// the same cookie enrols after proving the password again (re-review N1: no mail here, no enrolment code)
+	if r := rina.do("POST", "/auth/two-factor/enrol", map[string]any{}); r.Status != 403 || errCode(r) != "password_required" {
+		t.Fatalf("held enrolment without the password: %d %s", r.Status, r.Body)
+	}
+	rina.must(401, "POST", "/auth/two-factor/enrol", map[string]any{"password": "salah-sekali"})
+	en := rina.must(200, "POST", "/auth/two-factor/enrol", map[string]any{"password": "rahasia-panjang-1"}).JSON
 	rina.must(200, "POST", "/auth/two-factor/confirm", map[string]any{"code": totpNow(t, en["secret"].(string), c)})
 	rina.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "sah"})
 
@@ -169,6 +178,19 @@ func TestEnrolmentProofAndNoticesHTTP(t *testing.T) {
 	}
 	o2.must(200, "POST", "/auth/two-factor/confirm", map[string]any{"code": totpNow(t, en3["secret"].(string), c)})
 
+	// N6: from a full session too, another KEK answers the fixed message only: no key ids, no underlying error
+	o2b := &env{t: t, ts: e.ts, jar: newJar()}
+	o2b.must(200, "POST", "/auth/login", map[string]any{"email": "owner2@kopisenja.id", "password": "rahasia-panjang-4"})
+	c.add(time.Minute)
+	o2b.must(200, "POST", "/auth/two-factor/verify", map[string]any{"code": totpNow(t, en3["secret"].(string), c)})
+	other, _ := secrets.NewKEKText()
+	k2, _ := secrets.ParseKEK(other)
+	e.s.Auth.Sealer = &secrets.Service{DB: e.s.DB, KEK: k2}
+	c.add(time.Minute)
+	r = o2b.do("POST", "/api/v1/me/two-factor/recovery-codes", map[string]any{"code": totpNow(t, en3["secret"].(string), c)})
+	if r.Status != 503 || errCode(r) != "two_factor_key_missing" || get(r.JSON, "error", "message") != auth.ErrSecretKeyMissing.Error() {
+		t.Fatalf("full session, another KEK: %d %s", r.Status, r.Body)
+	}
 	// L3: a sealed secret this kernel cannot open answers 503 two_factor_key_missing, not 500
 	e.s.Auth.Sealer = nil
 	o2.must(204, "POST", "/auth/logout", nil)

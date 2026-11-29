@@ -54,7 +54,11 @@ func (e *ErrTooManyAttempts) RetrySeconds() int {
 	return s
 }
 
+// knownLockAfter wrong tries carrying one rk_known (its account and generation) end its passing of locks.
+const knownLockAfter = 5
+
 const (
+	keyKnown   = "known"
 	keyPair    = "pair"
 	keyAddress = "address"
 	keyAccount = "account"
@@ -83,6 +87,7 @@ func AddressKey(ip string) string {
 type attempt struct {
 	email, ip string
 	known     bool
+	knownKey  string // k:<user id>:<known_gen>: the known browser's own failures (contract 0099 §3)
 }
 
 type throttleKey struct{ key, kind string }
@@ -181,8 +186,11 @@ func readThrottle(ctx context.Context, q pg.Querier, key string, forUpdate bool)
 		return nil, err
 	}
 	r := &throttleRow{failMemoryOf: failMemory}
-	if strings.HasPrefix(key, "i:") {
+	switch {
+	case strings.HasPrefix(key, "i:"):
 		r.failMemoryOf = addressWindow
+	case strings.HasPrefix(key, "m:"):
+		r.failMemoryOf = mailWindow
 	}
 	if len(res.Rows) == 0 {
 		return r, nil
@@ -204,6 +212,34 @@ func (s *Service) reserve(ctx context.Context, a attempt) (*reservation, error) 
 	now := s.now()
 	res := &reservation{att: a}
 	pairLocked := false
+	// a known browser's tries count on their own key first: after knownLockAfter wrong ones the cookie stops passing
+	// locks until a full sign-in clears it, so a stolen rk_known buys only that many guesses past the locks
+	bypass := false
+	if a.known && a.knownKey != "" {
+		if _, err := tx.Query(ctx, "insert into rk_auth_throttle (key) values ($1) on conflict (key) do nothing", a.knownKey); err != nil {
+			return nil, err
+		}
+		r, err := readThrottle(ctx, tx, a.knownKey, true)
+		if err != nil {
+			return nil, err
+		}
+		r.normalise(now)
+		bypass = r.lockedUntil == nil
+		t := takenKey{throttleKey: throttleKey{a.knownKey, keyKnown}}
+		r.fails++
+		r.lastFail = &now
+		if r.fails >= knownLockAfter && r.lockedUntil == nil {
+			until := now.Add(lockFor(r.locks))
+			r.lockedUntil, r.lastLock = &until, &now
+			r.locks++
+			t.lockedUntil, t.locks = &until, int(r.locks)
+		}
+		if _, err := tx.Query(ctx, `update rk_auth_throttle set fails = $2, last_fail_at = $3, locked_until = $4, locks = $5, last_lock_at = $6
+			where key = $1`, a.knownKey, r.fails, tsArg(r.lastFail), tsArg(r.lockedUntil), r.locks, tsArg(r.lastLock)); err != nil {
+			return nil, err
+		}
+		res.taken = append(res.taken, t)
+	}
 	for _, k := range a.keys() {
 		if _, err := tx.Query(ctx, "insert into rk_auth_throttle (key) values ($1) on conflict (key) do nothing", k.key); err != nil {
 			return nil, err
@@ -215,7 +251,7 @@ func (s *Service) reserve(ctx context.Context, a attempt) (*reservation, error) 
 		r.normalise(now)
 		// a known browser of the typed account passes every lock (contract 0099 §3), not the pair's delays (at most
 		// pairDelayMax): a stolen cookie buys no fast guessing. Its failures still count.
-		if r.lockedUntil != nil && !a.known {
+		if r.lockedUntil != nil && !bypass {
 			return nil, &ErrTooManyAttempts{RetryAfter: r.lockedUntil.Sub(now)}
 		}
 		if k.kind == keyPair && r.lastFail != nil {
@@ -274,9 +310,14 @@ func (s *Service) giveBack(ctx context.Context, res *reservation) error {
 	return nil
 }
 
-// clearThrottle forgets the pair and account keys of a full sign-in (never the address key: one good account behind
-// an address must not wipe a spray from it).
+// clearThrottle forgets the pair, account and known-browser keys of a full sign-in (never the address key: one good
+// account behind an address must not wipe a spray from it).
 func (s *Service) clearThrottle(ctx context.Context, a attempt) error {
+	if a.knownKey != "" {
+		if _, err := s.DB.Query(ctx, "delete from rk_auth_throttle where key = $1", a.knownKey); err != nil {
+			return err
+		}
+	}
 	for _, k := range a.keys() {
 		if k.kind == keyAddress {
 			continue
@@ -398,16 +439,23 @@ func LockedEmails(ctx context.Context, q pg.Querier, emails []string, now time.T
 // ThrottleMaxRows bounds rk_auth_throttle: IPv6 gives an attacker as many /64 address keys as their bandwidth allows.
 const ThrottleMaxRows = 100000
 
-// PruneThrottle drops keys untouched for two days and, past ThrottleMaxRows, the least recently touched keys that are
-// not locked now (rangka serve, every minute). Locked keys are never dropped early.
+// PruneThrottle drops keys untouched for two days and, past ThrottleMaxRows, evicts in this order: address and pair
+// keys (those without recent lock memory first), then other keys with at most one failure and no lock memory, least
+// recently touched first. A key locked now, and an account (or known-browser, mail) key with two or more failures or
+// with a lock in the last lockMemory, is never evicted: a flood of junk rows must not reset a real count or the
+// doubling of its locks (rangka serve, every minute).
 func PruneThrottle(ctx context.Context, q pg.Querier, now time.Time) error {
 	if _, err := q.Query(ctx, `delete from rk_auth_throttle where (locked_until is null or locked_until < $1)
 		and coalesce(greatest(last_fail_at, last_lock_at), '-infinity') < $1`, now.Add(-48*time.Hour)); err != nil {
 		return err
 	}
 	_, err := q.Query(ctx, `delete from rk_auth_throttle where key in (
-		select key from rk_auth_throttle where locked_until is null or locked_until <= $1
-		order by coalesce(greatest(last_fail_at, last_lock_at), '-infinity')
-		limit greatest((select count(*) from rk_auth_throttle) - $2, 0))`, now, ThrottleMaxRows)
+		select key from rk_auth_throttle
+		where (locked_until is null or locked_until <= $1)
+			and (key like 'i:%' or key like 'p:%' or (fails <= 1 and (locks = 0 or last_lock_at is null or last_lock_at < $3)))
+		order by case when key like 'i:%' or key like 'p:%' then 0 else 1 end,
+			case when locks > 0 and last_lock_at >= $3 then 1 else 0 end,
+			coalesce(greatest(last_fail_at, last_lock_at), '-infinity')
+		limit greatest((select count(*) from rk_auth_throttle) - $2, 0))`, now, ThrottleMaxRows, now.Add(-lockMemory))
 	return err
 }

@@ -274,8 +274,9 @@ func TestPendingSessionIsNoSession(t *testing.T) {
 	if err != nil || res.Step != StepTwoFactor {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if p, err := resolveCookie(s, res.Token); err != nil || p != nil {
-		t.Fatalf("Resolve accepted a pending session: %+v %v", p, err)
+	var ns *ErrNeedsSecondStep
+	if p, err := resolveCookie(s, res.Token); p != nil || !errors.As(err, &ns) || ns.Step != StepTwoFactor || !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("Resolve accepted a pending session, or gave no step: %+v %v", p, err)
 	}
 	req := httptest.NewRequest("GET", "/oauth/authorize", nil)
 	req.AddCookie(&http.Cookie{Name: CookieName, Value: res.Token})

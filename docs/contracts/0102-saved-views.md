@@ -3,7 +3,7 @@
 Status: implemented in rangka-os (30 Nov 2026) · Owner of the change: rangka-os (kernel store and engine, REST, MCP,
 web app list screen) · Affects: rangka-apps (none: no `.rk` key changes), rangka-ai (Zafdoz may list and apply views
 over MCP) · Builds on: 0010 (row scope), 0018 (aggregates), 0024 (export), 0027 (field visibility), 0056 (members),
-0088 (filter evaluation budget, open in rangka-os#415) · Issue: rangka-os/rangka-os#368 (epic #336)
+0088 (filter evaluation budget, rangka-os#415: this contract merges after it) · Issue: rangka-os/rangka-os#368 (epic #336)
 
 ## Context
 
@@ -58,11 +58,17 @@ create table rk_view_defaults (
 ```
 
 - Both tables have row-level security per org (`rk_org_ok(org_id)`), like `rk_notices` and the model tables.
-- **No foreign keys to people.** The owner is the member's e-mail, as `rk_tours` keeps it: a backup reads a `user_id`
+- **No foreign keys to people.** The owner is the member's e-mail, as `rk_tours` keeps it, and it follows the person
+  the same way (below). A backup reads a `user_id`
   column as `rk_members.user_id` and would drop the rows of a member who left, and a reference to `rk_sessions` or
   `rk_users` breaks restores (0101 §1). `rk_view_defaults.view_id` has no foreign key either: the kernel deletes a
   view's defaults in the transaction that deletes or unshares the view.
-- A member who leaves keeps their rows. Their personal views are seen by nobody; their shared views stay, and a view
+- **An e-mail change** (the member API, 0043) moves `rk_views.owner` and `rk_view_defaults.set_by` to the new address
+  in the transaction that changes the account and moves `rk_tours`. Personal views already under the new address
+  (left by a former member who had it) are deleted first; a shared view under the new address whose name a moving
+  view also uses gets its id added to its name.
+- **A member who leaves** (member API delete, Tim): their personal views in that org are deleted with the membership,
+  in the same transaction, so whoever later holds the address never finds them. Their shared views stay, and a view
   manager (§5) can change or delete them.
 
 ### 3. A view
@@ -71,8 +77,8 @@ create table rk_view_defaults (
 | --- | --- | --- |
 | `name` | 1–80 characters after trimming | unique per person and model (409 `view_name_taken`) |
 | `view_type` | `list`, `kanban`, `group` or `report` | one of these |
-| `filter` | CEL, at most 4,096 characters | compiles; references (§4.2) |
-| `filter_rows` | at most 20 `{field, op, value}`; `op` is `in`, `not_in` (a list of up to 100 values), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` (a string, number or boolean) or `contains` (a string) | field exists and is a field the creator sees; op and value types |
+| `filter` | CEL | references (§4.2); traceable when shared (§4.4) |
+| `filter_rows` | at most 20 `{field, op, value}`; `op` is `in`, `not_in` (a list of up to 100 values), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` (a string, number or boolean) or `contains` (a string, on a text field); a string is at most 1,000 characters | field exists and is a field the saver sees; op and value types |
 | `columns` | at most 50 field names, `name` and `status` (a submittable model's derived status) included | each exists, is not a table and is seen by the creator |
 | `sort` | `field` or `-field` | as columns |
 | `group_by` | the group field of `group` | a select, link or check field, or `status` |
@@ -80,10 +86,13 @@ create table rk_view_defaults (
 | `page_size` | 0 (the list's own), or 1–200 | |
 | `shared_with` | roles, or `["*"]` for every member; `[]` = personal | §5; each a role the installation knows (a role file, a role named in a model's permissions, `owner`, `head_office`) |
 
-- The filter a view applies is `<rows> && (<filter>)`: each row compiles to one clause (`field in ['a', 'b']`,
+- The filter a view applies is `<rows> && (<filter>)`, at most **4,096 characters with the rows**, and it must
+  compile on save (422 `too_long`, `bad_filter`). Each row compiles to one clause (`field in ['a', 'b']`,
   `!(field in [...])`, `field == 'x'`, `field > 10`, `field.contains('x')`), the clauses joined with `&&`. The web
   app writes its quick filters as rows; a hand-written filter (`days_between(due_date, today()) > 30`) goes in
-  `filter`. MCP clients may use either.
+  `filter`. MCP clients may use either. A row value becomes a CEL literal through one quoting rule: single quotes,
+  `\\` and `'` escaped, `\n` `\r` `\t`, every other control character and U+2028/2029 as `\uXXXX`, so a value never
+  ends the literal or the line (the web app quotes the same way).
 - **Limits:** 50 views per person and model (shared ones count towards their creator), 200 shared views per model.
   Past them a create is 409 `view_limit`.
 
@@ -104,35 +113,52 @@ that, even with the column hidden. 0027 already makes a viewer's filter read a h
 but the list would then be silently wrong (empty, or everybody). So:
 
 - **On save**, every field the filter, the rows, the columns, the sort and the group reference must exist and be
-  visible to the creator: 422 with `field_hidden` or `unknown_field` per offending key. A creator cannot build a
-  filter on what they cannot see. References are found in the parsed expression: top-level names that are fields of
+  visible to the saver: 422 `unknown_field` on the offending key. A field hidden from the saver and one that does not
+  exist get the same code and words ("Filter memakai kolom yang tidak ada atau tidak bisa kamu lihat.", "Kolom ini
+  tidak ada atau tidak bisa kamu lihat."), which never name the field, so a save is no oracle for hidden field names.
+  A save checks only the keys it sends: a view manager may rename, unshare or share again a view whose filter reads
+  a field hidden from them, and the untouched filter is not checked as theirs; changing the filter is. References are found in the parsed expression: top-level names that are fields of
   the model, `link.field` on every hop (checked against the linked model), and `table.all(r, r.field …)` style reads
   of a table's rows (checked against the child model). Kernel names (`name`, `status`, `docstatus`, `created_at`,
   `modified_at`, `created_by`, `amended_from`, `owner`) and globals (`user`, `device`, `org`, `tax`) are allowed.
 - **On share** (create or update with roles), a role that cannot see a field the filter references gets a warning in
   the answer (`warnings: [{code: "field_hidden_for_role", role, message}]`); the view is saved.
 - **On use**, a view whose filter or rows reference a field hidden from the viewer is **refused**:
-  `GET /r/{model}?view=` (and aggregate and export) answer 403 `field_hidden`, "Tampilan ini menyaring kolom yang
-  tidak bisa kamu lihat, jadi tidak bisa kamu pakai." It never names the field (meta does not show it to them either).
+  `GET /r/{model}?view=` (and aggregate and export) answer 409 `view_unusable`, "Tampilan ini memakai kolom yang
+  tidak ada atau tidak bisa kamu lihat, jadi tidak bisa kamu pakai." It never names the field (meta does not show it
+  to them either), and a field that is gone looks exactly the same to anyone but the view's author (§4.3).
   Refusing is better than ignoring the clause: ignoring would show more rows under the view's name, and reading the
   field as zero would show none.
 - **Columns, sort and group** on a hidden field are dropped for that viewer (a column, a sort or a group would show or
   order by the value).
-- `GET /views/{model}` lists such a view with `usable: false` and the problem, and without its `filter` and
-  `filter_rows` (the viewer learns that the view exists, not what it tests).
+- `GET /views/{model}` lists such a view with `usable: false` and the problem `field_unavailable`, and without its
+  `filter` and `filter_rows` (the viewer learns that the view exists, not what it tests).
 
 #### 4.3 Fields that are gone
 
 A field can disappear under a saved view (an overlay drops it, an app upgrade renames it).
 
-- A column, the sort, the group field or the board field that is gone is dropped, with a problem `field_missing`
-  naming it; the view stays usable.
-- A filter or row that references a field that is gone makes the view unusable: `usable: false`, problem
-  `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus tampilan ini."), and applying it is 409
-  `view_stale` with that message. As with hidden fields, dropping the clause would show rows the view's name promises
-  not to show.
+- A column, the sort, the group field or the board field that is gone is dropped; whoever may edit the view gets a
+  problem `column_missing` naming it. The view stays usable.
+- A filter or row that references a field that is gone makes the view unusable and applying it is 409
+  `view_unusable`. Its author gets the problem `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus
+  tampilan ini.") with the filter shown, to fix it; anyone else gets the same `field_unavailable` as for a hidden
+  field (§4.2). As with hidden fields, dropping the clause would show rows the view's name promises not to show.
 - Nothing is rewritten in storage: if the field comes back, the view works again. Its owner (or a view manager for a
-  shared view) fixes it by saving it again; a save checks everything again.
+  shared view) fixes it by saving the filter again.
+
+#### 4.4 Shared filters are traceable
+
+The reference check follows names, link hops, `items[i].f`, literal keys and macros over table fields. It cannot
+follow a member of a value built at run time (`{'a': co}['a'].budget`, `[co][0].budget`, `(c ? co : co).budget`), a
+computed key (`co['bud' + 'get']`), the loop variable of a macro over anything but a table field
+(`lines.map(r, r).exists(x, x.cost > 1)`), or a macro over a record's keys. Such a filter still reads hidden fields as
+zero (0027), so it never shows a value, but its text could name a field and a threshold the viewer may not see. So:
+
+- a **shared** view's filter must be traceable: a create, a filter change or a share of such a view is 422
+  `filter_untraceable`; a personal view may keep it (its author wrote it);
+- a view stored before this rule with such a filter is unusable for anyone but its author, shows them its name only
+  (no filter), and cannot be made a role default (422 `filter_untraceable`).
 
 ### 5. Who may do what
 
@@ -150,7 +176,9 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
 - An API token or an OIDC token acts as its person. The embedded assistant (Via `ai`) only reads (REST GET, MCP
   `rangka_views`), as for every other route.
 - Shared view changes and role defaults are audited (`view.shared`, `view.updated`, `view.deleted`,
-  `view.default_set`, `view.default_cleared`, target `view/<id>`); personal views are not.
+  `view.default_set`, `view.default_cleared`, all with target `view/<id>`); personal views are not. A default an
+  unshare or a delete takes with it is audited as `view.default_cleared` with `data.reason` `unshared` or `deleted`
+  and `data.roles`; a cleared one has reason `cleared`.
 
 ### 6. REST (`/api/v1`)
 
@@ -216,10 +244,11 @@ restored in.
 ## Consequences
 
 - Saving a view is cheap and private by default; sharing is deliberate and limited to the people who run the team.
-- A shared view behaves for every viewer like their own typed filter. The only new refusals (403 `field_hidden`, 409
-  `view_stale`) are on views that would otherwise mislead.
-- Until 0088 lands, a saved filter is no more expensive than the same filter typed in `?filter=` (the size limit of
-  4,096 characters and 20 rows bound it further); when it lands, saved filters are budgeted with no change here.
+- A shared view behaves for every viewer like their own typed filter. The only new refusal (409 `view_unusable`) is
+  on views that would otherwise mislead.
+- **Merge order:** this contract merges after 0088 (rangka-os#415). Saved filters take the same path as typed ones,
+  so they are budgeted with no change here; before it, a shared view or role default applied on every list open would
+  amplify an unbudgeted filter that only a view manager could save.
 
 ## Later
 

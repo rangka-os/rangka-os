@@ -144,16 +144,19 @@ A view in an answer carries `mine`, `can_edit`, `usable`, `problems: [{code, fie
 the caller sees it: columns, sort, group and board on fields hidden from them or gone are left out. `filter_rows` are
 `{field, op, value}` with `op` `in` / `not_in` (a list), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` or `contains`; they
 compile to clauses joined with `&&`, and-ed with `filter`. Limits: 50 views per person and model, 200 shared per
-model, names up to 80 characters, filters up to 4,096 characters and 20 rows, page size up to 200. A save refuses
-(422) a filter, row, column, sort or group on a field the saver cannot see (`field_hidden`) or that does not exist
-(`unknown_field`).
+model, names up to 80 characters, 20 rows with text values up to 1,000 characters, the filter the view runs (rows
+included) up to 4,096 characters and compiling, page size up to 200. A save refuses (422 `unknown_field`, the same
+words for both, never naming the field) a filter, row, column, sort or group on a field the saver cannot see or that
+does not exist; it checks only the keys it sends. A shared view's filter must name every field directly (422
+`filter_untraceable`, [contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) §4.4).
+A member's views follow an e-mail change; their personal views are deleted when they leave.
 
 **Applying** (`?view=<id>` on `/r/{model}`, `/aggregate/{model}`, `/export/r/{model}`, and `view` on the MCP tool
 `rangka_query`) is the request the caller could send with the view's filter: their grants, row scope and field
 visibility apply. The view's filter is and-ed with the request's `filter`; its `sort` and `page_size` apply when the
-request sends none, and on export its columns when `columns` is not sent. A view whose filter reads a field hidden
-from the caller is 403 `field_hidden` (the field is never named); one whose filter reads a field that is gone is 409
-`view_stale`.
+request sends none, and on export its columns when `columns` is not sent. A view the caller cannot use (its filter
+reads a field hidden from them or gone) is 409 `view_unusable`; the field is named only to the view's author, and
+only when it is gone.
 
 ## Attachments
 

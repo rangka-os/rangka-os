@@ -372,11 +372,10 @@ a.ap-lc-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
   border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--soft); }
 .ap-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ap-recovery-actions a.rk-btn { text-decoration: none; }
-.ap-security-card { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
-.ap-security-card h2 { margin: 0; font: 600 15px/22px var(--font-sans); color: var(--ink); }
-.ap-security-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ap-security { display: flex; flex-direction: column; gap: 16px; }
+.ap-security-card { max-width: 720px; }
+.ap-security-title { display: inline-flex; gap: 8px; align-items: center; }
 .ap-security-form { display: flex; flex-direction: column; gap: 12px; max-width: 400px; }
-.ap-security .ap-security-card + .ap-security-card { margin-top: 16px; }
 /* Pengaturan → Tim (team.js, contract 0056 §4) */
 .ap-team-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ap-team-who .ap-muted { overflow-wrap: anywhere; }

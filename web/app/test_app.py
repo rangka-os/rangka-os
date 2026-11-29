@@ -5141,6 +5141,69 @@ def test_approvals_system_tab(page, ctx):
     shot(page, ctx, "approvals-system-empty")
 
 
+def totp(secret, at=None):
+    """RFC 6238 SHA-1, 6 digits, 30-second steps: the code an authenticator app shows for a base32 secret."""
+    import base64, hmac
+    key = base64.b32decode(secret.replace(" ", "").upper() + "=" * (-len(secret.replace(" ", "")) % 8))
+    step = int((time.time() if at is None else at) // 30)
+    mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    off = mac[-1] & 0x0F
+    return "%06d" % ((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def test_two_factor_enrol_and_sign_in(page, ctx):
+    """Contract 0100 end to end in the browser: the owner turns two-factor on in Pengaturan → Keamanan (password, the
+    kernel's QR and secret, the first code, the 10 recovery codes), signs out, and signs in again with a code. The
+    enrolment is removed afterwards so other scenarios keep signing in with a password alone."""
+    ctx.allow_http(422, r"/auth/two-factor/confirm$")  # the wrong first code, on purpose
+    try:
+        page.goto(ctx.base + "/app/#/pengaturan/keamanan")
+        sign_in(page)
+        page.get_by_role("heading", name="Verifikasi dua langkah").wait_for(timeout=15000)
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-password-{ctx.args.width}.png"), full_page=True)
+        page.locator("#ap-sec-enrol-pw").fill(ctx.password)
+        page.get_by_role("button", name="Lanjut", exact=True).click()
+        page.locator("img.ap-enrol-qr").wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-qr-{ctx.args.width}.png"), full_page=True)
+        secret = page.locator("code[data-secret]").get_attribute("data-secret")
+        assert secret and len(secret) == 32, f"secret {secret!r}"
+        page.get_by_label("Kode verifikasi").fill("000000")
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        page.get_by_text("Kode salah atau sudah dipakai").wait_for(timeout=10000)
+        confirmed_at = time.time()
+        page.get_by_label("Kode verifikasi").fill(totp(secret, confirmed_at))
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        codes = page.locator(".ap-recovery-codes li")
+        codes.first.wait_for(timeout=10000)
+        assert codes.count() == 10, f"{codes.count()} recovery codes"
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-codes-{ctx.args.width}.png"), full_page=True)
+        page.get_by_label("Saya sudah menyimpan kode ini").check()
+        page.get_by_role("button", name="Selesai", exact=True).click()
+        page.locator(".ap-security-title", has_text=re.compile(r"^Aktif$")).wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-aktif-{ctx.args.width}.png"), full_page=True)
+        account_menu(page).get_by_role("menuitem", name="Keluar").click()
+        page.get_by_role("button", name="Masuk", exact=True).wait_for(timeout=10000)
+        sign_in(page)
+        page.get_by_label("Kode verifikasi").wait_for(timeout=10000)
+        assert me_status(page) == 401, "a pending sign-in is no session"
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"masuk-kode-{ctx.args.width}.png"))
+        wait = 30 - (time.time() % 30) + 1  # the confirming code's step is used: the next one
+        if int(time.time() // 30) == int(confirmed_at // 30):
+            time.sleep(wait)
+        page.get_by_label("Kode verifikasi").fill(totp(secret))
+        page.get_by_role("button", name="Lanjut", exact=True).click()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        assert me_status(page) == 200, "signed in after the second step"
+    finally:
+        psql(ctx, "delete from rk_two_factor where user_id = (select id from rk_users where email = '" + ctx.owner[0] + "')")
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()

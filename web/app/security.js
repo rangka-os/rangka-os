@@ -235,10 +235,10 @@
       }, function (x) { setBusy(false); setErr(x); });
     }
     if (!p.sec.password || !p.sec.password.can_change) {
-      return h("section", { className: "ap-card ap-security-card" }, h("h2", null, "Kata sandi"),
+      return h(R.Card, { title: "Kata sandi", className: "ap-security-card" },
         h("p", { className: "ap-muted" }, "Akunmu masuk lewat penyedia akun organisasi, jadi tidak punya kata sandi di sini."));
     }
-    return h("section", { className: "ap-card ap-security-card" }, h("h2", null, "Kata sandi"),
+    return h(R.Card, { title: "Kata sandi", className: "ap-security-card" },
       h("form", { className: "ap-security-form", onSubmit: go, noValidate: true },
         err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null,
         h(R.Field, { id: "ap-sec-cur", label: "Kata sandi sekarang", type: "password", value: cur, autoComplete: "current-password", onChange: function (e) { setCur(e.target.value); } }),
@@ -260,8 +260,9 @@
     useEffect(function () { load(); }, []);
     var me = ctx.me || {};
     var head = h(R.PageHeader, { title: "Keamanan", subTitle: "Cara kamu masuk ke Rangka" });
-    if (s.loading) return h("div", { className: "ap-page ap-security" }, head, h(R.Spinner, null));
-    if (s.error) return h("div", { className: "ap-page ap-security" }, head, h(R.Alert, { tone: "bad", title: "Tidak bisa memuat pengaturan keamanan" }, loginErrorText(s.error)));
+    function page(children) { return h(React.Fragment, null, head, h("div", { className: "rk-shell-content ap-security" }, children)); }
+    if (s.loading) return page(h(R.Spinner, null));
+    if (s.error) return page(h(R.Alert, { tone: "bad", title: "Tidak bisa memuat pengaturan keamanan" }, loginErrorText(s.error)));
     var sec = s.data || {}, tf = sec.two_factor || {}, lab = twoFactorLabel(tf);
     var body;
     if (mode === "enrol") {
@@ -280,15 +281,14 @@
           tf.enabled ? h(R.Button, { onClick: function () { setMode("codes"); } }, "Buat kode pemulihan baru") : null,
           tf.enabled && !tf.required ? h(R.Button, { variant: "danger", onClick: function () { setMode("off"); } }, "Matikan") : null));
     }
-    return h("div", { className: "ap-page ap-security" }, head,
-      h("section", { className: "ap-card ap-security-card" },
-        h("div", { className: "ap-security-title" }, h("h2", null, "Verifikasi dua langkah"), h(R.Lozenge, { tone: lab.tone }, lab.text)),
-        body),
-      h(PasswordCard, { api: api, sec: sec, toast: ctx.toast }),
-      mode === "off" ? h(CodeDialog, { title: "Matikan verifikasi dua langkah?", label: "Matikan", danger: true, onClose: function () { setMode(""); },
+    return page([
+      h(R.Card, { key: "tf", title: "Verifikasi dua langkah", className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
+        h("div", { className: "ap-twofactor" }, body)),
+      h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
+      mode === "off" ? h(CodeDialog, { key: "off", title: "Matikan verifikasi dua langkah?", label: "Matikan", danger: true, onClose: function () { setMode(""); },
         act: function (code) { return api.disableTwoFactor(code).then(function () { setMode(""); ctx.toast("ok", "Verifikasi dua langkah dimatikan"); load(); }); } }) : null,
-      mode === "codes" ? h(CodeDialog, { title: "Buat kode pemulihan baru?", label: "Buat kode baru", onClose: function () { setMode(""); },
-        act: function (code) { return api.renewRecoveryCodes(code).then(function (b) { setMode(""); setNewCodes((b && b.recovery_codes) || []); }); } }) : null);
+      mode === "codes" ? h(CodeDialog, { key: "codes", title: "Buat kode pemulihan baru?", label: "Buat kode baru", onClose: function () { setMode(""); },
+        act: function (code) { return api.renewRecoveryCodes(code).then(function (b) { setMode(""); setNewCodes((b && b.recovery_codes) || []); }); } }) : null]);
   }
 
   RA.TwoFactorStep = TwoFactorStep;

@@ -844,3 +844,24 @@ func (e *Engine) ExceptionDigestDue(ctx context.Context, org string, now time.Ti
 	}
 	return err == nil && due
 }
+
+// NoticeAccount raises a kernel.auth.* notice (contracts 0099 §5, 0100 §7) to one person, in every organisation they
+// belong to, severity high (so it is mailed when the kernel mails). It never fails its caller: errors are logged.
+func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, title, text, link string) {
+	res, err := e.DB.Query(pg.WithOrg(ctx, ""), `select m.org_id, u.email from rk_members m join rk_users u on u.id = m.user_id
+		where m.user_id = $1 order by m.org_id`, userID)
+	if err != nil {
+		e.Log("notice: %s: members of account %d: %v", kind, userID, err)
+		return
+	}
+	for _, r := range res.Rows {
+		org, email := str(r[0]), str(r[1])
+		err := e.run(pg.WithOrg(ctx, org), Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+			return o.notice(NoticeEvent{ID: id, Kind: kind, Severity: "high", To: NoticeTo{Emails: []string{email}},
+				Title: title, Text: text, Link: link}, noticeOpts{})
+		})
+		if err != nil {
+			e.Log("notice: %s %s: %v", kind, id, err)
+		}
+	}
+}

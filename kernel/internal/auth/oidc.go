@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,8 +47,11 @@ func (s *Service) MintAssistantToken(ctx context.Context, u *User, ttl time.Dura
 		"exp": now.Add(ttl).Unix(), "scope": "rangka.mcp", "org": u.Org, "email": u.Email, "typ": "access", "ai": true})
 }
 
-// VerifyJWT checks signature, issuer and expiry of a token this provider issued.
-func (s *Service) VerifyJWT(tok string) (map[string]any, error) {
+// VerifyJWT checks signature, issuer and expiry of an access token this provider issued.
+func (s *Service) VerifyJWT(tok string) (map[string]any, error) { return s.verifyJWT(tok, "access") }
+
+// verifyJWT checks signature, issuer, expiry and typ of a token this provider signed.
+func (s *Service) verifyJWT(tok, typ string) (map[string]any, error) {
 	parts := strings.Split(tok, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("not a JWT")
@@ -83,8 +87,8 @@ func (s *Service) VerifyJWT(tok string) (map[string]any, error) {
 	if exp, _ := claims["exp"].(float64); int64(exp) < s.now().Unix() {
 		return nil, errors.New("token expired")
 	}
-	if claims["typ"] != "access" {
-		return nil, errors.New("not an access token")
+	if claims["typ"] != typ {
+		return nil, errors.New("not a " + typ + " token")
 	}
 	return claims, nil
 }
@@ -160,7 +164,13 @@ summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-r
 <body><div class="brand"><span class="logo"><svg viewBox="0 0 256 256" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" d="M215.15 95L153.15 33L69.64 33L131.64 95ZM61.15 217L123.15 217L123.15 103.49L61.15 41.49Z"/></svg>rangka</span>
 <svg class="joint" viewBox="0 0 256 256" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" d="M215.15 95L153.15 33L69.64 33L131.64 95ZM61.15 217L123.15 217L123.15 103.49L61.15 41.49Z"/></svg>
 <div class="pitch"><h2>Jadi juragan, bukan admin.</h2><p>Zafdoz menyusun alur bisnismu dan ikut menjalankannya. Uang tetap kamu yang setujui.</p></div></div>
-<main>{{if .Back}}<div class="box"><h1>Masuk ke akunmu</h1><p class="err" role="alert">{{.Error}}</p><a class="btn" href="{{.Back}}">Kembali ke halaman masuk</a></div>{{else}}<div class="box"><span class="chip">{{.Client}}</span><h1>Masuk ke akunmu</h1><p class="sub">Pakai akun Rangka ID untuk masuk ke {{.Client}}.</p>
+<main>{{if .OTP}}<div class="box"><span class="chip">{{.Client}}</span><h1>Verifikasi dua langkah</h1><p class="sub">Masukkan 6 angka dari aplikasi autentikatormu, atau satu kode pemulihan.</p>
+{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}<form method="post" action="/oauth/authorize">
+<label>Kode<input name="otp" inputmode="numeric" autocomplete="one-time-code" required autofocus></label>
+{{range $k, $v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+<button>Lanjut</button></form></div>{{else if .Enrol}}<div class="box"><span class="chip">{{.Client}}</span><h1>Aktifkan verifikasi dua langkah</h1>
+<p class="note">Peranmu wajib memakai verifikasi dua langkah. Masuk di aplikasi Rangka untuk mengaktifkannya, lalu kembali ke sini.</p>
+<a class="btn" href="/app/">Buka aplikasi Rangka</a></div>{{else if .Back}}<div class="box"><h1>Masuk ke akunmu</h1><p class="err" role="alert">{{.Error}}</p><a class="btn" href="{{.Back}}">Kembali ke halaman masuk</a></div>{{else}}<div class="box"><span class="chip">{{.Client}}</span><h1>Masuk ke akunmu</h1><p class="sub">Pakai akun Rangka ID untuk masuk ke {{.Client}}.</p>
 {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
 {{range .Upstreams}}<a class="btn" href="{{.Href}}">Masuk dengan {{.Label}}</a>
 {{end}}{{if eq .Password "all"}}{{if .Upstreams}}<div class="or" role="separator">atau</div>{{end}}{{template "pwform" .}}
@@ -180,6 +190,12 @@ type loginOption struct{ Label, Href string }
 // form as auth.password allows: always (true), behind "Masuk sebagai pemilik" ("owners", opened when ownerOpen),
 // or not at all (false).
 func (s *Service) renderLogin(w http.ResponseWriter, status int, c *Client, p map[string]string, errMsg string, ownerOpen bool) {
+	s.renderLoginStep(w, status, c, p, errMsg, ownerOpen, "")
+}
+
+// renderLoginStep is renderLogin for a sign-in waiting for its second step (contract 0100 §4): StepTwoFactor shows
+// the code form, StepEnrol a note to turn two-factor on in the app first.
+func (s *Service) renderLoginStep(w http.ResponseWriter, status int, c *Client, p map[string]string, errMsg string, ownerOpen bool, step string) {
 	q := url.Values{}
 	for k, v := range p {
 		if v != "" {
@@ -201,7 +217,8 @@ func (s *Service) renderLogin(w http.ResponseWriter, status int, c *Client, p ma
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	loginPage.Execute(w, map[string]any{"Client": c.Label, "Params": p, "Error": errMsg, "Upstreams": ups, "Password": mode, "OwnerOpen": ownerOpen})
+	loginPage.Execute(w, map[string]any{"Client": c.Label, "Params": p, "Error": errMsg, "Upstreams": ups, "Password": mode, "OwnerOpen": ownerOpen,
+		"OTP": step == StepTwoFactor, "Enrol": step == StepEnrol})
 }
 
 // Authorize handles GET/POST /oauth/authorize (code flow with PKCE S256). Without a session it shows a
@@ -260,22 +277,59 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var u *User
-	if r.Method == http.MethodPost && r.Form.Get("email") != "" {
-		tok, user, err := s.Login(r.Context(), r.Form.Get("email"), r.Form.Get("password"), s.DefaultOrg)
+	ip := s.RequestIP(r)
+	switch {
+	case r.Method == http.MethodPost && r.Form.Get("otp") != "":
+		// the second step of a password sign-in made on this page (contract 0100 §4)
+		pend, err := s.PendingFromRequest(r)
+		if err != nil || pend == nil {
+			s.renderLogin(w, 401, c, p, ErrPendingInvalid.Error(), true)
+			return
+		}
+		res, err := s.VerifySecondStep(r.Context(), pend, r.Form.Get("otp"), ip)
+		var tm *ErrTooManyAttempts
+		switch {
+		case errors.As(err, &tm):
+			w.Header().Set("Retry-After", strconv.Itoa(tm.RetrySeconds()))
+			s.renderLoginStep(w, 429, c, p, err.Error(), false, StepTwoFactor)
+			return
+		case errors.Is(err, ErrTwoFactorInvalid):
+			s.renderLoginStep(w, 401, c, p, err.Error(), false, StepTwoFactor)
+			return
+		case err != nil:
+			s.renderLogin(w, 401, c, p, ErrPendingInvalid.Error(), true)
+			return
+		}
+		s.setSignedIn(w, r, res)
+		u = res.User
+	case r.Method == http.MethodPost && r.Form.Get("email") != "":
+		res, err := s.SignIn(r.Context(), SignIn{Email: r.Form.Get("email"), Password: r.Form.Get("password"), Org: s.DefaultOrg, IP: ip, KnownUser: s.KnownUser(r)})
 		if err != nil {
 			status := 401
 			var pd *ErrPasswordDisabled
+			var tm *ErrTooManyAttempts
 			if errors.As(err, &pd) {
 				status = 403
 			}
+			if errors.As(err, &tm) {
+				status = 429
+				w.Header().Set("Retry-After", strconv.Itoa(tm.RetrySeconds()))
+			}
 			// an owner who tried the form keeps it open; a refused non-owner sees the upstream buttons first
-			s.renderLogin(w, status, c, p, err.Error(), status == 401)
+			s.renderLogin(w, status, c, p, err.Error(), status != 403)
 			return
 		}
-		http.SetCookie(w, s.SessionCookie(tok, int(s.SessionTTL.Seconds())))
-		u = user
-	} else if pr, _ := s.sessionPrincipal(r); pr != nil {
-		u = pr.User
+		if res.Step != "" {
+			http.SetCookie(w, s.SessionCookie(res.Token, int(PendingTTL.Seconds())))
+			s.renderLoginStep(w, 200, c, p, "", false, res.Step)
+			return
+		}
+		s.setSignedIn(w, r, res)
+		u = res.User
+	default:
+		if pr, _ := s.sessionPrincipal(r); pr != nil {
+			u = pr.User
+		}
 	}
 	if u == nil {
 		s.renderLogin(w, 200, c, p, "", false)
@@ -290,13 +344,28 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 	back(url.Values{"code": {code}})
 }
 
+// setSignedIn sets the cookies of a full sign-in: the session, and rk_known for the account (contract 0099 §3).
+func (s *Service) setSignedIn(w http.ResponseWriter, r *http.Request, res *SignInResult) {
+	http.SetCookie(w, s.SessionCookie(res.Token, int(s.ttl().Seconds())))
+	if res.User != nil {
+		if k := s.KnownCookie(r.Context(), res.User); k != nil {
+			http.SetCookie(w, k)
+		}
+	}
+}
+
+// SetSignedIn is setSignedIn for the API's sign-in handlers.
+func (s *Service) SetSignedIn(w http.ResponseWriter, r *http.Request, res *SignInResult) {
+	s.setSignedIn(w, r, res)
+}
+
 func (s *Service) sessionPrincipal(r *http.Request) (*Principal, error) {
 	c, err := r.Cookie(CookieName)
 	if err != nil || c.Value == "" {
 		return nil, nil
 	}
 	// a PIN session (contract 0058 §2) never authorizes an OAuth client: the person signs in fully
-	res, err := s.DB.Query(r.Context(), "select user_id, org_id from rk_sessions where id = $1 and expires_at > $2 and method <> 'pin'", HashToken(c.Value), s.now())
+	res, err := s.DB.Query(r.Context(), "select user_id, org_id from rk_sessions where id = $1 and expires_at > $2 and method <> 'pin' and stage = ''", HashToken(c.Value), s.now())
 	if err != nil || len(res.Rows) == 0 {
 		return nil, err
 	}

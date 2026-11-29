@@ -75,7 +75,7 @@ func (s *Service) PinTTL() time.Duration {
 // PinRecentSignIn.
 func (s *Service) RecentSignIn(ctx context.Context, cookie string) (bool, error) {
 	now := s.now()
-	res, err := s.DB.Query(ctx, "select 1 from rk_sessions where id = $1 and expires_at > $2 and method <> $3 and created_at > $4",
+	res, err := s.DB.Query(ctx, "select 1 from rk_sessions where id = $1 and expires_at > $2 and method <> $3 and created_at > $4 and stage = ''",
 		HashToken(cookie), now, SessionPin, now.Add(-PinRecentSignIn))
 	if err != nil {
 		return false, err

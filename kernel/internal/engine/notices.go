@@ -636,6 +636,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 	byKind := map[string]*NoticeKind{
 		"kernel.approval.requested": {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
 		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
+		CommentNoticeKind:           {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

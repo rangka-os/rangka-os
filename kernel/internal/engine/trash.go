@@ -26,6 +26,7 @@ import (
 // instead of editing the delete.
 var deleteSteps = []func(o *op, m *meta.Model, cur store.Record) error{
 	(*op).binRecord,
+	(*op).deleteComments,
 }
 
 // restoreSteps run in a restore's transaction once the record is back (with its uid and child rows), before its

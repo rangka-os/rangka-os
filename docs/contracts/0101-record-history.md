@@ -62,7 +62,9 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   transaction advisory lock (`pg_try_advisory_xact_lock(hashtextextended('rk_rid_backfill|<table>', 101))`) and skips
   its work when another runner holds it. Two runners interleave their batches on a table (each skips the other's
   locked rows); the step that adds the check re-checks, under the lock, that no row is empty, so a runner never
-  tightens a table another is still filling.
+  tightens a table another is still filling. Each of these transactions first runs `select set_config('rangka.org',
+  '', true)`: a pooled server connection may carry another org's session value, and row security must not hide any
+  org's empty rows from the fill or the check.
 - **Batches** of 1,000 rows per statement, each its own transaction, so a restart goes on where it stopped. Rows a
   writer holds are skipped (`for update skip locked`) and taken by a later batch; a writer that needs a row of a running
   batch waits for that batch only (about 0.1–0.3 s at 1,000 rows on 2M rows; 0.5–0.8 s at 5,000). A table whose last
@@ -72,8 +74,17 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   nothing). Its column is then made `not null` through a check added `not valid` and validated, then dropped. Each of
   these steps runs with `lock_timeout = 2s`, so it never queues the table behind a long reader (a backup's snapshot, a
   report); on a timeout the table waits for the next run. When the add step fails it rolls back whole (nothing to
-  drop); when a later step fails the check is dropped at once. A check an earlier run left behind (validated or not) is
-  replaced in the add step's own transaction. A failed run never leaves a constraint that refuses writes.
+  drop); when a later step fails the check is dropped at once. A failed run never leaves a constraint that refuses
+  writes. Two runners' steps can interleave, so each step decides under the table's lock: the add step finds the work
+  done when the column is already `not null`, and keeps a check that exists (an earlier run's or another runner's,
+  validated or not) instead of replacing it, so a validated check is never swapped for one that is not; the final step
+  runs `set not null` only when the check is validated (`pg_constraint.convalidated`), so it never scans the table
+  under its exclusive lock; a check another runner has already dropped (42704) means the work is done or waits for a
+  later run, never an error (so `rangka migrate` alongside `rangka serve` exits 0).
+- **Very large tables on a request-only kernel.** Validating the check is one scan of the table. On a very large table
+  it may not fit in what is left of a tick's budget: the request ends, the step rolls back and is tried again on the
+  next tick without finishing there. `rangka serve` (30-second runs) or `rangka migrate` (looped runs) finishes such
+  tables.
 - **Engine writes** never depend on the backfill: `store.Update` sets `_rid = coalesce(_rid, gen_random_uuid())` with
   every save of a document.
 - **Disk.** The backfill writes every old row once, so a table needs room for about twice its size until vacuum reuses

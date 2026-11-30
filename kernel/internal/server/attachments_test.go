@@ -354,6 +354,7 @@ func TestDeleteRecordRemovesAttachments(t *testing.T) {
 		t.Fatalf("Sampah: %v", l)
 	}
 	e.must(200, "DELETE", "/api/v1/trash/sales_invoice/"+get(l[0], "uid").(string), nil)
+	e.s.API.WaitCleanups() // a purge removes its files after answering (contract 0104 §6)
 	if exists(e.blobPath("kopi-senja", data)) {
 		t.Fatal("blob left after the purge")
 	}

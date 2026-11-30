@@ -709,7 +709,7 @@ func TestTrashRestoreIssuePaths(t *testing.T) {
 }
 
 // Fix round 2 R1, the reviewer's probe: text found only in a record the caller cannot read (in a field hidden from
-// them too) must not change the list's answer, also when the byte budget binds. q=QX77 (present only there) and
+// them too) must not change the list's answer, also when the row budget binds. q=QX77 (present only there) and
 // q=QX99 (absent) give the same data and the same next.
 func TestTrashSearchNoHiddenOracle(t *testing.T) {
 	e, owner := approvalSetupFiles(t, trashFiles(), "")
@@ -731,12 +731,9 @@ func TestTrashSearchNoHiddenOracle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sizes, err := e.DB.Query(ctx, "select coalesce(sum(size), 0) from rk_deleted_records")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := trashReadBytes
-	defer func() { trashReadBytes = old }()
+	// trashReadRows is a package variable: this test must not run in parallel (no t.Parallel here or in the package)
+	old := trashReadRows
+	defer func() { trashReadRows = old }()
 	shape := func(p *TrashPage) string {
 		next := "-"
 		if p.Next != nil {
@@ -744,8 +741,8 @@ func TestTrashSearchNoHiddenOracle(t *testing.T) {
 		}
 		return fmt.Sprintf("%d next=%s", len(p.Data), next)
 	}
-	for _, budget := range []int64{toInt(sizes.Rows[0][0]) - 10, toInt(sizes.Rows[0][0]) + 6*trashRowCost + 10, 8 << 20} {
-		trashReadBytes = budget
+	for _, budget := range []int{3, 6, 7, 500} { // the row budget binding before, at and after the hidden entry
+		trashReadRows = budget
 		for _, word := range []string{"zz-none", "kode-QX77"} { // a hidden-only probe and a miss: one answer
 			a, err := e.TrashList(ctx, rep, TrashQuery{Q: word, Limit: 100})
 			if err != nil {
@@ -756,13 +753,13 @@ func TestTrashSearchNoHiddenOracle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if shape(a) != shape(b) || len(a.Data) != 0 {
-				t.Fatalf("budget %d: q=%s answers %s, q=kode-QX99 answers %s", budget, word, shape(a), shape(b))
+				t.Fatalf("budget %d rows: q=%s answers %s, q=kode-QX99 answers %s", budget, word, shape(a), shape(b))
 			}
 		}
 		a, _ := e.TrashList(ctx, rep, TrashQuery{Q: "QX77", Limit: 100})
 		b, _ := e.TrashList(ctx, rep, TrashQuery{Q: "QX99", Limit: 100})
 		if shape(a) != shape(b) {
-			t.Fatalf("budget %d: q=QX77 answers %s, q=QX99 answers %s", budget, shape(a), shape(b))
+			t.Fatalf("budget %d rows: q=QX77 answers %s, q=QX99 answers %s", budget, shape(a), shape(b))
 		}
 	}
 }

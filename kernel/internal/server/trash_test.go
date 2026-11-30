@@ -82,6 +82,7 @@ func TestTrashAPI(t *testing.T) {
 	if r := e.must(200, "DELETE", "/api/v1/trash/sales_invoice/"+uid, nil).JSON; r["purged"] != true {
 		t.Fatalf("purge: %v", r)
 	}
+	e.s.API.WaitCleanups() // a purge removes its files after answering (contract 0104 §6)
 	if exists(blob) {
 		t.Fatal("blob left after the purge")
 	}
@@ -169,6 +170,7 @@ func TestTrashPurgeManyAPI(t *testing.T) {
 	if r := e.must(200, "POST", "/api/v1/trash/purge", map[string]any{"entries": []any{first}}).JSON; r["purged"] != 1.0 {
 		t.Fatalf("selected purge: %v", r)
 	}
+	e.s.API.WaitCleanups() // a purge removes its files after answering (contract 0104 §6)
 	if exists(blob) {
 		t.Fatal("blob left after the selected purge")
 	}

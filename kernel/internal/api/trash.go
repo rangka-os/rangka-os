@@ -63,8 +63,8 @@ func (s *Server) purgeTrash(w http.ResponseWriter, r *http.Request, c *caller) {
 		fail(w, err)
 		return
 	}
-	s.DropUnusedBlobs(r.Context(), c.actor.Org, atts)
 	writeJSON(w, http.StatusOK, map[string]any{"purged": true})
+	s.dropBlobsAfter(r.Context(), c.actor.Org, atts)
 }
 
 // purgeTrashMany answers POST /api/v1/trash/purge: the owner purges the entries {entries: [{model, uid}]} or, with
@@ -88,33 +88,73 @@ func (s *Server) purgeTrashMany(w http.ResponseWriter, r *http.Request, c *calle
 		return
 	}
 	got, more, err := s.Engine.PurgeTrashMany(r.Context(), c.actor, body.Entries, body.All, body.Model)
-	s.DropUnusedBlobs(r.Context(), c.actor.Org, got.Attachments) // what committed, also when a later batch failed
+	defer s.dropBlobsAfter(r.Context(), c.actor.Org, got.Attachments) // what committed, also when a later batch failed
 	if err != nil && len(got.Names) == 0 {
 		fail(w, err)
 		return
 	}
+	out := map[string]any{"purged": len(got.Names), "more": more}
+	if err != nil { // a later batch failed after others committed: answered as partial, and logged for operators
+		s.logf("trash: purge of %s stopped after %d entries: %v", c.actor.Org, len(got.Names), err)
+		out["partial"] = true
+	}
 	// more: the request's time ran out (or a batch failed) with entries possibly left; the app asks again
-	writeJSON(w, http.StatusOK, map[string]any{"purged": len(got.Names), "more": more})
+	writeJSON(w, http.StatusOK, out)
 }
 
 // blobDropBudget bounds the clean-up after a purge; it runs on its own context, so a closed tab or a proxy timeout on
 // the request never leaves the files of committed purges behind.
 const blobDropBudget = 2 * time.Minute
 
+// dropBlobsAfter removes atts' unused blobs after the answer was written: in the background on a long-running kernel
+// (tracked by cleanups, cut short at shutdown; the follow-up sweep catches what is left), before returning otherwise.
+func (s *Server) dropBlobsAfter(ctx context.Context, org string, atts []store.Attachment) {
+	if s.Files == nil || len(atts) == 0 {
+		return
+	}
+	if s.Stop == nil {
+		s.DropUnusedBlobs(ctx, org, atts)
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.cleanups.Add(1)
+	go func() {
+		defer s.cleanups.Done()
+		s.DropUnusedBlobs(ctx, org, atts)
+	}()
+}
+
+// WaitCleanups waits for the file clean-ups still running after their answers (shutdown).
+func (s *Server) WaitCleanups() { s.cleanups.Wait() }
+
 // DropUnusedBlobs removes the blobs of atts that no attachment row and no Sampah entry of org points at any more (a
-// purge from Sampah, by hand or by retention). It survives the cancellation of ctx (its own deadline, blobDropBudget),
-// and takes blobMu one file at a time, so uploads and attachment deletes are never held up for a whole purge. Errors are
-// logged: the rows are already gone.
+// purge from Sampah, by hand or by retention). It survives the cancellation of ctx (its own deadline, blobDropBudget)
+// but stops at shutdown (Stop), and takes blobMu one file at a time, so uploads and attachment deletes are never held
+// up for a whole purge. Errors are logged: the rows are already gone.
 func (s *Server) DropUnusedBlobs(ctx context.Context, org string, atts []store.Attachment) {
 	if s.Files == nil || len(atts) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), blobDropBudget)
 	defer cancel()
+	if s.Stop != nil {
+		stop := s.Stop
+		go func() {
+			select {
+			case <-stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	done := map[string]bool{}
 	for _, a := range atts {
 		if done[a.SHA256] {
 			continue
+		}
+		if ctx.Err() != nil {
+			s.logf("trash: blob clean-up of %s cut short (%v); the rest waits for the sweep", org, ctx.Err())
+			return
 		}
 		done[a.SHA256] = true
 		s.blobMu.Lock()

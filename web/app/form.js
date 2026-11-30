@@ -10,7 +10,9 @@
  * 0101 §9), with "Rincian" first when the form has no tabs of its own. Sections are titled groups divided by a line, fields in two columns
  * from 900px, child tables inline. Rangka.DocPanel on the right (below the form at <= 1100px) holds the sections of
  * docPanelSections: Info (lifecycle steps, number, amended from, created by/at, modified at), Lampiran (docs.js),
- * Persetujuan (approvals.js) and Cetak (docs.js DocTools).
+ * Persetujuan (approvals.js), Terkait (what links to the record, GET …/links, each count opening the filtered list;
+ * contract 0106 §9) and Cetak (docs.js DocTools). A delete refused with 409 linked opens "Belum bisa dihapus", listing
+ * what blocks it with links to those lists.
  *
  * Buttons: one primary verb is a button, the other steps and the model's actions are in the ⋯ menu ("Tindakan lain").
  * A draft has Simpan draf and Ajukan (saves first when there are unsaved edits); a submitted document Batalkan in the
@@ -30,7 +32,7 @@
  * the record the server answered is handed to the next view, so it shows exactly that answer.
  *
  * Pure helpers (unit-tested in test/form.test.js): writableBody, ruleField, mapServerErrors, lifecycleSteps, docPanelSections,
- * formTabs, withHistoryTab.
+ * formTabs, withHistoryTab, linkHref, linkCount, blockerLines.
  */
 (function (global) {
   "use strict";
@@ -96,7 +98,8 @@
   }
 
   /** The side panel's sections for a record, in order: info always; on a saved record attachments (on unless the kernel
-   *  said files are off: features.attachments === false), approvals (features.approvals) and print (model.prints, the
+   *  said files are off: features.attachments === false), approvals (features.approvals), Terkait (features.links: what
+   *  links to the record, contract 0106 §9) and print (model.prints, the
    *  formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
   function docPanelSections(record, features, model) {
     record = record || {};
@@ -105,6 +108,7 @@
     var saved = !!record.name, out = [{ id: "info", title: "Info" }];
     if (saved && features.attachments !== false) out.push({ id: "attachments", title: "Lampiran" });
     if (saved && features.approvals) out.push({ id: "approvals", title: "Persetujuan" });
+    if (saved && features.links) out.push({ id: "links", title: "Terkait" });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? "Unduh" : "Cetak" });
     return out;
   }
@@ -238,6 +242,31 @@
   RA.mapServerErrors = mapServerErrors;
   RA.lifecycleSteps = lifecycleSteps;
   RA.docPanelSections = docPanelSections;
+
+  /** Terkait and the refused delete (contract 0106 §9): a group's list route (#/r/<model>?filter=…&ket=…), its count
+   *  ("200+" when the kernel stopped counting) and a blocker's line. */
+  function linkHref(g, note) {
+    return "#/r/" + encodeURIComponent(g.model) + "?filter=" + encodeURIComponent(g.filter || "") + (note ? "&ket=" + encodeURIComponent(note) : "");
+  }
+  function linkCount(g) { return String((g && g.count) || 0) + (g && g.more ? "+" : ""); }
+  function blockerText(g) {
+    var what = linkCount(g) + " " + (g.model_label || g.model) + " · " + (g.field_label || g.field);
+    if (g.reason === "submitted") return what + ": sudah diajukan, batalkan dulu";
+    if (g.reason === "denied") return what + ": tidak boleh kamu ubah atau hapus";
+    return what;
+  }
+  /** The refused delete's lines from a 409 linked body ({blockers, hidden}): [{text, href}], and the hidden note last. */
+  function blockerLines(err, name) {
+    var out = ((err && err.blockers) || []).map(function (g) {
+      var via = g.record && g.record !== name ? " (lewat " + g.record + ")" : "";
+      return { text: blockerText(g) + via, href: linkHref(g, "menautkan " + (g.record || name)) };
+    });
+    if (err && err.hidden) out.push({ text: "Ada juga record lain yang tidak bisa kamu lihat; minta pemilik memeriksanya.", href: null });
+    return out;
+  }
+  RA.linkHref = linkHref;
+  RA.linkCount = linkCount;
+  RA.blockerLines = blockerLines;
   RA.formTabs = formTabs;
   RA.withHistoryTab = withHistoryTab;
 
@@ -323,6 +352,8 @@
     var tbs = useState(null), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
+    var lks = useState(false), linksOff = lks[0], setLinksOff = lks[1]; // nothing visible links to the record: drop "Terkait"
+    var bls = useState(null), blocked = bls[0], setBlocked = bls[1]; // a delete refused with 409 linked (contract 0106 §9)
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
 
     function put(n) { recRef.current = n; setRecState(n); }
@@ -402,6 +433,7 @@
       if (!e) return;
       if (e.status === 401) return; // the shell shows the sign-in dialog; the draft stays, the user presses the button again
       if (e.needsForce) { setWarn(e.warnings && e.warnings.length ? e.warnings : [{ message: e.message }]); return; }
+      if (e.status === 409 && e.code === "linked" && e.body && e.body.error) { setBlocked(e.body.error); return; }
       if (e.status === 422) {
         var mapped = mapServerErrors(mm, (e.body && e.body.errors) || []);
         if (!Object.keys(mapped.fields).length && !mapped.rest.length) mapped.rest.push(e.message);
@@ -759,12 +791,14 @@
     }
     var feats = Object.assign({}, ctx.features || {}, { approvals: bannerOn });
     if (!RA.Attachments || filesOff) feats.attachments = false;
+    feats.links = !linksOff && !isNew && !!ctx.api.links && !ctx.readOnly;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     var panel = docPanelSections(rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
       var content = s.id === "info" ? infoBody()
         // Files belong to a saved record: never on /new.
         : s.id === "attachments" ? h(RA.Attachments, { key: "att:" + rec.name, model: m, name: rec.name, record: rec, panel: true,
             onOff: function () { setFilesOff(true); } })
+        : s.id === "links" ? h(RelatedLinks, { key: "lk:" + rec.name + ":" + apRev, ctx: ctx, model: m, name: rec.name, onNone: function () { setLinksOff(true); } })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };
@@ -857,7 +891,38 @@
       confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
         onClose: function () { setConfirmDel(false); }, onConfirm: removeDoc },
         mm.trash ? "Data ini dipindahkan ke Sampah bersama baris dan lampirannya, dan bisa dipulihkan dari sana sebelum terhapus permanen."
-          : "Data ini dihapus permanen dan tidak bisa dikembalikan.") : null);
+          : "Data ini dihapus permanen dan tidak bisa dikembalikan.") : null,
+      blocked ? h(R.Dialog, { title: "Belum bisa dihapus", onClose: function () { setBlocked(null); },
+        footer: [h(R.Button, { key: "c", variant: "primary", onClick: function () { setBlocked(null); } }, "Mengerti")] },
+        h("p", { className: "ap-blocked-lead" }, (titleText || rec.name) + " masih ditautkan record lain. Lepaskan tautannya, batalkan dokumennya, atau biarkan data ini tetap ada."),
+        h("ul", { className: "ap-blocked" }, blockerLines(blocked, rec.name).map(function (x, i) {
+          return h("li", { key: i }, x.href ? h("a", { href: x.href, onClick: function () { setBlocked(null); } }, x.text) : h("span", { className: "ap-muted" }, x.text));
+        }))) : null);
+  }
+
+  /** Terkait (contract 0106 §9): per linking model and field, how many records the person can see link this one, each
+   *  opening that model's list filtered to them. onNone hides the section when nothing visible links it, or the kernel
+   *  has no links route. */
+  function RelatedLinks(p) {
+    var ctx = p.ctx;
+    var gs = useState(null), groups = gs[0], setGroups = gs[1];
+    useEffect(function () {
+      var dead = false;
+      ctx.api.links(p.model, p.name).then(function (r) {
+        if (dead) return;
+        var d = (r && r.data) || [];
+        setGroups(d);
+        if (!d.length) p.onNone();
+      }, function () { if (!dead) p.onNone(); });
+      return function () { dead = true; };
+    }, [p.model, p.name]);
+    if (!groups) return h(R.Spinner, { size: "sm", label: "Memuat yang terkait" });
+    return h("ul", { className: "ap-links" }, groups.map(function (g) {
+      return h("li", { key: g.model + "/" + g.field },
+        h("a", { href: linkHref(g, "menautkan " + p.name) },
+          h("span", { className: "ap-links-t" }, h("b", null, g.model_label || g.model), h("small", null, g.field_label || g.field)),
+          h("span", { className: "ap-links-n" }, linkCount(g))));
+    }));
   }
 
   /** The ⋯ button of the header and its menu of secondary steps and actions. */

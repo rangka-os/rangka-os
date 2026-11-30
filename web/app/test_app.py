@@ -2006,6 +2006,38 @@ def test_trash_delete_and_restore(page, ctx):
     assert st == 200 and l["data"] == [], f"Sampah emptied: {l}"
 
 
+def test_delete_blocked_by_links(page, ctx):
+    """Contract 0106 §9: a customer with invoices shows them under Terkait; Hapus is refused, and the dialog lists what
+    blocks it with a link to the invoices that link the customer, which opens the list filtered to them."""
+    ctx.allow_http(409, r"/api/v1/r/customer/CUST-0012$")
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    st, links = h.call("GET", "/api/v1/r/customer/CUST-0012/links")
+    inv = [g for g in (links or {}).get("data", []) if g["model"] == "sales_invoice" and g["field"] == "customer"]
+    assert st == 200 and inv and inv[0]["count"] >= 1, f"links: {st} {links}"
+    open_route(page, ctx, "#/r/customer/CUST-0012")
+    wait_form(page, "Simpan")
+    panel = main_area(page).locator(".ap-links")
+    panel.wait_for(timeout=10000)
+    assert "Faktur penjualan" in panel.inner_text(), f"Terkait lists the invoices: {panel.inner_text()}"
+    more_item(page, "Hapus").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Ya, hapus").click()
+    dlg = page.get_by_role("dialog", name="Belum bisa dihapus")
+    dlg.wait_for(timeout=10000)
+    line = dlg.locator(".ap-blocked a", has_text="Faktur penjualan · Pelanggan")
+    line.wait_for(timeout=5000)
+    assert h.call("GET", "/api/v1/r/customer/CUST-0012")[0] == 200, "the customer is still there"
+    line.click()
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=10000)
+    note = main_area(page).locator(".ap-routefilter")
+    note.wait_for(timeout=10000)
+    assert "CUST-0012" in note.inner_text(), f"the list says why it is filtered: {note.inner_text()}"
+    main_area(page).locator("text=" + rec["name"]).first.wait_for(timeout=10000)
+    note.get_by_role("button", name="Hapus saringan").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []

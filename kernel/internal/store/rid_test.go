@@ -461,7 +461,7 @@ func TestRIDBackfillPoolOfTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	tick.Rollback(ctx)
-	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
 }
@@ -532,7 +532,7 @@ func TestRIDBackfillTransactionPooling(t *testing.T) {
 		t.Fatalf("filled %d + %d of %d: both must make progress", filled[0], filled[1], rows)
 	}
 	e.filledState(rows)
-	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
 }

@@ -232,6 +232,11 @@ type op struct {
 	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
 	hist                *historyBuf
 	flow, flowRun, hook string
+	// cascadeOf is the uid of the record whose delete is cascading while a cascaded record's delete steps run (its
+	// Sampah entry is tied to it, contract 0106 §4); unbinned the cascaded records deleted without a bin, whose
+	// attachments the caller removes after the commit
+	cascadeOf string
+	unbinned  []RecordRef
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.

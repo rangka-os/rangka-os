@@ -47,6 +47,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0039](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0039-counter-stock-per-outlet.md) | Counter: stock per outlet on the catalogue | proposed |
 | [0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md) | Record history: field-level before and after on every write | implemented |
 | [0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md) | Sampah: deleted records go to a restore bin | implemented |
+| [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
 
 The base contract (v0) follows.
 

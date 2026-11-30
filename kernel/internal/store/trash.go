@@ -32,6 +32,9 @@ type TrashEntry struct {
 	DeletedBy   string
 	ActorKind   string
 	Via         string
+	// CascadeOf is the uid of the record whose delete cascaded to this one (contract 0106 §4), "" for a record deleted
+	// on its own. Restoring that record restores this one; purging it purges this one.
+	CascadeOf string
 }
 
 // PutTrash writes entry for org (ID and DeletedAt are filled in).
@@ -44,9 +47,9 @@ func PutTrash(ctx context.Context, q pg.Querier, org string, e *TrashEntry) erro
 	if err != nil {
 		return err
 	}
-	res, err := q.Query(ctx, `insert into rk_deleted_records (org_id, model, rid, name, title, record, attachments, size, deleted_by, actor_kind, via)
-		values ($1, $2, $3::uuid, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11) returning id, deleted_at`,
-		org, e.Model, e.RID, e.Name, e.Title, string(e.Record), string(ab), e.Size, e.DeletedBy, e.ActorKind, e.Via)
+	res, err := q.Query(ctx, `insert into rk_deleted_records (org_id, model, rid, name, title, record, attachments, size, deleted_by, actor_kind, via, cascade_of)
+		values ($1, $2, $3::uuid, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, nullif($12, '')::uuid) returning id, deleted_at`,
+		org, e.Model, e.RID, e.Name, e.Title, string(e.Record), string(ab), e.Size, e.DeletedBy, e.ActorKind, e.Via, e.CascadeOf)
 	if err != nil {
 		return err
 	}
@@ -55,11 +58,11 @@ func PutTrash(ctx context.Context, q pg.Querier, org string, e *TrashEntry) erro
 	return nil
 }
 
-const trashCols = "id, model, rid::text, name, title, record::text, attachments::text, size, deleted_at, deleted_by, actor_kind, via"
+const trashCols = "id, model, rid::text, name, title, record::text, attachments::text, size, deleted_at, deleted_by, actor_kind, via, coalesce(cascade_of::text, '')"
 
 func scanTrash(r []any) TrashEntry {
 	e := TrashEntry{ID: toInt(r[0]), Model: str(r[1]), RID: str(r[2]), Name: str(r[3]), Title: str(r[4]),
-		Record: json.RawMessage(str(r[5])), Size: toInt(r[7]), DeletedBy: str(r[9]), ActorKind: str(r[10]), Via: str(r[11])}
+		Record: json.RawMessage(str(r[5])), Size: toInt(r[7]), DeletedBy: str(r[9]), ActorKind: str(r[10]), Via: str(r[11]), CascadeOf: str(r[12])}
 	_ = json.Unmarshal([]byte(str(r[6])), &e.Attachments)
 	if e.Attachments == nil {
 		e.Attachments = []Attachment{}
@@ -108,6 +111,7 @@ type TrashFilter struct {
 type TrashRef struct {
 	ID   int64
 	Size int64
+	RID  string // set by TrashRefsByRIDs and TrashTiedRefs
 }
 
 // ListTrashRefs returns the ids and sizes of org's entries matching f, newest first, without their payloads.
@@ -202,8 +206,11 @@ func PurgeTrashBatch(ctx context.Context, db *pg.Pool, org string, p TrashPurge,
 	if p.Model != "" {
 		add("model = ?", p.Model)
 	}
-	if p.Keys != nil {
-		add("(model || '/' || rid::text) in (select jsonb_array_elements_text(?::jsonb))", pg.JSON{V: p.Keys})
+	if p.Keys != nil { // the selected entries and the entries their deletes cascaded to (contract 0106 §4)
+		args = append(args, pg.JSON{V: p.Keys})
+		n := strconv.Itoa(len(args))
+		conds = append(conds, "((model || '/' || rid::text) in (select jsonb_array_elements_text($"+n+"::jsonb)) or cascade_of in "+
+			"(select t.rid from rk_deleted_records t where t.org_id = $1 and (t.model || '/' || t.rid::text) in (select jsonb_array_elements_text($"+n+"::jsonb))))")
 	}
 	args = append(args, batch)
 	res, err := tx.Query(ctx, `delete from rk_deleted_records where id in (
@@ -265,4 +272,64 @@ func RestoreAttachments(ctx context.Context, q pg.Querier, org string, atts []At
 		}
 	}
 	return nil
+}
+
+// TrashByRID returns org's entry of record uid rid whatever its model, or ErrNotFound.
+func TrashByRID(ctx context.Context, q pg.Querier, org, rid string) (*TrashEntry, error) {
+	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where org_id = $1 and rid = $2::uuid", org, rid)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, ErrNotFound
+	}
+	e := scanTrash(res.Rows[0])
+	return &e, nil
+}
+
+// DeleteTrashTied removes org's entries whose deletes cascaded from record uid rid and returns their attachment rows.
+func DeleteTrashTied(ctx context.Context, q pg.Querier, org, rid string) ([]Attachment, error) {
+	res, err := q.Query(ctx, "delete from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid returning attachments::text", org, rid)
+	if err != nil {
+		return nil, err
+	}
+	var out []Attachment
+	for _, r := range res.Rows {
+		var atts []Attachment
+		_ = json.Unmarshal([]byte(str(r[0])), &atts)
+		out = append(out, atts...)
+	}
+	return out, nil
+}
+
+// TrashRefsByRIDs returns the ids, sizes and uids of org's entries of the given record uids, without their payloads (the
+// roots of a Sampah page's tied entries, fetched by size afterwards: contract 0104 §5, review R2).
+func TrashRefsByRIDs(ctx context.Context, q pg.Querier, org string, rids []string) ([]TrashRef, error) {
+	if len(rids) == 0 {
+		return nil, nil
+	}
+	return trashRefs(ctx, q, "select id, size, rid::text from rk_deleted_records where org_id = $1 and rid = any($2::text[]::uuid[]) order by id", org, pg.Array(rids))
+}
+
+// TrashTiedRefs returns the ids, sizes and uids of org's entries whose deletes cascaded from record uid rid, in the order
+// they were written, without their payloads.
+// forUpdate locks them until the transaction ends (a restore reads the refs under the lock, then the payloads in chunks).
+func TrashTiedRefs(ctx context.Context, q pg.Querier, org, rid string, forUpdate bool) ([]TrashRef, error) {
+	sql := "select id, size, rid::text from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid order by id"
+	if forUpdate {
+		sql += " for update"
+	}
+	return trashRefs(ctx, q, sql, org, rid)
+}
+
+func trashRefs(ctx context.Context, q pg.Querier, sql string, args ...any) ([]TrashRef, error) {
+	res, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TrashRef, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, TrashRef{ID: toInt(r[0]), Size: toInt(r[1]), RID: str(r[2])})
+	}
+	return out, nil
 }

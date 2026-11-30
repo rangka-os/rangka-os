@@ -107,7 +107,7 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 | Proof (photo, file, signature) | `image`, `attach`, `signature` | `text` holding a URL |
 
 Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidden`, `depends_on`, `in_list`,
-`in_filter`, `unique`, `index`, `help`, `peek` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
+`in_filter`, `unique`, `index`, `help`, `peek` and `on_delete` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
 
 ## 5. Documents, money and stock
 
@@ -126,6 +126,9 @@ Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidde
   `accounting`). A company model may hold money fields (a deduction, a fee), but money moving between parties is
   posted by the modules. Money and stock never depend on an LLM: totals are `compute`, never typed by you or by Zafdoz.
 - A field a client fills once and nobody rewrites (clock-in time, photo, position): `set_once: true`.
+- A record that only makes sense with its parent (a customer's address, a contact's phone): `on_delete: cascade` on its
+  link, so deleting the parent takes it along into Sampah. A link that may go empty (a lead's sales rep):
+  `on_delete: set_null`. Documents keep the default `restrict`.
 - Approval thresholds go in `approvals` on the model or an overlay (`on: submit`, `when`, `approvers`).
 
 ## 6. Relations

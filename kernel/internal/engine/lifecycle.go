@@ -350,7 +350,8 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 			if tm == nil {
 				continue
 			}
-			ok, err := store.Exists(o.ctx, o.tx, o.actor.Org, tm.Name, v)
+			// for key share (contract 0106 §6): a delete of the target waits for this save and then sees its link
+			ok, err := store.LockForKey(o.ctx, o.tx, o.actor.Org, tm.Name, v)
 			if err != nil {
 				return nil, err
 			}
@@ -761,20 +762,45 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 	return err
 }
 
-// DeleteRecord is Delete that also reports whether the record went to Sampah (contract 0104 §2), with its attachment
-// rows; a model without a bin leaves its attachments to the caller.
-func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) (binned bool, err error) {
+// DeleteRecord is Delete that also reports the records it deleted for good, without a bin (contract 0104 §8): the
+// record itself and those its delete cascaded to (contract 0106 §4). The caller removes their attachments after the
+// commit; a record that went to Sampah keeps its attachments there.
+func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) (unbinned []RecordRef, err error) {
 	err = e.run(ctx, a, func(o *op) error {
+		unbinned = nil
 		m, err := o.model(model)
 		if err != nil {
 			return err
 		}
-		binned = m.Trash
 		if m.AppendOnly {
 			return appendOnly(m)
 		}
+		if _, err := o.tx.Exec(o.ctx, "select set_config('lock_timeout', $1, true)", deleteLockTimeout); err != nil {
+			return err
+		}
+		// lock order (contract 0106 §6): the record's advisory lock, then the referrers this delete would change
+		// (advisory lock and row, sorted), then the record's row for update, which waits for saves linking it
+		if err := o.lockRecord(m.Name, name); err != nil {
+			return err
+		}
+		if refsActing(o.registry(), m.Name) {
+			if pre, err := o.load(m, name); err == nil {
+				first, err := o.planDelete(m, name, pre, false)
+				if err != nil {
+					return err
+				}
+				if err := o.lockPlan(first); err != nil {
+					return err
+				}
+			} else if !IsNotFound(err) {
+				return err
+			}
+		}
 		cur, err := o.lockLoad(m, name) // advisory lock, then row: the same order as Approve
 		if err != nil {
+			return err
+		}
+		if err := store.LockForDelete(o.ctx, o.tx, o.actor.Org, m, name); err != nil {
 			return err
 		}
 		if err := o.authorize(m, "delete", o.e.Output(m, copyRecord(cur))); err != nil {
@@ -797,21 +823,14 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 				return conflict("has_amendments", "Dokumen ini sudah diubah menjadi "+str(copies[0]["name"])+"; dokumen batal yang punya salinan tidak bisa dihapus")
 			}
 		}
-		// a live record still linking this one would point at a name that no longer exists, and its next save
-		// (or a flow creating from it) fails link_not_found far from the delete (audit moka N3)
-		if rm, rn, ok, err := store.LiveReferrer(o.ctx, o.tx, o.registry(), o.actor.Org, m.Name, name); err != nil {
+		// records linking this one (contract 0106): restrict refuses, cascade deletes them too, set_null empties the
+		// link; planned again under the row lock, every referrer it changes locked before it is judged
+		plan, err := o.planDelete(m, name, cur, true)
+		if err != nil {
 			return err
-		} else if ok {
-			// name the referrer only to someone who may read it (audit kernel-aman 4)
-			what := "record lain"
-			if o.authorizeRead(rm, rn) == nil {
-				label := rm
-				if x := o.registry().Model(rm); x != nil && x.Label.Text() != "" {
-					label = x.Label.Text()
-				}
-				what = label + " " + rn
-			}
-			return conflict("linked", fmt.Sprintf("Tidak bisa dihapus: masih dipakai di %s. Lepaskan dulu tautannya, batalkan dokumen itu, atau biarkan record ini tetap ada", what))
+		}
+		if err := plan.refusal(); err != nil {
+			return err
 		}
 		if str(cur[store.RIDKey]) == "" { // a row the uid backfill has not reached: its bin entry and versions share one
 			rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, name)
@@ -819,6 +838,25 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 				return err
 			}
 			cur[store.RIDKey] = rid
+		}
+		if o.first == "" {
+			o.first = m.Name + "/" + name
+		}
+		if err := o.applyNulls(plan); err != nil {
+			return err
+		}
+		// deeper records first, this one last; each record's <model>.deleted flows run right after its own row, while the
+		// records around it still exist, so a flow that maintains its parent works (review R1). A flow that links a record
+		// the delete removes is caught by the final check below.
+		for i := len(plan.del) - 1; i >= 0; i-- {
+			n := plan.del[i]
+			if err := o.deleteCascadedRow(n, str(cur[store.RIDKey])); err != nil {
+				return err
+			}
+			if err := o.afterDelete(n.m, n.rec); err != nil {
+				return err
+			}
+			n.rec = nil // binned, versioned and its flows run: release its payload
 		}
 		for _, step := range deleteSteps {
 			if err := step(o, m, cur); err != nil {
@@ -834,12 +872,27 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		}
 		// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
 		// whose rule fails) rolls the delete back; the event is the record as it was
-		if _, err := o.recordFlows(m, cur, cur, "deleted"); err != nil {
+		if err := o.afterDelete(m, cur); err != nil {
 			return err
 		}
-		return o.event(m, cur, "deleted")
+		// no link may be left pointing at a removed record, whatever a flow did meanwhile (review H2, R1)
+		if err := o.noLinksLeft(plan); err != nil {
+			return err
+		}
+		unbinned = append(unbinned, o.unbinned...)
+		if !m.Trash {
+			unbinned = append(unbinned, RecordRef{Model: m.Name, Name: name})
+		}
+		return nil
 	})
-	return binned && err == nil, err
+	var pe *pg.Error
+	if errors.As(err, &pe) && pe.Code == "55P03" { // lock_timeout (review M3)
+		return nil, conflict("busy", "Data ini sedang dipakai proses lain, jadi belum bisa dihapus. Coba lagi sebentar lagi.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return unbinned, nil
 }
 
 // Submit validates a draft with submit rules, names it with the naming pattern and makes it immutable.

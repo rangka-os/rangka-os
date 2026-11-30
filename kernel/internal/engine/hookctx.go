@@ -120,7 +120,7 @@ func (h *HookCtx) FindForUpdate(model string, eq map[string]any) ([]store.Record
 	return store.Find(h.op.ctx, h.op.tx, h.op.e.Reg(), h.op.actor.Org, m, eq, store.FindOpts{WithChildren: true, ForUpdate: true})
 }
 
-// Lock locks a record (select … for update) and returns its stored values.
+// Lock locks a record (select … for no key update, store.GetForUpdate) and returns its stored values.
 func (h *HookCtx) Lock(model, name string) (store.Record, error) {
 	m := h.op.e.Reg().Model(model)
 	if m == nil {
@@ -238,6 +238,9 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 		changed[k] = true
 	}
 	o.recomputeDependents(m, rec, changed)
+	if err := o.holdLinks(m, rec, changed); err != nil {
+		return nil, err
+	}
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, err
 	}
@@ -283,3 +286,51 @@ func (o *op) recomputeDependents(m *meta.Model, rec store.Record, changed map[st
 func has(m *meta.Model, field string) bool { return m != nil && m.Field(field) != nil }
 
 func refuse(code, msg string) error { return conflict(code, msg) }
+
+// holdLinks takes every link target a hook write sets (the changed link fields of rec, and the link fields of the rows of
+// a changed table) for key share, as a save's link check does (contract 0106 §6, review L5): a concurrent delete of the
+// target waits for the write, or the write finds the target gone.
+func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool) error {
+	// path is the issue's field: the field, or <table>.<i>.<field> for a row field, as a save reports it (review R4)
+	hold := func(f *meta.Field, v any, path string) error {
+		name := str(v)
+		tm := o.registry().Model(f.To)
+		if name == "" || tm == nil {
+			return nil
+		}
+		ok, err := store.LockForKey(o.ctx, o.tx, o.actor.Org, tm.Name, name)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &ValidationError{Errors: []Issue{{Field: path, Code: "link_not_found", Message: fmt.Sprintf("%s: %s %s tidak ditemukan", labelOr(f), labelOrModel(tm), name)}}, Warnings: []Issue{}}
+		}
+		return nil
+	}
+	for _, f := range m.Fields {
+		if !changed[f.Name] {
+			continue
+		}
+		switch f.Type {
+		case "link":
+			if err := hold(f, rec[f.Name], f.Name); err != nil {
+				return err
+			}
+		case "table":
+			cm := o.registry().Model(f.Of)
+			if cm == nil {
+				continue
+			}
+			for i, row := range rows(rec[f.Name]) {
+				for _, cf := range cm.Fields {
+					if cf.Type == "link" {
+						if err := hold(cf, row[cf.Name], fmt.Sprintf("%s.%d.%s", f.Name, i, cf.Name)); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}

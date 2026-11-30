@@ -17,8 +17,9 @@ type FindOpts struct {
 }
 
 // Find loads the records of a model whose fields equal the given values (text compare; "docstatus" and
-// "amended_from" are allowed for submittable models), ordered by name. With ForUpdate the rows are locked (select … for update) so a
-// hook can decide on stored values that no concurrent transaction changes.
+// "amended_from" are allowed for submittable models), ordered by name. With ForUpdate the rows are locked (select … for no
+// key update, as GetForUpdate) so a hook can decide on stored values that no concurrent transaction changes, without
+// waiting for saves that only link those rows (contract 0106 §6).
 func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, eq map[string]any, opts FindOpts) ([]Record, error) {
 	keys := make([]string, 0, len(eq))
 	for k := range eq {
@@ -50,7 +51,7 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 	}
 	sql := fmt.Sprintf("select %s from %s where %s order by name", selectList(m), pg.QuoteIdent(TableName(m.Name)), strings.Join(where, " and "))
 	if opts.ForUpdate {
-		sql += " for update"
+		sql += " for no key update"
 	}
 	res, err := q.Query(ctx, sql, args...)
 	if err != nil {
@@ -72,9 +73,12 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 	return out, nil
 }
 
-// GetForUpdate locks one record (select … for update) and loads it with its child rows.
+// GetForUpdate locks one record (select … for no key update) and loads it with its child rows. The lock excludes every
+// other writer but not a save holding the row for key share because it links the record (contract 0106 §6), so an edit
+// never waits for those; a write that changes the name or a unique field upgrades it to for update, and a delete takes
+// for update (LockForDelete).
 func GetForUpdate(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, name string) (Record, error) {
-	res, err := q.Query(ctx, fmt.Sprintf("select 1 from %s where org_id = $1 and name = $2 for update", pg.QuoteIdent(TableName(m.Name))), org, name)
+	res, err := q.Query(ctx, fmt.Sprintf("select 1 from %s where org_id = $1 and name = $2 for no key update", pg.QuoteIdent(TableName(m.Name))), org, name)
 	if err != nil {
 		return nil, err
 	}

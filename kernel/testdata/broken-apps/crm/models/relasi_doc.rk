@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# on_delete (contract 0106): cascade into a submittable model, set_null on a required or set_once field, on_delete on a data field
+name: relasi_doc
+label: {id: Dokumen relasi}
+is_submittable: true
+fields:
+  - {name: lead, type: link, to: lead, label: {id: Prospek}, on_delete: cascade}
+  - {name: deal, type: link, to: deal, label: {id: Peluang}, required: true, on_delete: set_null}
+  - {name: catatan, type: data, label: {id: Catatan}, on_delete: restrict}
+  - {name: baris, type: table, of: relasi_baris, label: {id: Baris}}
+  - {name: pemilik, type: link, to: lead, label: {id: Pemilik}, set_once: true, on_delete: set_null}

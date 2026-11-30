@@ -78,7 +78,7 @@ removed on sign-out. Never in demo mode.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),
   layout settings and a shell preview painted with the theme's tokens.
 - **Audit log**: filter by kind, actor, organisation; paginated.
-- **Sampah** (`#/sampah`, contract 0104): deleted records waiting in the restore bin, newest first, with who deleted each, when, and when it is purged. A row opens the entry in the app (`/app/#/sampah/<model>/<uid>`), where it is restored or purged; demo mode shows two sample entries.
+- **Sampah** (`#/sampah`, Lapis 4, contract 0104): deleted records waiting in the restore bin, newest first, with who deleted each, when, and when it is purged. A row opens the entry in the app (`/app/#/sampah/<model>/<uid>`), where it is restored or purged; demo mode shows two sample entries.
 
 Demo mode adds a role switch (Pemilik / Manajer sales) in the side panel to show the owner-only rule.
 

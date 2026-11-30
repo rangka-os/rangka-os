@@ -217,7 +217,7 @@
     { id: "appearance", label: "Tampilan", icon: "palette", group: "Lapis 6 · Presentasi" },
     { id: "changesets", label: "Change set", icon: "amend", group: "Tata kelola" },
     { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" },
-    { id: "sampah", label: "Sampah", icon: "delete", group: "Tata kelola" }
+    { id: "sampah", label: "Sampah", icon: "delete", group: "Lapis 4 · Organisasi" }
   ];
   var PINNED = ["ringkasan", "changesets", "audit"];
   function screenOf(id) { return SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
@@ -1100,7 +1100,7 @@
       window.open((api.baseUrl || "") + "/app/#/sampah/" + encodeURIComponent(r.model) + "/" + encodeURIComponent(r.uid), "_blank", "noopener");
     }
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Sampah", breadcrumb: ["Rangka Console", "Tata kelola", "Sampah"], onNavigate: function () {},
+      h(R.PageHeader, { title: "Sampah", breadcrumb: ["Rangka Console", "Lapis 4 · Organisasi", "Sampah"], onNavigate: function () {},
         subtitle: "Record yang dihapus, disimpan " + num(page.retention_days || 30) + " hari sebelum terhapus permanen. Pulihkan atau hapus permanen dari aplikasi.",
         extra: [h(R.Button, { key: "r", icon: "refresh", onClick: t.reload }, "Muat ulang")] }),
       h("div", { className: "rk-shell-content" },

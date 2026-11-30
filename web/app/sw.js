@@ -59,6 +59,7 @@
     "fields.js",
     "form.js",
     "approvals.js",
+    "events.js",
     "notices.js",
     "ubah.js",
     "dashboard.js",

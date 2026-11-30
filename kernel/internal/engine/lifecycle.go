@@ -1020,10 +1020,10 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	}
 	o.version(m, "submitted", stored, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
-		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
-		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
 		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6

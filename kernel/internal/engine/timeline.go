@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -29,7 +33,12 @@ const (
 	// historyRowCost on top), as 0101 §7 caps one history page
 	timelineVersionBytes = historyReadBytes
 	timelineVersionRows  = historyReadRows
+	// timelineVersionBatch is how many versions one query reads, whatever the page's limit
+	timelineVersionBatch = 250
 )
+
+// timelineVersionQueries counts the version queries of timeline reads (a test bounds them per request).
+var timelineVersionQueries atomic.Int64
 
 // TimelineStatus is what a status entry changed: a submit or cancel (Op submitted, cancelled), or an update of the
 // model's status field (Op changed, with the field's old and new stored values).
@@ -103,36 +112,69 @@ type TimelineOpts struct {
 	User   int64
 }
 
-// timelineTag binds a cursor to one record incarnation: a cursor of another record is refused.
-func timelineTag(r *store.TimelineRecord) string {
-	key := r.RID
-	if key == "" {
-		key = "name:" + r.Name
+// timelineTags are the tags a cursor of r may carry: the incarnation's (its uid), and the name's, which a cursor made
+// before the record had a uid carries (the backfill or a write may give it one between two pages, 0105 §4).
+func timelineTags(r *store.TimelineRecord) (rid, name string) {
+	tag := func(key string) string {
+		h := sha256.Sum256([]byte(r.Org + "|" + r.Model + "|" + key))
+		return hex.EncodeToString(h[:5])
 	}
-	h := sha256.Sum256([]byte(r.Org + "|" + r.Model + "|" + key))
-	return hex.EncodeToString(h[:5])
+	name = tag("name:" + r.Name)
+	if r.RID == "" {
+		return name, name
+	}
+	return tag(r.RID), name
 }
 
-// EncodeTimelineCursor is the opaque cursor of a position in r's timeline.
-func encodeTimelineCursor(r *store.TimelineRecord, p store.TimelinePos) string {
-	raw := fmt.Sprintf("1.%d.%d.%s.%s", p.At.UnixMicro(), p.Src, p.Key, timelineTag(r))
-	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+// timelineAEAD is the cipher that seals cursors: AES-256-GCM with the kernel's cursor key.
+func timelineAEAD(key []byte) (cipher.AEAD, error) {
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(b)
 }
 
-// decodeTimelineCursor checks and reads a cursor of r's timeline: its version, a source, a key of that source's
-// shape, a time in range and the record it was made for. A cursor is a position, never a grant: every entry below
-// it is still filtered by its own rule.
-func decodeTimelineCursor(r *store.TimelineRecord, s string) (*store.TimelinePos, error) {
+// encodeTimelineCursor is the sealed cursor of a position in r's timeline: "1.<µs>.<src>.<key>.<tag>" encrypted and
+// authenticated with the kernel's cursor key, the org and model as additional data, so a client can neither read
+// the position (when a version hidden from them was written) nor forge or move one (contract 0105 §4).
+func encodeTimelineCursor(key []byte, r *store.TimelineRecord, p store.TimelinePos) string {
+	aead, err := timelineAEAD(key)
+	if err != nil {
+		return ""
+	}
+	tag, _ := timelineTags(r)
+	raw := fmt.Sprintf("1.%d.%d.%s.%s", p.At.UnixMicro(), p.Src, p.Key, tag)
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(raw), []byte(r.Org+"|"+r.Model)))
+}
+
+// decodeTimelineCursor opens and checks a cursor of r's timeline: sealed with this kernel's key for this org and
+// model, its version, a source, a key of that source's shape, a time in range and the record it was made for. A
+// cursor is a position, never a grant: every entry below it is still filtered by its own rule.
+func decodeTimelineCursor(key []byte, r *store.TimelineRecord, s string) (*store.TimelinePos, error) {
 	bad := badRequest("before harus kursor next dari halaman sebelumnya")
-	if len(s) > 200 {
+	if len(s) > 400 {
 		return nil, bad
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(s)
+	sealed, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, bad
+	}
+	aead, err := timelineAEAD(key)
+	if err != nil || len(sealed) < aead.NonceSize()+aead.Overhead() {
+		return nil, bad
+	}
+	raw, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(r.Org+"|"+r.Model))
 	if err != nil {
 		return nil, bad
 	}
 	parts := strings.Split(string(raw), ".")
-	if len(parts) != 5 || parts[0] != "1" || parts[4] != timelineTag(r) {
+	ridTag, nameTag := timelineTags(r)
+	if len(parts) != 5 || parts[0] != "1" || (parts[4] != ridTag && parts[4] != nameTag) {
 		return nil, bad
 	}
 	us, err := strconv.ParseInt(parts[1], 10, 64)
@@ -144,6 +186,40 @@ func decodeTimelineCursor(r *store.TimelineRecord, s string) (*store.TimelinePos
 		return nil, bad
 	}
 	return &store.TimelinePos{At: time.UnixMicro(us).UTC(), Src: src, Key: parts[3]}, nil
+}
+
+// timelineCursorKey is the kernel's cursor key (rk_keys, kid timeline-cursor): made by the first kernel that needs it
+// and shared by every instance through the database, cached after. It is not session state: any connection reads
+// it, so it works behind a transaction pooler. A restore starts rk_keys empty, so cursors from before a restore are
+// refused (400) and the client starts over at the first page. Read before the unit of work opens its transaction
+// (one connection at a time), and committed on its own, so a cached key is always the stored one.
+func (e *Engine) timelineCursorKey(ctx context.Context) ([]byte, error) {
+	e.cursorMu.Lock()
+	defer e.cursorMu.Unlock()
+	if e.cursorKey != nil {
+		return e.cursorKey, nil
+	}
+	fresh := make([]byte, 32)
+	if _, err := rand.Read(fresh); err != nil {
+		return nil, err
+	}
+	if _, err := e.DB.Exec(ctx, `insert into rk_keys (kid, alg, private_pem) values ('timeline-cursor', 'A256GCM', $1) on conflict (kid) do nothing`,
+		hex.EncodeToString(fresh)); err != nil {
+		return nil, err
+	}
+	res, err := e.DB.Query(ctx, `select private_pem from rk_keys where kid = 'timeline-cursor'`)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) != 1 {
+		return nil, fmt.Errorf("timeline: no cursor key")
+	}
+	key, err := hex.DecodeString(str(res.Rows[0][0]))
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("timeline: bad cursor key")
+	}
+	e.cursorKey = key
+	return key, nil
 }
 
 // tlSource is what one source read for a page: its visible entries, and the position of the last row it read when
@@ -163,8 +239,12 @@ func (e *Engine) Timeline(ctx context.Context, a Actor, model, name string, opt 
 	if limit > TimelineMaxLimit {
 		limit = TimelineMaxLimit
 	}
+	key, err := e.timelineCursorKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var page *TimelinePage
-	err := e.run(ctx, a, func(o *op) error {
+	err = e.run(ctx, a, func(o *op) error {
 		m, _, err := o.commentRecord(model, name, false) // the read check of GET, child models 404
 		if err != nil {
 			return err
@@ -178,7 +258,7 @@ func (e *Engine) Timeline(ctx context.Context, a Actor, model, name string, opt 
 		}
 		var pos *store.TimelinePos
 		if opt.Before != "" {
-			if pos, err = decodeTimelineCursor(rec, opt.Before); err != nil {
+			if pos, err = decodeTimelineCursor(key, rec, opt.Before); err != nil {
 				return err
 			}
 		}
@@ -198,7 +278,7 @@ func (e *Engine) Timeline(ctx context.Context, a Actor, model, name string, opt 
 			}
 			srcs = append(srcs, s)
 		}
-		page = mergeTimeline(rec, srcs, limit)
+		page = mergeTimeline(func(p store.TimelinePos) string { return encodeTimelineCursor(key, rec, p) }, srcs, limit)
 		return nil
 	})
 	return page, err
@@ -209,7 +289,7 @@ func (e *Engine) Timeline(ctx context.Context, a Actor, model, name string, opt 
 // the highest frontier are answered, and the next page starts below the last one answered (a full page) or below
 // that frontier (everything above it was answered or hidden). Every page reads at least one row below the cursor, so
 // paging always moves on, also through rows the caller may not see.
-func mergeTimeline(rec *store.TimelineRecord, srcs []tlSource, limit int) *TimelinePage {
+func mergeTimeline(enc func(store.TimelinePos) string, srcs []tlSource, limit int) *TimelinePage {
 	var bound *store.TimelinePos
 	var all []TimelineEntry
 	for _, s := range srcs {
@@ -230,10 +310,10 @@ func mergeTimeline(rec *store.TimelineRecord, srcs []tlSource, limit int) *Timel
 	switch {
 	case len(page.Data) > limit:
 		page.Data = page.Data[:limit]
-		next := encodeTimelineCursor(rec, page.Data[limit-1].pos)
+		next := enc(page.Data[limit-1].pos)
 		page.Next = &next
 	case bound != nil:
-		next := encodeTimelineCursor(rec, *bound)
+		next := enc(*bound)
 		page.Next = &next
 	}
 	return page
@@ -253,8 +333,12 @@ func (o *op) timelineVersions(m *meta.Model, rec *store.TimelineRecord, pos *sto
 	}
 	reg := o.registry()
 	read, rows := 0, 0
+	// batches of a fixed size, not of the page's: limit=1 over a flood of hidden versions reads timelineVersionRows in
+	// a few queries, not a thousand (review M1)
+	batch := max(n, timelineVersionBatch)
 	for {
-		vs, err := store.TimelineVersions(o.ctx, o.tx, rec, pos, n)
+		vs, err := store.TimelineVersions(o.ctx, o.tx, rec, pos, batch)
+		timelineVersionQueries.Add(1)
 		if err != nil {
 			return out, err
 		}
@@ -270,13 +354,13 @@ func (o *op) timelineVersions(m *meta.Model, rec *store.TimelineRecord, pos *sto
 				}
 				out.entries = append(out.entries, en)
 			}
-			more := i < len(vs)-1 || len(vs) == n
+			more := i < len(vs)-1 || len(vs) == batch
 			if more && (len(out.entries) >= n || read >= timelineVersionBytes || rows >= timelineVersionRows) {
 				out.frontier = &p // the last row read, seen or not: the rest waits for the next page
 				return out, nil
 			}
 		}
-		if len(vs) < n {
+		if len(vs) < batch {
 			return out, nil
 		}
 	}
@@ -425,4 +509,15 @@ func (e *Engine) TimelineEvent(ctx context.Context, a Actor, model, name string)
 		return err
 	}
 	return store.Notify(ctx, e.DB, store.Event{Type: "timeline", Org: a.Org, Model: m.Name, Name: name, Fields: e.eventFieldsIn(e.Reg(), m, rec)})
+}
+
+// stampDeletedRID is the timeline's delete step (contract 0105 §2): the record's approval requests and files without a
+// uid get the deleted record's, so a later record of the name never lists them in its timeline, and a restore (same
+// uid) finds them again. A row the uid backfill had not reached gets a uid no live record has.
+func (o *op) stampDeletedRID(m *meta.Model, cur store.Record) error {
+	gone := str(cur[store.RIDKey])
+	if gone == "" {
+		gone = newUUID()
+	}
+	return store.StampRecordRID(o.ctx, o.tx, o.actor.Org, m.Name, str(cur["name"]), gone)
 }

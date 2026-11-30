@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 )
 
 // rawEvents streams /api/v1/events for u and sends every event as {event, data}.
@@ -76,6 +78,15 @@ func timelineOf(t *testing.T, u *env, model, name, q string) (entries []map[stri
 		entries = append(entries, x.(map[string]any))
 	}
 	return entries, r["next"]
+}
+
+func rowsAsMaps(j map[string]any) []map[string]any {
+	var out []map[string]any
+	l, _ := j["data"].([]any)
+	for _, x := range l {
+		out = append(out, x.(map[string]any))
+	}
+	return out
 }
 
 func tlKind(entries []map[string]any, kind string) []map[string]any {
@@ -182,10 +193,35 @@ func TestTimelineAPI(t *testing.T) {
 			t.Fatalf("entry %d: %v vs %v", i, paged[i]["id"], full[i]["id"])
 		}
 	}
-	// MCP reads the same list for the same caller
+	// MCP reads the same list for the same caller, the caller's own notices included
 	tl := call(mgr, "rangka_record_timeline", map[string]any{"model": "sales_invoice", "name": num, "limit": 100})
-	if n := len(tl["data"].([]any)); n == 0 {
+	mcpNotices := 0
+	for _, x := range tl["data"].([]any) {
+		if x.(map[string]any)["kind"] == "notice" {
+			mcpNotices++
+		}
+	}
+	if len(tl["data"].([]any)) == 0 || mcpNotices == 0 {
 		t.Fatalf("MCP timeline: %v", tl)
+	}
+	// a token minted for the member API or the host's secrets holds no inbox: no notice entries over REST or MCP, and
+	// rangka_notices reads nothing (review L3)
+	for _, scope := range []string{auth.ScopeMembersWrite, "secrets:host"} {
+		tok := owner.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "host-" + scope, "scopes": []any{scope}}).JSON["token"].(string)
+		h := &env{t: t, ts: e.ts, token: tok}
+		if r := h.do("GET", "/api/v1/r/sales_invoice/"+num+"/timeline", nil); r.Status == 200 {
+			if n := len(tlKind(rowsAsMaps(r.JSON), "notice")); n != 0 {
+				t.Fatalf("%s token: %d notice entries over REST", scope, n)
+			}
+		}
+		// over MCP the token may be refused outright (401); when it is let in, it reads no notices
+		for _, tool := range []string{"rangka_record_timeline", "rangka_notices"} {
+			r := h.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+				"params": map[string]any{"name": tool, "arguments": map[string]any{"model": "sales_invoice", "name": num}}})
+			if r.Status == 200 && (strings.Contains(string(r.Body), `\"kind\":\"notice\"`) || strings.Contains(string(r.Body), "ntc_")) {
+				t.Fatalf("%s token: %s reads the owner's notices: %s", scope, tool, r.Body)
+			}
+		}
 	}
 	_ = e
 }

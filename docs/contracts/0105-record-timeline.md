@@ -52,8 +52,19 @@ The name is only shown.
   before this contract carry none and are not listed (they stay in the inbox and expire after 90 days). The uid is
   never in `data`, so it never reaches the host.
 
-`rid` stays inside the kernel, as 0101 keeps `_rid`. None of these columns is backfilled: their name fallback with the
-creation-time guard is exact for the case a name gets wrong (a deleted record's name used again).
+`rid` stays inside the kernel, as 0101 keeps `_rid`. None of these columns is backfilled. Instead the rows without one
+get a uid at the two moments a name changes hands:
+
+- **A delete** stamps the deleted record's uid on its approvals and attachments that have none (a random uid when the
+  record itself had none yet), in the delete's transaction, before the requests are voided. A later record that takes
+  the name, however and whenever it was created (a draft numbered by a submit was created before it held the name),
+  never lists them.
+- **A submit's rename** gives the draft's approvals and attachments without a uid the record's uid, when they were
+  made since the record was created (an older one belongs to an earlier record of the draft name).
+
+After that, rows without a uid exist only for records deleted before this contract; the creation-time guard covers
+them except when the reusing record is older than the rows (a draft numbered later), which only legacy data can hit.
+Notices without a uid are never listed, so they need no stamp (and finding them by `data` would scan the inbox).
 
 ### 3. Each source keeps its own visibility rule
 
@@ -74,7 +85,8 @@ fields refreshed): 403 or 404 as that route answers; child models 404. Then each
 - **notice**: 0066 §4.1, an inbox is its owner's alone. Only rows with `user_id` = the caller's own `rk_users.id`
   are read: never another member's notice, never its recipients, never a count of who else was told, also not for the
   owner. A token minted for the member API or the host's secrets (`members:write`, `secrets:host`), dev-open callers
-  and kernel actors hold no inbox and get no notice entries.
+  and kernel actors hold no inbox and get no notice entries, over REST and MCP alike (one helper decides it for the
+  inbox, the timeline and MCP; MCP `rangka_notices` reads nothing for such a token).
 - **mail**: a notice entry carries `mail` only for the mail the kernel itself sent that same person for that notice
   (the `notice_mail` job, 0066 §4.2): `queued`, `sent` or `failed`. Mail the host sends is unknown to the kernel and
   not shown. A flow's `notify_email` mail names no record and keeps its addresses in job arguments: it is never a
@@ -94,19 +106,27 @@ fields refreshed): 403 or 404 as that route answers; child models 404. Then each
   `rk_approvals (org_id, rid, requested_at desc)` and `(org_id, rid, decided_at desc)` where decided,
   `rk_attachments (org_id, rid, created_at desc)`, `rk_notices (org_id, user_id, rid, at desc)` where `rid` is set.
   At most six sources per page.
-- Versions hidden from the caller: the version source reads further batches until it has `limit + 1` visible
-  versions, or has read 2,000 versions or 2 MiB of stored history (each version charged 256 bytes on top), the bounds
-  of 0101 §7. A flood of hidden versions costs a bounded read per page and few pages.
+- Versions hidden from the caller: the version source reads batches of a fixed 250 versions (or `limit + 1` when
+  larger), whatever the page's limit, until it has `limit + 1` visible versions, or has read 2,000 versions or 2 MiB
+  of stored history (each version charged 256 bytes on top), the bounds of 0101 §7. A flood of hidden versions costs
+  at most nine version queries per page, also at `limit=1`, and few pages.
 - **The merge.** A source that returned as many rows as it asked for may hold more; the position of the last row it
   read (seen by the caller or not) is its frontier. Only entries at or above the highest frontier are answered, since
   an entry below it could have an unread row before it. `next` is the last answered entry's position on a full page,
   else that frontier. Every page reads at least one row below the cursor, so paging always moves on, also through
   rows the caller may not see.
-- **The cursor** is base64url of `1.<µs since epoch>.<source>.<key>.<tag>`; `tag` is 10 hex characters of
-  `sha256(org | model | rid)`, so a cursor made for another record, or another incarnation of the name, is refused.
-  The kernel checks the version, the source, the key's shape for that source (digits, or `apr_` / `att_` and
-  letters and digits) and the time's range; anything else is 400 `bad_request`. A cursor is a position, never a
-  grant: a forged one only moves the start of the caller's own filtered list.
+- **The cursor is sealed**: `1.<µs since epoch>.<source>.<key>.<tag>` encrypted and authenticated with AES-256-GCM
+  (random nonce, the org and model as additional data) under the kernel's cursor key, then base64url. The client
+  can neither read it (a frontier may be a version hidden from the caller: its time and id stay inside) nor forge or
+  move it. The key is a row of `rk_keys` (`kid = timeline-cursor`), made by the first kernel that needs it with
+  `insert … on conflict do nothing`, shared by every instance and cached; it is read before the unit of work opens
+  its transaction, so no second connection and no session state (0040 §5). A restore starts `rk_keys` empty: old
+  cursors are refused and the web app starts over at the newest page.
+- Inside the seal, `tag` is 10 hex characters of `sha256(org | model | rid)`, or of the name while the record has no
+  uid; a cursor made with the name's tag is still taken after the record got its uid (the backfill or a write may
+  give it one between two pages). A cursor of another record or incarnation, a bad seal, version, source, key shape
+  (digits, or `apr_` / `att_` and letters and digits) or time is 400 `bad_request`. A cursor is a position, never a
+  grant.
 
 ### 5. Live updates
 
@@ -118,6 +138,11 @@ Over the existing event stream (`GET /api/v1/events`, `realtime/hub.go`), never 
   content, kind or actor.
 - Approval requests and decisions already send `approval` events; notices already send `notice` events to their
   recipient only.
+- **One stream per page.** The web app opens one EventSource for the whole page (`events.js`) and every view
+  (notices, Linimasa) listens on it, so a browser with several tabs stays far from the six HTTP/1.1 connections per
+  site. Views poll only while that stream is not live.
+- **Request-only kernels** run no hub: `GET /api/v1/events` answers `409 {"error": {"code": "realtime_poll"}}` at once
+  (0040 §4), the browser gives the stream up, and notices and Linimasa reload every 60 s while the page is visible.
 - Filtering per viewer as today: a `timeline` event is filtered exactly as its record's `record` event (row-scope
   fields carried in the event and never sent, then read permission on the stored record per subscriber); `approval`
   through `GET /approvals/{id}`'s rule; `notice` to its recipient. The client reads what changed through
@@ -125,8 +150,7 @@ Over the existing event stream (`GET /api/v1/events`, `realtime/hub.go`), never 
 - **Connections (0040 §5).** Events are `pg_notify`'d inside the writing transaction (transaction-scoped, delivered on
   commit; fine behind a transaction pooler). The only `LISTEN` is the hub's existing dedicated connection under
   `rangka serve`; this contract adds none. As before, behind a transaction-mode pooler that connection has to reach
-  Postgres directly (or a session-mode pool). Request-only kernels run no hub, and the web app falls back to
-  reloading the newest page every 60 s while the page is visible, as notices do.
+  Postgres directly (or a session-mode pool).
 
 ### 6. MCP
 

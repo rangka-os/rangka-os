@@ -7,11 +7,12 @@
  * or reveals anything. "Muat lebih lama" loads the next page; a page can be empty with next (the server stopped at its
  * read bound), which shows only that button.
  *
- * Live: while the tab is open it listens to the event stream (/api/v1/events: record, approval and timeline events of
- * this record, and the viewer's notices) and reloads the newest page, merging it in; new entries are marked and
- * announced. A record event whose `was` is this name (a submit numbered the draft) calls onRenamed(newName). Without a
- * stream (request-only kernels, old browsers) it reloads every 60 s while the page is visible. rev changes after every
- * save, which reloads too.
+ * Live: while the tab is open it listens on the page's one event stream (events.js: record, approval and timeline events
+ * of this record, and the viewer's notices) and reloads the newest page, merging it in; new entries are marked and
+ * announced. A record event whose `was` is this name (a submit numbered the draft) calls onRenamed(newName). While the
+ * stream is not live (request-only kernels answer it 409 realtime_poll, old browsers) it reloads every 60 s while the
+ * page is visible. rev changes after every save, which reloads too. A "Muat lebih lama" whose cursor the kernel
+ * refuses (400) starts over at the newest page.
  *
  * Pure helpers (test/timeline.test.js): timelineMerge, timelineHead, timelineSize, timelineMatch, timelineView.
  */
@@ -197,6 +198,8 @@
           return { items: items, next: r.next || null, error: null, busy: false, fresh: {} };
         });
       }, function (e) {
+        // a cursor the kernel no longer takes (a restore changed its key): start over at the newest page
+        if (before && e && e.status === 400) return load(null);
         setS(function (cur) { return Object.assign({}, cur, { busy: false, error: timelineError(e) }); });
       });
     }
@@ -213,28 +216,28 @@
     }
     useEffect(function () { load(null); }, [p.model, p.name, p.rev]);
     useEffect(function () {
-      var timer = null, es = null;
+      var timer = null, bus = RA.events, offs = [];
       function soon() { if (timer) return; timer = global.setTimeout(function () { timer = null; refresh(); }, 250); }
-      function on(type) {
-        return function (ev) {
-          var data;
-          try { data = JSON.parse(ev.data); } catch (e) { return; }
-          var what = timelineMatch(type, data, p.model, p.name);
-          if (what && what.renamed) { if (cb.current.onRenamed) cb.current.onRenamed(what.renamed); return; }
-          if (what === "reload") soon();
-        };
+      function live() { return !!bus && bus.state() === "live"; }
+      if (bus) {
+        // the page's one stream (events.js), never a second one: filtered here by model and name
+        ["record", "approval", "timeline", "notice"].forEach(function (t) {
+          offs.push(bus.on(t, function (data) {
+            var what = timelineMatch(t, data, p.model, p.name);
+            if (what && what.renamed) { if (cb.current.onRenamed) cb.current.onRenamed(what.renamed); return; }
+            if (what === "reload") soon();
+          }));
+        });
+        // back to live after a gap: what came meanwhile was not streamed
+        var was = bus.state();
+        offs.push(bus.onState(function (st) { if (st === "live" && was !== "live") soon(); was = st; }));
       }
-      if (global.EventSource) {
-        try {
-          es = new global.EventSource("/api/v1/events?models=" + encodeURIComponent(p.model), { withCredentials: true });
-          ["record", "approval", "timeline", "notice"].forEach(function (t) { es.addEventListener(t, on(t)); });
-        } catch (e) { es = null; }
-      }
-      var poll = global.setInterval(function () { if (global.document.visibilityState !== "hidden") refresh(); }, 60000);
+      // polling only while there is no live stream (request-only kernels, a stream the browser gave up)
+      var poll = global.setInterval(function () { if (global.document.visibilityState !== "hidden" && !live()) refresh(); }, 60000);
       function vis() { if (global.document.visibilityState === "visible") refresh(); }
       global.document.addEventListener("visibilitychange", vis);
       return function () {
-        if (es) es.close();
+        offs.forEach(function (f) { f(); });
         if (timer) global.clearTimeout(timer);
         global.clearInterval(poll);
         global.document.removeEventListener("visibilitychange", vis);

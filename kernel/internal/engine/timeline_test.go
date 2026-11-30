@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,58 +54,91 @@ func TestMergeTimelineBound(t *testing.T) {
 		return TimelineEntry{ID: id, pos: store.TimelinePos{At: at(s), Src: src, Key: key}}
 	}
 	rec := &store.TimelineRecord{Org: "o", Model: "m", Name: "N-1", RID: "00000000-0000-0000-0000-000000000001"}
+	key := testCursorKey
+	enc := func(p store.TimelinePos) string { return encodeTimelineCursor(key, rec, p) }
 	comments := tlSource{entries: []TimelineEntry{en("c:a", 10, store.TLComment, "5"), en("c:b", 8, store.TLComment, "4")}}
 	// versions read two rows (one hidden, at 9) and may hold more below 9
 	f := store.TimelinePos{At: at(9), Src: store.TLVersion, Key: "7"}
 	versions := tlSource{entries: []TimelineEntry{en("v:8", 9, store.TLVersion, "8")}, frontier: &f}
-	p := mergeTimeline(rec, []tlSource{comments, versions}, 10)
+	p := mergeTimeline(enc, []tlSource{comments, versions}, 10)
 	if timelineIDs(p.Data) != "c:a,v:8" || p.Next == nil {
 		t.Fatalf("page: %s next %v", timelineIDs(p.Data), p.Next)
 	}
-	pos, err := decodeTimelineCursor(rec, *p.Next)
+	pos, err := decodeTimelineCursor(key, rec, *p.Next)
 	if err != nil || !pos.At.Equal(at(9)) || pos.Src != store.TLVersion || pos.Key != "7" {
 		t.Fatalf("next is the bound: %+v %v", pos, err)
 	}
 	// a full page continues below its last entry
-	p = mergeTimeline(rec, []tlSource{comments, versions}, 1)
+	p = mergeTimeline(enc, []tlSource{comments, versions}, 1)
 	if timelineIDs(p.Data) != "c:a" || p.Next == nil {
 		t.Fatalf("full page: %s", timelineIDs(p.Data))
 	}
-	if pos, _ := decodeTimelineCursor(rec, *p.Next); pos == nil || pos.Key != "5" || pos.Src != store.TLComment {
+	if pos, _ := decodeTimelineCursor(key, rec, *p.Next); pos == nil || pos.Key != "5" || pos.Src != store.TLComment {
 		t.Fatalf("full page next: %+v", pos)
 	}
 	// every source read to its end: no next
-	if p := mergeTimeline(rec, []tlSource{comments}, 10); p.Next != nil || len(p.Data) != 2 {
+	if p := mergeTimeline(enc, []tlSource{comments}, 10); p.Next != nil || len(p.Data) != 2 {
 		t.Fatalf("last page: %+v", p)
 	}
 	// ties sort by source, then key
 	tie := tlSource{entries: []TimelineEntry{en("n:1", 5, store.TLNotice, "1"), en("v:3", 5, store.TLVersion, "3"), en("ar:apr_B", 5, store.TLApprovalRequested, "apr_B"),
 		en("ar:apr_A", 5, store.TLApprovalRequested, "apr_A")}}
-	if got := timelineIDs(mergeTimeline(rec, []tlSource{tie}, 10).Data); got != "n:1,ar:apr_B,ar:apr_A,v:3" {
+	if got := timelineIDs(mergeTimeline(enc, []tlSource{tie}, 10).Data); got != "n:1,ar:apr_B,ar:apr_A,v:3" {
 		t.Fatalf("tie order: %s", got)
 	}
 }
 
-// A cursor is checked: its shape, its source's key, and the record it was made for (contract 0105 §4).
+var testCursorKey = []byte("0123456789abcdef0123456789abcdef")
+
+// A cursor is sealed and checked: opaque (no time or key readable), refused under another key, org or model, for
+// another incarnation, or with a bad shape inside the seal; a cursor made while the record had no uid still works once
+// it has one (contract 0105 §4, review L2 and L4).
 func TestTimelineCursorChecked(t *testing.T) {
+	key := testCursorKey
 	a := &store.TimelineRecord{Org: "o", Model: "deal", Name: "DEAL-1", RID: "00000000-0000-0000-0000-00000000000a"}
 	b := &store.TimelineRecord{Org: "o", Model: "deal", Name: "DEAL-1", RID: "00000000-0000-0000-0000-00000000000b"}
-	good := encodeTimelineCursor(a, store.TimelinePos{At: time.Now(), Src: store.TLApprovalDecided, Key: "apr_ABC234"})
-	if _, err := decodeTimelineCursor(a, good); err != nil {
-		t.Fatal(err)
+	at := time.Date(2026, 11, 30, 10, 11, 12, 345678000, time.UTC)
+	good := encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: store.TLApprovalDecided, Key: "apr_ABC234"})
+	if p, err := decodeTimelineCursor(key, a, good); err != nil || !p.At.Equal(at) || p.Key != "apr_ABC234" {
+		t.Fatalf("round trip: %+v %v", p, err)
 	}
-	if _, err := decodeTimelineCursor(b, good); err == nil {
+	raw, _ := base64.RawURLEncoding.DecodeString(good)
+	for _, leak := range []string{"apr_ABC234", strconv.FormatInt(at.UnixMicro(), 10)} {
+		if strings.Contains(string(raw), leak) || strings.Contains(good, leak) {
+			t.Fatalf("the cursor shows %q", leak)
+		}
+	}
+	if encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: store.TLApprovalDecided, Key: "apr_ABC234"}) == good {
+		t.Fatal("two cursors of one position are the same bytes (no nonce)")
+	}
+	other := []byte("fedcba9876543210fedcba9876543210")
+	if _, err := decodeTimelineCursor(other, a, good); err == nil {
+		t.Fatal("a cursor sealed with another key is accepted")
+	}
+	if _, err := decodeTimelineCursor(key, b, good); err == nil {
 		t.Fatal("a cursor of another incarnation of the name is accepted")
 	}
-	for _, bad := range []string{"x", "MQ", good + "A", strings.Repeat("A", 300),
-		encodeTimelineCursor(a, store.TimelinePos{At: time.Now(), Src: store.TLVersion, Key: "apr_X"}),
-		encodeTimelineCursor(a, store.TimelinePos{At: time.Now(), Src: store.TLApprovalDecided, Key: "apr_x'; drop"}),
-		encodeTimelineCursor(a, store.TimelinePos{At: time.Now(), Src: 9, Key: "1"}),
-		encodeTimelineCursor(a, store.TimelinePos{At: time.Now(), Src: store.TLComment, Key: "-4"}),
+	if _, err := decodeTimelineCursor(key, &store.TimelineRecord{Org: "o2", Model: "deal", Name: "DEAL-1", RID: a.RID}, good); err == nil {
+		t.Fatal("a cursor of another org is accepted")
+	}
+	tampered := []byte(raw)
+	tampered[len(tampered)-1] ^= 1
+	for _, bad := range []string{"x", "MQ", good + "A", strings.Repeat("A", 500), base64.RawURLEncoding.EncodeToString(tampered),
+		base64.RawURLEncoding.EncodeToString([]byte("1.1.1.5.abc")),
+		encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: store.TLVersion, Key: "apr_X"}),
+		encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: store.TLApprovalDecided, Key: "apr_x'; drop"}),
+		encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: 9, Key: "1"}),
+		encodeTimelineCursor(key, a, store.TimelinePos{At: at, Src: store.TLComment, Key: "-4"}),
 	} {
-		if _, err := decodeTimelineCursor(a, bad); err == nil {
+		if _, err := decodeTimelineCursor(key, a, bad); err == nil {
 			t.Errorf("cursor %q accepted", bad)
 		}
+	}
+	// L4: made before the record had a uid, used after it got one
+	before := &store.TimelineRecord{Org: "o", Model: "deal", Name: "DEAL-1"}
+	old := encodeTimelineCursor(key, before, store.TimelinePos{At: at, Src: store.TLComment, Key: "7"})
+	if p, err := decodeTimelineCursor(key, a, old); err != nil || p.Key != "7" {
+		t.Fatalf("a name-tagged cursor after the uid: %+v %v", p, err)
 	}
 }
 
@@ -250,6 +285,15 @@ func TestTimelineVersionMaskingAndFlood(t *testing.T) {
 	if err := store.WriteVersions(ctx, e.DB, owner.Org, vs); err != nil {
 		t.Fatal(err)
 	}
+	// limit 1 over the flood: the version source reads fixed-size batches, so one request makes at most
+	// historyReadRows / timelineVersionBatch + 1 version queries, never one per two rows (review M1)
+	q0 := timelineVersionQueries.Load()
+	if _, err := e.Timeline(ctx, rep, "produk", name, TimelineOpts{Limit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if q := timelineVersionQueries.Load() - q0; q > historyReadRows/timelineVersionBatch+1 {
+		t.Fatalf("limit 1 made %d version queries", q)
+	}
 	start := time.Now()
 	p, err := e.Timeline(ctx, rep, "produk", name, TimelineOpts{Limit: 5})
 	if took := time.Since(start); err != nil || len(p.Data) != 0 || p.Next == nil || took > 3*time.Second {
@@ -261,5 +305,67 @@ func TestTimelineVersionMaskingAndFlood(t *testing.T) {
 	}
 	if o, _ := e.Timeline(ctx, owner, "produk", name, TimelineOpts{Limit: 5}); len(o.Data) != 5 || o.Next == nil {
 		t.Fatalf("owner's page: %d entries", len(o.Data))
+	}
+}
+
+// Review L1: rows without a uid of a deleted record get its uid at the delete, and a draft's at its submit, so a later
+// record that takes the name lists none of them, even one created (as a draft) before them.
+func TestTimelineReusedNameAfterDelete(t *testing.T) {
+	e, owner := approvalSetup(t, "")
+	ctx := context.Background()
+	legacy := func(name, apr, att string, model string) {
+		t.Helper()
+		if _, err := e.DB.Exec(ctx, `insert into rk_approvals (id, org_id, model, name, verb, policy, approvers, state, snapshot, requested_by, requester, reason)
+			values ($1, $2, $3, $4, 'submit', 'manager', '{sales_manager}', 'rejected', 'x', 'x', '{}', 'harga salah')`, apr, owner.Org, model, name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.DB.Exec(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by)
+			values ($1, $2, $3, $4, 'lama.pdf', 'application/pdf', 1, $5, 'x')`, att, owner.Org, model, name, strings.Repeat("c", 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := e.Create(ctx, owner, "deal", map[string]any{"deal_name": "Lama", "customer": "CUST-0012"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(a.Record["name"])
+	ridA, _ := store.RecordRID(ctx, e.DB, owner.Org, "deal", name)
+	legacy(name, "apr_LEGACY", "att_legacy", "deal")
+	if err := e.Delete(ctx, owner, "deal", name); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"select rid::text from rk_approvals where id = 'apr_LEGACY'", "select rid::text from rk_attachments where id = 'att_legacy'"} {
+		if r, err := e.DB.Query(ctx, q); err != nil || str(r.Rows[0][0]) != ridA {
+			t.Fatalf("%s: %v %v, want %s", q, r, err, ridA)
+		}
+	}
+	// the name taken again by a record created before those rows (a draft numbered by a submit later)
+	if err := e.run(ctx, owner, func(o *op) error {
+		_, err := o.create("deal", map[string]any{"name": name, "deal_name": "Baru", "customer": "CUST-0012"}, CreateOpts{KeepName: true})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(ctx, "update r_deal set created_at = now() - interval '2 days' where org_id = $1 and name = $2", owner.Org, name); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := timelineAll(t, e, owner, "deal", name, 50)
+	if ids := timelineIDs(got); strings.Contains(ids, "LEGACY") || strings.Contains(ids, "legacy") {
+		t.Fatalf("the deleted record's rows show on the new one: %s", ids)
+	}
+
+	// a submit's rename stamps the draft's rows without a uid
+	draft := newInvoice(t, e, owner)
+	legacy(draft, "apr_DRAFTROW", "att_draftrow", "sales_invoice")
+	sub, err := e.Submit(ctx, owner, "sales_invoice", draft, true)
+	if err != nil || sub.Held {
+		t.Fatalf("submit: %v held %v", err, sub != nil && sub.Held)
+	}
+	num := str(sub.Record["name"])
+	ridD, _ := store.RecordRID(ctx, e.DB, owner.Org, "sales_invoice", num)
+	for _, q := range []string{"select rid::text, name from rk_approvals where id = 'apr_DRAFTROW'", "select rid::text, record from rk_attachments where id = 'att_draftrow'"} {
+		if r, err := e.DB.Query(ctx, q); err != nil || str(r.Rows[0][0]) != ridD || str(r.Rows[0][1]) != num {
+			t.Fatalf("%s: %v %v, want %s %s", q, r, err, ridD, num)
+		}
 	}
 }

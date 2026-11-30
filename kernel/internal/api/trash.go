@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -86,30 +87,40 @@ func (s *Server) purgeTrashMany(w http.ResponseWriter, r *http.Request, c *calle
 		writeError(w, http.StatusBadRequest, "bad_json", "body must be {entries: [{model, uid}]} or {all: true, model?}")
 		return
 	}
-	got, err := s.Engine.PurgeTrashMany(r.Context(), c.actor, body.Entries, body.All, body.Model)
+	got, more, err := s.Engine.PurgeTrashMany(r.Context(), c.actor, body.Entries, body.All, body.Model)
 	s.DropUnusedBlobs(r.Context(), c.actor.Org, got.Attachments) // what committed, also when a later batch failed
-	if err != nil {
+	if err != nil && len(got.Names) == 0 {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"purged": len(got.Names)})
+	// more: the request's time ran out (or a batch failed) with entries possibly left; the app asks again
+	writeJSON(w, http.StatusOK, map[string]any{"purged": len(got.Names), "more": more})
 }
 
+// blobDropBudget bounds the clean-up after a purge; it runs on its own context, so a closed tab or a proxy timeout on
+// the request never leaves the files of committed purges behind.
+const blobDropBudget = 2 * time.Minute
+
 // DropUnusedBlobs removes the blobs of atts that no attachment row and no Sampah entry of org points at any more (a
-// purge from Sampah, by hand or by retention). Errors are logged: the rows are already gone.
+// purge from Sampah, by hand or by retention). It survives the cancellation of ctx (its own deadline, blobDropBudget),
+// and takes blobMu one file at a time, so uploads and attachment deletes are never held up for a whole purge. Errors are
+// logged: the rows are already gone.
 func (s *Server) DropUnusedBlobs(ctx context.Context, org string, atts []store.Attachment) {
 	if s.Files == nil || len(atts) == 0 {
 		return
 	}
-	s.blobMu.Lock()
-	defer s.blobMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), blobDropBudget)
+	defer cancel()
 	done := map[string]bool{}
 	for _, a := range atts {
 		if done[a.SHA256] {
 			continue
 		}
 		done[a.SHA256] = true
-		if err := s.dropBlobIfUnused(ctx, org, a.SHA256); err != nil {
+		s.blobMu.Lock()
+		err := s.dropBlobIfUnused(ctx, org, a.SHA256)
+		s.blobMu.Unlock()
+		if err != nil {
 			s.logf("trash: remove blob %s: %v", a.SHA256, err)
 		}
 	}

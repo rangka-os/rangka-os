@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,14 @@ fields:
   - {name: nama, type: data, label: {id: Nama}}
   - {name: atasan, type: link, to: staf, label: {id: Atasan}}
 `
+	files["crm/models/pesanan_baris.rk"] = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pesanan_baris
+label: {id: Baris pesanan}
+is_child: true
+fields:
+  - {name: barang, type: data, label: {id: Barang}}
+  - {name: harga_beli, type: int, label: {id: Harga beli}, hidden_for: [sales_rep]}
+`
 	files["crm/models/pemasok.rk"] = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
 name: pemasok
 label: {id: Pemasok}
@@ -48,6 +57,8 @@ naming: PSN-{####}
 fields:
   - {name: nama, type: data, label: {id: Nama}}
   - {name: pemasok, type: link, to: pemasok, label: {id: Pemasok}, hidden_for: [sales_rep]}
+  - {name: kode, type: int, label: {id: Kode internal}, hidden_for: [sales_rep]}
+  - {name: baris, type: table, of: pesanan_baris, label: {id: Baris}}
 permissions:
   - {role: sales_rep, read: true, create: true, write: true, delete: true}
 `
@@ -627,17 +638,17 @@ func TestTrashPurgeMany(t *testing.T) {
 		keys = append(keys, TrashKey{Model: "produk", UID: trashUID(t, e, owner, "produk", n)})
 	}
 	var pe *PermissionError
-	if _, err := e.PurgeTrashMany(ctx, rep, keys[:1], false, ""); !errors.As(err, &pe) {
+	if _, _, err := e.PurgeTrashMany(ctx, rep, keys[:1], false, ""); !errors.As(err, &pe) {
 		t.Fatalf("a rep purged: %v", err)
 	}
-	if _, err := e.PurgeTrashMany(ctx, owner, nil, false, ""); statusCode(err) != "bad_request" {
+	if _, _, err := e.PurgeTrashMany(ctx, owner, nil, false, ""); statusCode(err) != "bad_request" {
 		t.Fatalf("an empty selection: %v", err)
 	}
-	got, err := e.PurgeTrashMany(ctx, owner, keys[:1], false, "")
+	got, _, err := e.PurgeTrashMany(ctx, owner, keys[:1], false, "")
 	if err != nil || len(got.Names) != 1 {
 		t.Fatalf("selected purge: %+v %v", got, err)
 	}
-	got, err = e.PurgeTrashMany(ctx, owner, nil, true, "produk")
+	got, _, err = e.PurgeTrashMany(ctx, owner, nil, true, "produk")
 	if err != nil || len(got.Names) != 2 {
 		t.Fatalf("empty Sampah: %+v %v", got, err)
 	}
@@ -647,6 +658,111 @@ func TestTrashPurgeMany(t *testing.T) {
 	for kind, want := range map[string]int{"trash.purged": 1, "trash.emptied": 1} {
 		if got, _ := store.ListAudit(ctx, e.DB, store.AuditFilter{Orgs: []string{owner.Org}, Kind: kind}); len(got) != want {
 			t.Fatalf("%s audit entries: %d", kind, len(got))
+		}
+	}
+}
+
+// Fix round 2 R3: a restore issue on a field hidden from the caller names the nearest visible ancestor, never the
+// hidden field or a row position.
+func TestTrashRestoreIssuePaths(t *testing.T) {
+	e, owner := approvalSetupFiles(t, trashFiles(), "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	res, err := e.Create(ctx, owner, "pesanan", map[string]any{"nama": "Order 2", "kode": 7, "baris": []any{map[string]any{"barang": "Gula", "harga_beli": 900}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := str(res.Record["name"])
+	if err := e.Delete(ctx, owner, "pesanan", n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(ctx, `update rk_deleted_records set record = jsonb_set(jsonb_set(record, '{kode}', '"x"'), '{baris,0,harga_beli}', '"y"') where name = $1`, n); err != nil {
+		t.Fatal(err)
+	}
+	uid := trashUID(t, e, rep, "pesanan", n)
+	var ve *ValidationError
+	if _, err := e.Restore(ctx, rep, "pesanan", uid); !errors.As(err, &ve) {
+		t.Fatalf("restore with values that no longer fit: %v", err)
+	}
+	var paths []string
+	for _, is := range ve.Errors {
+		paths = append(paths, is.Field)
+		if strings.Contains(is.Message, "x") && strings.Contains(is.Message, "kode") {
+			t.Fatalf("message names the hidden field: %+v", is)
+		}
+	}
+	sort.Strings(paths) // normalize reports fields in map order
+	if strings.Join(paths, ",") != "baris,record" {
+		t.Fatalf("issue paths for the rep: %v (%+v)", paths, ve.Errors)
+	}
+	if _, err := e.Restore(ctx, owner, "pesanan", uid); !errors.As(err, &ve) {
+		t.Fatalf("owner restore: %v", err)
+	}
+	paths = paths[:0]
+	for _, is := range ve.Errors {
+		paths = append(paths, is.Field)
+	}
+	sort.Strings(paths)
+	if strings.Join(paths, ",") != "baris.0.harga_beli,kode" {
+		t.Fatalf("the owner sees the real paths: %v", paths)
+	}
+}
+
+// Fix round 2 R1, the reviewer's probe: text found only in a record the caller cannot read (in a field hidden from
+// them too) must not change the list's answer, also when the byte budget binds. q=QX77 (present only there) and
+// q=QX99 (absent) give the same data and the same next.
+func TestTrashSearchNoHiddenOracle(t *testing.T) {
+	e, owner := approvalSetupFiles(t, trashFiles(), "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "Rahasia", "price": 1, "cost_note": "kode-QX7731"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Delete(ctx, owner, "produk", str(res.Record["name"])); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ { // the rep's own entries, holding both probe words in a visible field
+		r, err := e.Create(ctx, rep, "pesanan", map[string]any{"nama": fmt.Sprintf("QX77 QX99 %d %s", i, strings.Repeat("p", 200))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Delete(ctx, rep, "pesanan", str(r.Record["name"])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sizes, err := e.DB.Query(ctx, "select coalesce(sum(size), 0) from rk_deleted_records")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := trashReadBytes
+	defer func() { trashReadBytes = old }()
+	shape := func(p *TrashPage) string {
+		next := "-"
+		if p.Next != nil {
+			next = *p.Next
+		}
+		return fmt.Sprintf("%d next=%s", len(p.Data), next)
+	}
+	for _, budget := range []int64{toInt(sizes.Rows[0][0]) - 10, toInt(sizes.Rows[0][0]) + 6*trashRowCost + 10, 8 << 20} {
+		trashReadBytes = budget
+		for _, word := range []string{"zz-none", "kode-QX77"} { // a hidden-only probe and a miss: one answer
+			a, err := e.TrashList(ctx, rep, TrashQuery{Q: word, Limit: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := e.TrashList(ctx, rep, TrashQuery{Q: "kode-QX99", Limit: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shape(a) != shape(b) || len(a.Data) != 0 {
+				t.Fatalf("budget %d: q=%s answers %s, q=kode-QX99 answers %s", budget, word, shape(a), shape(b))
+			}
+		}
+		a, _ := e.TrashList(ctx, rep, TrashQuery{Q: "QX77", Limit: 100})
+		b, _ := e.TrashList(ctx, rep, TrashQuery{Q: "QX99", Limit: 100})
+		if shape(a) != shape(b) {
+			t.Fatalf("budget %d: q=QX77 answers %s, q=QX99 answers %s", budget, shape(a), shape(b))
 		}
 	}
 }

@@ -58,3 +58,14 @@ fields:
 Computed fields are not recorded (their inputs are), and `append_only` ledgers keep none (each row is written once).
 Versions are kept `history.retention_days` (config.rk, default 3650) and go into backups. Full rules:
 [contract 0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md).
+
+## Sampah: restoring a deleted record
+
+Deleting a record (**Hapus** in the form's menu) moves it to **Sampah**, with its child rows and attachments, unless
+its model sets `trash: false`. Whoever may delete a record can restore it from the **Sampah** page or with
+`POST /api/v1/trash/{model}/{uid}/restore` ([REST](/reference/rest-api#sampah-restore-bin)): it comes back under its
+own name, with its history, after the checks a save runs. A restore is refused when another record has taken the name
+or a record it links to is gone. People see only the deleted records they could have read, without the fields hidden
+from them. Entries are purged after `trash.retention_days` (config.rk, default 30); the owner can purge one sooner.
+Submitted documents cannot be deleted (cancel first), and `append_only` ledgers have no bin. Full rules:
+[contract 0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md).

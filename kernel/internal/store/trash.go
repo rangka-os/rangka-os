@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -94,8 +95,9 @@ func DeleteTrash(ctx context.Context, q pg.Querier, org string, id int64) (bool,
 	return res.RowsAffected() > 0, nil
 }
 
-// TrashFilter narrows ListTrash: one model, a search text (name or title, case-insensitive; the engine checks the
-// title's visibility again), entries below the id cursor Before (0: from the newest), at most Limit rows.
+// TrashFilter narrows a Sampah list: one model, a search text (case-insensitive, over the name and the stored record,
+// a superset the engine narrows to what the caller may see), entries below the id cursor Before (0: from the newest),
+// at most Limit rows.
 type TrashFilter struct {
 	Model  string
 	Q      string
@@ -103,8 +105,14 @@ type TrashFilter struct {
 	Limit  int
 }
 
-// ListTrash returns entries of org newest first.
-func ListTrash(ctx context.Context, q pg.Querier, org string, f TrashFilter) ([]TrashEntry, error) {
+// TrashRef is an entry's id and stored size: what a list reads before it fetches any payload (contract 0104 §5).
+type TrashRef struct {
+	ID   int64
+	Size int64
+}
+
+// ListTrashRefs returns the ids and sizes of org's entries matching f, newest first, without their payloads.
+func ListTrashRefs(ctx context.Context, q pg.Querier, org string, f TrashFilter) ([]TrashRef, error) {
 	conds := []string{"org_id = $1"}
 	args := []any{org}
 	add := func(cond string, v any) {
@@ -115,7 +123,7 @@ func ListTrash(ctx context.Context, q pg.Querier, org string, f TrashFilter) ([]
 		add("model = ?", f.Model)
 	}
 	if f.Q != "" {
-		add("(name ilike ? or title ilike ?)", "%"+likeEscape(f.Q)+"%")
+		add("(name ilike ? or record::text ilike ?)", "%"+likeEscape(f.Q)+"%")
 	}
 	if f.Before > 0 {
 		add("id < ?", f.Before)
@@ -125,8 +133,24 @@ func ListTrash(ctx context.Context, q pg.Querier, org string, f TrashFilter) ([]
 		limit = 50
 	}
 	args = append(args, limit)
-	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where "+strings.Join(conds, " and ")+
+	res, err := q.Query(ctx, "select id, size from rk_deleted_records where "+strings.Join(conds, " and ")+
 		" order by id desc limit $"+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TrashRef, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, TrashRef{ID: toInt(r[0]), Size: toInt(r[1])})
+	}
+	return out, nil
+}
+
+// TrashByIDs returns org's entries with the given ids, newest first (a list's payloads, fetched in small chunks).
+func TrashByIDs(ctx context.Context, q pg.Querier, org string, ids []int64) ([]TrashEntry, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where org_id = $1 and id in (select jsonb_array_elements_text($2::jsonb)::bigint) order by id desc", org, pg.JSON{V: ids})
 	if err != nil {
 		return nil, err
 	}
@@ -142,18 +166,31 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-// PurgedTrash is what a retention purge removed: the entries' names and the attachment rows whose blobs may now be
-// unused.
+// PurgedTrash is what a purge removed: the entries' names and the attachment rows whose blobs may now be unused.
 type PurgedTrash struct {
 	Org         string
 	Names       []string
 	Attachments []Attachment
 }
 
-// PurgeTrashBatch deletes up to batch entries of org deleted before cutoff, in one transaction that first scopes the
+// TrashPurge selects the entries a bulk purge removes (contract 0104 §6, §7): deleted before Before (zero: any time),
+// of one Model ("" = all), or only the Keys "<model>/<uid>" ("" list = no key filter). Actor, Kind and Summary are its
+// audit entry, written in the batch's own transaction (Summary gets the count as %d).
+type TrashPurge struct {
+	Before  time.Time
+	Model   string
+	Keys    []string
+	Actor   string
+	Kind    string
+	Summary string
+	Data    map[string]any
+}
+
+// PurgeTrashBatch deletes up to batch entries of org that p selects, in one transaction that first scopes the
 // row-level org to org with set_config(…, true) (so a pooled server connection's earlier value never matters and
-// nothing outlives the transaction, contract 0040 §5). Rows a restore holds are skipped.
-func PurgeTrashBatch(ctx context.Context, db *pg.Pool, org string, cutoff time.Time, batch int) (*PurgedTrash, error) {
+// nothing outlives the transaction, contract 0040 §5), and audits what it removed in the same transaction. Rows a
+// restore holds are skipped.
+func PurgeTrashBatch(ctx context.Context, db *pg.Pool, org string, p TrashPurge, batch int) (*PurgedTrash, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -162,18 +199,49 @@ func PurgeTrashBatch(ctx context.Context, db *pg.Pool, org string, cutoff time.T
 	if _, err := tx.Query(ctx, "select set_config('rangka.org', $1, true)", org); err != nil {
 		return nil, err
 	}
+	conds := []string{"org_id = $1"}
+	args := []any{org}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		conds = append(conds, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if !p.Before.IsZero() {
+		add("deleted_at < ?", p.Before)
+	}
+	if p.Model != "" {
+		add("model = ?", p.Model)
+	}
+	if p.Keys != nil {
+		add("(model || '/' || rid::text) in (select jsonb_array_elements_text(?::jsonb))", pg.JSON{V: p.Keys})
+	}
+	args = append(args, batch)
 	res, err := tx.Query(ctx, `delete from rk_deleted_records where id in (
-			select id from rk_deleted_records where org_id = $1 and deleted_at < $2 order by id limit $3 for update skip locked)
-		returning model, name, attachments::text`, org, cutoff, batch)
+			select id from rk_deleted_records where `+strings.Join(conds, " and ")+` order by id limit $`+strconv.Itoa(len(args))+` for update skip locked)
+		returning model, name, rid::text, attachments::text`, args...)
 	if err != nil {
 		return nil, err
 	}
 	out := &PurgedTrash{Org: org}
+	var uids []string
 	for _, r := range res.Rows {
 		out.Names = append(out.Names, str(r[0])+" "+str(r[1]))
+		uids = append(uids, str(r[0])+"/"+str(r[2]))
 		var atts []Attachment
-		_ = json.Unmarshal([]byte(str(r[2])), &atts)
+		_ = json.Unmarshal([]byte(str(r[3])), &atts)
 		out.Attachments = append(out.Attachments, atts...)
+	}
+	if len(out.Names) > 0 && p.Kind != "" {
+		first, firstUIDs := out.Names, uids
+		if len(first) > 20 {
+			first, firstUIDs = first[:20], uids[:20]
+		}
+		data := map[string]any{"count": len(out.Names), "records": first, "uids": firstUIDs}
+		for k, v := range p.Data {
+			data[k] = v
+		}
+		if err := Audit(ctx, tx, org, p.Actor, p.Kind, "trash", fmt.Sprintf(p.Summary, len(out.Names)), data); err != nil {
+			return nil, err
+		}
 	}
 	return out, tx.Commit(ctx)
 }

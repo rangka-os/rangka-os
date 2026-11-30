@@ -3,7 +3,8 @@
  * RangkaApp.TrashPage({route}) — #/sampah lists the deleted records the person may see, newest first (GET
  * /api/v1/trash): search over the name and title, a filter per model, who deleted each and when, and how many days are
  * left before it is purged. #/sampah/<model>/<uid> shows one entry (GET /api/v1/trash/<model>/<uid>): its fields and
- * child rows read only, its files, Pulihkan (can_restore) and, for the owner, Hapus permanen. The kernel already left
+ * child rows read only, its files, Pulihkan (can_restore) and, for the owner, Hapus permanen. The owner also has
+ * Kosongkan Sampah on the list (every entry, or the filtered model's). The kernel already left
  * out every field hidden from the viewer; fields with hidden: true are left out here as on the form.
  *
  * Pure helpers (unit-tested in test/trash.test.js): trashDaysLeft, trashPurgeText, trashError, trashFields,
@@ -119,6 +120,19 @@
     var ms = useState(""), model = ms[0], setModel = ms[1];
     var ss = useState({ items: null, next: null, days: null, error: null, busy: false }), s = ss[0], setS = ss[1];
     var ks = useState(0), tick = ks[0], setTick = ks[1];
+    var es = useState(false), confirmEmpty = es[0], setConfirmEmpty = es[1];
+    var bs = useState(false), emptying = bs[0], setEmptying = bs[1];
+    var owner = (((ctx.meta && ctx.meta.user) || {}).roles || []).indexOf("owner") >= 0;
+
+    function empty() {
+      setConfirmEmpty(false);
+      setEmptying(true);
+      ctx.api.purgeTrashMany(model ? { all: true, model: model } : { all: true }).then(function (r) {
+        setEmptying(false);
+        ctx.toast("info", "Sampah dikosongkan", (r && r.purged ? r.purged : 0) + " data dihapus permanen.");
+        setTick(function (x) { return x + 1; });
+      }, function (e) { setEmptying(false); ctx.toast("bad", "Sampah tidak bisa dikosongkan", trashError(e)); });
+    }
 
     useEffect(function () { // a short pause after typing, so each key does not ask the server
       var t = setTimeout(function () { setQuery(q.trim()); }, 250);
@@ -164,8 +178,14 @@
         s.error ? h(R.Alert, { tone: "bad", title: trashError(s.error) }) : null,
         s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih banyak")) : null);
     }
+    var modelLabel = model ? (opts.filter(function (o) { return o.value === model; })[0] || {}).label || model : "";
+    var canEmpty = owner && !ctx.readOnly && s.items && s.items.length > 0;
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Sampah" }),
+      h(R.PageHeader, { title: "Sampah", actions: canEmpty ? h(R.Button, { variant: "danger", disabled: emptying, loading: emptying, onClick: function () { setConfirmEmpty(true); } },
+        model ? "Kosongkan " + modelLabel : "Kosongkan Sampah") : null }),
+      confirmEmpty ? h(R.Dialog, { variant: "danger", icon: "warning", title: model ? "Hapus permanen semua " + modelLabel + " di Sampah?" : "Kosongkan Sampah?",
+        confirmLabel: "Ya, hapus permanen", cancelLabel: "Kembali", onClose: function () { setConfirmEmpty(false); }, onConfirm: empty },
+        "Semua data " + (model ? modelLabel + " " : "") + "di Sampah beserta lampirannya dihapus untuk selamanya dan tidak bisa dipulihkan lagi. Ruang penyimpanannya kembali bisa dipakai.") : null,
       h("div", { className: "rk-shell-content" },
         h("p", { className: "ap-muted" }, "Data yang dihapus disimpan di sini" + (s.days ? " selama " + s.days + " hari" : "") + ", lalu terhapus permanen. Pulihkan bila terhapus tidak sengaja."),
         h("div", { className: "ap-cat-tools" },

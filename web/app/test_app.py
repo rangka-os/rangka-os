@@ -1993,6 +1993,17 @@ def test_trash_delete_and_restore(page, ctx):
     assert st == 200 and back["docstatus"] == 0 and len(back["items"]) == 1, f"restored on the server: {st} {back}"
     st, l = h.call("GET", "/api/v1/trash?model=sales_invoice&q=" + urllib.parse.quote(name))
     assert st == 200 and not [x for x in l["data"] if x["name"] == name], f"left Sampah: {l}"
+    # the owner empties Sampah: the entry is gone for good
+    assert h.call("DELETE", "/api/v1/r/sales_invoice/" + name)[0] == 204, "deleted again"
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    main_area(page).locator(".ap-trash-list li", has_text=name).wait_for(timeout=10000)
+    page.get_by_role("button", name="Kosongkan Sampah").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus permanen").click()
+    main_area(page).get_by_text("Sampah kosong").wait_for(timeout=10000)
+    st, l = h.call("GET", "/api/v1/trash")
+    assert st == 200 and l["data"] == [], f"Sampah emptied: {l}"
 
 
 def test_server_errors_win(page, ctx):

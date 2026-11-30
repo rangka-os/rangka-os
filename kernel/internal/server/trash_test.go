@@ -138,3 +138,44 @@ func TestTrashRetentionChangeSet(t *testing.T) {
 		t.Fatalf("a trash change audited as history: %v", au)
 	}
 }
+
+// POST /api/v1/trash/purge (contract 0104 §6): the owner in person purges a selection or empties Sampah, and the blobs
+// nothing points at any more go.
+func TestTrashPurgeManyAPI(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	n1, n2 := e.newInvoice(), e.newInvoice()
+	if up := e.upload("/api/v1/r/sales_invoice/"+n1+"/attachments", "po.pdf", pdfBytes); up.Status != 201 {
+		t.Fatalf("upload: %s", up.Body)
+	}
+	blob := e.blobPath("kopi-senja", pdfBytes)
+	e.must(204, "DELETE", "/api/v1/r/sales_invoice/"+n1, nil)
+	e.must(204, "DELETE", "/api/v1/r/sales_invoice/"+n2, nil)
+	l := e.must(200, "GET", "/api/v1/trash?model=sales_invoice", nil).JSON["data"].([]any)
+	if len(l) != 2 {
+		t.Fatalf("Sampah: %v", l)
+	}
+	var first map[string]any
+	for _, x := range l {
+		if get(x, "name") == n1 {
+			first = map[string]any{"model": "sales_invoice", "uid": get(x, "uid")}
+		}
+	}
+	tok := personToken(e, "ceo@saga.co.id", "kopi-senja")
+	if r := tok.do("POST", "/api/v1/trash/purge", map[string]any{"all": true}); r.Status != 403 || errCode(r) != "human_required" {
+		t.Fatalf("token bulk purge: %d %s", r.Status, r.Body)
+	}
+	e.must(400, "POST", "/api/v1/trash/purge", map[string]any{"entries": []any{}})
+	if r := e.must(200, "POST", "/api/v1/trash/purge", map[string]any{"entries": []any{first}}).JSON; r["purged"] != 1.0 {
+		t.Fatalf("selected purge: %v", r)
+	}
+	if exists(blob) {
+		t.Fatal("blob left after the selected purge")
+	}
+	if r := e.must(200, "POST", "/api/v1/trash/purge", map[string]any{"all": true}).JSON; r["purged"] != 1.0 {
+		t.Fatalf("empty Sampah: %v", r)
+	}
+	if au := e.must(200, "GET", "/api/v1/system/audit?kind=trash.emptied", nil).JSON["data"].([]any); len(au) != 1 {
+		t.Fatalf("emptied audit: %v", au)
+	}
+}

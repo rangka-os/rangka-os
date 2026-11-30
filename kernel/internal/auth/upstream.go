@@ -167,13 +167,14 @@ func (s *Service) checkPasswordPolicy(u *User) error {
 	return &ErrPasswordDisabled{Message: msg}
 }
 
-// Providers serves GET /auth/providers: how a person may sign in. It reveals no issuer, client id or secret.
+// Providers serves GET /auth/providers: how a person may sign in, and the shortest password a new one may be (contract
+// 0099 §1). It reveals no issuer, client id or secret.
 func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 	ups := []map[string]string{}
 	for _, u := range s.Upstreams {
 		ups = append(ups, map[string]string{"id": u.ID, "label": u.Label})
 	}
-	writeJSON(w, 200, map[string]any{"password": s.PasswordSetting(), "upstream": ups})
+	writeJSON(w, 200, map[string]any{"password": s.PasswordSetting(), "upstream": ups, "password_min_length": s.MinPasswordLength()})
 }
 
 // SafePath keeps a post-sign-in target on this site: a path that starts with one "/", with no scheme, no

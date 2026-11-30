@@ -54,3 +54,12 @@ test("shareLink puts the kernel's token on the address the owner is using", () =
 test("waShare opens WhatsApp with the text and the link", () => {
   assert.strictEqual(A.waShare("Halo Ani", "http://x/#/masuk/tautan?t=a&b"), "https://wa.me/?text=" + encodeURIComponent("Halo Ani\nhttp://x/#/masuk/tautan?t=a&b"));
 });
+
+test("securityActions: unlock a locked member, reset one with two-factor, never the owner's own row", () => {
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7, locked: true, two_factor: true }, 1)), ["unlock", "reset"]);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7, locked: false, two_factor: true }, 1)), ["reset"]);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7 }, 1)), []);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 1, locked: true, two_factor: true }, 1)), []);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: "1", locked: true }, 1)), []);
+  assert.deepStrictEqual(plain(A.securityActions(null, 1)), []);
+});

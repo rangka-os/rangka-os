@@ -386,7 +386,38 @@
             "owners",
             "everyone"
           ],
-          "default": "owners"
+          "default": "owners",
+          "description": "TOTP second step at password sign-in (contract 0100 §1). off: never. optional: anyone may turn it on. owners: owners and two_factor_roles must. everyone: every member must."
+        },
+        "two_factor_roles": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true,
+          "description": "More roles that must use two-factor sign-in under optional and owners (contract 0100 §1)."
+        },
+        "password_min_length": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64,
+          "default": 12,
+          "description": "Shortest password, in characters, accepted when a password is set or changed (contract 0099 §1)."
+        },
+        "breached_passwords": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Refuse a known leaked password when one is set or changed, never at sign-in (contract 0099 §1). Fails open.",
+          "properties": {
+            "online": {
+              "type": "boolean",
+              "default": false,
+              "description": "Ask the public breached-password range API (k-anonymity: only 5 hex characters of the SHA-1 leave the kernel). Off by default: it contacts an outside service."
+            },
+            "list": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A file of SHA-1 hashes, one per line (HASH or HASH:count), sorted by hash."
+            }
+          }
         },
         "upstream": {
           "type": "array",

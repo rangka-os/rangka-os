@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +115,9 @@ func (p *e2eProvider) token(w http.ResponseWriter, r *http.Request) {
 
 // A host pushes a member through the member API; the person signs in through the upstream with a browser that
 // follows every redirect; the host removes them and the same browser is signed out (contracts 0042 and 0043).
+// twoFactorLine is the auth.two_factor line of a site's system.rk, comment included.
+var twoFactorLine = regexp.MustCompile(`(?m)^  two_factor: .*\n`)
+
 func TestUpstreamSignInAndMemberAPIEndToEnd(t *testing.T) {
 	const clientID, clientSecret = "rangka-kopi", "e2e-client-secret"
 	op := newE2EProvider(t, clientID, clientSecret)
@@ -121,9 +125,10 @@ func TestUpstreamSignInAndMemberAPIEndToEnd(t *testing.T) {
 	e := newEnv(t, false, func(apps, site string) {
 		p := filepath.Join(site, "system.rk")
 		b, _ := os.ReadFile(p)
-		cfg := "  two_factor: owners\n  password: owners\n  upstream:\n    - {id: kantor, label: Kantor, issuer: '" + op.srv.URL +
+		// the owner's password sign-in below is about auth.password, not the second step of contract 0100
+		cfg := "  two_factor: optional\n  password: owners\n  upstream:\n    - {id: kantor, label: Kantor, issuer: '" + op.srv.URL +
 			"', client_id: " + clientID + ", client_secret: '${E2E_CLIENT_SECRET}'}\n"
-		out := strings.Replace(string(b), "  two_factor: owners\n", cfg, 1)
+		out := twoFactorLine.ReplaceAllLiteralString(string(b), cfg)
 		if out == string(b) {
 			t.Fatal("system.rk has no auth.two_factor line to extend")
 		}

@@ -990,6 +990,15 @@
               columns: [{ key: "name", label: "Nama", render: function (v, r) { return h("span", { className: "cn-person" }, h(R.Avatar, { name: v || r.email, size: 28 }), h("span", { className: "cn-cell-title" }, h("b", null, v || r.email), h("small", null, r.email))); } },
                 { key: "rl", label: "Peran", render: function (v, r) { return h("span", { className: "cn-chips" }, (r.roles || []).map(roleLoz)); } },
                 { key: "two_factor", label: "Dua langkah", render: function (v, r) { return v ? h(R.Lozenge, { tone: "ok" }, "Aktif") : h(R.Lozenge, { tone: (r.roles || []).indexOf("owner") >= 0 ? "bad" : "default" }, "Belum"); } },
+                // contract 0099 §3: a locked sign-in, and the owner's unlock in the session's own organisation
+                { key: "locked", label: "Masuk", render: function (v, r) {
+                  if (!v) return h("span", { className: "cn-muted" }, "Normal");
+                  var mine = sel === (ctx.me || {}).org && ((ctx.me || {}).roles || []).indexOf("owner") >= 0;
+                  return h("span", { className: "cn-chips" }, h(R.Lozenge, { tone: "bad" }, "Terkunci"), mine ? h(R.Button, { size: "sm", onClick: function () {
+                    api.unlockMember(r.id).then(function () { ctx.toast("ok", "Akses masuk dibuka", r.email); members.reload(); },
+                      function (e) { ctx.toast("bad", "Tidak bisa membuka kunci", (e && e.message) || ""); });
+                  } }, "Buka kunci") : null);
+                } },
                 { key: "status", label: "Status", render: function (v) { return v === "invited" ? h(R.Lozenge, { tone: "info" }, "Diundang") : v === "disabled" ? h(R.Lozenge, null, "Nonaktif") : h(R.Lozenge, { tone: "ok" }, "Aktif"); } },
                 { key: "last_seen_at", label: "Terakhir aktif", render: function (v) { return h("span", { className: "cn-nowrap", title: dt(v) }, v ? rel(v) : "Belum pernah"); } }] })))));
   }

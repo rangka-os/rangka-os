@@ -74,11 +74,12 @@ func TestUpstreamsConfigRefused(t *testing.T) {
 	}
 }
 
-// A kernel without auth.upstream answers as before: password sign-in only, no upstream (contract 0042 compatibility).
+// A kernel without auth.upstream answers as before: password sign-in only, no upstream (contract 0042 compatibility),
+// with the password minimum of contract 0099 §1.
 func TestProvidersWithoutUpstream(t *testing.T) {
 	e := newEnv(t, false, nil)
 	r := e.do("GET", "/auth/providers", nil)
-	if r.Status != 200 || strings.TrimSpace(string(r.Body)) != `{"password":true,"upstream":[]}` {
+	if r.Status != 200 || strings.TrimSpace(string(r.Body)) != `{"password":true,"password_min_length":12,"upstream":[]}` {
 		t.Fatalf("providers: %d %s", r.Status, r.Body)
 	}
 	if r := e.do("GET", "/auth/upstream/kantor/start", nil); r.Status != 404 || !strings.Contains(string(r.Body), "Penyedia akun tidak ditemukan.") {

@@ -22,11 +22,12 @@ MODULE  ?=
 build:
 	$(GO) build -o $(BIN) ./cmd/rangka
 
-# All tests, against a throwaway Postgres cluster started for the run and removed afterwards.
+# All tests, against a throwaway Postgres cluster started for the run and removed afterwards. internal/server alone
+# takes about 8 minutes, so the 10-minute default of go test is raised.
 test:
 	@URL=$$(PGTEMP_STATE=.pgtemp-test scripts/pgtemp.sh start) || exit 1; \
 	echo "temporary postgres: $$URL"; \
-	RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 ./...; rc=$$?; \
+	RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 -timeout 30m ./...; rc=$$?; \
 	PGTEMP_STATE=.pgtemp-test scripts/pgtemp.sh stop; exit $$rc
 
 # Tests that need no database (DB tests skip).

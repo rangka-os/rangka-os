@@ -281,16 +281,42 @@
 
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
     api.login = function (email, password) { return json("POST", "/auth/login", { email: email, password: password }); };
-    /** GET /auth/providers (contract 0042): {password: true|false|"owners", upstream: [{id, label}]}. Anything the
+    /** GET /auth/providers (contract 0042): {password: true|false|"owners", upstream: [{id, label}], minLength} (minLength:
+     *  the kernel's password_min_length, contract 0099 §1, 12 when not said). Anything the
      *  kernel does not answer (an older kernel, a network error) reads as the password form alone, as before. */
     api.providers = function () {
       return json("GET", "/auth/providers").then(function (b) {
         var pw = b && (b.password === false || b.password === "owners") ? b.password : true;
         var ups = b && Array.isArray(b.upstream) ? b.upstream.filter(function (u) { return u && u.id; }) : [];
-        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }) };
-      }, function () { return { password: true, upstream: [] }; });
+        var min = b && typeof b.password_min_length === "number" ? b.password_min_length : 12;
+        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }), minLength: min };
+      }, function () { return { password: true, upstream: [], minLength: 12 }; });
     };
     api.logout = function () { return json("POST", "/auth/logout"); };
+    /* ----- two-factor sign-in and Pengaturan → Keamanan (contracts 0099, 0100). api.login answers {user}, or {step:
+     *  "two_factor" | "two_factor_enrol"} with a pending session that only these calls accept. */
+    /** POST /auth/two-factor/verify {code}: a 6-digit code or a recovery code → {user, recovery_left?}. */
+    api.verifyTwoFactor = function (code) { return json("POST", "/auth/two-factor/verify", { code: String(code || "").trim() }); };
+    /** POST /auth/two-factor/enrol {password?, enrol_code?, email_code?} → {secret, uri, qr}, or 202 {step: "email_code", to}
+     *  when the kernel just mailed a code; the password only from a full session, the codes only from a pending one. */
+    api.enrolTwoFactor = function (password, extra) {
+      var b = Object.assign({}, extra || {});
+      if (password) b.password = password;
+      return json("POST", "/auth/two-factor/enrol", b);
+    };
+    /** POST /api/v1/me/sign-out-everywhere: every session of the person ends, this one too, and known browsers are forgotten. */
+    api.signOutEverywhere = function () { return json("POST", "/api/v1/me/sign-out-everywhere"); };
+    /** POST /auth/two-factor/confirm {code} → {recovery_codes, user?} (user when it signed a pending session in). */
+    api.confirmTwoFactor = function (code) { return json("POST", "/auth/two-factor/confirm", { code: String(code || "").trim() }); };
+    /** GET /api/v1/me/security → {two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {...}}. */
+    api.security = function () { return json("GET", "/api/v1/me/security"); };
+    api.disableTwoFactor = function (code) { return json("DELETE", "/api/v1/me/two-factor", { code: code }); };
+    api.renewRecoveryCodes = function (code) { return json("POST", "/api/v1/me/two-factor/recovery-codes", { code: code }); };
+    api.changePassword = function (current, password) { return json("POST", "/api/v1/me/password", { current: current, password: password }); };
+    /** The owner's member actions: reset a member's two-factor (→ {enrol_code, expires_in}: the one-time code to hand
+     *  over), unlock a member's sign-in. */
+    api.resetMemberTwoFactor = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/two-factor"); };
+    api.unlockMember = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/lock"); };
     /** POST /auth/link {token, password} (contract 0056 §4): sets the first password of a new member from Tim's
      *  sign-in link and opens a session. Rejects 400 link_invalid (unknown, used or expired) or 422 weak_password. */
     api.signinWithLink = function (token, password) { return json("POST", "/auth/link", { token: token, password: password }); };

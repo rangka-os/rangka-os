@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +47,25 @@ type Service struct {
 	UpstreamHTTP *http.Client
 	// Log receives operator messages; it never gets a token, code, secret or claim value.
 	Log func(format string, args ...any)
+	// TwoFactor reads system.rk auth.two_factor (contract 0100 §1); nil means off (the server always sets it, and an
+	// absent key reads as owners). TwoFactorRoles reads auth.two_factor_roles.
+	TwoFactor      func() any
+	TwoFactorRoles func() []string
+	// PasswordMin reads auth.password_min_length (0 = DefaultPasswordMinLength); Breach builds the check of
+	// auth.breached_passwords (nil or a nil result = no check). Contract 0099 §1.
+	PasswordMin func() int
+	Breach      func() *BreachCheck
+	// Sealer encrypts TOTP secrets at rest (secrets.Service); nil keeps them unsealed.
+	Sealer Sealer
+	// Notify sends a kernel notice to one person in every organisation they belong to (contract 0066); nil = none.
+	Notify func(ctx context.Context, n Notice)
+	// MailCode mails a short message to one address, now (the kernel's notify.email SMTP); nil when the kernel does
+	// not mail. Contract 0100 §3: the proof before a first enrolment.
+	MailCode func(ctx context.Context, to, subject, body string) error
+	// CanMail reports whether MailCode can send now (nil: whenever MailCode is set).
+	CanMail func() bool
+	// ClientIP is the client address of a request (RANGKA_TRUSTED_PROXIES aware); nil uses the connection's.
+	ClientIP func(r *http.Request) string
 	// OnFirstSignIn runs after the account's first session set rk_users.signed_in_at (contract 0056 §2: the member
 	// record turns active). nil = nothing to do.
 	OnFirstSignIn func(ctx context.Context, userID int64)
@@ -99,6 +120,9 @@ func (p *Principal) Human() bool { return p.Via == "session" || p.Via == "dev" }
 // submit, actions, document approvals) treats both as that person.
 func (p *Principal) Person() bool { return p.Human() || p.Via == "pin" }
 
+// Clock is the service's time (Now, else the wall clock).
+func (s *Service) Clock() time.Time { return s.now() }
+
 func (s *Service) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -106,43 +130,78 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Login checks credentials and opens a session; it returns the cookie value.
+// Login checks credentials and opens a session; it returns the cookie value. A sign-in that needs its second step
+// (contract 0100) answers *ErrSecondStep with the pending session's cookie value.
 func (s *Service) Login(ctx context.Context, email, password, org string) (string, *User, error) {
 	return s.LoginAs(ctx, email, password, org, false)
 }
 
 // LoginAs is Login that may open a system session (contract 0055 §2): the same session, except that nothing it does
-// counts as activity. Signing in with a person's session counts as their activity.
+// counts as activity. Signing in with a person's session counts as their activity. It is SignIn without a client
+// address (only the account key of the throttle counts).
 func (s *Service) LoginAs(ctx context.Context, email, password, org string, system bool) (string, *User, error) {
-	id, err := Authenticate(ctx, s.DB, email, password)
+	res, err := s.SignIn(ctx, SignIn{Email: email, Password: password, Org: org, System: system})
 	if err != nil {
-		store.Audit(ctx, s.DB, org, strings.ToLower(email), "auth.login_failed", "user/"+strings.ToLower(email), "wrong email or password", nil)
 		return "", nil, err
 	}
-	u, err := LoadUser(ctx, s.DB, id, org)
-	if errors.Is(err, ErrNoMembership) && org != "" {
+	if res.Step != "" {
+		return res.Token, nil, &ErrSecondStep{Step: res.Step, Token: res.Token}
+	}
+	return res.Token, res.User, nil
+}
+
+// SignIn checks a password under the throttle (contract 0099 §3) and opens a session: full, or pending when the
+// account needs its second step (contract 0100 §4). Refusals: *ErrTooManyAttempts, ErrBadLogin, ErrNoMembership,
+// *ErrPasswordDisabled.
+func (s *Service) SignIn(ctx context.Context, in SignIn) (*SignInResult, error) {
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	att := attempt{email: email, ip: in.IP}
+	if in.KnownUser != 0 { // only a request with a verified rk_known cookie reads the account here
+		if r, err := s.DB.Query(ctx, "select known_gen from rk_users where id = $1 and email = $2", in.KnownUser, email); err == nil && len(r.Rows) > 0 {
+			att.known = true
+			att.knownKey = "k:" + strconv.FormatInt(in.KnownUser, 10) + ":" + strconv.FormatInt(toInt64(r.Rows[0][0]), 10)
+		}
+	}
+	res, err := s.reserve(ctx, att)
+	if err != nil {
+		return nil, err
+	}
+	id, err := Authenticate(ctx, s.DB, email, in.Password)
+	if errors.Is(err, ErrBadLogin) {
+		store.Audit(ctx, s.DB, in.Org, email, "auth.login_failed", "user/"+email, "wrong email or password", nil)
+		s.failed(ctx, res)
+		return nil, err
+	}
+	if err != nil {
+		s.giveBack(ctx, res)
+		return nil, err
+	}
+	if err := s.giveBack(ctx, res); err != nil {
+		return nil, err
+	}
+	u, err := LoadUser(ctx, s.DB, id, in.Org)
+	if errors.Is(err, ErrNoMembership) && in.Org != "" {
 		u, err = LoadUser(ctx, s.DB, id, "")
 	}
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if err := s.checkPasswordPolicy(u); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	ttl := s.SessionTTL
-	if ttl <= 0 {
-		ttl = 24 * time.Hour
+	return s.openSignIn(ctx, u, SessionPassword, in.System, att)
+}
+
+// RequestIP is the client address of r: ClientIP when set, else the connection's host.
+func (s *Service) RequestIP(r *http.Request) string {
+	if s.ClientIP != nil {
+		return s.ClientIP(r)
 	}
-	tok, err := s.openSession(ctx, u, ttl, SessionPassword, system, "")
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return "", nil, err
+		return r.RemoteAddr
 	}
-	var data map[string]any
-	if system {
-		data = map[string]any{"system": true}
-	}
-	store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login", "user/"+u.Email, "signed in", data)
-	return tok, u, nil
+	return host
 }
 
 // How a session was opened (rk_sessions.method).
@@ -160,10 +219,15 @@ const (
 // (contract 0055 §2) is Cloud acting on its own: it is not the person signing in, so it neither ends their sign-in
 // links nor marks them signed in.
 func (s *Service) openSession(ctx context.Context, u *User, ttl time.Duration, method string, system bool, deviceID string) (string, error) {
+	return s.startSession(ctx, u, ttl, method, system, deviceID, false)
+}
+
+// startSession is openSession with twoFactor: the session passed a second step (contract 0100 §4).
+func (s *Service) startSession(ctx context.Context, u *User, ttl time.Duration, method string, system bool, deviceID string, twoFactor bool) (string, error) {
 	tok := RandomToken("", 32)
 	now := s.now()
-	if _, err := s.DB.Query(ctx, "insert into rk_sessions (id, user_id, org_id, created_at, expires_at, method, system, device_id) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-		HashToken(tok), u.ID, u.Org, now, now.Add(ttl), method, system, nullIf(deviceID)); err != nil {
+	if _, err := s.DB.Query(ctx, "insert into rk_sessions (id, user_id, org_id, created_at, expires_at, method, system, device_id, two_factor) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		HashToken(tok), u.ID, u.Org, now, now.Add(ttl), method, system, nullIf(deviceID), twoFactor); err != nil {
 		return "", err
 	}
 	if system {
@@ -204,7 +268,7 @@ func (s *Service) touch(ctx context.Context, userID int64, org string) {
 // otherwise); an upstream session is not limited.
 func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, error) {
 	id := HashToken(cookie)
-	res, err := s.DB.Query(ctx, "select user_id, method from rk_sessions where id = $1 and expires_at > $2", id, s.now())
+	res, err := s.DB.Query(ctx, "select user_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", id, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +289,10 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 		if err := s.checkPasswordPolicy(u); err != nil {
 			return nil, err
 		}
+		// a password session without the second step does not enter an organisation where the role must have it
+		if passed, _ := res.Rows[0][2].(bool); !passed && len(u.Roles) > 0 && s.RoleMustUseTwoFactor(u.Roles[0]) {
+			return nil, ErrSwitchNeedsTwoFactor
+		}
 	}
 	if _, err := s.DB.Query(ctx, "update rk_sessions set org_id = $1 where id = $2", u.Org, id); err != nil {
 		return nil, err
@@ -232,6 +300,10 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 	store.Audit(ctx, s.DB, u.Org, u.Email, "auth.org_switched", "org/"+u.Org, "switched organisation", nil)
 	return u, nil
 }
+
+// ErrSwitchNeedsTwoFactor refuses moving a session without the second step into an organisation where the role must
+// use it (contract 0100 §4).
+var ErrSwitchNeedsTwoFactor = errors.New("Peranmu di organisasi ini wajib memakai verifikasi dua langkah. Keluar, lalu masuk lagi.")
 
 // Logout ends a session.
 func (s *Service) Logout(ctx context.Context, cookie string) error {
@@ -384,13 +456,18 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		return &Principal{User: u, Via: "oidc", Scope: scope}, nil
 	}
 	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, '') from rk_sessions where id = $1 and expires_at > $2", HashToken(c.Value), s.now())
+		// a pending session (contract 0100 §4) is no session here
+		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, ''), method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", HashToken(c.Value), s.now())
 		if err != nil {
 			return nil, err
 		}
 		if len(res.Rows) > 0 {
 			if res.Rows[0][1].(string) == "" {
 				return nil, ErrUnauthenticated
+			}
+			// a session that never passed the second step while its person now must (contract 0100 §4)
+			if err := s.holdStaleSession(ctx, HashToken(c.Value), res.Rows[0][0].(int64), res.Rows[0][4].(string), res.Rows[0][5].(bool)); err != nil {
+				return nil, err
 			}
 			u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), res.Rows[0][1].(string))
 			if errors.Is(err, ErrNoMembership) {
@@ -428,6 +505,16 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 	}
 	if s.DevOpen {
 		return s.devPrincipal(ctx)
+	}
+	// a pending session (no device either) answers with its step every time, so the web app keeps the second step open
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
+		if pend, err := s.PendingSession(ctx, c.Value); err == nil && pend != nil {
+			step := StepTwoFactor
+			if pend.Stage == stageEnrol {
+				step = StepEnrol
+			}
+			return nil, &ErrNeedsSecondStep{Step: step}
+		}
 	}
 	return nil, nil
 }

@@ -67,7 +67,7 @@
     "../canvas/canvas.js",
     "process.js",
     "catalogue.js",
-    "team.js", "tampilan.js",
+    "team.js", "security.js", "tampilan.js",
     "tur.js",
     "mulai.js",
     "ai.js",

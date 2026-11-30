@@ -104,6 +104,8 @@ func ChangeActor(p *auth.Principal) changeset.Actor {
 }
 
 func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
+	s.proxies.load(s.Log)
+	s.proxies.noteForwarded(r, s.Log) // contract 0099 §3: a proxy nobody told the kernel about
 	p, err := s.Auth.Resolve(r)
 	// shaping (contract 0040 §9): a credential Resolve accepts takes the tenant's bucket from now on; one it does
 	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous or dev) is
@@ -138,8 +140,8 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 var errScopeLimited = errors.New("Token ini hanya untuk API anggota (members:write).")
 
 // memberRoute matches exactly the member routes of contract 0043: PUT and DELETE /api/v1/members/{upstream}/{subject},
-// plus GET /api/v1/members/options (contract 0056 §3). DELETE /api/v1/members/{user_id}/pin (contract 0058 §2) is
-// not one of them.
+// plus GET /api/v1/members/options (contract 0056 §3). DELETE /api/v1/members/{user_id}/pin (contract 0058 §2),
+// …/two-factor (0100 §7) and …/lock (0099 §3) are not among them.
 func memberRoute(r *http.Request) bool {
 	if r.Method == http.MethodGet {
 		return r.URL.EscapedPath() == "/api/v1/members/options" // contract 0056 §3
@@ -155,7 +157,8 @@ func memberRoute(r *http.Request) bool {
 	if len(seg) != 2 || seg[0] == "" || seg[1] == "" {
 		return false
 	}
-	return !(r.Method == http.MethodDelete && seg[1] == "pin")
+	// DELETE …/pin, …/two-factor and …/lock are the owner's member actions (contracts 0058, 0100, 0099), not member API
+	return !(r.Method == http.MethodDelete && (seg[1] == "pin" || seg[1] == "two-factor" || seg[1] == "lock"))
 }
 
 // authed wraps handlers that need a signed-in caller.
@@ -168,6 +171,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		}
 		if errors.Is(err, auth.ErrDeviceRevoked) {
 			writeError(w, http.StatusUnauthorized, "device_revoked", auth.DeviceRevokedMessage)
+			return
+		}
+		var ns *auth.ErrNeedsSecondStep
+		if errors.As(err, &ns) { // contract 0100 §4: the session now waits for its second step
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}})
 			return
 		}
 		if err != nil && !errors.Is(err, auth.ErrUnauthenticated) {
@@ -332,6 +340,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/device/staff", s.withDevice(s.deviceStaff))
 	mux.HandleFunc("POST /auth/device/unlock", s.withDevice(s.deviceUnlock))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/pin", a(s.clearMemberPin))
+	// two-factor sign-in and login protection (contracts 0099, 0100)
+	mux.HandleFunc("POST /auth/two-factor/verify", s.verifyTwoFactor)
+	mux.HandleFunc("POST /auth/two-factor/enrol", s.enrolTwoFactor)
+	mux.HandleFunc("POST /auth/two-factor/confirm", s.confirmTwoFactor)
+	mux.HandleFunc("GET /api/v1/me/security", a(s.getSecurity))
+	mux.HandleFunc("DELETE /api/v1/me/two-factor", a(s.deleteMyTwoFactor))
+	mux.HandleFunc("POST /api/v1/me/two-factor/recovery-codes", a(s.renewRecoveryCodes))
+	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
+	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
+	mux.HandleFunc("DELETE /api/v1/members/{user_id}/two-factor", a(s.resetMemberTwoFactor))
+	mux.HandleFunc("DELETE /api/v1/members/{user_id}/lock", a(s.unlockMember))
 	mux.HandleFunc("POST /api/v1/edge/register", s.registerEdge)
 	mux.HandleFunc("POST /api/v1/edge/events", s.withEdge(s.edgeEvents)) // contract 0058 §4: the device or its PIN session
 	mux.HandleFunc("GET /api/v1/edge/config", s.withEdge(s.edgeConfig))  // contract 0058 §7

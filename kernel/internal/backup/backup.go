@@ -61,7 +61,8 @@ type Manifest struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Tables    []TableSum `json:"tables"`
 	Files     []FileSum  `json:"files"`
-	// Excluded lists the tables an org archive leaves out: installation-level tables without an org link
+	// Excluded lists the tables the archive leaves out: in every archive the sign-in counters (neverTables), and in an
+	// org archive also the two-factor tables (kernelTables) and installation-level tables without an org link
 	// (rk_keys, …). Restore starts them empty; the kernel fills them as on first start.
 	Excluded []string `json:"excluded"`
 	// Absent lists the optional metadata directories (modules, connectors) that were configured but do not
@@ -70,6 +71,9 @@ type Manifest struct {
 	// KEKIDs names the key-encryption keys that wrap the archived org data keys (contract 0017 §2): the archive holds
 	// ciphertext and wrapped keys only, so a restore on another machine needs RANGKA_MASTER_KEY with one of these ids.
 	KEKIDs []string `json:"kek_ids,omitempty"`
+	// UnsealedTwoFactor counts the two-factor secrets the archive holds unencrypted: written by a kernel without
+	// RANGKA_MASTER_KEY (contract 0100 §9). rangka backup warns about them; they are as good as the phones' codes.
+	UnsealedTwoFactor int64 `json:"unsealed_two_factor,omitempty"`
 }
 
 // TableSum is a table's row count and the SHA-256 of its canonical COPY text (see Sums).
@@ -187,15 +191,21 @@ func (t table) notSandbox() string {
 // them to know which metadata and migrations are applied.
 var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true}
 
-// scope returns the tables an archive of org holds and the names it leaves out: for one org, the tables
-// without an org link (no filter) other than installTables. org "" keeps every table.
+// neverTables are in no archive, whatever its scope: rk_auth_throttle holds short-lived sign-in counters and locks
+// (contract 0099 §7); a restore that brought one back would lock people out of the new copy for no reason.
+var neverTables = map[string]bool{"rk_auth_throttle": true}
+
+// kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
+// the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them
+// (with that key); an organisation archive leaves them out, and its members enrol again after a restore.
+var kernelTables = map[string]bool{"rk_two_factor": true, "rk_two_factor_recovery": true}
+
+// scope returns the tables an archive of org holds and the names it leaves out: neverTables always; for one org,
+// also kernelTables and the tables without an org link (no filter) other than installTables.
 func scope(tables []table, org string) (kept []table, excluded []string) {
 	excluded = []string{}
-	if org == "" {
-		return tables, excluded
-	}
 	for _, t := range tables {
-		if t.filter(org) == "" && !installTables[t.name] {
+		if neverTables[t.name] || (org != "" && (kernelTables[t.name] || t.filter(org) == "" && !installTables[t.name])) {
 			excluded = append(excluded, t.name)
 			continue
 		}
@@ -392,6 +402,16 @@ func Write(ctx context.Context, db *pg.Pool, w io.Writer, o Options) (*Manifest,
 			for _, row := range r.Rows {
 				m.KEKIDs = append(m.KEKIDs, row[0].(string))
 			}
+		}
+		for _, t := range tables {
+			if t.name != "rk_two_factor" {
+				continue
+			}
+			r, err := tx.Query(ctx, "select count(*) from rk_two_factor where key_id = ''")
+			if err != nil {
+				return err
+			}
+			m.UnsealedTwoFactor = r.Rows[0][0].(int64)
 		}
 		if blobs, err = attachmentBlobs(ctx, tx, o.Org); err != nil {
 			return err

@@ -271,8 +271,11 @@ relays a chat to the rangka-ai sidecar with a short-lived token that acts as the
 `make test` runs unit tests and integration tests (fresh database per test: `internal/testdb`). Without
 `RANGKA_TEST_DATABASE_URL` the database tests skip. Tests and the Makefile find `rangka-apps` and `rangka-connectors` by searching upward from this checkout (so git worktrees work); set `RANGKA_WORKSPACE` to the folder that holds them to override. Tests that need them skip when they are missing, except when `CI` is set (any non-empty value) or `RANGKA_REQUIRE_SIBLINGS=1`: then a missing checkout fails the test (`testdb.Sibling`), so a CI run cannot pass by skipping. Notable tests:
 
-* `internal/rk` compares data, positions and error codes with `rkfile.py` on every workspace `.rk` file
-  and an edge-case corpus (`testdata/yaml`).
+* `internal/rk` compares data, positions and error codes with `rkfile.py` on `templates/` and `kernel/testdata`
+  (edge-case corpus in `testdata/yaml`), and checks that every `.rk` file in this repo survives Load, Dump,
+  Parse unchanged (`testdata/roundtrip` holds the shapes a block scalar cannot carry, such as CR LF). Both read
+  the sibling `rangka-apps` and `rangka-connectors` files only with `RANGKA_ROUNDTRIP_SIBLINGS=1`
+  (`TestDumpRoundTripSiblings`, `TestPythonCompat`), so a catalogue change cannot fail this repo's tests.
 * `internal/meta` checks 0 problems on the real apps + site, byte-identical output with
   `rangka_validate.py` on `testdata/broken-apps` (golden file and live run), and the kernel's site checks
   on `testdata/broken-site`.

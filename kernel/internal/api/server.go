@@ -263,6 +263,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/versions/{model}/{uid}", a(s.eraseVersions))
 	// Sampah, the restore bin (contract 0104)
 	mux.HandleFunc("GET /api/v1/trash", a(s.listTrash))
+	mux.HandleFunc("POST /api/v1/trash/purge", a(s.purgeTrashMany))
 	mux.HandleFunc("GET /api/v1/trash/{model}/{uid}", a(s.getTrash))
 	mux.HandleFunc("POST /api/v1/trash/{model}/{uid}/restore", a(s.restoreTrash))
 	mux.HandleFunc("DELETE /api/v1/trash/{model}/{uid}", a(s.purgeTrash))

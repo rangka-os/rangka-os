@@ -96,9 +96,10 @@ func (o *op) attribution() (kind, via, device string) {
 var trashSystemKeys = []string{"name", "created_by", "created_at", "modified_at", "docstatus", "amended_from", "created_device"}
 
 // trashRecord is a bin entry's record with its values typed by m's fields as they are now (fields the model no longer
-// has are left out), its child rows with their names, and its system columns.
-func (e *Engine) trashRecord(reg *meta.Registry, m *meta.Model, raw map[string]any) store.Record {
-	rec, _ := e.normalizeIn(reg, m, raw, nil, false)
+// has are left out), its child rows with their names, and its system columns. The issues are stored values that no
+// longer fit their field's type (a field retyped since the delete): a restore refuses them (contract 0104 §4).
+func (e *Engine) trashRecord(reg *meta.Registry, m *meta.Model, raw map[string]any) (store.Record, []Issue) {
+	rec, issues := e.normalizeIn(reg, m, raw, nil, false)
 	for _, k := range trashSystemKeys {
 		if v, ok := raw[k]; ok && v != nil {
 			rec[k] = v
@@ -107,7 +108,56 @@ func (e *Engine) trashRecord(reg *meta.Registry, m *meta.Model, raw map[string]a
 	if m.IsSubmittable {
 		rec["docstatus"] = toInt(raw["docstatus"])
 	}
-	return rec
+	return rec, issues
+}
+
+// keepTwins copies the stored IDR twins (money_of fields) of raw back into rec, on the document and its child rows: a
+// cancelled document is restored as it was stored, never recomputed (contract 0104 §4), and normalize drops twins.
+func keepTwins(reg *meta.Registry, m *meta.Model, raw map[string]any, rec map[string]any) {
+	if m == nil {
+		return
+	}
+	for _, f := range m.Fields {
+		switch {
+		case f.MoneyOf() != "":
+			if v, ok := raw[f.Name]; ok && v != nil {
+				if c, err := store.Coerce(f, v); err == nil {
+					rec[f.Name] = c
+				}
+			}
+		case f.Type == "table":
+			rr, out := rows(raw[f.Name]), rows(rec[f.Name])
+			for i := range out {
+				if i < len(rr) {
+					keepTwins(reg, reg.Models[f.Of], rr[i], out[i])
+				}
+			}
+		}
+	}
+}
+
+// issueField resolves an issue's field path ("field", or "table.<i>.field" down the child rows) on rec: the field it
+// names, its value, and whether a may not see it (the field, or a table field above it, is hidden from a).
+func (e *Engine) issueField(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, path string) (f *meta.Field, val any, hidden bool) {
+	if m == nil || path == "" {
+		return nil, nil, false
+	}
+	parts := strings.SplitN(path, ".", 3)
+	f = m.Field(parts[0])
+	if f == nil {
+		return nil, nil, false
+	}
+	hidden = e.FieldHidden(a, m, f)
+	if len(parts) < 3 || f.Type != "table" {
+		return f, rec[parts[0]], hidden
+	}
+	i, err := strconv.Atoi(parts[1])
+	rr := rows(rec[parts[0]])
+	if err != nil || i < 0 || i >= len(rr) {
+		return nil, nil, hidden
+	}
+	cf, v, h := e.issueField(reg, a, reg.Model(f.Of), rr[i], parts[2])
+	return cf, v, hidden || h
 }
 
 func decodeTrash(b json.RawMessage) map[string]any {
@@ -203,15 +253,18 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 			item.Record = store.Record(raw)
 		}
 	} else {
-		rec := e.trashRecord(reg, m, raw)
+		rec, _ := e.trashRecord(reg, m, raw)
 		if !e.trashCan(ctx, a, m, rec, "read") {
 			return item, false
 		}
 		if l := m.Label.Text(); l != "" {
 			item.ModelLabel = l
 		}
-		if f := m.Field(m.TitleField); f == nil || e.FieldHidden(a, m, f) {
-			item.Title = "" // a title the caller cannot see is neither shown nor searched
+		// the title by the model's title_field now, from the stored record; one the caller cannot see is neither shown
+		// nor searched (the stored title column only serves models the site no longer has)
+		item.Title = ""
+		if f := m.Field(m.TitleField); f != nil && !e.FieldHidden(a, m, f) && rec[f.Name] != nil {
+			item.Title = str(rec[f.Name])
 		}
 		if !trashMatches(q, entry.Name, item.Title) {
 			return item, false
@@ -248,8 +301,15 @@ func trashMatches(q, name, title string) bool {
 	return strings.Contains(strings.ToLower(name), q) || (title != "" && strings.Contains(strings.ToLower(title), q))
 }
 
+// trashChunkBytes bounds the stored payload one list query fetches: payloads are read a few at a time, after their
+// sizes, so a page never holds more than this plus one entry (at most store.TrashMaxBytes) in memory.
+const trashChunkBytes = 1 << 20
+
 // TrashList lists the entries of Sampah a may see, newest first (contract 0104 §5): an entry is shown when a could
-// have read the record as it was (the read grant and its if:, then the row scope), with the fields a may see now.
+// have read the record as it was (the read grant and its if:, then the row scope), with the fields a may see now. It
+// reads ids and sizes first and fetches payloads in chunks of trashChunkBytes, stopping at trashReadRows entries or
+// trashReadBytes of stored entries. next is set whenever the page stops before the matching rows run out, whether or
+// not more of them are visible, so it never tells the caller that hidden entries match.
 func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPage, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -260,30 +320,57 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 	}
 	reg := e.Reg()
 	page := &TrashPage{Data: []TrashItem{}, RetentionDays: e.TrashRetentionDays(a.Org)}
-	cursor, read, rows := f.Before, 0, 0
-	const batch = 100
+	cursor, read, scanned := f.Before, int64(0), 0
+	stop := func(id int64) (*TrashPage, error) {
+		next := strconv.FormatInt(id, 10)
+		page.Next = &next
+		return page, nil
+	}
+	const batch = 200
 	for {
-		entries, err := store.ListTrash(ctx, e.DB, a.Org, store.TrashFilter{Model: f.Model, Q: f.Q, Before: cursor, Limit: batch})
+		refs, err := store.ListTrashRefs(ctx, e.DB, a.Org, store.TrashFilter{Model: f.Model, Q: f.Q, Before: cursor, Limit: batch})
 		if err != nil {
 			return nil, err
 		}
-		for i, en := range entries {
-			cursor = en.ID
-			read += len(en.Record) + trashRowCost
-			rows++
-			if item, ok := e.trashItem(ctx, a, reg, en, f.Q, false); ok {
-				page.Data = append(page.Data, item)
-			}
-			more := i < len(entries)-1 || len(entries) == batch
-			if len(page.Data) == limit || read >= trashReadBytes || rows >= trashReadRows {
-				if more {
-					next := strconv.FormatInt(en.ID, 10)
-					page.Next = &next
+		for start := 0; start < len(refs); {
+			// one chunk: entries up to trashChunkBytes (at least one), within the request's row and byte budget
+			end, chunk := start, int64(0)
+			for end < len(refs) {
+				first := scanned == 0 && end == start // the request's first entry is read whatever its size: a page always moves on
+				fits := (end == start || chunk+refs[end].Size <= trashChunkBytes) &&
+					scanned+(end-start) < trashReadRows && read+chunk+refs[end].Size+trashRowCost <= trashReadBytes
+				if !first && !fits {
+					break
 				}
-				return page, nil
+				chunk += refs[end].Size + trashRowCost
+				end++
 			}
+			if end == start { // the budget is spent
+				return stop(cursor)
+			}
+			ids := make([]int64, 0, end-start)
+			for _, r := range refs[start:end] {
+				ids = append(ids, r.ID)
+			}
+			entries, err := store.TrashByIDs(ctx, e.DB, a.Org, ids)
+			if err != nil {
+				return nil, err
+			}
+			for _, en := range entries {
+				cursor = en.ID
+				scanned++
+				if item, ok := e.trashItem(ctx, a, reg, en, f.Q, false); ok {
+					page.Data = append(page.Data, item)
+				}
+				if len(page.Data) == limit {
+					return stop(cursor)
+				}
+			}
+			read += chunk
+			cursor = refs[end-1].ID
+			start = end
 		}
-		if len(entries) < batch {
+		if len(refs) < batch {
 			return page, nil
 		}
 	}
@@ -345,6 +432,9 @@ func (o *op) restore(model, uid string) (*Result, error) {
 	if m == nil || m.IsChild {
 		return nil, trashNotFound(model, uid)
 	}
+	if m.AppendOnly { // a model made a ledger since the delete: nobody writes its rows by hand (contract 0026)
+		return nil, appendOnly(m)
+	}
 	entry, err := store.GetTrash(o.ctx, o.tx, o.actor.Org, m.Name, uid, true)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, trashNotFound(model, uid)
@@ -353,7 +443,7 @@ func (o *op) restore(model, uid string) (*Result, error) {
 		return nil, err
 	}
 	raw := decodeTrash(entry.Record)
-	rec := o.e.trashRecord(o.registry(), m, raw)
+	rec, typeIssues := o.e.trashRecord(o.registry(), m, raw)
 	if !o.e.trashCan(o.ctx, o.actor, m, rec, "read") { // hidden from the caller: as if it were not there
 		return nil, trashNotFound(model, uid)
 	}
@@ -378,8 +468,10 @@ func (o *op) restore(model, uid string) (*Result, error) {
 	if m.IsSubmittable && ds == 1 {
 		return nil, conflict("immutable", "Dokumen yang sudah diajukan tidak bisa dipulihkan dari Sampah")
 	}
-	var errs, warns []Issue
+	// values that no longer fit their field's type (retyped since the delete) are refused, never dropped
+	errs, warns := append([]Issue{}, typeIssues...), []Issue(nil)
 	if m.IsSubmittable && ds == 2 { // cancelled: immutable, not recomputed, its rules held when it was live
+		keepTwins(o.registry(), m, raw, rec) // its stored IDR twins come back as they were
 		issues, err := o.checkValues(m, rec, "")
 		if err != nil {
 			return nil, err
@@ -391,10 +483,14 @@ func (o *op) restore(model, uid string) (*Result, error) {
 		}
 	} else {
 		o.prepare(m, rec, false)
-		if errs, warns, err = o.check(m, rec, "save"); err != nil {
+		more, w, err := o.check(m, rec, "save")
+		if err != nil {
 			return nil, err
 		}
+		errs, warns = append(errs, more...), w
 	}
+	errs = o.e.restoreIssues(o.registry(), o.actor, m, rec, name, errs)
+	warns = o.e.restoreIssues(o.registry(), o.actor, m, rec, name, warns)
 	var gone []string
 	for _, is := range errs {
 		if is.Code == "link_not_found" {
@@ -443,6 +539,30 @@ func (o *op) restore(model, uid string) (*Result, error) {
 		return nil, err
 	}
 	return &Result{Record: o.e.Output(m, rec), Warnings: warns}, nil
+}
+
+// restoreIssues prepares a restore's issues for a (contract 0104 §4): a link to the record itself (its own name, or a
+// child row linking its parent) counts as present, since the row comes back in the same transaction, and an issue on a
+// field hidden from a says so without the field's value or option.
+func (e *Engine) restoreIssues(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, name string, in []Issue) []Issue {
+	out := make([]Issue, 0, len(in))
+	for _, is := range in {
+		f, val, hidden := e.issueField(reg, a, m, rec, is.Field)
+		if is.Code == "link_not_found" && f != nil && str(val) == name {
+			if tm := reg.Model(f.To); tm != nil && tm.Name == m.Name {
+				continue
+			}
+		}
+		if hidden {
+			if is.Code == "link_not_found" {
+				is.Message = "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah tidak ada; minta pemilik memulihkannya"
+			} else {
+				is.Message = "Sebuah isian yang tidak bisa kamu lihat tidak lolos pemeriksaan; minta pemilik memulihkan data ini"
+			}
+		}
+		out = append(out, is)
+	}
+	return out
 }
 
 func labelOrModel(m *meta.Model) string {
@@ -506,10 +626,31 @@ const (
 	trashPurgeBudget = 30 * time.Second
 )
 
+// purgeTrash runs PurgeTrashBatch for org until nothing p selects is left or deadline (zero: none) passes, and returns
+// everything the committed batches removed, also when a later batch fails, so the caller still removes their blobs.
+// Each batch is audited in its own transaction.
+func (e *Engine) purgeTrash(ctx context.Context, org string, p store.TrashPurge, deadline time.Time) (*store.PurgedTrash, error) {
+	all := &store.PurgedTrash{Org: org}
+	for {
+		if (!deadline.IsZero() && time.Now().After(deadline)) || ctx.Err() != nil {
+			return all, ctx.Err()
+		}
+		got, err := store.PurgeTrashBatch(ctx, e.DB, org, p, trashPurgeBatch)
+		if err != nil {
+			return all, err
+		}
+		all.Names = append(all.Names, got.Names...)
+		all.Attachments = append(all.Attachments, got.Attachments...)
+		if len(got.Names) < trashPurgeBatch {
+			return all, nil
+		}
+	}
+}
+
 // ExpireTrash purges, per organisation, the entries older than its retention, trashPurgeBatch per transaction, until
-// deadline (at most trashPurgeBudget from now; zero = that). Each org's purged entries are audited as one
-// trash.expired entry. It returns what went, so the caller can remove the blobs nothing points at any more. ctx must
-// not be limited to one org (pg.WithOrg(ctx, "")).
+// deadline (at most trashPurgeBudget from now; zero = that). Every batch is audited as trash.expired in its own
+// transaction. It returns what went, also after a failed batch, so the caller can remove the blobs nothing points at any
+// more. ctx must not be limited to one org (pg.WithOrg(ctx, "")).
 func (e *Engine) ExpireTrash(ctx context.Context, now, deadline time.Time) ([]*store.PurgedTrash, error) {
 	orgs, err := store.TrashOrgs(ctx, e.DB)
 	if err != nil {
@@ -520,36 +661,54 @@ func (e *Engine) ExpireTrash(ctx context.Context, now, deadline time.Time) ([]*s
 	}
 	var out []*store.PurgedTrash
 	for _, org := range orgs {
-		cutoff := now.Add(-time.Duration(e.TrashRetentionDays(org)) * 24 * time.Hour)
-		all := &store.PurgedTrash{Org: org}
-		for {
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				break
-			}
-			p, err := store.PurgeTrashBatch(ctx, e.DB, org, cutoff, trashPurgeBatch)
-			if err != nil {
-				return out, err
-			}
-			all.Names = append(all.Names, p.Names...)
-			all.Attachments = append(all.Attachments, p.Attachments...)
-			if len(p.Names) < trashPurgeBatch {
-				break
-			}
+		days := e.TrashRetentionDays(org)
+		got, err := e.purgeTrash(ctx, org, store.TrashPurge{Before: now.Add(-time.Duration(days) * 24 * time.Hour), Actor: "system", Kind: "trash.expired",
+			Summary: "%d record dihapus permanen dari Sampah setelah " + strconv.Itoa(days) + " hari", Data: map[string]any{"retention_days": days}}, deadline)
+		if len(got.Names) > 0 {
+			out = append(out, got)
 		}
-		if len(all.Names) == 0 {
-			continue
+		if err != nil {
+			return out, err
 		}
-		out = append(out, all)
-		first := all.Names
-		if len(first) > 20 {
-			first = first[:20]
-		}
-		_ = store.Audit(ctx, e.DB, org, "system", "trash.expired", "trash",
-			fmt.Sprintf("%d record dihapus permanen dari Sampah setelah %d hari", len(all.Names), e.TrashRetentionDays(org)),
-			map[string]any{"count": len(all.Names), "records": first, "retention_days": e.TrashRetentionDays(org)})
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			return out, ctx.Err()
+		if time.Now().After(deadline) {
+			return out, nil
 		}
 	}
 	return out, nil
+}
+
+// TrashKey names one entry of a bulk purge.
+type TrashKey struct {
+	Model string `json:"model"`
+	UID   string `json:"uid"`
+}
+
+// PurgeTrashMany deletes entries of Sampah for good, for the owner (contract 0104 §6): the given entries (at most 500),
+// or with all every entry (of model when it is set), "Kosongkan Sampah". Each batch is audited in its own transaction
+// (trash.purged for a selection, trash.emptied for all). It returns what went, also after a failed batch, so the caller
+// removes the blobs nothing points at any more.
+func (e *Engine) PurgeTrashMany(ctx context.Context, a Actor, keys []TrashKey, all bool, model string) (*store.PurgedTrash, error) {
+	if !unrestricted(a) {
+		return &store.PurgedTrash{Org: a.Org}, Denied("trash", "purge")
+	}
+	p := store.TrashPurge{Actor: a.ID, Model: model}
+	switch {
+	case all:
+		p.Kind, p.Summary = "trash.emptied", "Sampah dikosongkan: %d record dihapus permanen"
+		if model != "" {
+			p.Data = map[string]any{"model": model}
+		}
+	case len(keys) == 0 || len(keys) > 500:
+		return &store.PurgedTrash{Org: a.Org}, badRequest("entries: 1 to 500 {model, uid}, or all: true")
+	default:
+		p.Kind, p.Summary, p.Model = "trash.purged", "%d record dihapus permanen dari Sampah", ""
+		p.Keys = make([]string, 0, len(keys))
+		for _, k := range keys {
+			if err := trashKey(k.Model, k.UID); err != nil {
+				return &store.PurgedTrash{Org: a.Org}, err
+			}
+			p.Keys = append(p.Keys, k.Model+"/"+k.UID)
+		}
+	}
+	return e.purgeTrash(pg.WithOrg(ctx, a.Org), a.Org, p, time.Time{})
 }

@@ -473,6 +473,8 @@
     api.trashEntry = function (model, uid) { return json("GET", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
     api.restoreTrash = function (model, uid) { return json("POST", "/api/v1/trash/" + enc(model) + "/" + enc(uid) + "/restore"); };
     api.purgeTrash = function (model, uid) { return json("DELETE", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
+    /** Kosongkan Sampah (the owner): every entry, or one model's; entries [{model, uid}] purges a selection instead. */
+    api.purgeTrashMany = function (o) { return json("POST", "/api/v1/trash/purge", o || { all: true }); };
 
     /* ----- attachments */
     api.attachments = function (model, name) {

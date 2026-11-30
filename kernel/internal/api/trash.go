@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
@@ -63,6 +64,35 @@ func (s *Server) purgeTrash(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	s.DropUnusedBlobs(r.Context(), c.actor.Org, atts)
 	writeJSON(w, http.StatusOK, map[string]any{"purged": true})
+}
+
+// purgeTrashMany answers POST /api/v1/trash/purge: the owner purges the entries {entries: [{model, uid}]} or, with
+// {all: true, model?}, empties Sampah (of one model), from a browser session, then the blobs nothing points at.
+func (s *Server) purgeTrashMany(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !engine.Unrestricted(c.actor) {
+		fail(w, engine.Denied("trash", "purge"))
+		return
+	}
+	if !c.p.Human() {
+		writeError(w, http.StatusForbidden, "human_required", "Menghapus permanen dari Sampah hanya bisa dilakukan pemilik lewat aplikasi")
+		return
+	}
+	var body struct {
+		Entries []engine.TrashKey `json:"entries"`
+		All     bool              `json:"all"`
+		Model   string            `json:"model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_json", "body must be {entries: [{model, uid}]} or {all: true, model?}")
+		return
+	}
+	got, err := s.Engine.PurgeTrashMany(r.Context(), c.actor, body.Entries, body.All, body.Model)
+	s.DropUnusedBlobs(r.Context(), c.actor.Org, got.Attachments) // what committed, also when a later batch failed
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purged": len(got.Names)})
 }
 
 // DropUnusedBlobs removes the blobs of atts that no attachment row and no Sampah entry of org points at any more (a

@@ -68,12 +68,17 @@ count (§3) stays an index lookup. No foreign keys, like `rk_record_versions`.
 - A blob is removed only when no `rk_attachments` row **and** no bin entry of its org points at it (the reference count
   the upload and delete paths already use counts both).
 - A restore puts the rows back with their ids. A purge (§6, §7) deletes the entry, then the blobs nothing else uses.
-- The plan's `files_mb` usage (0057) counts blobs a bin entry holds: they are still on disk.
+- **Plan storage (0057), deliberately counted.** `files_mb` counts the blobs bin entries hold, because they are still
+  on disk, and `db_mb` counts the entries (it is the database's size). So a delete alone frees no plan storage. The
+  owner frees it by purging (§6: one entry, a selection, or **Kosongkan Sampah**), or retention does. The `plan_limit`
+  message for `files_mb` and `db_mb` says so ("… tetap memakai ruang sampai dihapus permanen dari Sampah").
 - A model with `trash: false` keeps today's behaviour: its attachment rows and unused blobs go after the delete.
 
 ### 4. Restore: `POST /api/v1/trash/{model}/{uid}/restore`
 
-One transaction:
+One transaction. A model made `append_only` since the delete refuses every restore, the owner's too, with 409
+`append_only` (0026: nobody writes a ledger row by hand). A model set to `trash: false` since then still restores the
+entries it already has in Sampah.
 
 1. The entry is read under its row lock (`select … for update`), so a purge or a second restore of it waits or skips.
    No entry: 404 `not_found`.
@@ -88,13 +93,23 @@ One transaction:
      checks a save runs: required fields, `on: save` rules, select options, link targets in the record and its child
      rows. A failure is 422 `validation` with the issues, like a save;
    - a cancelled document (docstatus 2) is not recomputed and its rules do not run (it is immutable, and they held when
-     it was live); its link targets are checked;
+     it was live); its link targets are checked. Its stored IDR twins (`money_of` fields, on the document and its rows)
+     come back as stored, never recomputed at today's rate;
+   - **stored values that no longer fit their field's type** (a field retyped since the delete) refuse the restore with
+     422 `validation`, one `bad_value` issue per field. Nothing is dropped silently; the owner sees the stored value in
+     the entry view and can fix the model or purge the entry;
+   - a link to **the record itself** (its own name, or a child row linking its document) counts as present: the row
+     comes back in the same transaction;
    - **a link target that is gone** (deleted since, perhaps in Sampah too) refuses the restore with 409 `link_gone`,
      naming the field and the missing record: "Tidak bisa dipulihkan: Pelanggan CUST-0003 sudah tidak ada. Pulihkan
      dulu record itu dari Sampah, atau ubah tautannya setelah …". A draft amendment whose `amended_from` is gone is
      refused the same way, and one whose original has another live amendment is refused with 409 `already_amended`;
    - a unique field another record now holds answers 422 with the field's `unique` issue (the database decides, as on
-     any save).
+     any save);
+   - **masking**: an issue on a field hidden from the caller (the field, or the table field above a row field) keeps
+     its `field` path but its message says only "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah
+     tidak ada; minta pemilik memulihkannya" (a gone link) or "… tidak lolos pemeriksaan …" (any other check), never
+     the value, the linked name or an option.
 5. The row is inserted with its name, its uid (`_rid`), `created_by`, `created_at`, `docstatus`, `amended_from` and its
    child rows with their row names and order. `modified_at` is the restore's time. The attachment rows go back. The
    entry is deleted.
@@ -110,7 +125,12 @@ What a restore does **not** do:
   cancelled; a draft comes back a draft.
 - **Approvals** a delete voided stay void; a draft comes back without a pending request, and is submitted again.
 - **Flows and automations** do not run on a restore: the record returns as it was, not as a new record. Flows on
-  `<model>.deleted` that ran at the delete are not undone. A `<model>.restored` trigger is left for later.
+  `<model>.deleted` that ran at the delete are not undone, so derived data a flow keeps (a counter it decremented, a
+  summary it rebuilt) drifts until something writes it again. A `<model>.restored` trigger is left for later.
+
+**Cross-site requests.** Restore (`POST`) and purge (`DELETE`, `POST /trash/purge`) are cookie-authenticated writes. They
+rely on the cookie-auth CSRF and CORS protection of rangka-os#416 (an origin allow-list that refuses cross-origin
+writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
 - Notices (0066) that link to the record open "not found" while it is in Sampah and work again after a restore.
 
 ### 5. Reading: `GET /api/v1/trash` and `GET /api/v1/trash/{model}/{uid}`
@@ -120,12 +140,18 @@ What a restore does **not** do:
   the list and answers 404 on its own route. Entries of a model the site no longer has are shown to the owner only.
 - **Masking.** Fields the caller's roles hide (`hidden_for`, 0027) are left out of the record, of its child rows and of
   the title, by the current rules, as the form and the history do. A field the model no longer has is shown to the
-  owner only. The search (`q`) matches the title only for callers who may see the title field, so a search cannot
-  probe a hidden value.
+  owner only. The title is read at request time from the stored record by the model's `title_field` now (the stored
+  title column serves only models the site no longer has), and masked like any field.
+- **Search.** `q` narrows in SQL to entries whose name or stored record text contains it (a superset), then the kernel
+  keeps an entry only when its name or its visible title contains it. A full page or a spent budget sets `next`
+  whatever lies behind it, and a page ends without `next` only when the matching rows run out, so neither `data` nor
+  `next` tells the caller that entries or values hidden from them match.
 - **List.** `?model=` (one model), `?q=` (name or title, case-insensitive), `?limit=` 1 to 100 (default 50),
   `?before=<id>` (the `next` of the previous page). Newest first. Each request reads at most 1,000 entries and 8 MiB of
   stored entries (each entry charged 256 bytes on top of its size); when it stops early it answers what it has and
-  `next`, so entries hidden from the caller cannot make one request heavy.
+  `next`, so entries hidden from the caller cannot make one request heavy. The bound holds in memory too: the list
+  reads ids and sizes first, then fetches payloads in chunks of at most 1 MiB (one entry when a single entry is
+  larger), never a batch of whole entries at once.
 
 ```json
 {"data": [{"id": "41", "uid": "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", "model": "customer", "model_label": "Pelanggan",
@@ -138,12 +164,18 @@ What a restore does **not** do:
 - **One entry** answers the same item plus `record` (the masked record, child rows included) and `files` (each
   attachment's `id`, `filename`, `content_type`, `size`).
 
-### 6. Purge: `DELETE /api/v1/trash/{model}/{uid}`
+### 6. Purge: `DELETE /api/v1/trash/{model}/{uid}` and `POST /api/v1/trash/purge`
 
 - The owner only (403 `permission_denied` otherwise), from a browser session (403 `human_required` for an API or OIDC
   token, a paired device and a cashier PIN session), like erasing a history (0101 §10a). It cannot be undone.
 - It deletes the entry, then the blobs no row and no other entry points at. It is audited as `trash.purged` (who, the
   model, the name, the uid). Answer `{purged: true}`.
+- **Bulk purge** `POST /api/v1/trash/purge`: `{entries: [{model, uid}]}` (1 to 500) purges a selection, `{all: true}`
+  empties Sampah ("Kosongkan Sampah"), `{all: true, model}` one model's entries. The same owner and browser-session
+  rule. It runs in transactions of 500 entries, each audited in its own transaction (`trash.purged` for a selection,
+  `trash.emptied` for all: who, how many, the first names and uids), then removes the unused blobs of every batch
+  that committed. Answer `{purged: n}`. The web app's Sampah list offers Kosongkan Sampah to the owner (the filtered
+  model's entries when a model is chosen).
 - The record's history (0101) stays until the history retention removes it; the owner erases it by uid with 0101
   §10a when a person's data must go (UU PDP).
 
@@ -152,10 +184,12 @@ What a restore does **not** do:
 - `config.rk` `trash: {retention_days}` (1 to 3650, default **30**), settable per org under `orgs.<id>.config` (0010).
   Entries older than that are purged once an hour with the history purge (`rangka serve`'s loop, and the tick of a
   request-only kernel within its budget): 500 entries per statement, for at most 30 seconds per run; the rest waits
-  for the next one. Their unused blobs are removed after the batch commits. Each org's batch is one transaction that
+  for the next one. Their unused blobs are removed after the batches commit, also those of the batches that committed
+before a later one failed. Each org's batch is one transaction that
   first runs `select set_config('rangka.org', <org>, true)`, so a pooled server connection's earlier value never
   matters and no setting outlives the transaction (0040 §5). Rows a restore holds are skipped (`for update skip
-  locked`). Each org's purged entries are audited as one `trash.expired` entry (how many, the first names).
+  locked`). Each batch is audited as `trash.expired` (how many, the first names and uids) in its own transaction, so a
+purge that commits is always audited.
 - **Lowering `retention_days` purges sooner.** A change set that lowers the effective value of the site or of an org is
   `high` risk (the owner approves it), with the reason "lowers … from N to M days: deleted records older than that
   leave Sampah for good at the next purge", and every applied change of the effective value (apply or revert) is

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,32 @@ naming: CTS-{#####}
 trash: false
 fields:
   - {name: note, type: data, label: {id: Catatan}}
+`
+	files["crm/models/staf.rk"] = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: staf
+label: {id: Staf}
+naming: STF-{####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: atasan, type: link, to: staf, label: {id: Atasan}}
+`
+	files["crm/models/pemasok.rk"] = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pemasok
+label: {id: Pemasok}
+naming: PMS-{####}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+`
+	files["crm/models/pesanan.rk"] = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pesanan
+label: {id: Pesanan}
+naming: PSN-{####}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: pemasok, type: link, to: pemasok, label: {id: Pemasok}, hidden_for: [sales_rep]}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true, delete: true}
 `
 	return files
 }
@@ -422,5 +450,203 @@ func TestTrashExpire(t *testing.T) {
 	}
 	if got, _ := store.ListAudit(ctx, e.DB, store.AuditFilter{Orgs: []string{owner.Org}, Kind: "trash.expired"}); len(got) != 1 {
 		t.Fatalf("trash.expired audit entries: %d", len(got))
+	}
+}
+
+// Fix round 1 M1: a cancelled money document comes back with its stored IDR twins, on the document and its rows.
+func TestTrashRestoreCancelledKeepsTwins(t *testing.T) {
+	e, a := setupMoney(t)
+	ctx := context.Background()
+	rec := createBill(t, e, a, map[string]any{"currency": "USD", "rate": 16000, "items": []any{line(1, "10")}})
+	sub, err := e.Submit(ctx, a, "bill", str(rec["name"]), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(sub.Record["name"])
+	if _, err := e.Cancel(ctx, a, "bill", name); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.Get(ctx, a, "bill", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Delete(ctx, a, "bill", name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Restore(ctx, a, "bill", trashUID(t, e, a, "bill", name)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := e.Get(ctx, a, "bill", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idr(t, after, "total_idr") != idr(t, before, "total_idr") || idr(t, after, "total_idr") != 160000 {
+		t.Fatalf("total_idr %v after restore, %v before", after["total_idr"], before["total_idr"])
+	}
+	if idr(t, firstLine(after), "amount_idr") != idr(t, firstLine(before), "amount_idr") {
+		t.Fatalf("line amount_idr %v after restore, %v before", firstLine(after)["amount_idr"], firstLine(before)["amount_idr"])
+	}
+	if toInt(after["docstatus"]) != 2 {
+		t.Fatalf("docstatus %v", after["docstatus"])
+	}
+}
+
+// Fix round 1 M2, M3, L3, L5: a self link counts as present; a restore error says nothing of a field hidden from the
+// caller; a model made append_only refuses; a value that no longer fits its field is refused, not dropped.
+func TestTrashRestoreChecks(t *testing.T) {
+	e, owner := approvalSetupFiles(t, trashFiles(), "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+
+	// M2: a top manager is their own manager
+	res, err := e.Create(ctx, owner, "staf", map[string]any{"nama": "Bu Direktur"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boss := str(res.Record["name"])
+	if _, err := e.Update(ctx, owner, "staf", boss, map[string]any{"atasan": boss}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Delete(ctx, owner, "staf", boss); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Restore(ctx, owner, "staf", trashUID(t, e, owner, "staf", boss)); err != nil {
+		t.Fatalf("a self-linked record must restore: %v", err)
+	}
+
+	// M3: the order's supplier is hidden from the rep; the supplier is gone
+	sup, err := e.Create(ctx, owner, "pemasok", map[string]any{"nama": "PT Rahasia Abadi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	supName := str(sup.Record["name"])
+	ord, err := e.Create(ctx, owner, "pesanan", map[string]any{"nama": "Order 1", "pemasok": supName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordName := str(ord.Record["name"])
+	if err := e.Delete(ctx, owner, "pesanan", ordName); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Delete(ctx, owner, "pemasok", supName); err != nil {
+		t.Fatal(err)
+	}
+	ordUID := trashUID(t, e, rep, "pesanan", ordName)
+	_, err = e.Restore(ctx, rep, "pesanan", ordUID)
+	if statusCode(err) != "link_gone" || strings.Contains(err.Error(), supName) || strings.Contains(err.Error(), "Pemasok") {
+		t.Fatalf("the rep's restore error must not name the hidden supplier: %v", err)
+	}
+	if _, err := e.Restore(ctx, owner, "pesanan", ordUID); statusCode(err) != "link_gone" || !strings.Contains(err.Error(), supName) {
+		t.Fatalf("the owner sees which link is gone: %v", err)
+	}
+
+	// L5: a stored value that no longer fits its field (price retyped) is refused with the field named
+	p, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": "Ubah tipe", "price": 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pn := str(p.Record["name"])
+	if err := e.Delete(ctx, owner, "produk", pn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(ctx, `update rk_deleted_records set record = jsonb_set(record, '{price}', '"bukan angka"') where name = $1`, pn); err != nil {
+		t.Fatal(err)
+	}
+	puid := trashUID(t, e, owner, "produk", pn)
+	var ve *ValidationError
+	if _, err := e.Restore(ctx, owner, "produk", puid); !errors.As(err, &ve) || len(ve.Errors) == 0 || ve.Errors[0].Field != "price" {
+		t.Fatalf("a value that no longer fits must be refused: %v", err)
+	}
+
+	// L3: a model made a ledger since the delete refuses a restore, the owner's too
+	m := e.Reg().Model("produk")
+	m.AppendOnly = true
+	_, err = e.Restore(ctx, owner, "produk", puid)
+	m.AppendOnly = false
+	if statusCode(err) != "append_only" {
+		t.Fatalf("restore into an append_only model: %v", err)
+	}
+}
+
+// Fix round 1 L1, L2: the list's title is the current title field's value from the stored record, masked; next does
+// not depend on whether hidden entries match.
+func TestTrashListTitleAndNext(t *testing.T) {
+	e, owner := approvalSetupFiles(t, trashFiles(), "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	var names []string
+	for _, nm := range []string{"Kopi pagi", "Kopi siang"} {
+		res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": nm, "price": 1000, "cost_note": "kopi rahasia"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, str(res.Record["name"]))
+		if err := e.Delete(ctx, owner, "produk", names[len(names)-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the stored title column is not what the list shows
+	if _, err := e.DB.Exec(ctx, "update rk_deleted_records set title = 'judul lama'"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.TrashList(ctx, rep, TrashQuery{Model: "produk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Data) != 2 || p.Data[0].Title != "Kopi siang" || p.Data[1].Title != "Kopi pagi" {
+		t.Fatalf("titles: %+v", p.Data)
+	}
+	// "rahasia" matches only the hidden cost_note: nothing for the rep, and no next pointing at hidden matches
+	if p, _ := e.TrashList(ctx, rep, TrashQuery{Q: "rahasia"}); len(p.Data) != 0 || p.Next != nil {
+		t.Fatalf("hidden-only search: %+v next %v", p.Data, p.Next)
+	}
+	// a full page sets next whatever is left behind it
+	if p, _ := e.TrashList(ctx, rep, TrashQuery{Q: "kopi", Limit: 2}); len(p.Data) != 2 || p.Next == nil {
+		t.Fatalf("full page: %+v next %v", p.Data, p.Next)
+	}
+	if p, _ := e.TrashList(ctx, rep, TrashQuery{Q: "kopi", Limit: 1}); len(p.Data) != 1 || p.Next == nil {
+		t.Fatalf("limit 1: %+v next %v", p.Data, p.Next)
+	}
+}
+
+// Fix round 1 L6: the owner purges a selection or empties Sampah; each batch is audited; others are refused.
+func TestTrashPurgeMany(t *testing.T) {
+	e, owner := approvalSetupFiles(t, trashFiles(), "")
+	ctx := context.Background()
+	rep := Actor{Org: owner.Org, ID: "rep@example.test", UserName: "USR-801", Roles: []string{"sales_rep"}, Human: true}
+	var keys []TrashKey
+	for i := 0; i < 3; i++ {
+		res, err := e.Create(ctx, owner, "produk", map[string]any{"produk_name": fmt.Sprintf("P%d", i), "price": 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := str(res.Record["name"])
+		if err := e.Delete(ctx, owner, "produk", n); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, TrashKey{Model: "produk", UID: trashUID(t, e, owner, "produk", n)})
+	}
+	var pe *PermissionError
+	if _, err := e.PurgeTrashMany(ctx, rep, keys[:1], false, ""); !errors.As(err, &pe) {
+		t.Fatalf("a rep purged: %v", err)
+	}
+	if _, err := e.PurgeTrashMany(ctx, owner, nil, false, ""); statusCode(err) != "bad_request" {
+		t.Fatalf("an empty selection: %v", err)
+	}
+	got, err := e.PurgeTrashMany(ctx, owner, keys[:1], false, "")
+	if err != nil || len(got.Names) != 1 {
+		t.Fatalf("selected purge: %+v %v", got, err)
+	}
+	got, err = e.PurgeTrashMany(ctx, owner, nil, true, "produk")
+	if err != nil || len(got.Names) != 2 {
+		t.Fatalf("empty Sampah: %+v %v", got, err)
+	}
+	if n, _ := e.DB.Query(ctx, "select count(*) from rk_deleted_records"); toInt(n.Rows[0][0]) != 0 {
+		t.Fatal("entries left after emptying")
+	}
+	for kind, want := range map[string]int{"trash.purged": 1, "trash.emptied": 1} {
+		if got, _ := store.ListAudit(ctx, e.DB, store.AuditFilter{Orgs: []string{owner.Org}, Kind: kind}); len(got) != want {
+			t.Fatalf("%s audit entries: %d", kind, len(got))
+		}
 	}
 }

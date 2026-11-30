@@ -274,24 +274,6 @@ func RestoreAttachments(ctx context.Context, q pg.Querier, org string, atts []At
 	return nil
 }
 
-// TrashTied returns org's entries whose deletes cascaded from record uid rid (contract 0106 §4), in the order they were
-// written; forUpdate locks them until the transaction ends (a restore).
-func TrashTied(ctx context.Context, q pg.Querier, org, rid string, forUpdate bool) ([]TrashEntry, error) {
-	sql := "select " + trashCols + " from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid order by id"
-	if forUpdate {
-		sql += " for update"
-	}
-	res, err := q.Query(ctx, sql, org, rid)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]TrashEntry, 0, len(res.Rows))
-	for _, r := range res.Rows {
-		out = append(out, scanTrash(r))
-	}
-	return out, nil
-}
-
 // TrashByRID returns org's entry of record uid rid whatever its model, or ErrNotFound.
 func TrashByRID(ctx context.Context, q pg.Querier, org, rid string) (*TrashEntry, error) {
 	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where org_id = $1 and rid = $2::uuid", org, rid)
@@ -331,8 +313,13 @@ func TrashRefsByRIDs(ctx context.Context, q pg.Querier, org string, rids []strin
 
 // TrashTiedRefs returns the ids, sizes and uids of org's entries whose deletes cascaded from record uid rid, in the order
 // they were written, without their payloads.
-func TrashTiedRefs(ctx context.Context, q pg.Querier, org, rid string) ([]TrashRef, error) {
-	return trashRefs(ctx, q, "select id, size, rid::text from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid order by id", org, rid)
+// forUpdate locks them until the transaction ends (a restore reads the refs under the lock, then the payloads in chunks).
+func TrashTiedRefs(ctx context.Context, q pg.Querier, org, rid string, forUpdate bool) ([]TrashRef, error) {
+	sql := "select id, size, rid::text from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid order by id"
+	if forUpdate {
+		sql += " for update"
+	}
+	return trashRefs(ctx, q, sql, org, rid)
 }
 
 func trashRefs(ctx context.Context, q pg.Querier, sql string, args ...any) ([]TrashRef, error) {

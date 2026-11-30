@@ -49,6 +49,7 @@ fields:
   - {name: pelanggan, type: link, to: pelanggan, label: {id: Pelanggan}, on_delete: cascade}
   - {name: outlet, type: link, to: outlet, label: {id: Outlet}}
   - {name: jalan, type: data, label: {id: Jalan}}
+  - {name: keterangan, type: text, label: {id: Keterangan}}
 permissions:
   - {role: kasir, read: true, create: true, write: true, delete: true}
   - {role: staf, read: true, create: true, write: true}
@@ -894,5 +895,121 @@ func TestHookLinkIssueRowPath(t *testing.T) {
 	var ve *ValidationError
 	if !errors.As(err, &ve) || ve.Errors[0].Field != "baris.1.pelanggan" || ve.Errors[0].Code != "link_not_found" {
 		t.Fatalf("row issue = %v", err)
+	}
+}
+
+// N1: a cascade holds at most cascadeMaxBytes of the records it removes or empties, measured in SQL before they are
+// loaded: past it the delete is refused with cascade_too_large and nothing is deleted. Hidden referrers never count
+// toward it, so the refusal never tells how large hidden data is.
+func TestOnDeleteCascadePayloadCap(t *testing.T) {
+	r := relSetup(t)
+	big := strings.Repeat("x", 700<<10)
+	old := cascadeMaxBytes
+	defer func() { cascadeMaxBytes = old }()
+	cascadeMaxBytes = 1 << 20
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	a1 := r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01", "keterangan": big})
+	a2 := r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01", "keterangan": big})
+	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); statusCode(err) != "cascade_too_large" || !strings.Contains(err.Error(), "MB") {
+		t.Fatalf("over the payload cap = %v", err)
+	}
+	if !r.exists("pelanggan", p) || !r.exists("alamat", a1) || !r.exists("alamat", a2) {
+		t.Fatal("a refused cascade deleted something")
+	}
+	// the kasir sees one small address; two large ones at another outlet are hidden: linked + hidden, not too large
+	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": q, "outlet": "OUT-01"})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": q, "outlet": "OUT-02", "keterangan": big})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": q, "outlet": "OUT-02", "keterangan": big})
+	err := r.e.Delete(r.ctx, r.kasir, "pelanggan", q)
+	if le := linked(t, err); !le.Hidden || len(le.Blockers) != 0 || strings.Contains(le.Msg, "MB") {
+		t.Fatalf("hidden large referrers = %+v", le)
+	}
+	// within the cap the cascade goes through
+	cascadeMaxBytes = 4 << 20
+	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err != nil {
+		t.Fatalf("within the cap: %v", err)
+	}
+}
+
+// N1: restoring a cascade reads its tied entries' payloads in chunks of at most trashChunkBytes, never all at once.
+func TestRestoreCascadeChunked(t *testing.T) {
+	r := relSetup(t)
+	big := strings.Repeat("x", 700<<10)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	var addrs []string
+	for i := 0; i < 3; i++ {
+		addrs = append(addrs, r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01", "keterangan": big}))
+	}
+	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err != nil {
+		t.Fatal(err)
+	}
+	uid := trashUID(t, r.e, r.owner, "pelanggan", p)
+	var fetches []int64
+	trashFetched = func(n int64) { fetches = append(fetches, n) }
+	defer func() { trashFetched = nil }()
+	if _, err := r.e.Restore(r.ctx, r.owner, "pelanggan", uid); err != nil {
+		t.Fatal(err)
+	}
+	trashFetched = nil
+	large := 0
+	for _, n := range fetches {
+		if n > trashChunkBytes {
+			t.Fatalf("one fetch held %d bytes (budget %d): %v", n, trashChunkBytes, fetches)
+		}
+		if n >= 700<<10 {
+			large++
+		}
+	}
+	if large != 3 {
+		t.Fatalf("want each large entry fetched on its own: %v", fetches)
+	}
+	for _, a := range addrs {
+		if !r.exists("alamat", a) {
+			t.Fatalf("%s not restored", a)
+		}
+	}
+}
+
+// N2: the last check is one presence query per link over all removed names, table-row links included; a flow that
+// re-links the root through a row is refused as well.
+func TestOnDeleteFinalCheckBatched(t *testing.T) {
+	r := relSetupWith(t, map[string]string{"flows/alamat_baris.rk": `name: alamat_baris
+label: {id: Alamat dihapus dicatat di baris}
+on: alamat.deleted
+steps:
+  - create: catatan
+    set:
+      baris: "[{'pelanggan': event.pelanggan, 'isi': 'alamat dihapus'}]"
+`})
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	r.create(r.owner, "catatan", map[string]any{"baris": []any{map[string]any{"pelanggan": q}}})
+	reg := r.e.Reg()
+	var row, field store.LinkRef
+	for _, ref := range store.LinkRefs(reg, "pelanggan") {
+		if ref.Model.Name == "catatan" && ref.Table != nil {
+			row = ref
+		}
+		if ref.Model.Name == "catatan" && ref.Table == nil {
+			field = ref
+		}
+	}
+	for _, c := range []struct {
+		ref   store.LinkRef
+		names []string
+		want  bool
+	}{{row, []string{p, q}, true}, {row, []string{p}, false}, {field, []string{p, q}, false}, {row, nil, false}} {
+		got, err := store.AnyLinks(r.ctx, r.e.DB, "toko", c.ref, c.names, store.LinkQuery{Live: true})
+		if err != nil || got != c.want {
+			t.Fatalf("AnyLinks(%s, %v) = %v, %v; want %v", c.ref.Path(), c.names, got, err, c.want)
+		}
+	}
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	if le := linked(t, r.e.Delete(r.ctx, r.owner, "pelanggan", p)); !le.Hidden || len(le.Blockers) != 0 {
+		t.Fatalf("a row re-link = %+v", le)
+	}
+	if !r.exists("pelanggan", p) {
+		t.Fatal("not rolled back")
 	}
 }

@@ -856,6 +856,7 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 			if err := o.afterDelete(n.m, n.rec); err != nil {
 				return err
 			}
+			n.rec = nil // binned, versioned and its flows run: release its payload
 		}
 		for _, step := range deleteSteps {
 			if err := step(o, m, cur); err != nil {

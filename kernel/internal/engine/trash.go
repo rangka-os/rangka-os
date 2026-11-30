@@ -379,7 +379,7 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 		}
 	}
 	if full {
-		if refs, err := store.TrashTiedRefs(ctx, e.DB, org, entry.RID); err == nil {
+		if refs, err := store.TrashTiedRefs(ctx, e.DB, org, entry.RID, false); err == nil {
 			if ties, err := e.trashTies(ctx, a, reg, refs); err == nil {
 				for _, r := range refs {
 					if rt := ties[r.RID]; rt.Visible {
@@ -586,11 +586,45 @@ func (o *op) restore(model, uid string) (*Result, error) {
 	}
 	// the entries its delete cascaded to come back with it, outer levels first (they were deleted deepest first), all
 	// or nothing (contract 0106 §4)
-	tied, err := store.TrashTied(o.ctx, o.tx, o.actor.Org, entry.RID, true)
+	// The refs (id, size, uid) are read and locked first, then the payloads fetched newest first in chunks of at most
+	// trashChunkBytes (one entry when a single one is larger) and restored one by one, so a large cascade never loads
+	// all its entries at once (review N1).
+	refs, err := store.TrashTiedRefs(o.ctx, o.tx, o.actor.Org, entry.RID, true)
 	if err != nil {
 		return nil, err
 	}
-	for i := len(tied) - 1; i >= 0; i-- {
+	for i, j := 0, len(refs)-1; i < j; i, j = i+1, j-1 {
+		refs[i], refs[j] = refs[j], refs[i]
+	}
+	for start := 0; start < len(refs); {
+		end, chunk := start, int64(0)
+		for end < len(refs) && (end == start || chunk+refs[end].Size <= trashChunkBytes) {
+			chunk += refs[end].Size
+			end++
+		}
+		ids := make([]int64, 0, end-start)
+		for _, r := range refs[start:end] {
+			ids = append(ids, r.ID)
+		}
+		start = end
+		tied, err := store.TrashByIDs(o.ctx, o.tx, o.actor.Org, ids) // newest first, as the refs are now
+		if err != nil {
+			return nil, err
+		}
+		if trashFetched != nil {
+			trashFetched(chunk)
+		}
+		if err := o.restoreTied(tied); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// restoreTied restores one chunk of entries a delete cascaded to, in order; a refusal names an entry only when the
+// caller can read it (contract 0106 §4).
+func (o *op) restoreTied(tied []store.TrashEntry) error {
+	for i := range tied {
 		te := tied[i]
 		tm := o.registry().Model(te.Model)
 		what := "record terkait yang tidak bisa kamu lihat"
@@ -602,7 +636,7 @@ func (o *op) restore(model, uid string) (*Result, error) {
 			}
 		}
 		if tm == nil || tm.IsChild || tm.AppendOnly {
-			return nil, conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": modelnya sudah tidak ada. Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
+			return conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": modelnya sudah tidak ada. Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
 		}
 		if _, err := o.restoreEntry(tm, &te); err != nil {
 			msg := "tidak lolos pemeriksaan"
@@ -618,15 +652,15 @@ func (o *op) restore(model, uid string) (*Result, error) {
 				case errors.As(err, &pe):
 					msg = "kamu tidak boleh memulihkannya"
 				default:
-					return nil, err
+					return err
 				}
 			} else if !isRefusal(err) {
-				return nil, err
+				return err
 			}
-			return nil, conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": "+msg+". Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
+			return conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": "+msg+". Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
 		}
 	}
-	return res, nil
+	return nil
 }
 
 // isRefusal reports whether err is a refusal (a status, validation or permission error) rather than a failure.

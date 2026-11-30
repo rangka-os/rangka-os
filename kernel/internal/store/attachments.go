@@ -3,8 +3,8 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"

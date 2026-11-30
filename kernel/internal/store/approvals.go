@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -28,6 +29,9 @@ type Approval struct {
 	DecidedAt   *time.Time     `json:"decided_at,omitempty"`
 	Reason      string         `json:"reason"`
 	UsedAt      *time.Time     `json:"used_at,omitempty"` // set when the verb ran with this approval (single-use)
+	// RID is the record incarnation of a document request (r_<model>._rid, contract 0105 §2), "" for a flow request
+	// or a record the uid backfill had not reached; written on insert only, never sent to clients
+	RID string `json:"-"`
 }
 
 // ApprovalFilter narrows ListApprovals; empty fields match everything.
@@ -92,10 +96,10 @@ func InsertApproval(ctx context.Context, q pg.Querier, a *Approval) error {
 	if a.DecidedAt != nil {
 		decidedAt = *a.DecidedAt
 	}
-	res, err := q.Query(ctx, `insert into rk_approvals (id, org_id, model, name, verb, policy, label, approvers, state, snapshot, args, requested_by, requester, decided_by, decided_at, reason)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning requested_at`,
+	res, err := q.Query(ctx, `insert into rk_approvals (id, org_id, model, name, verb, policy, label, approvers, state, snapshot, args, requested_by, requester, decided_by, decided_at, reason, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, nullif($17, '')::uuid) returning requested_at`,
 		a.ID, a.Org, a.Model, a.Name, a.Verb, a.Policy, label, pg.Array(a.Approvers), a.State, a.Snapshot,
-		pg.JSON{V: a.Args}, a.RequestedBy, pg.JSON{V: a.Requester}, decidedBy, decidedAt, a.Reason)
+		pg.JSON{V: a.Args}, a.RequestedBy, pg.JSON{V: a.Requester}, decidedBy, decidedAt, a.Reason, a.RID)
 	if err != nil {
 		return err
 	}
@@ -221,9 +225,27 @@ func VoidApproval(ctx context.Context, q pg.Querier, org, id string) (*Approval,
 }
 
 // RenameRecordApprovals follows a record's rename at submit (DRAFT-xxxxx → its number), so requests keep
-// pointing at the record.
-func RenameRecordApprovals(ctx context.Context, q pg.Querier, org, model, from, to string) error {
-	_, err := q.Exec(ctx, "update rk_approvals set name = $4 where org_id = $1 and model = $2 and name = $3", org, model, from, to)
+// pointing at the record; a request without the record's uid, made since the record (already under its new name)
+// was created, gets the uid (rid, "" to leave it), so it never matches a later record of the old or the new name by
+// name (contract 0105 §2). An older one belongs to an earlier record of the draft name and keeps none.
+func RenameRecordApprovals(ctx context.Context, q pg.Querier, org, model, from, to, rid string) error {
+	_, err := q.Exec(ctx, fmt.Sprintf(`update rk_approvals a set name = $4, rid = coalesce(a.rid, case when a.requested_at >= r.created_at then nullif($5, '')::uuid end)
+		from %s r where r.org_id = $1 and r.name = $4 and a.org_id = $1 and a.model = $2 and a.name = $3`, pg.QuoteIdent(TableName(model))),
+		org, model, from, to, rid)
+	return err
+}
+
+// StampRecordRID gives the approval requests and attachments of model/name that have no record uid the uid rid of
+// the record being deleted, so a later record that takes the name (by hand, or numbered by a submit, whatever its
+// creation time) never lists them (contract 0105 §2). Notices without a uid are never listed, so they need none.
+func StampRecordRID(ctx context.Context, q pg.Querier, org, model, name, rid string) error {
+	if rid == "" {
+		return nil
+	}
+	if _, err := q.Exec(ctx, "update rk_approvals set rid = $4::uuid where org_id = $1 and model = $2 and name = $3 and rid is null", org, model, name, rid); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, "update rk_attachments set rid = $4::uuid where org_id = $1 and model = $2 and record = $3 and rid is null", org, model, name, rid)
 	return err
 }
 

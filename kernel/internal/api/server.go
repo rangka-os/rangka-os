@@ -29,12 +29,15 @@ import (
 
 // Server holds what the handlers need. The server package fills it.
 type Server struct {
-	Version      string
-	Started      time.Time
-	Engine       *engine.Engine
-	DB           *pg.Pool
-	Auth         *auth.Service
-	Hub          *realtime.Hub
+	Version string
+	Started time.Time
+	Engine  *engine.Engine
+	DB      *pg.Pool
+	Auth    *auth.Service
+	Hub     *realtime.Hub
+	// RealtimePoll is set in request-only mode (contract 0040 §4): no hub listener runs, so GET /events answers 409
+	// realtime_poll instead of a stream that never carries an event
+	RealtimePoll bool
 	Queue        *jobs.Queue
 	Sched        *jobs.Scheduler
 	Changes      *changeset.Service
@@ -240,6 +243,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/versions/{model}/{uid}", a(s.versionsByUID))
 	mux.HandleFunc("DELETE /api/v1/versions/{model}/{uid}", a(s.eraseVersions))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/attachments", s.recordGuard("write", s.uploadAttachment))
+	// comments and @mentions on records (contract 0103 §8)
+	// the record timeline (contract 0105)
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/timeline", a(s.recordTimeline))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments", a(s.listComments))
+	mux.HandleFunc("POST /api/v1/r/{model}/{name}/comments", a(s.addComment))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments/mentionable", a(s.mentionable))
+	mux.HandleFunc("PATCH /api/v1/r/{model}/{name}/comments/{id}", a(s.editComment))
+	mux.HandleFunc("DELETE /api/v1/r/{model}/{name}/comments/{id}", a(s.deleteComment))
 	mux.HandleFunc("GET /api/v1/dashboards/{name}", a(s.getDashboard))
 	mux.HandleFunc("GET /api/v1/screens/{name}", a(s.getScreen))
 	mux.HandleFunc("GET /api/v1/export/r/{model}", a(s.exportRecords))
@@ -253,6 +264,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/imports/{import}", a(s.listImports))
 	// realtime
 	mux.HandleFunc("GET /api/v1/events", a(func(w http.ResponseWriter, r *http.Request, c *caller) {
+		if s.RealtimePoll { // no hub listens in request-only mode: clients poll instead (contract 0040 §4)
+			writeError(w, http.StatusConflict, "realtime_poll", "Server ini tidak mengirim kabar langsung; muat ulang secara berkala.")
+			return
+		}
 		s.Hub.ServeSSE(w, r, c.actor.Org, s.eventAllow(r.Context(), c.actor))
 	}))
 	// the person's inbox of kernel notices (contract 0066 §4.1)
@@ -380,7 +395,7 @@ func (s *Server) Handler() http.Handler {
 			if err != nil || p == nil || p.User == nil || p.Via == "pin" || !mcp.RequireScope(p) {
 				return nil, err
 			}
-			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: p.User.ID, Source: Source(p, "mcp")}, nil
+			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: Source(p, "mcp")}, nil
 		},
 		Engine:    func() *engine.Engine { return s.Engine },
 		Changes:   s.Changes,

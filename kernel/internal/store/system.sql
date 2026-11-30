@@ -515,6 +515,47 @@ create table if not exists rk_notice_rate (
   audited boolean not null default false,
   primary key (org_id, minute)
 );
+-- (rk_notice_rate is no longer written: slots moved to rk_notice_slots; kept so older archives restore.)
+-- the per-minute caps (§3 as amended by 0103 §5): one row per notice event sent, written in the emitting transaction
+-- (no second connection, no shared counter row, never a wait; a rolled-back unit gives its slot back), exact when no
+-- other unit of the org and budget is emitting (a try-lock), soft otherwise. budget is system (approvals, flows, the
+-- kernel) or mention (comment mentions), each with its own cap. Drops are one row per unit, minute, budget and kind with
+-- their count n, audited once.
+create table if not exists rk_notice_slots (
+  org_id  text not null,
+  minute  timestamptz not null,
+  budget  text not null,
+  kind    text not null,
+  dropped boolean not null default false,
+  audited boolean not null default false
+);
+alter table rk_notice_slots add column if not exists n int not null default 1;
+drop index if exists rk_notice_slots_idx;
+create index if not exists rk_notice_slots_kept_idx on rk_notice_slots (org_id, minute, budget) where not dropped;
+-- drops: one row per unit of work, budget, minute and kind (no unique index: nothing waits on another unit's row; the
+-- round-2 unique index is dropped, which also leaves databases of earlier builds with repeated drop rows valid)
+alter table rk_notice_slots add column if not exists id bigserial;
+drop index if exists rk_notice_slots_drop_idx;
+create index if not exists rk_notice_slots_flush_idx on rk_notice_slots (minute) where dropped and not audited;
+create index if not exists rk_notice_slots_id_idx on rk_notice_slots (id) where dropped;
+alter table rk_notice_slots enable row level security;
+alter table rk_notice_slots force row level security;
+drop policy if exists rk_org on rk_notice_slots;
+create policy rk_org on rk_notice_slots using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- every mention notice a comment sent (contract 0103 §5): the hourly and per-minute limits count these rows by send
+-- time, so neither an edit nor a record delete (which removes the comments) resets them. Pruned after a day.
+create table if not exists rk_mention_sends (
+  org_id      text not null,
+  author      text not null,                 -- the actor id (e-mail), as rk_comments.author
+  author_kind text not null default 'user',  -- user | assistant | system
+  at          timestamptz not null
+);
+create index if not exists rk_mention_sends_author_idx on rk_mention_sends (org_id, author, at);
+create index if not exists rk_mention_sends_assistant_idx on rk_mention_sends (org_id, at) where author_kind = 'assistant';
+alter table rk_mention_sends enable row level security;
+alter table rk_mention_sends force row level security;
+drop policy if exists rk_org on rk_mention_sends;
+create policy rk_org on rk_mention_sends using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 alter table rk_notices enable row level security;
 alter table rk_notices force row level security;
 drop policy if exists rk_org on rk_notices;
@@ -587,3 +628,49 @@ alter table rk_record_versions enable row level security;
 alter table rk_record_versions force row level security;
 drop policy if exists rk_org on rk_record_versions;
 create policy rk_org on rk_record_versions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- comments on records (contract 0103): keyed by the record's current name; a submit moves them, a record delete removes
+-- them in its transaction. The author is the actor id (e-mail), as rk_views keeps it: no user_id column (a backup reads
+-- user_id as rk_members.user_id) and no foreign key to rk_users or rk_sessions (restores load in key order). mentions
+-- holds rk_users ids. RLS like the model tables.
+create table if not exists rk_comments (
+  id          text primary key,              -- cmt_<random>
+  org_id      text not null,
+  model       text not null,
+  record      text not null,
+  author      text not null,
+  author_kind text not null default 'user',  -- user | assistant | system
+  body        text not null default '',      -- '' once deleted
+  mentions    bigint[] not null default '{}',
+  notified    bigint[] not null default '{}', -- every member ever told about this comment; only grows (0103 §5)
+  created_at  timestamptz not null default now(),
+  edited_at   timestamptz,
+  deleted     boolean not null default false,
+  deleted_at  timestamptz,
+  deleted_by  text not null default '',
+  seq         bigserial                      -- arrival order: the list's sort and cursor
+);
+alter table rk_comments add column if not exists notified bigint[] not null default '{}';
+create index if not exists rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
+create index if not exists rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+-- the record's incarnation (contract 0103 §7): set on insert from r_<model>._rid; rows written before it, or while the
+-- record's uid was still empty, are filled by the record uid backfill (store.BackfillCommentRIDs)
+alter table rk_comments add column if not exists rid uuid;
+create index if not exists rk_comments_rid_idx on rk_comments (org_id, rid, seq desc);
+create index if not exists rk_comments_norid_idx on rk_comments (model) where rid is null;
+alter table rk_comments enable row level security;
+alter table rk_comments force row level security;
+drop policy if exists rk_org on rk_comments;
+create policy rk_org on rk_comments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+
+-- the record timeline (contract 0105): every source is read as one ordered index scan of a record incarnation (rid,
+-- r_<model>._rid), newest first. Approvals, attachments and notices get the uid on insert; rows from before it are
+-- read by name (approvals and attachments, from the record's creation on) or not at all (notices).
+create index if not exists rk_record_versions_rid_at_idx on rk_record_versions (org_id, rid, at desc, id desc);
+create index if not exists rk_comments_rid_at_idx on rk_comments (org_id, rid, created_at desc, seq desc);
+alter table rk_approvals add column if not exists rid uuid;
+create index if not exists rk_approvals_rid_idx on rk_approvals (org_id, rid, requested_at desc) where rid is not null;
+create index if not exists rk_approvals_rid_decided_idx on rk_approvals (org_id, rid, decided_at desc) where rid is not null and decided_at is not null;
+alter table rk_attachments add column if not exists rid uuid;
+create index if not exists rk_attachments_rid_idx on rk_attachments (org_id, rid, created_at desc) where rid is not null;
+alter table rk_notices add column if not exists rid uuid;
+create index if not exists rk_notices_rid_idx on rk_notices (org_id, user_id, rid, at desc) where rid is not null;

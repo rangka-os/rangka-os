@@ -309,7 +309,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.SiteDir != "" {
 		site = filepath.Base(filepath.Clean(cfg.SiteDir))
 	}
-	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, Queue: s.Queue,
+	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, RealtimePoll: cfg.RequestOnly, Queue: s.Queue,
 		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
 		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI}
 	if cfg.InternalToken != "" {

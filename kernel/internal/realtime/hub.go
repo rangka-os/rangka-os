@@ -51,7 +51,7 @@ func (h *Hub) Publish(ev store.Event) {
 		if s.org != "" && ev.Org != "" && s.org != ev.Org {
 			continue
 		}
-		if ev.Type == "record" && len(s.models) > 0 && !s.models[ev.Model] {
+		if (ev.Type == "record" || ev.Type == "timeline") && len(s.models) > 0 && !s.models[ev.Model] {
 			continue
 		}
 		select {
@@ -139,7 +139,7 @@ func (h *Hub) Run(ctx context.Context, db *pg.Pool) {
 	}
 }
 
-// ServeSSE streams events: `event: record|changeset|job|approval|notice` with JSON data; `?models=deal,lead` filters
+// ServeSSE streams events: `event: record|changeset|job|approval|notice|timeline` with JSON data; `?models=deal,lead` filters
 // record events; allow (nil = all) filters per event as in Subscribe; a comment line every Heartbeat keeps
 // proxies from closing the stream.
 func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow func(store.Event) bool) {
@@ -176,7 +176,13 @@ func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow
 			var data any
 			switch ev.Type {
 			case "record":
-				data = map[string]any{"model": ev.Model, "name": ev.Name, "op": ev.Op, "docstatus": ev.Docstatus}
+				d := map[string]any{"model": ev.Model, "name": ev.Name, "op": ev.Op, "docstatus": ev.Docstatus}
+				if ev.Was != "" {
+					d["was"] = ev.Was
+				}
+				data = d
+			case "timeline": // something new on a record's timeline: no content, the client reads it (contract 0105 §5)
+				data = map[string]any{"model": ev.Model, "name": ev.Name}
 			case "changeset":
 				data = map[string]any{"id": ev.ID, "status": ev.Status}
 			case "job":

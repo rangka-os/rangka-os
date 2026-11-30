@@ -100,19 +100,19 @@ test("lifecycleSteps: Draf → Diajukan → Lunas / Dibatalkan", () => {
   assert.strictEqual(cancelled.status, "error");
 });
 
-test("docPanelSections: info, attachments, approvals, print in that order, each gated", () => {
+test("docPanelSections: info, attachments, comments, approvals, print in that order, each gated", () => {
   const A = load();
   const ids = (r, f, m) => A.docPanelSections(r, f, m).map((s) => s.id).join(",");
   const saved = { name: "INV-2026-00001", docstatus: 1 };
   const printable = { prints: [{ name: "faktur", default: true }] };
-  assert.strictEqual(ids(saved, { attachments: true, approvals: true }, printable), "info,attachments,approvals,print");
+  assert.strictEqual(ids(saved, { attachments: true, approvals: true }, printable), "info,attachments,comments,approvals,print");
   assert.ok(A.docPanelSections(saved, {}, {}).every((s) => s.title), "every section has a title");
   assert.strictEqual(ids({}, { attachments: true, approvals: true }, printable), "info", "a new record has only info");
-  assert.strictEqual(ids(saved, { attachments: false, approvals: false }, printable), "info,print", "features off → no section");
-  assert.strictEqual(ids(saved, {}, {}), "info,attachments", "attachments are on until the kernel says files are off; approvals only when detected");
-  assert.strictEqual(ids(saved, undefined, undefined), "info,attachments");
-  assert.strictEqual(ids(saved, { approvals: true }, { prints: [] }), "info,attachments,approvals", "no print formats → no print");
-  assert.strictEqual(ids(saved, {}, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
+  assert.strictEqual(ids(saved, { attachments: false, comments: false, approvals: false }, printable), "info,print", "features off → no section");
+  assert.strictEqual(ids(saved, {}, {}), "info,attachments,comments", "attachments and comments are on until turned off; approvals only when detected");
+  assert.strictEqual(ids(saved, undefined, undefined), "info,attachments,comments");
+  assert.strictEqual(ids(saved, { approvals: true, comments: false }, { prints: [] }), "info,attachments,approvals", "no print formats → no print");
+  assert.strictEqual(ids(saved, { comments: false }, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
 });
 
 test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with every section first (contract 0101 §9)", () => {
@@ -124,6 +124,20 @@ test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with 
   ]);
   const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
   assert.deepStrictEqual(plain(A.withHistoryTab(own, layout)).map((t) => t.label), ["Rincian", "Barang", "Riwayat"]);
+  assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
+});
+
+test("withRecordTabs: Linimasa then Riwayat after the form's tabs, each only when on (contracts 0105 §7, 0101 §9)", () => {
+  const A = load();
+  const layout = [{ section: "A", fields: ["a"] }, { section: "B", fields: ["b"] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, { timeline: true, history: true })), [
+    { value: "Rincian", label: "Rincian", sections: [0, 1] },
+    { value: "__linimasa", label: "Linimasa", sections: [] },
+    { value: "__riwayat", label: "Riwayat", sections: [] }
+  ]);
+  const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs(own, layout, { timeline: true })).map((t) => t.label), ["Rincian", "Barang", "Linimasa"], "an untracked model: Linimasa alone");
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, {})), [], "a new record: no tabs added");
   assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
 });
 

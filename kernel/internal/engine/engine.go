@@ -54,13 +54,16 @@ type EnqueueOpts struct {
 
 // Engine is the lifecycle runtime. The registry can be swapped while serving (change sets reload it).
 type Engine struct {
-	reg   atomic.Pointer[meta.Registry]
-	gate  regGate // a reload waits for running units of work (reggate.go)
-	DB    *pg.Pool
-	Now   func() time.Time
-	Hooks map[string]Hook
-	Cache cache.Cache
-	Queue Enqueuer
+	// cursorKey seals timeline cursors (contract 0105 §4), loaded from rk_keys on first use
+	cursorMu  sync.Mutex
+	cursorKey []byte
+	reg       atomic.Pointer[meta.Registry]
+	gate      regGate // a reload waits for running units of work (reggate.go)
+	DB        *pg.Pool
+	Now       func() time.Time
+	Hooks     map[string]Hook
+	Cache     cache.Cache
+	Queue     Enqueuer
 	// Notices is how notices leave the kernel beyond its inbox (contract 0066 §3, §4.2).
 	Notices NoticeConfig
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job
@@ -232,6 +235,8 @@ type op struct {
 	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
 	hist                *historyBuf
 	flow, flowRun, hook string
+	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
+	noticeDrops store.NoticeDrops
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -413,6 +418,11 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 }
 
 func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
+	return o.eventWas(m, rec, opName, "")
+}
+
+// eventWas is event for a write that renamed the record from was ("" when it kept its name).
+func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error {
 	o.touched[m.Name] = true
 	if o.first == "" {
 		o.first = m.Name + "/" + fmt.Sprint(rec["name"])
@@ -421,6 +431,9 @@ func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
 		o.primary = m.Name + "/" + fmt.Sprint(rec["name"])
 	}
 	ev := store.Event{Type: "record", Org: o.actor.Org, Model: m.Name, Name: fmt.Sprint(rec["name"]), Op: opName}
+	if was != ev.Name {
+		ev.Was = was
+	}
 	if m.IsSubmittable {
 		d := toInt(rec["docstatus"])
 		ev.Docstatus = &d

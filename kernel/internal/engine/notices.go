@@ -73,6 +73,9 @@ type noticeOpts struct {
 	except []string // emails that never get it (the requester of an approval)
 	// mail is the kind's mail default from the step's channel (email on, in_app off); nil = by severity (§4.2)
 	mail *bool
+	// noMail never mails, whatever the recipient chose, and is not posted to the host (which would mail it): inbox
+	// only (a mention the assistant wrote, 0103 §5)
+	noMail bool
 }
 
 const (
@@ -111,11 +114,12 @@ func ValidNoticeKind(kind string) bool {
 	return true
 }
 
-// NoticePlain is a title or text as plain text: control characters removed, whitespace runs made one space, cut to
-// max runes (an ellipsis marks a cut).
+// NoticePlain is a title or text as plain text: control characters and format characters (bidi controls, zero-width
+// characters; the zero-width joiner of emoji sequences stays) removed, whitespace runs made one space, cut to max runes
+// (an ellipsis marks a cut).
 func NoticePlain(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+		if (unicode.IsControl(r) && !unicode.IsSpace(r)) || IsHiddenFormat(r) {
 			return -1
 		}
 		return r
@@ -126,6 +130,14 @@ func NoticePlain(s string, max int) string {
 		s = strings.TrimSpace(string(r[:max-1])) + "…"
 	}
 	return s
+}
+
+// IsHiddenFormat reports an invisible format character that can disguise text: bidi embeddings, overrides and
+// isolates, zero-width spaces, the BOM, the soft hyphen, tag characters (Unicode Cf). The zero-width joiner (U+200D,
+// emoji sequences) and non-joiner (U+200C, needed by Persian and several Indic scripts) are not. The web app strips the
+// same set (comments.js HIDDEN).
+func IsHiddenFormat(r rune) bool {
+	return unicode.Is(unicode.Cf, r) && r != '\u200d' && r != '\u200c'
 }
 
 // noticeID makes an event id of §2: [A-Za-z0-9._:-], at most 128 chars, the same for the same input.
@@ -211,15 +223,30 @@ func (o *op) noticeMembers() ([]noticeMember, error) {
 	return out, nil
 }
 
-// notice emits one event: it keeps only the roles that may read the record (§6) and the emails of members, writes a
+// noticeBudget is the per-minute budget a kind counts against (0066 §3, 0103 §5).
+func noticeBudget(kind string) string {
+	if kind == CommentNoticeKind {
+		return store.NoticeBudgetMention
+	}
+	return store.NoticeBudgetSystem
+}
+
+// notice is emit without the count of rows written.
+func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
+	_, err := o.emit(ev, opt)
+	return err
+}
+
+// emit emits one event: it keeps only the roles that may read the record (§6) and the emails of members, writes a
 // row in the inbox of every member it reaches (§4.1) and publishes it to them (SSE notice), and posts it to the host
 // when one is configured. All of it happens in o's transaction: a rolled-back write tells nobody. Past the per-minute
-// cap (§3) the event is dropped and counted. A notice never fails the work that raised it: its errors are logged.
-func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
+// cap (§3) the event is dropped and counted. The per-minute slot is taken in o's transaction (never a second
+// connection, which deadlocked a full pool, 0103 review H1). sent is the number of inbox rows written.
+func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	e := o.e
 	if !ValidNoticeKind(ev.Kind) {
 		e.Log("notice: kind %q is not a notice kind; not sent", ev.Kind)
-		return nil
+		return 0, nil
 	}
 	ev.Org = o.actor.Org
 	if ev.At == "" {
@@ -228,7 +255,7 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 	ev.normalize()
 	members, err := o.noticeMembers()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	byEmail := map[string]noticeMember{}
 	for _, m := range members {
@@ -252,7 +279,7 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 			if r, err := o.load(m, opt.record.name); err == nil {
 				recModel, rec = m, o.e.Output(m, copyRecord(r))
 			} else if !IsNotFound(err) {
-				return err
+				return 0, err
 			}
 		}
 	}
@@ -267,13 +294,17 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 		ev.To.Roles = kept
 	}
 	if !ev.To.Owner && len(ev.To.Roles) == 0 && len(ev.To.Emails) == 0 {
-		return nil // nobody to tell
+		return 0, nil // nobody to tell
 	}
-	ok, err := store.TakeNoticeSlot(context.WithoutCancel(o.ctx), e.DB, ev.Org, ev.Kind, e.Now())
+	if o.noticeDrops == nil {
+		o.noticeDrops = store.NoticeDrops{}
+	}
+	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, noticeBudget(ev.Kind), e.Now(), o.noticeDrops)
 	if err != nil {
-		e.Log("notice %s: rate count: %v", ev.ID, err)
-	} else if !ok {
-		return nil
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 	roles := map[string]bool{}
 	for _, r := range ev.To.Roles {
@@ -302,22 +333,31 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 			}
 		}
 		n := store.Notice{Kind: ev.Kind, Severity: ev.Severity, Title: ev.Title, Text: ev.Text, Link: ev.Link, Data: ev.Data, At: at}
+		if recModel != nil && !recModel.IsChild { // the record's incarnation: the timeline lists the notice there (contract 0105 §2)
+			n.RID = str(rec[store.RIDKey])
+		}
 		id, err := store.InsertNotice(o.ctx, o.tx, ev.Org, ev.ID, m.user, n)
 		if err != nil {
-			return err
+			return sent, err
 		}
 		if id == "" {
 			continue // already told
 		}
+		sent++
 		item := map[string]any{"id": id, "kind": n.Kind, "severity": n.Severity, "title": n.Title, "text": n.Text, "link": n.Link, "at": ev.At, "read": false}
 		if err := store.Notify(o.ctx, o.tx, store.Event{Type: "notice", Org: ev.Org, ID: m.email, Notice: item}); err != nil {
-			return err
+			return sent, err
 		}
-		if err := o.noticeMail(ev, m, opt.mail); err != nil {
-			return err
+		if !opt.noMail {
+			if err := o.noticeMail(ev, m, opt.mail); err != nil {
+				return sent, err
+			}
 		}
 	}
-	return o.noticeDeliver(ev)
+	if opt.noMail { // the host would mail it: an inbox-only notice stays in the kernel
+		return sent, nil
+	}
+	return sent, o.noticeDeliver(ev)
 }
 
 // noticeDeliver queues what leaves the kernel: the host call (§3).
@@ -635,6 +675,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 	byKind := map[string]*NoticeKind{
 		"kernel.approval.requested": {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
 		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
+		CommentNoticeKind:           {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

@@ -237,7 +237,8 @@ members named by `emails`, minus members whose outlets exclude `to.outlet`, minu
   `PUT` answers `409 managed_by_host`, and the page links to the host's settings.
 - Realtime: SSE `event: notice` with the item on `GET /api/v1/events`, to that person only; the same event in
   `rk_event_log` for polling clients (0040 §4).
-- MCP: `rangka_notices` (read-only, the caller's own inbox). No tool can create a notice.
+- MCP: `rangka_notices` (read-only, the caller's own inbox). No tool can create a notice, except a mention in
+  `rangka_comment_add` (contract 0103 §5).
 
 **Web app (0065 slot).** The top bar's notifications button opens a panel: unread count on the button, the newest 50
 grouped by day, "Tandai semua dibaca", each item a link to `link`. The 48px phone bar gets the same button. A `high`
@@ -334,8 +335,28 @@ recipients (its spec §3 and §8).
   variable without the other, or a bad URL, is logged and the host is not told. The call adds `Accept:
   application/json` and `User-Agent: rangka-kernel`; redirects are not followed. A 429's `Retry-After` is capped at
   6 h. Any status other than 200/202/429/5xx stops the job with `notice.host_refused`.
-- **Rate (§3).** The 60 per minute cap is counted per organisation and minute in `rk_notice_rate`, outside the emitting
-  transaction; `notice.dropped` is written once per past minute with the kinds and counts.
+- **Rate (§3), amended by 0103 §5 (30 Nov 2026).** Every notice event takes a slot in `rk_notice_slots`, written
+  **in the emitting transaction**. It never takes a second pool connection (taking the slot on its own connection
+  while the unit of work held its transaction connection deadlocked a full pool, with no timeout), and a rolled-back
+  unit gives its slot back.
+  - Two budgets per organisation and minute: `system` (approvals, flows, change sets, exceptions: 60) and `mention`
+    (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices.
+  - **Never waits; exact unless two units emit at once.** The count and the insert first try a transaction-level
+    advisory lock per organisation and budget (`pg_try_advisory_xact_lock('rk_notice_slots:<org>:<budget>')`,
+    contract 0040 allows no session locks). Granted, the count is exact as long as no other unit of the same org and budget is emitting without the lock at the same time. Not granted, because another unit of the same
+    organisation and budget has emitted and not yet committed, the unit counts without it. The cap is then soft by
+    what the units emitting at once write before they commit (up to about cap × units in the worst case). A blocking
+    lock was tried and rejected: one long unit (an import, a flow `for_each` with `notify`) parked every other notice
+    writer of the organisation on a pool connection, which stalled every organisation, and it formed lock cycles with
+    record locks that cost a deadlock timeout each.
+  - A sent notice is one row (`dropped = false`), counted through a partial index `where not dropped` and with the
+    count stopped at the cap. A dropped one adds to one row per unit of work, minute, budget and kind (`dropped`, count
+    `n`). No unique index, so no unit ever waits on another unit's drop row. A drop that lands in a minute already
+    audited (clock skew between instances) is a row of its own and is audited on its own.
+  - `notice.dropped` is written once per organisation and past minute, with the dropped kinds and counts.
+  - `rk_notice_rate` is no longer written (kept so older archives restore).
+  - Titles and texts lose hidden format characters (Unicode `Cf` other than the zero-width joiner and non-joiner)
+    along with the control characters.
 - **Inbox (§4.1).** `rk_notices` has a `seq` column for the sort and the cursor. The notice event is SSE only:
   `rk_event_log` and the poll endpoint of 0040 §4 are not built in the kernel yet; the web app also polls
   `GET /notices` every 60 s while visible.

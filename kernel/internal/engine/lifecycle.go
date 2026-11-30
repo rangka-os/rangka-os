@@ -808,7 +808,19 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 			return err
 		}
+		if str(cur[store.RIDKey]) == "" { // a row the uid backfill had not reached: one uid for its last version and
+			cur[store.RIDKey] = newUUID() // the requests and files stamped below, so they stay together (contract 0105 §2)
+		}
 		o.version(m, "deleted", cur, nil)
+		// its comments go with it, so a record created again under this name starts without them (contract 0103 §6)
+		if err := store.DeleteRecordComments(o.ctx, o.tx, o.actor.Org, m.Name, name); err != nil {
+			return err
+		}
+		// its requests and files without a uid get the deleted record's, so a later record of the name never lists
+		// them in its timeline (contract 0105 §2)
+		if err := store.StampRecordRID(o.ctx, o.tx, o.actor.Org, m.Name, name, str(cur[store.RIDKey])); err != nil {
+			return err
+		}
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {
 			return err
 		}
@@ -946,10 +958,13 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	}
 	o.version(m, "submitted", stored, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
-		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
-		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
+			return nil, err
+		}
+		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6
 			return nil, err
 		}
 		held, err := o.heldReferrers(m.Name, name, newName)
@@ -972,7 +987,7 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := o.runHooks(m, rec, m.OnSubmit); err != nil {
 		return nil, err
 	}
-	if err := o.event(m, rec, "submitted"); err != nil {
+	if err := o.eventWas(m, rec, "submitted", name); err != nil { // was: a viewer of the draft follows it (contract 0105 §5)
 		return nil, err
 	}
 	if err := o.automations(m, rec, rec, "submitted"); err != nil {

@@ -10,7 +10,7 @@
  * 0101 §9), with "Rincian" first when the form has no tabs of its own. Sections are titled groups divided by a line, fields in two columns
  * from 900px, child tables inline. Rangka.DocPanel on the right (below the form at <= 1100px) holds the sections of
  * docPanelSections: Info (lifecycle steps, number, amended from, created by/at, modified at), Lampiran (docs.js),
- * Persetujuan (approvals.js) and Cetak (docs.js DocTools).
+ * Komentar (comments.js), Persetujuan (approvals.js) and Cetak (docs.js DocTools).
  *
  * Buttons: one primary verb is a button, the other steps and the model's actions are in the ⋯ menu ("Tindakan lain").
  * A draft has Simpan draf and Ajukan (saves first when there are unsaved edits); a submitted document Batalkan in the
@@ -96,14 +96,16 @@
   }
 
   /** The side panel's sections for a record, in order: info always; on a saved record attachments (on unless the kernel
-   *  said files are off: features.attachments === false), approvals (features.approvals) and print (model.prints, the
-   *  formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
+   *  said files are off: features.attachments === false), comments (contract 0103; off with features.comments === false),
+   *  approvals (features.approvals) and print (model.prints, the formats RangkaAppAPI.printFormats resolved, unless
+   *  can.print === false). */
   function docPanelSections(record, features, model) {
     record = record || {};
     features = features || {};
     model = model || {};
     var saved = !!record.name, out = [{ id: "info", title: "Info" }];
     if (saved && features.attachments !== false) out.push({ id: "attachments", title: "Lampiran" });
+    if (saved && features.comments !== false) out.push({ id: "comments", title: "Komentar" });
     if (saved && features.approvals) out.push({ id: "approvals", title: "Persetujuan" });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? "Unduh" : "Cetak" });
     return out;
@@ -114,7 +116,18 @@
     return v == null ? "" : String(v);
   }
 
-  var HISTORY_TAB = "__riwayat";
+  var HISTORY_TAB = "__riwayat", TIMELINE_TAB = "__linimasa";
+
+  /** The form's tabs plus Linimasa (contract 0105 §7) and then Riwayat (0101 §9) when on; a form without tabs gets
+   *  "Rincian" (every section) first. */
+  function withRecordTabs(tabs, layout, on) {
+    on = on || {};
+    if (!on.timeline && !on.history) return tabs;
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
+    if (on.timeline) base.push({ value: TIMELINE_TAB, label: "Linimasa", sections: [] });
+    if (on.history) base.push({ value: HISTORY_TAB, label: "Riwayat", sections: [] });
+    return base;
+  }
 
   /** The form's tabs plus Riwayat last (contract 0101 §9); a form without tabs gets "Rincian" (every section) first. */
   function withHistoryTab(tabs, layout) {
@@ -240,6 +253,7 @@
   RA.docPanelSections = docPanelSections;
   RA.formTabs = formTabs;
   RA.withHistoryTab = withHistoryTab;
+  RA.withRecordTabs = withRecordTabs;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -267,6 +281,15 @@
      changes and the view remounts): the new view shows that answer instead of asking again. */
   var handoff = null;
   function handOff(m, rec, extra) { handoff = Object.assign({ key: m + "/" + rec.name, rec: rec }, extra || {}); }
+  // the tab to open on the next form of m/name: the Linimasa tab follows a draft that a submit elsewhere numbered (the
+  // shell mounts a new form for the new address)
+  var nextTab = null;
+  function takeNextTab(m, name) {
+    if (!nextTab || nextTab.key !== m + "/" + name) return null;
+    var t = nextTab.tab;
+    nextTab = null;
+    return t;
+  }
   function takeHandoff(m, name) {
     if (!handoff || handoff.key !== m + "/" + name) return null;
     var x = handoff;
@@ -319,7 +342,7 @@
     var genRef = useRef(0); // bumped by every server answer: late browser-side work started before it must not touch the record
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation"
-    var tbs = useState(null), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
+    var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
@@ -585,9 +608,12 @@
     // Riwayat (contract 0101 §9): a saved record of a tracked model gets the tab after the form's own ("Rincian" alone
     // when the form has none)
     var histOn = !isNew && mm.track_changes !== false && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
-    if (histOn) tabs = withHistoryTab(tabs, layout);
+    // Linimasa (contract 0105 §7): every saved record, tracked or not (comments, approvals, files, notices)
+    var tlOn = !isNew && !!RA.RecordTimeline && !!(ctx.api && ctx.api.timeline);
+    tabs = withRecordTabs(tabs, layout, { timeline: tlOn, history: histOn });
     var activeTab = tabs.filter(function (t) { return t.value === tab; })[0] || tabs[0] || null;
-    var onHistory = !!activeTab && activeTab.value === HISTORY_TAB;
+    var onTimeline = !!activeTab && activeTab.value === TIMELINE_TAB;
+    var onHistory = (!!activeTab && activeTab.value === HISTORY_TAB) || onTimeline;
     function onTab(i) { return !activeTab || activeTab.sections.indexOf(i) >= 0; }
     function namesOf(s) { return s.columns ? [].concat.apply([], s.columns) : s.fields || []; }
     function srvErrIn(i) { return namesOf(layout[i]).some(function (n) { return srvErr.fields[n]; }); }
@@ -738,12 +764,14 @@
     }
     var feats = Object.assign({}, ctx.features || {}, { approvals: bannerOn });
     if (!RA.Attachments || filesOff) feats.attachments = false;
+    if (!RA.Comments) feats.comments = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     var panel = docPanelSections(rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
       var content = s.id === "info" ? infoBody()
         // Files belong to a saved record: never on /new.
         : s.id === "attachments" ? h(RA.Attachments, { key: "att:" + rec.name, model: m, name: rec.name, record: rec, panel: true,
             onOff: function () { setFilesOff(true); } })
+        : s.id === "comments" ? h(RA.Comments, { key: "cm:" + rec.name, model: m, name: rec.name })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };
@@ -819,6 +847,9 @@
             sumEl,
             lockNote,
             // While a request is in flight every editor is disabled: an edit typed now would be replaced by the answer.
+            onTimeline ? h(RA.RecordTimeline, { ctx: ctx, model: m, name: rec.name, rev: apRev,
+              // a submit elsewhere numbered the draft: follow it to its number (the draft name is gone)
+              onRenamed: function (to) { nextTab = { key: m + "/" + to, tab: TIMELINE_TAB }; ctx.navigate("#/r/" + m + "/" + enc(to)); } }) :
             onHistory ? h(RA.RecordHistory, { ctx: ctx, model: m, name: rec.name, rev: apRev }) :
             h("fieldset", { className: "ap-form-fields", disabled: !!busy, "aria-busy": busy ? "true" : undefined },
               sectionEls),

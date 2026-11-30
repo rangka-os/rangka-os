@@ -90,6 +90,20 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller)
 	writeJSON(w, http.StatusOK, page)
 }
 
+// recordTimeline answers GET /api/v1/r/{model}/{name}/timeline?limit=&before= (contract 0105 §4): the record's
+// entries newest first, each filtered by its source's rule; notices are the caller's own (none for a token minted for
+// the member API or the host's secrets, which hold no inbox).
+func (s *Server) recordTimeline(w http.ResponseWriter, r *http.Request, c *caller) {
+	user := inboxUser(c.p)
+	page, err := s.Engine.Timeline(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"),
+		engine.TimelineOpts{Limit: intParam(r, "limit", engine.TimelineDefaultLimit), Before: r.URL.Query().Get("before"), User: user})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 // versionCursor reads ?before= of a history page (0 when absent); ok false after a 400.
 func versionCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	b := r.URL.Query().Get("before")

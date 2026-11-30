@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +79,25 @@ func TestRequestOnly(t *testing.T) {
 	s.migrated.mu.Unlock()
 	if status, body := roGet(t, ts.URL+"/api/v1/meta", nil); status == http.StatusServiceUnavailable {
 		t.Fatalf("after migrate the kernel must serve: %d %s", status, body)
+	}
+
+	// 2b. No hub listens in request-only mode: the event stream answers 409 realtime_poll at once, so a client polls
+	// instead of holding a request open that never carries an event (contract 0040 §4)
+	jar, _ := cookiejar.New(nil)
+	hc := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	if r, err := hc.Post(ts.URL+"/auth/login", "application/json", strings.NewReader(`{"email":"ceo@saga.co.id","password":"rangka-demo"}`)); err != nil || r.StatusCode != 200 {
+		t.Fatalf("login: %v %v", r, err)
+	} else {
+		r.Body.Close()
+	}
+	if r, err := hc.Get(ts.URL + "/api/v1/events"); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusConflict || !strings.Contains(string(b), `"realtime_poll"`) {
+			t.Fatalf("events in request-only mode: %d %s", r.StatusCode, b)
+		}
 	}
 
 	// 3. /_rangka/tick answers like a missing route without the right token.

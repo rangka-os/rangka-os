@@ -21,7 +21,7 @@ auth:
   two_factor: owners
   clients: [{id: omilo, redirect_uris: ['https://omilo.app/auth/callback'], public: true}]
 secrets:   {driver: env}
-audit:     {enabled: true, retention_days: 365}
+audit:     {retention_days: 365}                    # see "Audit log" below
 ```
 
 ## Used in one line
@@ -75,6 +75,44 @@ notify:
 
 Secrets are always `${VAR}` references, resolved by `secrets.driver` (environment, a file, or a vault). The validator
 refuses literal passwords and keys, and `/meta` redacts every secret value.
+
+## Audit log
+
+Every write, change-set transition, sign-in and connector call is written to the audit log (`rk_audit`, read with
+`GET /api/v1/system/audit`). It cannot be turned off: the change-set history, the email counts of
+`/system/status` and the connector status read it. `audit.enabled` is kept only so older `system.rk` files stay
+valid; the validator accepts `true` and refuses `false`. Leave it out.
+
+Entries are kept for `audit.retention_days` and then deleted:
+
+```yaml
+# system.rk: the installation's default, and the retention of installation-wide entries
+audit: {retention_days: 365}
+
+# config.rk: a site or one org keeps its entries longer or shorter
+audit: {retention_days: 730}
+orgs:
+  kedai:
+    name: Kedai Kopi
+    config: {audit: {retention_days: 90}}
+```
+
+- An org's retention is its own `orgs.<id>.config.audit.retention_days`, else the site's `config.rk`
+  `audit.retention_days`, else `system.rk` `audit.retention_days`, else 365 days. Installation-wide entries (no org)
+  follow `system.rk` only.
+- Nothing younger than 30 days is ever deleted: the validator refuses a smaller value, and the purge applies at least
+  30 days whatever it reads.
+- Changing `config.audit` (of the site or an org) is a high-risk change set, so only the owner applies it; Zafdoz
+  may not propose it (`403 ai_forbidden_path`). `system.rk` is high risk already.
+- The scheduler queues one installation-wide `audit_purge` job per hour, once across every kernel instance (a unique
+  key per hour). The job deletes the oldest entries first, 5000 rows per statement in its own short transaction
+  (rows another transaction holds are skipped), at most 200 statements or 20 seconds per run; a larger backlog goes
+  down run after run without holding requests or locking the table. Every statement takes a Postgres advisory
+  lock, so while one instance purges another one's run stops at once.
+- Each org that lost entries gets one `audit.purged` entry (by `system`) in its own log with the count and the
+  retention applied. The job's own result shows totals only.
+- A paused scheduler (`rangka scheduler pause`, contract 0070) deletes nothing; the next hour after it resumes
+  catches up.
 
 ## v0 status
 

@@ -47,6 +47,7 @@ create table rk_views (
   board       text not null default '',
   page_size   int not null default 0,      -- 0 = the list's own
   shared_with text[] not null default '{}',-- roles; '*' = every member; empty = personal
+  filter_by   text not null default '',    -- who wrote the current filter and rows (§4.3)
   created_at, updated_at timestamptz
 );
 -- one name per person and model, letter case ignored
@@ -66,10 +67,12 @@ create table rk_view_defaults (
 - **An e-mail change** (the member API, 0043) moves `rk_views.owner` and `rk_view_defaults.set_by` to the new address
   in the transaction that changes the account and moves `rk_tours`. Personal views already under the new address
   (left by a former member who had it) are deleted first; a shared view under the new address whose name a moving
-  view also uses gets its id added to its name.
+  view also uses gets its id added to its name (the name cut so the whole stays within 80 characters). `filter_by`
+  moves too.
 - **A member who leaves** (member API delete, Tim): their personal views in that org are deleted with the membership,
   in the same transaction, so whoever later holds the address never finds them. Their shared views stay, and a view
-  manager (§5) can change or delete them.
+  manager (§5) can change or delete them; the filters they wrote there are marked `left:<e-mail>`, so whoever later
+  holds the address is not their author.
 
 ### 3. A view
 
@@ -141,7 +144,8 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
 - A column, the sort, the group field or the board field that is gone is dropped; whoever may edit the view gets a
   problem `column_missing` naming it. The view stays usable.
 - A filter or row that references a field that is gone makes the view unusable and applying it is 409
-  `view_unusable`. Its author gets the problem `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus
+  `view_unusable`. Its **author** (`filter_by`: whoever last wrote the filter or rows; a manager who only renames,
+  unshares or shares the view does not become it) gets the problem `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus
   tampilan ini.") with the filter shown, to fix it; anyone else gets the same `field_unavailable` as for a hidden
   field (§4.2). As with hidden fields, dropping the clause would show rows the view's name promises not to show.
 - Nothing is rewritten in storage: if the field comes back, the view works again. Its owner (or a view manager for a
@@ -152,7 +156,10 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
 The reference check follows names, link hops, `items[i].f`, literal keys and macros over table fields. It cannot
 follow a member of a value built at run time (`{'a': co}['a'].budget`, `[co][0].budget`, `(c ? co : co).budget`), a
 computed key (`co['bud' + 'get']`), the loop variable of a macro over anything but a table field
-(`lines.map(r, r).exists(x, x.cost > 1)`), or a macro over a record's keys. Such a filter still reads hidden fields as
+(`lines.map(r, r).exists(x, x.cost > 1)`, `x['cost']`), or a macro over a record's keys. The rule is closed: a member
+or index read that is not traced to a field counts as untraceable unless it is on a global (`user.roles`), a number
+into a table field's rows (`items[0]`), or a literal list or map of literals (`[1, 2][0]`). A field row's `contains`
+type is checked only on a field the saver sees, so a hidden field answers exactly as one that does not exist. Such a filter still reads hidden fields as
 zero (0027), so it never shows a value, but its text could name a field and a threshold the viewer may not see. So:
 
 - a **shared** view's filter must be traceable: a create, a filter change or a share of such a view is 422
@@ -178,7 +185,8 @@ zero (0027), so it never shows a value, but its text could name a field and a th
 - Shared view changes and role defaults are audited (`view.shared`, `view.updated`, `view.deleted`,
   `view.default_set`, `view.default_cleared`, all with target `view/<id>`); personal views are not. A default an
   unshare or a delete takes with it is audited as `view.default_cleared` with `data.reason` `unshared` or `deleted`
-  and `data.roles`; a cleared one has reason `cleared`.
+  and `data.roles`; a cleared one has reason `cleared`, and a default replaced by another view has reason `replaced`
+  on the old view. Every default event carries `data.roles`.
 
 ### 6. REST (`/api/v1`)
 

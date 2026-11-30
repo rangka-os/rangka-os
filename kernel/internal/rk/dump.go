@@ -154,7 +154,7 @@ func writeValue(sb *strings.Builder, v any, h *Node, indent int) {
 		sb.WriteString("\n")
 		dumpSeq(sb, x, h, indent+2)
 	case string:
-		if strings.Contains(x, "\n") {
+		if literalOK(x) {
 			sb.WriteString(" " + literal(x, indent+2))
 			return
 		}
@@ -186,7 +186,7 @@ func dumpSeq(sb *strings.Builder, l []any, hint *Node, indent int) {
 			sb.WriteString(pad + "-\n")
 			dumpSeq(sb, x, h, indent+2)
 		case string:
-			if strings.Contains(x, "\n") {
+			if literalOK(x) {
 				sb.WriteString(pad + "- " + literal(x, indent+2))
 				continue
 			}
@@ -195,6 +195,35 @@ func dumpSeq(sb *strings.Builder, l []any, hint *Node, indent int) {
 			sb.WriteString(pad + "- " + scalar(v, false) + "\n")
 		}
 	}
+}
+
+// literalOK reports whether s is written as a literal block scalar (|) and reads back unchanged. A block
+// scalar normalizes line breaks (\r\n and \r become \n), cannot carry other control characters, takes its
+// indentation from the first non-empty line (so that line must not start with a space or tab), and a string
+// of only line breaks has no content line to hold it. Every other multi-line string is double-quoted.
+func literalOK(s string) bool {
+	if !strings.Contains(s, "\n") || strings.Trim(s, "\n") == "" || hasControl(s) {
+		return false
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if l != "" {
+			return l[0] != ' ' && l[0] != '\t'
+		}
+	}
+	return true
+}
+
+// hasControl reports whether s holds a character other than \n and \t that YAML reads as a line break or does
+// not allow unescaped: C0 controls (\r among them), DEL, NEL, the Unicode line and paragraph separators, BOM.
+func hasControl(s string) bool {
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+		case r < 0x20, r == 0x7f, r == 0x85, r == 0x2028, r == 0x2029, r == 0xfeff:
+			return true
+		}
+	}
+	return false
 }
 
 func literal(s string, indent int) string {
@@ -237,7 +266,7 @@ func needsQuote(s string, inFlow bool) bool {
 	if s[0] == '-' && (len(s) == 1 || s[1] == ' ') {
 		return true
 	}
-	if strings.Contains(s, ": ") || strings.Contains(s, " #") || strings.HasSuffix(s, ":") || strings.ContainsAny(s, "\t\n") {
+	if strings.Contains(s, ": ") || strings.Contains(s, " #") || strings.HasSuffix(s, ":") || strings.ContainsAny(s, "\t\n") || hasControl(s) {
 		return true
 	}
 	if inFlow && strings.ContainsAny(s, ",[]{}") {
@@ -246,10 +275,13 @@ func needsQuote(s string, inFlow bool) bool {
 	return false
 }
 
+// dqEscapes covers what json.Marshal leaves raw but YAML does not allow raw in a double-quoted scalar.
+var dqEscapes = strings.NewReplacer("\x7f", `\u007f`, "\u0085", `\u0085`, "\ufeff", `\ufeff`)
+
 func quote(s string) string {
-	if strings.ContainsAny(s, "\n\t\\") {
+	if strings.ContainsAny(s, "\n\t\\") || hasControl(s) {
 		b, _ := json.Marshal(s)
-		return string(b)
+		return dqEscapes.Replace(string(b))
 	}
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }

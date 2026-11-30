@@ -79,9 +79,10 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
   and checked before any lock is taken or any mention is resolved. A request body over 64 KB is 413 `too_long` unread.
   At most 20 mention tokens (repeats included) and 10 distinct members (422 `too_many_mentions`).
 - **Characters.** Carriage returns become `\n`; other control characters except `\n` and `\t` are removed, NUL
-  included. Hidden format characters (Unicode `Cf`: bidi embeddings, overrides and isolates, zero-width spaces and
-  marks, the BOM) are removed from bodies, names and notice texts, so they cannot disguise a link text or a name; the
-  zero-width joiner of emoji sequences stays. The web app strips them again when it draws an older body.
+  included. Hidden format characters (Unicode `Cf`: bidi embeddings, overrides and isolates, zero-width spaces, the
+  BOM, the soft hyphen, tag characters) are removed from bodies, names and notice texts, so they cannot disguise a link
+  text or a name. The zero-width joiner (emoji sequences) and non-joiner (Persian and several Indic scripts) stay. The
+  web app strips the same set again when it draws an older body.
 - **The markdown subset** the web app renders: `**bold**`, `*italic*` or `_italic_`, `` `code` ``, `[text](url)`,
   bulleted (`- `, `* `) and numbered (`1. `) lists, paragraphs and line breaks, and mentions. Anything else (headings,
   tables, images, quotes, raw HTML) is shown as the text it is.
@@ -112,17 +113,23 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
   who may not read the record) is refused with one answer that names nobody, 422 `mention_refused` "Ada orang yang
   disebut yang tidak bisa membuka <record> atau tidak ada di tim ini. Pilih orang dari daftar saat mengetik @." The
   comment is not saved. A member who may not read the record is never in the caller's picker for it, so naming them
-  would tell the caller something they could not see; nobody learns whether a user exists elsewhere.
+  would tell the caller something they could not see; nobody learns whether a user exists elsewhere. Every id is
+  checked before the answer, and an id that is no member gets a read check of the same kind (the caller's own), so a
+  refusal takes about as long whatever the reason.
 - **No role or everyone mentions.** `@semua` or a role would tell many people at once and bypass the per-person read
   check that makes a mention safe; a flow's `notify` step (0066) is the tool for telling a role.
 - **Told once per comment.** `notified` holds every member a notice about the comment was written for; it only grows.
   A write tells the mentioned members not in it (and never the author); removing a mention and adding it back tells
   nobody again and takes no notice slot.
-- **Rate limits** (counted in notices sent, i.e. the `notified` sets of comments created in the last hour, tombstones
-  included, so neither an edit nor a delete resets them):
+- **Rate limits** are counted in notices sent, by send time, in a ledger the comment and the record do not own:
+  `rk_mention_sends (org_id, author, author_kind, at)`, one row per mention notice written, in the same transaction,
+  RLS per org, pruned after a day with the other notice chores. Neither an edit, nor deleting the comment, nor deleting
+  the record (which removes its comments) resets them, and a notice sent by an edit counts from the moment it was sent:
   - at most 50 per author per rolling hour (429 `mention_rate`);
+  - at most 10 per author per minute: one member's share of the organisation's mention budget (below), so one member
+    never uses up everyone's (429 `mention_rate`, "Tunggu sebentar");
   - at most 5 per organisation per rolling hour for the assistant's comments (429 `mention_rate`), on top of the
-    author's 50;
+    author's limits;
   - each count runs under a transaction-level advisory lock (per author; per organisation for the assistant;
     contract 0040 allows no session locks), so concurrent writes are counted one after another.
 - **The notice.** Each member to tell gets one notice of the built-in kind `kernel.comment.mentioned` through 0066:
@@ -138,13 +145,15 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
     so for this kind like any other.
 - **The assistant's mentions** (author kind `assistant`) are inbox only: never mailed, whatever the recipient chose,
   and never posted to the host (which would mail them). The title says so: "Asisten (atas nama <author>) menyebutmu di
-  <record>", and every address in the excerpt (`scheme://…`, `www.…`, `mailto:…`) becomes "[tautan]". Text the
+  <record>", and every address in the excerpt (`scheme://…`, `www.…`, `mailto:…`, a bare domain such as
+  `contoh.com/masuk`) becomes "[tautan]". Text the
   assistant reads (a customer's note, a received mail) can steer it, so its reach is the inbox of people who may
   already open the record, five times an hour. The MCP layer has no confirm step to borrow (only `rangka_approve`
   needs a person, and it decides, it does not confirm); a later contract may turn an assistant's mention into a
   proposal the person confirms.
 - **A budget of their own.** Mention notices count against a per-organisation budget of 30 per minute, separate from
-  the 60 of every other notice (0066 §3 as amended): a mention flood never drops an approval request. Past the budget
+  the 60 of every other notice (0066 §3 as amended), and exact under concurrency: a mention flood never drops an
+  approval request, and with each member held to 10 a minute it takes three members to fill it. Past the budget
   the mention is dropped and counted (`notice.dropped`); the member is not added to `notified`, so a later edit can
   still tell them.
 - 0066 §4.1 said "No tool can create a notice". A mention in `rangka_comment_add` (§8) is the one way an MCP call

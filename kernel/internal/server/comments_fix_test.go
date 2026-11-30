@@ -59,15 +59,25 @@ func TestCommentMentionsNeverHangThePool(t *testing.T) {
 				os.WriteFile(p, []byte(strings.Replace(string(b), "pool: 10", fmt.Sprintf("pool: %d", pool), 1)), 0o644)
 			})
 			mgrID := userID(t, e, "manager@kopisenja.id")
+			advance := clock(e)
 			for _, n := range []int{pool, 2*pool + 1} {
+				advance(61 * time.Second) // a fresh minute: each batch starts with the author's whole share
 				bodies := []string{}
 				for i := 0; i < n; i++ {
 					bodies = append(bodies, fmt.Sprintf("%s cek %d/%d", mention(mgrID, "m"), i, n))
 				}
+				created := 0
 				for i, st := range postAll(t, rep, bodies, 60*time.Second) {
-					if st != 201 {
+					switch st {
+					case 201:
+						created++
+					case 429: // past the author's share of the mention budget this minute: refused fast, which is the point
+					default:
 						t.Fatalf("post %d of %d: %d", i, n, st)
 					}
+				}
+				if created == 0 {
+					t.Fatalf("none of %d posts was created", n)
 				}
 			}
 			// and the kernel still answers
@@ -97,8 +107,7 @@ func TestCommentMentionToggleTellsOnce(t *testing.T) {
 	}
 	// the hourly limit counts what was sent: 49 + the 1 above = 50; one more member on a new comment is refused, the
 	// member already told on this comment is not counted again
-	if _, err := e.s.DB.Exec(context.Background(), `insert into rk_comments (id, org_id, model, record, author, body, notified, created_at)
-		values ('cmt_sent', 'kopi-senja', 'deal', 'DEAL-00011', 'rep@kopisenja.id', 'x', array_fill(1::bigint, array[49]), $1)`, fixedNow()); err != nil {
+	if err := prefillSends(context.Background(), e, "rep@kopisenja.id", 49); err != nil {
 		t.Fatal(err)
 	}
 	if r := rep.do("POST", dealPath, map[string]any{"body": mention(ownerID, "o")}); r.Status != 429 || get(r.JSON, "error", "code") != "mention_rate" {
@@ -110,17 +119,39 @@ func TestCommentMentionToggleTellsOnce(t *testing.T) {
 	}
 }
 
-// M2: mentions have a budget of their own: a flood of mentions past it is dropped, and an approval in the same minute
-// still reaches its approvers.
+// M2 and N2: mentions have a budget of their own, counted exactly under concurrency: 32 mention comments from four
+// members at once (8 each, within each member's share of 10 a minute) keep exactly 30 and drop 2, recorded as one drop
+// row with its count; an approval in the same minute still reaches its approvers.
 func TestApprovalsDeliverDuringMentionFlood(t *testing.T) {
-	e, _, mgr, rep, _ := approvalEnv(t, nil)
-	mgrID := userID(t, e, "manager@kopisenja.id")
-	for i := 0; i < 31; i++ {
-		rep.must(201, "POST", dealPath, map[string]any{"body": fmt.Sprintf("%s banjir %d", mention(mgrID, "m"), i)})
+	e, owner, mgr, rep, rep2 := approvalEnv(t, nil)
+	mgrID, ownerID := userID(t, e, "manager@kopisenja.id"), userID(t, e, "ceo@saga.co.id")
+	inv := owner.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
+		"items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}}).JSON["name"].(string)
+	path := "/api/v1/r/sales_invoice/" + inv + "/comments"
+	type post struct {
+		u    *env
+		body string
 	}
-	if kept, dropped := countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and not dropped"),
-		countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and dropped"); kept != 30 || dropped != 1 {
-		t.Fatalf("mention budget: %d kept, %d dropped", kept, dropped)
+	var posts []post
+	for i := 0; i < 8; i++ {
+		posts = append(posts, post{owner, fmt.Sprintf("%s a%d", mention(mgrID, "m"), i)}, post{mgr, fmt.Sprintf("%s b%d", mention(ownerID, "o"), i)},
+			post{rep, fmt.Sprintf("%s c%d", mention(mgrID, "m"), i)}, post{rep2, fmt.Sprintf("%s d%d", mention(mgrID, "m"), i)})
+	}
+	var wg sync.WaitGroup
+	for _, p := range posts {
+		wg.Add(1)
+		go func(p post) {
+			defer wg.Done()
+			if r := p.u.do("POST", path, map[string]any{"body": p.body}); r.Status != 201 {
+				t.Errorf("post: %d %s", r.Status, r.Body)
+			}
+		}(p)
+	}
+	wg.Wait()
+	if kept, dropped, rows := countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and not dropped"),
+		countQ(t, e, "select coalesce(sum(n), 0)::bigint from rk_notice_slots where budget = 'mention' and dropped"),
+		countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and dropped"); kept != 30 || dropped != 2 || rows != 1 {
+		t.Fatalf("mention budget: %d kept, %d dropped in %d rows; want 30, 2, 1", kept, dropped, rows)
 	}
 	draft := rep.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
 		"items": []any{map[string]any{"item": "BRG-0044", "qty": 4}}}).JSON["name"].(string)
@@ -133,14 +164,61 @@ func TestApprovalsDeliverDuringMentionFlood(t *testing.T) {
 	if !found {
 		t.Fatalf("the approval request was crowded out by mentions (%d notices)", len(items))
 	}
-	// the dropped mention is audited once the minute has passed
+	// the dropped mentions are audited once the minute has passed
 	advance := clock(e)
 	advance(2 * time.Minute)
 	if err := flushDropped(e); err != nil {
 		t.Fatal(err)
 	}
-	if n := countQ(t, e, "select count(*) from rk_audit where kind = 'notice.dropped' and data->'kinds'->>'kernel.comment.mentioned' = '1'"); n != 1 {
+	if n := countQ(t, e, "select count(*) from rk_audit where kind = 'notice.dropped' and data->'kinds'->>'kernel.comment.mentioned' = '2'"); n != 1 {
 		t.Fatalf("notice.dropped audits: %d", n)
+	}
+}
+
+// N1: the limits count sends by time in a ledger the record's delete does not touch. Commenting with a mention on a
+// draft and deleting the draft, again and again, still stops at 50 an hour; and an author gets at most 10 a minute.
+func TestMentionLimitSurvivesRecordDelete(t *testing.T) {
+	e, _, _, rep, _ := approvalEnv(t, nil)
+	advance := clock(e)
+	mgrID := userID(t, e, "manager@kopisenja.id")
+	cycle := func(i int) *resp {
+		d := rep.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
+			"items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}}).JSON["name"].(string)
+		r := rep.do("POST", "/api/v1/r/sales_invoice/"+d+"/comments", map[string]any{"body": fmt.Sprintf("%s cek %d", mention(mgrID, "m"), i)})
+		rep.must(204, "DELETE", "/api/v1/r/sales_invoice/"+d, nil)
+		return r
+	}
+	// within one minute: the 11th is past the author's share
+	for i := 0; i < 10; i++ {
+		if r := cycle(i); r.Status != 201 {
+			t.Fatalf("cycle %d: %d %s", i, r.Status, r.Body)
+		}
+	}
+	if r := cycle(10); r.Status != 429 || !strings.Contains(get(r.JSON, "error", "message").(string), "semenit") {
+		t.Fatalf("11th mention in a minute: %d %s", r.Status, r.Body)
+	}
+	// across minutes: 50 an hour, though every comment went with its draft
+	for i := 10; i < 50; i++ {
+		if i%10 == 0 {
+			advance(61 * time.Second)
+		}
+		if r := cycle(i); r.Status != 201 {
+			t.Fatalf("cycle %d: %d %s", i, r.Status, r.Body)
+		}
+	}
+	advance(61 * time.Second)
+	if r := cycle(50); r.Status != 429 || !strings.Contains(get(r.JSON, "error", "message").(string), "satu jam") {
+		t.Fatalf("51st mention in an hour: %d %s", r.Status, r.Body)
+	}
+	if n := countQ(t, e, "select count(*) from rk_comments where author = 'rep@kopisenja.id'"); n != 0 {
+		t.Fatalf("comments left: %d", n)
+	}
+	if n := countQ(t, e, "select count(*) from rk_mention_sends where author = 'rep@kopisenja.id'"); n != 50 {
+		t.Fatalf("ledger rows: %d", n)
+	}
+	advance(time.Hour)
+	if r := cycle(51); r.Status != 201 {
+		t.Fatalf("an hour later: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -181,8 +259,7 @@ func TestAssistantMentionsInboxOnly(t *testing.T) {
 func TestMentionRateUnderConcurrency(t *testing.T) {
 	e, _, _, rep, _ := approvalEnv(t, nil)
 	mgrID, ownerID := userID(t, e, "manager@kopisenja.id"), userID(t, e, "ceo@saga.co.id")
-	if _, err := e.s.DB.Exec(context.Background(), `insert into rk_comments (id, org_id, model, record, author, body, notified, created_at)
-		values ('cmt_sent', 'kopi-senja', 'deal', 'DEAL-00011', 'rep@kopisenja.id', 'x', array_fill(1::bigint, array[44]), $1)`, fixedNow()); err != nil {
+	if err := prefillSends(context.Background(), e, "rep@kopisenja.id", 44); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -205,7 +282,7 @@ func TestMentionRateUnderConcurrency(t *testing.T) {
 		}(w)
 	}
 	wg.Wait()
-	sent := countQ(t, e, "select coalesce(sum(cardinality(notified)), 0)::bigint from rk_comments where author = 'rep@kopisenja.id'")
+	sent := countQ(t, e, "select count(*) from rk_mention_sends where author = 'rep@kopisenja.id'")
 	if accepted != 3 || sent != 50 {
 		t.Fatalf("accepted %d comments, %d notices counted; want 3 and 50", accepted, sent)
 	}
@@ -238,4 +315,10 @@ func TestCommentPickerPagesAndSizeFirst(t *testing.T) {
 	if r := rep.do("POST", dealPath, map[string]any{"body": long}); r.Status != 422 || get(r.JSON, "errors", 0, "code") != "too_long" {
 		t.Fatalf("oversize body: %d %s", r.Status, r.Body)
 	}
+}
+
+// prefillSends writes n rows of the send ledger for author half an hour ago: inside the hourly window, outside the
+// current minute's share.
+func prefillSends(ctx context.Context, e *env, author string, n int) error {
+	return store.RecordMentionSends(ctx, e.s.DB, "kopi-senja", author, "user", n, fixedNow().Add(-30*time.Minute))
 }

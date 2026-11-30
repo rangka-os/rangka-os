@@ -1680,3 +1680,32 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-cm-foot .rk-btn, .ap-cm-acts .rk-btn, .ap-cm-older { min-height: 40px; }
   .ap-cm-input { font-size: 16px; } /* no zoom on focus in mobile Safari */
 }
+
+/* Linimasa: the record's timeline on the form (timeline.js, contract 0105 §7) */
+.ap-tl { padding: 4px 0 16px; min-width: 0; }
+.ap-tl-list { list-style: none; margin: 0; padding: 0; position: relative; }
+.ap-tl-list::before { content: ""; position: absolute; left: 13px; top: 8px; bottom: 8px; width: 2px; background: var(--line); }
+.ap-tl-item { position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; min-width: 0; }
+.ap-tl-dot { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-pill);
+  background: var(--soft); color: var(--ink-2); box-shadow: 0 0 0 3px var(--surface); }
+.ap-tl-dot .rk-icon, .ap-tl-dot svg { width: 16px; height: 16px; }
+.ap-tl-dot.t-good { background: var(--ok-tint); color: var(--ok); }
+.ap-tl-dot.t-bad { background: var(--bad-tint); color: var(--bad); }
+.ap-tl-dot.t-warn { background: var(--warn-tint); color: var(--warn); }
+.ap-tl-dot.t-info { background: var(--info-tint); color: var(--info); }
+.ap-tl-main { flex: 1 1 auto; min-width: 0; padding-top: 4px; overflow-wrap: anywhere; }
+.ap-tl-head { font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-tl-head b { font-weight: 600; }
+.ap-tl-extra { color: var(--ink-2); }
+.ap-tl-void { display: inline-block; margin-left: 6px; font: 500 12px/18px var(--font-sans); color: var(--muted); background: var(--soft); border-radius: var(--r-pill); padding: 0 8px; }
+.ap-tl-text { margin: 4px 0 0; font: 400 14px/20px var(--font-sans); color: var(--ink-2); }
+.ap-tl-text p { margin: 2px 0 0; }
+.ap-tl-main .ap-cm-body { margin-top: 4px; }
+.ap-tl-main .ap-hist-lines { margin-top: 6px; }
+.ap-tl-item.is-new .ap-tl-main { animation: ap-tl-new 2.4s ease-out 1; border-radius: var(--r-sm); }
+@keyframes ap-tl-new { from { background: var(--info-tint); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .ap-tl-item.is-new .ap-tl-main { animation: none; } }
+@media (max-width: 600px) {
+  .ap-tl-head { font-size: 15px; line-height: 22px; }
+  .ap-tl-item { gap: 10px; }
+}

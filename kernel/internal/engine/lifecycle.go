@@ -1049,7 +1049,7 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := o.runHooks(m, rec, m.OnSubmit); err != nil {
 		return nil, err
 	}
-	if err := o.event(m, rec, "submitted"); err != nil {
+	if err := o.eventWas(m, rec, "submitted", name); err != nil { // was: a viewer of the draft follows it (contract 0105 §5)
 		return nil, err
 	}
 	if err := o.automations(m, rec, rec, "submitted"); err != nil {

@@ -129,6 +129,20 @@ test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with 
   assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
 });
 
+test("withRecordTabs: Linimasa then Riwayat after the form's tabs, each only when on (contracts 0105 §7, 0101 §9)", () => {
+  const A = load();
+  const layout = [{ section: "A", fields: ["a"] }, { section: "B", fields: ["b"] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, { timeline: true, history: true })), [
+    { value: "Rincian", label: "Rincian", sections: [0, 1] },
+    { value: "__linimasa", label: "Linimasa", sections: [] },
+    { value: "__riwayat", label: "Riwayat", sections: [] }
+  ]);
+  const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs(own, layout, { timeline: true })).map((t) => t.label), ["Rincian", "Barang", "Linimasa"], "an untracked model: Linimasa alone");
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, {})), [], "a new record: no tabs added");
+  assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
+});
+
 test("formTabs: a section's tab carries to the sections after it; untabbed sections before any tab go to Rincian", () => {
   const A = load();
   assert.deepStrictEqual(plain(A.formTabs([{ section: "A", fields: [] }, { section: "B", fields: [] }])), [], "no tab → no tabs");

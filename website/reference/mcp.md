@@ -25,6 +25,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_skill_file` | `name`, `path` | One file of a skill: `{name, path, text}` |
 | `rangka_approvals_list` | `state?` (`pending`, `approved`, `rejected`, `void`), `model?`, `name?` | Document approval requests, newest first, each with `can_decide` |
 | `rangka_notices` | `unread?` | The caller's own inbox of kernel notices (contract 0066), newest 50, and the unread count. No tool creates a notice except a mention in `rangka_comment_add` |
+| `rangka_record_timeline` | `model`, `name`, `limit?`, `before?` | Everything that happened to the record, newest first (contract 0105), as `GET /r/{model}/{name}/timeline`: versions, status changes, comments, approvals, attachments and the caller's own notices |
 | `rangka_comments` | `model`, `name`, `before?` | The record's newest 50 comments (contract 0103), as `GET /r/{model}/{name}/comments`. Needs read permission on the record |
 | `rangka_comment_add` | `model`, `name`, `body` | Adds a comment, as `POST …/comments`; a mention `@[Name](user:<id>)` of a member who may not read the record is refused, and each mentioned member gets a notice. From the embedded assistant the comment's `author.kind` is `assistant` |
 | `rangka_approve` | `id`, `decision` (`approve` or `reject`), `reason?` (needed to reject) | Decides a document approval. A person's browser session only: agent and API-token callers get `human_required` |

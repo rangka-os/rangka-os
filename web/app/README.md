@@ -128,6 +128,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `timeline.js` | The form's Linimasa tab: versions, status changes, comments, approvals, attachments and the viewer's own notices in one list, live from the event stream (contract 0105) |
 | `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
 | `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |

@@ -2716,6 +2716,62 @@ def test_reject_needs_reason(page, ctx):
     assert rec["docstatus"] == 0, "still a draft"
 
 
+def test_timeline_live_approval(page, ctx):
+    """Contract 0105 at the person's width: the sales rep watches a held invoice's Linimasa tab; the manager approves it
+    in another browser session; without a reload the rep's tab follows the draft to its number and shows the decision,
+    the submit and the request, newest first. The page never scrolls sideways."""
+    if approvals_mocked(page, ctx):
+        return  # the live update needs the kernel's event stream
+    sales = Http(ctx.base).login(*SALES)
+    st, draft = sales.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0031", "outlet": "OUT-01", "items": [{"item": "BRG-0210", "qty": 1}]})
+    assert st == 201, f"create draft as sales: {st} {draft}"
+    name = draft["name"]
+    st, held = sales.call("POST", "/api/v1/r/sales_invoice/" + urllib.parse.quote(name) + "/submit", {"force": True})
+    assert st == 202, f"held submit: {st} {held}"
+    # the draft name is gone once the submit numbers it: a reload in flight then may answer 404
+    ctx.allow_http(404, r"/api/v1/r/sales_invoice/" + re.escape(urllib.parse.quote(name)) + r"(/[a-z]+)?(\?.*)?$")
+
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name), who=SALES)
+    wait_form(page)
+    page.get_by_role("tab", name="Linimasa").click()
+    tl = main_area(page).locator(".ap-tl")
+    req = tl.locator(".ap-tl-item[data-kind=approval]", has_text="meminta persetujuan")
+    req.wait_for(timeout=10000)
+    assert "Persetujuan manajer" in req.inner_text(), req.inner_text()
+    assert tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui").count() == 0
+    shot(page, ctx, "timeline-held")
+    page.evaluate("() => { window.__tlSame = 1; }")  # gone if the page reloads
+
+    # the manager, in another browser session, approves from the inbox
+    other = page.context.browser.new_context(viewport=page.viewport_size, locale="id-ID")
+    try:
+        p2 = other.new_page()
+        # the tours count as seen: a first visit's tour would cover the inbox
+        p2.route("**/api/v1/onboarding/tours", lambda r: _json(r, 200, TOURS_SEEN) if r.request.method == "GET" else r.continue_())
+        p2.goto(ctx.base + "/app/")
+        sign_in_as(p2, ctx, MANAGER, "#/approvals")
+        wait_inbox(p2)
+        decide_scope(p2, name).get_by_role("button", name="Setujui").click()
+        inbox_row(p2, name).wait_for(state="detached", timeout=10000)
+    finally:
+        other.close()
+
+    # live in the rep's session: the tab follows the number and the decision arrives, no reload
+    page.wait_for_function("() => /^#\\/r\\/sales_invoice\\/INV-\\d{4}-\\d{5}$/.test(location.hash)", timeout=15000)
+    done = tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui")
+    done.wait_for(timeout=15000)
+    assert MANAGER[0] in done.inner_text() and "Persetujuan manajer" in done.inner_text(), done.inner_text()
+    assert page.evaluate("() => window.__tlSame === 1"), "the entry came without a page reload"
+    tl.locator(".ap-tl-item[data-kind=status]", has_text="mengajukan dokumen ini").wait_for(timeout=10000)
+    kinds = tl.locator(".ap-tl-item").evaluate_all("els => els.map(e => e.dataset.id)")
+    number = page.evaluate("location.hash").rsplit("/", 1)[-1]
+    _, body = sales.call("GET", "/api/v1/r/sales_invoice/" + number + "/timeline")
+    assert kinds[:3] == [x["id"] for x in body["data"]][:3], f"the tab shows the kernel's order: {kinds} vs {body['data']}"
+    assert any(x["kind"] == "notice" and x["notice"]["kind"] == "kernel.approval.decided" for x in body["data"]), "the rep's own decided notice is there"
+    shot(page, ctx, "timeline-live")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+
+
 def test_cancel_needs_approval(page, ctx):
     """A held cancel (202 {approval, record}) keeps the submitted invoice as it is and shows the waiting banner."""
     approvals_mocked(page, ctx)

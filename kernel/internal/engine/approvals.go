@@ -361,7 +361,7 @@ func (o *op) hold(m *meta.Model, rec store.Record, snapshot, verb string, args m
 		roles := append([]string{}, a.Roles...)
 		ap := store.Approval{Org: a.Org, Model: m.Name, Name: name, Verb: verb, Policy: p.Name, Label: label, Approvers: approvers,
 			State: "pending", Snapshot: snapshot, Args: args, RequestedBy: a.ID,
-			Requester: a.requesterArgs(roles)}
+			Requester: a.requesterArgs(roles), RID: str(rec[store.RIDKey])} // the timeline's key (contract 0105 §2)
 		if CanDecide(a, &ap) {
 			now := o.e.Now()
 			ap.State, ap.DecidedBy, ap.DecidedAt = "approved", a.ID, &now

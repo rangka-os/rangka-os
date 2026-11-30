@@ -273,7 +273,7 @@ var errUnknownTool = errors.New("unknown tool")
 // assistantTools are the tools the embedded assistant (auth Via ai) may call: read, and propose change sets
 // up to preview. Anything else, rangka_approve included, is a JSON-RPC error with data.code ai_forbidden.
 var assistantTools = map[string]bool{
-	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_links": true, "rangka_trash": true, "rangka_dashboard": true,
+	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_links": true, "rangka_trash": true, "rangka_record_timeline": true, "rangka_dashboard": true,
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
@@ -313,6 +313,8 @@ func tools() []any {
 		map[string]any{"name": "rangka_trash", "title": "Sampah (deleted records)", "description": "Deleted records waiting in Sampah, the restore bin (contract 0104): who deleted each and when, and when it is purged. With model and uid: that entry with its record (fields hidden from the caller left out) and file names. Only entries the caller could have read are listed. Restoring and purging are done by a person in the app.", "inputSchema": obj(map[string]any{
 			"model": strp("model name (filter, or with uid: the entry's model)"), "q": strp("search the record name or title"), "uid": strp("the entry's uid from the list"),
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}), "annotations": ro},
+		map[string]any{"name": "rangka_record_timeline", "title": "Record timeline", "description": "Everything that happened to a record, newest first, in one list (contract 0105): versions and status changes (fields hidden from the caller left out), comments, approval requests and decisions, attachments, and the caller's own notices about it. Each entry has kind (version, status, comment, approval, attachment, notice) and that payload. Page with before = the next of the previous answer; a page can hold fewer than limit entries and still have next.", "inputSchema": obj(map[string]any{
+			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_system_status", "title": "System status", "description": "Kernel version, capabilities (db, cache, queue, scheduler, realtime …), apps and counts.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_changeset_propose", "title": "Propose a change set", "description": "Propose metadata changes. ops: [{op: create|replace|patch|delete, path: modules/<module>/models/<m>.rk | apps/<app>/app.rk | system.rk | config.rk | themes/<t>.rk | …, content: full .rk text (create/replace), patch: RFC 6902 list (patch)}]. Returns the change set with layers and risk; a person must approve it.",
@@ -423,6 +425,8 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			return nil, err
 		}
 		return e.TrashList(ctx, c.Actor, engine.TrashQuery{Model: sarg(args, "model"), Q: sarg(args, "q"), Before: before, Limit: iarg(args, "limit")})
+	case "rangka_record_timeline":
+		return e.Timeline(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.TimelineOpts{Limit: iarg(args, "limit"), Before: sarg(args, "before"), User: c.UserID})
 	case "rangka_dashboard":
 		d, _, err := e.Dashboard(ctx, c.Actor, sarg(args, "name"), iarg(args, "period"))
 		return d, err

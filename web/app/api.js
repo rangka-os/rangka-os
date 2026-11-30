@@ -478,6 +478,13 @@
     api.purgeTrash = function (model, uid) { return json("DELETE", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
     /** Kosongkan Sampah (the owner): every entry, or one model's; entries [{model, uid}] purges a selection instead. */
     api.purgeTrashMany = function (o) { return json("POST", "/api/v1/trash/purge", o || { all: true }); };
+    /* ----- record timeline (contract 0105 §4): newest first; before is the next of the previous page */
+    api.timeline = function (model, name, before, limit) {
+      var q = [];
+      if (before) q.push("before=" + enc(before));
+      if (limit) q.push("limit=" + enc(limit));
+      return json("GET", wrec(model, name) + "/timeline" + (q.length ? "?" + q.join("&") : ""));
+    };
 
     /* ----- attachments */
     api.attachments = function (model, name) {

@@ -420,6 +420,11 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 }
 
 func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
+	return o.eventWas(m, rec, opName, "")
+}
+
+// eventWas is event for a write that renamed the record from was ("" when it kept its name).
+func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error {
 	o.touched[m.Name] = true
 	if o.first == "" {
 		o.first = m.Name + "/" + fmt.Sprint(rec["name"])
@@ -428,6 +433,9 @@ func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
 		o.primary = m.Name + "/" + fmt.Sprint(rec["name"])
 	}
 	ev := store.Event{Type: "record", Org: o.actor.Org, Model: m.Name, Name: fmt.Sprint(rec["name"]), Op: opName}
+	if was != ev.Name {
+		ev.Was = was
+	}
 	if m.IsSubmittable {
 		d := toInt(rec["docstatus"])
 		ev.Docstatus = &d

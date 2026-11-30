@@ -162,8 +162,8 @@ func TestPurgeAuditFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// "zero" is unset: the 365 default keeps everything
-	for org, want := range map[string]int64{"five": 4, "negative": 4, "twentynine": 4, "zero": 7} {
+	// "zero" is unset and "negative" counts as unset (the schema refuses it): the 365 default keeps everything
+	for org, want := range map[string]int64{"five": 4, "negative": 7, "twentynine": 4, "zero": 7} {
 		if n := auditCount(t, db, org, ""); n != want {
 			t.Errorf("%s keeps %d rows, want %d (report %+v)", org, n, want, rep)
 		}

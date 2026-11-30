@@ -1963,6 +1963,38 @@ def test_cancel_amend(page, ctx):
     wait_form(page)
 
 
+def test_trash_delete_and_restore(page, ctx):
+    """Contract 0104: Hapus on the form moves a draft to Sampah with its rows; Sampah lists it and Pulihkan brings it back
+    under its own name."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    name = rec["name"]
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name))
+    wait_form(page)
+    more_item(page, "Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    assert "Sampah" in dlg.inner_text(), f"the prompt says where the record goes: {dlg.inner_text()}"
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
+    assert h.call("GET", "/api/v1/r/sales_invoice/" + name)[0] == 404, "deleted on the server"
+    assert page.locator('[data-nav="sampah"]').count() > 0, "the sidebar has Sampah"  # in the drawer on a phone
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    row = main_area(page).locator(".ap-trash-list li", has_text=name)
+    row.wait_for(timeout=10000)
+    assert "Terhapus permanen dalam" in row.inner_text(), f"days left on the row: {row.inner_text()}"
+    row.get_by_role("button", name="Buka").click()
+    main_area(page).locator(".ap-trash-sec h2", has_text="1 baris").wait_for(timeout=10000)
+    page.get_by_role("button", name="Pulihkan").click()
+    page.wait_for_function("(n) => location.hash === '#/r/sales_invoice/' + encodeURIComponent(n)", arg=name, timeout=10000)
+    wait_form(page)
+    st, back = h.call("GET", "/api/v1/r/sales_invoice/" + name)
+    assert st == 200 and back["docstatus"] == 0 and len(back["items"]) == 1, f"restored on the server: {st} {back}"
+    st, l = h.call("GET", "/api/v1/trash?model=sales_invoice&q=" + urllib.parse.quote(name))
+    assert st == 200 and not [x for x in l["data"] if x["name"] == name], f"left Sampah: {l}"
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []

@@ -243,13 +243,24 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 			}
 		}
 	}
+	// the receipt's head (contract 0058 §8): the org's letterhead as module pos's HTML receipt prints it (legal name,
+	// address, phone, NPWP), text only; a logo path, bank accounts and signatory stay on the server
+	header := map[string]any{}
+	if lh := s.Engine.Reg().Letterhead(d.Org); lh != nil {
+		for _, k := range []string{"legal_name", "address", "phone", "npwp"} {
+			if v := str(lh[k]); v != "" {
+				header[k] = v
+			}
+		}
+	}
 	body := map[string]any{
-		"naming":    naming,
-		"outlet":    outlet,
-		"device":    map[string]any{"id": d.ID, "code": d.Code},
-		"screens":   p.screens,
-		"data_sets": p.sets,
-		"sync":      edgeSync,
+		"receipt_header": header,
+		"naming":         naming,
+		"outlet":         outlet,
+		"device":         map[string]any{"id": d.ID, "code": d.Code},
+		"screens":        p.screens,
+		"data_sets":      p.sets,
+		"sync":           edgeSync,
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

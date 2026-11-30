@@ -31,6 +31,22 @@ test("escpos: odd values print as rangka-edge prints them (tie rounding, invalid
   assert.strictEqual(E.number("12abc"), "0");
 });
 
+test("escpos: the full F&B receipt (options, service charge, PBJT, rounding, cashier, time, table) is byte for byte rangka-edge's", () => {
+  const E = load().escpos;
+  assert.strictEqual(hex(E.receipt(FIX.fnb_job, 32)), FIX.fnb32);
+  assert.strictEqual(hex(E.receipt(FIX.fnb_job, 48)), FIX.fnb48);
+  assert.strictEqual(hex(E.receipt(FIX.hard_job, 32)), FIX.hard32, "long names, emoji and CJK, gifts, promos, split payments, a copy");
+  assert.strictEqual(hex(E.receipt(FIX.due0_job, 32)), FIX.due032, "paid by deposit: no cash line; time and table given by the caller");
+});
+
+test("escpos: emoji are dropped with their space, clock read as written", () => {
+  const E = load().escpos;
+  assert.deepStrictEqual(["Nasi \u{1F35A} goreng", "\u{1F36E} Puding karamel \u{1F36E}", "Kopi \u2615\uFE0F susu", "Ramen \u62C9\u9EBA"].map((x) => E.clean(x)),
+    ["Nasi goreng", "Puding karamel", "Kopi susu", "Ramen ??"]);
+  assert.deepStrictEqual(["2026-11-30T12:41:05+07:00", "2026-11-30 07:05:00", "2026-11-30T24:00:00Z", "2026-02-30T10:00:00Z", "2026-11-30"].map((x) => E.clockOf(x)),
+    ["12.41", "07.05", "", "", ""]);
+});
+
 test("drawer: cash only, once per receipt on the device, never a copy, a void or the browser dialog", () => {
   const P = load().printerPure;
   const s = { drawer: true, transport: "serial" };
@@ -75,7 +91,7 @@ test("escpos: the drawer kick only for a paid first print; a void prints BATAL",
 
 test("escpos: clean, wrap and money words", () => {
   const E = load().escpos;
-  assert.strictEqual(E.clean("Crème brûlée\t— ok ☕"), "Creme brulee - ok ?");
+  assert.strictEqual(E.clean("Crème brûlée\t— ok ☕"), "Creme brulee - ok");
   assert.deepStrictEqual(plain(E.wrap("satu dua tiga empat", 9)), ["satu dua", "tiga", "empat"]);
   assert.strictEqual(E.rupiah(6372.5), "Rp 6.373");
   assert.strictEqual(E.rupiah(-1500), "-Rp 1.500");

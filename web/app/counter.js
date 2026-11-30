@@ -927,16 +927,21 @@
         }
         var dt = doc.total, dc = doc.change;
         setDone({ name: name, total: dt && rec[dt] != null ? Number(rec[dt]) : total, change: dc && rec[dc] != null ? Number(rec[dc]) : null,
-          estimate: false, queued: !ev || ev.state === "queued", approval: false, doc: rec });
+          estimate: false, queued: !ev || ev.state === "queued", approval: false, doc: rec,
+          at: ("0" + at.getHours()).slice(-2) + "." + ("0" + at.getMinutes()).slice(-2), table: (bill && bill.title) || "" });
         loadBalances();
         setCart([]); setCustomer(""); setCheckout({}); setCheckoutOpen(false); setPay(null);
         if (!ev || ev.state === "queued") ctx.toast("info", "Tersimpan di perangkat", name + " dikirim saat koneksi kembali.");
       }).then(null, fail);
     }
-    /* the receipt of a sale made on this device, printed from the device's own record (contract 0058 §8) */
-    function printLocal(rec) {
-      var cfg = (dev && dev.data && dev.data.config) || {};
-      RA.printer.print({ doc: rec, model: doc.model, outlet_name: (cfg.outlet && cfg.outlet.name) || "" }, { actor: dev && dev.actor && dev.actor.user })
+    /* the receipt of a sale made on this device, printed from the device's own record (contract 0058 §8): the org's
+       letterhead from the pulled config, the unlocked cashier, the sale's local time and its table's name */
+    function printLocal(rec, d) {
+      var cfg = (dev && dev.data && dev.data.config) || {}, lh = cfg.receipt_header || {};
+      RA.printer.print({ doc: rec, model: doc.model, outlet_name: (cfg.outlet && cfg.outlet.name) || "",
+        header: { name: lh.legal_name || "", address: lh.address || "", phone: lh.phone || "", npwp: lh.npwp || "" },
+        cashier: (dev && dev.actor && dev.actor.name) || "", time: (d && d.at) || "", table: (d && d.table) || "" },
+        { actor: dev && dev.actor && dev.actor.user })
         .then(null, function (e) { ctx.toast("bad", "Struk belum tercetak", (e && e.message) || ""); });
     }
     function newSale() { setDone(null); setSheet(false); if (tbl) { backToMap(); return; } if (searchRef.current) searchRef.current.focus(); }
@@ -1230,7 +1235,7 @@
       h("p", null, done.doc ? done.name + " · " + rp(done.total) + (done.queued ? " · dikirim saat koneksi kembali" : "")
         : done.queued ? "Akan dikirim saat koneksi kembali; struk bisa dicetak setelah terkirim." : (done.name || "") + " · " + rp(done.total) + (done.approval ? " · menunggu persetujuan" : "")),
       h("div", { className: "ap-counter-row" },
-        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc); } }, "Cetak struk")
+        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc, done); } }, "Cetak struk")
           : c.print && done.name && !done.queued ? h(R.Button, { icon: "print", onClick: function () { printRecord(ctx.api, doc.model, done.name, c.print); } }, "Cetak struk") : null,
         h(R.Button, { variant: "primary", onClick: newSale }, "Pesanan baru"))) : null;
 

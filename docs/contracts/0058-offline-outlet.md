@@ -243,6 +243,15 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   never for a copy, a void, card, transfer, e-wallet or QRIS.
   Each try queues `print.done` or `print.failed` on a paired device. No transport has been certified on real
   hardware yet: the spike (Work row 0) waits for the pilot printers.
+- **Receipt content (F&B pilot G1, G2).** The thermal receipt adds up like module pos's HTML `pos_receipt`: options and
+  promos under each line, subtotal, bill promo, member and points discounts, bill discount, service charge, PBJT,
+  rounding, TOTAL, deposit, split payments, change. The print job carries `cashier` (the unlocked person's name),
+  `time` (the sale's local "HH.MM" on the device; else the wall clock written in `sold_at`) and `table` (the table's
+  name; else the link value). `/edge/config` carries `receipt_header` (the org letterhead's `legal_name`, `address`,
+  `phone`, `npwp`; never the logo path, bank accounts or signatory) so a device receipt has the same head as the
+  browser's. Emoji in names are dropped (escpos.Clean). Checked on paper on a Panda PRJ-58B (Rongta RPP210A) over USB;
+  over macOS Bluetooth serial a write to a printer that is off still "succeeds", so `print.done` there is not proof of
+  paper (pilot finding F-P1).
 - **Not wired yet (slice a).** Superseded by the slice b notes below.
 
 ## Implementation notes (paired counter, rangka-os#262 slice b)

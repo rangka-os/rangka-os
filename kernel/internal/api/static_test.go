@@ -49,3 +49,60 @@ func TestStaticPWAHeaders(t *testing.T) {
 		}
 	}
 }
+
+// A deployment's brand directory replaces the installable app's manifest and icons, and nothing else.
+func TestStaticBrandDir(t *testing.T) {
+	web, brand := t.TempDir(), t.TempDir()
+	write := func(root, rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(web, "app/index.html", "<!doctype html><title>Rangka</title>")
+	write(web, "app/manifest.webmanifest", `{"name":"Rangka"}`)
+	write(web, "app/icons/icon-192.png", "rangka-icon")
+	write(web, "app/icons/favicon.svg", "rangka-svg")
+	write(web, "app/app.css", "body{}")
+	write(brand, "manifest.webmanifest", `{"name":"Zafdoz"}`)
+	write(brand, "icons/icon-192.png", "zafdoz-icon")
+	write(brand, "app.css", "brand-must-not-win")
+	write(brand, "secret.txt", "never")
+	if err := os.MkdirAll(filepath.Join(brand, "icons", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(s *Server, p string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.static().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		return rec
+	}
+	s := &Server{WebDir: web, BrandDir: brand}
+	cases := []struct{ path, body string }{
+		{"/app/manifest.webmanifest", `{"name":"Zafdoz"}`}, // from the brand
+		{"/app/icons/icon-192.png", "zafdoz-icon"},         // from the brand
+		{"/app/icons/favicon.svg", "rangka-svg"},           // not in the brand: the bundled one
+		{"/app/app.css", "body{}"},                         // only the manifest and icons are replaceable
+	}
+	for _, c := range cases {
+		rec := get(s, c.path)
+		if rec.Code != http.StatusOK || rec.Body.String() != c.body {
+			t.Errorf("%s: %d %q, want %q", c.path, rec.Code, rec.Body.String(), c.body)
+		}
+	}
+	if got := get(s, "/app/manifest.webmanifest").Header(); got.Get("Content-Type") != "application/manifest+json" || got.Get("Cache-Control") != "no-cache" {
+		t.Errorf("brand manifest headers: %v", got)
+	}
+	for _, p := range []string{"/app/secret.txt", "/app/icons/../secret.txt", "/app/icons/dir", "/app/icons/"} {
+		if body := get(s, p).Body.String(); body == "never" {
+			t.Errorf("%s served a brand file outside manifest and icons", p)
+		}
+	}
+	if body := get(&Server{WebDir: web}, "/app/manifest.webmanifest").Body.String(); body != `{"name":"Rangka"}` {
+		t.Errorf("no brand dir: %q", body)
+	}
+}

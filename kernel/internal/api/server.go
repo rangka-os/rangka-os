@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ type Server struct {
 	Changes      *changeset.Service
 	Imports      *imports.Service
 	WebDir       string              // rangka-os/web, served at /
+	BrandDir     string              // installable-app brand files over web/app (RANGKA_BRAND_DIR); "" = the bundled Rangka ones
 	TemplatesDir string              // rangka-os/templates (theme and layout templates)
 	Org          string              // default organisation
 	Site         string              // site name
@@ -417,6 +419,10 @@ func (s *Server) static() http.Handler {
 			}
 		}
 		staticHeaders(w.Header(), r.URL.Path)
+		if full := s.brandFile(r.URL.Path); full != "" {
+			http.ServeFile(w, r, full)
+			return
+		}
 		if appPage(r.URL.Path) {
 			w.Header().Set("Content-Security-Policy", s.appCSP())
 		}
@@ -439,6 +445,27 @@ func staticHeaders(h http.Header, p string) {
 	case strings.HasSuffix(p, "/") || strings.HasSuffix(p, ".html"):
 		h.Set("Cache-Control", "no-cache")
 	}
+}
+
+// brandFile is the file in BrandDir that replaces path, or "": the installable app's manifest and icons
+// (/app/manifest.webmanifest, /app/icons/*) can come from the deployment, so a hosting provider installs the app on
+// phones under its own name and icon while the bundled files stay Rangka's. Only those paths, only plain files.
+func (s *Server) brandFile(p string) string {
+	if s.BrandDir == "" || strings.Contains(p, "\\") {
+		return ""
+	}
+	rel, ok := strings.CutPrefix(p, "/app/")
+	if !ok || path.Clean("/"+rel) != "/"+rel {
+		return ""
+	}
+	if rel != "manifest.webmanifest" && (!strings.HasPrefix(rel, "icons/") || strings.Count(rel, "/") != 1 || rel == "icons/") {
+		return ""
+	}
+	full := filepath.Join(s.BrandDir, filepath.FromSlash(rel))
+	if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return full
 }
 
 // appPage is a page of the end-user app (/app/ and its .html files), which carries the app's CSP.

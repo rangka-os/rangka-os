@@ -9,6 +9,8 @@
  *                                "accepted" | "dismissed" | "unavailable"
  *   applyUpdate()                tells the waiting worker to take over, then reloads once it does
  *   themeColor(color)            sets <meta name="theme-color"> (the status bar of the installed app)
+ *   name()                       the installed app's name from the manifest (a deployment can brand it, kernel
+ *                                RANGKA_BRAND_DIR); "Rangka" until the manifest is read
  *   push.refresh() / enable() / disable()
  *                                web push for a hosted business (contract 0074 §6). The page is framed by Rangka
  *                                Cloud, which owns the browser permission, the VAPID key and the subscription, so
@@ -22,7 +24,7 @@
  * install), without navigator.serviceWorker (plain HTTP on a LAN address, old browsers), or when the page asks
  * with ?sw=0 (tests, debugging). Everything still works without it, just not installable or offline.
  *
- * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone.
+ * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone, appName.
  */
 (function (global) {
   "use strict";
@@ -64,7 +66,15 @@
     return PUSH_STATES.indexOf(data.state) >= 0 ? data.state : null;
   }
 
-  RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer };
+  /** The name a phone shows under the app's icon: the manifest's short_name, else its name, else "Rangka". */
+  function appName(manifest) {
+    var m = manifest && typeof manifest === "object" ? manifest : {};
+    var n = typeof m.short_name === "string" && m.short_name.trim() ? m.short_name : m.name;
+    return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : "Rangka";
+  }
+
+  RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer,
+    appName: appName };
 
   if (!global.document) return; // loaded by a unit test
 
@@ -75,6 +85,20 @@
   var waiting = null;  // the new worker waiting to take over
   var listeners = { update: null, change: null };
   var reloading = false;
+  var appTitle = "Rangka";
+
+  /** Reads the manifest the page links (the deployment may have branded it) and names the app after it: iOS takes
+   *  the home-screen name from apple-mobile-web-app-title when the person adds the page, not from the manifest. */
+  function readManifest() {
+    var link = global.document.querySelector('link[rel="manifest"]');
+    if (!link || !global.fetch) return;
+    global.fetch(link.href, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (m) {
+      if (!m) return;
+      appTitle = appName(m);
+      var meta = global.document.querySelector('meta[name="apple-mobile-web-app-title"]');
+      if (meta) meta.setAttribute("content", appTitle);
+    }, function () {});
+  }
   var pushState = null;
   var pushSeq = 0;
 
@@ -160,6 +184,7 @@
     // the app can mount again (sign out, sign in): listeners move to the new mount, the worker registers once
     if (started) { changed(); return; }
     started = true;
+    readManifest();
     pushOp("state"); // fills state().push once the parent answers; silent without a parent
 
     global.addEventListener("beforeinstallprompt", function (e) {
@@ -213,5 +238,6 @@
     disable: function () { return pushOp("disable"); }
   };
 
-  RA.pwa = { start: start, state: state, install: install, applyUpdate: applyUpdate, themeColor: themeColor, push: push };
+  RA.pwa = { start: start, state: state, install: install, applyUpdate: applyUpdate, themeColor: themeColor, push: push,
+    name: function () { return appTitle; } };
 })(window);

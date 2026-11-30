@@ -82,6 +82,10 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
   toast, or "Muat versi baru" in the account menu, switches over and reloads.
 - **When the worker is off.** `pwa.js` does not register the worker inside a frame (Rangka Cloud embeds the app), on
   plain HTTP other than localhost (a LAN address), or with `?sw=0`. The app then works as a normal website.
+- **Brand of the installed app.** A deployment can install the app under its own name and icon: `rangka serve
+  --brand-dir <dir>` (or `$RANGKA_BRAND_DIR`) serves `<dir>/manifest.webmanifest` and `<dir>/icons/*` in place of the
+  bundled ones (only those paths). `pwa.js` reads the manifest's `short_name` for iOS's home-screen name
+  (`apple-mobile-web-app-title`) and the install and offline messages. Without it the app is "Rangka".
 - **Kernel headers.** The kernel serves `sw.js`, the manifest and the page with `Cache-Control: no-cache`.
 - **Adding a file.** A new local file in `index.html` must also go into `PRECACHE` in `sw.js`. `test/sw.test.js`
   fails until it does.

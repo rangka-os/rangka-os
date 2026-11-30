@@ -55,3 +55,12 @@ test("pushAnswer: only the parent's answer to this ask, with a known state", () 
   assert.strictEqual(P.pushAnswer(null, "p1", o, o), null);
   assert.strictEqual(P.pushAnswer(ok, "p1", o, ""), null, "no relay origin");
 });
+
+test("appName: short_name, else name, else Rangka", () => {
+  assert.strictEqual(P.appName({ name: "Zafdoz Usaha", short_name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName({ name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName({ name: "  ", short_name: "" }), "Rangka");
+  assert.strictEqual(P.appName({ short_name: 7, name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName(null), "Rangka");
+  assert.strictEqual(P.appName("x"), "Rangka");
+});

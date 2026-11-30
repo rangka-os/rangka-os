@@ -34,6 +34,7 @@ func cmdServe(args []string) int {
 	aiURL := fs.String("ai-url", os.Getenv("RANGKA_AI_URL"), "rangka-ai sidecar URL, e.g. http://127.0.0.1:8787 (unset: the assistant is off)")
 	aiCallback := fs.String("ai-callback-url", os.Getenv("RANGKA_AI_CALLBACK_URL"), "kernel URL the sidecar reaches /mcp on (default http://127.0.0.1 + the listen port)")
 	requestOnly := fs.Bool("request-only", envBool("RANGKA_REQUEST_ONLY"), "for platforms that freeze the process between requests (Lambda, Cloud Run): no migrate at start, no background loops; drive the scheduler with POST /_rangka/tick (contract 0040)")
+	brandDir := fs.String("brand-dir", os.Getenv("RANGKA_BRAND_DIR"), "directory whose manifest.webmanifest and icons/ replace the installable app's (default $RANGKA_BRAND_DIR; unset: the bundled Rangka ones)")
 	logFormat := fs.String("log-format", envOr("RANGKA_LOG_FORMAT", logx.FormatAuto), "auto, json or text: auto is json when stdout is not a terminal, text on a terminal (docs/logging.md)")
 	fs.Parse(args)
 	format, err := logx.ResolveFormat(*logFormat, os.Stdout)
@@ -61,7 +62,7 @@ func cmdServe(args []string) int {
 		AppsDir: c.apps, SiteDir: c.site, DatabaseURL: c.db, Addr: *addr, Org: *org, OrgName: strings.TrimSpace(*orgName), DevOpen: *devOpen, Schemas: set, Version: Version,
 		WebDir:        server.FindDir(*web, "web", "../web", filepath.Join(appsParent, "..", "rangka-os", "web"), bundle.Dir("web")),
 		TemplatesDir:  server.FindDir(*templates, "templates", "../templates", filepath.Join(appsParent, "..", "rangka-os", "templates"), bundle.Dir("templates")),
-		ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, DeployTarget: *deploy, FilesDir: *filesDir,
+		ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, BrandDir: *brandDir, DeployTarget: *deploy, FilesDir: *filesDir,
 		RequestOnly: *requestOnly, InternalToken: os.Getenv("RANGKA_INTERNAL_TOKEN"), Logger: logger,
 	}
 	if *aiURL != "" {

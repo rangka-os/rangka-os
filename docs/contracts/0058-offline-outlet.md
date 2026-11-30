@@ -183,6 +183,28 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 - **When the number is taken.** The basket stays local on the device until payment; the device name is taken at
   payment (submit). An abandoned basket uses no number. (Author's call.)
 
+### 11. Heartbeat and device status (amendment, 30 Nov 2026, rangka-edge#8)
+- `POST /api/v1/edge/heartbeat` (device cookie, PIN session on a device, or Edge token; header `Rangka-Edge-Sync: v1`),
+  sent by every paired device about once a minute while it runs:
+  `{version, platform, queue: {pending, rejected, oldest_pending_at}, last_push_at, last_pull_at, shift_open,
+  printers: [{name, status: ok | error | unknown, error}]}` (at most 16 KB, 8 printers, counts 0 to 1 000 000; text is
+  cut to 64 / 200 bytes on a character boundary). Answer `200 {ok, server_time, offline_after_s}`; a malformed body
+  (null, trailing data, out of range) is `400 payload_invalid`. `shift_open` is true while a cashier has a shift open on
+  the device (the browser keeps it from the counter's session, and stops counting a shift marked more than 16 hours
+  ago); being unlocked is not a shift.
+- The kernel keeps the last heartbeat on the device (`rk_devices.status`, `status_at`, and `last_seen_at`) and
+  `GET /api/v1/devices` returns them (`status`, `status_at`), so head office sees per device how many events wait, when
+  it last pulled, and which printer failed.
+- **Offline notice.** Every minute the kernel raises a `device_offline` exception (§10, `ref` the device code, detail
+  `{name, last_heartbeat_at, pending, shift_open}`) for a device whose last heartbeat is older than 15 minutes **and**
+  said a shift was open or events were queued; at most one open per device (a partial unique index, so several kernel
+  processes sweeping at once insert one), and one per silence: after head office resolves it, it comes back only after
+  a newer heartbeat. Revoking the device resolves it (`resolved_by: revoked`). A device that goes quiet with its shift
+  closed and its queue empty (the outlet closed for the night) raises nothing. The next heartbeat resolves it
+  (`resolved_by: device`, `back_at` added to detail). The hourly exception notice (0066 as built) tells owner and head
+  office. A device that never sent a heartbeat (an older app) raises nothing.
+- Nothing in a heartbeat changes money, stock or numbering; it is status only.
+
 ## Conflict rules (0006 §5, restated for this path)
 1. Sales win: the kernel accepts the prices and discounts the device charged; a difference with the current price
    list is an exception (`edge_price_drift`), not a correction.
@@ -213,6 +235,7 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 | 7 | Printer layer and Pengaturan → Perangkat (§8, after the spike) | rangka-os web app |
 | 8 | Sync pill and queue panel (§9) | rangka-os web app |
 | 9 | `pos_sale`, `pos_shift` to `naming_on: device` | rangka-apps |
+| 10 | Heartbeat, device status, `device_offline` (§11) | rangka-os (kernel, web app), rangka-edge |
 
 ## Implementation notes (web device layer, rangka-os#262 slice a)
 - **Where it lives.** `web/app/deviceoutbox.js` (the device queue, §4–§5), `pair.js` (`#/pasang` pairing and unlock,
@@ -299,10 +322,23 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   flow `pos_shift_on_create` accepts a device event's shift though the cashier has another open one (§6), and the
   store-only rule of rangka-apps#104 repeated as guard `not_a_store` in `pos_shift_on_create` and, for device events, in `pos_sale_on_submit`, because a device
   write turns the shift's own rules into exceptions. Day-one scenarios `tests/day_one_offline.py` cover a named
-  device sale, price drift, a number gap, a sale after the close, a second shift and a warehouse device. Open: a sale
-  accepted after head office closed its shift is journalled by the sale but not by the close (the counted cash already
-  held it), so head office corrects the cash and surplus by hand from the `rule_overridden` exception until a
-  late-sale correction is posted automatically (follow-up).
+  device sale, price drift, a number gap, a sale after the close, a second shift and a warehouse device.
+- **rangka-apps, late receipts (pos 1.13.0, card t_d7335f28).** A sale a device sends after head office closed its
+  shift is settled by its own journal, so head office no longer corrects the cash or the surplus by hand (doing so now
+  would book it twice). The close writes `pos_shift.closed_at` (its submit time; a device's close: `occurred_at`) and
+  `close_date`. A receipt with `sold_at <= closed_at` was in the counted drawer: `gl_pos_sale_post` lines 12 to 14 post
+  cash Dr 6-1300 / QRIS Dr 1-1200, Cr 1-1150 on the close's `close_date`, the shift keeps `late_count`,
+  `late_cash_total` and `late_qris_total`, and its `cash_difference` (the one `kasir_ringkas` shows) leaves that cash
+  out. A receipt with `sold_at > closed_at` (or on a shift closed before `closed_at` existed) was not in the count: it
+  stays in 1-1150 and head office gets a second `rule_overridden` exception, rule `sold_after_count`; head office
+  settles it by cancelling the close and counting again. Each late receipt has a tracker `pos_late_sale` (kind
+  `settled`, `after_count`, or `counted` once its shift is reopened). Cancelling the close (reopen) moves the shift's
+  live late receipts into its sales totals and reverses their settlement lines on their own date, so the next close
+  settles them with the rest on its own date. A void reverses only the journal lines still standing and never takes a
+  late receipt off sales totals that never held it; head office may void a late receipt while its shift stays
+  closed. A period locked by Tutup buku refuses a late receipt like any other posting of that date. Known limit: the
+  comparison trusts the till clock against the time head office submits the close (the till may run up to 5 minutes
+  ahead; drift is visible through `occurred_at`).
 
 ## Consequences
 - A paired PC or Android device sells, prints, switches cashier and closes the shift without internet, and nothing it

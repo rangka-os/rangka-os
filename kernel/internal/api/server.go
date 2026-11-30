@@ -338,6 +338,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/edge/events", s.withEdge(s.edgeEvents)) // contract 0058 §4: the device or its PIN session
 	mux.HandleFunc("GET /api/v1/edge/config", s.withEdge(s.edgeConfig))  // contract 0058 §7
 	mux.HandleFunc("GET /api/v1/edge/data/{set}", s.withEdge(s.edgeData))
+	mux.HandleFunc("POST /api/v1/edge/heartbeat", s.withEdge(s.edgeHeartbeat)) // contract 0058 §11
 	// embedded assistant (contract 0020): relayed to the rangka-ai sidecar; a() refuses assistant tokens
 	mux.HandleFunc("POST /api/v1/ai/chat", a(s.aiChat))
 	// portal pages (contract 0073): member link routes and the customer routes under /p/

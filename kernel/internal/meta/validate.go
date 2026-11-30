@@ -474,6 +474,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	if _, ok := m.Raw["track_changes"]; ok && boolean(m.Raw, "is_child") {
 		v.rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
 	}
+	if _, ok := m.Raw["trash"]; ok && boolean(m.Raw, "is_child") {
+		v.rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
+	}
 	if asMap(m.Raw["stock"]) != nil {
 		v.stock(p, m, fields, visible)
 	}

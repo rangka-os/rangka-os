@@ -755,13 +755,21 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	return &Result{Record: o.e.Output(m, rec), Warnings: warns}, nil
 }
 
-// Delete removes a record (not a submitted one).
+// Delete removes a record (not a submitted one). A model that keeps a bin moves it into Sampah (contract 0104).
 func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error {
-	return e.run(ctx, a, func(o *op) error {
+	_, err := e.DeleteRecord(ctx, a, model, name)
+	return err
+}
+
+// DeleteRecord is Delete that also reports whether the record went to Sampah (contract 0104 §2), with its attachment
+// rows; a model without a bin leaves its attachments to the caller.
+func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) (binned bool, err error) {
+	err = e.run(ctx, a, func(o *op) error {
 		m, err := o.model(model)
 		if err != nil {
 			return err
 		}
+		binned = m.Trash
 		if m.AppendOnly {
 			return appendOnly(m)
 		}
@@ -805,6 +813,18 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 			}
 			return conflict("linked", fmt.Sprintf("Tidak bisa dihapus: masih dipakai di %s. Lepaskan dulu tautannya, batalkan dokumen itu, atau biarkan record ini tetap ada", what))
 		}
+		if str(cur[store.RIDKey]) == "" { // a row the uid backfill has not reached: its bin entry and versions share one
+			rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, name)
+			if err != nil {
+				return err
+			}
+			cur[store.RIDKey] = rid
+		}
+		for _, step := range deleteSteps {
+			if err := step(o, m, cur); err != nil {
+				return err
+			}
+		}
 		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 			return err
 		}
@@ -819,6 +839,7 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		}
 		return o.event(m, cur, "deleted")
 	})
+	return binned && err == nil, err
 }
 
 // Submit validates a draft with submit rules, names it with the naming pattern and makes it immutable.

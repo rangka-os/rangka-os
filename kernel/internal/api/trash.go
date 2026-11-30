@@ -1,0 +1,86 @@
+package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
+)
+
+// Sampah, the restore bin (contract 0104 §4–§6): list, view, restore and purge deleted records.
+
+// listTrash answers GET /api/v1/trash: the entries the caller may see, newest first.
+func (s *Server) listTrash(w http.ResponseWriter, r *http.Request, c *caller) {
+	before, ok := versionCursor(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, err := s.Engine.TrashList(r.Context(), c.actor, engine.TrashQuery{Model: q.Get("model"), Q: q.Get("q"), Before: before, Limit: intParam(r, "limit", 50)})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// getTrash answers GET /api/v1/trash/{model}/{uid}: one entry with its masked record and files.
+func (s *Server) getTrash(w http.ResponseWriter, r *http.Request, c *caller) {
+	item, err := s.Engine.TrashGet(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+// restoreTrash answers POST /api/v1/trash/{model}/{uid}/restore: the record back under its name and uid.
+func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request, c *caller) {
+	res, err := s.Engine.Restore(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, recordOut(res))
+}
+
+// purgeTrash answers DELETE /api/v1/trash/{model}/{uid}: the owner deletes an entry for good, from a browser session,
+// then the blobs nothing points at any more.
+func (s *Server) purgeTrash(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !engine.Unrestricted(c.actor) {
+		fail(w, engine.Denied(r.PathValue("model"), "purge"))
+		return
+	}
+	if !c.p.Human() { // a browser session: not a token, a paired device or a cashier PIN session
+		writeError(w, http.StatusForbidden, "human_required", "Menghapus permanen dari Sampah hanya bisa dilakukan pemilik lewat aplikasi")
+		return
+	}
+	atts, err := s.Engine.PurgeTrash(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.DropUnusedBlobs(r.Context(), c.actor.Org, atts)
+	writeJSON(w, http.StatusOK, map[string]any{"purged": true})
+}
+
+// DropUnusedBlobs removes the blobs of atts that no attachment row and no Sampah entry of org points at any more (a
+// purge from Sampah, by hand or by retention). Errors are logged: the rows are already gone.
+func (s *Server) DropUnusedBlobs(ctx context.Context, org string, atts []store.Attachment) {
+	if s.Files == nil || len(atts) == 0 {
+		return
+	}
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	done := map[string]bool{}
+	for _, a := range atts {
+		if done[a.SHA256] {
+			continue
+		}
+		done[a.SHA256] = true
+		if err := s.dropBlobIfUnused(ctx, org, a.SHA256); err != nil {
+			s.logf("trash: remove blob %s: %v", a.SHA256, err)
+		}
+	}
+}

@@ -583,7 +583,7 @@ func (s *Server) historyLoop(ctx context.Context) {
 }
 
 // historyChores fills the record uids an upgrade left empty (store.BackfillRIDs, every run until none is left) and
-// purges the record history at most once per historyEvery (rangka serve's loop, and the tick of a request-only kernel).
+// purges the record history and Sampah (contract 0104 §7) at most once per historyEvery (rangka serve's loop, and the tick of a request-only kernel).
 // Both work in batches until deadline (zero: their own bound). The hourly throttle lives in this process: each
 // instance of a request-only kernel purges on its first tick, which repeats harmless work.
 func (s *Server) historyChores(ctx context.Context, now, deadline time.Time) {
@@ -619,6 +619,25 @@ func (s *Server) historyChores(ctx context.Context, now, deadline time.Time) {
 	}
 	if n > 0 {
 		s.Cfg.Logf("history: purged %d versions past retention", n)
+	}
+	s.expireTrash(ctx, now, deadline)
+}
+
+// expireTrash purges the Sampah entries past each org's trash.retention_days (contract 0104 §7), in the history
+// purge's turn, then removes the blobs nothing points at any more.
+func (s *Server) expireTrash(ctx context.Context, now, deadline time.Time) {
+	if !deadline.IsZero() && time.Now().After(deadline) {
+		return
+	}
+	gone, err := s.Engine.ExpireTrash(ctx, now, deadline)
+	if err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("trash: purge: %v", err)
+	}
+	for _, p := range gone {
+		s.Cfg.Logf("trash: %s: purged %d records past retention", p.Org, len(p.Names))
+		if s.API != nil {
+			s.API.DropUnusedBlobs(pg.WithOrg(ctx, p.Org), p.Org, p.Attachments)
+		}
 	}
 }
 

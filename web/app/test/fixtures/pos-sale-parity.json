@@ -1262,6 +1262,18 @@
      "type": "currency"
     },
     {
+     "name": "late_count",
+     "type": "int"
+    },
+    {
+     "name": "late_cash_total",
+     "type": "currency"
+    },
+    {
+     "name": "late_qris_total",
+     "type": "currency"
+    },
+    {
      "name": "expected_cash",
      "type": "currency"
     },
@@ -1269,6 +1281,14 @@
      "name": "closed_by",
      "to": "pos_shift_close",
      "type": "link"
+    },
+    {
+     "name": "close_date",
+     "type": "date"
+    },
+    {
+     "name": "closed_at",
+     "type": "datetime"
     },
     {
      "name": "counted_cash",

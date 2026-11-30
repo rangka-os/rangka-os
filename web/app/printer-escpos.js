@@ -164,6 +164,7 @@
   }
   // as printdoc's truthy: true, "1" or "true", or a non-zero number
   function truthy(v) { return typeof v === "boolean" ? v : typeof v === "string" ? v === "1" || v === "true" : num(v) !== 0; }
+  function optLabel(o) { return str(o.label) || str(o.option); }
   function lineOptions(opts, key) { return key ? opts.filter(function (o) { return str(o.line) === key; }) : []; }
   function tableLine(b, job, label) {
     var d = job.doc || {}, table = str(job.table) || str(d.table), kind = ORDER_TYPES[str(d.order_type)] || "";
@@ -195,18 +196,30 @@
     tableLine(b, job, "Pesanan");
     if (str(d.buyer)) b.pair("Pembeli", str(d.buyer));
     b.rule("-");
+    // every amount on a line is its own price and the lines add up to the subtotal (printdoc.Receipt, owner's call on
+    // paper 1 Dec 2026): base price row, each paid option, the line discount taking the rest, then the line promo
     var opts = rows(d.options);
     rows(d.items).forEach(function (row) {
       b.line(str(row.description) || str(row.item));
-      lineOptions(opts, str(row.line_key)).forEach(function (o) {
-        var label = str(o.label) || str(o.option), v = num(o.price_delta);
-        if (v !== 0) b.pair("  + " + label, (v < 0 ? "- " : "+ ") + rupiah(Math.abs(v)));
-        else b.line("  + " + label);
+      var qty = num(row.qty), rate = num(row.rate), los = lineOptions(opts, str(row.line_key)), extra = num(row.option_delta);
+      if (!Object.prototype.hasOwnProperty.call(row, "option_delta")) los.forEach(function (o) { extra += num(o.price_delta); });
+      if (truthy(row.is_gift)) {
+        b.pair("  " + number(qty) + " x " + rupiah(rate - extra), "Gratis");
+        los.forEach(function (o) { b.line("  + " + optLabel(o)); });
+        return;
+      }
+      var baseAmt = round(qty * (rate - extra)), printed = baseAmt;
+      b.pair("  " + number(qty) + " x " + rupiah(rate - extra), rupiah(baseAmt));
+      los.forEach(function (o) {
+        var label = optLabel(o), v = num(o.price_delta);
+        if (v === 0) { b.line("  + " + label); return; }
+        if (qty !== 1) label += " (" + number(qty) + "x)";
+        b.pair("  + " + label, rupiah(round(v * qty)));
+        printed += round(v * qty);
       });
-      var left = number(row.qty) + " x " + rupiah(row.rate);
-      if (num(row.discount_pct) !== 0) left += " (-" + number(row.discount_pct) + "%)";
-      b.pair("  " + left, truthy(row.is_gift) ? "Gratis" : rupiah(row.amount));
-      if (num(row.promo_discount) !== 0) b.pair("  Promo " + str(row.promo_name), "-" + rupiah(row.promo_discount));
+      var promo = round(num(row.promo_discount)), off = round(num(row.amount)) - printed + promo;
+      if (off !== 0) b.pair("  Diskon" + (num(row.discount_pct) !== 0 ? " " + number(row.discount_pct) + "%" : ""), rupiah(off));
+      if (promo !== 0) b.pair("  Promo " + str(row.promo_name), "-" + rupiah(promo));
     });
     b.rule("-");
     var adds = ["discount_amount", "bill_promo", "member_discount", "points_discount", "service_charge", "pbjt", "rounding"]

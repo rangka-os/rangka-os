@@ -88,9 +88,10 @@
   }
 
   var LIST = /^\s{0,3}([-*+]|\d{1,3}[.)])\s+(.*)$/;
-  // invisible format characters that can disguise text: bidi embeddings, overrides and isolates, zero-width spaces and
-  // marks, the BOM, the soft hyphen (the zero-width joiner of emoji sequences stays)
-  var HIDDEN = /[\u00AD\u061C\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g;
+  // invisible format characters that can disguise text (Unicode Cf: bidi embeddings, overrides and isolates,
+  // zero-width spaces, the BOM, the soft hyphen, tag characters), the same set the kernel strips (IsHiddenFormat): the
+  // zero-width joiner (emoji sequences) and non-joiner (Persian, several Indic scripts) stay
+  var HIDDEN = /(?![\u200C\u200D])\p{Cf}/gu;
 
   /** Text without hidden format characters (bodies written before the kernel removed them, names). */
   function stripHidden(s) { return String(s == null ? "" : s).replace(HIDDEN, ""); }
@@ -309,6 +310,10 @@
           function () { if (seq === qSeq.current) setMembers({ q: q, list: [] }); });
       }, 150);
     }
+    // another record: a pending query or a late answer belongs to the one before (bumping qSeq drops it)
+    useEffect(function () {
+      return function () { qSeq.current++; if (qTimer.current) clearTimeout(qTimer.current); };
+    }, [p.model, p.name]);
     function older() {
       if (!next) return;
       api.comments(p.model, p.name, next).then(function (r) {

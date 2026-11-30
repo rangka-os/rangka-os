@@ -14,16 +14,20 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
-// TestPythonCompat loads every .rk file in the workspace (and testdata/yaml) with both this loader and
-// rangka-os/tools/rkfile.py and compares data, node positions and error codes. Skips without python3+PyYAML.
+// TestPythonCompat loads every .rk file in templates/ and kernel/testdata (plus the sibling rangka-apps and
+// rangka-connectors checkouts when siblingsEnv is 1) with both this loader and rangka-os/tools/rkfile.py and
+// compares data, node positions and error codes. Skips without python3+PyYAML.
 func TestPythonCompat(t *testing.T) {
 	tools := filepath.Join(testdb.RepoRoot(), "tools")
 	if _, err := os.Stat(filepath.Join(tools, "rkfile.py")); err != nil {
 		t.Skip("rkfile.py not found")
 	}
 	var files []string
-	for _, root := range []string{testdb.Sibling(t, "rangka-apps"), filepath.Join(testdb.RepoRoot(), "templates"),
-		testdb.Sibling(t, "rangka-connectors"), "../../testdata"} {
+	roots := []string{filepath.Join(testdb.RepoRoot(), "templates"), "../../testdata"}
+	if os.Getenv(siblingsEnv) == "1" {
+		roots = append(roots, siblingRoots(t)...)
+	}
+	for _, root := range roots {
 		filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err == nil && testdb.SkipHidden(d) {
 				return filepath.SkipDir

@@ -95,12 +95,15 @@ func (e *Engine) syncMemberRecord(ctx context.Context, org string, userID int64)
 		if _, err := o.tx.Query(o.ctx, "select pg_advisory_xact_lock(hashtext('rk_member_record'), hashtext($1 || ':' || $2::text))", org, userID); err != nil {
 			return err
 		}
-		res, err := o.tx.Query(o.ctx, "select email, full_name, signed_in_at is not null from rk_users where id = $1", userID)
+		res, err := o.tx.Query(o.ctx, "select email, full_name, signed_in_at is not null, service from rk_users where id = $1", userID)
 		if err != nil {
 			return err
 		}
 		if len(res.Rows) == 0 {
 			return nil // the account is gone; a record pointing at it keeps what it has
+		}
+		if svc, _ := res.Rows[0][3].(bool); svc {
+			return nil // the service member of an integration key is not a person: no user record (contract 0106 §2)
 		}
 		email, fullName, signedIn := res.Rows[0][0].(string), res.Rows[0][1].(string), res.Rows[0][2].(bool)
 		res, err = o.tx.Query(o.ctx, "select role, outlets, coalesce(record, '') from rk_members where org_id = $1 and user_id = $2", org, userID)

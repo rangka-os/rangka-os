@@ -196,10 +196,11 @@ func (m noticeMember) actor(org string) Actor {
 	return Actor{Org: org, ID: m.email, UserName: m.record, Roles: []string{m.role}, Outlets: m.outlets, Human: true}
 }
 
-// noticeMembers lists the organisation's members.
+// noticeMembers lists the organisation's members: people only, never the service member of an integration key
+// (contract 0106 §2), which has no inbox and an address that takes no mail.
 func (o *op) noticeMembers() ([]noticeMember, error) {
 	res, err := o.tx.Query(o.ctx, `select m.user_id, u.email, m.role, coalesce(m.record, ''), m.outlets from rk_members m
-		join rk_users u on u.id = m.user_id where m.org_id = $1 order by m.user_id`, o.actor.Org)
+		join rk_users u on u.id = m.user_id where m.org_id = $1 and not u.service order by m.user_id`, o.actor.Org)
 	if err != nil {
 		return nil, err
 	}

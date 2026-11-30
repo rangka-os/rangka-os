@@ -384,6 +384,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s.Queue.Handlers["notice_host"] = s.runNoticeHostJob
 	s.Queue.Handlers["exception_digest"] = s.runExceptionDigestJob
+	s.Queue.Handlers[jobs.AuditPurgeKind] = s.runAuditPurgeJob
 	s.Queue.Handlers["action"] = s.runActionJob
 	s.Queue.Handlers["flow"] = s.runFlowJob
 	s.Queue.Handlers[engine.BulkEditJob] = s.runBulkEditJob // contract 0119 §3
@@ -404,6 +405,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.DigestDue = e.ExceptionDigestDue
 	s.Sched.Deliveries = true // contract 0121 §6
 	e.NextRun = jobs.NextRun(loc)
+	s.Sched.AuditPurge = true // rangka-os#418
 	s.Sched.Stagger = time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second
 	s.Sched.SetFlows(reg, cfg.Org)
 	s.Hub = realtime.NewHub()

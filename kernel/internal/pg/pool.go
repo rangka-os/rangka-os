@@ -411,3 +411,42 @@ func Transient(err error) bool {
 	var ne net.Error
 	return pgconn.SafeToRetry(err) || pgconn.Timeout(err) || errors.As(err, &ne)
 }
+
+// Conn is one pooled connection held by its caller (Pool.Acquire), outside any transaction unless the caller begins
+// one. Release returns it to the pool. Callers keep no session state on it (contract 0040 §5: the kernel works behind
+// a transaction pooler).
+type Conn struct {
+	c *pgxpool.Conn
+}
+
+// Acquire takes a connection from the pool for the caller alone.
+func (p *Pool) Acquire(ctx context.Context) (*Conn, error) {
+	c, err := p.p.Acquire(ctx)
+	if err != nil {
+		return nil, wrapErr(err)
+	}
+	return &Conn{c: c}, nil
+}
+
+// Query runs a statement on the connection.
+func (c *Conn) Query(ctx context.Context, sql string, args ...any) (*Result, error) {
+	return query(ctx, c.c, sql, args)
+}
+
+// Exec runs a statement on the connection.
+func (c *Conn) Exec(ctx context.Context, sql string, args ...any) (*Result, error) {
+	return exec(ctx, c.c, sql, args)
+}
+
+// Begin starts a transaction on the connection; it is the caller's until Commit or Rollback, and the connection
+// stays held after it.
+func (c *Conn) Begin(ctx context.Context) (*Tx, error) {
+	tx, err := c.c.Begin(ctx)
+	if err != nil {
+		return nil, wrapErr(err)
+	}
+	return &Tx{tx: tx}, nil
+}
+
+// Release returns the connection to the pool.
+func (c *Conn) Release() { c.c.Release() }

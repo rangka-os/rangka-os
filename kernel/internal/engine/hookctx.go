@@ -20,7 +20,12 @@ type moneyError struct{ err error }
 func moneyFail(format string, args ...any) { panic(moneyError{fmt.Errorf(format, args...)}) }
 
 // callHook runs a hook, returning a money error raised inside it as an error.
-func callHook(fn Hook, h *HookCtx) (res map[string]any, err error) {
+func callHook(name string, fn Hook, h *HookCtx) (res map[string]any, err error) {
+	if h.op != nil { // the record history names the hook behind its writes (contract 0101 §5)
+		prev := h.op.hook
+		h.op.hook = name
+		defer func() { h.op.hook = prev }()
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			me, ok := r.(moneyError)
@@ -167,6 +172,10 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 	if m.IsSubmittable && toInt(rec["docstatus"]) == 0 {
 		return nil, fmt.Errorf("SetSubmitted %s %s: a draft is changed with Update", model, name)
 	}
+	var before store.Record
+	if m.TrackChanges { // rows are changed in place below: the history needs the record as it was
+		before = cloneRecord(rec)
+	}
 	writable := func(f *meta.Field) bool {
 		if f.ReadOnly && f.Compute == "" {
 			return true
@@ -232,6 +241,7 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, err
 	}
+	o.version(m, "updated", before, rec)
 	delete(o.links, model+"/"+name)
 	if err := o.event(m, rec, "updated"); err != nil {
 		return nil, err

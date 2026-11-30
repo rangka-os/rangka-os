@@ -45,6 +45,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0037](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0037-nested-navigation.md) | Nested navigation: sub-levels in menus and nav.side | accepted and implemented |
 | [0038](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0038-responsive-layout.md) | Responsive behaviour in layout.rk | accepted and implemented |
 | [0039](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0039-counter-stock-per-outlet.md) | Counter: stock per outlet on the catalogue | proposed |
+| [0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md) | Record history: field-level before and after on every write | implemented |
 
 The base contract (v0) follows.
 

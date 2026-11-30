@@ -148,6 +148,19 @@
         }
       }
     },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Record history (contract 0101)",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "minimum": 30,
+          "default": 3650,
+          "description": "Days the field-level history of records is kept; older versions are purged hourly"
+        }
+      }
+    },
     "onboarding": {
       "type": "object",
       "additionalProperties": false,

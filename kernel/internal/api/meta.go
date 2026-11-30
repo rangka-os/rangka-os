@@ -85,6 +85,9 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 			raw["status_field"] = true // records carry a derived status
 		}
 		raw["prints"] = printsMeta(reg, m.Name)
+		if !m.IsChild { // contract 0101 §6: whether the model keeps a history (false for append_only too)
+			raw["track_changes"] = m.TrackChanges
+		}
 		raw["can"] = e.Allowed(a, m.Name) // model level: a conditional grant (if:) counts as true
 		// contract 0027: a field hidden from the caller is not described to them either
 		if fl, ok := raw["fields"].([]any); ok {

@@ -128,6 +128,13 @@ func TestEventsCreateSubmitSale(t *testing.T) {
 	if get(res[3], "ref") != "STRK-OUT01-K1-2610-00002" || get(res[3], "record", "docstatus") != 1.0 {
 		t.Fatalf("submitted draft = %v", res[3])
 	}
+	// the record history says the sale came from the device's outbox (contract 0101 §5): created and submitted, both
+	// under the number the device gave
+	v := x.owner.must(200, "GET", "/api/v1/r/penjualan/STRK-OUT01-K1-2610-00001/versions", nil).JSON
+	if d, _ := v["data"].([]any); len(d) != 2 || get(d[0], "op") != "submitted" || get(d[1], "op") != "created" ||
+		get(d[0], "via") != "device" || get(d[0], "device") == "" || get(d[0], "actor_kind") != "person" {
+		t.Fatalf("device sale history: %v", v)
+	}
 	// a draft name the device got online works too; an unknown draft key is payload_invalid
 	res = x.send(
 		x.write("k-5", 5, map[string]any{"model": "penjualan", "op": "create", "body": x.saleBody("SESI-OUT01-K1-2610-001", 1)}),

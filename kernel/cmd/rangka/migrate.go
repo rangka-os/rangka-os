@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
@@ -53,6 +54,17 @@ func cmdMigrate(args []string) int {
 		}
 		if err := server.SeedDefaultsAll(ctx, db, reg, func(f string, a ...any) { fmt.Printf("-- "+f+"\n", a...) }); err != nil {
 			return fail(err)
+		}
+		// the record uids of rows from before contract 0101, in batches with the tables online (serve does it too)
+		done, n, err := store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, time.Hour)
+		if err != nil {
+			return fail(err)
+		}
+		if n > 0 {
+			fmt.Printf("-- %d record uids filled\n", n)
+		}
+		if !done {
+			fmt.Println("-- some record uids are still empty (rows held, or a large table): rangka serve finishes them")
 		}
 	}
 	printSteps(res.Steps, res.Refused)

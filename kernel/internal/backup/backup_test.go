@@ -109,6 +109,23 @@ func (s *source) backup(t *testing.T, org string) string {
 	return path
 }
 
+const versionRID = "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
+
+// versions writes two versions of deal DEAL-00011 in org (created, then updated), as the engine would.
+func (s *source) versions(t *testing.T, org string) {
+	t.Helper()
+	tok := int64(7)
+	vs := []store.NewVersion{
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "created", Actor: "ceo@saga.co.id", ActorKind: "person", Via: "api",
+			Changes: json.RawMessage(`{"fields":{"value":{"new":1}}}`)},
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "updated", Actor: "ceo@saga.co.id", ActorKind: "token", Via: "mcp", TokenID: &tok,
+			Changes: json.RawMessage(`{"fields":{"value":{"old":1,"new":2}}}`)},
+	}
+	if err := store.WriteVersions(pg.WithOrg(context.Background(), org), s.db, org, vs); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func restoreOpts(t *testing.T) backup.RestoreOptions {
 	d := t.TempDir()
 	return backup.RestoreOptions{Version: version, Into: filepath.Join(d, "r"), FilesDir: filepath.Join(d, "files"), Registry: loadRegistry}
@@ -141,6 +158,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if err := store.InsertAttachment(ctx, s.db, att); err != nil {
 		t.Fatal(err)
 	}
+	s.versions(t, "kopi-senja") // record history is business history: archived and restored (contract 0101 §11)
 	archive := s.backup(t, "")
 
 	dst := pool(t, testdb.New(t))
@@ -208,10 +226,20 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(o.Into, "apps", "crm")); err != nil {
 		t.Error("apps not extracted:", err)
 	}
+	const deals = "select count(*) from rk_record_versions where model = 'deal'" // the seed's user sync has its own
+	if n1, n2 := count(t, s.db, deals), count(t, dst, deals); n1 != 2 || n2 != 2 {
+		t.Errorf("record versions %d, restored %d", n1, n2)
+	}
+	if vs, err := store.ListVersions(ctx, dst, "kopi-senja", "deal", versionRID, 0, 10); err != nil || len(vs) != 2 || vs[0].Op != "updated" ||
+		!strings.Contains(string(vs[0].Changes), `"old": 1`) && !strings.Contains(string(vs[0].Changes), `"old":1`) {
+		t.Errorf("restored versions = %+v, %v", vs, err)
+	}
 	// sequences continue after the restored ids
 	if _, err := dst.Exec(ctx, "insert into rk_audit (kind) values ('restore.test')"); err != nil {
 		t.Fatal(err)
 	}
+	s2 := &source{db: dst}
+	s2.versions(t, "kopi-senja")
 	if _, err := dst.Exec(ctx, "insert into rk_migrations (statements) values ('{}')"); err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +566,8 @@ func TestOrgBackup(t *testing.T) {
 		t.Fatal("second org has no leads")
 	}
 	// an attachment in each org, and the installation's OIDC signing key (rk_keys)
+	s.versions(t, "kopi-senja")
+	s.versions(t, "toko-lain")
 	own := s.attach(t, "kopi-senja", "DEAL-00011", []byte("%PDF-1.4 kopi-senja\n"))
 	other := s.attach(t, "toko-lain", "DEAL-00011", []byte("%PDF-1.4 toko-lain\n"))
 	if _, err := (&auth.Service{DB: s.db}).SignJWT(ctx, map[string]any{"sub": "x"}); err != nil {
@@ -608,6 +638,12 @@ func TestOrgBackup(t *testing.T) {
 		if n1, n2 := count(t, s.db, q), count(t, dst, q); n1 != n2 {
 			t.Errorf("%s: %d kopi-senja rows, restored %d", tbl, n1, n2)
 		}
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id = 'kopi-senja' and model = 'deal'"); n != 2 {
+		t.Errorf("own record versions restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id <> 'kopi-senja'"); n != 0 {
+		t.Errorf("the other org's record versions restored: %d", n)
 	}
 	if n := count(t, dst, "select count(*) from rk_orgs where id <> 'kopi-senja'"); n != 0 {
 		t.Errorf("%d other orgs restored", n)
@@ -906,4 +942,86 @@ func TestMissingOptionalDirs(t *testing.T) {
 	if err == nil {
 		t.Errorf("backup with a missing apps dir should fail")
 	}
+}
+
+// halfFilled puts the source in the state the online uid step leaves until its backfill finishes: r_deal nullable,
+// some rows without a uid (contract 0101 §1a).
+func (s *source) halfFilled(t *testing.T) int64 {
+	t.Helper()
+	ctx := pg.WithOrg(context.Background(), "")
+	for _, q := range []string{
+		`alter table r_deal alter column _rid drop not null`,
+		`update r_deal set _rid = null where right(name, 1) in ('0','2','4','6','8')`,
+	} {
+		if _, err := s.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := count(t, s.db, "select count(*) from r_deal where _rid is null")
+	if n == 0 {
+		t.Fatal("no deal without uid")
+	}
+	return n
+}
+
+// wholeUIDs checks a restored database: every deal has its own uid and the column is not null again.
+func wholeUIDs(t *testing.T, db *pg.Pool, deals int64) {
+	t.Helper()
+	if n := count(t, db, "select count(*) from r_deal where _rid is null"); n != 0 {
+		t.Fatalf("%d restored deals without uid", n)
+	}
+	if n := count(t, db, "select count(distinct _rid) from r_deal"); n != deals {
+		t.Fatalf("%d distinct uids for %d deals", n, deals)
+	}
+	if n := count(t, db, "select count(*) from information_schema.columns where table_name = 'r_deal' and column_name = '_rid' and is_nullable = 'NO'"); n != 1 {
+		t.Fatal("the restored uid column is not not null")
+	}
+}
+
+// R2: an archive taken before the uid backfill finished restores, whole and per org; the restore fills the uids and
+// tightens the column the safe way.
+func TestRestoreHalfBackfilled(t *testing.T) {
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal where org_id = 'kopi-senja'")
+	for _, org := range []string{"", "kopi-senja"} {
+		archive := s.backup(t, org)
+		dst := pool(t, testdb.New(t))
+		if _, err := backup.Restore(context.Background(), dst, archive, restoreOpts(t)); err != nil {
+			t.Fatalf("restore of a half-backfilled %q archive: %v", org, err)
+		}
+		wholeUIDs(t, dst, deals)
+	}
+}
+
+// R2: the pre-migration backup a change set takes while the backfill is unfinished restores too.
+func TestRestorePreMigrateHalfBackfilled(t *testing.T) {
+	t.Setenv("RANGKA_ENV", "production")
+	ctx := context.Background()
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal")
+	p := filepath.Join(s.apps, "crm", "models", "deal.rk")
+	b, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(b), "rules:\n", "  - name: region_note\n    type: data\n    label: {id: Catatan wilayah}\nrules:\n", 1)), 0o644)
+	reg, err := loadRegistry(backup.Dirs{Apps: s.apps, Site: s.site})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	before := server.PreMigrateBackup(s.db, backup.Options{SiteDir: s.site, AppsDir: s.apps, FilesDir: s.files, Version: version}, dir)
+	if _, err := store.MigrateWith(ctx, s.db, reg, store.MigrateOpts{Source: "changeset", Before: before}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "rangka-all-*-pre-migrate.tar.gz"))
+	if len(m) != 1 {
+		t.Fatalf("pre-migrate archives: %v", m)
+	}
+	// the archive is of the files before the change: restore it with those
+	os.WriteFile(p, b, 0o644)
+	dst := pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, m[0], restoreOpts(t)); err != nil {
+		t.Fatalf("restore of the pre-migrate archive: %v", err)
+	}
+	wholeUIDs(t, dst, deals)
 }

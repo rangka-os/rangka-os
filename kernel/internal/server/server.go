@@ -90,6 +90,10 @@ type Server struct {
 	// noticeSMTP mails notices on a kernel without a host (system.rk notify.email driver smtp, contract 0066 §4.2);
 	// swapped when a change set reloads system.rk.
 	noticeSMTP atomic.Pointer[notices.SMTP]
+	// historyPurged is when the record history was last purged (Unix seconds; contract 0101 §10)
+	historyPurged atomic.Int64
+	// ridsFilled is set once no document table has rows without a record uid (contract 0101 §1a)
+	ridsFilled atomic.Bool
 	reload     sync.Mutex
 	wg         sync.WaitGroup
 }
@@ -515,8 +519,9 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 
 // Start runs the realtime listener, queue workers and scheduler until ctx ends.
 func (s *Server) Start(ctx context.Context) {
-	s.wg.Add(5)
+	s.wg.Add(6)
 	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
+	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.Hub.Run(ctx, s.DB) }()
 	go func() { defer s.wg.Done(); s.Sched.Run(ctx) }()
 	go func() { defer s.wg.Done(); s.expireSandboxes(ctx) }()
@@ -554,6 +559,66 @@ func (s *Server) noticeChores(ctx context.Context) {
 	}
 	if err := store.PruneNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: prune: %v", err)
+	}
+}
+
+// historyEvery is how often the record history is purged past each org's history.retention_days (contract 0101 §10).
+const historyEvery = time.Hour
+
+// historyLoop runs the history chores in rangka serve: at start, then every minute (the purge itself hourly).
+func (s *Server) historyLoop(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	if !s.ridsFilled.Load() { // an upgrade's record uids start filling at once
+		s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
+		}
+	}
+}
+
+// historyChores fills the record uids an upgrade left empty (store.BackfillRIDs, every run until none is left) and
+// purges the record history at most once per historyEvery (rangka serve's loop, and the tick of a request-only kernel).
+// Both work in batches until deadline (zero: their own bound). The hourly throttle lives in this process: each
+// instance of a request-only kernel purges on its first tick, which repeats harmless work.
+func (s *Server) historyChores(ctx context.Context, now, deadline time.Time) {
+	if !s.ridsFilled.Load() {
+		d := deadline
+		if d.IsZero() {
+			d = time.Now().Add(30 * time.Second)
+		}
+		done, n, err := store.BackfillRIDs(ctx, s.DB, d)
+		if err != nil && ctx.Err() == nil {
+			s.Cfg.Logf("history: record uid backfill: %v", err)
+		}
+		if n > 0 {
+			s.Cfg.Logf("history: %d record uids filled", n)
+		}
+		if done {
+			s.ridsFilled.Store(true)
+		}
+	}
+	if !deadline.IsZero() && time.Now().After(deadline) {
+		return
+	}
+	last := s.historyPurged.Load()
+	if last != 0 && now.Sub(time.Unix(last, 0)) < historyEvery {
+		return
+	}
+	if !s.historyPurged.CompareAndSwap(last, now.Unix()) {
+		return // another run took this turn
+	}
+	n, err := s.Engine.PurgeHistory(ctx, now, deadline)
+	if err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("history: purge: %v", err)
+	}
+	if n > 0 {
+		s.Cfg.Logf("history: purged %d versions past retention", n)
 	}
 }
 
@@ -681,6 +746,7 @@ func (s *Server) runActionJob(ctx context.Context, j *jobs.Job) (any, error) {
 		a.ID = "queue"
 	}
 	args := meta.AsMap(j.Args["args"])
+	ctx = engine.WithVia(ctx, "job") // contract 0101 §5
 	res, err := s.Engine.RunAction(ctx, a, meta.Str(j.Args, "model"), meta.Str(j.Args, "name"), meta.Str(j.Args, "action"), args, engine.ActionOpts{FromQueue: true})
 	if err != nil {
 		var se *engine.StatusError
@@ -710,6 +776,7 @@ func (s *Server) runFlowJob(ctx context.Context, j *jobs.Job) (any, error) {
 	if r, ok := j.Args["resume"].(int64); ok {
 		start = int(r)
 	}
+	ctx = engine.WithVia(ctx, s.Engine.FlowJobVia(name, j.Args)) // contract 0101 §5
 	out, err := s.Engine.RunFlowResume(ctx, a, name, meta.AsMap(j.Args["event"]), start, meta.AsMap(j.Args["vars"]), j.Args["manual"] == true, meta.AsMap(j.Args["flow_key"]), engine.FlowJobResume(j.Args))
 	var perm *jobs.Permanent
 	if err != nil && (j.Attempt >= j.MaxAttempts || errors.As(err, &perm)) {

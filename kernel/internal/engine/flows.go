@@ -234,6 +234,9 @@ func (e *Engine) flowIn(o *op, f *meta.Flow, event map[string]any, start int, va
 	o.inFlow = true
 	defer func() { o.inFlow = prevInFlow }()
 	r := &flowRun{o: o, e: e, a: a, f: f, vars: vars, out: out, reg: o.registry(), runID: newFlowToken(), start: start, startDeadline: res.WaitDeadline}
+	prevFlow, prevRun := o.flow, o.flowRun // the record history names the run behind its writes (contract 0101 §5)
+	o.flow, o.flowRun = f.Name, r.runID
+	defer func() { o.flow, o.flowRun = prevFlow, prevRun }()
 	if c := flowConnector(e, f); !resumed && c != "" && len(event) > 0 {
 		if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "connector.event", "connector/"+c, f.On+" → flow "+f.Name, nil); err != nil {
 			return err

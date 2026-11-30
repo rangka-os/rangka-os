@@ -206,6 +206,18 @@ func TestPilotSetSubmitted(t *testing.T) {
 	if c := p.get("customer", m.cust); rp(c["outstanding"]) != 600000 {
 		t.Fatalf("customer outstanding = %v", c["outstanding"])
 	}
+	// the hook's write is its own version, named after the hook; the submit's version is taken before it (contract
+	// 0101 §2)
+	vs := historyPage(t, p.e, p.a, "sales_invoice", name)
+	if len(vs) < 3 || vs[0].Op != "updated" || vs[0].Hook != "ledger.post_receivable" || vs[1].Op != "submitted" || vs[1].Hook != "" {
+		t.Fatalf("invoice history: %+v", vs)
+	}
+	if f := fieldOf(vs[0], "paid_amount"); f == nil || rawJSON(t, f.New) != 400000.0 {
+		t.Fatalf("hook version: %+v", vs[0].Fields)
+	}
+	if fieldOf(vs[1], "paid_amount") != nil {
+		t.Fatalf("the submit's version holds the hook's change: %+v", vs[1].Fields)
+	}
 }
 
 // ---------- Task 2: receivables, payables, payments
@@ -1088,7 +1100,7 @@ func (p *pilot) runHook(fn Hook, model, name string, args map[string]any) error 
 		if err != nil {
 			return err
 		}
-		_, err = callHook(fn, &HookCtx{op: o, Model: m, Record: rec, Args: args})
+		_, err = callHook("", fn, &HookCtx{op: o, Model: m, Record: rec, Args: args})
 		return err
 	})
 }

@@ -678,6 +678,9 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 	if d != nil && d.Record != nil { // contract 0027: the approver gets the record as they may see it
 		e.Redact(a, e.Reg().Model(d.Approval.Model), d.Record)
 	}
+	if d != nil && d.Action != nil { // an approved action's hook result, as RunAction gives it (contract 0101 §1a)
+		e.redactActionResult(a, d.Approval.Model, d.Action)
+	}
 	return d, nil
 }
 
@@ -685,7 +688,7 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 // held again (a policy that newly matches waits).
 func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) {
 	ro := &op{ctx: o.ctx, tx: o.tx, e: o.e, actor: requesterActor(o.actor.Org, ap.Requester), reg: o.registry(), touched: o.touched, links: map[string]map[string]any{},
-		approving: true}
+		approving: true, hist: o.hist} // the verb's versions are the unit's (contract 0101 §2)
 	// the verb's v0 names count as this attempt's, so a taken one is caught up and run again (engine.run)
 	defer func() { o.counters = append(o.counters, ro.counters...) }()
 	switch {

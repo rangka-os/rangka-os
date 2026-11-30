@@ -130,6 +130,10 @@ func ModelTable(m *meta.Model) Table {
 		col("parent_field", "text", true, "")
 		col("idx", "integer", true, "0")
 	} else {
+		// the record's incarnation (contract 0101 §1): set on insert, kept by a submit's renaming, never reused; the record
+		// history is keyed on it, so a name used again is another record. No field can be called _rid (names start with
+		// a letter).
+		col(RIDColumn, "uuid", true, "gen_random_uuid()")
 		col("created_by", "text", false, "")
 		if m.NamingOn == "device" { // the paired device the record was made on (contract 0058 §6)
 			col("created_device", "text", false, "")
@@ -382,6 +386,15 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 				want[c.Name] = true
 				cq := pg.QuoteIdent(c.Name)
 				dt, ok := cols[c.Name]
+				if !ok && c.Name == RIDColumn {
+					// online (contract 0101 §1a): a volatile default would rewrite the table under an exclusive lock, so
+					// the column comes nullable with the default for new rows only; BackfillRIDs fills the old rows in
+					// batches outside this transaction and then makes it not null
+					add(fmt.Sprintf("alter table %s add column %s %s;\nalter table %s alter column %s set default %s", tq, cq, c.Type, tq, cq, c.Default),
+						fmt.Sprintf("alter table %s drop column %s", tq, cq), RiskMedium, false)
+					notes = append(notes, fmt.Sprintf("%s gets a record uid (%s): existing rows are filled in the background, in batches", t.Name, RIDColumn))
+					continue
+				}
 				if !ok {
 					s := fmt.Sprintf("alter table %s add column %s %s", tq, cq, c.Type)
 					if c.Default != "" {

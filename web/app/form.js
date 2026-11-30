@@ -312,6 +312,7 @@
     var ses = useState(NO_ERRORS), srvErr = ses[0], setSrvErr = ses[1];
     var ws = useState(null), warn = ws[0], setWarn = ws[1];
     var ccs = useState(false), confirmCancel = ccs[0], setConfirmCancel = ccs[1];
+    var cds = useState(false), confirmDel = cds[0], setConfirmDel = cds[1];
     var aps = useState(null), approval = aps[0], setApproval = aps[1];
     var pps = useState(null), pend = pps[0], setPend = pps[1]; // pending requests the banner found (null: not asked yet)
     var ars = useState(0), apRev = ars[0], setApRev = ars[1]; // bumped by every server answer: the banner asks again
@@ -496,6 +497,20 @@
       });
     }
 
+    /** Hapus: a model with a bin moves the record to Sampah (contract 0104 §10), one without deletes it for good. */
+    function removeDoc() {
+      setConfirmDel(false);
+      run("delete", function () {
+        var cur = recRef.current;
+        return ctx.api.remove(m, cur.name).then(function () {
+          markDirty(false);
+          if (mm.trash) ctx.toast("info", label + " " + cur.name + " dipindahkan ke Sampah", "Bisa dipulihkan dari menu Sampah sebelum terhapus permanen.");
+          else ctx.toast("info", label + " " + cur.name + " dihapus");
+          back();
+        });
+      });
+    }
+
     function amend() {
       run("amend", function () {
         var cur = recRef.current;
@@ -532,8 +547,10 @@
       if (loadErr.status === 403) return h(RA.ForbiddenState, { what: label });
       if (loadErr.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" }));
       if (loadErr.status === 404) {
-        return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: label + " " + routeName + " tidak ditemukan", actions: h(R.Button, { onClick: back }, "Ke daftar " + lower(label)) },
-          "Mungkin sudah dihapus, atau alamatnya salah."));
+        var toTrash = mm.trash && ctx.features && ctx.features.trash ? h(R.Button, { key: "t", variant: "quiet", onClick: function () { ctx.navigate("#/sampah"); } }, "Cari di Sampah") : null;
+        return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: label + " " + routeName + " tidak ditemukan",
+          actions: toTrash ? [h(R.Button, { key: "l", onClick: back }, "Ke daftar " + lower(label)), toTrash] : h(R.Button, { onClick: back }, "Ke daftar " + lower(label)) },
+          mm.trash ? "Mungkin sudah dihapus (lihat Sampah), atau alamatnya salah." : "Mungkin sudah dihapus, atau alamatnya salah."));
       }
       return h("div", { className: "rk-shell-content" }, h(R.Alert, { tone: "bad", title: label + " tidak bisa dimuat",
         actions: h(R.Button, { onClick: function () { setRetry(retry + 1); } }, "Coba lagi") }, loadErr.status === 0 ? "Server tidak terjangkau." : loadErr.message));
@@ -713,6 +730,10 @@
       }
       if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: "primary", icon: "check", onClick: save }));
     }
+    // Hapus: a saved record that is not submitted, for who may delete it; never while its request waits
+    if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
+      more.push({ label: "Hapus", icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });
+    }
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
     var lockNote = locked && !(own && !bannerOn) ? h("div", { className: "rk-doc-lock" }, h(R.Icon, { name: "lock" }),
@@ -832,7 +853,11 @@
         h("p", { className: "ap-muted" }, "Persetujuanmu dicatat di riwayat dokumen.")) : null,
       confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: "Ya, batalkan", cancelLabel: "Kembali",
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
-        "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null);
+        "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null,
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+        onClose: function () { setConfirmDel(false); }, onConfirm: removeDoc },
+        mm.trash ? "Data ini dipindahkan ke Sampah bersama baris dan lampirannya, dan bisa dipulihkan dari sana sebelum terhapus permanen."
+          : "Data ini dihapus permanen dan tidak bisa dikembalikan.") : null);
   }
 
   /** The ⋯ button of the header and its menu of secondary steps and actions. */

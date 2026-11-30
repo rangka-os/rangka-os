@@ -19,7 +19,7 @@
 
   /* ================================================================ pure helpers */
 
-  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus" };
+  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", restored: "memulihkan dari Sampah" };
 
   /** The verb of a version's op ("mengubah"). */
   function historyAction(op) { return ACTIONS[op] || "mengubah"; }

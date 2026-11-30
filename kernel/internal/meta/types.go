@@ -69,6 +69,16 @@ type Field struct {
 // track_changes: false, whose changes are recorded as changed only.
 func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false }
 
+// OnDelete is what a delete of the record a link field points at does to records that link it through this field
+// (contract 0106 §1): "restrict" (the default), "cascade" or "set_null".
+func (f *Field) OnDelete() string {
+	switch v, _ := f.Raw["on_delete"].(string); v {
+	case "cascade", "set_null":
+		return v
+	}
+	return "restrict"
+}
+
 // IsNumeric reports whether the field holds a number.
 func (f *Field) IsNumeric() bool { return Numeric[f.Type] }
 

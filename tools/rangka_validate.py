@@ -43,6 +43,28 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_child", "set_once is for fields of the document itself; a table row can be removed and added again")
     elif f.get("type") in SET_ONCE_EMPTY_IS_VALUE:
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
+
+
+def check_on_delete(rep, p, i, f, model):
+    """Contract 0106 §1: on_delete only on a link field; set_null never on a required field; cascade never into a document,
+    a child model's rows or a ledger, and set_null never on a ledger (validate.go onDeleteCheck)."""
+    if "on_delete" not in f:
+        return
+    od, where = f.get("on_delete"), f"fields/{i}/on_delete"
+    if f.get("type") != "link":
+        rep.add("error", p, where, "on_delete_not_link", f"on_delete is for link fields; a {pystr(f.get('type'))} field links nothing (contract 0106)")
+        return
+    if od == "set_null" and f.get("required") is True:
+        rep.add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
+    if od == "cascade":
+        if model.get("is_submittable") is True:
+            rep.add("error", p, where, "on_delete_cascade_submittable", "documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)")
+        elif model.get("is_child") is True:
+            rep.add("error", p, where, "on_delete_cascade_child", "a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)")
+    if od in ("cascade", "set_null") and model.get("append_only") is True:
+        rep.add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
+
+
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
 METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"]
 FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
@@ -518,6 +540,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     if t and t not in visible:
                         rep.add("error", p, f"fields/{i}/{key}", "unknown_model", f'"{t}" is not a model in this app or its dependencies{suggest(t, visible)}')
                 check_set_once(rep, p, i, f, m.get("is_child") is True)
+                check_on_delete(rep, p, i, f, m)
                 if "track_changes" in f and f.get("type") == "table":
                     rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
@@ -2781,6 +2804,7 @@ def check_overlays(rep, V, apps, allmodels, overlays):
                 rep.add("error", p, f"fields/{i}", "duplicate_field", f'"{n}" is already a field of {mn}')
             seen.add(n)
             check_set_once(rep, p, i, f, m.get("is_child") is True)  # an overlay may not unlock what a module may not
+            check_on_delete(rep, p, i, f, m)
             for key in ("to", "of"):
                 t = f.get(key)
                 if t and t not in visible:

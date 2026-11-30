@@ -48,6 +48,11 @@ crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_delete  a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)
+crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
+crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
+crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
 crm/dashboards/crm_overview.rk:16:11  error  duplicate_widget  widgets/1/name  widget "pipeline" appears twice
@@ -118,4 +123,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-101 error(s), 18 warning(s)
+106 error(s), 18 warning(s)

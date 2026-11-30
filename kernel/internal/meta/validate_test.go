@@ -489,3 +489,46 @@ func TestQueueWidgets(t *testing.T) {
 		t.Errorf("source_conflict at %q, want %q", got, want)
 	}
 }
+
+// on_delete (contract 0106 §1): the validator refuses cascade into a submittable model, a child model or a ledger,
+// set_null on a required field or a ledger, and on_delete on a field that is not a link.
+func TestOnDeleteValidation(t *testing.T) {
+	var got []string
+	add := func(level, path, where, code, msg string) { got = append(got, code) }
+	link := func(od string, extra map[string]any) map[string]any {
+		f := map[string]any{"name": "customer", "type": "link", "to": "customer", "on_delete": od}
+		for k, v := range extra {
+			f[k] = v
+		}
+		return f
+	}
+	cases := []struct {
+		f     map[string]any
+		model map[string]any
+		want  string
+	}{
+		{link("cascade", nil), map[string]any{"is_submittable": true}, "on_delete_cascade_submittable"},
+		{link("cascade", nil), map[string]any{"is_child": true}, "on_delete_cascade_child"},
+		{link("cascade", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
+		{link("set_null", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
+		{link("set_null", map[string]any{"required": true}), map[string]any{}, "on_delete_required"},
+		{map[string]any{"name": "note", "type": "data", "on_delete": "restrict"}, map[string]any{}, "on_delete_not_link"},
+		{link("cascade", nil), map[string]any{}, ""},
+		{link("set_null", nil), map[string]any{"is_submittable": true}, ""},
+		{link("restrict", map[string]any{"required": true}), map[string]any{"append_only": true}, ""},
+	}
+	for _, c := range cases {
+		got = nil
+		onDeleteCheck(add, "m.rk", 0, c.f, c.model)
+		want := []string{}
+		if c.want != "" {
+			want = []string{c.want}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%v on %v: got %v, want %v", c.f, c.model, got, want)
+		}
+	}
+	if (&Field{Raw: map[string]any{}}).OnDelete() != "restrict" || (&Field{Raw: map[string]any{"on_delete": "set_null"}}).OnDelete() != "set_null" {
+		t.Error("OnDelete default or value")
+	}
+}

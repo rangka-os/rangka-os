@@ -845,10 +845,15 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		if err := o.applyNulls(plan); err != nil {
 			return err
 		}
-		// every row goes first, deeper records first and this one last; only then do the flows and events run, in the
-		// same order, so no flow sees (or links) a record the delete is about to remove (review H2)
+		// deeper records first, this one last; each record's <model>.deleted flows run right after its own row, while the
+		// records around it still exist, so a flow that maintains its parent works (review R1). A flow that links a record
+		// the delete removes is caught by the final check below.
 		for i := len(plan.del) - 1; i >= 0; i-- {
-			if err := o.deleteCascadedRow(plan.del[i], str(cur[store.RIDKey])); err != nil {
+			n := plan.del[i]
+			if err := o.deleteCascadedRow(n, str(cur[store.RIDKey])); err != nil {
+				return err
+			}
+			if err := o.afterDelete(n.m, n.rec); err != nil {
 				return err
 			}
 		}
@@ -866,12 +871,11 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		}
 		// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
 		// whose rule fails) rolls the delete back; the event is the record as it was
-		for i := len(plan.del) - 1; i >= 0; i-- {
-			if err := o.afterDelete(plan.del[i].m, plan.del[i].rec); err != nil {
-				return err
-			}
-		}
 		if err := o.afterDelete(m, cur); err != nil {
+			return err
+		}
+		// no link may be left pointing at a removed record, whatever a flow did meanwhile (review H2, R1)
+		if err := o.noLinksLeft(plan); err != nil {
 			return err
 		}
 		unbinned = append(unbinned, o.unbinned...)

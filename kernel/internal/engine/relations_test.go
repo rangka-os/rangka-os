@@ -37,6 +37,7 @@ naming: PLG-{####}
 title_field: nama
 fields:
   - {name: nama, type: data, label: {id: Nama}}
+  - {name: keterangan, type: text, label: {id: Keterangan}}
 permissions:
   - {role: kasir, read: true, create: true, write: true, delete: true}
   - {role: staf, read: true, create: true, write: true, delete: true}
@@ -606,8 +607,9 @@ steps:
 `})
 	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
 	r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
-	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err == nil {
-		t.Fatal("a flow linked the deleted customer and the delete still committed")
+	err := r.e.Delete(r.ctx, r.owner, "pelanggan", p)
+	if le := linked(t, err); !le.Hidden || len(le.Blockers) != 0 || strings.Contains(le.Msg, p) {
+		t.Fatalf("a flow re-linking the deleted customer = %+v, want 409 linked naming nothing", le)
 	}
 	if !r.exists("pelanggan", p) {
 		t.Fatal("the delete was not rolled back")
@@ -805,5 +807,92 @@ func TestHookLocksAndLinks(t *testing.T) {
 		return o.holdLinks(o.registry().Model("catatan"), store.Record{"pelanggan": p}, map[string]bool{"pelanggan": true})
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// R1: a cascaded record's <model>.deleted flow runs right after its own row, while its parent still exists, so a flow
+// that maintains the parent works during a cascade as it does on its own.
+func TestOnDeleteChildFlowUpdatesParent(t *testing.T) {
+	r := relSetupWith(t, map[string]string{"flows/alamat_hitung.rk": `name: alamat_hitung
+label: {id: Alamat dihapus dicatat di pelanggan}
+on: alamat.deleted
+steps:
+  - {find: pelanggan, where: name == event.pelanggan, as: c}
+  - update: c
+    set: {keterangan: "'alamat dihapus'"}
+`})
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	a := r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	b := r.create(r.owner, "alamat", map[string]any{"pelanggan": q, "outlet": "OUT-01"})
+	if err := r.e.Delete(r.ctx, r.owner, "alamat", b); err != nil {
+		t.Fatalf("an address alone: %v", err)
+	}
+	if got, _ := r.e.Get(r.ctx, r.owner, "pelanggan", q); str(got["keterangan"]) != "alamat dihapus" {
+		t.Fatalf("the flow did not update the customer: %v", got)
+	}
+	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err != nil {
+		t.Fatalf("a cascade whose child flow updates its parent: %v", err)
+	}
+	if r.exists("pelanggan", p) || r.exists("alamat", a) {
+		t.Fatal("the cascade did not delete both")
+	}
+}
+
+// R2: a Sampah page resolves the roots of its tied entries by size, one payload chunk at a time, so large roots never
+// load together.
+func TestTrashListBudgetsRootPayloads(t *testing.T) {
+	r := relSetup(t)
+	big := strings.Repeat("x", 700<<10)
+	var names []string
+	for i := 0; i < 3; i++ {
+		p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Besar", "keterangan": big})
+		r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+		if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, p)
+	}
+	var fetches []int64
+	trashFetched = func(n int64) { fetches = append(fetches, n) }
+	defer func() { trashFetched = nil }()
+	page, err := r.e.TrashList(r.ctx, r.owner, TrashQuery{Model: "alamat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 3 {
+		t.Fatalf("page = %+v", page.Data)
+	}
+	for _, it := range page.Data {
+		if it.CascadeOf == nil || it.CascadeOf.Model != "pelanggan" {
+			t.Fatalf("root not resolved: %+v", it)
+		}
+	}
+	roots := 0
+	for _, n := range fetches {
+		if n > trashChunkBytes {
+			t.Fatalf("one fetch held %d bytes of payload (budget %d): %v", n, trashChunkBytes, fetches)
+		}
+		if n >= 700<<10 {
+			roots++
+		}
+	}
+	if roots != 3 {
+		t.Fatalf("want each large root fetched on its own: %v", fetches)
+	}
+	_ = names
+}
+
+// R4: a hook write's missing link target in a table row is reported on the row's path, as a save reports it.
+func TestHookLinkIssueRowPath(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	err := r.e.run(r.ctx, r.owner, func(o *op) error {
+		return o.holdLinks(o.registry().Model("catatan"), store.Record{"baris": []any{map[string]any{"pelanggan": p}, map[string]any{"pelanggan": "PLG-NOPE"}}},
+			map[string]bool{"baris": true})
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Errors[0].Field != "baris.1.pelanggan" || ve.Errors[0].Code != "link_not_found" {
+		t.Fatalf("row issue = %v", err)
 	}
 }

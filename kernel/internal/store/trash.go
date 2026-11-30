@@ -111,6 +111,7 @@ type TrashFilter struct {
 type TrashRef struct {
 	ID   int64
 	Size int64
+	RID  string // set by TrashRefsByRIDs and TrashTiedRefs
 }
 
 // ListTrashRefs returns the ids and sizes of org's entries matching f, newest first, without their payloads.
@@ -319,20 +320,29 @@ func DeleteTrashTied(ctx context.Context, q pg.Querier, org, rid string) ([]Atta
 	return out, nil
 }
 
-// TrashByRIDs returns org's entries of the given record uids, by uid (the roots of a Sampah page's tied entries, in one
-// query).
-func TrashByRIDs(ctx context.Context, q pg.Querier, org string, rids []string) (map[string]*TrashEntry, error) {
-	out := map[string]*TrashEntry{}
+// TrashRefsByRIDs returns the ids, sizes and uids of org's entries of the given record uids, without their payloads (the
+// roots of a Sampah page's tied entries, fetched by size afterwards: contract 0104 §5, review R2).
+func TrashRefsByRIDs(ctx context.Context, q pg.Querier, org string, rids []string) ([]TrashRef, error) {
 	if len(rids) == 0 {
-		return out, nil
+		return nil, nil
 	}
-	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where org_id = $1 and rid = any($2::text[]::uuid[])", org, pg.Array(rids))
+	return trashRefs(ctx, q, "select id, size, rid::text from rk_deleted_records where org_id = $1 and rid = any($2::text[]::uuid[]) order by id", org, pg.Array(rids))
+}
+
+// TrashTiedRefs returns the ids, sizes and uids of org's entries whose deletes cascaded from record uid rid, in the order
+// they were written, without their payloads.
+func TrashTiedRefs(ctx context.Context, q pg.Querier, org, rid string) ([]TrashRef, error) {
+	return trashRefs(ctx, q, "select id, size, rid::text from rk_deleted_records where org_id = $1 and cascade_of = $2::uuid order by id", org, rid)
+}
+
+func trashRefs(ctx context.Context, q pg.Querier, sql string, args ...any) ([]TrashRef, error) {
+	res, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]TrashRef, 0, len(res.Rows))
 	for _, r := range res.Rows {
-		e := scanTrash(r)
-		out[e.RID] = &e
+		out = append(out, TrashRef{ID: toInt(r[0]), Size: toInt(r[1]), RID: str(r[2])})
 	}
 	return out, nil
 }

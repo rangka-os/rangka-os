@@ -673,6 +673,34 @@ func (o *op) afterDelete(m *meta.Model, cur store.Record) error {
 	return o.event(m, cur, "deleted")
 }
 
+// noLinksLeft is a delete's last check before it commits (contract 0106 §4, review H2 and R1): no live record links any
+// record the delete removed. A flow that ran in the delete (a removed record's <model>.deleted flow, which runs while
+// the records around it still exist) could have linked one. It counts totals only (one indexed count per link to each
+// removed record's model), and a refusal names nothing: 409 linked with the hidden flag, and the delete rolls back.
+func (o *op) noLinksLeft(p *deletePlan) error {
+	byModel := map[string][]string{}
+	for k := range p.inDel {
+		i := strings.Index(k, "/")
+		byModel[k[:i]] = append(byModel[k[:i]], k[i+1:])
+	}
+	removed := func(model string) []string { return byModel[model] }
+	for model, names := range byModel {
+		for _, r := range store.LinkRefs(o.registry(), model) {
+			for _, n := range names {
+				total, _, err := store.CountLinks(o.ctx, o.tx, o.actor.Org, r, n, store.LinkQuery{Exclude: removed(r.Model.Name), Live: true})
+				if err != nil {
+					return err
+				}
+				if total > 0 {
+					return &LinkedError{Msg: "Tidak bisa dihapus: sebuah alur yang berjalan saat menghapus menautkan lagi data yang sedang dihapus. Periksa alur pada model terkait, lalu coba lagi.",
+						Blockers: []LinkGroup{}, Hidden: true}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // deleteLockTimeout bounds every lock wait of a delete's transaction (review M3), set with set_config(…, true) so it
 // ends with the transaction (contract 0040 §5): a delete stuck behind a long writer fails with 409 busy instead of
 // holding its locks, and the saves queued behind them, indefinitely. A variable only so a test can shorten it.

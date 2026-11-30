@@ -226,6 +226,45 @@ type TrashItem struct {
 	CascadedHidden bool       `json:"cascaded_hidden,omitempty"`
 }
 
+// rootTie is an entry's tie and whether the caller may see it (its record readable to them).
+type rootTie struct {
+	Tie     TrashTie
+	Visible bool
+}
+
+// trashFetched, when set (a test), is told the stored bytes of every payload fetch of a Sampah read.
+var trashFetched func(bytes int64)
+
+// trashTies decodes the entries refs names, at most trashChunkBytes of payload per fetch (one entry when a single one is
+// larger), and returns each one's tie by uid, keeping nothing of the payloads (contract 0104 §5, review R2).
+func (e *Engine) trashTies(ctx context.Context, a Actor, reg *meta.Registry, refs []store.TrashRef) (map[string]rootTie, error) {
+	out := map[string]rootTie{}
+	for start := 0; start < len(refs); {
+		end, chunk := start, int64(0)
+		for end < len(refs) && (end == start || chunk+refs[end].Size <= trashChunkBytes) {
+			chunk += refs[end].Size
+			end++
+		}
+		ids := make([]int64, 0, end-start)
+		for _, r := range refs[start:end] {
+			ids = append(ids, r.ID)
+		}
+		entries, err := store.TrashByIDs(ctx, e.DB, a.Org, ids)
+		if err != nil {
+			return nil, err
+		}
+		if trashFetched != nil {
+			trashFetched(chunk)
+		}
+		for _, en := range entries {
+			t, ok := e.trashTie(ctx, a, reg, en)
+			out[en.RID] = rootTie{Tie: t, Visible: ok}
+		}
+		start = end
+	}
+	return out, nil
+}
+
 // TrashTie names an entry tied to another by a cascaded delete (contract 0106 §4).
 type TrashTie struct {
 	UID        string `json:"uid"`
@@ -276,8 +315,8 @@ type TrashQuery struct {
 var trashReadRows = 500
 
 // trashItem is entry as a sees it; ok is false when a may not see it. full adds the masked record and its files.
-// roots holds the root entries of a list page's tied entries, fetched in one query (review L6); nil looks each one up.
-func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool, roots map[string]*store.TrashEntry) (TrashItem, bool) {
+// roots holds the ties of a list page's roots, resolved by size (trashTies); nil resolves this entry's root alone.
+func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool, roots map[string]rootTie) (TrashItem, bool) {
 	item := TrashItem{ID: strconv.FormatInt(entry.ID, 10), UID: entry.RID, Model: entry.Model, ModelLabel: entry.Model, Name: entry.Name,
 		Title: entry.Title, DeletedAt: entry.DeletedAt.UTC().Format(time.RFC3339), DeletedBy: entry.DeletedBy, ActorKind: entry.ActorKind,
 		Via: entry.Via, Attachments: len(entry.Attachments), CanPurge: unrestricted(a)}
@@ -325,26 +364,29 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 	}
 	if entry.CascadeOf != "" {
 		item.CascadeOf = &TrashTie{UID: entry.CascadeOf}
-		root, ok := roots[entry.CascadeOf]
 		if roots == nil {
-			if r, err := store.TrashByRID(ctx, e.DB, org, entry.CascadeOf); err == nil {
-				root, ok = r, true
+			refs, err := store.TrashRefsByRIDs(ctx, e.DB, org, []string{entry.CascadeOf})
+			if err == nil {
+				roots, _ = e.trashTies(ctx, a, reg, refs)
 			}
 		}
-		if ok {
-			if t, ok := e.trashTie(ctx, a, reg, *root); ok {
+		if rt, ok := roots[entry.CascadeOf]; ok {
+			if rt.Visible {
+				t := rt.Tie
 				item.CascadeOf = &t
 			}
 			item.CanRestore = false // it comes back with that entry
 		}
 	}
 	if full {
-		if tied, err := store.TrashTied(ctx, e.DB, org, entry.RID, false); err == nil {
-			for _, te := range tied {
-				if t, ok := e.trashTie(ctx, a, reg, te); ok {
-					item.Cascaded = append(item.Cascaded, t)
-				} else {
-					item.CascadedHidden = true
+		if refs, err := store.TrashTiedRefs(ctx, e.DB, org, entry.RID); err == nil {
+			if ties, err := e.trashTies(ctx, a, reg, refs); err == nil {
+				for _, r := range refs {
+					if rt := ties[r.RID]; rt.Visible {
+						item.Cascaded = append(item.Cascaded, rt.Tie)
+					} else {
+						item.CascadedHidden = true
+					}
 				}
 			}
 		}
@@ -391,6 +433,7 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 		return page, nil
 	}
 	const batch = 200
+	roots := map[string]rootTie{} // ties of the roots met so far: small, kept for the request
 	for {
 		refs, err := store.ListTrashRefs(ctx, e.DB, a.Org, store.TrashFilter{Model: f.Model, Before: cursor, Limit: batch})
 		if err != nil {
@@ -415,15 +458,27 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 			if err != nil {
 				return nil, err
 			}
+			if trashFetched != nil {
+				trashFetched(chunk)
+			}
+			// the roots of this chunk's tied entries are resolved by size too, one payload chunk at a time, and only
+			// their ties are kept (review R2): a page never holds more than one chunk of payload
 			var rids []string
 			for _, en := range entries {
-				if en.CascadeOf != "" {
+				if _, done := roots[en.CascadeOf]; en.CascadeOf != "" && !done {
 					rids = append(rids, en.CascadeOf)
 				}
 			}
-			roots, err := store.TrashByRIDs(ctx, e.DB, a.Org, rids)
+			rrefs, err := store.TrashRefsByRIDs(ctx, e.DB, a.Org, rids)
 			if err != nil {
 				return nil, err
+			}
+			more, err := e.trashTies(ctx, a, reg, rrefs)
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range more {
+				roots[k] = v
 			}
 			for _, en := range entries {
 				cursor = en.ID

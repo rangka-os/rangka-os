@@ -239,6 +239,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s.Queue.Handlers["notice_host"] = s.runNoticeHostJob
 	s.Queue.Handlers["exception_digest"] = s.runExceptionDigestJob
+	s.Queue.Handlers[jobs.AuditPurgeKind] = s.runAuditPurgeJob
 	s.Queue.Handlers["action"] = s.runActionJob
 	s.Queue.Handlers["flow"] = s.runFlowJob
 	loc := time.UTC
@@ -256,6 +257,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	// scheduled flows run for every org on the host, not only the default one (rangka-os#263 slice a)
 	s.Sched.Orgs = s.listOrgs
 	s.Sched.DigestDue = e.ExceptionDigestDue
+	s.Sched.AuditPurge = true // rangka-os#418
 	s.Sched.Stagger = time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second
 	s.Sched.SetFlows(reg, cfg.Org)
 	s.Hub = realtime.NewHub()

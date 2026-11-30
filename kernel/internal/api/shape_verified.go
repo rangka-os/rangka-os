@@ -60,7 +60,7 @@ func keyOf(v string) (credKey, bool) {
 type verifiedSet struct {
 	mu   sync.Mutex
 	m    map[credKey]time.Time // expiry
-	keys map[credKey]time.Time // the verified credentials that are integration keys (contract 0077 §5); expiry
+	keys map[credKey]time.Time // the verified credentials that are integration keys (contract 0106 §5); expiry
 	now  func() time.Time      // tests; nil = time.Now
 }
 

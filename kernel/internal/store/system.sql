@@ -74,7 +74,7 @@ create table if not exists rk_tokens (
   expires_at   timestamptz
 );
 alter table rk_tokens add column if not exists scopes text[] not null default '{}'; -- secrets:write (contract 0017 §3)
--- contract 0077: integration keys. A key's holder is a service member (no password, never signs in); the token counts
+-- contract 0106: integration keys. A key's holder is a service member (no password, never signs in); the token counts
 -- its requests per day for the owner's list.
 alter table rk_users add column if not exists service boolean not null default false;
 alter table rk_tokens add column if not exists req_day date;

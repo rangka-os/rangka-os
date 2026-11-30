@@ -14,7 +14,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
-// Integration keys (contract 0077): an API token held by a service member, limited by its role and by api: scopes.
+// Integration keys (contract 0106): an API token held by a service member, limited by its role and by api: scopes.
 
 const (
 	msgKeyRoute     = "Kunci integrasi ini hanya bisa dipakai untuk membaca dan menulis data lewat API data."
@@ -36,7 +36,7 @@ var errKeyLimited = &keyLimited{msg: msgKeyRoute}
 
 // keyRoute classifies a request an integration key may make: the action its scope must allow ("read" or "write")
 // and the model, or an empty model for a route without one (openapi.json). ok is false for every other route: the
-// allow list is the guard (contract 0077 §4).
+// allow list is the guard (contract 0106 §4).
 func keyRoute(r *http.Request) (action, model string, ok bool) {
 	rest, found := strings.CutPrefix(r.URL.EscapedPath(), "/api/v1/")
 	if !found {

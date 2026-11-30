@@ -766,10 +766,10 @@
     }
   },
   "info": {
-    "description": "Record API of this business, limited to what the caller's role and key scopes allow (contract 0077).",
+    "description": "Record API of this business, limited to what the caller's role and key scopes allow (contract 0106).",
     "title": "Rangka API",
     "version": "1",
-    "x-rangka-contract": "0077"
+    "x-rangka-contract": "0106"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -7,7 +7,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
 
-// openAPI is GET /api/v1/openapi.json (contract 0077 §6): an OpenAPI 3.1 document of the record API, generated from
+// openAPI is GET /api/v1/openapi.json (contract 0106 §6): an OpenAPI 3.1 document of the record API, generated from
 // the loaded models and filtered by what the caller may do. The document differs per caller, so it is never cached.
 func (s *Server) openAPI(w http.ResponseWriter, r *http.Request, c *caller) {
 	doc := BuildOpenAPI(s.Engine, c.actor, func(action, model string) bool {
@@ -96,8 +96,8 @@ func BuildOpenAPI(e *engine.Engine, a engine.Actor, scopeOK func(action, model s
 	}
 	return map[string]any{
 		"openapi": "3.1.0",
-		"info": map[string]any{"title": "Rangka API", "version": "1", "description": "Record API of this business, limited to what the caller's role and key scopes allow (contract 0077).",
-			"x-rangka-contract": "0077"},
+		"info": map[string]any{"title": "Rangka API", "version": "1", "description": "Record API of this business, limited to what the caller's role and key scopes allow (contract 0106).",
+			"x-rangka-contract": "0106"},
 		"servers":    []any{map[string]any{"url": "/"}},
 		"paths":      paths,
 		"components": map[string]any{"schemas": schemas, "securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "description": "An rk_ API token or integration key."}}},

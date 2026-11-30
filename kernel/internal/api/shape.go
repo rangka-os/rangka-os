@@ -39,7 +39,7 @@ func (s *Server) shape(h http.Handler) http.Handler {
 		if !s.verified.has(credential(r)) {
 			key = "ip:" + s.clientKey(r)
 		}
-		// an integration key has its own bucket nested in the tenant's (contract 0077 §5): a key over its half of
+		// an integration key has its own bucket nested in the tenant's (contract 0106 §5): a key over its half of
 		// the rate is refused before it spends the tenant's tokens
 		var keyWait time.Duration
 		if cred, ok := credential(r); key == "tenant" && s.verified.isKey(cred, ok) {

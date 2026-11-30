@@ -53,6 +53,7 @@ crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an 
 crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
 crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
 crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
+crm/models/relasi_doc.rk:11:92  error  on_delete_set_once  fields/4/on_delete  set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
 crm/dashboards/crm_overview.rk:16:11  error  duplicate_widget  widgets/1/name  widget "pipeline" appears twice
@@ -123,4 +124,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-106 error(s), 18 warning(s)
+107 error(s), 18 warning(s)

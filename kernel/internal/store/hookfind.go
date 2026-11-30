@@ -17,8 +17,9 @@ type FindOpts struct {
 }
 
 // Find loads the records of a model whose fields equal the given values (text compare; "docstatus" and
-// "amended_from" are allowed for submittable models), ordered by name. With ForUpdate the rows are locked (select … for update) so a
-// hook can decide on stored values that no concurrent transaction changes.
+// "amended_from" are allowed for submittable models), ordered by name. With ForUpdate the rows are locked (select … for no
+// key update, as GetForUpdate) so a hook can decide on stored values that no concurrent transaction changes, without
+// waiting for saves that only link those rows (contract 0106 §6).
 func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, eq map[string]any, opts FindOpts) ([]Record, error) {
 	keys := make([]string, 0, len(eq))
 	for k := range eq {
@@ -50,7 +51,7 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 	}
 	sql := fmt.Sprintf("select %s from %s where %s order by name", selectList(m), pg.QuoteIdent(TableName(m.Name)), strings.Join(where, " and "))
 	if opts.ForUpdate {
-		sql += " for update"
+		sql += " for no key update"
 	}
 	res, err := q.Query(ctx, sql, args...)
 	if err != nil {

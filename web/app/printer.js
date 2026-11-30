@@ -222,7 +222,12 @@
     }).then(null, function () { return null; });
   }
 
+  // the last print on this page, for the heartbeat (contract 0058 §11); null before the first print
+  var lastOutcome = null;
+
   RA.printer = {
+    /** The printer as the heartbeat reports it: [] before any print on this page, else [{name, status, error}]. */
+    health: function () { return lastOutcome ? [Object.assign({}, lastOutcome)] : []; },
     settings: load,
     save: save,
     available: function () { return available(global.navigator); },
@@ -250,9 +255,11 @@
         default: p = browserPrint(opts.document || global.document, receiptHtml(j, s.cols));
       }
       return p.then(function () {
+        lastOutcome = { name: s.transport, status: "ok", error: "" };
         return report("print.done", opts.actor, j, s).then(function () { return { ok: true, transport: s.transport, job_id: j.job_id }; });
       }, function (err) {
         if (s.transport !== "edge") port = null;
+        lastOutcome = { name: s.transport, status: "error", error: String((err && err.message) || err || "").slice(0, 200) };
         return report("print.failed", opts.actor, j, s, err).then(function () { throw err; });
       });
     },

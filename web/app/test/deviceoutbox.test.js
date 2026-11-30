@@ -264,3 +264,51 @@ test("eventLabel and deviceDocName", () => {
   assert.strictEqual(P.deviceDocName("STRK", "BTR", "K1", new Date(2026, 10, 3), 42), "STRK-BTR-K1-2611-00042");
   assert.strictEqual(P.deviceDocName("SESI", "BTR", "K1", new Date(2026, 0, 3), 7, 3), "SESI-BTR-K1-2601-007");
 });
+
+test("heartbeat (0058 §11): queue, last pull, unlocked cashier and printer go to /edge/heartbeat with the v1 header", async () => {
+  const A = load(), P = A.deviceOutboxPure;
+  const body = P.heartbeatBody([
+    { device: "d1", state: "queued", occurred_at: "2026-11-30T05:02:00Z" },
+    { device: "d1", state: "queued", occurred_at: "2026-11-30T05:01:00Z" },
+    { device: "d1", state: "rejected", occurred_at: "2026-11-30T05:00:00Z" },
+    { device: "d1", state: "sent", occurred_at: "2026-11-30T04:00:00Z" },
+    { device: "d2", state: "queued", occurred_at: "2026-11-30T03:00:00Z" },
+  ], "d1", { lastOk: "2026-11-30T05:00:30Z" }, "2026-11-30T04:59:00Z", { 12: { name: "SESI-BTR-K1-2611-0001", at: "2026-11-30T01:00:00Z" } },
+  [{ name: "bluetooth", status: "error", error: "putus" }], "Mozilla/5.0", Date.parse("2026-11-30T05:03:00Z"));
+  assert.deepStrictEqual(plain(body.queue), { pending: 2, rejected: 1, oldest_pending_at: "2026-11-30T05:01:00Z" });
+  assert.strictEqual(body.shift_open, true);
+  assert.strictEqual(body.last_pull_at, "2026-11-30T04:59:00Z");
+  assert.strictEqual(body.last_push_at, "2026-11-30T05:00:30Z");
+  assert.strictEqual(body.printers[0].status, "error");
+  assert.strictEqual(P.heartbeatBody([], "d1", {}, null, null, [], "").shift_open, false);
+  // audit F1: an unlocked cashier is not a shift; a shift marked 17 hours ago (till left on) no longer counts
+  assert.strictEqual(P.shiftOpen({ 12: { name: "SESI-1", at: "2026-11-29T12:00:00Z" } }, Date.parse("2026-11-30T05:03:00Z")), false);
+  assert.strictEqual(P.shiftOpen({ 12: null }, Date.now()), false);
+
+  await paired(A);
+  await A.deviceOutbox.enqueue(sale(1));
+  await A.deviceOutbox.markShift(12, "SESI-BTR-K1-2611-0001");
+  const calls = [];
+  const fetch = (url, init) => { calls.push({ url, init }); return Promise.resolve({ status: 200, text: () => Promise.resolve("{}") }); };
+  assert.strictEqual(await A.deviceOutbox.heartbeat({ fetch }), true);
+  assert.strictEqual(calls[0].url, "/api/v1/edge/heartbeat");
+  assert.strictEqual(calls[0].init.headers["Rangka-Edge-Sync"], "v1");
+  assert.strictEqual(JSON.parse(calls[0].init.body).queue.pending, 1);
+  assert.strictEqual(JSON.parse(calls[0].init.body).shift_open, true);
+  // the shift is closed: the next heartbeat says so
+  await A.deviceOutbox.markShift(12, null);
+  await A.deviceOutbox.heartbeat({ fetch });
+  assert.strictEqual(JSON.parse(calls[1].init.body).shift_open, false);
+  // a failed heartbeat is status only: it resolves false and never throws
+  assert.strictEqual(await A.deviceOutbox.heartbeat({ fetch: () => Promise.reject(new TypeError("Failed to fetch")) }), false);
+  // an unpaired browser sends nothing
+  const B = load();
+  assert.strictEqual(await B.deviceOutbox.heartbeat({ fetch }), false);
+  assert.strictEqual(calls.length, 2);
+  // re-audit R1: keyed by the cashier the counter passes (an object): B unlocking without a shift keeps A's open
+  await A.deviceOutbox.markShift({ user: 12, name: "A" }, "SESI-BTR-K1-2611-0002");
+  await A.deviceOutbox.markShift({ user: 13, name: "B" }, null);
+  await A.deviceOutbox.heartbeat({ fetch });
+  assert.strictEqual(JSON.parse(calls[2].init.body).shift_open, true);
+  assert.deepStrictEqual(Object.keys(await A.deviceOutbox.getMeta("shifts")), ["12"]);
+});

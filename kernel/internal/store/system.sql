@@ -370,6 +370,9 @@ create table if not exists rk_devices (
   revoked_at   timestamptz
 );
 create unique index if not exists rk_devices_code on rk_devices (org_id, outlet, code);
+-- the last heartbeat of the device (contract 0058 §11): version, queue, last push and pull, shift open, printers
+alter table rk_devices add column if not exists status jsonb;
+alter table rk_devices add column if not exists status_at timestamptz;
 -- pairing codes: 8 characters, single use, 15 minutes; stored as sha256
 create table if not exists rk_device_codes (
   code_hash  text primary key,
@@ -399,7 +402,7 @@ create table if not exists rk_device_unlock_fails (
 alter table rk_devices add column if not exists unlock_blocked_until timestamptz;
 create index if not exists rk_device_unlock_fails_device on rk_device_unlock_fails (device, at);
 -- head-office exceptions (contract 0058 §10): what an outlet's offline work left for head office to look at;
--- kinds edge_price_drift, negative_stock, device_number_gap, rule_overridden
+-- kinds edge_price_drift, negative_stock, device_number_gap, rule_overridden, device_offline (0058 §11)
 create table if not exists rk_exceptions (
   id          bigserial primary key,
   org_id      text not null,
@@ -416,6 +419,8 @@ create index if not exists rk_exceptions_org on rk_exceptions (org_id, resolved_
 -- the hourly head-office digest (contract 0066 as built) marks what it told, so a row committed late is told by the next one
 alter table rk_exceptions add column if not exists notified_at timestamptz;
 create index if not exists rk_exceptions_unnotified on rk_exceptions (org_id) where notified_at is null and resolved_at is null;
+-- one open device_offline per device (contract 0058 §11): concurrent sweeps of several kernel processes insert once
+create unique index if not exists rk_exceptions_device_offline on rk_exceptions (org_id, device) where kind = 'device_offline' and resolved_at is null;
 -- edge events (contract 0058 §4, 0006 §3): one row per idempotency key and org, kept 400 days; status accepted or
 -- rejected (with code); ref is the name of the record the event wrote; payload_sha256 covers {kind, payload}
 create table if not exists rk_edge_events (

@@ -775,6 +775,9 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		if m.AppendOnly {
 			return appendOnly(m)
 		}
+		if _, err := o.tx.Exec(o.ctx, "select set_config('lock_timeout', $1, true)", deleteLockTimeout); err != nil {
+			return err
+		}
 		// lock order (contract 0106 §6): the record's advisory lock, then the referrers this delete would change
 		// (advisory lock and row, sorted), then the record's row for update, which waits for saves linking it
 		if err := o.lockRecord(m.Name, name); err != nil {
@@ -842,8 +845,10 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		if err := o.applyNulls(plan); err != nil {
 			return err
 		}
-		for i := len(plan.del) - 1; i >= 0; i-- { // deeper records first, this one last
-			if err := o.deleteCascaded(plan.del[i], str(cur[store.RIDKey])); err != nil {
+		// every row goes first, deeper records first and this one last; only then do the flows and events run, in the
+		// same order, so no flow sees (or links) a record the delete is about to remove (review H2)
+		for i := len(plan.del) - 1; i >= 0; i-- {
+			if err := o.deleteCascadedRow(plan.del[i], str(cur[store.RIDKey])); err != nil {
 				return err
 			}
 		}
@@ -861,10 +866,12 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		}
 		// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
 		// whose rule fails) rolls the delete back; the event is the record as it was
-		if _, err := o.recordFlows(m, cur, cur, "deleted"); err != nil {
-			return err
+		for i := len(plan.del) - 1; i >= 0; i-- {
+			if err := o.afterDelete(plan.del[i].m, plan.del[i].rec); err != nil {
+				return err
+			}
 		}
-		if err := o.event(m, cur, "deleted"); err != nil {
+		if err := o.afterDelete(m, cur); err != nil {
 			return err
 		}
 		unbinned = append(unbinned, o.unbinned...)
@@ -873,6 +880,10 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		}
 		return nil
 	})
+	var pe *pg.Error
+	if errors.As(err, &pe) && pe.Code == "55P03" { // lock_timeout (review M3)
+		return nil, conflict("busy", "Data ini sedang dipakai proses lain, jadi belum bisa dihapus. Coba lagi sebentar lagi.")
+	}
 	if err != nil {
 		return nil, err
 	}

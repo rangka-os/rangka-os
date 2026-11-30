@@ -56,6 +56,8 @@ def check_on_delete(rep, p, i, f, model):
         return
     if od == "set_null" and f.get("required") is True:
         rep.add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
+    if od == "set_null" and f.get("set_once") is True:
+        rep.add("error", p, where, "on_delete_set_once", "set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)")
     if od == "cascade":
         if model.get("is_submittable") is True:
             rep.add("error", p, where, "on_delete_cascade_submittable", "documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)")

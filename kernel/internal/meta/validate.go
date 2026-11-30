@@ -612,6 +612,9 @@ func onDeleteCheck(add func(level, path, where, code, msg string), p string, i i
 		if f["required"] == true {
 			add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
 		}
+		if f["set_once"] == true {
+			add("error", p, where, "on_delete_set_once", "set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)")
+		}
 	case "cascade":
 		switch {
 		case boolean(model, "is_submittable"):

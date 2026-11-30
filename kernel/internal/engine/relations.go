@@ -114,45 +114,84 @@ func scopeSQL(s *RowScope, m *meta.Model) *store.ScopeSQL {
 	return out
 }
 
-// countVisible counts the records linking name through r that a can see (contract 0106 §3): the read grant with its
-// if:, the row scope and the link field visible. total is every record q selects, seen or not; more means the
-// conditional grant was evaluated on linkEvalCap records only, so visible is a lower bound.
-func (e *Engine) countVisible(ctx context.Context, q pg.Querier, reg *meta.Registry, a Actor, r store.LinkRef, name string, lq store.LinkQuery) (visible int, total int64, more bool, err error) {
+// linkCount is how many records linking a record through one ref a caller can see (contract 0106 §3, §7). Total is every
+// record the query selects, seen or not. More: every record evaluated for a conditional grant passed and more were left
+// unevaluated, so Visible is a lower bound of visible records only. Hidden: some selected record is not visible to the
+// caller (outside the row scope, failing the grant's if:, an unreadable model or field), or may not be (left unevaluated
+// after a record failed, or past the request's load budget).
+type linkCount struct {
+	Visible int
+	Total   int64
+	More    bool
+	Hidden  bool
+}
+
+// loadBudget bounds the records one request loads to evaluate conditional read grants, over every group (contract 0106
+// §3, §7, review L1). A variable only so a test can make it bind; such a test must not run in parallel.
+var linkLoadBudget = 500
+
+// countVisible counts the records linking name through r that a can see: the read grant with its if:, the row scope and
+// the link field visible. A conditional grant is evaluated on at most linkEvalCap records of the group and at most
+// *budget records over the request.
+func (e *Engine) countVisible(ctx context.Context, q pg.Querier, reg *meta.Registry, a Actor, r store.LinkRef, name string, lq store.LinkQuery, budget *int) (linkCount, error) {
+	var c linkCount
 	rs := e.rowScopeIn(reg, a)
 	lq.Scope = scopeSQL(rs, r.Model)
 	total, inScope, err := store.CountLinks(ctx, q, a.Org, r, name, lq)
+	c.Total = total
 	if err != nil || total == 0 {
-		return 0, total, false, err
+		return c, err
 	}
+	c.Hidden = inScope < total
 	pm := e.permModelIn(reg, r.Model.Name)
 	if pm == nil {
-		return 0, total, false, nil
+		c.Hidden = true
+		return c, nil
 	}
 	d := e.decide(a, pm, "read")
 	if !d.maybe() || e.linkFieldHidden(a, r) {
-		return 0, total, false, nil
+		c.Hidden = true
+		return c, nil
 	}
 	if d.all {
-		return int(inScope), total, false, nil
+		c.Visible = int(inScope)
+		return c, nil
 	}
-	names, err := store.LinkingNames(ctx, q, a.Org, r, name, lq, linkEvalCap)
+	limit := linkEvalCap
+	if *budget < limit {
+		limit = *budget
+	}
+	if limit <= 0 { // the request's budget is spent: nothing of this group is told, it counts as hidden
+		c.Hidden = true
+		return c, nil
+	}
+	names, err := store.LinkingNames(ctx, q, a.Org, r, name, lq, limit)
 	if err != nil {
-		return 0, 0, false, err
+		return c, err
 	}
+	*budget -= len(names)
 	links := map[string]map[string]any{}
+	failed := false
 	for _, n := range names {
 		rec, err := store.Get(ctx, q, reg, a.Org, r.Model, n)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
-			return 0, 0, false, err
+			return c, err
 		}
 		if e.recordAllowed(ctx, q, a, r.Model, d, e.Output(r.Model, rec), links) {
-			visible++
+			c.Visible++
+		} else {
+			failed = true
 		}
 	}
-	return visible, total, inScope > int64(linkEvalCap), nil
+	// records left unevaluated may fail the if:, so they count as hidden (a flag without a number); More is set only
+	// when every evaluated record passed, so it describes visible records alone (review M1)
+	unevaluated := inScope > int64(len(names))
+	c.Hidden = c.Hidden || failed || unevaluated
+	c.More = unevaluated && !failed && len(names) == linkEvalCap
+	return c, nil
 }
 
 // Links answers GET /r/{model}/{name}/links (contract 0106 §7): per linking model and field, how many records a can
@@ -164,20 +203,21 @@ func (e *Engine) Links(ctx context.Context, a Actor, model, name string) ([]Link
 	}
 	reg := e.Reg()
 	out := []LinkGroup{}
+	budget := linkLoadBudget
 	for _, r := range store.LinkRefs(reg, model) {
 		lq := store.LinkQuery{}
 		if r.Model.Name == model {
 			lq.Exclude = []string{name}
 		}
-		n, _, more, err := e.countVisible(ctx, e.DB, reg, a, r, name, lq)
+		c, err := e.countVisible(ctx, e.DB, reg, a, r, name, lq, &budget)
 		if err != nil {
 			return nil, err
 		}
-		if n == 0 && !more {
+		if c.Visible == 0 {
 			continue
 		}
 		g := linkGroup(r, name)
-		g.Count, g.More, g.OnDelete = n, more, r.Field.OnDelete()
+		g.Count, g.More, g.OnDelete = c.Visible, c.More, r.Field.OnDelete()
 		out = append(out, g)
 	}
 	return out, nil
@@ -238,14 +278,25 @@ func (p *deletePlan) block(r store.LinkRef, target, reason string, n int, more b
 	g.More = g.More || more
 }
 
+// markMore sets More on the blocker groups of r linking target: the names were cut at the query's limit, so their
+// counts are lower bounds (review L3).
+func (p *deletePlan) markMore(r store.LinkRef, target string) {
+	prefix := r.Model.Name + "\x00" + r.Path() + "\x00" + target + "\x00"
+	for k, g := range p.byKey {
+		if strings.HasPrefix(k, prefix) {
+			g.More = true
+		}
+	}
+}
+
 // effMode is the mode the engine applies for r (contract 0106 §4, §5): cascade never into a document, a table row or a
-// ledger, set_null never on a ledger or a required field (the validator refuses those; a registry built otherwise
-// restricts).
+// ledger, set_null never on a ledger, a required field or a set_once field (emptying it would let the next edit point
+// it elsewhere). The validator refuses those; a registry built otherwise restricts.
 func effMode(r store.LinkRef) string {
 	switch od := r.Field.OnDelete(); {
 	case od == "cascade" && (r.Table != nil || r.Model.IsSubmittable || r.Model.AppendOnly):
 		return "restrict"
-	case od == "set_null" && (r.Model.AppendOnly || r.Field.Required):
+	case od == "set_null" && (r.Model.AppendOnly || r.Field.Required || r.Field.SetOnce):
 		return "restrict"
 	default:
 		return od
@@ -287,11 +338,18 @@ func (o *op) canChange(m *meta.Model, rec store.Record, action string) bool {
 	return o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, out, action) == nil
 }
 
-// lockRow takes record name's advisory lock then its row (the order every record writer uses) and loads it; nil when it
-// is gone.
-func (o *op) lockRow(m *meta.Model, name string) (store.Record, error) {
-	if err := o.lockRecord(m.Name, name); err != nil {
-		return nil, err
+// lockRow takes a referrer's row and loads it; nil when it is gone. A record the delete removes (forDelete) is taken
+// for update, which waits for every save holding it for key share, so the scan of its own referrers that follows sees
+// their links (review H1); one whose link it empties, for no key update. No advisory lock: the row lock alone orders the
+// delete against a writer of the referrer (which takes its advisory lock, then the row), and row locks live in the
+// tuples, not in the shared lock table (review M3).
+func (o *op) lockRow(m *meta.Model, name string, forDelete bool) (store.Record, error) {
+	if forDelete {
+		if err := store.LockForDelete(o.ctx, o.tx, o.actor.Org, m, name); errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	rec, err := store.GetForUpdate(o.ctx, o.tx, o.registry(), o.actor.Org, m, name)
 	if errors.Is(err, store.ErrNotFound) {
@@ -315,7 +373,8 @@ func stillLinks(r store.LinkRef, rec store.Record, target string) bool {
 
 // planDelete plans the delete of record name of m (contract 0106 §2–§5): the records it cascades to (breadth first,
 // at most cascadeMaxDepth levels), the referrers whose fields it empties, and the blockers. With lock, every referrer it
-// would change is locked (advisory lock, then row) before it is judged, and judged on what is stored then.
+// would change is locked before it is judged (a cascaded record for update), and judged on what is stored then; without
+// it (the first pass, which only finds what to lock) restrict referrers are not counted.
 func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool) (*deletePlan, error) {
 	reg := o.registry()
 	p := &deletePlan{inDel: map[string]bool{recKey(m.Name, name): true}, nulls: map[string]*nullTarget{}, byKey: map[string]*LinkGroup{}}
@@ -327,9 +386,9 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 		refs[model] = store.LinkRefs(reg, model)
 		return refs[model]
 	}
-	load := func(rm *meta.Model, n string) (store.Record, error) {
+	load := func(rm *meta.Model, n string, forDelete bool) (store.Record, error) {
 		if lock {
-			return o.lockRow(rm, n)
+			return o.lockRow(rm, n, forDelete)
 		}
 		rec, err := store.Get(o.ctx, o.tx, reg, o.actor.Org, rm, n)
 		if errors.Is(err, store.ErrNotFound) {
@@ -353,6 +412,8 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 			cascadeMaxRecords, cascadeMaxDepth)
 		return p
 	}
+	// a referrer is judged in this order: gone or no longer linking, hidden (one flag, never counted toward the bounds:
+	// review L2), then the bounds and what the caller may do
 	queue := []*delNode{{m: m, name: name, depth: 0, rec: root}}
 	for i := 0; i < len(queue); i++ {
 		x := queue[i]
@@ -360,7 +421,8 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 			if effMode(r) != "cascade" {
 				continue
 			}
-			names, err := store.LinkingNames(o.ctx, o.tx, o.actor.Org, r, x.name, store.LinkQuery{Exclude: exclude(r.Model), Live: true}, room()+1)
+			limit := room() + 1
+			names, err := store.LinkingNames(o.ctx, o.tx, o.actor.Org, r, x.name, store.LinkQuery{Exclude: exclude(r.Model), Live: true}, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -369,10 +431,7 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 				if p.inDel[k] {
 					continue
 				}
-				if x.depth+1 > cascadeMaxDepth || room() <= 0 {
-					return tooLarge(), nil
-				}
-				rec, err := load(r.Model, n)
+				rec, err := load(r.Model, n, true)
 				if err != nil {
 					return nil, err
 				}
@@ -382,8 +441,12 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 				switch {
 				case !o.canSee(r, rec):
 					p.hidden = true
+				case x.depth+1 > cascadeMaxDepth:
+					return tooLarge(), nil
 				case !o.canChange(r.Model, rec, "delete"):
 					p.block(r, x.name, "denied", 1, false)
+				case room() <= 0:
+					return tooLarge(), nil
 				default:
 					p.inDel[k] = true
 					node := &delNode{m: r.Model, name: n, depth: x.depth + 1, rec: rec}
@@ -391,8 +454,12 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 					queue = append(queue, node)
 				}
 			}
+			if len(names) == limit {
+				p.markMore(r, x.name)
+			}
 		}
 	}
+	budget := linkLoadBudget
 	for _, x := range queue {
 		for _, r := range refsTo(x.m.Name) {
 			lq := store.LinkQuery{Exclude: exclude(r.Model), Live: true}
@@ -400,20 +467,18 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 			case "cascade":
 				continue
 			case "set_null":
-				names, err := store.LinkingNames(o.ctx, o.tx, o.actor.Org, r, x.name, lq, room()+1)
+				limit := room() + 1
+				names, err := store.LinkingNames(o.ctx, o.tx, o.actor.Org, r, x.name, lq, limit)
 				if err != nil {
 					return nil, err
 				}
 				for _, n := range names {
 					k := recKey(r.Model.Name, n)
 					t := p.nulls[k]
-					if t == nil && room() <= 0 {
-						return tooLarge(), nil
-					}
 					var rec store.Record
 					if t != nil {
 						rec = t.rec
-					} else if rec, err = load(r.Model, n); err != nil {
+					} else if rec, err = load(r.Model, n, false); err != nil {
 						return nil, err
 					}
 					if rec == nil || !stillLinks(r, rec, x.name) {
@@ -428,6 +493,9 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 						p.block(r, x.name, "denied", 1, false)
 					default:
 						if t == nil {
+							if room() <= 0 {
+								return tooLarge(), nil
+							}
 							t = &nullTarget{m: r.Model, name: n, rec: rec}
 							p.nulls[k] = t
 							p.order = append(p.order, k)
@@ -435,25 +503,25 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 						t.edits = append(t.edits, nullEdit{r: r, target: x.name})
 					}
 				}
+				if len(names) == limit {
+					p.markMore(r, x.name)
+				}
 			default: // restrict: every live referrer blocks, seen or not; the caller is told what they can see
-				visible, total, more, err := o.e.countVisible(o.ctx, o.tx, reg, o.actor, r, x.name, lq)
+				if !lock {
+					continue
+				}
+				c, err := o.e.countVisible(o.ctx, o.tx, reg, o.actor, r, x.name, lq, &budget)
 				if err != nil {
 					return nil, err
 				}
-				if total == 0 {
+				if c.Total == 0 {
 					continue
 				}
-				if visible > 0 || more {
-					p.block(r, x.name, "linked", visible, more)
+				if c.Visible > 0 {
+					p.block(r, x.name, "linked", c.Visible, c.More)
 				}
-				if !more && int64(visible) < total {
+				if c.Hidden {
 					p.hidden = true
-				} else if more {
-					if _, inScope, err := store.CountLinks(o.ctx, o.tx, o.actor.Org, r, x.name, store.LinkQuery{Exclude: lq.Exclude, Live: true, Scope: scopeSQL(o.e.rowScopeIn(reg, o.actor), r.Model)}); err != nil {
-						return nil, err
-					} else if inScope < total {
-						p.hidden = true
-					}
 				}
 			}
 		}
@@ -498,12 +566,15 @@ func (p *deletePlan) refusal() error {
 	return &LinkedError{Msg: msg, Blockers: out, Hidden: p.hidden}
 }
 
-// lockPlan takes the advisory lock and the row of every record p would change, in model and name order (contract 0106
-// §6), before the deleted record's row is taken.
+// lockPlan takes the row of every record p would change, in model and name order (contract 0106 §6), before the
+// deleted record's row is taken: for update for the records it removes, for no key update for those whose link it
+// empties.
 func (o *op) lockPlan(p *deletePlan) error {
 	keys := map[string]*meta.Model{}
+	del := map[string]bool{}
 	for _, n := range p.del {
 		keys[recKey(n.m.Name, n.name)] = n.m
+		del[recKey(n.m.Name, n.name)] = true
 	}
 	for k, t := range p.nulls {
 		keys[k] = t.m
@@ -515,7 +586,7 @@ func (o *op) lockPlan(p *deletePlan) error {
 	sort.Strings(order)
 	for _, k := range order {
 		m := keys[k]
-		if _, err := o.lockRow(m, strings.TrimPrefix(k, m.Name+"/")); err != nil {
+		if _, err := o.lockRow(m, strings.TrimPrefix(k, m.Name+"/"), del[k]); err != nil {
 			return err
 		}
 	}
@@ -562,9 +633,11 @@ func (o *op) applyNulls(p *deletePlan) error {
 	return nil
 }
 
-// deleteCascaded deletes one record a delete cascades to, as its own delete would (contract 0106 §4): its delete steps
-// (its Sampah entry tied to the root's uid), the row, a deleted version, its approvals voided, its flows, its event.
-func (o *op) deleteCascaded(n *delNode, root string) error {
+// deleteCascadedRow removes one record a delete cascades to, as its own delete would (contract 0106 §4): its delete
+// steps (its Sampah entry tied to the root's uid), the row, a deleted version, its approvals voided. Its flows and event
+// run later, once every record of the delete is gone (afterDelete), so a flow cannot link a record still to be deleted
+// (review H2).
+func (o *op) deleteCascadedRow(n *delNode, root string) error {
 	cur := n.rec
 	if str(cur[store.RIDKey]) == "" {
 		rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, n.m.Name, n.name)
@@ -588,14 +661,22 @@ func (o *op) deleteCascaded(n *delNode, root string) error {
 		o.unbinned = append(o.unbinned, RecordRef{Model: n.m.Name, Name: n.name})
 	}
 	o.version(n.m, "deleted", cur, nil)
-	if err := o.voidApprovals(n.m.Name, n.name, ""); err != nil {
-		return err
-	}
-	if _, err := o.recordFlows(n.m, cur, cur, "deleted"); err != nil {
-		return err
-	}
-	return o.event(n.m, cur, "deleted")
+	return o.voidApprovals(n.m.Name, n.name, "")
 }
+
+// afterDelete runs a deleted record's <model>.deleted flows (in the delete's transaction, contract 0031: one that
+// refuses, or that links a record the delete removed, rolls everything back) and its event.
+func (o *op) afterDelete(m *meta.Model, cur store.Record) error {
+	if _, err := o.recordFlows(m, cur, cur, "deleted"); err != nil {
+		return err
+	}
+	return o.event(m, cur, "deleted")
+}
+
+// deleteLockTimeout bounds every lock wait of a delete's transaction (review M3), set with set_config(…, true) so it
+// ends with the transaction (contract 0040 §5): a delete stuck behind a long writer fails with 409 busy instead of
+// holding its locks, and the saves queued behind them, indefinitely. A variable only so a test can shorten it.
+var deleteLockTimeout = "5s"
 
 // RecordRef names one record.
 type RecordRef struct {

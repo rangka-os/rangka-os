@@ -37,6 +37,7 @@ Both validators check it with the same codes, on a model's fields and on fields 
 | --- | --- |
 | `on_delete_not_link` | `on_delete` on a field that is not `type: link` |
 | `on_delete_required` | `set_null` on a `required` field: it would leave the record invalid |
+| `on_delete_set_once` | `set_null` on a `set_once` field: once emptied, `set_once` reads it as "not filled" and the next edit could point it at another record |
 | `on_delete_cascade_submittable` | `cascade` on a field of a submittable model: documents are never deleted as a side effect, a submitted one cannot be deleted at all, and a draft is someone's work in progress |
 | `on_delete_cascade_child` | `cascade` on a field of a child model: a row is part of its document, and dropping a line silently would change the document's totals. Use `restrict` or `set_null` |
 | `on_delete_ledger` | `cascade` or `set_null` on a field of an `append_only` model: nobody deletes or edits a ledger row by hand (0026) |
@@ -91,8 +92,11 @@ The answer tells the caller what they can act on and nothing else:
 - `reason` is `linked` for a `restrict` field. `submitted`, `denied` and `ledger` come from §4 and §5.
 - **Cost.** One indexed `count(*)` per linking model and field gives the total. The visible count is SQL too when the
   read grant needs no `if:` (the row scope is a predicate on the scope fields). With a conditional grant, at most 200
-  in-scope records per group are loaded and evaluated; past that the count is what those 200 gave and `more` is true
-  ("200+"). Only the scope-visible rows are walked, so where the walk stops never depends on hidden rows.
+  in-scope records per group, and at most 500 over the whole request, are loaded and evaluated. A record that fails
+  the `if:` is hidden, like one outside the row scope: it sets `hidden` and is never a count. Records left
+  unevaluated (past the 200, or past the request's 500) may fail it too, so they also set `hidden`. `more` ("200+")
+  is set only when every evaluated record passed and more are left, so it describes visible records alone. A group
+  with no visible record is never shown, not even as "0+".
 
 ### 4. `cascade`
 
@@ -104,12 +108,16 @@ The answer tells the caller what they can act on and nothing else:
   `linked`). An `append_only` referrer is `reason: ledger`.
 - **Depth and size.** Cascades follow the cascaded records' own referrers, breadth first, at most **3 levels** below T,
   and at most **1,000 records** changed in one delete (cascaded plus `set_null`, §5). A delete that would go deeper or
-  further is refused with 409 `cascade_too_large`, saying the limit. Nothing is deleted.
+  further is refused with 409 `cascade_too_large`, saying the limit. Nothing is deleted. The bounds count only records
+  the caller can see: a hidden referrer is the `hidden` flag (§3) wherever it sits, so `cascade_too_large` never tells
+  how many hidden records there are or how deep they go. A blocker count cut at the query's limit has `more`.
 - **Cycles.** A record already in the delete is not visited again, so a loop of cascades (an employee's `manager`
   cascading to their reports) ends.
 - **Each cascaded record runs the same delete as T**: its `deleteSteps` (0104 §2: its own Sampah entry when its model
   keeps a bin, its attachment rows moved there), a `deleted` version (0101), its pending approvals voided, its
-  `<model>.deleted` flows, its realtime event. Deeper records first, T last. The Sampah size cap applies per entry.
+  `<model>.deleted` flows, its realtime event. Every row goes first (deeper records first, T last). Only then do the
+  flows and events run, in the same order. So a flow never sees a half-deleted graph, and a flow that links a record
+  the delete removed fails `link_not_found`, which rolls the whole delete back. The Sampah size cap applies per entry.
 - **Sampah: one entry per record, tied to T's.** A cascaded record's entry has `cascade_of` = T's uid. One entry per
   record keeps 0104 whole: an entry is one record, restored by its uid, masked by its own model's rules, purged by
   its own size. The tie gives the consistency:
@@ -136,7 +144,7 @@ The answer tells the caller what they can act on and nothing else:
 - **Documents.** A draft's field is emptied. A submitted document is immutable, so it blocks with `reason:
   submitted` ("batalkan dulu"). Cancelled documents are not referrers (§2).
 - **The write.** Only the link value changes, on the record or in each child row that holds it, and `modified_at`.
-  It is not a save: no recompute, no rules, no hooks, no flows. A computed field that read the link keeps its value
+  It is not a save: no recompute, no rules, no hooks, no flows. Never on a `set_once` field (§1; the engine restricts). A computed field that read the link keeps its value
   until the record is next saved. Each changed record gets one `updated` version (0101) attributed to whoever deleted T,
   its pending approval requests are voided (the approved content changed, 0007), and its realtime event goes out.
 - **Restoring T does not re-link.** The records it emptied may have been edited since, linked elsewhere, or deleted;
@@ -151,22 +159,33 @@ The answer tells the caller what they can act on and nothing else:
   Transactions are READ COMMITTED, so the referrer scan that follows the lock sees every save that committed while it
   waited. A save that starts after the lock waits on its `for key share` until the delete ends, then finds the row gone
   and answers 422 `link_not_found`. Either way no link is left pointing at a deleted name.
+- **The same holds for every record a cascade removes.** It is taken `for update` before its own referrers are planned,
+  so a save linking an address that is about to be cascaded is either seen (refusal) or finds the address gone.
+- **Hook writes hold what they link too.** A hook that sets a link field (`SetSubmitted`, on the record or its rows)
+  takes the target `for key share`, as a save does.
 - **Edits do not wait for saves that link them.** The record lock that update, submit, cancel and actions take
-  (`lockLoad`) becomes `select … for no key update`, which does not conflict with `for key share`: editing a customer
-  never waits for an invoice being saved. Changing the name (a submit's DRAFT rename) or a unique field upgrades the
+  (`lockLoad`), and a hook's `Find`/`Lock`, become `select … for no key update`, which does not conflict with
+  `for key share`: editing a customer never waits for an invoice being saved. Changing the name (a submit's DRAFT rename) or a unique field upgrades the
   lock to `for update` inside Postgres, so a rename also waits for in-flight links, and `RenameRecordLinks` then sees them.
 - **Lock order.** Every record writer takes the record's transaction advisory lock, then its row (0104, `lockLoad`). A
   delete with `cascade` or `set_null` referrers does:
   1. T's advisory lock;
   2. plans the referrers without row locks;
-  3. takes the advisory lock and the row lock of each referrer it will change, sorted by model and name;
+  3. takes the row lock of each referrer it will change, sorted by model and name (`for update` for a record it
+     removes, `for no key update` for one whose link it empties). There are no per-referrer advisory locks: the row
+     lock alone orders the delete against a writer of the referrer, which takes its advisory lock and then the row.
+     Row locks live in the tuples, so a delete of 1,000 referrers takes one advisory lock from Postgres's shared lock
+     table, not 1,000;
   4. takes T's row `for update` and plans again under it.
   A save of a referrer locks the referrer, then asks `for key share` on T, so it never waits on a lock the delete took
   before T's row while the delete waits on it. A referrer that appears between steps 2 and 4 (it committed in between)
   is locked after T's row. In that small window a deadlock is possible; Postgres detects it and the unit of work runs
   again (0025), now with that referrer in the plan.
-- Only row locks and `pg_advisory_xact_lock` are used, both released at commit: nothing outlives the transaction, so
-  it works behind PgBouncer transaction pooling (0040 §5).
+- **No unbounded waits.** A delete's transaction sets `lock_timeout` to 5 seconds with `set_config('lock_timeout', …,
+  true)`. A lock it cannot get in time fails it with 409 `busy` ("Coba lagi sebentar lagi"), instead of it holding
+  its locks, and the saves queued behind them, indefinitely.
+- Only row locks, `pg_advisory_xact_lock` and transaction-local settings are used, all released at commit: nothing
+  outlives the transaction, so it works behind PgBouncer transaction pooling (0040 §5).
 
 ### 7. What links to a record: `GET /api/v1/r/{model}/{name}/links`
 
@@ -185,8 +204,8 @@ The caller must be able to read the record (the same 403 or 404 as `GET /r/{mode
   about records the caller cannot see. A model the caller cannot read and a field hidden from them give no group at
   all, not even a zero. Groups with no visible record are left out.
 - **Cost.** At most one indexed count per link field that points at the model (fixed by the metadata, not by the data),
-  with the same 200-record bound for conditional grants (`more`). An `x_` company field has no index; its count scans
-  the org's rows of that model.
+  with the same bounds for conditional grants (200 per group, 500 per request, `more`). An `x_` company field has no
+  index; its count scans the org's rows of that model.
 
 ### 8. MCP
 
@@ -206,6 +225,13 @@ The caller must be able to read the record (the same 403 or 404 as `GET /r/{mode
 ### 10. Backups
 
 `rk_deleted_records.cascade_of` is a column of an org table, so archives and restores carry it (0104 §11).
+
+## Known limits
+
+- A delete plans twice (once to find what to lock, once under the lock). The second pass makes one `count(*)` per
+  restrict link per record in the delete (at most 1,000 records times the links to their models) while it holds T. The
+  record loads for conditional grants are bounded per request (500), the counts are not.
+- A hook that writes link fields outside `SetSubmitted` (raw SQL in a hook) is not covered by §6.
 
 ## What stays out
 

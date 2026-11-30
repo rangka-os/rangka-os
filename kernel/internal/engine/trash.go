@@ -276,7 +276,8 @@ type TrashQuery struct {
 var trashReadRows = 500
 
 // trashItem is entry as a sees it; ok is false when a may not see it. full adds the masked record and its files.
-func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool) (TrashItem, bool) {
+// roots holds the root entries of a list page's tied entries, fetched in one query (review L6); nil looks each one up.
+func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool, roots map[string]*store.TrashEntry) (TrashItem, bool) {
 	item := TrashItem{ID: strconv.FormatInt(entry.ID, 10), UID: entry.RID, Model: entry.Model, ModelLabel: entry.Model, Name: entry.Name,
 		Title: entry.Title, DeletedAt: entry.DeletedAt.UTC().Format(time.RFC3339), DeletedBy: entry.DeletedBy, ActorKind: entry.ActorKind,
 		Via: entry.Via, Attachments: len(entry.Attachments), CanPurge: unrestricted(a)}
@@ -324,7 +325,13 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 	}
 	if entry.CascadeOf != "" {
 		item.CascadeOf = &TrashTie{UID: entry.CascadeOf}
-		if root, err := store.TrashByRID(ctx, e.DB, org, entry.CascadeOf); err == nil {
+		root, ok := roots[entry.CascadeOf]
+		if roots == nil {
+			if r, err := store.TrashByRID(ctx, e.DB, org, entry.CascadeOf); err == nil {
+				root, ok = r, true
+			}
+		}
+		if ok {
 			if t, ok := e.trashTie(ctx, a, reg, *root); ok {
 				item.CascadeOf = &t
 			}
@@ -408,9 +415,19 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 			if err != nil {
 				return nil, err
 			}
+			var rids []string
+			for _, en := range entries {
+				if en.CascadeOf != "" {
+					rids = append(rids, en.CascadeOf)
+				}
+			}
+			roots, err := store.TrashByRIDs(ctx, e.DB, a.Org, rids)
+			if err != nil {
+				return nil, err
+			}
 			for _, en := range entries {
 				cursor = en.ID
-				if item, ok := e.trashItem(ctx, a, reg, en, f.Q, false); ok {
+				if item, ok := e.trashItem(ctx, a, reg, en, f.Q, false, roots); ok {
 					page.Data = append(page.Data, item)
 				}
 				if len(page.Data) == limit {
@@ -455,7 +472,7 @@ func (e *Engine) TrashGet(ctx context.Context, a Actor, model, uid string) (*Tra
 	if err != nil {
 		return nil, err
 	}
-	item, ok := e.trashItem(ctx, a, e.Reg(), *en, "", true)
+	item, ok := e.trashItem(ctx, a, e.Reg(), *en, "", true, nil)
 	if !ok {
 		return nil, trashNotFound(model, uid)
 	}

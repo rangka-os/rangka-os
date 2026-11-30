@@ -98,6 +98,21 @@ naming: UNT-{####}
 fields:
   - {name: induk, type: link, to: unit, label: {id: Induk}, on_delete: cascade}
 `,
+	"models/kiriman.rk": `name: kiriman
+label: {id: Kiriman}
+naming: KRM-{####}
+fields:
+  - {name: alamat, type: link, to: alamat, label: {id: Alamat}}
+`,
+	"models/memo.rk": `name: memo
+label: {id: Memo}
+naming: MMO-{####}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: pelanggan, type: link, to: pelanggan, label: {id: Pelanggan}}
+permissions:
+  - {role: staf, read: true, if: "nama == 'publik'"}
+`,
 	"models/rahasia.rk": `name: rahasia
 label: {id: Rahasia}
 naming: RHS-{####}
@@ -117,10 +132,20 @@ type relEnv struct {
 	staf  Actor
 }
 
-func relSetup(t *testing.T) *relEnv {
+func relSetup(t *testing.T) *relEnv { return relSetupWith(t, nil) }
+
+// relSetupWith is relSetup with extra files in the app (a flow).
+func relSetupWith(t *testing.T, extra map[string]string) *relEnv {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "apps", "toko")
-	for p, body := range relApps {
+	files := map[string]string{}
+	for k, v := range relApps {
+		files[k] = v
+	}
+	for k, v := range extra {
+		files[k] = v
+	}
+	for p, body := range files {
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
@@ -523,5 +548,259 @@ func TestOnDeleteWaitsForALinkingSave(t *testing.T) {
 	}
 	if !r.exists("pelanggan", p) {
 		t.Fatal("the customer was deleted under a committed link")
+	}
+}
+
+// H1: a save that links a cascaded address while the delete runs holds it for key share; the delete takes the address
+// for update before planning its referrers, so it waits, sees the shipment and refuses instead of leaving it dangling.
+func TestOnDeleteCascadedRecordWaitsForALinkingSave(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	a := r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	k := r.create(r.owner, "kiriman", map[string]any{})
+	tx, err := r.e.DB.Begin(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(r.ctx)
+	if ok, err := store.LockForKey(r.ctx, tx, "toko", "alamat", a); err != nil || !ok {
+		t.Fatalf("key share: %v %v", ok, err)
+	}
+	if _, err := tx.Exec(r.ctx, "update r_kiriman set alamat = $1 where org_id = 'toko' and name = $2", a, k); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.e.Delete(r.ctx, r.owner, "pelanggan", p) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the delete did not wait for the save linking the cascaded address: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if err := tx.Commit(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		le := linked(t, err)
+		if g := blocker(le, "kiriman", "linked"); g == nil || g.Count != 1 || g.Record != a {
+			t.Fatalf("refusal = %+v", le)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete never finished")
+	}
+	if !r.exists("pelanggan", p) || !r.exists("alamat", a) {
+		t.Fatal("a record was deleted under a committed link")
+	}
+}
+
+// H2: <model>.deleted flows of cascaded records run once every record is gone, so a flow that links the customer being
+// deleted fails link_not_found and rolls the delete back instead of leaving a dangling link.
+func TestOnDeleteFlowsRunAfterEveryDelete(t *testing.T) {
+	r := relSetupWith(t, map[string]string{"flows/alamat_dihapus.rk": `name: alamat_dihapus
+label: {id: Alamat dihapus}
+on: alamat.deleted
+steps:
+  - create: catatan
+    set:
+      pelanggan: event.pelanggan
+`})
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	if err := r.e.Delete(r.ctx, r.owner, "pelanggan", p); err == nil {
+		t.Fatal("a flow linked the deleted customer and the delete still committed")
+	}
+	if !r.exists("pelanggan", p) {
+		t.Fatal("the delete was not rolled back")
+	}
+	res, err := r.e.DB.Query(r.ctx, "select count(*) from r_catatan where org_id = 'toko' and pelanggan = $1", p)
+	if err != nil || toInt(res.Rows[0][0]) != 0 {
+		t.Fatalf("the flow's record survived: %v %v", res, err)
+	}
+}
+
+// M1 and L1: with a conditional read grant, records that fail its if: are never a group, not even "0+"; they are the
+// hidden flag. The request's load budget bounds the work and what it leaves unevaluated counts as hidden.
+func TestOnDeleteConditionalGrantHidesUnseen(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	for i := 0; i < 3; i++ {
+		r.create(r.owner, "memo", map[string]any{"nama": "rahasia", "pelanggan": p})
+	}
+	oldCap, oldBudget := linkEvalCap, linkLoadBudget
+	defer func() { linkEvalCap, linkLoadBudget = oldCap, oldBudget }()
+	linkEvalCap = 2
+	gs, err := r.e.Links(r.ctx, r.staf, "pelanggan", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range gs {
+		if g.Model == "memo" {
+			t.Fatalf("a group of records the staf cannot read: %+v", g)
+		}
+	}
+	le := linked(t, r.e.Delete(r.ctx, r.staf, "pelanggan", p))
+	if blocker(le, "memo", "linked") != nil || !le.Hidden || strings.Contains(le.Msg, "0+") {
+		t.Fatalf("refusal = %+v", le)
+	}
+	// two public memos: counted; with the cap at 2 and a secret one unevaluated, the rest is hidden
+	r2 := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	r.create(r.owner, "memo", map[string]any{"nama": "publik", "pelanggan": r2})
+	r.create(r.owner, "memo", map[string]any{"nama": "publik", "pelanggan": r2})
+	r.create(r.owner, "memo", map[string]any{"nama": "rahasia", "pelanggan": r2})
+	gs, _ = r.e.Links(r.ctx, r.staf, "pelanggan", r2)
+	if len(gs) != 1 || gs[0].Count != 2 || !gs[0].More {
+		t.Fatalf("links with the cap = %+v", gs)
+	}
+	le = linked(t, r.e.Delete(r.ctx, r.staf, "pelanggan", r2))
+	if g := blocker(le, "memo", "linked"); g == nil || g.Count != 2 || !le.Hidden {
+		t.Fatalf("refusal with the cap = %+v", le)
+	}
+	linkLoadBudget = 1
+	gs, _ = r.e.Links(r.ctx, r.staf, "pelanggan", r2)
+	if len(gs) != 1 || gs[0].Count > 1 {
+		t.Fatalf("links over the budget = %+v", gs)
+	}
+	if le := linked(t, r.e.Delete(r.ctx, r.staf, "pelanggan", r2)); !le.Hidden {
+		t.Fatalf("refusal over the budget = %+v", le)
+	}
+}
+
+// M2: set_null never empties a set_once field (the next edit could point it elsewhere); the engine restricts.
+func TestOnDeleteSetNullNeverOnSetOnce(t *testing.T) {
+	m := &meta.Model{Name: "kontrak"}
+	f := &meta.Field{Name: "pelanggan", Type: "link", To: "pelanggan", SetOnce: true, Raw: map[string]any{"on_delete": "set_null", "set_once": true}}
+	if got := effMode(store.LinkRef{Model: m, Field: f}); got != "restrict" {
+		t.Fatalf("set_null on a set_once field = %s, want restrict", got)
+	}
+	f.SetOnce = false
+	if got := effMode(store.LinkRef{Model: m, Field: f}); got != "set_null" {
+		t.Fatalf("set_null = %s", got)
+	}
+}
+
+// M3: a delete takes no advisory lock per referrer (row locks only), and a lock it waits for too long fails it with
+// 409 busy instead of holding the pool.
+func TestOnDeleteLocksRowsAndTimesOut(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	var last string
+	for i := 0; i < 3; i++ {
+		last = r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	}
+	old := deleteLockTimeout
+	defer func() { deleteLockTimeout = old }()
+	deleteLockTimeout = "3s"
+	tx, err := r.e.DB.Begin(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(r.ctx, "select 1 from r_alamat where org_id = 'toko' and name = $1 for update", last); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.e.Delete(r.ctx, r.owner, "pelanggan", p) }()
+	time.Sleep(500 * time.Millisecond)
+	res, err := r.e.DB.Query(r.ctx, "select count(*) from pg_locks where locktype = 'advisory' and granted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := toInt(res.Rows[0][0]); n > 1 {
+		t.Fatalf("the delete holds %d advisory locks; want only its record's", n)
+	}
+	tx.Rollback(r.ctx)
+	if err := <-done; err != nil {
+		t.Fatalf("delete after the lock was released: %v", err)
+	}
+
+	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	a := r.create(r.owner, "alamat", map[string]any{"pelanggan": q, "outlet": "OUT-01"})
+	deleteLockTimeout = "300ms"
+	tx2, err := r.e.DB.Begin(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback(r.ctx)
+	if _, err := tx2.Exec(r.ctx, "select 1 from r_alamat where org_id = 'toko' and name = $1 for update", a); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err = r.e.Delete(r.ctx, r.owner, "pelanggan", q)
+	if statusCode(err) != "busy" || time.Since(start) > 5*time.Second {
+		t.Fatalf("delete behind a held lock = %v after %v, want 409 busy", err, time.Since(start))
+	}
+}
+
+// L2: a hidden cascade referrer is the hidden flag, never counted toward the bounds, so the refusal is linked + hidden
+// rather than cascade_too_large (which would tell how many records the caller cannot see).
+func TestOnDeleteHiddenReferrersDoNotHitTheBound(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-02"})
+	r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-02"})
+	old := cascadeMaxRecords
+	defer func() { cascadeMaxRecords = old }()
+	cascadeMaxRecords = 1
+	err := r.e.Delete(r.ctx, r.kasir, "pelanggan", p)
+	if le := linked(t, err); !le.Hidden || len(le.Blockers) != 0 {
+		t.Fatalf("refusal = %+v", le)
+	}
+}
+
+// L3: blocker counts cut at the query's limit say so with more.
+func TestOnDeleteBlockerCountsMarkTruncation(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	for i := 0; i < 3; i++ {
+		r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01"})
+	}
+	old := cascadeMaxRecords
+	defer func() { cascadeMaxRecords = old }()
+	cascadeMaxRecords = 1
+	le := linked(t, r.e.Delete(r.ctx, r.staf, "pelanggan", p))
+	if g := blocker(le, "alamat", "denied"); g == nil || g.Count != 2 || !g.More {
+		t.Fatalf("refusal = %+v", le)
+	}
+}
+
+// L4 and L5: a hook's Find for update does not wait for a save holding the row for key share, and a hook write takes
+// its link targets for key share (a missing target is link_not_found).
+func TestHookLocksAndLinks(t *testing.T) {
+	r := relSetup(t)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	tx, err := r.e.DB.Begin(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(r.ctx)
+	if ok, err := store.LockForKey(r.ctx, tx, "toko", "pelanggan", p); err != nil || !ok {
+		t.Fatal(err)
+	}
+	found := make(chan error, 1)
+	go func() {
+		found <- r.e.run(r.ctx, r.owner, func(o *op) error {
+			_, err := store.Find(o.ctx, o.tx, o.registry(), "toko", o.registry().Model("pelanggan"), map[string]any{"name": p}, store.FindOpts{ForUpdate: true})
+			return err
+		})
+	}()
+	select {
+	case err := <-found:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a hook's Find waited for a save linking the row")
+	}
+	err = r.e.run(r.ctx, r.owner, func(o *op) error {
+		m := o.registry().Model("catatan")
+		return o.holdLinks(m, store.Record{"pelanggan": "PLG-NOPE"}, map[string]bool{"pelanggan": true})
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Errors[0].Code != "link_not_found" {
+		t.Fatalf("hook link to a missing record = %v", err)
+	}
+	if err := r.e.run(r.ctx, r.owner, func(o *op) error {
+		return o.holdLinks(o.registry().Model("catatan"), store.Record{"pelanggan": p}, map[string]bool{"pelanggan": true})
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

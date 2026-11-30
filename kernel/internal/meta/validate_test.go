@@ -512,6 +512,7 @@ func TestOnDeleteValidation(t *testing.T) {
 		{link("cascade", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
 		{link("set_null", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
 		{link("set_null", map[string]any{"required": true}), map[string]any{}, "on_delete_required"},
+		{link("set_null", map[string]any{"set_once": true}), map[string]any{}, "on_delete_set_once"},
 		{map[string]any{"name": "note", "type": "data", "on_delete": "restrict"}, map[string]any{}, "on_delete_not_link"},
 		{link("cascade", nil), map[string]any{}, ""},
 		{link("set_null", nil), map[string]any{"is_submittable": true}, ""},

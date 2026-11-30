@@ -318,3 +318,21 @@ func DeleteTrashTied(ctx context.Context, q pg.Querier, org, rid string) ([]Atta
 	}
 	return out, nil
 }
+
+// TrashByRIDs returns org's entries of the given record uids, by uid (the roots of a Sampah page's tied entries, in one
+// query).
+func TrashByRIDs(ctx context.Context, q pg.Querier, org string, rids []string) (map[string]*TrashEntry, error) {
+	out := map[string]*TrashEntry{}
+	if len(rids) == 0 {
+		return out, nil
+	}
+	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where org_id = $1 and rid = any($2::text[]::uuid[])", org, pg.Array(rids))
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range res.Rows {
+		e := scanTrash(r)
+		out[e.RID] = &e
+	}
+	return out, nil
+}

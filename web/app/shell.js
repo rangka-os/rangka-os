@@ -1809,6 +1809,13 @@
     // no connection at start (the installed app opened from the home screen without signal): try again by itself
     // as soon as the phone is back online
     var noNet = phase === "error" && err && err.status === 0;
+    var nameS = useState(RA.pwa ? RA.pwa.name() : "Rangka"), appName = nameS[0], setAppName = nameS[1];
+    useEffect(function () { // the brand name read from the manifest after this screen first drew (pwa.js)
+      function onName() { if (RA.pwa) setAppName(RA.pwa.name()); }
+      global.addEventListener("rangka:appname", onName);
+      onName();
+      return function () { global.removeEventListener("rangka:appname", onName); };
+    }, []);
     useEffect(function () {
       if (!noNet) return undefined;
       global.addEventListener("online", start);
@@ -1819,7 +1826,7 @@
     if (phase === "signin") return h(SignInScreen, { onDone: start });
     if (phase === "error" && noNet) {
       return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: "Belum ada koneksi" },
-        (RA.pwa ? RA.pwa.name() : "Rangka") + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
+        appName + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
     }
     if (phase === "error") return h(BootError, { err: err, onRetry: start });
     if (phase !== "ready") return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Memuat" }), h("span", null, "Memuat…"));

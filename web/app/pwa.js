@@ -10,7 +10,8 @@
  *   applyUpdate()                tells the waiting worker to take over, then reloads once it does
  *   themeColor(color)            sets <meta name="theme-color"> (the status bar of the installed app)
  *   name()                       the installed app's name from the manifest (a deployment can brand it, kernel
- *                                RANGKA_BRAND_DIR); "Rangka" until the manifest is read
+ *                                RANGKA_BRAND_DIR); "Rangka" until the manifest is read, then the window gets a
+ *                                "rangka:appname" event
  *   push.refresh() / enable() / disable()
  *                                web push for a hosted business (contract 0074 §6). The page is framed by Rangka
  *                                Cloud, which owns the browser permission, the VAPID key and the subscription, so
@@ -97,6 +98,8 @@
       appTitle = appName(m);
       var meta = global.document.querySelector('meta[name="apple-mobile-web-app-title"]');
       if (meta) meta.setAttribute("content", appTitle);
+      // screens drawn before the name arrived (the offline splash) draw again with it
+      try { global.dispatchEvent(new global.Event("rangka:appname")); } catch (e) { /* very old browser: next redraw */ }
     }, function () {});
   }
   // at load, not in start(): the sign-in and offline screens come before start(), and an iPhone can add the page

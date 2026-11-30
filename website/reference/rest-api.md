@@ -15,6 +15,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
+| GET | `/r/{model}/{name}/links` | What [links to the record](#links-and-on_delete): per linking model and field, how many records the caller can see → `{data: [{model, model_label, field, field_label, count, more, on_delete, filter}]}` |
 | GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
@@ -78,6 +79,25 @@ The owner reaches any incarnation, deleted ones too, by its uid:
 | DELETE | `/versions/{model}/{uid}` | Erases it, audited as `history.erased` → `{erased: n}`; a browser session only (403 `human_required` for tokens, devices and PIN sessions) |
 
 Others get 403 `permission_denied`; a malformed uid is 400.
+
+## Links and `on_delete`
+
+A `link` field's `on_delete` (contract 0106) decides what deleting the linked record does to records that link it:
+`restrict` (the default) refuses, `cascade` deletes them too (each into Sampah, restored and purged with the record),
+`set_null` empties the field and writes a version. A refused delete answers 409:
+
+```json
+{"error": {"code": "linked", "message": "Tidak bisa dihapus: masih ditautkan oleh 3 Faktur, dan record lain yang tidak bisa kamu lihat.",
+  "blockers": [{"model": "sales_invoice", "model_label": "Faktur", "field": "customer", "field_label": "Pelanggan",
+                "count": 3, "more": false, "reason": "linked", "record": "CUST-0012", "filter": "customer == 'CUST-0012'"}],
+  "hidden": true}}
+```
+
+Counts are of records the caller can see; `hidden` says others exist, without a number. `reason` is `linked`,
+`submitted` (a submitted document a cascade or set_null would change) or `denied` (the caller may not delete or write
+it). `filter` is a CEL filter for `GET /r/{model}`. A delete that would cascade past 3 levels or change more than 1,000
+records answers 409 `cascade_too_large`. A Sampah entry a cascade made has `cascade_of`; restoring it alone answers
+409 `restore_with_parent` while the record it went with is in Sampah.
 
 ## Sampah (restore bin)
 

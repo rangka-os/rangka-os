@@ -466,11 +466,11 @@ func (o *op) commentOut(c *store.Comment, names map[string]string) Comment {
 func (e *Engine) ListComments(ctx context.Context, a Actor, model, name string, limit int, before string) (*CommentPage, error) {
 	var page *CommentPage
 	err := e.run(ctx, a, func(o *op) error {
-		m, _, err := o.commentRecord(model, name, false)
+		m, rec, err := o.commentRecord(model, name, false)
 		if err != nil {
 			return err
 		}
-		rows, next, err := store.ListComments(o.ctx, o.tx, a.Org, m.Name, name, limit, before)
+		rows, next, err := store.ListComments(o.ctx, o.tx, a.Org, m.Name, name, str(rec[store.RIDKey]), limit, before)
 		if err != nil {
 			return err
 		}
@@ -532,7 +532,8 @@ func (e *Engine) AddComment(ctx context.Context, a Actor, model, name, body stri
 		if err := o.mentionRate(len(notify), kind == "assistant"); err != nil {
 			return err
 		}
-		c := &store.Comment{Org: a.Org, Model: m.Name, Record: name, Author: strings.ToLower(a.ID), AuthorKind: kind, Body: text,
+		// the record's incarnation, read under the key-share lock (contract 0103 §7); "" until its uid is filled
+		c := &store.Comment{Org: a.Org, Model: m.Name, Record: name, RID: str(rec[store.RIDKey]), Author: strings.ToLower(a.ID), AuthorKind: kind, Body: text,
 			Mentions: memberIDs(mentioned), CreatedAt: o.e.Now().UTC()}
 		if a.System {
 			c.Author = "system"

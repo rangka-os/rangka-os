@@ -14,8 +14,8 @@ rangka-os/rangka-os#353 (epic #333); the record timeline (#352) will read these 
   per-person mail choices (0066), the audit log, and files on records (0011), which are the closest relative of a
   comment: they belong to a record, follow its read permission and move with it when a submit names it.
 - Records are identified by `(model, name)`. A submit renames `DRAFT-xxxx` to its number; a deleted record's name can
-  be used again. A branch not yet on main adds a per-record incarnation id `_rid` to every document table (record
-  history, 0101 there). Comments must not depend on it, and must be easy to move onto it (§7).
+  be used again. Record history (0101) adds a per-record incarnation id `_rid` to every document table; comments are
+  keyed on it as well (§7).
 
 ## Decision
 
@@ -27,6 +27,7 @@ create table rk_comments (
   org_id      text not null,
   model       text not null,                    -- a document model (not a child model)
   record      text not null,                    -- the record's current name
+  rid         uuid,                             -- the record's incarnation (r_<model>._rid, §7)
   author      text not null,                    -- the actor id: the person's e-mail, or 'system'
   author_kind text not null default 'user',     -- user | assistant | system
   body        text not null default '',         -- the markdown subset of §3; '' once deleted
@@ -41,6 +42,8 @@ create table rk_comments (
 );
 create index rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
 create index rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+create index rk_comments_rid_idx on rk_comments (org_id, rid, seq desc);           -- §7
+create index rk_comments_norid_idx on rk_comments (model) where rid is null;      -- §7, the backfill's probe
 ```
 
 - Row-level security per org (`rk_org_ok(org_id)`), like `rk_notices` and the model tables.
@@ -177,18 +180,28 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
 - **Retention.** Comments live as long as their record. Tombstones are kept with it. Org and whole-database archives
   carry `rk_comments` like any other org table (no special handling).
 
-### 7. The record incarnation (`_rid`), when it lands
+### 7. The record incarnation (`_rid`)
 
-`_rid` (a uuid every document row gets on insert, kept by a submit's rename) is not on main. Until it is, comments are
-keyed by `(org_id, model, record)` and the two cases a name alone gets wrong are handled by moving and deleting rows
-(§6): a submit moves them, a delete removes them, so a name used again starts empty. When `_rid` merges:
+`_rid` (a uuid every document row gets on insert, kept by a submit's rename, contract 0101 §1a) gives a comment the
+record's incarnation, not just its name:
 
-1. add `rid uuid` to `rk_comments`, set on insert from the record row read under the `for key share` lock of §6;
-2. backfill `rid` from `r_<model>._rid` by `(org_id, record)`. This is exact: every comment row belongs to the live
-   record of that name, because deletes remove comments with the record;
-3. list by `rid` (rows still without one by name, as now);
-4. keep the submit move (it keeps `record`, the name shown and audited, current) and turn the delete into a tombstone
-   by `rid` if #350 (restore a deleted record) wants deleted records' comments back. Until then the delete stays.
+1. `rk_comments.rid uuid` (nullable), set on insert from the record row read under the `for key share` lock of §6.
+   A record whose own uid the 0101 backfill has not reached yet gives `null`.
+2. **Backfill.** The record uid backfill (`BackfillRIDs`: `rangka serve` at start and every minute, the request-only
+   tick, `rangka migrate`, a restore) fills the comments after the record tables, in the same run, with the 0101 §1a
+   pattern: the one connection the run holds, batches of 1,000 rows in short transactions that first clear the
+   row-level org (`set_config('rangka.org', '', true)`) and take the transaction advisory lock
+   `hashtextextended('rk_rid_backfill|rk_comments', 101)` (skipped while another runner holds it), rows writers hold
+   skipped (`for update skip locked`). It is exact by name: a delete removes a record's comments, so a comment's
+   `(org_id, model, record)` is its live record's. It takes only comments whose record already has a uid; the others
+   wait for their record table's backfill. Comments are human-written, so this is small next to the record tables;
+   whether any is left is one probe of the partial index `rk_comments (model) where rid is null`. Comments that can
+   never get a uid (a model whose table is gone) never hold the backfill's `done` back.
+3. **Listing** is by `rid` (index `(org_id, rid, seq desc)`) merged with the rows still without one by name (the
+   record index, `rid is null`), each an ordered scan, newest first. A row of another incarnation under the same
+   name is never listed. A record without a uid yet lists by name only.
+4. The submit move stays (it keeps `record`, the name shown and audited, current), and so does the delete. If #350
+   (restore a deleted record) wants deleted records' comments back, the delete becomes a tombstone by `rid`.
 
 No API shape changes: `rid` stays inside the kernel, as 0101 keeps `_rid`.
 

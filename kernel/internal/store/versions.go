@@ -252,11 +252,16 @@ func ridTodo(ctx context.Context, q pg.Querier) ([]string, error) {
 // writers hold are skipped, and a table whose last rows stay held (or that another runner keeps working) is left for a
 // later run after ridHeldGrace. A filled table is made not null through a check added not valid and validated, each
 // step with a short lock timeout; a check a later step leaves behind is dropped again, so a failed run never leaves a
-// constraint that refuses writes. done reports that no table is left. ctx must not be limited to one org
+// constraint that refuses writes. Then the comments written before their record had a uid get it
+// (backfillCommentRIDs). done reports that no table is left. ctx must not be limited to one org
 // (pg.WithOrg(ctx, "")).
 func BackfillRIDs(ctx context.Context, db *pg.Pool, deadline time.Time) (done bool, filled int64, err error) {
 	todo, err := ridTodo(ctx, db)
-	if err != nil || len(todo) == 0 {
+	if err != nil {
+		return false, 0, err
+	}
+	comments, err := commentRIDTodo(ctx, db)
+	if err != nil || (len(todo) == 0 && !comments) {
 		return err == nil, 0, err
 	}
 	c, err := db.Acquire(ctx)
@@ -264,7 +269,22 @@ func BackfillRIDs(ctx context.Context, db *pg.Pool, deadline time.Time) (done bo
 		return false, 0, err
 	}
 	defer c.Release() // no session state to undo: every lock it takes ends with its transaction
-	return backfillWith(ctx, c, todo, deadline)
+	done = true
+	if len(todo) > 0 {
+		if done, filled, err = backfillWith(ctx, c, todo, deadline); err != nil {
+			return done, filled, err
+		}
+	}
+	// the comments after the tables, so a comment whose record was just filled gets its uid in the same run
+	// (contract 0103 §7); comments left without one list by name, so they never hold done back
+	if comments && !time.Now().After(deadline) {
+		n, err := backfillCommentRIDs(ctx, c, deadline)
+		filled += n
+		if err != nil {
+			return false, filled, err
+		}
+	}
+	return done, filled, nil
 }
 
 // backfillWith runs BackfillRIDs' tables over c.

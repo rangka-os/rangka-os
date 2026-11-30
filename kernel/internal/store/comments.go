@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -17,6 +18,7 @@ type Comment struct {
 	Org        string
 	Model      string
 	Record     string
+	RID        string // the record's incarnation (r_<model>._rid, contract 0103 §7); "" until the backfill reaches it
 	Author     string // the actor id: an e-mail, or "system"
 	AuthorKind string // user | assistant | system
 	Body       string
@@ -29,7 +31,7 @@ type Comment struct {
 	Seq        int64
 }
 
-const commentCols = "id, org_id, model, record, author, author_kind, body, mentions, created_at, edited_at, deleted, deleted_by, seq, notified"
+const commentCols = "id, org_id, model, record, author, author_kind, body, mentions, created_at, edited_at, deleted, deleted_by, seq, notified, coalesce(rid::text, '')"
 
 // NewCommentID is cmt_<random>.
 func NewCommentID() string {
@@ -40,7 +42,7 @@ func NewCommentID() string {
 
 func scanComment(r []any) Comment {
 	c := Comment{ID: str(r[0]), Org: str(r[1]), Model: str(r[2]), Record: str(r[3]), Author: str(r[4]), AuthorKind: str(r[5]),
-		Body: str(r[6]), Mentions: int64s(r[7]), Deleted: r[10] == true, DeletedBy: str(r[11]), Seq: toInt(r[12]), Notified: int64s(r[13])}
+		Body: str(r[6]), Mentions: int64s(r[7]), Deleted: r[10] == true, DeletedBy: str(r[11]), Seq: toInt(r[12]), Notified: int64s(r[13]), RID: str(r[14])}
 	c.CreatedAt, _ = r[8].(time.Time)
 	if t, ok := r[9].(time.Time); ok {
 		c.EditedAt = &t
@@ -73,9 +75,9 @@ func InsertComment(ctx context.Context, q pg.Querier, c *Comment) error {
 	if c.ID == "" {
 		c.ID = NewCommentID()
 	}
-	res, err := q.Query(ctx, `insert into rk_comments (id, org_id, model, record, author, author_kind, body, mentions, created_at)
-		values ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::bigint[], $9) returning seq`,
-		c.ID, c.Org, c.Model, c.Record, c.Author, c.AuthorKind, c.Body, idArray(c.Mentions), c.CreatedAt)
+	res, err := q.Query(ctx, `insert into rk_comments (id, org_id, model, record, author, author_kind, body, mentions, created_at, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::bigint[], $9, nullif($10, '')::uuid) returning seq`,
+		c.ID, c.Org, c.Model, c.Record, c.Author, c.AuthorKind, c.Body, idArray(c.Mentions), c.CreatedAt, c.RID)
 	if err != nil {
 		return err
 	}
@@ -101,14 +103,35 @@ func GetComment(ctx context.Context, q pg.Querier, org, model, record, id string
 }
 
 // ListComments returns a record's newest comments (tombstones included), older than the comment before when it is
-// set, and the id of the next older page ("" at the end).
-func ListComments(ctx context.Context, q pg.Querier, org, model, record string, limit int, before string) ([]Comment, string, error) {
+// set, and the id of the next older page ("" at the end). The record is its incarnation rid (contract 0103 §7): the
+// comments with that rid, and those the backfill has not reached yet by name (rid "" lists by name only). Each branch
+// is an ordered scan of its own index, merged, so the plan never sorts a record's whole thread.
+func ListComments(ctx context.Context, q pg.Querier, org, model, record, rid string, limit int, before string) ([]Comment, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	res, err := q.Query(ctx, "select "+commentCols+` from rk_comments c where org_id = $1 and model = $2 and record = $3
-		and ($4 = '' or seq < (select b.seq from rk_comments b where b.org_id = $1 and b.model = $2 and b.record = $3 and b.id = $4))
-		order by seq desc limit $5`, org, model, record, before, limit+1)
+	var cursor int64 = -1
+	if before != "" {
+		res, err := q.Query(ctx, `select seq from rk_comments where org_id = $1 and model = $2 and record = $3 and id = $4`, org, model, record, before)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(res.Rows) == 0 {
+			return []Comment{}, "", nil
+		}
+		cursor = toInt(res.Rows[0][0])
+	}
+	byName := "select " + commentCols + ` from rk_comments where org_id = $1 and model = $2 and record = $3 and rid is null
+		and ($4 < 0 or seq < $4) order by seq desc limit $5`
+	var res *pg.Result
+	var err error
+	if rid == "" {
+		res, err = q.Query(ctx, byName, org, model, record, cursor, limit+1)
+	} else {
+		byRID := "select " + commentCols + ` from rk_comments where org_id = $1 and rid = $6::uuid and model = $2
+		and ($4 < 0 or seq < $4) order by seq desc limit $5`
+		res, err = q.Query(ctx, "("+byRID+") union all ("+byName+") order by 13 desc limit $5", org, model, record, cursor, limit+1, rid)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -205,4 +228,74 @@ func LockRecordKeyShare(ctx context.Context, q pg.Querier, org, model, name stri
 		return false, err
 	}
 	return len(res.Rows) > 0, nil
+}
+
+// commentRIDLock is the transaction advisory lock key of the comment uid backfill (same seed as the record tables').
+const commentRIDLock = "rk_rid_backfill|rk_comments"
+
+// commentRIDTodo reports whether a comment still has no record uid (the partial index rk_comments_norid_idx makes it
+// one index probe), every org's rows.
+func commentRIDTodo(ctx context.Context, q pg.Querier) (bool, error) {
+	r, err := q.Query(ctx, "select 1 from rk_comments where rid is null limit 1")
+	return err == nil && len(r.Rows) > 0, err
+}
+
+// backfillCommentRIDs gives comments written before their record had a uid the uid of that record (contract 0103 §7),
+// the pattern of the record tables' backfill (0101 §1a): one connection, batches of ridBackfillBatch rows in short
+// transactions that clear the row-level org first and take the comment backfill's transaction advisory lock (skipped
+// while another runner holds it), rows writers hold skipped. Exact by name: a delete removes a record's comments, so
+// a comment's name is its live record's. Only comments whose record already has a uid are taken; the others wait for
+// the record table's backfill (they list by name meanwhile). It never changes BackfillRIDs' done.
+func backfillCommentRIDs(ctx context.Context, c ridConn, deadline time.Time) (filled int64, err error) {
+	var models []string
+	if err := ridTx(ctx, c, "", false, func(tx *pg.Tx) error {
+		r, err := tx.Query(ctx, `select distinct model from rk_comments where rid is null`)
+		if err != nil {
+			return err
+		}
+		for _, row := range r.Rows {
+			models = append(models, str(row[0]))
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	for _, model := range models {
+		t := TableName(model)
+		for !time.Now().After(deadline) && ctx.Err() == nil {
+			var n int64
+			err := ridTx(ctx, c, "", false, func(tx *pg.Tx) error {
+				got, err := tx.Query(ctx, "select pg_try_advisory_xact_lock(hashtextextended($1, $2)), to_regclass($3) is not null", commentRIDLock, ridLockSeed, t)
+				if err != nil {
+					return err
+				}
+				if got.Rows[0][0] != true {
+					return errRIDBusy
+				}
+				if got.Rows[0][1] != true { // the model's table is gone: nothing to take the uid from
+					return nil
+				}
+				tn := pg.QuoteIdent(t)
+				res, err := tx.Exec(ctx, fmt.Sprintf(`update rk_comments c set rid = r._rid from %s r
+					where c.ctid in (select c2.ctid from rk_comments c2 join %s r2 on r2.org_id = c2.org_id and r2.name = c2.record and r2._rid is not null
+						where c2.model = $1 and c2.rid is null limit %d for update of c2 skip locked)
+					and c.model = $1 and r.org_id = c.org_id and r.name = c.record and r._rid is not null`, tn, tn, ridBackfillBatch), model)
+				if err == nil {
+					n = res.RowsAffected()
+				}
+				return err
+			})
+			if errors.Is(err, errRIDBusy) {
+				return filled, nil // another runner fills them; a later run finds what is left
+			}
+			if err != nil {
+				return filled, err
+			}
+			filled += n
+			if n < ridBackfillBatch {
+				break
+			}
+		}
+	}
+	return filled, ctx.Err()
 }

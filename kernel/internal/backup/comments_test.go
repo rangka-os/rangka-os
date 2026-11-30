@@ -42,13 +42,26 @@ func TestCommentsRoundTrip(t *testing.T) {
 	s.comments(t, "kopi-senja")
 	s.comments(t, "toko-lain")
 
+	// the record's uid in the restored database: the comments list by it (contract 0103 §7)
+	ridOf := func(dst *pg.Pool, org string) string {
+		t.Helper()
+		rid, err := store.RecordRID(pg.WithOrg(ctx, org), dst, org, "deal", "DEAL-00011")
+		if err != nil || rid == "" {
+			t.Fatalf("%s: record uid %q, %v", org, rid, err)
+		}
+		return rid
+	}
 	check := func(dst *pg.Pool, org string) {
 		t.Helper()
-		cs, next, err := store.ListComments(pg.WithOrg(ctx, org), dst, org, "deal", "DEAL-00011", 50, "")
+		rid := ridOf(dst, org)
+		cs, next, err := store.ListComments(pg.WithOrg(ctx, org), dst, org, "deal", "DEAL-00011", rid, 50, "")
 		if err != nil || len(cs) != 2 || next != "" {
 			t.Fatalf("%s: restored comments %+v, %v", org, cs, err)
 		}
 		a, b := cs[1], cs[0] // newest first
+		if a.RID != rid || b.RID != rid {
+			t.Errorf("%s: restored comments carry uids %q %q, record %q", org, a.RID, b.RID, rid)
+		}
 		if a.ID != "cmt_"+org+"_a" || a.Author != "pergi@"+org+".test" || a.Body != "@[Budi](user:7) cek **stok**" || len(a.Mentions) != 1 ||
 			a.Mentions[0] != 7 || len(a.Notified) != 1 || a.Deleted || !a.CreatedAt.Equal(fixedNow()) {
 			t.Errorf("%s: restored comment %+v", org, a)
@@ -78,7 +91,7 @@ func TestCommentsRoundTrip(t *testing.T) {
 	if err := store.InsertComment(pg.WithOrg(ctx, "kopi-senja"), one, c); err != nil {
 		t.Fatal(err)
 	}
-	cs, _, err := store.ListComments(pg.WithOrg(ctx, "kopi-senja"), one, "kopi-senja", "deal", "DEAL-00011", 50, "")
+	cs, _, err := store.ListComments(pg.WithOrg(ctx, "kopi-senja"), one, "kopi-senja", "deal", "DEAL-00011", ridOf(one, "kopi-senja"), 50, "")
 	if err != nil || len(cs) != 3 || cs[0].ID != c.ID {
 		t.Fatalf("after restore, a new comment lists first: %+v, %v", cs, err)
 	}

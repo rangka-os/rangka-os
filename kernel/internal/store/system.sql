@@ -762,6 +762,11 @@ create table if not exists rk_comments (
 alter table rk_comments add column if not exists notified bigint[] not null default '{}';
 create index if not exists rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
 create index if not exists rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+-- the record's incarnation (contract 0103 §7): set on insert from r_<model>._rid; rows written before it, or while the
+-- record's uid was still empty, are filled by the record uid backfill (store.BackfillCommentRIDs)
+alter table rk_comments add column if not exists rid uuid;
+create index if not exists rk_comments_rid_idx on rk_comments (org_id, rid, seq desc);
+create index if not exists rk_comments_norid_idx on rk_comments (model) where rid is null;
 alter table rk_comments enable row level security;
 alter table rk_comments force row level security;
 drop policy if exists rk_org on rk_comments;

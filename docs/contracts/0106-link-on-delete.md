@@ -115,9 +115,12 @@ The answer tells the caller what they can act on and nothing else:
   cascading to their reports) ends.
 - **Each cascaded record runs the same delete as T**: its `deleteSteps` (0104 §2: its own Sampah entry when its model
   keeps a bin, its attachment rows moved there), a `deleted` version (0101), its pending approvals voided, its
-  `<model>.deleted` flows, its realtime event. Every row goes first (deeper records first, T last). Only then do the
-  flows and events run, in the same order. So a flow never sees a half-deleted graph, and a flow that links a record
-  the delete removed fails `link_not_found`, which rolls the whole delete back. The Sampah size cap applies per entry.
+  `<model>.deleted` flows, its realtime event. Deeper records go first and T last. Each record's flows run right after
+  its own row is gone, while the records around it still exist, so a flow that maintains the parent (a counter, a
+  balance, a status) works in a cascade as it does on its own. Before the delete commits, a final check counts
+  (totals only) the live records that link any record the delete removed. If a flow linked one, the delete is refused
+  with 409 `linked` and the `hidden` flag, naming nothing, and everything rolls back. The Sampah size cap applies per
+  entry.
 - **Sampah: one entry per record, tied to T's.** A cascaded record's entry has `cascade_of` = T's uid. One entry per
   record keeps 0104 whole: an entry is one record, restored by its uid, masked by its own model's rules, purged by
   its own size. The tie gives the consistency:
@@ -132,7 +135,8 @@ The answer tells the caller what they can act on and nothing else:
   - **Purging T purges its tied entries** (one purge, a selection, Kosongkan Sampah). They share T's `deleted_at`, so
     retention takes them in the same run or the next.
   - The list item of a tied entry has `cascade_of: {uid, model, name}`, with `model` and `name` only when the caller
-    can see T's entry. T's own entry (`GET /trash/{model}/{uid}`) lists `cascaded: [{uid, model, model_label, name}]`
+    can see T's entry. The roots of a page's tied entries are read by size, within the list's payload budget (0104 §5:
+    at most 1 MiB, or one entry, per fetch), and only their names are kept. T's own entry (`GET /trash/{model}/{uid}`) lists `cascaded: [{uid, model, model_label, name}]`
     for the tied entries the caller can see, and `cascaded_hidden: true` when there are others.
 - A cascaded record of a model with `trash: false` is deleted for good, as its own delete would be; its attachments
   and unused blobs go after the commit.
@@ -181,6 +185,10 @@ The answer tells the caller what they can act on and nothing else:
   before T's row while the delete waits on it. A referrer that appears between steps 2 and 4 (it committed in between)
   is locked after T's row. In that small window a deadlock is possible; Postgres detects it and the unit of work runs
   again (0025), now with that referrer in the plan.
+- **Approvals on a referrer.** Approve takes the record's advisory lock, then the approval row, then the record row.
+  A delete takes a referrer's row (no advisory lock, see step 3) and then voids its approval rows. If both run on the
+  same referrer at once they can deadlock. Postgres detects it after `deadlock_timeout` (1 s, below the delete's
+  `lock_timeout`), and `run` retries the loser (0025). Nothing is lost; one of the two waits about a second longer.
 - **No unbounded waits.** A delete's transaction sets `lock_timeout` to 5 seconds with `set_config('lock_timeout', …,
   true)`. A lock it cannot get in time fails it with 409 `busy` ("Coba lagi sebentar lagi"), instead of it holding
   its locks, and the saves queued behind them, indefinitely.

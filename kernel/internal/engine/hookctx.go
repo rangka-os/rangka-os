@@ -291,7 +291,8 @@ func refuse(code, msg string) error { return conflict(code, msg) }
 // a changed table) for key share, as a save's link check does (contract 0106 §6, review L5): a concurrent delete of the
 // target waits for the write, or the write finds the target gone.
 func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool) error {
-	hold := func(f *meta.Field, v any) error {
+	// path is the issue's field: the field, or <table>.<i>.<field> for a row field, as a save reports it (review R4)
+	hold := func(f *meta.Field, v any, path string) error {
 		name := str(v)
 		tm := o.registry().Model(f.To)
 		if name == "" || tm == nil {
@@ -302,7 +303,7 @@ func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool)
 			return err
 		}
 		if !ok {
-			return &ValidationError{Errors: []Issue{{Field: f.Name, Code: "link_not_found", Message: fmt.Sprintf("%s: %s %s tidak ditemukan", labelOr(f), labelOrModel(tm), name)}}, Warnings: []Issue{}}
+			return &ValidationError{Errors: []Issue{{Field: path, Code: "link_not_found", Message: fmt.Sprintf("%s: %s %s tidak ditemukan", labelOr(f), labelOrModel(tm), name)}}, Warnings: []Issue{}}
 		}
 		return nil
 	}
@@ -312,7 +313,7 @@ func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool)
 		}
 		switch f.Type {
 		case "link":
-			if err := hold(f, rec[f.Name]); err != nil {
+			if err := hold(f, rec[f.Name], f.Name); err != nil {
 				return err
 			}
 		case "table":
@@ -320,10 +321,10 @@ func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool)
 			if cm == nil {
 				continue
 			}
-			for _, row := range rows(rec[f.Name]) {
+			for i, row := range rows(rec[f.Name]) {
 				for _, cf := range cm.Fields {
 					if cf.Type == "link" {
-						if err := hold(cf, row[cf.Name]); err != nil {
+						if err := hold(cf, row[cf.Name], fmt.Sprintf("%s.%d.%s", f.Name, i, cf.Name)); err != nil {
 							return err
 						}
 					}

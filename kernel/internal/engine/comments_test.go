@@ -4,8 +4,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // The body as stored and as plain text (contract 0103 §3, §5): markup and HTML never reach a notice as anything but
@@ -155,5 +157,77 @@ func TestCommentsFollowTheRecord(t *testing.T) {
 	var se *StatusError
 	if _, err := e.AddComment(ctx, a, "deal", "DEAL-404", "x", CommentOpts{}); !errors.As(err, &se) || se.Status != 404 {
 		t.Fatalf("unknown record: %v", err)
+	}
+}
+
+// Comments carry the record's incarnation (contract 0103 §7): set on insert, filled by the record uid backfill for rows
+// written without one, and listed by uid with the rows still without one by name; a row of another incarnation under
+// the same name is never listed.
+func TestCommentsKeyedByRID(t *testing.T) {
+	e, a := setup(t)
+	ctx := pg.WithOrg(t.Context(), a.Org)
+	deal, err := e.Create(ctx, a, "deal", map[string]any{"deal_name": "Kopi kantor", "customer": "CUST-0012"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := str(deal.Record["name"])
+	c, err := e.AddComment(ctx, a, "deal", name, "pertama", CommentOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ridOf := func(id string) string {
+		res, err := e.DB.Query(ctx, "select coalesce(rid::text, '') from rk_comments where id = $1", id)
+		if err != nil || len(res.Rows) != 1 {
+			t.Fatalf("comment %s: %v", id, err)
+		}
+		return str(res.Rows[0][0])
+	}
+	rec, err := e.DB.Query(ctx, "select _rid::text from r_deal where org_id = $1 and name = $2", a.Org, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid := str(rec.Rows[0][0])
+	if got := ridOf(c.ID); got != rid {
+		t.Fatalf("insert rid %q, record %q", got, rid)
+	}
+	// a row written before the record had a uid (an upgrade), and a stray row of another incarnation under the name
+	if _, err := e.DB.Exec(ctx, `insert into rk_comments (id, org_id, model, record, author, body, rid) values
+		('cmt_old', $1, 'deal', $2, 'owner@kopisenja.id', 'lama', null),
+		('cmt_other', $1, 'deal', $2, 'owner@kopisenja.id', 'lain', gen_random_uuid())`, a.Org, name); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []string {
+		page, err := e.ListComments(ctx, a, "deal", name, 50, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range page.Data {
+			out = append(out, x.ID)
+		}
+		return out
+	}
+	if got := strings.Join(list(), ","); got != "cmt_old,"+c.ID {
+		t.Fatalf("before the backfill: %s", got)
+	}
+	done, n, err := store.BackfillRIDs(pg.WithOrg(t.Context(), ""), e.DB, time.Now().Add(10*time.Second))
+	if err != nil || !done || n != 1 {
+		t.Fatalf("backfill: done %v filled %d %v", done, n, err)
+	}
+	if got := ridOf("cmt_old"); got != rid {
+		t.Fatalf("backfilled rid %q, record %q", got, rid)
+	}
+	if got := strings.Join(list(), ","); got != "cmt_old,"+c.ID {
+		t.Fatalf("after the backfill: %s", got)
+	}
+	// paging over the merged branches
+	if page, err := e.ListComments(ctx, a, "deal", name, 1, ""); err != nil || len(page.Data) != 1 || page.Next == nil {
+		t.Fatalf("first page: %+v %v", page, err)
+	} else if p2, err := e.ListComments(ctx, a, "deal", name, 1, *page.Next); err != nil || len(p2.Data) != 1 || p2.Data[0].ID != c.ID || p2.Next != nil {
+		t.Fatalf("second page: %+v %v", p2, err)
+	}
+	// nothing left: the next run is the two cheap probes only
+	if done, n, err := store.BackfillRIDs(pg.WithOrg(t.Context(), ""), e.DB, time.Now().Add(time.Second)); err != nil || !done || n != 0 {
+		t.Fatalf("second run: %v %d %v", done, n, err)
 	}
 }

@@ -928,7 +928,9 @@
         var dt = doc.total, dc = doc.change;
         setDone({ name: name, total: dt && rec[dt] != null ? Number(rec[dt]) : total, change: dc && rec[dc] != null ? Number(rec[dc]) : null,
           estimate: false, queued: !ev || ev.state === "queued", approval: false, doc: rec,
-          at: ("0" + at.getHours()).slice(-2) + "." + ("0" + at.getMinutes()).slice(-2), table: (bill && bill.title) || "" });
+          // the sale's clock in the outlet's zone, as its date and number (audit 2026-12-01 F2)
+          at: RA.deviceDataPure.clockIn(at, dev.data && dev.data.config && dev.data.config.outlet && dev.data.config.outlet.timezone).replace(":", "."),
+          table: (bill && bill.title) || "" });
         loadBalances();
         setCart([]); setCustomer(""); setCheckout({}); setCheckoutOpen(false); setPay(null);
         if (!ev || ev.state === "queued") ctx.toast("info", "Tersimpan di perangkat", name + " dikirim saat koneksi kembali.");

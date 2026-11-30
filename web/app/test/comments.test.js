@@ -119,3 +119,10 @@ test("hidden format characters are removed before drawing: bidi overrides and ze
   assert.strictEqual(texts, "cek gnp.exe |bank| a‍b");
   assert.strictEqual(C.stripHidden("Ri⁦na⁩﻿"), "Rina");
 });
+
+test("the hidden set matches the kernel: soft hyphen and tag characters go, ZWJ and ZWNJ stay", () => {
+  assert.strictEqual(C.stripHidden("a­b\u{E0041}c⁠"), "abc");
+  const persian = "می‌خواهم";
+  assert.strictEqual(C.stripHidden(persian), persian);
+  assert.strictEqual(C.stripHidden("\u{1F468}‍\u{1F373}"), "\u{1F468}‍\u{1F373}");
+});

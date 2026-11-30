@@ -190,6 +190,18 @@
       "uniqueItems": true,
       "description": "Roles (besides owner) that may set and remove connector secrets through the API (contract 0017 §3). Site-wide."
     },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Audit log of this site or org (rangka-os#418)",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "minimum": 30,
+          "description": "Days audit entries are kept; older ones are purged hourly. Overrides system.rk audit.retention_days for this site or org (orgs.<id>.config); changing it is high risk"
+        }
+      }
+    },
     "org": {
       "type": "object",
       "description": "The legal entity printed on documents",

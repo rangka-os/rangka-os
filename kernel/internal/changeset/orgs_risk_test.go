@@ -42,6 +42,7 @@ func TestAssessOrgsConfig(t *testing.T) {
 		{"org without config gets tax", withOrgs(map[string]any{"kedai": base["orgs"].(map[string]any)["kedai"], "kopi": map[string]any{"name": "Kopi Dua", "config": map[string]any{"tax": map[string]any{"pkp": true}}}}), "high", "orgs.kopi.config.tax"},
 		{"org ai", withOrgs(map[string]any{"kedai": org(map[string]any{"tax": map[string]any{"pkp": false}, "theme": "a", "ai": map[string]any{"approvers": []any{"kasir"}}}), "kopi": kopi}), "high", "orgs.kedai.config.ai"},
 		{"org connector_auth", withOrgs(map[string]any{"kedai": org(map[string]any{"tax": map[string]any{"pkp": false}, "theme": "a", "connector_auth": []any{"kasir"}}), "kopi": kopi}), "high", "orgs.kedai.config.connector_auth"},
+		{"org audit retention", withOrgs(map[string]any{"kedai": org(map[string]any{"tax": map[string]any{"pkp": false}, "theme": "a", "audit": map[string]any{"retention_days": 90}}), "kopi": kopi}), "high", "orgs.kedai.config.audit"},
 		{"add an org", withOrgs(map[string]any{"kedai": base["orgs"].(map[string]any)["kedai"], "kopi": kopi, "baru": map[string]any{"name": "Baru"}}), "high", "adds org baru"},
 		{"remove an org", withOrgs(map[string]any{"kedai": base["orgs"].(map[string]any)["kedai"]}), "high", "removes org kopi"},
 		{"remove all orgs", func() map[string]any { m := withOrgs(nil); delete(m, "orgs"); return m }(), "high", "removes org"},
@@ -66,7 +67,7 @@ func TestAssessOrgsConfig(t *testing.T) {
 func TestAssistantForbiddenOrgs(t *testing.T) {
 	base := map[string]any{"orgs": map[string]any{"kedai": map[string]any{"name": "Kedai", "config": map[string]any{"theme": "a"}}}}
 	before := func(p string) (map[string]any, bool) { return base, p == "config.rk" }
-	for _, k := range []string{"ai", "sso", "plan", "connector_auth"} {
+	for _, k := range []string{"ai", "sso", "plan", "connector_auth", "audit"} {
 		cfg := map[string]any{"orgs": map[string]any{"kedai": map[string]any{"name": "Kedai", "config": map[string]any{"theme": "a", k: map[string]any{"x": 1}}}}}
 		after := func(p string) (map[string]any, bool) { return cfg, p == "config.rk" }
 		if got := AssistantForbidden([]Op{{Op: "patch", Path: "config.rk"}}, before, after); !reflect.DeepEqual(got, []string{"config.rk"}) {

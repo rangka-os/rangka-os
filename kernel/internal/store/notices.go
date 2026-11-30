@@ -137,6 +137,9 @@ func PruneNotices(ctx context.Context, q pg.Querier, now time.Time) error {
 	if _, err := q.Exec(ctx, "delete from rk_notice_slots where minute < $1 and (audited or not dropped)", now.Add(-24*time.Hour)); err != nil {
 		return err
 	}
+	if _, err := q.Exec(ctx, "delete from rk_mention_sends where at < $1", now.Add(-24*time.Hour)); err != nil {
+		return err
+	}
 	_, err := q.Exec(ctx, "delete from rk_notice_rate where minute < $1", now.Add(-24*time.Hour))
 	return err
 }
@@ -159,26 +162,35 @@ func NoticeBudgetCap(budget string) int {
 }
 
 // TakeNoticeSlot counts one notice of org against the minute of now in budget; ok is false past the budget's cap, and
-// the drop is recorded under kind for the notice.dropped audit entry. q is the emitting transaction: the slot is a row
-// of its own (no shared counter row to wait on, no second connection), so a rolled-back unit of work gives it back.
-// Concurrent units do not see each other's uncommitted slots, so the cap is soft by at most the number of
-// connections writing notices at once.
+// the drop is counted under kind (one row per org, minute, budget and kind) for the notice.dropped audit entry. q is
+// the emitting transaction: a transaction-level advisory lock per org and budget orders the units that write notices
+// of that budget until each commits, so the cap is exact; the slot is a row of its own (no second connection, no
+// shared counter row) and a rolled-back unit gives it back. The count stops at the cap.
 func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string, now time.Time) (bool, error) {
 	minute := now.UTC().Truncate(time.Minute)
-	res, err := q.Query(ctx, "select count(*) from rk_notice_slots where org_id = $1 and minute = $2 and budget = $3 and not dropped", org, minute, budget)
+	if _, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtext($1))", "rk_notice_slots:"+org+":"+budget); err != nil {
+		return true, err
+	}
+	limit := NoticeBudgetCap(budget)
+	res, err := q.Query(ctx, `select count(*) from (select 1 from rk_notice_slots where org_id = $1 and minute = $2 and budget = $3
+		and not dropped limit $4) s`, org, minute, budget, limit)
 	if err != nil {
 		return true, err
 	}
-	ok := toInt(res.Rows[0][0]) < int64(NoticeBudgetCap(budget))
-	_, err = q.Exec(ctx, "insert into rk_notice_slots (org_id, minute, budget, kind, dropped) values ($1, $2, $3, $4, $5)", org, minute, budget, kind, !ok)
-	return ok, err
+	if toInt(res.Rows[0][0]) < int64(limit) {
+		_, err = q.Exec(ctx, "insert into rk_notice_slots (org_id, minute, budget, kind) values ($1, $2, $3, $4)", org, minute, budget, kind)
+		return true, err
+	}
+	_, err = q.Exec(ctx, `insert into rk_notice_slots (org_id, minute, budget, kind, dropped, n) values ($1, $2, $3, $4, true, 1)
+		on conflict (org_id, minute, budget, kind) where dropped do update set n = rk_notice_slots.n + 1, audited = false`, org, minute, budget, kind)
+	return false, err
 }
 
 // FlushDroppedNotices writes one notice.dropped audit entry per organisation and past minute that dropped notices
 // (§3): the kinds and their counts.
 func FlushDroppedNotices(ctx context.Context, q pg.Querier, now time.Time) error {
 	res, err := q.Query(ctx, `update rk_notice_slots set audited = true where dropped and not audited and minute < $1
-		returning org_id, minute, kind`, now.UTC().Truncate(time.Minute))
+		returning org_id, minute, kind, n`, now.UTC().Truncate(time.Minute))
 	if err != nil {
 		return err
 	}
@@ -195,7 +207,7 @@ func FlushDroppedNotices(ctx context.Context, q pg.Querier, now time.Time) error
 			groups[k] = map[string]any{}
 			order = append(order, k)
 		}
-		groups[k][str(r[2])] = toFloat(groups[k][str(r[2])]) + 1
+		groups[k][str(r[2])] = toFloat(groups[k][str(r[2])]) + toFloat(r[3])
 	}
 	for _, k := range order {
 		kinds := groups[k]

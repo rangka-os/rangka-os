@@ -232,6 +232,8 @@ type op struct {
 	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
 	hist                *historyBuf
 	flow, flowRun, hook string
+	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
+	noticeDrops store.NoticeDrops
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.

@@ -809,6 +809,10 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 			return err
 		}
 		o.version(m, "deleted", cur, nil)
+		// its comments go with it, so a record created again under this name starts without them (contract 0103 §6)
+		if err := store.DeleteRecordComments(o.ctx, o.tx, o.actor.Org, m.Name, name); err != nil {
+			return err
+		}
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {
 			return err
 		}
@@ -950,6 +954,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 			return nil, err
 		}
 		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+			return nil, err
+		}
+		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6
 			return nil, err
 		}
 		held, err := o.heldReferrers(m.Name, name, newName)

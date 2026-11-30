@@ -10,7 +10,7 @@
  * 0101 §9), with "Rincian" first when the form has no tabs of its own. Sections are titled groups divided by a line, fields in two columns
  * from 900px, child tables inline. Rangka.DocPanel on the right (below the form at <= 1100px) holds the sections of
  * docPanelSections: Info (lifecycle steps, number, amended from, created by/at, modified at), Lampiran (docs.js),
- * Persetujuan (approvals.js) and Cetak (docs.js DocTools).
+ * Komentar (comments.js), Persetujuan (approvals.js) and Cetak (docs.js DocTools).
  *
  * Buttons: one primary verb is a button, the other steps and the model's actions are in the ⋯ menu ("Tindakan lain").
  * A draft has Simpan draf and Ajukan (saves first when there are unsaved edits); a submitted document Batalkan in the
@@ -96,14 +96,16 @@
   }
 
   /** The side panel's sections for a record, in order: info always; on a saved record attachments (on unless the kernel
-   *  said files are off: features.attachments === false), approvals (features.approvals) and print (model.prints, the
-   *  formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
+   *  said files are off: features.attachments === false), comments (contract 0103; off with features.comments === false),
+   *  approvals (features.approvals) and print (model.prints, the formats RangkaAppAPI.printFormats resolved, unless
+   *  can.print === false). */
   function docPanelSections(record, features, model) {
     record = record || {};
     features = features || {};
     model = model || {};
     var saved = !!record.name, out = [{ id: "info", title: "Info" }];
     if (saved && features.attachments !== false) out.push({ id: "attachments", title: "Lampiran" });
+    if (saved && features.comments !== false) out.push({ id: "comments", title: "Komentar" });
     if (saved && features.approvals) out.push({ id: "approvals", title: "Persetujuan" });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? "Unduh" : "Cetak" });
     return out;
@@ -738,12 +740,14 @@
     }
     var feats = Object.assign({}, ctx.features || {}, { approvals: bannerOn });
     if (!RA.Attachments || filesOff) feats.attachments = false;
+    if (!RA.Comments) feats.comments = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     var panel = docPanelSections(rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
       var content = s.id === "info" ? infoBody()
         // Files belong to a saved record: never on /new.
         : s.id === "attachments" ? h(RA.Attachments, { key: "att:" + rec.name, model: m, name: rec.name, record: rec, panel: true,
             onOff: function () { setFilesOff(true); } })
+        : s.id === "comments" ? h(RA.Comments, { key: "cm:" + rec.name, model: m, name: rec.name })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };

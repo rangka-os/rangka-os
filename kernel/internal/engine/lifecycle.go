@@ -813,6 +813,15 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		if err := store.DeleteRecordComments(o.ctx, o.tx, o.actor.Org, m.Name, name); err != nil {
 			return err
 		}
+		// its requests and files without a uid get the deleted record's, so a later record of the name never lists
+		// them in its timeline (contract 0105 §2)
+		gone := str(cur[store.RIDKey])
+		if gone == "" { // a row the uid backfill had not reached: any uid no live record has keeps them out
+			gone = newUUID()
+		}
+		if err := store.StampRecordRID(o.ctx, o.tx, o.actor.Org, m.Name, name, gone); err != nil {
+			return err
+		}
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {
 			return err
 		}
@@ -950,10 +959,10 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	}
 	o.version(m, "submitted", stored, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
-		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
-		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
 		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6

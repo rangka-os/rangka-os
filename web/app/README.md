@@ -121,6 +121,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `events.js` | The page's one event stream (`/api/v1/events`), shared by notices and Linimasa; `state()` says when views must poll instead (contract 0040 §4) |
 | `timeline.js` | The form's Linimasa tab: versions, status changes, comments, approvals, attachments and the viewer's own notices in one list, live from the event stream (contract 0105) |
 | `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |

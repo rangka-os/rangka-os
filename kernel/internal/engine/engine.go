@@ -54,13 +54,16 @@ type EnqueueOpts struct {
 
 // Engine is the lifecycle runtime. The registry can be swapped while serving (change sets reload it).
 type Engine struct {
-	reg   atomic.Pointer[meta.Registry]
-	gate  regGate // a reload waits for running units of work (reggate.go)
-	DB    *pg.Pool
-	Now   func() time.Time
-	Hooks map[string]Hook
-	Cache cache.Cache
-	Queue Enqueuer
+	// cursorKey seals timeline cursors (contract 0105 §4), loaded from rk_keys on first use
+	cursorMu  sync.Mutex
+	cursorKey []byte
+	reg       atomic.Pointer[meta.Registry]
+	gate      regGate // a reload waits for running units of work (reggate.go)
+	DB        *pg.Pool
+	Now       func() time.Time
+	Hooks     map[string]Hook
+	Cache     cache.Cache
+	Queue     Enqueuer
 	// Notices is how notices leave the kernel beyond its inbox (contract 0066 §3, §4.2).
 	Notices NoticeConfig
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job

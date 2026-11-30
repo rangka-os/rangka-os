@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -115,8 +116,11 @@ func AttachmentTotals(ctx context.Context, q pg.Querier, org string) (count, byt
 	return toInt(res.Rows[0][0]), toInt(res.Rows[0][1]), nil
 }
 
-// RenameRecordAttachments moves a record's attachments to its new name (submit names a DRAFT-xxxxx record).
-func RenameRecordAttachments(ctx context.Context, q pg.Querier, org, model, from, to string) error {
-	_, err := q.Exec(ctx, "update rk_attachments set record = $4 where org_id = $1 and model = $2 and record = $3", org, model, from, to)
+// RenameRecordAttachments moves a record's attachments to its new name (submit names a DRAFT-xxxxx record); a file
+// without the record's uid, attached since the record was created, gets it (rid, "" to leave it, contract 0105 §2).
+func RenameRecordAttachments(ctx context.Context, q pg.Querier, org, model, from, to, rid string) error {
+	_, err := q.Exec(ctx, fmt.Sprintf(`update rk_attachments a set record = $4, rid = coalesce(a.rid, case when a.created_at >= r.created_at then nullif($5, '')::uuid end)
+		from %s r where r.org_id = $1 and r.name = $4 and a.org_id = $1 and a.model = $2 and a.record = $3`, pg.QuoteIdent(TableName(model))),
+		org, model, from, to, rid)
 	return err
 }

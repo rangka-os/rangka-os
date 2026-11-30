@@ -226,7 +226,7 @@ Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`
 `GET /events` is a Server-Sent Events stream (`?models=deal,lead` filters record and timeline events), with a heartbeat every 15 s.
 Each event goes only to callers who may see it: record and timeline events to readers of the record, `notice` to its
 recipient. A `timeline` event says only that a record's timeline changed (contract 0105); read it with
-`GET /r/{model}/{name}/timeline`.
+`GET /r/{model}/{name}/timeline`. A kernel run in request-only mode streams nothing and answers `409 realtime_poll`: poll instead.
 
 ```text
 event: record

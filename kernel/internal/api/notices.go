@@ -14,10 +14,25 @@ import (
 // The person's own inbox of kernel notices (contract 0066 §4.1). Only the caller's own rows: there is no way to read
 // or create someone else's notice.
 
+// inboxScoped reports whether p is a token minted for the member API or the host's secrets: such a token is not a
+// person reading their inbox, so it reads no notices anywhere (REST inbox, the timeline, MCP; contracts 0066 §4.1,
+// 0105 §3).
+func inboxScoped(p *auth.Principal) bool {
+	return p != nil && p.Via == "token" && (p.HasScope(auth.ScopeMembersWrite) || p.HasScope("secrets:host"))
+}
+
+// inboxUser is the rk_users id whose inbox p reads: 0 for a scoped token or a caller without a user (dev-open).
+func inboxUser(p *auth.Principal) int64 {
+	if p == nil || p.User == nil || inboxScoped(p) {
+		return 0
+	}
+	return p.User.ID
+}
+
 // noticeScopeLimited refuses tokens minted for the member API or the host's secrets: they are not a person reading
 // their inbox.
 func noticeScopeLimited(w http.ResponseWriter, c *caller) bool {
-	if c.p.Via == "token" && (c.p.HasScope(auth.ScopeMembersWrite) || c.p.HasScope("secrets:host")) {
+	if inboxScoped(c.p) {
 		writeError(w, http.StatusForbidden, "scope_limited", "Token ini tidak bisa membaca kabar.")
 		return true
 	}

@@ -237,6 +237,8 @@ type op struct {
 	// attachments the caller removes after the commit
 	cascadeOf string
 	unbinned  []RecordRef
+	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
+	noticeDrops store.NoticeDrops
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.

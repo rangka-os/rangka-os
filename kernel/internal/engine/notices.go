@@ -297,7 +297,10 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	if !ev.To.Owner && len(ev.To.Roles) == 0 && len(ev.To.Emails) == 0 {
 		return 0, nil // nobody to tell
 	}
-	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, noticeBudget(ev.Kind), e.Now())
+	if o.noticeDrops == nil {
+		o.noticeDrops = store.NoticeDrops{}
+	}
+	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, noticeBudget(ev.Kind), e.Now(), o.noticeDrops)
 	if err != nil {
 		return 0, err
 	}

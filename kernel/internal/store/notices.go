@@ -161,14 +161,21 @@ func NoticeBudgetCap(budget string) int {
 	return NoticeRatePerMinute
 }
 
+// NoticeDrops are the drop rows one unit of work wrote, by budget, minute and kind (TakeNoticeSlot fills it): later
+// drops of the unit add to its own row, so a flood writes one row per kind and nothing waits on another unit's row.
+type NoticeDrops map[string]int64
+
 // TakeNoticeSlot counts one notice of org against the minute of now in budget; ok is false past the budget's cap, and
-// the drop is counted under kind (one row per org, minute, budget and kind) for the notice.dropped audit entry. q is
-// the emitting transaction: a transaction-level advisory lock per org and budget orders the units that write notices
-// of that budget until each commits, so the cap is exact; the slot is a row of its own (no second connection, no
-// shared counter row) and a rolled-back unit gives it back. The count stops at the cap.
-func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string, now time.Time) (bool, error) {
+// the drop is counted under kind for the notice.dropped audit entry. q is the emitting transaction; the slot is a row
+// of its own (no second connection, no shared counter row) and a rolled-back unit gives it back. It never waits:
+//   - it tries a transaction-level advisory lock per org and budget (pg_try_advisory_xact_lock). Granted, the count is
+//     exact; not granted (another unit of this org and budget is emitting and has not committed), it counts without
+//     it, so the cap is soft by what the units emitting at once write before they commit;
+//   - sent slots are counted through a partial index, stopping at the cap;
+//   - a drop is one row per unit of work, budget, minute and kind (drops), never a row another unit can hold.
+func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string, now time.Time, drops NoticeDrops) (bool, error) {
 	minute := now.UTC().Truncate(time.Minute)
-	if _, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtext($1))", "rk_notice_slots:"+org+":"+budget); err != nil {
+	if _, err := q.Exec(ctx, "select pg_try_advisory_xact_lock(hashtext($1))", "rk_notice_slots:"+org+":"+budget); err != nil {
 		return true, err
 	}
 	limit := NoticeBudgetCap(budget)
@@ -181,9 +188,20 @@ func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string,
 		_, err = q.Exec(ctx, "insert into rk_notice_slots (org_id, minute, budget, kind) values ($1, $2, $3, $4)", org, minute, budget, kind)
 		return true, err
 	}
-	_, err = q.Exec(ctx, `insert into rk_notice_slots (org_id, minute, budget, kind, dropped, n) values ($1, $2, $3, $4, true, 1)
-		on conflict (org_id, minute, budget, kind) where dropped do update set n = rk_notice_slots.n + 1, audited = false`, org, minute, budget, kind)
-	return false, err
+	key := budget + "|" + minute.Format(time.RFC3339) + "|" + kind
+	if id, ok := drops[key]; ok && drops != nil {
+		_, err = q.Exec(ctx, "update rk_notice_slots set n = n + 1 where id = $1", id)
+		return false, err
+	}
+	res, err = q.Query(ctx, `insert into rk_notice_slots (org_id, minute, budget, kind, dropped, n) values ($1, $2, $3, $4, true, 1)
+		returning id`, org, minute, budget, kind)
+	if err != nil {
+		return false, err
+	}
+	if drops != nil {
+		drops[key] = toInt(res.Rows[0][0])
+	}
+	return false, nil
 }
 
 // FlushDroppedNotices writes one notice.dropped audit entry per organisation and past minute that dropped notices

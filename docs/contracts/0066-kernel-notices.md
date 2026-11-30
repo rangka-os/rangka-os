@@ -341,14 +341,18 @@ recipients (its spec §3 and §8).
   unit gives its slot back.
   - Two budgets per organisation and minute: `system` (approvals, flows, change sets, exceptions: 60) and `mention`
     (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices.
-  - **Exact.** The count and the insert run under a transaction-level advisory lock per organisation and budget
-    (`rk_notice_slots:<org>:<budget>`, contract 0040 allows no session locks). Units of work that raise notices of the
-    same organisation and budget are ordered from their first notice until they commit; others never wait. A long unit
-    that raises a notice early makes the next notice writer of that budget wait for its commit, and Postgres resolves
-    any lock cycle as a deadlock that the unit-of-work retry absorbs.
+  - **Never waits; exact unless two units emit at once.** The count and the insert first try a transaction-level
+    advisory lock per organisation and budget (`pg_try_advisory_xact_lock('rk_notice_slots:<org>:<budget>')`,
+    contract 0040 allows no session locks). Granted, the count is exact. Not granted, because another unit of the same
+    organisation and budget has emitted and not yet committed, the unit counts without it. The cap is then soft by
+    what the units emitting at once write before they commit (up to about cap × units in the worst case). A blocking
+    lock was tried and rejected: one long unit (an import, a flow `for_each` with `notify`) parked every other notice
+    writer of the organisation on a pool connection, which stalled every organisation, and it formed lock cycles with
+    record locks that cost a deadlock timeout each.
   - A sent notice is one row (`dropped = false`), counted through a partial index `where not dropped` and with the
-    count stopped at the cap. A dropped one adds to one row per organisation, minute, budget and kind (`dropped`, count
-    `n`), so a flood past the cap writes one row, not one per event.
+    count stopped at the cap. A dropped one adds to one row per unit of work, minute, budget and kind (`dropped`, count
+    `n`). No unique index, so no unit ever waits on another unit's drop row. A drop that lands in a minute already
+    audited (clock skew between instances) is a row of its own and is audited on its own.
   - `notice.dropped` is written once per organisation and past minute, with the dropped kinds and counts.
   - `rk_notice_rate` is no longer written (kept so older archives restore).
   - Titles and texts lose hidden format characters (Unicode `Cf` other than the zero-width joiner and non-joiner)

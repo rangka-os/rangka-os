@@ -527,9 +527,10 @@ create table if not exists rk_notice_rate (
 );
 -- (rk_notice_rate is no longer written: slots moved to rk_notice_slots; kept so older archives restore.)
 -- the per-minute caps (§3 as amended by 0103 §5): one row per notice event sent, written in the emitting transaction
--- under a transaction-level advisory lock per org and budget (no second connection, no shared counter row; a
--- rolled-back unit gives its slot back). budget is system (approvals, flows, the kernel) or mention (comment mentions),
--- each with its own cap. Drops are one row per org, minute, budget and kind with their count n, audited once.
+-- (no second connection, no shared counter row, never a wait; a rolled-back unit gives its slot back), exact when no
+-- other unit of the org and budget is emitting (a try-lock), soft otherwise. budget is system (approvals, flows, the
+-- kernel) or mention (comment mentions), each with its own cap. Drops are one row per unit, minute, budget and kind with
+-- their count n, audited once.
 create table if not exists rk_notice_slots (
   org_id  text not null,
   minute  timestamptz not null,
@@ -541,7 +542,11 @@ create table if not exists rk_notice_slots (
 alter table rk_notice_slots add column if not exists n int not null default 1;
 drop index if exists rk_notice_slots_idx;
 create index if not exists rk_notice_slots_kept_idx on rk_notice_slots (org_id, minute, budget) where not dropped;
-create unique index if not exists rk_notice_slots_drop_idx on rk_notice_slots (org_id, minute, budget, kind) where dropped;
+-- drops: one row per unit of work, budget, minute and kind (no unique index: nothing waits on another unit's row; the
+-- round-2 unique index is dropped, which also leaves databases of earlier builds with repeated drop rows valid)
+alter table rk_notice_slots add column if not exists id bigserial;
+drop index if exists rk_notice_slots_drop_idx;
+create index if not exists rk_notice_slots_flush_idx on rk_notice_slots (minute) where dropped and not audited;
 alter table rk_notice_slots enable row level security;
 alter table rk_notice_slots force row level security;
 drop policy if exists rk_org on rk_notice_slots;

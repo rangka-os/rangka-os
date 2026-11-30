@@ -214,3 +214,23 @@ func ClaimDeviceNumber(ctx context.Context, q pg.Querier, org, series, period st
 	}
 	return prev, nil
 }
+
+// DeviceNumberLasts is the last number a device series claimed in its latest periods (newest first, at most limit):
+// {period: last}. A paired device seeds its counters from it, so a cleared browser does not start again at 1
+// (contract 0058 §3, F&B pilot G8).
+func DeviceNumberLasts(ctx context.Context, q pg.Querier, org, series string, limit int) (map[string]int64, error) {
+	res, err := q.Query(ctx, `select period, last from rk_number_series where org_id = $1 and series = $2
+		order by period desc limit $3`, org, series, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, r := range res.Rows {
+		p, _ := r[0].(string)
+		n, _ := r[1].(int64)
+		if n > 0 {
+			out[p] = n
+		}
+	}
+	return out, nil
+}

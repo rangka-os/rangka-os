@@ -235,11 +235,21 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 	// and session models with naming_on: device, after the org's numbering override. A pattern with {outlet.code} is
 	// left out while the outlet has no code: the kernel would refuse every such name (device_name_invalid), so the
 	// device writes through the REST path until head office sets the code.
-	naming := map[string]any{}
+	naming, numbers := map[string]any{}, map[string]any{}
 	if len(p.screens) > 0 {
 		for _, m := range s.Engine.Reg().InstalledModels() {
 			if pat := s.Engine.DevicePattern(m.Name, d.Org); pat != "" && (codeSet || !strings.Contains(pat, "{outlet.code}")) {
 				naming[m.Name] = pat
+				// the last numbers the kernel accepted from this device, by counter period ("2026-11", "2026", ""): a
+				// device whose browser storage was cleared continues after them instead of at 1 (duplicate_name)
+				lasts, err := store.DeviceNumberLasts(ctx, s.DB, d.Org, "device:"+d.ID+":"+m.Name, 2)
+				if err != nil {
+					fail(w, err)
+					return
+				}
+				if len(lasts) > 0 {
+					numbers[m.Name] = lasts
+				}
 			}
 		}
 	}
@@ -256,6 +266,7 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 	body := map[string]any{
 		"receipt_header": header,
 		"naming":         naming,
+		"numbers":        numbers,
 		"outlet":         outlet,
 		"device":         map[string]any{"id": d.ID, "code": d.Code},
 		"screens":        p.screens,

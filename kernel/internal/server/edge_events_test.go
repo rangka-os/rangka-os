@@ -425,3 +425,26 @@ func TestEventsCancelOtherDevice(t *testing.T) {
 	}
 	wantResult(t, out[0], "k2-1", "rejected", "other_device")
 }
+
+// The config gives the last number the kernel accepted from this device per counter period, so a device whose
+// browser storage was cleared continues after it instead of at 1 (F&B pilot G8); another device's numbers are not
+// in it.
+func TestEdgeConfigNumbers(t *testing.T) {
+	x := newEdgeEnv(t)
+	if cfg := x.dev.must(200, "GET", "/api/v1/edge/config", nil).JSON; len(cfg["numbers"].(map[string]any)) != 0 {
+		t.Fatalf("numbers before any sale = %v", cfg["numbers"])
+	}
+	res := x.send(x.shiftEv("k-1", 1, "SESI-OUT01-K1-2610-001"),
+		x.paidSaleEv("k-2", 2, "SESI-OUT01-K1-2610-001", "STRK-OUT01-K1-2610-00001", 1),
+		x.paidSaleEv("k-3", 3, "SESI-OUT01-K1-2610-001", "STRK-OUT01-K1-2610-00007", 1))
+	wantResult(t, res[2], "k-3", "accepted", "")
+	cfg := x.dev.must(200, "GET", "/api/v1/edge/config", nil).JSON
+	if get(cfg, "numbers", "penjualan", "2026-10") != 7.0 || get(cfg, "numbers", "sesi_kasir", "2026-10") != 1.0 {
+		t.Fatalf("numbers = %v", cfg["numbers"])
+	}
+	other, _ := x.owner.pair("OUT-01", "Kasir 2")
+	other.hdr = http.Header{"Rangka-Edge-Sync": {"v1"}}
+	if c := other.must(200, "GET", "/api/v1/edge/config", nil).JSON; len(c["numbers"].(map[string]any)) != 0 {
+		t.Fatalf("another device sees this one's numbers: %v", c["numbers"])
+	}
+}

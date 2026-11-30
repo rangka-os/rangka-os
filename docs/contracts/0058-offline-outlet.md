@@ -313,10 +313,23 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   flow `pos_shift_on_create` accepts a device event's shift though the cashier has another open one (§6), and the
   store-only rule of rangka-apps#104 repeated as guard `not_a_store` in `pos_shift_on_create` and, for device events, in `pos_sale_on_submit`, because a device
   write turns the shift's own rules into exceptions. Day-one scenarios `tests/day_one_offline.py` cover a named
-  device sale, price drift, a number gap, a sale after the close, a second shift and a warehouse device. Open: a sale
-  accepted after head office closed its shift is journalled by the sale but not by the close (the counted cash already
-  held it), so head office corrects the cash and surplus by hand from the `rule_overridden` exception until a
-  late-sale correction is posted automatically (follow-up).
+  device sale, price drift, a number gap, a sale after the close, a second shift and a warehouse device.
+- **rangka-apps, late receipts (pos 1.13.0, card t_d7335f28).** A sale a device sends after head office closed its
+  shift is settled by its own journal, so head office no longer corrects the cash or the surplus by hand (doing so now
+  would book it twice). The close writes `pos_shift.closed_at` (its submit time; a device's close: `occurred_at`) and
+  `close_date`. A receipt with `sold_at <= closed_at` was in the counted drawer: `gl_pos_sale_post` lines 12 to 14 post
+  cash Dr 6-1300 / QRIS Dr 1-1200, Cr 1-1150 on the close's `close_date`, the shift keeps `late_count`,
+  `late_cash_total` and `late_qris_total`, and its `cash_difference` (the one `kasir_ringkas` shows) leaves that cash
+  out. A receipt with `sold_at > closed_at` (or on a shift closed before `closed_at` existed) was not in the count: it
+  stays in 1-1150 and head office gets a second `rule_overridden` exception, rule `sold_after_count`; head office
+  settles it by cancelling the close and counting again. Each late receipt has a tracker `pos_late_sale` (kind
+  `settled`, `after_count`, or `counted` once its shift is reopened). Cancelling the close (reopen) moves the shift's
+  live late receipts into its sales totals and reverses their settlement lines on their own date, so the next close
+  settles them with the rest on its own date. A void reverses only the journal lines still standing and never takes a
+  late receipt off sales totals that never held it; head office may void a late receipt while its shift stays
+  closed. A period locked by Tutup buku refuses a late receipt like any other posting of that date. Known limit: the
+  comparison trusts the till clock against the time head office submits the close (the till may run up to 5 minutes
+  ahead; drift is visible through `occurred_at`).
 
 ## Consequences
 - A paired PC or Android device sells, prints, switches cashier and closes the shift without internet, and nothing it

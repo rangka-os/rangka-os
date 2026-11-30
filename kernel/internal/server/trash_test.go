@@ -1,0 +1,140 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+)
+
+// Sampah over REST and MCP (contract 0104): a deleted invoice keeps its attachment and blob, is listed and shown,
+// comes back with the same attachment id, and the owner purges it in person, which removes the blob.
+func TestTrashAPI(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	name := e.newInvoice()
+	up := e.upload("/api/v1/r/sales_invoice/"+name+"/attachments", "po.pdf", pdfBytes)
+	if up.Status != 201 {
+		t.Fatalf("upload: %s", up.Body)
+	}
+	attID := up.JSON["id"].(string)
+	blob := e.blobPath("kopi-senja", pdfBytes)
+	if m := e.must(200, "GET", "/api/v1/meta", nil).JSON; get(m, "models", "sales_invoice", "trash") != true {
+		t.Fatalf("meta trash: %v", get(m, "models", "sales_invoice", "trash"))
+	}
+
+	e.must(204, "DELETE", "/api/v1/r/sales_invoice/"+name, nil)
+	e.must(404, "GET", "/api/v1/r/sales_invoice/"+name, nil)
+	if !exists(blob) {
+		t.Fatal("the blob of a record in Sampah was removed")
+	}
+	l := e.must(200, "GET", "/api/v1/trash?model=sales_invoice", nil).JSON
+	data := l["data"].([]any)
+	if len(data) != 1 || get(data[0], "name") != name || get(data[0], "attachments") != 1.0 || get(data[0], "can_restore") != true ||
+		get(data[0], "can_purge") != true || l["retention_days"] != 30.0 {
+		t.Fatalf("list: %v", l)
+	}
+	uid := get(data[0], "uid").(string)
+	one := e.must(200, "GET", "/api/v1/trash/sales_invoice/"+uid, nil).JSON
+	if get(one, "files", 0, "id") != attID || get(one, "record", "name") != name || len(get(one, "record", "items").([]any)) != 1 {
+		t.Fatalf("entry: %v", one)
+	}
+	if strings.Contains(fmt.Sprint(one), "_rid") {
+		t.Fatal("_rid in a bin entry")
+	}
+	e.must(400, "GET", "/api/v1/trash/sales_invoice/not-a-uid", nil)
+	e.must(404, "GET", "/api/v1/trash/sales_invoice/6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", nil)
+
+	tok := personToken(e, "ceo@saga.co.id", "kopi-senja")
+	mv := call(tok, "rangka_trash", map[string]any{"model": "sales_invoice"})
+	if d, _ := mv["data"].([]any); len(d) != 1 || get(d[0], "uid") != uid {
+		t.Fatalf("mcp list: %v", mv)
+	}
+	if m1 := call(tok, "rangka_trash", map[string]any{"model": "sales_invoice", "uid": uid}); get(m1, "record", "name") != name {
+		t.Fatalf("mcp entry: %v", m1)
+	}
+
+	back := e.must(200, "POST", "/api/v1/trash/sales_invoice/"+uid+"/restore", nil).JSON
+	if back["name"] != name {
+		t.Fatalf("restore: %v", back)
+	}
+	atts := e.must(200, "GET", "/api/v1/r/sales_invoice/"+name+"/attachments", nil).JSON["data"].([]any)
+	if len(atts) != 1 || get(atts[0], "id") != attID {
+		t.Fatalf("attachments after restore: %v", atts)
+	}
+	if dl := e.must(200, "GET", get(atts[0], "url").(string), nil); !bytes.Equal(dl.Body, pdfBytes) {
+		t.Fatal("download after restore")
+	}
+	if v := e.must(200, "GET", "/api/v1/r/sales_invoice/"+name+"/versions", nil).JSON; get(v, "uid") != uid || get(v, "data", 0, "op") != "restored" {
+		t.Fatalf("history after restore: %v", v)
+	}
+	e.must(404, "POST", "/api/v1/trash/sales_invoice/"+uid+"/restore", nil)
+
+	// purge: the owner in person; a token is refused; the blob goes with the last reference
+	e.must(204, "DELETE", "/api/v1/r/sales_invoice/"+name, nil)
+	if r := tok.do("DELETE", "/api/v1/trash/sales_invoice/"+uid, nil); r.Status != 403 || errCode(r) != "human_required" {
+		t.Fatalf("token purge: %d %s", r.Status, r.Body)
+	}
+	if r := e.must(200, "DELETE", "/api/v1/trash/sales_invoice/"+uid, nil).JSON; r["purged"] != true {
+		t.Fatalf("purge: %v", r)
+	}
+	if exists(blob) {
+		t.Fatal("blob left after the purge")
+	}
+	e.must(404, "POST", "/api/v1/trash/sales_invoice/"+uid+"/restore", nil)
+	if au := e.must(200, "GET", "/api/v1/system/audit?kind=trash.purged", nil).JSON["data"].([]any); len(au) != 1 {
+		t.Fatalf("purge audit: %v", au)
+	}
+}
+
+// The hourly purge removes entries past the retention and then their unused blobs (contract 0104 §7).
+func TestTrashExpireRemovesBlobs(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	name := e.newInvoice()
+	if up := e.upload("/api/v1/r/sales_invoice/"+name+"/attachments", "po.pdf", pdfBytes); up.Status != 201 {
+		t.Fatalf("upload: %s", up.Body)
+	}
+	blob := e.blobPath("kopi-senja", pdfBytes)
+	e.must(204, "DELETE", "/api/v1/r/sales_invoice/"+name, nil)
+	ctx := pg.WithOrg(context.Background(), "")
+	if _, err := e.s.DB.Exec(ctx, "update rk_deleted_records set deleted_at = now() - interval '40 days'"); err != nil {
+		t.Fatal(err)
+	}
+	e.s.expireTrash(ctx, time.Now(), time.Time{})
+	if n := dbOne(e, "select count(*) from rk_deleted_records"); n != int64(0) {
+		t.Fatalf("entries left: %v", n)
+	}
+	if exists(blob) {
+		t.Fatal("blob left after the retention purge")
+	}
+}
+
+// A change set that lowers trash.retention_days is high risk with the reason, and its apply is audited.
+func TestTrashRetentionChangeSet(t *testing.T) {
+	e := newEnv(t, false, nil)
+	e.login()
+	cs := e.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Sampah seminggu", "ops": []any{map[string]any{"op": "patch", "path": "config.rk",
+		"patch": []any{map[string]any{"op": "add", "path": "/trash", "value": map[string]any{"retention_days": 7}}}}}}).JSON
+	if cs["risk"] != "high" || !strings.Contains(fmt.Sprint(cs), "lowers config.trash.retention_days from 30 to 7") {
+		t.Fatalf("lowered trash retention: %v", cs)
+	}
+	id := cs["id"].(string)
+	for _, step := range []string{"validate", "preview", "approve", "apply"} {
+		e.must(200, "POST", "/api/v1/changesets/"+id+"/"+step, nil)
+	}
+	if d := e.s.Engine.TrashRetentionDays("kopi-senja"); d != 7 {
+		t.Fatalf("after apply: %d", d)
+	}
+	au := e.must(200, "GET", "/api/v1/system/audit?kind=trash.retention_changed", nil).JSON["data"].([]any)
+	if len(au) != 1 || !strings.Contains(get(au[0], "summary").(string), "30 → 7") {
+		t.Fatalf("retention audit: %v", au)
+	}
+	if au := e.must(200, "GET", "/api/v1/system/audit?kind=history.retention_changed", nil).JSON["data"].([]any); len(au) != 0 {
+		t.Fatalf("a trash change audited as history: %v", au)
+	}
+}

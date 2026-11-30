@@ -343,7 +343,7 @@ recipients (its spec §3 and §8).
     (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices.
   - **Never waits; exact unless two units emit at once.** The count and the insert first try a transaction-level
     advisory lock per organisation and budget (`pg_try_advisory_xact_lock('rk_notice_slots:<org>:<budget>')`,
-    contract 0040 allows no session locks). Granted, the count is exact. Not granted, because another unit of the same
+    contract 0040 allows no session locks). Granted, the count is exact as long as no other unit of the same org and budget is emitting without the lock at the same time. Not granted, because another unit of the same
     organisation and budget has emitted and not yet committed, the unit counts without it. The cap is then soft by
     what the units emitting at once write before they commit (up to about cap × units in the worst case). A blocking
     lock was tried and rejected: one long unit (an import, a flow `for_each` with `notify`) parked every other notice

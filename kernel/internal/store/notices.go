@@ -190,7 +190,7 @@ func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string,
 	}
 	key := budget + "|" + minute.Format(time.RFC3339) + "|" + kind
 	if id, ok := drops[key]; ok && drops != nil {
-		_, err = q.Exec(ctx, "update rk_notice_slots set n = n + 1 where id = $1", id)
+		_, err = q.Exec(ctx, "update rk_notice_slots set n = n + 1 where id = $1 and dropped", id)
 		return false, err
 	}
 	res, err = q.Query(ctx, `insert into rk_notice_slots (org_id, minute, budget, kind, dropped, n) values ($1, $2, $3, $4, true, 1)

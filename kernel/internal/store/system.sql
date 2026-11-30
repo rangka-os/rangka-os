@@ -547,6 +547,7 @@ create index if not exists rk_notice_slots_kept_idx on rk_notice_slots (org_id, 
 alter table rk_notice_slots add column if not exists id bigserial;
 drop index if exists rk_notice_slots_drop_idx;
 create index if not exists rk_notice_slots_flush_idx on rk_notice_slots (minute) where dropped and not audited;
+create index if not exists rk_notice_slots_id_idx on rk_notice_slots (id) where dropped;
 alter table rk_notice_slots enable row level security;
 alter table rk_notice_slots force row level security;
 drop policy if exists rk_org on rk_notice_slots;

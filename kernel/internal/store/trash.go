@@ -1,0 +1,209 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+)
+
+// Sampah, the restore bin (contract 0104): rk_deleted_records holds one row per deleted record of a model that keeps a
+// bin, with the whole record (child rows included) and its attachment rows, keyed by the record's incarnation (rid).
+// The engine decides what goes in and what may come out; this file writes, reads and purges the rows.
+
+// TrashMaxBytes caps one entry: the record's JSON plus its attachment rows (contract 0104 §2).
+const TrashMaxBytes = 8 << 20
+
+// TrashEntry is one record in Sampah.
+type TrashEntry struct {
+	ID          int64
+	Model       string
+	RID         string
+	Name        string
+	Title       string
+	Record      json.RawMessage
+	Attachments []Attachment
+	Size        int64
+	DeletedAt   time.Time
+	DeletedBy   string
+	ActorKind   string
+	Via         string
+}
+
+// PutTrash writes entry for org (ID and DeletedAt are filled in).
+func PutTrash(ctx context.Context, q pg.Querier, org string, e *TrashEntry) error {
+	atts := e.Attachments
+	if atts == nil {
+		atts = []Attachment{}
+	}
+	ab, err := json.Marshal(atts)
+	if err != nil {
+		return err
+	}
+	res, err := q.Query(ctx, `insert into rk_deleted_records (org_id, model, rid, name, title, record, attachments, size, deleted_by, actor_kind, via)
+		values ($1, $2, $3::uuid, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11) returning id, deleted_at`,
+		org, e.Model, e.RID, e.Name, e.Title, string(e.Record), string(ab), e.Size, e.DeletedBy, e.ActorKind, e.Via)
+	if err != nil {
+		return err
+	}
+	e.ID = toInt(res.Rows[0][0])
+	e.DeletedAt, _ = res.Rows[0][1].(time.Time)
+	return nil
+}
+
+const trashCols = "id, model, rid::text, name, title, record::text, attachments::text, size, deleted_at, deleted_by, actor_kind, via"
+
+func scanTrash(r []any) TrashEntry {
+	e := TrashEntry{ID: toInt(r[0]), Model: str(r[1]), RID: str(r[2]), Name: str(r[3]), Title: str(r[4]),
+		Record: json.RawMessage(str(r[5])), Size: toInt(r[7]), DeletedBy: str(r[9]), ActorKind: str(r[10]), Via: str(r[11])}
+	_ = json.Unmarshal([]byte(str(r[6])), &e.Attachments)
+	if e.Attachments == nil {
+		e.Attachments = []Attachment{}
+	}
+	e.DeletedAt, _ = r[8].(time.Time)
+	return e
+}
+
+// GetTrash returns the entry of record incarnation rid of model in org, or ErrNotFound; forUpdate locks its row until
+// the transaction ends (a restore), so a purge skips it and a second restore waits.
+func GetTrash(ctx context.Context, q pg.Querier, org, model, rid string, forUpdate bool) (*TrashEntry, error) {
+	sql := "select " + trashCols + " from rk_deleted_records where org_id = $1 and rid = $2::uuid and model = $3"
+	if forUpdate {
+		sql += " for update"
+	}
+	res, err := q.Query(ctx, sql, org, rid, model)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, ErrNotFound
+	}
+	e := scanTrash(res.Rows[0])
+	return &e, nil
+}
+
+// DeleteTrash removes the entry id of org and reports whether it was there.
+func DeleteTrash(ctx context.Context, q pg.Querier, org string, id int64) (bool, error) {
+	res, err := q.Exec(ctx, "delete from rk_deleted_records where org_id = $1 and id = $2", org, id)
+	if err != nil {
+		return false, err
+	}
+	return res.RowsAffected() > 0, nil
+}
+
+// TrashFilter narrows ListTrash: one model, a search text (name or title, case-insensitive; the engine checks the
+// title's visibility again), entries below the id cursor Before (0: from the newest), at most Limit rows.
+type TrashFilter struct {
+	Model  string
+	Q      string
+	Before int64
+	Limit  int
+}
+
+// ListTrash returns entries of org newest first.
+func ListTrash(ctx context.Context, q pg.Querier, org string, f TrashFilter) ([]TrashEntry, error) {
+	conds := []string{"org_id = $1"}
+	args := []any{org}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		conds = append(conds, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.Model != "" {
+		add("model = ?", f.Model)
+	}
+	if f.Q != "" {
+		add("(name ilike ? or title ilike ?)", "%"+likeEscape(f.Q)+"%")
+	}
+	if f.Before > 0 {
+		add("id < ?", f.Before)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	args = append(args, limit)
+	res, err := q.Query(ctx, "select "+trashCols+" from rk_deleted_records where "+strings.Join(conds, " and ")+
+		" order by id desc limit $"+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TrashEntry, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, scanTrash(r))
+	}
+	return out, nil
+}
+
+// likeEscape escapes the wildcards of an ilike pattern (the default escape character is a backslash).
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// PurgedTrash is what a retention purge removed: the entries' names and the attachment rows whose blobs may now be
+// unused.
+type PurgedTrash struct {
+	Org         string
+	Names       []string
+	Attachments []Attachment
+}
+
+// PurgeTrashBatch deletes up to batch entries of org deleted before cutoff, in one transaction that first scopes the
+// row-level org to org with set_config(…, true) (so a pooled server connection's earlier value never matters and
+// nothing outlives the transaction, contract 0040 §5). Rows a restore holds are skipped.
+func PurgeTrashBatch(ctx context.Context, db *pg.Pool, org string, cutoff time.Time, batch int) (*PurgedTrash, error) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // rolled back on any failure
+	if _, err := tx.Query(ctx, "select set_config('rangka.org', $1, true)", org); err != nil {
+		return nil, err
+	}
+	res, err := tx.Query(ctx, `delete from rk_deleted_records where id in (
+			select id from rk_deleted_records where org_id = $1 and deleted_at < $2 order by id limit $3 for update skip locked)
+		returning model, name, attachments::text`, org, cutoff, batch)
+	if err != nil {
+		return nil, err
+	}
+	out := &PurgedTrash{Org: org}
+	for _, r := range res.Rows {
+		out.Names = append(out.Names, str(r[0])+" "+str(r[1]))
+		var atts []Attachment
+		_ = json.Unmarshal([]byte(str(r[2])), &atts)
+		out.Attachments = append(out.Attachments, atts...)
+	}
+	return out, tx.Commit(ctx)
+}
+
+// TrashOrgs lists the organisations that have entries in Sampah: a skip scan over the (org_id, deleted_at) index.
+func TrashOrgs(ctx context.Context, q pg.Querier) ([]string, error) {
+	res, err := q.Query(ctx, `with recursive o as (
+			select min(org_id) as org from rk_deleted_records
+			union all
+			select (select min(org_id) from rk_deleted_records where org_id > o.org) from o where o.org is not null)
+		select org from o where org is not null`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, str(r[0]))
+	}
+	return out, nil
+}
+
+// RestoreAttachments puts attachment rows back with their ids, names and times (a restore from Sampah). A row whose id
+// exists already is left as it is.
+func RestoreAttachments(ctx context.Context, q pg.Querier, org string, atts []Attachment) error {
+	for _, a := range atts {
+		if _, err := q.Exec(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by, created_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (id) do nothing`,
+			a.ID, org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy, a.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -87,6 +87,7 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 		raw["prints"] = printsMeta(reg, m.Name)
 		if !m.IsChild { // contract 0101 §6: whether the model keeps a history (false for append_only too)
 			raw["track_changes"] = m.TrackChanges
+			raw["trash"] = m.Trash // contract 0104 §8: whether a delete goes to Sampah
 		}
 		raw["can"] = e.Allowed(a, m.Name) // model level: a conditional grant (if:) counts as true
 		// contract 0027: a field hidden from the caller is not described to them either

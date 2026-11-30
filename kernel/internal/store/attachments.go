@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/hex"
 	"time"
 
@@ -94,9 +95,12 @@ func DeleteRecordAttachments(ctx context.Context, q pg.Querier, org, model, reco
 	return attachments(res.Rows), nil
 }
 
-// CountBlobRefs counts the rows of an organisation that point at a blob.
+// CountBlobRefs counts the rows of an organisation that point at a blob: attachment rows, and the attachment rows a
+// record in Sampah keeps (contract 0104 §3), so a blob stays until the last of them is purged.
 func CountBlobRefs(ctx context.Context, q pg.Querier, org, sum string) (int64, error) {
-	res, err := q.Query(ctx, "select count(*) from rk_attachments where org_id = $1 and sha256 = $2", org, sum)
+	ref, _ := json.Marshal([]map[string]string{{"sha256": sum}})
+	res, err := q.Query(ctx, `select (select count(*) from rk_attachments where org_id = $1 and sha256 = $2)
+		+ (select count(*) from rk_deleted_records where org_id = $1 and attachments @> $3::jsonb)`, org, sum, string(ref))
 	if err != nil {
 		return 0, err
 	}

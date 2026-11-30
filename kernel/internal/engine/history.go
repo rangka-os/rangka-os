@@ -280,7 +280,7 @@ func (d *differ) tables(m *meta.Model, before, after map[string]any) {
 // diffRecord is the changes of a store write of m from before to after (before nil: created; after nil: deleted).
 func diffRecord(reg *meta.Registry, m *meta.Model, opName string, before, after map[string]any) changeSet {
 	d := &differ{reg: reg, left: historyVersionBytes}
-	if after == nil {
+	if after == nil || opName == "restored" { // the record is in Sampah, or came back from it whole (contract 0104 §4)
 		return d.cs
 	}
 	created := before == nil
@@ -375,25 +375,12 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 		name = str(before["name"])
 	}
 	src := sourceOf(o.ctx)
-	v := store.NewVersion{Model: m.Name, RID: rid, Name: name, Op: opName, Actor: o.actor.ID, Via: src.Via, Flow: o.flow, RunID: o.flowRun,
-		Hook: o.hook, Changes: fitVersion(cs)}
+	kind, via, device := o.attribution()
+	v := store.NewVersion{Model: m.Name, RID: rid, Name: name, Op: opName, Actor: o.actor.ID, ActorKind: kind, Via: via, Flow: o.flow,
+		RunID: o.flowRun, Hook: o.hook, Device: device, Changes: fitVersion(cs)}
 	if src.TokenID != 0 {
 		id := src.TokenID
 		v.TokenID = &id
-	}
-	if d := o.actor.Device; d != nil {
-		v.Device = d.Code
-		if deviceWriteOf(o.ctx) != nil {
-			v.Via = "device"
-		}
-	}
-	switch {
-	case o.actor.System:
-		v.ActorKind = "system"
-	case src.Kind != "":
-		v.ActorKind = src.Kind
-	default:
-		v.ActorKind = "person"
 	}
 	o.hist.versions = append(o.hist.versions, v)
 }

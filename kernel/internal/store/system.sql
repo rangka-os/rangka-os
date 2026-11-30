@@ -645,7 +645,7 @@ create table if not exists rk_record_versions (
   model      text not null,
   rid        uuid,                          -- the record's incarnation (r_<model>._rid)
   name       text not null,                 -- the record's name when this version was written
-  op         text not null,                 -- created, updated, submitted, cancelled, deleted
+  op         text not null,                 -- created, updated, submitted, cancelled, deleted, restored (0104)
   at         timestamptz not null default now(),
   actor      text not null default '',
   actor_kind text not null default '',      -- person, token, assistant, device, guest, system
@@ -667,3 +667,30 @@ alter table rk_record_versions enable row level security;
 alter table rk_record_versions force row level security;
 drop policy if exists rk_org on rk_record_versions;
 create policy rk_org on rk_record_versions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- Sampah, the restore bin (contract 0104 §1): one row per deleted record of a model that keeps a bin, the whole record
+-- (child rows included) and its attachment rows, keyed by the record's incarnation (rid), so a restore brings back the
+-- same uid and its history reads on. No foreign keys. RLS like the model tables.
+create table if not exists rk_deleted_records (
+  id          bigserial primary key,
+  org_id      text not null,
+  model       text not null,
+  rid         uuid not null,                -- the record's incarnation (r_<model>._rid)
+  name        text not null,                -- the record's name when it was deleted
+  title       text not null default '',     -- the model's title_field value then
+  record      jsonb not null,               -- the record as stored, with system columns and child rows
+  attachments jsonb not null default '[]',  -- its rk_attachments rows (the blobs stay until a purge)
+  size        integer not null default 0,   -- bytes of record and attachments
+  deleted_at  timestamptz not null default now(),
+  deleted_by  text not null default '',
+  actor_kind  text not null default '',     -- person, token, assistant, device, guest, system
+  via         text not null default ''      -- api, mcp, import, device, portal, schedule, job, connector
+);
+create unique index if not exists rk_deleted_records_rid_idx on rk_deleted_records (org_id, rid);
+create index if not exists rk_deleted_records_list_idx on rk_deleted_records (org_id, id desc);
+create index if not exists rk_deleted_records_name_idx on rk_deleted_records (org_id, model, name);
+create index if not exists rk_deleted_records_at_idx on rk_deleted_records (org_id, deleted_at);
+create index if not exists rk_deleted_records_files_idx on rk_deleted_records using gin (attachments jsonb_path_ops);
+alter table rk_deleted_records enable row level security;
+alter table rk_deleted_records force row level security;
+drop policy if exists rk_org on rk_deleted_records;
+create policy rk_org on rk_deleted_records using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

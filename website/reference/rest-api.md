@@ -79,6 +79,27 @@ The owner reaches any incarnation, deleted ones too, by its uid:
 
 Others get 403 `permission_denied`; a malformed uid is 400.
 
+## Sampah (restore bin)
+
+A delete moves the record, its child rows and its attachments into Sampah (contract 0104), unless the model sets
+`trash: false`; `append_only` ledgers cannot be deleted at all. `GET /meta` tells per model with `trash`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/trash` | `?model=&q=&limit=&before=` → `{data: [{id, uid, model, model_label, name, title, deleted_at, deleted_by, actor_kind, via, purge_at, attachments, can_restore, can_purge}], next, retention_days}`, newest first |
+| GET | `/trash/{model}/{uid}` | One entry plus `record` (child rows included) and `files` |
+| POST | `/trash/{model}/{uid}/restore` | The record back under its name and uid → 200 with the record. 409 `name_taken` when another record has the name now, 409 `link_gone` when a linked record is gone, 422 like a save when a check fails |
+| DELETE | `/trash/{model}/{uid}` | The owner purges it for good, audited as `trash.purged` → `{purged: true}`; a browser session only (403 `human_required` otherwise) |
+
+- **Who sees an entry:** whoever could have read the record as it was (the `read` grant with its `if:`, then the row
+  scope); fields hidden from the caller are left out, and `q` searches the title only when the caller may see it.
+- **Restore** needs the model's `delete` grant on the record as it was. It keeps the record's uid, so its history reads
+  on (`created … deleted, restored`), and re-runs the save checks (a cancelled document: its links only). Naming
+  series are not touched; approvals a delete voided stay void; flows do not run.
+- **Retention:** `config.rk` `trash: {retention_days}` (default 30, 1 to 3650, per org under `orgs.<id>.config`);
+  older entries are purged hourly with their unused files, audited as `trash.expired`. Lowering the value is a high
+  risk change set, audited as `trash.retention_changed`.
+
 ## Attachments
 
 Files on records (contract 0011). Not to be confused with `/files`, which serves the `.rk` files.
@@ -175,6 +196,8 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | `GET /r/{model}/{name}/print` | `print` |
 | `GET` attachments of a record | `read` |
 | `GET` versions of a record | `read` |
+| `GET /trash`, `GET /trash/{model}/{uid}` | `read`, on the record as it was |
+| `POST /trash/{model}/{uid}/restore` | `delete`, on the record as it was |
 | `POST` attachments of a record, `DELETE /attachments/{id}` | `write` |
 | `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create` |
 

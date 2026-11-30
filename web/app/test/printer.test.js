@@ -37,6 +37,8 @@ test("escpos: the full F&B receipt (options, service charge, PBJT, rounding, cas
   assert.strictEqual(hex(E.receipt(FIX.fnb_job, 48)), FIX.fnb48);
   assert.strictEqual(hex(E.receipt(FIX.hard_job, 32)), FIX.hard32, "long names, emoji and CJK, gifts, promos, split payments, a copy");
   assert.strictEqual(hex(E.receipt(FIX.due0_job, 32)), FIX.due032, "paid by deposit: no cash line; time and table given by the caller");
+  assert.strictEqual(hex(E.receipt(FIX.own_job, 32)), FIX.own32, "every amount its own price: options, discounts, promos, a gift, a negative option");
+  assert.strictEqual(hex(E.receipt(FIX.own_job, 48)), FIX.own48);
 });
 
 test("escpos: emoji are dropped with their space, clock read as written", () => {

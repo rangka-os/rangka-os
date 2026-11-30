@@ -19,7 +19,7 @@ import (
 // relApps: a shop with outlets (row scope by outlet for kasir) and a customer that other models link with every
 // on_delete mode (contract 0106).
 var relApps = map[string]string{
-	"app.rk": "name: toko\nversion: 1.0.0\ntitle: {id: Toko}\n",
+	"app.rk":         "name: toko\nversion: 1.0.0\ntitle: {id: Toko}\n",
 	"roles/kasir.rk": "name: kasir\nlabel: {id: Kasir}\nscope: {field: outlet, from: user.outlets}\n",
 	"roles/staf.rk":  "name: staf\nlabel: {id: Staf}\n",
 	"models/outlet.rk": `name: outlet

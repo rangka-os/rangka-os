@@ -21,6 +21,10 @@ import (
 var (
 	cascadeMaxDepth   = 3
 	cascadeMaxRecords = 1000
+	// cascadeMaxBytes bounds the size as text (uncompressed, child rows included) of everything one delete removes or
+	// empties besides its record, measured in SQL before anything is loaded (review N1): what the delete holds in memory
+	// (its plan, the versions, the Sampah entries) stays a small multiple of it.
+	cascadeMaxBytes int64 = 64 << 20
 )
 
 // linkEvalCap bounds the records loaded to evaluate a conditional read grant for one group (contract 0106 §3, §7).
@@ -257,6 +261,7 @@ type deletePlan struct {
 	byKey    map[string]*LinkGroup
 	hidden   bool
 	tooLarge string
+	bytes    int64 // stored size of the records in del and nulls
 }
 
 func recKey(model, name string) string { return model + "/" + name }
@@ -412,6 +417,22 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 			cascadeMaxRecords, cascadeMaxDepth)
 		return p
 	}
+	tooHeavy := func() *deletePlan {
+		p.tooLarge = fmt.Sprintf("Tidak bisa dihapus: data yang ikut terhapus atau berubah lebih dari %d MB. Hapus sebagian data terkait dulu, lalu coba lagi.", cascadeMaxBytes>>20)
+		return p
+	}
+	// sizes of a batch of referrers, measured in SQL before any is loaded; only records the delete keeps count
+	sizesOf := func(rm *meta.Model, names []string) (map[string]int64, error) {
+		return store.RecordSizes(o.ctx, o.tx, reg, o.actor.Org, rm, names)
+	}
+	// keep says whether the delete may hold one more record of size n, adding it to the plan's total
+	keep := func(n int64) bool {
+		if p.bytes+n > cascadeMaxBytes {
+			return false
+		}
+		p.bytes += n
+		return true
+	}
 	// a referrer is judged in this order: gone or no longer linking, hidden (one flag, never counted toward the bounds:
 	// review L2), then the bounds and what the caller may do
 	queue := []*delNode{{m: m, name: name, depth: 0, rec: root}}
@@ -423,6 +444,10 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 			}
 			limit := room() + 1
 			names, err := store.LinkingNames(o.ctx, o.tx, o.actor.Org, r, x.name, store.LinkQuery{Exclude: exclude(r.Model), Live: true}, limit)
+			if err != nil {
+				return nil, err
+			}
+			sizes, err := sizesOf(r.Model, names)
 			if err != nil {
 				return nil, err
 			}
@@ -447,8 +472,13 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 					p.block(r, x.name, "denied", 1, false)
 				case room() <= 0:
 					return tooLarge(), nil
+				case !keep(sizes[n]):
+					return tooHeavy(), nil
 				default:
 					p.inDel[k] = true
+					if !lock { // the first pass only finds what to lock: it keeps no payload
+						rec = nil
+					}
 					node := &delNode{m: r.Model, name: n, depth: x.depth + 1, rec: rec}
 					p.del = append(p.del, node)
 					queue = append(queue, node)
@@ -472,9 +502,16 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 				if err != nil {
 					return nil, err
 				}
+				sizes, err := sizesOf(r.Model, names)
+				if err != nil {
+					return nil, err
+				}
 				for _, n := range names {
 					k := recKey(r.Model.Name, n)
 					t := p.nulls[k]
+					if t != nil && t.rec == nil { // the first pass keeps no payload; this target is planned already
+						continue
+					}
 					var rec store.Record
 					if t != nil {
 						rec = t.rec
@@ -496,11 +533,17 @@ func (o *op) planDelete(m *meta.Model, name string, root store.Record, lock bool
 							if room() <= 0 {
 								return tooLarge(), nil
 							}
+							if !keep(sizes[n]) {
+								return tooHeavy(), nil
+							}
 							t = &nullTarget{m: r.Model, name: n, rec: rec}
 							p.nulls[k] = t
 							p.order = append(p.order, k)
 						}
 						t.edits = append(t.edits, nullEdit{r: r, target: x.name})
+						if !lock {
+							t.rec = nil
+						}
 					}
 				}
 				if len(names) == limit {
@@ -683,18 +726,18 @@ func (o *op) noLinksLeft(p *deletePlan) error {
 		i := strings.Index(k, "/")
 		byModel[k[:i]] = append(byModel[k[:i]], k[i+1:])
 	}
-	removed := func(model string) []string { return byModel[model] }
 	for model, names := range byModel {
+		sort.Strings(names)
 		for _, r := range store.LinkRefs(o.registry(), model) {
-			for _, n := range names {
-				total, _, err := store.CountLinks(o.ctx, o.tx, o.actor.Org, r, n, store.LinkQuery{Exclude: removed(r.Model.Name), Live: true})
-				if err != nil {
-					return err
-				}
-				if total > 0 {
-					return &LinkedError{Msg: "Tidak bisa dihapus: sebuah alur yang berjalan saat menghapus menautkan lagi data yang sedang dihapus. Periksa alur pada model terkait, lalu coba lagi.",
-						Blockers: []LinkGroup{}, Hidden: true}
-				}
+			// one presence query per link (a field, an x_ field or a table's row field) over every removed name of the
+			// model (review N2)
+			found, err := store.AnyLinks(o.ctx, o.tx, o.actor.Org, r, names, store.LinkQuery{Exclude: byModel[r.Model.Name], Live: true})
+			if err != nil {
+				return err
+			}
+			if found {
+				return &LinkedError{Msg: "Tidak bisa dihapus: sebuah alur yang berjalan saat menghapus menautkan lagi data yang sedang dihapus. Periksa alur pada model terkait, lalu coba lagi.",
+					Blockers: []LinkGroup{}, Hidden: true}
 			}
 		}
 	}

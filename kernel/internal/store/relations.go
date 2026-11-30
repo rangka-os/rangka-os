@@ -76,11 +76,12 @@ func linkValue(a string, f *meta.Field) string {
 
 // LinkQuery narrows the records a LinkRef finds: Exclude leaves out some names of the referrer model (the record itself,
 // records the same delete removes); Live leaves out cancelled documents (docstatus 2); Scope keeps only the rows inside
-// a row scope.
+// a row scope. anyOf makes $2 a text[] of linked names (AnyLinks) instead of one name.
 type LinkQuery struct {
 	Exclude []string
 	Live    bool
 	Scope   *ScopeSQL
+	anyOf   bool
 }
 
 // ScopeSQL is a row scope (contract 0010 §5) as a predicate on a document table: with Cols, a row is in scope when one
@@ -96,11 +97,15 @@ type ScopeSQL struct {
 func linkSQL(r LinkRef, q LinkQuery) (sql string, args []any) {
 	p := "p"
 	where := []string{p + ".org_id = $1"}
+	match := " = $2"
+	if q.anyOf {
+		match = " = any($2::text[])"
+	}
 	if r.Table == nil {
-		where = append(where, linkValue(p, r.Field)+" = $2")
+		where = append(where, linkValue(p, r.Field)+match)
 	} else {
-		where = append(where, fmt.Sprintf("exists (select 1 from %s c where c.org_id = p.org_id and c.parent = p.name and c.parent_field = %s and %s = $2)",
-			pg.QuoteIdent(TableName(r.Child.Name)), pg.QuoteLiteral(r.Table.Name), linkValue("c", r.Field)))
+		where = append(where, fmt.Sprintf("exists (select 1 from %s c where c.org_id = p.org_id and c.parent = p.name and c.parent_field = %s and %s%s)",
+			pg.QuoteIdent(TableName(r.Child.Name)), pg.QuoteLiteral(r.Table.Name), linkValue("c", r.Field), match))
 	}
 	if q.Live && r.Model.IsSubmittable {
 		where = append(where, p+".docstatus <> 2")
@@ -146,6 +151,59 @@ func CountLinks(ctx context.Context, db pg.Querier, org string, r LinkRef, name 
 		return 0, 0, fmt.Errorf("links to %s through %s.%s: %w", name, r.Model.Name, r.Path(), err)
 	}
 	return toInt(res.Rows[0][0]), toInt(res.Rows[0][1]), nil
+}
+
+// AnyLinks reports whether any record of org that q selects links one of names through r: one statement per ref, for
+// presence only (a delete's last check, contract 0106 §4, review N2).
+func AnyLinks(ctx context.Context, db pg.Querier, org string, r LinkRef, names []string, q LinkQuery) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	q.anyOf, q.Scope = true, nil
+	from, args := linkSQL(r, q)
+	res, err := db.Query(ctx, "select exists (select 1 "+from+")", append([]any{org, pg.Array(names)}, args...)...)
+	if err != nil {
+		return false, fmt.Errorf("links to %s through %s.%s: %w", r.Field.To, r.Model.Name, r.Path(), err)
+	}
+	b, _ := res.Rows[0][0].(bool)
+	return b, nil
+}
+
+// RecordSizes returns the size in bytes of each named record of m in org as text, its child rows included, measured in
+// SQL without loading the records (the uncompressed size: a large value is compressed on disk but not in memory): a cascade bounds what it will hold before it loads anything
+// (contract 0106 §4, review N1).
+func RecordSizes(ctx context.Context, db pg.Querier, reg *meta.Registry, org string, m *meta.Model, names []string) (map[string]int64, error) {
+	out := map[string]int64{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	add := func(sql string, args ...any) error {
+		res, err := db.Query(ctx, sql, args...)
+		if err != nil {
+			return err
+		}
+		for _, row := range res.Rows {
+			out[str(row[0])] += toInt(row[1])
+		}
+		return nil
+	}
+	if err := add(fmt.Sprintf("select t.name, octet_length(t::text)::bigint from %s t where t.org_id = $1 and t.name = any($2)", pg.QuoteIdent(TableName(m.Name))), org, pg.Array(names)); err != nil {
+		return nil, fmt.Errorf("sizes of %s: %w", m.Name, err)
+	}
+	for _, f := range m.Fields {
+		if f.Type != "table" {
+			continue
+		}
+		cm := reg.Model(f.Of)
+		if cm == nil {
+			continue
+		}
+		if err := add(fmt.Sprintf("select c.parent, sum(octet_length(c::text))::bigint from %s c where c.org_id = $1 and c.parent = any($2) and c.parent_field = $3 group by c.parent",
+			pg.QuoteIdent(TableName(cm.Name))), org, pg.Array(names), f.Name); err != nil {
+			return nil, fmt.Errorf("sizes of %s.%s: %w", m.Name, f.Name, err)
+		}
+	}
+	return out, nil
 }
 
 // LinkingNames lists, in name order, at most limit names of org's records that link record name through r and that q

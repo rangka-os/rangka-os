@@ -111,21 +111,29 @@ The answer tells the caller what they can act on and nothing else:
   further is refused with 409 `cascade_too_large`, saying the limit. Nothing is deleted. The bounds count only records
   the caller can see: a hidden referrer is the `hidden` flag (§3) wherever it sits, so `cascade_too_large` never tells
   how many hidden records there are or how deep they go. A blocker count cut at the query's limit has `more`.
+- **Payload.** What one delete removes or empties besides T may weigh at most **64 MiB**. That is the records as text,
+  child rows included, uncompressed, measured in SQL before any is loaded. Past it the delete is refused with 409
+  `cascade_too_large` ("lebih dari 64 MB"). Only records the delete would keep count, after the hidden check, so the
+  bound says nothing about hidden data. The first planning pass, which only finds what to lock, keeps no payload, and a
+  cascaded record's payload is released once it is binned and its flows have run. A delete therefore holds a small
+  multiple of 64 MiB at most, whatever the records weigh (each Sampah entry is also capped at 8 MiB, 0104 §2).
 - **Cycles.** A record already in the delete is not visited again, so a loop of cascades (an employee's `manager`
   cascading to their reports) ends.
 - **Each cascaded record runs the same delete as T**: its `deleteSteps` (0104 §2: its own Sampah entry when its model
   keeps a bin, its attachment rows moved there), a `deleted` version (0101), its pending approvals voided, its
   `<model>.deleted` flows, its realtime event. Deeper records go first and T last. Each record's flows run right after
   its own row is gone, while the records around it still exist, so a flow that maintains the parent (a counter, a
-  balance, a status) works in a cascade as it does on its own. Before the delete commits, a final check counts
-  (totals only) the live records that link any record the delete removed. If a flow linked one, the delete is refused
+  balance, a status) works in a cascade as it does on its own. Before the delete commits, a final check asks, with one
+  presence query per link (field, `x_` field or table-row field) over every removed name of its model, whether any live
+  record links a record the delete removed. If a flow linked one, the delete is refused
   with 409 `linked` and the `hidden` flag, naming nothing, and everything rolls back. The Sampah size cap applies per
   entry.
 - **Sampah: one entry per record, tied to T's.** A cascaded record's entry has `cascade_of` = T's uid. One entry per
   record keeps 0104 whole: an entry is one record, restored by its uid, masked by its own model's rules, purged by
   its own size. The tie gives the consistency:
   - **Restoring T restores every entry tied to it**, in the order they were deleted (outer levels first), in the same
-    transaction. Each one passes the checks a restore makes (0104 §4: the caller's `delete` grant and row scope, its
+    transaction. Their uids and sizes are read and locked first, then their payloads in chunks of at most 1 MiB (one
+    entry when a single one is larger), restored one by one. Each one passes the checks a restore makes (0104 §4: the caller's `delete` grant and row scope, its
     name still free, its links present, its values valid). If one fails, nothing is restored and the answer names the
     entry when the caller can see it ("Alamat ALM-0003: nama sudah dipakai"), else "record terkait yang tidak bisa
     kamu lihat". The owner can purge the entry that blocks and restore again.
@@ -237,7 +245,8 @@ The caller must be able to read the record (the same 403 or 404 as `GET /r/{mode
 ## Known limits
 
 - A delete plans twice (once to find what to lock, once under the lock). The second pass makes one `count(*)` per
-  restrict link per record in the delete (at most 1,000 records times the links to their models) while it holds T. The
+  restrict link per record in the delete (at most 1,000 records times the links to their models) while it holds T,
+  and one size query per batch of referrers. The
   record loads for conditional grants are bounded per request (500), the counts are not.
 - A hook that writes link fields outside `SetSubmitted` (raw SQL in a hook) is not covered by §6.
 

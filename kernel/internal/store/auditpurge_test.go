@@ -1,0 +1,337 @@
+package store
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
+)
+
+// auditDB is a fresh database with the system tables.
+func auditDB(t *testing.T, size int) (*pg.Pool, string) {
+	t.Helper()
+	ctx := context.Background()
+	url := testdb.New(t)
+	db, err := pg.NewPool(ctx, url, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, systemSQL); err != nil {
+		t.Fatal(err)
+	}
+	return db, url
+}
+
+// addAudit inserts n rows of org written days ago (by the database clock), in one statement.
+func addAudit(t *testing.T, db *pg.Pool, org string, days float64, n int) {
+	t.Helper()
+	if _, err := db.Exec(context.Background(), `insert into rk_audit (at, org_id, actor, kind, target, summary)
+		select now() - make_interval(secs => $2::float8 * 86400), $1, 'u1', 'record.updated', 'deal/D-' || g, 'entry'
+		from generate_series(1, $3::int) g`, org, days, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// auditCount counts org's rows of a kind ("" = every kind but audit.purged).
+func auditCount(t *testing.T, db *pg.Pool, org, kind string) int64 {
+	t.Helper()
+	res, err := db.Query(context.Background(), `select count(*) from rk_audit where org_id = $1
+		and (($2 = '' and kind <> 'audit.purged') or kind = $2)`, org, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Rows[0][0].(int64)
+}
+
+func retentionOf(m map[string]int) func(string) int {
+	return func(org string) int { return m[org] }
+}
+
+// rangka-os#418: one database holds an org with a custom retention of 90 days, an org on the default 365, an org with
+// only recent rows and installation-wide rows. Each loses exactly its own rows past its own retention; every org that
+// lost rows gets one audit.purged entry with the count, and the others get none.
+func TestPurgeAuditPerOrgRetention(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "custom90", 100, 7) // past 90: purged
+	addAudit(t, db, "custom90", 80, 5)  // kept
+	addAudit(t, db, "default365", 100, 6)
+	addAudit(t, db, "default365", 400, 4) // past 365: purged
+	addAudit(t, db, "recent", 10, 3)
+	addAudit(t, db, "", 400, 2) // installation-wide, past 365: purged
+	addAudit(t, db, "", 1, 1)
+
+	rep, err := PurgeAudit(ctx, db, retentionOf(map[string]int{"custom90": 90}), AuditPurgeOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Total != 13 || rep.More || rep.Skipped {
+		t.Fatalf("report %+v, want 13 deleted, done", rep)
+	}
+	for _, c := range []struct {
+		org        string
+		left, gone int64
+	}{{"custom90", 5, 7}, {"default365", 6, 4}, {"recent", 3, 0}, {"", 1, 2}} {
+		if n := auditCount(t, db, c.org, ""); n != c.left {
+			t.Errorf("%q keeps %d rows, want %d", c.org, n, c.left)
+		}
+		if rep.Deleted[c.org] != c.gone {
+			t.Errorf("%q: report says %d deleted, want %d", c.org, rep.Deleted[c.org], c.gone)
+		}
+		want := int64(0)
+		if c.gone > 0 {
+			want = 1
+		}
+		if n := auditCount(t, db, c.org, "audit.purged"); n != want {
+			t.Errorf("%q has %d audit.purged entries, want %d", c.org, n, want)
+		}
+	}
+	list, err := ListAudit(ctx, db, AuditFilter{Orgs: []string{"custom90"}, Org: "custom90", Kind: "audit.purged"})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("custom90's purge entry: %v %v", list, err)
+	}
+	d, _ := list[0].Data.(map[string]any)
+	if list[0].Actor != "system" || d["deleted"] != int64(7) || d["retention_days"] != int64(90) {
+		t.Fatalf("custom90's purge entry: %+v", list[0])
+	}
+	// a second run finds nothing and writes nothing
+	rep, err = PurgeAudit(ctx, db, retentionOf(map[string]int{"custom90": 90}), AuditPurgeOpts{})
+	if err != nil || rep.Total != 0 {
+		t.Fatalf("second run: %+v %v", rep, err)
+	}
+	if n := auditCount(t, db, "custom90", "audit.purged"); n != 1 {
+		t.Fatalf("a run that deletes nothing writes no entry: %d", n)
+	}
+}
+
+// A run deletes at most Batch rows per statement and MaxBatches statements, and stops at its deadline; the next runs
+// go on until nothing old is left.
+func TestPurgeAuditBatchBound(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 95)
+	addAudit(t, db, "a", 1, 4)
+	ret := retentionOf(nil)
+
+	rep, err := PurgeAudit(ctx, db, ret, AuditPurgeOpts{Deadline: time.Now().Add(-time.Second)})
+	if err != nil || rep.Total != 0 || !rep.More || rep.Batches != 0 {
+		t.Fatalf("a passed deadline deletes nothing and says more is left: %+v %v", rep, err)
+	}
+	rep, err = PurgeAudit(ctx, db, ret, AuditPurgeOpts{Batch: 10, MaxBatches: 3})
+	if err != nil || rep.Total != 30 || rep.Batches != 3 || !rep.More {
+		t.Fatalf("first run: %+v %v, want 30 rows in 3 batches and more left", rep, err)
+	}
+	if n := auditCount(t, db, "a", ""); n != 69 {
+		t.Fatalf("after the first run %d rows, want 69", n)
+	}
+	runs := 1
+	for rep.More {
+		if rep, err = PurgeAudit(ctx, db, ret, AuditPurgeOpts{Batch: 10, MaxBatches: 3}); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Batches > 3 || rep.Total > 30 {
+			t.Fatalf("run %d went past its bound: %+v", runs, rep)
+		}
+		runs++
+	}
+	if n := auditCount(t, db, "a", ""); n != 4 || runs != 4 {
+		t.Fatalf("%d rows left after %d runs, want the 4 recent ones after 4 runs", n, runs)
+	}
+	if n := auditCount(t, db, "a", "audit.purged"); n != 4 {
+		t.Fatalf("one audit.purged entry per run that deleted: %d", n)
+	}
+}
+
+// The purge never deletes rows younger than 30 days, whatever the retention says: the Go clamp and, under it, the
+// delete statement itself.
+func TestPurgeAuditFloor(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	for _, org := range []string{"five", "zero", "negative", "twentynine"} {
+		addAudit(t, db, org, 10, 2)
+		addAudit(t, db, org, 29.5, 2)
+		addAudit(t, db, org, 31, 3)
+	}
+	rep, err := PurgeAudit(ctx, db, retentionOf(map[string]int{"five": 5, "negative": -10, "twentynine": 29}), AuditPurgeOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "zero" is unset: the 365 default keeps everything
+	for org, want := range map[string]int64{"five": 4, "negative": 4, "twentynine": 4, "zero": 7} {
+		if n := auditCount(t, db, org, ""); n != want {
+			t.Errorf("%s keeps %d rows, want %d (report %+v)", org, n, want, rep)
+		}
+	}
+	addAudit(t, db, "raw", 10, 2)
+	addAudit(t, db, "raw", 31, 1)
+	if n, err := purgeAuditBatch(ctx, db, "raw", 1, 100); err != nil || n != 1 {
+		t.Fatalf("the statement keeps 30 days even when asked for 1: %d %v", n, err)
+	}
+	for in, want := range map[int]int{-1: 365, 0: 365, 1: 30, 29: 30, 30: 30, 90: 90, 3650: 3650} {
+		if got := ClampAuditRetention(in); got != want {
+			t.Errorf("ClampAuditRetention(%d) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+// Two kernel instances: while one purge holds the lock the other stops at once; two purges started together on their
+// own pools (two replicas) delete every old row exactly once between them, with no error and no deadlock.
+func TestPurgeAuditTwoReplicas(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, url := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 20000)
+	addAudit(t, db, "b", 400, 5000)
+	addAudit(t, db, "a", 1, 10)
+
+	held, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Query(ctx, "select pg_advisory_xact_lock(hashtext($1))", auditPurgeLockKey); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{})
+	if err != nil || !rep.Skipped || rep.Total != 0 {
+		t.Fatalf("a purge while another holds the lock: %+v %v, want skipped with nothing deleted", rep, err)
+	}
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := pg.NewPool(ctx, url, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var total int64
+	var errs []error
+	for _, p := range []*pg.Pool{db, other} {
+		wg.Add(1)
+		go func(p *pg.Pool) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ { // each replica runs until it finds nothing left
+				rep, err := PurgeAudit(ctx, p, retentionOf(nil), AuditPurgeOpts{Batch: 500})
+				mu.Lock()
+				total += rep.Total
+				if err != nil {
+					errs = append(errs, err)
+				}
+				mu.Unlock()
+				if err != nil || (!rep.More && !rep.Skipped) {
+					return
+				}
+			}
+		}(p)
+	}
+	wg.Wait()
+	if len(errs) > 0 {
+		t.Fatalf("replica errors: %v", errs)
+	}
+	// one last run in case both stopped on the other's lock
+	if rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{}); err != nil {
+		t.Fatal(err)
+	} else {
+		total += rep.Total
+	}
+	if total != 25000 {
+		t.Fatalf("the replicas reported %d rows deleted, want 25000 (each row once)", total)
+	}
+	if a, b := auditCount(t, db, "a", ""), auditCount(t, db, "b", ""); a != 10 || b != 0 {
+		t.Fatalf("left a=%d b=%d, want the 10 recent rows of a", a, b)
+	}
+}
+
+// Many old rows in one org: every run is bounded, the backlog goes down run after run, and writes and reads of the
+// audit log are not held while the purge runs. RANGKA_AUDIT_PURGE_ROWS raises the row count (2000000 for the
+// issue's case; the default keeps the suite fast).
+func TestPurgeAuditLargeBacklog(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 6)
+	rows := 200000
+	if v, err := strconv.Atoi(os.Getenv("RANGKA_AUDIT_PURGE_ROWS")); err == nil && v > 0 {
+		rows = v
+	}
+	for left := rows; left > 0; left -= 500000 {
+		addAudit(t, db, "big", 400, min(left, 500000))
+	}
+	addAudit(t, db, "big", 1, 100)
+	if _, err := db.Exec(ctx, "analyze rk_audit"); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var slowest time.Duration
+	var probeErr error
+	done := make(chan struct{})
+	go func() { // a busy kernel keeps writing and reading the audit log meanwhile
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			start := time.Now()
+			if err := Audit(ctx, db, "big", "u2", "record.created", "deal/new-"+strconv.Itoa(i), "baru", nil); err != nil {
+				probeErr = err
+				return
+			}
+			if _, err := ListAudit(ctx, db, AuditFilter{Orgs: []string{"big"}, Org: "big", Limit: 20}); err != nil {
+				probeErr = err
+				return
+			}
+			if d := time.Since(start); d > slowest {
+				slowest = d
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	const maxBatches = 20
+	var deleted int64
+	runs := 0
+	start := time.Now()
+	for {
+		runStart := time.Now()
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{MaxBatches: maxBatches})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs++
+		deleted += rep.Total
+		if rep.Batches > maxBatches || rep.Total > maxBatches*AuditPurgeBatch {
+			t.Fatalf("run %d went past its bound: %+v", runs, rep)
+		}
+		if d := time.Since(runStart); d > AuditPurgeBudget+5*time.Second {
+			t.Fatalf("run %d took %v, past its budget", runs, d)
+		}
+		if !rep.More {
+			break
+		}
+		if rep.Total == 0 {
+			t.Fatalf("run %d made no progress: %+v", runs, rep)
+		}
+	}
+	close(stop)
+	<-done
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	t.Logf("%d rows purged in %d runs, %v; slowest concurrent write+read %v", deleted, runs, time.Since(start), slowest)
+	if deleted != int64(rows) {
+		t.Fatalf("deleted %d, want %d", deleted, rows)
+	}
+	if slowest > 2*time.Second {
+		t.Fatalf("a write and read of the audit log waited %v during the purge", slowest)
+	}
+	if n := auditCount(t, db, "big", ""); n < 100 {
+		t.Fatalf("the recent rows are kept: %d", n)
+	}
+}

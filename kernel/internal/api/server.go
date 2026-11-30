@@ -62,6 +62,11 @@ type Server struct {
 	previews  []*previewEntry
 
 	blobMu sync.Mutex // orders blob removal against uploads of the same bytes (one process)
+	// Stop, set by a long-running kernel (server.Start: the serve context's Done), lets file clean-ups run after their
+	// answer and cuts them short at shutdown; nil (a request-only kernel, whose process freezes after the answer, and
+	// tests) runs them before the answer. cleanups tracks the running ones (WaitCleanups).
+	Stop     <-chan struct{}
+	cleanups sync.WaitGroup
 
 	ai aiState // assistant limits and health probe (ai.go)
 

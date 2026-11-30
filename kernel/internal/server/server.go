@@ -601,6 +601,7 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 
 // Start runs the realtime listener, queue workers and scheduler until ctx ends.
 func (s *Server) Start(ctx context.Context) {
+	s.API.Stop = ctx.Done() // file clean-ups after a purge run after the answer and end at shutdown (contract 0104 §6)
 	s.wg.Add(6)
 	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
@@ -803,6 +804,7 @@ func (s *Server) listOrgs(ctx context.Context) ([]string, error) {
 // Wait waits for background loops after ctx ended.
 func (s *Server) Wait() {
 	s.wg.Wait()
+	s.API.WaitCleanups()
 	s.Queue.Wait()
 }
 

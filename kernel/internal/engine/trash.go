@@ -236,15 +236,11 @@ type TrashQuery struct {
 	Limit  int
 }
 
-// Bounds on one Sampah list read (contract 0104 §5): at most trashReadRows entries and trashReadBytes of stored entries,
-// each charged trashRowCost on top of its size, so entries hidden from the caller cannot make one request heavy. They
-// are variables only so a test can make the byte budget bind with a few small entries.
-var (
-	trashReadRows        = 1000
-	trashReadBytes int64 = 8 << 20
-)
-
-const trashRowCost = 256
+// trashReadRows bounds one Sampah list read (contract 0104 §5): it stops after this many entries, counted whatever the
+// caller may see and whatever their size, so where a page stops never depends on what hidden entries hold or weigh.
+// Memory is bounded by the chunked fetch (trashChunkBytes). A variable only so a test can make it bind with a few
+// entries; such a test must not run in parallel.
+var trashReadRows = 500
 
 // trashItem is entry as a sees it; ok is false when a may not see it. full adds the masked record and its files.
 func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool) (TrashItem, bool) {
@@ -312,13 +308,12 @@ func trashMatches(q, name, title string) bool {
 }
 
 // trashChunkBytes bounds the stored payload one list query fetches: payloads are read a few at a time, after their
-// sizes, so a page never holds more than this plus one entry (at most store.TrashMaxBytes) in memory.
+// sizes, so a request never holds more than one chunk (this, or one entry of at most store.TrashMaxBytes) in memory.
 const trashChunkBytes = 1 << 20
 
 // TrashList lists the entries of Sampah a may see, newest first (contract 0104 §5): an entry is shown when a could
 // have read the record as it was (the read grant and its if:, then the row scope), with the fields a may see now. It
-// reads ids and sizes first and fetches payloads in chunks of trashChunkBytes, stopping at trashReadRows entries or
-// trashReadBytes of stored entries. The search q never reaches SQL: the rows scanned, the budget they use, the time it
+// reads ids and sizes first and fetches payloads in chunks of trashChunkBytes, stopping after trashReadRows entries. The search q never reaches SQL: the rows scanned, the budget they use, the time it
 // takes and the cursor depend only on the org, the model filter and the position, and q is matched in Go against the
 // name and the title the caller can see. So neither data, next nor the timing tells whether hidden content matches.
 func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPage, error) {
@@ -331,7 +326,7 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 	}
 	reg := e.Reg()
 	page := &TrashPage{Data: []TrashItem{}, RetentionDays: e.TrashRetentionDays(a.Org)}
-	cursor, read, scanned := f.Before, int64(0), 0
+	cursor, scanned := f.Before, 0
 	stop := func(id int64) (*TrashPage, error) {
 		next := strconv.FormatInt(id, 10)
 		page.Next = &next
@@ -344,20 +339,15 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 			return nil, err
 		}
 		for start := 0; start < len(refs); {
-			// one chunk: entries up to trashChunkBytes (at least one), within the request's row and byte budget
-			end, chunk := start, int64(0)
-			for end < len(refs) {
-				first := scanned == 0 && end == start // the request's first entry is read whatever its size: a page always moves on
-				fits := (end == start || chunk+refs[end].Size <= trashChunkBytes) &&
-					scanned+(end-start) < trashReadRows && read+chunk+refs[end].Size+trashRowCost <= trashReadBytes
-				if !first && !fits {
-					break
-				}
-				chunk += refs[end].Size + trashRowCost
-				end++
-			}
-			if end == start { // the budget is spent
+			if scanned >= trashReadRows {
 				return stop(cursor)
+			}
+			// one chunk: entries up to trashChunkBytes of payload (at least one), within the row budget; a chunk is
+			// decoded and released before the next is fetched
+			end, chunk := start, int64(0)
+			for end < len(refs) && scanned+(end-start) < trashReadRows && (end == start || chunk+refs[end].Size <= trashChunkBytes) {
+				chunk += refs[end].Size
+				end++
 			}
 			ids := make([]int64, 0, end-start)
 			for _, r := range refs[start:end] {
@@ -369,7 +359,6 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 			}
 			for _, en := range entries {
 				cursor = en.ID
-				scanned++
 				if item, ok := e.trashItem(ctx, a, reg, en, f.Q, false); ok {
 					page.Data = append(page.Data, item)
 				}
@@ -377,7 +366,7 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 					return stop(cursor)
 				}
 			}
-			read += chunk
+			scanned += end - start
 			cursor = refs[end-1].ID
 			start = end
 		}
@@ -558,6 +547,7 @@ func (o *op) restore(model, uid string) (*Result, error) {
 func (e *Engine) restoreIssues(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, name string, in []Issue) []Issue {
 	out := make([]Issue, 0, len(in))
 	hides := e.hidesAny(reg, a, m)
+	seen := map[string]bool{} // hidden checks collapse to one issue per shown path and code: their count is not told
 	for _, is := range in {
 		f, val, hidden, shown := e.issueField(reg, a, m, rec, is.Field)
 		if is.Code == "link_not_found" && f != nil && str(val) == name {
@@ -568,6 +558,14 @@ func (e *Engine) restoreIssues(reg *meta.Registry, a Actor, m *meta.Model, rec m
 		switch {
 		case hidden:
 			is.Field = shown // the nearest visible ancestor: neither the hidden field's name nor a row position
+			if is.Code != "link_not_found" {
+				is.Code = "hidden_check" // one code for every hidden check: neither its kind nor its count is told
+			}
+			key := is.Field + "\x00" + is.Code
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			if is.Code == "link_not_found" {
 				is.Message = "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah tidak ada; minta pemilik memulihkannya"
 			} else {

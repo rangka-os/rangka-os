@@ -111,7 +111,8 @@ entries it already has in Sampah.
      (a gone link) or "… tidak lolos pemeriksaan …" (any other check), never the value, the linked name or an option,
      and its `field` path becomes the nearest visible ancestor without a row index: the table field for a hidden row
      field (`parts`, not `parts.2.cost`), `record` for a hidden top-level field or table. Visibility is decided from
-     the models, whatever the row index. A `missing_rate` issue leaves the currency code out for a caller who has
+     the models, whatever the row index. Hidden checks other than a gone link share the code `hidden_check`, and
+     hidden issues collapse to one per shown path and code, so neither their kind nor their count is told. A `missing_rate` issue leaves the currency code out for a caller who has
      hidden fields (the code may come from one).
 5. The row is inserted with its name, its uid (`_rid`), `created_by`, `created_at`, `docstatus`, `amended_from` and its
    child rows with their row names and order. `modified_at` is the restore's time. The attachment rows go back. The
@@ -150,15 +151,18 @@ writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
   it, and keeps it when `q` is empty or its name or visible title contains `q` (case-insensitive). So the rows
   scanned, the budget they use, the time the request takes and `next` depend only on the org, the model filter and
   the cursor, never on stored content: neither `data`, `next` nor the timing tells the caller whether text hidden
-  from them (a hidden field, a record they cannot read) matches. A full page or a spent budget sets `next`; a page
+  from them (a hidden field, a record they cannot read) matches. A full page or a spent row budget sets `next`; a page
   ends without `next` only when the entries run out. A page can therefore be empty with `next` while the scan moves
   through entries the caller cannot see; the web app asks on by itself (up to ten slices) before it shows that.
 - **List.** `?model=` (one model), `?q=` (name or title, case-insensitive), `?limit=` 1 to 100 (default 50),
-  `?before=<id>` (the `next` of the previous page). Newest first. Each request reads at most 1,000 entries and 8 MiB of
-  stored entries (each entry charged 256 bytes on top of its size); when it stops early it answers what it has and
-  `next`, so entries hidden from the caller cannot make one request heavy. The bound holds in memory too: the list
-  reads ids and sizes first, then fetches payloads in chunks of at most 1 MiB (one entry when a single entry is
-  larger), never a batch of whole entries at once.
+  `?before=<id>` (the `next` of the previous page). Newest first. Each request scans at most 500 entries, counted
+  whatever the caller may see and whatever their size, so where a page stops never depends on what hidden entries
+  hold or weigh; when it stops early it answers what it has and `next`. Memory stays bounded: the list reads ids and
+  sizes first, then fetches payloads in chunks of at most 1 MiB (one entry when a single entry is larger), each
+  decoded and released before the next.
+- **What a list still shows.** That entries the caller cannot see exist beyond the visible ones (`next` may point
+  past them, and the cursor may be such an entry's id), and, with `?model=`, roughly how many a model has, in steps
+  of 500. Never what they hold, nor their size.
 
 ```json
 {"data": [{"id": "41", "uid": "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", "model": "customer", "model_label": "Pelanggan",
@@ -182,13 +186,16 @@ writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
   rule. It runs in transactions of 500 entries, each audited in its own transaction (`trash.purged` for a selection,
   `trash.emptied` for all: who, how many, the first names and uids), for at most 20 seconds per request, then
   removes the unused blobs of every batch that committed. Answer `{purged: n, more: bool}`; `more` means the time ran
-  out (or a batch failed after others committed) with entries possibly left, and the app asks again. The web app's
+  out (or a batch failed after others committed) with entries possibly left, and the app asks again. A batch that
+  failed after others committed is logged and answered with `partial: true`. The web app's
   Sampah list offers Kosongkan Sampah to the owner: it follows the model filter, is off while a search is typed (it
   never purges "only the results"), and its confirmation says the scope (every entry, or every entry of the model,
   including those not on screen).
 - **Files after a purge** (single, bulk or retention) are removed on a context of their own (not the request's, with
   its own two-minute limit), so a closed tab or a proxy timeout after the commit leaves no file behind, and the
-  files lock is taken one file at a time, so uploads never wait for a whole purge. A crash between the commit and the
+  files lock is taken one file at a time, so uploads never wait for a whole purge. On `rangka serve` a purge request
+  answers first and removes its files in the background, tracked so a shutdown waits for it and cut short by the
+  shutdown; a request-only kernel (whose process freezes after the answer) removes them before answering. A crash between the commit and the
   removal can still leave a file no row points at; an hourly sweep of unreferenced files is a follow-up (it needs a
   list operation on the files store and an age guard against uploads in flight).
 - The record's history (0101) stays until the history retention removes it; the owner erases it by uid with 0101

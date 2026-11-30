@@ -39,7 +39,7 @@
   RA.widgetError = widgetError;
 
   /** The words for a head-office exception kind (contract 0058 §10); an unknown kind reads "Pengecualian". */
-  var EXCEPTION_WORDS = { edge_price_drift: "Harga kasir beda", negative_stock: "Stok minus", device_number_gap: "Nomor perangkat loncat", rule_overridden: "Aturan dilewati" };
+  var EXCEPTION_WORDS = { edge_price_drift: "Harga kasir beda", negative_stock: "Stok minus", device_number_gap: "Nomor perangkat loncat", rule_overridden: "Aturan dilewati", device_offline: "Perangkat kasir tidak terhubung" };
   function exceptionWord(kind) { return EXCEPTION_WORDS[kind] || "Pengecualian"; }
   RA.exceptionWord = exceptionWord;
 

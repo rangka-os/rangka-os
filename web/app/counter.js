@@ -555,6 +555,12 @@
     useEffect(function () { loadSession(); loadCatalogue(); }, [s.name]);
     useEffect(function () { loadBalances(); }, [s.name, session && typeof session === "object" ? session.name : String(session)]);
     useEffect(function () { if (session && typeof session === "object") RA.outbox.cache.put("session:" + scope + ":" + s.name, session); }, [session]);
+    // the heartbeat's shift_open (contract 0058 §11): this cashier's open shift on this paired device, cleared when the
+    // counter finds none (closed here or by head office)
+    useEffect(function () {
+      if (!dev || !dev.actor || !RA.deviceOutbox || !RA.deviceOutbox.markShift || session === "loading" || session === "none") return;
+      RA.deviceOutbox.markShift(dev.actor, session && typeof session === "object" ? session.name : null);
+    }, [dev && dev.actor, session && typeof session === "object" ? session.name : String(session)]);
 
     var estimate = cartTotal(cart);
     var shiftName = session && typeof session === "object" ? session.name : null;

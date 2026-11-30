@@ -516,9 +516,10 @@ create table if not exists rk_notice_rate (
   primary key (org_id, minute)
 );
 -- (rk_notice_rate is no longer written: slots moved to rk_notice_slots; kept so older archives restore.)
--- the per-minute caps (§3 as amended by 0103 §5): one row per notice event, written in the emitting transaction (no
--- second connection, no row lock shared with other writers; a rolled-back unit gives its slot back). budget is system
--- (approvals, flows, the kernel) or mention (comment mentions), each with its own cap. Dropped rows are audited once.
+-- the per-minute caps (§3 as amended by 0103 §5): one row per notice event sent, written in the emitting transaction
+-- under a transaction-level advisory lock per org and budget (no second connection, no shared counter row; a
+-- rolled-back unit gives its slot back). budget is system (approvals, flows, the kernel) or mention (comment mentions),
+-- each with its own cap. Drops are one row per org, minute, budget and kind with their count n, audited once.
 create table if not exists rk_notice_slots (
   org_id  text not null,
   minute  timestamptz not null,
@@ -527,11 +528,28 @@ create table if not exists rk_notice_slots (
   dropped boolean not null default false,
   audited boolean not null default false
 );
-create index if not exists rk_notice_slots_idx on rk_notice_slots (org_id, minute, budget);
+alter table rk_notice_slots add column if not exists n int not null default 1;
+drop index if exists rk_notice_slots_idx;
+create index if not exists rk_notice_slots_kept_idx on rk_notice_slots (org_id, minute, budget) where not dropped;
+create unique index if not exists rk_notice_slots_drop_idx on rk_notice_slots (org_id, minute, budget, kind) where dropped;
 alter table rk_notice_slots enable row level security;
 alter table rk_notice_slots force row level security;
 drop policy if exists rk_org on rk_notice_slots;
 create policy rk_org on rk_notice_slots using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- every mention notice a comment sent (contract 0103 §5): the hourly and per-minute limits count these rows by send
+-- time, so neither an edit nor a record delete (which removes the comments) resets them. Pruned after a day.
+create table if not exists rk_mention_sends (
+  org_id      text not null,
+  author      text not null,                 -- the actor id (e-mail), as rk_comments.author
+  author_kind text not null default 'user',  -- user | assistant | system
+  at          timestamptz not null
+);
+create index if not exists rk_mention_sends_author_idx on rk_mention_sends (org_id, author, at);
+create index if not exists rk_mention_sends_assistant_idx on rk_mention_sends (org_id, at) where author_kind = 'assistant';
+alter table rk_mention_sends enable row level security;
+alter table rk_mention_sends force row level security;
+drop policy if exists rk_org on rk_mention_sends;
+create policy rk_org on rk_mention_sends using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 alter table rk_notices enable row level security;
 alter table rk_notices force row level security;
 drop policy if exists rk_org on rk_notices;

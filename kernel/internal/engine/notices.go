@@ -133,10 +133,11 @@ func NoticePlain(s string, max int) string {
 }
 
 // IsHiddenFormat reports an invisible format character that can disguise text: bidi embeddings, overrides and
-// isolates, zero-width spaces and marks, the BOM (Unicode Cf). The zero-width joiner (U+200D) of emoji sequences is
-// not one.
+// isolates, zero-width spaces, the BOM, the soft hyphen, tag characters (Unicode Cf). The zero-width joiner (U+200D,
+// emoji sequences) and non-joiner (U+200C, needed by Persian and several Indic scripts) are not. The web app strips the
+// same set (comments.js HIDDEN).
 func IsHiddenFormat(r rune) bool {
-	return unicode.Is(unicode.Cf, r) && r != '\u200d'
+	return unicode.Is(unicode.Cf, r) && r != '\u200d' && r != '\u200c'
 }
 
 // noticeID makes an event id of §2: [A-Za-z0-9._:-], at most 128 chars, the same for the same input.

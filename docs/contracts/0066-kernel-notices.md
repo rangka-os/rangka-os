@@ -335,16 +335,24 @@ recipients (its spec §3 and §8).
   variable without the other, or a bad URL, is logged and the host is not told. The call adds `Accept:
   application/json` and `User-Agent: rangka-kernel`; redirects are not followed. A 429's `Retry-After` is capped at
   6 h. Any status other than 200/202/429/5xx stops the job with `notice.host_refused`.
-- **Rate (§3), amended by 0103 §5 (30 Nov 2026).** Every notice event takes a slot: one row of `rk_notice_slots`
-  (org, minute, budget, kind, dropped), written **in the emitting transaction**. It never takes a second pool
-  connection (taking the slot on its own connection while the unit of work held its transaction connection deadlocked
-  a full pool, with no timeout) and shares no counter row with other writers, and a rolled-back unit gives its slot
-  back. Two budgets per organisation and minute: `system` (approvals, flows, change sets, exceptions: 60) and
-  `mention` (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices. Concurrent
-  units do not see each other's uncommitted slots, so a cap may be passed by at most the number of connections
-  writing notices at once. `notice.dropped` is written once per organisation and past minute with the dropped kinds
-  and counts. `rk_notice_rate` is no longer written (kept so older archives restore). Titles and texts lose hidden
-  format characters (bidi controls, zero-width characters) with the control characters.
+- **Rate (§3), amended by 0103 §5 (30 Nov 2026).** Every notice event takes a slot in `rk_notice_slots`, written
+  **in the emitting transaction**. It never takes a second pool connection (taking the slot on its own connection
+  while the unit of work held its transaction connection deadlocked a full pool, with no timeout), and a rolled-back
+  unit gives its slot back.
+  - Two budgets per organisation and minute: `system` (approvals, flows, change sets, exceptions: 60) and `mention`
+    (`kernel.comment.mentioned`: 30), so people's mentions never crowd out the kernel's notices.
+  - **Exact.** The count and the insert run under a transaction-level advisory lock per organisation and budget
+    (`rk_notice_slots:<org>:<budget>`, contract 0040 allows no session locks). Units of work that raise notices of the
+    same organisation and budget are ordered from their first notice until they commit; others never wait. A long unit
+    that raises a notice early makes the next notice writer of that budget wait for its commit, and Postgres resolves
+    any lock cycle as a deadlock that the unit-of-work retry absorbs.
+  - A sent notice is one row (`dropped = false`), counted through a partial index `where not dropped` and with the
+    count stopped at the cap. A dropped one adds to one row per organisation, minute, budget and kind (`dropped`, count
+    `n`), so a flood past the cap writes one row, not one per event.
+  - `notice.dropped` is written once per organisation and past minute, with the dropped kinds and counts.
+  - `rk_notice_rate` is no longer written (kept so older archives restore).
+  - Titles and texts lose hidden format characters (Unicode `Cf` other than the zero-width joiner and non-joiner)
+    along with the control characters.
 - **Inbox (§4.1).** `rk_notices` has a `seq` column for the sort and the cursor. The notice event is SSE only:
   `rk_event_log` and the poll endpoint of 0040 §4 are not built in the kernel yet; the web app also polls
   `GET /notices` every 60 s while visible.

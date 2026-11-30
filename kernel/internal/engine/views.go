@@ -274,7 +274,10 @@ type viewCheck struct {
 var checkAll = viewCheck{true, true, true, true, true, true, true}
 
 func checkOf(in ViewInput) viewCheck {
-	return viewCheck{filter: in.Filter != nil, rows: in.FilterRows != nil, columns: in.Columns != nil, sort: in.Sort != nil,
+	// the filter and its rows are one filter: whoever sends either becomes its author (filter_by), so both are checked
+	// as theirs (§4.3)
+	f := in.Filter != nil || in.FilterRows != nil
+	return viewCheck{filter: f, rows: f, columns: in.Columns != nil, sort: in.Sort != nil,
 		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil}
 }
 
@@ -681,11 +684,13 @@ var viewGlobals = map[string]bool{"user": true, "device": true, "org": true, "ta
 // literal key, and option('field', …). A name that is neither a field nor a kernel name comes back too (its model has
 // no such field: it is gone).
 //
-// untraceable is true when the expression reads a member it cannot follow to a field (§4.4): a member or a computed
-// key of a value built at run time ({'a': co}['a'].budget, [co][0].budget, (c ? co : co).budget, co['bud' + 'get']),
-// the loop variable of a macro over anything but a table field (lines.map(r, r).exists(x, x.cost > 1)), or a macro
-// over a record's keys. Such a filter is still evaluated with fields hidden from the viewer read as zero (contract
-// 0027), so it never shows a value; it may not be shared.
+// untraceable is the allowlist of §4.4, closed by construction: it is false only when every member or index read is
+// traced to a field (or is on a global, a number into a table's rows, or a literal of literals), and every whole-row
+// value (a table field's rows, one row, the loop variable of a macro over anything but a table or a literal) appears
+// only as the base of a traced read, the range of a macro, or the argument of size(). Anything else (string(r),
+// join, in, ==, matches, a map key, any other call, a macro over a record's keys) is untraceable. Such a filter is
+// still evaluated with fields hidden from the viewer read as zero (contract 0027), so it never shows a value; it may
+// not be shared.
 func (e *Engine) filterRefs(m *meta.Model, src string) (refs []viewRef, untraceable bool, err error) {
 	p, err := cel.Compile(src)
 	if err != nil {
@@ -859,6 +864,174 @@ func (e *Engine) filterRefs(m *meta.Model, src string) (refs []viewRef, untracea
 		}
 	}
 	walk(p.Root, viewBound{})
+
+	// the allowlist pass (§4.4): kinds of loop variables and of values
+	const (
+		kScalar = iota // not record-derived: literals, globals, scalar fields, links (they read as their name)
+		kRows          // a table's rows
+		kRow           // one row
+		kOpaque        // anything else record-derived
+	)
+	kinds := map[string]int{}
+	var kind func(x cel.Expr, b viewBound) int
+	kind = func(x cel.Expr, b viewBound) int {
+		switch n := x.(type) {
+		case *cel.Ident:
+			if _, ok := b[n.Name]; ok {
+				return kinds[n.Name]
+			}
+		case *cel.Index:
+			if rowsOf(n.X, b) != nil {
+				if l, ok := n.I.(*cel.Lit); !ok {
+					return kRow
+				} else if _, key := l.V.(string); !key {
+					return kRow
+				}
+			}
+		case *cel.Comp:
+			switch n.Kind {
+			case "filter":
+				return kind(n.Range, b)
+			case "map":
+				// a list of the body's values: scalar when the body is scalar for the loop variable
+				inner := viewBound{}
+				for k, v := range b {
+					inner[k] = v
+				}
+				inner[n.Var] = rowsOf(n.Range, b)
+				saved, had := kinds[n.Var]
+				kinds[n.Var] = map[int]int{kRows: kRow, kScalar: kScalar}[kind(n.Range, b)]
+				if rk := kind(n.Range, b); rk != kRows && rk != kScalar {
+					kinds[n.Var] = kOpaque
+				}
+				k := kind(n.Body, inner)
+				if had {
+					kinds[n.Var] = saved
+				} else {
+					delete(kinds, n.Var)
+				}
+				if k != kScalar {
+					return kOpaque
+				}
+			}
+			return kScalar
+		case *cel.Cond:
+			for _, y := range []cel.Expr{n.T, n.F} {
+				if k := kind(y, b); k != kScalar {
+					return kOpaque
+				}
+			}
+			return kScalar
+		case *cel.List:
+			for _, y := range n.Elems {
+				if kind(y, b) != kScalar {
+					return kOpaque
+				}
+			}
+			return kScalar
+		}
+		if mm, name, _ := field(x, b); mm != nil {
+			if f := mm.Field(name); f != nil && f.Type == "table" {
+				return kRows
+			}
+		}
+		return kScalar
+	}
+	var use, base func(x cel.Expr, b viewBound)
+	// use is a value position: a record-derived value there is untraceable
+	use = func(x cel.Expr, b viewBound) {
+		if kind(x, b) != kScalar {
+			untraceable = true
+		}
+		base(x, b)
+	}
+	// base walks x's children; x itself may be record-derived (the base of a traced read, a macro's range, size())
+	base = func(x cel.Expr, b viewBound) {
+		switch n := x.(type) {
+		case *cel.Select:
+			if mm, _, _ := field(x, b); mm == nil && !global(n.X, b) {
+				untraceable = true
+			}
+			base(n.X, b)
+		case *cel.Has:
+			if mm, _, _ := field(x, b); mm == nil && !global(n.X, b) {
+				untraceable = true
+			}
+			base(n.X, b)
+		case *cel.Index:
+			if mm, _, _ := field(x, b); mm == nil && !global(n.X, b) && rowsOf(n.X, b) == nil && !literal(n.X) {
+				untraceable = true
+			}
+			base(n.X, b)
+			use(n.I, b)
+		case *cel.Call:
+			sized := n.Fn == "size" && (n.Target == nil && len(n.Args) == 1 || n.Target != nil && len(n.Args) == 0)
+			if n.Target != nil {
+				if sized {
+					base(n.Target, b)
+				} else {
+					use(n.Target, b)
+				}
+			}
+			for _, y := range n.Args {
+				if sized {
+					base(y, b)
+				} else {
+					use(y, b)
+				}
+			}
+		case *cel.Comp:
+			rk := kind(n.Range, b)
+			if rm, _ := recordOf(n.Range, b); rm != nil || rk == kRow || rk == kOpaque {
+				untraceable = true // a macro over a record's or a row's keys, or over values built from rows
+			}
+			base(n.Range, b)
+			inner := viewBound{}
+			for k, v := range b {
+				inner[k] = v
+			}
+			saved, had := kinds[n.Var]
+			inner[n.Var] = rowsOf(n.Range, b)
+			switch rk {
+			case kRows:
+				kinds[n.Var] = kRow
+			case kScalar:
+				kinds[n.Var] = kScalar
+			default:
+				kinds[n.Var] = kOpaque
+			}
+			if n.Filter != nil {
+				use(n.Filter, inner)
+			}
+			if n.Body != nil {
+				use(n.Body, inner)
+			}
+			if had {
+				kinds[n.Var] = saved
+			} else {
+				delete(kinds, n.Var)
+			}
+		case *cel.List:
+			for _, y := range n.Elems {
+				use(y, b)
+			}
+		case *cel.MapLit:
+			for i := range n.Keys {
+				use(n.Keys[i], b)
+				use(n.Vals[i], b)
+			}
+		case *cel.Unary:
+			use(n.X, b)
+		case *cel.Binary:
+			use(n.L, b)
+			use(n.R, b)
+		case *cel.Cond:
+			use(n.C, b)
+			use(n.T, b)
+			use(n.F, b)
+		}
+	}
+	use(p.Root, viewBound{})
 	return out, untraceable, nil
 }
 

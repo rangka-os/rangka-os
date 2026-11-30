@@ -169,7 +169,7 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "rangka-os", "title": "Rangka OS kernel", "version": h.Version},
 			"_meta":           map[string]any{"rangka/principal": c.Principal},
-			"instructions": "Rangka OS: read metadata (rangka_meta, rangka_get_file), query records (rangka_query, rangka_get_record), their history (rangka_record_versions) and deleted records in Sampah (rangka_trash), " +
+			"instructions": "Rangka OS: read metadata (rangka_meta, rangka_get_file), query records (rangka_query, rangka_get_record), their history (rangka_record_versions), what links to them (rangka_links) and deleted records in Sampah (rangka_trash), " +
 				"read dashboards and system status, and propose metadata changes as change sets (propose → validate → preview). " +
 				"A person approves and applies change sets in the Console; there is no tool for that. " +
 				"Agents can list document approvals (rangka_approvals_list); approving or rejecting one needs a person.",
@@ -273,7 +273,7 @@ var errUnknownTool = errors.New("unknown tool")
 // assistantTools are the tools the embedded assistant (auth Via ai) may call: read, and propose change sets
 // up to preview. Anything else, rangka_approve included, is a JSON-RPC error with data.code ai_forbidden.
 var assistantTools = map[string]bool{
-	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_trash": true, "rangka_dashboard": true,
+	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_links": true, "rangka_trash": true, "rangka_dashboard": true,
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
@@ -308,6 +308,8 @@ func tools() []any {
 		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows.", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_record_versions", "title": "Record history", "description": "Who changed a record, when, through what, and each field's old and new value, newest first (contract 0101). Fields hidden from the caller are left out. Page with before = the next of the previous answer.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
+		map[string]any{"name": "rangka_links", "title": "What links to a record", "description": "Per linking model and field, how many records the caller can see link this record, with each field's on_delete and a CEL filter for rangka_query (contract 0106). Models the caller cannot read and fields hidden from them are left out.", "inputSchema": obj(map[string]any{
+			"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_trash", "title": "Sampah (deleted records)", "description": "Deleted records waiting in Sampah, the restore bin (contract 0104): who deleted each and when, and when it is purged. With model and uid: that entry with its record (fields hidden from the caller left out) and file names. Only entries the caller could have read are listed. Restoring and purging are done by a person in the app.", "inputSchema": obj(map[string]any{
 			"model": strp("model name (filter, or with uid: the entry's model)"), "q": strp("search the record name or title"), "uid": strp("the entry's uid from the list"),
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}), "annotations": ro},
@@ -401,6 +403,12 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			return nil, err
 		}
 		return e.Versions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), before, iarg(args, "limit"))
+	case "rangka_links":
+		groups, err := e.Links(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"data": groups}, nil
 	case "rangka_trash":
 		if uid := sarg(args, "uid"); uid != "" {
 			return e.TrashGet(ctx, c.Actor, sarg(args, "model"), uid)

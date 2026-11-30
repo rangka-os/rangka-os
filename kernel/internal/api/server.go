@@ -262,6 +262,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/print", s.recordGuard("print", s.printRecord))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/attachments", s.recordGuard("read", s.listAttachments))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/versions", a(s.listVersions))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/links", a(s.recordLinks)) // contract 0106 §7
 	// the owner's history routes by record uid, live or deleted (contract 0101 §7a, §10a)
 	mux.HandleFunc("GET /api/v1/versions/{model}", a(s.listIncarnations))
 	mux.HandleFunc("GET /api/v1/versions/{model}/{uid}", a(s.versionsByUID))

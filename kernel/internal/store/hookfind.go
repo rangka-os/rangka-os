@@ -72,9 +72,12 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 	return out, nil
 }
 
-// GetForUpdate locks one record (select … for update) and loads it with its child rows.
+// GetForUpdate locks one record (select … for no key update) and loads it with its child rows. The lock excludes every
+// other writer but not a save holding the row for key share because it links the record (contract 0106 §6), so an edit
+// never waits for those; a write that changes the name or a unique field upgrades it to for update, and a delete takes
+// for update (LockForDelete).
 func GetForUpdate(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, name string) (Record, error) {
-	res, err := q.Query(ctx, fmt.Sprintf("select 1 from %s where org_id = $1 and name = $2 for update", pg.QuoteIdent(TableName(m.Name))), org, name)
+	res, err := q.Query(ctx, fmt.Sprintf("select 1 from %s where org_id = $1 and name = $2 for no key update", pg.QuoteIdent(TableName(m.Name))), org, name)
 	if err != nil {
 		return nil, err
 	}

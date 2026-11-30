@@ -54,6 +54,7 @@ func failBody(err error) (int, any) {
 	var ve *engine.ValidationError
 	var se *engine.StatusError
 	var pe *engine.PermissionError
+	var le *engine.LinkedError
 	errOf := func(code, msg string) any {
 		var b errorBody
 		b.Error.Code, b.Error.Message = code, msg
@@ -65,6 +66,9 @@ func failBody(err error) (int, any) {
 			"code": "permission_denied", "message": pe.Error(), "model": pe.Model, "action": pe.Action}}
 	case errors.As(err, &ve):
 		return http.StatusUnprocessableEntity, ve
+	case errors.As(err, &le): // contract 0106 §3: what blocks a delete, as the caller may see it
+		return http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": "linked", "message": le.Msg, "blockers": le.Blockers, "hidden": le.Hidden}}
 	case errors.As(err, &se):
 		return se.Status, errOf(se.Code, se.Msg)
 	case errors.Is(err, store.ErrNotFound):

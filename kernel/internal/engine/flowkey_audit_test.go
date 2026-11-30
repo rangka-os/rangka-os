@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -183,8 +184,11 @@ permissions:
 	if !isCode(err, "linked") || strings.Contains(err.Error(), sn) || strings.Contains(err.Error(), "rahasia") {
 		t.Fatalf("delete by a member who cannot read the referrer = %v, want 409 linked without its name", err)
 	}
-	if err := e.Delete(ctx, owner, "memo_doc", dn); !isCode(err, "linked") || !strings.Contains(err.Error(), sn) {
-		t.Fatalf("delete by the owner = %v, want 409 linked naming %s", err, sn)
+	// the owner sees the referrer counted in its group (contract 0106 §3: counts, never names)
+	err = e.Delete(ctx, owner, "memo_doc", dn)
+	var le *LinkedError
+	if !errors.As(err, &le) || le.Hidden || len(le.Blockers) != 1 || le.Blockers[0].Model != "memo_secret" || le.Blockers[0].Count != 1 {
+		t.Fatalf("delete by the owner = %v, want 409 linked counting the memo_secret", err)
 	}
 }
 

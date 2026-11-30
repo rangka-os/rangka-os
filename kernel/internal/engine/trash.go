@@ -63,7 +63,7 @@ func (o *op) binRecord(m *meta.Model, cur store.Record) error {
 	}
 	kind, via, _ := o.attribution()
 	e := &store.TrashEntry{Model: m.Name, RID: str(cur[store.RIDKey]), Name: name, Record: body, Attachments: atts, Size: int64(size),
-		DeletedBy: o.actor.ID, ActorKind: kind, Via: via}
+		DeletedBy: o.actor.ID, ActorKind: kind, Via: via, CascadeOf: o.cascadeOf}
 	if m.TitleField != "" {
 		e.Title = str(cur[m.TitleField])
 	}
@@ -218,6 +218,39 @@ type TrashItem struct {
 	CanPurge    bool         `json:"can_purge"`
 	Record      store.Record `json:"record,omitempty"`
 	Files       []TrashFile  `json:"files,omitempty"`
+	// CascadeOf is the entry whose delete cascaded to this one (contract 0106 §4); Model and Name only when the caller
+	// can see that entry. Cascaded lists, on the entry's own route, the entries its delete cascaded to that the caller
+	// can see; CascadedHidden says there are others.
+	CascadeOf      *TrashTie  `json:"cascade_of,omitempty"`
+	Cascaded       []TrashTie `json:"cascaded,omitempty"`
+	CascadedHidden bool       `json:"cascaded_hidden,omitempty"`
+}
+
+// TrashTie names an entry tied to another by a cascaded delete (contract 0106 §4).
+type TrashTie struct {
+	UID        string `json:"uid"`
+	Model      string `json:"model,omitempty"`
+	ModelLabel string `json:"model_label,omitempty"`
+	Name       string `json:"name,omitempty"`
+}
+
+// trashTie is entry as a tie a may see: its model and name only when a could read the record.
+func (e *Engine) trashTie(ctx context.Context, a Actor, reg *meta.Registry, en store.TrashEntry) (TrashTie, bool) {
+	t := TrashTie{UID: en.RID}
+	m := reg.Model(en.Model)
+	if m == nil || m.IsChild {
+		if !unrestricted(a) {
+			return t, false
+		}
+		t.Model, t.ModelLabel, t.Name = en.Model, en.Model, en.Name
+		return t, true
+	}
+	rec, _ := e.trashRecord(reg, m, decodeTrash(en.Record))
+	if !e.trashCan(ctx, a, m, rec, "read") {
+		return t, false
+	}
+	t.Model, t.ModelLabel, t.Name = m.Name, labelOrModel(m), en.Name
+	return t, true
 }
 
 // TrashPage is a page of Sampah, newest first; Next is the cursor of the following page (nil on the last).
@@ -289,7 +322,25 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 			item.Record = e.Redact(a, m, out)
 		}
 	}
+	if entry.CascadeOf != "" {
+		item.CascadeOf = &TrashTie{UID: entry.CascadeOf}
+		if root, err := store.TrashByRID(ctx, e.DB, org, entry.CascadeOf); err == nil {
+			if t, ok := e.trashTie(ctx, a, reg, *root); ok {
+				item.CascadeOf = &t
+			}
+			item.CanRestore = false // it comes back with that entry
+		}
+	}
 	if full {
+		if tied, err := store.TrashTied(ctx, e.DB, org, entry.RID, false); err == nil {
+			for _, te := range tied {
+				if t, ok := e.trashTie(ctx, a, reg, te); ok {
+					item.Cascaded = append(item.Cascaded, t)
+				} else {
+					item.CascadedHidden = true
+				}
+			}
+		}
 		item.Files = make([]TrashFile, 0, len(entry.Attachments))
 		for _, f := range entry.Attachments {
 			item.Files = append(item.Files, TrashFile{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Size: f.Size})
@@ -442,6 +493,82 @@ func (o *op) restore(model, uid string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if entry.CascadeOf != "" { // tied to the record whose delete cascaded to it (contract 0106 §4)
+		root, err := store.TrashByRID(o.ctx, o.tx, o.actor.Org, entry.CascadeOf)
+		if err == nil {
+			what := "record asalnya"
+			if rm := o.registry().Model(root.Model); rm != nil && !rm.IsChild {
+				if rr, _ := o.e.trashRecord(o.registry(), rm, decodeTrash(root.Record)); o.e.trashCan(o.ctx, o.actor, rm, rr, "read") {
+					what = labelOrModel(rm) + " " + root.Name
+				}
+			}
+			return nil, conflict("restore_with_parent", "Record ini ikut terhapus bersama "+what+". Pulihkan "+what+"; record ini ikut kembali bersamanya.")
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	res, err := o.restoreEntry(m, entry)
+	if err != nil {
+		return nil, err
+	}
+	// the entries its delete cascaded to come back with it, outer levels first (they were deleted deepest first), all
+	// or nothing (contract 0106 §4)
+	tied, err := store.TrashTied(o.ctx, o.tx, o.actor.Org, entry.RID, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(tied) - 1; i >= 0; i-- {
+		te := tied[i]
+		tm := o.registry().Model(te.Model)
+		what := "record terkait yang tidak bisa kamu lihat"
+		var seen bool
+		if tm != nil && !tm.IsChild {
+			rr, _ := o.e.trashRecord(o.registry(), tm, decodeTrash(te.Record))
+			if seen = o.e.trashCan(o.ctx, o.actor, tm, rr, "read"); seen {
+				what = labelOrModel(tm) + " " + te.Name
+			}
+		}
+		if tm == nil || tm.IsChild || tm.AppendOnly {
+			return nil, conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": modelnya sudah tidak ada. Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
+		}
+		if _, err := o.restoreEntry(tm, &te); err != nil {
+			msg := "tidak lolos pemeriksaan"
+			if seen {
+				var se *StatusError
+				var ve *ValidationError
+				var pe *PermissionError
+				switch {
+				case errors.As(err, &se):
+					msg = se.Msg
+				case errors.As(err, &ve) && len(ve.Errors) > 0:
+					msg = ve.Errors[0].Message
+				case errors.As(err, &pe):
+					msg = "kamu tidak boleh memulihkannya"
+				default:
+					return nil, err
+				}
+			} else if !isRefusal(err) {
+				return nil, err
+			}
+			return nil, conflict("restore_blocked", "Tidak bisa dipulihkan bersama "+what+": "+msg+". Pemilik bisa menghapus permanen entri itu dari Sampah, lalu memulihkan lagi.")
+		}
+	}
+	return res, nil
+}
+
+// isRefusal reports whether err is a refusal (a status, validation or permission error) rather than a failure.
+func isRefusal(err error) bool {
+	var se *StatusError
+	var ve *ValidationError
+	var pe *PermissionError
+	return errors.As(err, &se) || errors.As(err, &ve) || errors.As(err, &pe)
+}
+
+// restoreEntry puts entry back as a record of m (contract 0104 §4): the caller's permission, its name, the checks a
+// save runs, the row with its uid and child rows, its attachments, its restore steps, a restored version and its event.
+func (o *op) restoreEntry(m *meta.Model, entry *store.TrashEntry) (*Result, error) {
+	model, uid := m.Name, entry.RID
 	raw := decodeTrash(entry.Record)
 	rec, typeIssues := o.e.trashRecord(o.registry(), m, raw)
 	if !o.e.trashCan(o.ctx, o.actor, m, rec, "read") { // hidden from the caller: as if it were not there
@@ -607,7 +734,11 @@ func (e *Engine) PurgeTrash(ctx context.Context, a Actor, model, uid string) ([]
 		if _, err := store.DeleteTrash(o.ctx, o.tx, a.Org, en.ID); err != nil {
 			return err
 		}
-		atts = en.Attachments
+		tied, err := store.DeleteTrashTied(o.ctx, o.tx, a.Org, en.RID) // what its delete cascaded to (contract 0106 §4)
+		if err != nil {
+			return err
+		}
+		atts = append(append([]store.Attachment{}, en.Attachments...), tied...)
 		return store.Audit(o.ctx, o.tx, a.Org, a.ID, "trash.purged", model+"/"+en.Name,
 			fmt.Sprintf("%s %s dihapus permanen dari Sampah", model, en.Name), map[string]any{"model": model, "name": en.Name, "uid": uid})
 	})

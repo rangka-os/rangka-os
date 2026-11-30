@@ -216,7 +216,8 @@
     { id: "catalogue", label: "Katalog", icon: "store", group: "Lapis 5 · Aplikasi" },
     { id: "appearance", label: "Tampilan", icon: "palette", group: "Lapis 6 · Presentasi" },
     { id: "changesets", label: "Change set", icon: "amend", group: "Tata kelola" },
-    { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" }
+    { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" },
+    { id: "sampah", label: "Sampah", icon: "delete", group: "Tata kelola" }
   ];
   var PINNED = ["ringkasan", "changesets", "audit"];
   function screenOf(id) { return SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
@@ -1059,7 +1060,7 @@
     var rows = data.filter(function (x) { return (!(f.kind || []).length || f.kind.indexOf(grp(x.kind)) >= 0) && (!(f.actor || []).length || f.actor.indexOf(x.actor) >= 0) && (!(f.org || []).length || f.org.indexOf(x.org || "-") >= 0); })
       .map(function (x, i) { return Object.assign({ id: "a" + i + x.at }, x); });
     var pages = Math.max(1, Math.ceil(rows.length / SIZE)), pg = Math.min(page, pages);
-    var KLBL = { auth: "Masuk dan token", changeset: "Change set", record: "Data", job: "Job", schedule: "Jadwal", member: "Member", connector: "Konektor", system: "Sistem", automation: "Otomasi", flow: "Flow" };
+    var KLBL = { auth: "Masuk dan token", changeset: "Change set", record: "Data", job: "Job", schedule: "Jadwal", member: "Member", connector: "Konektor", system: "Sistem", automation: "Otomasi", flow: "Flow", trash: "Sampah", history: "Riwayat" };
     var filters = h(R.FilterBar, { key: "fb", search: false, value: f, onChange: function (v) { setF(v); setPage(1); }, filters: [
       { key: "kind", label: "Jenis", options: kinds.map(function (k) { return { value: k, label: KLBL[k] || k, count: opts.filter(function (x) { return grp(x.kind) === k; }).length }; }) },
       { key: "actor", label: "Pelaku", options: actors.map(function (k) { return { value: k, label: k, avatar: /@/.test(k) }; }) },
@@ -1078,6 +1079,30 @@
             { key: "kind", label: "Jenis", render: function (v) { return mono(v); } },
             { key: "target", label: "Target", render: function (v) { return mono(v); } },
             { key: "summary", label: "Ringkasan", render: function (v) { return h("span", { className: "cn-wrap" }, v); } }] })));
+  }
+  /* ================================================================ Sampah (contract 0104) */
+  /** Deleted records waiting in the restore bin, newest first. Restore and purge happen in the app, where the record's
+   *  fields and the person's permissions are at hand: a row opens /app/#/sampah/<model>/<uid>. */
+  function TrashScreen(ctx) {
+    var t = useLoad(function () { return api.trash({ limit: 100 }); }, [ctx.csRev]);
+    var page = t.data || {}, rows = (page.data || []).map(function (x) { return Object.assign({}, x, { id: x.id }); });
+    function open(r) {
+      if (api.mode === "demo") { ctx.toast("info", "Mode demo", "Pulihkan atau hapus permanen dari aplikasi yang tersambung ke kernel."); return; }
+      window.open((api.baseUrl || "") + "/app/#/sampah/" + encodeURIComponent(r.model) + "/" + encodeURIComponent(r.uid), "_blank", "noopener");
+    }
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Sampah", breadcrumb: ["Rangka Console", "Tata kelola", "Sampah"], onNavigate: function () {},
+        subtitle: "Record yang dihapus, disimpan " + num(page.retention_days || 30) + " hari sebelum terhapus permanen. Pulihkan atau hapus permanen dari aplikasi.",
+        extra: [h(R.Button, { key: "r", icon: "refresh", onClick: t.reload }, "Muat ulang")] }),
+      h("div", { className: "rk-shell-content" },
+        t.error ? h(ErrorBox, { error: t.error, onRetry: t.reload }) :
+        h(R.Table, { key: "tr" + rows.length, card: false, loading: t.loading && !t.data, loadingRows: 6, searchPlaceholder: "Cari di Sampah…", emptyText: "Sampah kosong",
+          rows: rows, onOpen: open,
+          columns: [{ key: "deleted_at", label: "Dihapus", render: function (v) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap" }, dt(v)), h("small", null, rel(v))); } },
+            { key: "name", label: "Data", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, r.title || v), h("small", null, (r.model_label || r.model) + " · " + v)); } },
+            { key: "deleted_by", label: "Oleh", render: function (v) { return /@/.test(v) ? h("span", { className: "cn-person" }, h(R.Avatar, { name: v, size: 20 }), v) : h(R.Lozenge, { tone: "default" }, v); } },
+            { key: "purge_at", label: "Terhapus permanen", render: function (v) { return h("span", { className: "cn-nowrap" }, dt(v)); } },
+            { key: "attachments", label: "Lampiran", render: function (v) { return v ? num(v) : "–"; } }] })));
   }
   /* ================================================================ login (kernel mode, no session) */
   function Login(p) {
@@ -1201,6 +1226,7 @@
     else if (screen === "appearance") body = h(AppearanceScreen, ctx);
     else if (screen === "changesets") body = h(ChangesetList, ctx);
     else if (screen === "audit") body = h(AuditScreen, ctx);
+    else if (screen === "sampah") body = h(TrashScreen, ctx);
     else body = h(Overview, ctx);
 
     var cmdGroups = [

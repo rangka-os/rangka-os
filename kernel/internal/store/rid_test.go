@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -534,4 +535,119 @@ func TestRIDBackfillTransactionPooling(t *testing.T) {
 	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
+}
+
+// T1: behind a transaction pooler a server connection can carry another org's session value of rangka.org. Every
+// backfill transaction clears it for itself first, so row security never hides another org's empty rows from the
+// fill or from the check before the constraint (run as a non-superuser owner, so the forced row security applies).
+func TestRIDBackfillStaleOrgSession(t *testing.T) {
+	e, ctx := ridEnv(t, 200)
+	for _, q := range []string{
+		`insert into r_lead (org_id, name, _rid) select 'o2', 'M-' || g, null from generate_series(1, 50) g`, // from before the uid
+		`do $$ begin if not exists (select 1 from pg_roles where rolname = 'rk_rid_probe') then create role rk_rid_probe nosuperuser nobypassrls; end if; end $$`,
+		`grant usage on schema public to rk_rid_probe`,
+		`alter table r_lead owner to rk_rid_probe`,
+	} {
+		if _, err := e.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := e.db.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	// the pooled server connection as another client left it: a non-superuser role and org o's session value
+	if _, err := c.Exec(ctx, `set role rk_rid_probe`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(ctx, `select set_config('rangka.org', 'o', false)`); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := c.Query(ctx, `select count(*) from r_lead where _rid is null`); err != nil || r.Rows[0][0].(int64) != 200 {
+		t.Fatalf("the stale session must hide o2's rows: %v %v", r, err)
+	}
+	done, n, err := backfillWith(ctx, c, []string{"r_lead"}, time.Now().Add(time.Minute))
+	if err != nil || !done || n != 250 {
+		t.Fatalf("run on a stale-org connection = %v %d %v", done, n, err)
+	}
+	if _, err := c.Exec(ctx, `reset role`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(ctx, `select set_config('rangka.org', '', false)`); err != nil {
+		t.Fatal(err)
+	}
+	e.filledState(250)
+	if _, err := e.db.Exec(ctx, `alter table r_lead owner to current_user`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// T2: two runners' constraint steps interleaved the worst way (B's add between A's validate and A's final, then B's
+// validate): B keeps A's validated check, A's set not null never scans without it, and B's later steps wait or find
+// the work done instead of failing.
+func TestRIDBackfillInterleavedSteps(t *testing.T) {
+	e, ctx := ridEnv(t, 1000)
+	if done, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(-time.Second)); err != nil || done {
+		t.Fatalf("expired run = %v %v", done, err)
+	}
+	if _, err := e.db.Exec(ctx, `update r_lead set _rid = gen_random_uuid() where _rid is null`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.db.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Release()
+	b, err := e.db.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	validated := func() (bool, bool) {
+		_, exists, v, err := ridCheck(ctx, e.db, "r_lead")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exists, v
+	}
+	if err := ridAddStep(ctx, a, "r_lead"); err != nil {
+		t.Fatalf("A add: %v", err)
+	}
+	if err := ridValidateStep(ctx, a, "r_lead"); err != nil {
+		t.Fatalf("A validate: %v", err)
+	}
+	if err := ridAddStep(ctx, b, "r_lead"); err != nil {
+		t.Fatalf("B add: %v", err)
+	}
+	if exists, v := validated(); !exists || !v {
+		t.Fatal("B's add swapped A's validated check")
+	}
+	if err := ridFinalStep(ctx, a, "r_lead"); err != nil {
+		t.Fatalf("A final: %v", err)
+	}
+	err = ridValidateStep(ctx, b, "r_lead")
+	if pgCode(err) != "42704" || lockWait(err) != nil {
+		t.Fatalf("B validate after A finished = %v (must read as try later)", err)
+	}
+	if done, later := ridStepDone(ridFinalStep(ctx, b, "r_lead")); !done || later != nil {
+		t.Fatalf("B final after A finished = %v %v", done, later)
+	}
+	if done, later := ridStepDone(ridAddStep(ctx, b, "r_lead")); !done || later != nil {
+		t.Fatalf("B add after A finished = %v %v", done, later)
+	}
+	// a final step with a check that is not validated waits for a later run
+	if _, err := e.db.Exec(ctx, `alter table r_lead alter column _rid drop not null`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ridAddStep(ctx, a, "r_lead"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ridFinalStep(ctx, a, "r_lead"); !errors.Is(err, errRIDLater) {
+		t.Fatalf("final with an unvalidated check = %v", err)
+	}
+	if done, _, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Minute)); err != nil || !done {
+		t.Fatalf("whole run = %v %v", done, err)
+	}
+	e.filledState(1000)
 }

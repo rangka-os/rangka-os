@@ -99,6 +99,9 @@
       if (meta) meta.setAttribute("content", appTitle);
     }, function () {});
   }
+  // at load, not in start(): the sign-in and offline screens come before start(), and an iPhone can add the page
+  // to its home screen from the sign-in screen
+  readManifest();
   var pushState = null;
   var pushSeq = 0;
 
@@ -184,7 +187,6 @@
     // the app can mount again (sign out, sign in): listeners move to the new mount, the worker registers once
     if (started) { changed(); return; }
     started = true;
-    readManifest();
     pushOp("state"); // fills state().push once the parent answers; silent without a parent
 
     global.addEventListener("beforeinstallprompt", function (e) {

@@ -72,6 +72,7 @@ func TestStaticBrandDir(t *testing.T) {
 	write(brand, "icons/icon-192.png", "zafdoz-icon")
 	write(brand, "app.css", "brand-must-not-win")
 	write(brand, "secret.txt", "never")
+	write(brand, "icons/.hidden", "never")
 	if err := os.MkdirAll(filepath.Join(brand, "icons", "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestStaticBrandDir(t *testing.T) {
 	if got := get(s, "/app/manifest.webmanifest").Header(); got.Get("Content-Type") != "application/manifest+json" || got.Get("Cache-Control") != "no-cache" {
 		t.Errorf("brand manifest headers: %v", got)
 	}
-	for _, p := range []string{"/app/secret.txt", "/app/icons/../secret.txt", "/app/icons/dir", "/app/icons/"} {
+	for _, p := range []string{"/app/secret.txt", "/app/icons/../secret.txt", "/app/icons/dir", "/app/icons/", "/app/icons/.hidden"} {
 		if body := get(s, p).Body.String(); body == "never" {
 			t.Errorf("%s served a brand file outside manifest and icons", p)
 		}

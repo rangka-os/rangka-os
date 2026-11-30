@@ -458,8 +458,8 @@ func (s *Server) brandFile(p string) string {
 	if !ok || path.Clean("/"+rel) != "/"+rel {
 		return ""
 	}
-	if rel != "manifest.webmanifest" && (!strings.HasPrefix(rel, "icons/") || strings.Count(rel, "/") != 1 || rel == "icons/") {
-		return ""
+	if rel != "manifest.webmanifest" && (!strings.HasPrefix(rel, "icons/") || strings.Count(rel, "/") != 1 || strings.HasPrefix(rel, "icons/.") || rel == "icons/") {
+		return "" // dotfiles in icons/ are never served (an editor's or the OS's leftovers)
 	}
 	full := filepath.Join(s.BrandDir, filepath.FromSlash(rel))
 	if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {

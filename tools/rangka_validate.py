@@ -555,6 +555,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
             if "track_changes" in m and m.get("is_child") is True:
                 rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
+            if "trash" in m and m.get("is_child") is True:
+                rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
             if isinstance(m.get("stock"), dict):
                 check_stock(rep, p, mname, m, fields, visible)
             for i, pr in enumerate(m.get("permissions", [])):

@@ -707,9 +707,9 @@ func LimitError(reg *meta.Registry, c *Current, key string) *Error {
 	case Apps:
 		what = fmt.Sprintf("Paket %s berlaku untuk %d app, dan semuanya sudah terpasang.", c.Label(), lim)
 	case DBMB:
-		what = fmt.Sprintf("Database usaha ini sudah mencapai batas paket %s (%s).", c.Label(), mb(lim))
+		what = fmt.Sprintf("Database usaha ini sudah mencapai batas paket %s (%s). Data yang dihapus tetap memakai ruang sampai dihapus permanen dari Sampah.", c.Label(), mb(lim))
 	case FilesMB:
-		what = fmt.Sprintf("Penyimpanan file usaha ini sudah mencapai batas paket %s (%s).", c.Label(), mb(lim))
+		what = fmt.Sprintf("Penyimpanan file usaha ini sudah mencapai batas paket %s (%s). Lampiran data yang dihapus tetap memakai ruang sampai dihapus permanen dari Sampah.", c.Label(), mb(lim))
 	default:
 		what = fmt.Sprintf("Batas %s paket %s (%d) sudah tercapai.", key, c.Label(), lim)
 	}

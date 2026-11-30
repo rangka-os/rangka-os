@@ -339,6 +339,17 @@
         return reply({ data: db.audit.filter(function (a) { return prefixMatch(a.kind, q.kind) && (!q.actor || a.actor === q.actor) && (!q.org || a.org === q.org); }).slice(0, q.limit || 50) });
       },
       changesets: function () { return reply({ data: db.changesets.map(publicCs) }); },
+      /** Sampah (contract 0104): two deleted records of kopi-senja; restoring and purging happen in the app. */
+      trash: function () {
+        var day = 86400000, now = Date.now();
+        return reply({ retention_days: 30, next: null, data: [
+          { id: "12", uid: "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", model: "customer", model_label: "Pelanggan", name: "CUST-0031", title: "Warung Bu Sari",
+            deleted_at: new Date(now - 2 * day).toISOString(), deleted_by: "kasir@kopisenja.id", actor_kind: "person", via: "api",
+            purge_at: new Date(now + 28 * day).toISOString(), attachments: 1, can_restore: true, can_purge: true },
+          { id: "9", uid: "0b7c2d4e-5f60-4a71-8b92-a3b4c5d6e7f8", model: "sales_invoice", model_label: "Faktur penjualan", name: "DRAFT-K7Q2M", title: "CV Maju Jaya",
+            deleted_at: new Date(now - 26 * day).toISOString(), deleted_by: "ceo@saga.co.id", actor_kind: "person", via: "api",
+            purge_at: new Date(now + 4 * day).toISOString(), attachments: 0, can_restore: true, can_purge: true }] });
+      },
       catalogue: function () { return reply(clone(db.catalogue || { modules: [], apps: [], connectors: [] })); },
       /** Connector secrets in demo mode (contract 0017 §3): the db driver, write-only. Only set/hint/version are kept,
        *  never the value. */
@@ -536,6 +547,9 @@
       jobs: pick(function (state) { return get("/api/v1/system/jobs" + qs({ state: state, limit: 200 })).then(list); }, function (state) { return demo.jobs({ state: state }).then(list); }),
       /** q: {limit, kind (prefix), actor, org} */
       audit: pick(function (q) { return get("/api/v1/system/audit" + qs(q || { limit: 50 })).then(list); }, function (q) { return demo.audit(q || {}).then(list); }),
+
+      /** GET /api/v1/trash → {data, next, retention_days}: deleted records in Sampah the caller may see (contract 0104). */
+      trash: pick(function (q) { return get("/api/v1/trash" + qs(q || { limit: 100 })); }, function () { return demo.trash(); }),
 
       /* change sets */
       changesets: pick(function () { return get("/api/v1/changesets").then(list); }, function () { return demo.changesets().then(list); }),

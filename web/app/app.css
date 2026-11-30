@@ -1572,3 +1572,24 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
 .ap-hist-rowtitle { font: 500 13px/18px var(--font-sans); color: var(--ink); }
 .ap-hist-more { padding-top: 12px; }
 @media (max-width: 600px) { .ap-hist-label { min-width: 0; width: 100%; } }
+
+/* ---- Sampah (contract 0104 §10): the list reuses the inbox cards; an entry is a read-only sheet ---- */
+.ap-trash-list .ap-inbox-row { display: flex; align-items: center; gap: 12px; }
+.ap-trash-list .ap-inbox-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ap-trash-list a.ap-inbox-party { text-decoration: none; }
+.ap-trash-list a.ap-inbox-party:hover { text-decoration: underline; }
+.ap-trash-model { margin: 0; min-width: 200px; }
+.ap-trash-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 20px; font: 400 14px/20px var(--font-sans); }
+.ap-trash-facts dt { color: var(--muted); }
+.ap-trash-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.ap-trash-sec { margin: 0 0 20px; }
+.ap-trash-sec > h2 { margin: 0 0 8px; font: 600 12px/16px var(--font-sans); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ap-trash-files { list-style: none; margin: 0 0 6px; padding: 0; font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-trash-files li { display: flex; align-items: center; gap: 4px; padding: 4px 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .ap-trash-list .ap-inbox-row { flex-wrap: wrap; }
+  .ap-trash-list .ap-inbox-row .rk-btn { flex: 1 1 100%; }
+  .ap-trash-facts { grid-template-columns: 1fr; }
+  .ap-trash-facts dd { margin-bottom: 6px; }
+  .ap-trash-model { min-width: 0; flex: 1 1 100%; }
+}

@@ -60,6 +60,11 @@ type Server struct {
 	previews  []*previewEntry
 
 	blobMu sync.Mutex // orders blob removal against uploads of the same bytes (one process)
+	// Stop, set by a long-running kernel (server.Start: the serve context's Done), lets file clean-ups run after their
+	// answer and cuts them short at shutdown; nil (a request-only kernel, whose process freezes after the answer, and
+	// tests) runs them before the answer. cleanups tracks the running ones (WaitCleanups).
+	Stop     <-chan struct{}
+	cleanups sync.WaitGroup
 
 	ai aiState // assistant limits and health probe (ai.go)
 
@@ -239,6 +244,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/versions/{model}", a(s.listIncarnations))
 	mux.HandleFunc("GET /api/v1/versions/{model}/{uid}", a(s.versionsByUID))
 	mux.HandleFunc("DELETE /api/v1/versions/{model}/{uid}", a(s.eraseVersions))
+	// Sampah, the restore bin (contract 0104)
+	mux.HandleFunc("GET /api/v1/trash", a(s.listTrash))
+	mux.HandleFunc("POST /api/v1/trash/purge", a(s.purgeTrashMany))
+	mux.HandleFunc("GET /api/v1/trash/{model}/{uid}", a(s.getTrash))
+	mux.HandleFunc("POST /api/v1/trash/{model}/{uid}/restore", a(s.restoreTrash))
+	mux.HandleFunc("DELETE /api/v1/trash/{model}/{uid}", a(s.purgeTrash))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/attachments", s.recordGuard("write", s.uploadAttachment))
 	mux.HandleFunc("GET /api/v1/dashboards/{name}", a(s.getDashboard))
 	mux.HandleFunc("GET /api/v1/screens/{name}", a(s.getScreen))

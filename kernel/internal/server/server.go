@@ -555,6 +555,12 @@ func (s *Server) noticeChores(ctx context.Context) {
 	if err := store.PruneNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: prune: %v", err)
 	}
+	// paired devices silent while a shift was open or events waited (contract 0058 §11)
+	if n, err := store.RaiseOfflineDevices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("devices: offline check: %v", err)
+	} else if n > 0 {
+		s.Cfg.Logf("devices: %d offline", n)
+	}
 }
 
 func (s *Server) noticeChoresLoop(ctx context.Context) {

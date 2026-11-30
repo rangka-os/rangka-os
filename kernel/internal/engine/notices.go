@@ -773,7 +773,8 @@ func (e *Engine) NoticeChangesetProposed(ctx context.Context, org string, c Chan
 
 // exceptionWords names an exception kind for the head-office notice (contract 0058 §10).
 var exceptionWords = map[string]string{"edge_price_drift": "harga kasir beda", "negative_stock": "stok minus",
-	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati"}
+	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati",
+	"device_offline": "perangkat kasir tidak terhubung"}
 
 // NoticeExceptionDigest raises the hourly kernel.exceptions.new (contract 0066 as built): the exceptions raised and
 // still open and not yet told (rk_exceptions.notified_at, at most a day back), as one notice to the owner and head

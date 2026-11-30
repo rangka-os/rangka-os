@@ -183,6 +183,23 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 - **When the number is taken.** The basket stays local on the device until payment; the device name is taken at
   payment (submit). An abandoned basket uses no number. (Author's call.)
 
+### 11. Heartbeat and device status (amendment, 30 Nov 2026, rangka-edge#8)
+- `POST /api/v1/edge/heartbeat` (device cookie, PIN session on a device, or Edge token; header `Rangka-Edge-Sync: v1`),
+  sent by every paired device about once a minute while it runs:
+  `{version, platform, queue: {pending, rejected, oldest_pending_at}, last_push_at, last_pull_at, shift_open,
+  printers: [{name, status: ok | error | unknown, error}]}` (at most 16 KB, 8 printers; text is cut to 64 / 200
+  characters). Answer `200 {ok, server_time, offline_after_s}`; a malformed body is `400 payload_invalid`.
+- The kernel keeps the last heartbeat on the device (`rk_devices.status`, `status_at`, and `last_seen_at`) and
+  `GET /api/v1/devices` returns them (`status`, `status_at`), so head office sees per device how many events wait, when
+  it last pulled, and which printer failed.
+- **Offline notice.** Every minute the kernel raises a `device_offline` exception (§10, `ref` the device code, detail
+  `{name, last_heartbeat_at, pending, shift_open}`) for a device whose last heartbeat is older than 15 minutes **and**
+  said a shift was open or events were queued; at most one open per device. A device that goes quiet with its shift
+  closed and its queue empty (the outlet closed for the night) raises nothing. The next heartbeat resolves it
+  (`resolved_by: device`, `back_at` added to detail). The hourly exception notice (0066 as built) tells owner and head
+  office. A device that never sent a heartbeat (an older app) raises nothing.
+- Nothing in a heartbeat changes money, stock or numbering; it is status only.
+
 ## Conflict rules (0006 §5, restated for this path)
 1. Sales win: the kernel accepts the prices and discounts the device charged; a difference with the current price
    list is an exception (`edge_price_drift`), not a correction.
@@ -213,6 +230,7 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 | 7 | Printer layer and Pengaturan → Perangkat (§8, after the spike) | rangka-os web app |
 | 8 | Sync pill and queue panel (§9) | rangka-os web app |
 | 9 | `pos_sale`, `pos_shift` to `naming_on: device` | rangka-apps |
+| 10 | Heartbeat, device status, `device_offline` (§11) | rangka-os (kernel, web app), rangka-edge |
 
 ## Implementation notes (web device layer, rangka-os#262 slice a)
 - **Where it lives.** `web/app/deviceoutbox.js` (the device queue, §4–§5), `pair.js` (`#/pasang` pairing and unlock,

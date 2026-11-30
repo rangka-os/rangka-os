@@ -184,7 +184,7 @@ func (s *Service) RevokeDevice(ctx context.Context, org, id string) error {
 
 // Devices lists the devices of org, of one outlet when outlet is not empty, in pairing order.
 func (s *Service) Devices(ctx context.Context, org, outlet string) ([]DeviceInfo, error) {
-	res, err := s.DB.Query(ctx, `select id, org_id, outlet, code, name, kind, revoked_at, created_by, created_at, last_seen_at
+	res, err := s.DB.Query(ctx, `select id, org_id, outlet, code, name, kind, revoked_at, created_by, created_at, last_seen_at, status, status_at
 		from rk_devices where org_id = $1 and ($2 = '' or outlet = $2) order by outlet, created_at, substring(code from 2)::int`, org, outlet)
 	if err != nil {
 		return nil, err
@@ -194,6 +194,8 @@ func (s *Service) Devices(ctx context.Context, org, outlet string) ([]DeviceInfo
 		d := DeviceInfo{Device: Device{ID: r[0].(string), Org: r[1].(string), Outlet: r[2].(string), Code: r[3].(string), Name: r[4].(string),
 			Kind: r[5].(string), RevokedAt: timePtr(r[6])}, CreatedBy: r[7].(string), LastSeenAt: timePtr(r[9])}
 		d.CreatedAt, _ = r[8].(time.Time)
+		d.Status, _ = r[10].(map[string]any)
+		d.StatusAt = timePtr(r[11])
 		out = append(out, d)
 	}
 	return out, nil
@@ -205,6 +207,9 @@ type DeviceInfo struct {
 	CreatedBy  string     `json:"created_by"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
+	// the last heartbeat (contract 0058 §11) and when it came; nil for a device that never sent one
+	Status   map[string]any `json:"status"`
+	StatusAt *time.Time     `json:"status_at"`
 }
 
 func timePtr(v any) *time.Time {

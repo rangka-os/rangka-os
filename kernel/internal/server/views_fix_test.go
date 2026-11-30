@@ -148,6 +148,14 @@ func TestViewsHiddenAndGoneLookAlike(t *testing.T) {
 	if r := w.office.do("GET", "/api/v1/r/crew?view=vw_gone", nil); r.Status != 409 || strings.Contains(string(r.Body), "old_rate") || string(r.Body) != string(g2(w)) {
 		t.Fatalf("the unsharer: %d %s", r.Status, r.Body)
 	}
+	// sending only the rows checks the stored filter as theirs too: a gone field there is refused, never adopted
+	// (re-review 2 R-4)
+	if r := w.office.do("PATCH", "/api/v1/views/crew/vw_gone", map[string]any{"filter_rows": []any{}}); r.Status != 422 || strings.Contains(string(r.Body), "old_rate") {
+		t.Fatalf("rows-only edit over a gone filter: %d %s", r.Status, r.Body)
+	}
+	if r := w.office.do("GET", "/api/v1/r/crew?view=vw_gone", nil); strings.Contains(string(r.Body), "old_rate") {
+		t.Fatalf("the rows-only editor became the author: %s", r.Body)
+	}
 	// writing the filter makes them its author
 	w.office.must(200, "PATCH", "/api/v1/views/crew/vw_gone", map[string]any{"filter": "shift == 'pagi'"})
 	w.office.must(200, "GET", "/api/v1/r/crew?view=vw_gone", nil)
@@ -241,6 +249,20 @@ func TestViewsUntraceableShared(t *testing.T) {
 		"{'a': customer}['a']['credit_limit'] > 0",
 		"items.map(r, r)[0]['qty'] > 1",
 		"[items][0][0]['qty'] > 1",
+		// a row or a table's rows used as a whole value (re-review 2 R-3)
+		"string(items).contains('rate:1500')",
+		"items.exists(r, string(r).matches('rate:[1-9][0-9]{3}'))",
+		"items.exists(r, r.qty > 0 && string(r).contains('rate:1'))",
+		"string(items[0]).contains('rate:1500')",
+		"[items[0]].exists(x, string(x).contains('rate:1500'))",
+		"string(true ? items : items).contains('rate:1500')",
+		"items.map(r, r).exists(x, string(x).contains('rate:1500'))",
+		"size(items.filter(r, string(r).contains('rate:1500'))) > 0",
+		"items.join(',').contains('rate')",
+		"items.exists(r, 'rate' in r)",
+		"items.exists(r, r == {'item': 'a', 'qty': 2, 'rate': 1500})",
+		"items.map(r, r).exists(x, x.exists(k, k == 'rate'))",
+		"items.map(r, r).exists(x, x.all(k, k != 'rate') == false)",
 	}
 	for _, f := range untraceable {
 		r := w.owner.do("POST", "/api/v1/views/sales_invoice", map[string]any{"name": "tim", "shared_with": []any{"*"}, "filter": f})
@@ -257,7 +279,9 @@ func TestViewsUntraceableShared(t *testing.T) {
 	}
 	// traceable forms are shared as before
 	for i, f := range []string{"items.exists(i, i.qty > 1)", "items[0].qty > 1", "items[0]['qty'] > 1", "customer['name'] != ''", "customer.name != ''",
-		"user.roles.exists(r, r == 'owner') || true", "user['roles'].size() >= 0", "[1, 2][0] > 0 && {'a': 1}['a'] == 1", "[1, 2].exists(x, x > 1)"} {
+		"user.roles.exists(r, r == 'owner') || true", "user['roles'].size() >= 0", "[1, 2][0] > 0 && {'a': 1}['a'] == 1", "[1, 2].exists(x, x > 1)",
+		"size(items) > 0", "items.size() > 0", "customer.name == 'x' || true", "items.map(r, r.qty).exists(q, q > 1)", "size(items.filter(i, i.qty > 1)) > 0",
+		"items.all(i, i.rate >= 0) && items.exists_one(i, i.qty == 1) || true", "days_between(due_date, today()) > 30 || true", "string(customer) != ''"} {
 		w.owner.must(201, "POST", "/api/v1/views/sales_invoice", map[string]any{"name": fmt.Sprintf("jelas %d", i), "shared_with": []any{"*"}, "filter": f})
 	}
 	// a legacy row stored before the rule

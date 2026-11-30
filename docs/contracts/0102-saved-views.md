@@ -145,7 +145,8 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
   problem `column_missing` naming it. The view stays usable.
 - A filter or row that references a field that is gone makes the view unusable and applying it is 409
   `view_unusable`. Its **author** (`filter_by`: whoever last wrote the filter or rows; a manager who only renames,
-  unshares or shares the view does not become it) gets the problem `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus
+  unshares or shares the view does not become it; sending the filter or the rows checks both as the sender's, §4.2)
+  gets the problem `field_missing` ("Kolom <name> sudah tidak ada. Ubah atau hapus
   tampilan ini.") with the filter shown, to fix it; anyone else gets the same `field_unavailable` as for a hidden
   field (§4.2). As with hidden fields, dropping the clause would show rows the view's name promises not to show.
 - Nothing is rewritten in storage: if the field comes back, the view works again. Its owner (or a view manager for a
@@ -153,17 +154,29 @@ A field can disappear under a saved view (an overlay drops it, an app upgrade re
 
 #### 4.4 Shared filters are traceable
 
-The reference check follows names, link hops, `items[i].f`, literal keys and macros over table fields. It cannot
-follow a member of a value built at run time (`{'a': co}['a'].budget`, `[co][0].budget`, `(c ? co : co).budget`), a
-computed key (`co['bud' + 'get']`), the loop variable of a macro over anything but a table field
-(`lines.map(r, r).exists(x, x.cost > 1)`, `x['cost']`), or a macro over a record's keys. The rule is closed: a member
-or index read that is not traced to a field counts as untraceable unless it is on a global (`user.roles`), a number
-into a table field's rows (`items[0]`), or a literal list or map of literals (`[1, 2][0]`). A field row's `contains`
-type is checked only on a field the saver sees, so a hidden field answers exactly as one that does not exist. Such a filter still reads hidden fields as
-zero (0027), so it never shows a value, but its text could name a field and a threshold the viewer may not see. So:
+A shared view's filter text is shown to every viewer who may use it, so it must not carry a field name or a threshold
+a viewer may not see. The reference check (§4.2) proves that for the fields it can trace; a **shared** view's filter
+must therefore pass an allowlist, closed by construction (anything it does not allow is refused):
 
-- a **shared** view's filter must be traceable: a create, a filter change or a share of such a view is 422
-  `filter_untraceable`; a personal view may keep it (its author wrote it);
+- **Reads.** Every member or index read is traced to a field (names, link hops on every level, `items[i].f`, literal
+  keys, macros over table fields), or is on a global chain (`user.roles`), a number into a table field's rows
+  (`items[0]`), or a literal list or map of literals (`[1, 2][0]`).
+- **Whole rows.** A record-derived value (a table field's rows, one row, a `map` or `filter` over rows, the loop
+  variable of a macro over anything but a table field or a literal) may appear only as the base of a traced read, the
+  range of a macro (`exists`, `all`, `exists_one`, `map`, `filter`), or the argument of `size()`. Any other use is
+  refused: `string(r)`, `items.join(',')`, `'cost' in r`, `r == {…}`, `matches` or `contains` on it, an element of a
+  list or map, a branch of `?:`, the argument or receiver of any other function, a macro over a row's or a record's
+  keys (`x.exists(k, …)`), or a member read on a loop variable over values built at run time
+  (`lines.map(r, r).exists(x, x.cost > 1)`).
+- Links are values that read as the linked record's name (`string(co)`, `co == 'CUST-1'`), so they are allowed as
+  values; a macro over a link (its keys) is not.
+- A row value's `contains` type is checked only on a field the saver sees, so a hidden field answers exactly as one
+  that does not exist.
+
+Such a filter still reads hidden fields as zero (0027), so it never shows a value. So:
+
+- a **shared** view's filter must pass: a create, a filter or rows change, or a share of such a view is 422
+  `filter_untraceable`; a personal view may keep any filter (its author wrote it);
 - a view stored before this rule with such a filter is unusable for anyone but its author, shows them its name only
   (no filter), and cannot be made a role default (422 `filter_untraceable`).
 

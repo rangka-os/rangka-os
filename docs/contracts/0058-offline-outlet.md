@@ -282,10 +282,11 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 - **Numbers (§3).** `deviceData.takeName(model)` renders the pattern with the device code, the outlet's fields
   (`code`) and the date in the outlet's time zone, and counts per rendered prefix (so per device, model and month) in
   IndexedDB meta `numbers` under a Web Lock. `/edge/config` carries `numbers`
-  ({model: {period: last}}, this device's series only, its two latest counter periods "2026-11" / "2026" / ""), and
-  the next number is max(local counter, kernel's last) + 1, so a cleared browser continues after the kernel's last
-  number instead of at 1 (F&B pilot G8). Sales still queued on a device that loses its storage are lost with it; their
-  numbers show as a device_number_gap.
+  ({model: {period: last}}, this device's series only, for the periods it may still name in: this one and the one
+  before, or "" without a reset), and the next number is max(local counter, kernel's last) + 1. That covers a counter
+  that fell behind the kernel while the pairing stayed (storage restored from an older copy, the counter lost alone).
+  Clearing the browser's storage also clears the pairing: the device pairs again with a new id and code and its
+  series starts at 1 without clashing; sales still queued on it are lost with the storage (F&B pilot G8).
 - **The counter on a paired device (Work rows 5, 6).** With a paired device, an unlocked cashier and a pulled config
   that names the document model, the counter computes the cart with `prepare()` over the pulled records (no
   "perkiraan": the totals are binding), shows rule errors except those that read `user.` or a link whose records the

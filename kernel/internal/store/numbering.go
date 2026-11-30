@@ -215,12 +215,12 @@ func ClaimDeviceNumber(ctx context.Context, q pg.Querier, org, series, period st
 	return prev, nil
 }
 
-// DeviceNumberLasts is the last number a device series claimed in its latest periods (newest first, at most limit):
-// {period: last}. A paired device seeds its counters from it, so a cleared browser does not start again at 1
-// (contract 0058 §3, F&B pilot G8).
-func DeviceNumberLasts(ctx context.Context, q pg.Querier, org, series string, limit int) (map[string]int64, error) {
+// DeviceNumberLasts is the last number a device series claimed in each of periods (those with a claim): {period:
+// last}. A paired device seeds its counters from it, so a counter that fell behind the kernel continues after the
+// kernel's last instead of reusing a number (contract 0058 §3, F&B pilot G8).
+func DeviceNumberLasts(ctx context.Context, q pg.Querier, org, series string, periods []string) (map[string]int64, error) {
 	res, err := q.Query(ctx, `select period, last from rk_number_series where org_id = $1 and series = $2
-		order by period desc limit $3`, org, series, limit)
+		and period = any($3)`, org, series, periods)
 	if err != nil {
 		return nil, err
 	}
@@ -233,4 +233,17 @@ func DeviceNumberLasts(ctx context.Context, q pg.Querier, org, series string, li
 		}
 	}
 	return out, nil
+}
+
+// SeedPeriods are the counter periods a device may still name in under reset at now (already in the site timezone):
+// this one and the one before (a sale made offline before midnight on the last day, sent after), or "" for never.
+func SeedPeriods(reset string, now time.Time) []string {
+	switch reset {
+	case "monthly":
+		first := time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, now.Location())
+		return []string{Period(reset, now), Period(reset, first.AddDate(0, 0, -1))}
+	case "yearly":
+		return []string{Period(reset, now), Period(reset, now.AddDate(-1, 0, 0))}
+	}
+	return []string{""}
 }

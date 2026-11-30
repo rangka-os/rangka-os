@@ -240,9 +240,11 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 		for _, m := range s.Engine.Reg().InstalledModels() {
 			if pat := s.Engine.DevicePattern(m.Name, d.Org); pat != "" && (codeSet || !strings.Contains(pat, "{outlet.code}")) {
 				naming[m.Name] = pat
-				// the last numbers the kernel accepted from this device, by counter period ("2026-11", "2026", ""): a
-				// device whose browser storage was cleared continues after them instead of at 1 (duplicate_name)
-				lasts, err := store.DeviceNumberLasts(ctx, s.DB, d.Org, "device:"+d.ID+":"+m.Name, 2)
+				// the last numbers the kernel accepted from this device in the periods it may still name in ("2026-11"
+				// and "2026-10", "2026" and "2025", or ""): a counter that fell behind the kernel (its storage restored
+				// from an older copy, a counter lost while the pairing stayed) continues after them, not into duplicate_name
+				periods := store.SeedPeriods(store.DefaultReset(pat), s.Engine.Now().In(s.Engine.Location()))
+				lasts, err := store.DeviceNumberLasts(ctx, s.DB, d.Org, "device:"+d.ID+":"+m.Name, periods)
 				if err != nil {
 					fail(w, err)
 					return

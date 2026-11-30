@@ -335,15 +335,20 @@ func (o *op) toNotify(mentioned []commentMember, notified []int64) []commentMemb
 // the organisation's mention budget this minute (CommentMentionsPerMinute), or the assistant past
 // CommentAssistantMentionsPerHour in the organisation (§5). It counts the send ledger (rk_mention_sends, by send time:
 // neither an edit nor a record delete resets it), under a transaction-level advisory lock per author (and per
-// organisation for the assistant, taken first), so concurrent writes are counted one after another.
+// organisation for the assistant, taken first), so concurrent writes are counted one after another. The locks are
+// tried, never waited for: while another write of the same author (or another assistant mention in the organisation)
+// is being sent, this one is refused with 429 mention_busy, so a waiting request never holds a pool connection.
 func (o *op) mentionRate(adding int, assistant bool) error {
 	if adding == 0 {
 		return nil
 	}
 	org, now := o.actor.Org, o.e.Now()
+	busy := &StatusError{429, "mention_busy", "Komentar dengan sebutan sebelumnya masih dikirim. Coba kirim lagi sebentar lagi."}
 	if assistant {
-		if err := store.LockMentionRate(o.ctx, o.tx, org, ""); err != nil {
+		if ok, err := store.TryLockMentionRate(o.ctx, o.tx, org, ""); err != nil {
 			return err
+		} else if !ok {
+			return busy
 		}
 		n, err := store.AssistantMentionSendsSince(o.ctx, o.tx, org, now.Add(-time.Hour))
 		if err != nil {
@@ -354,8 +359,10 @@ func (o *op) mentionRate(adding int, assistant bool) error {
 		}
 	}
 	author := strings.ToLower(o.actor.ID)
-	if err := store.LockMentionRate(o.ctx, o.tx, org, author); err != nil {
+	if ok, err := store.TryLockMentionRate(o.ctx, o.tx, org, author); err != nil {
 		return err
+	} else if !ok {
+		return busy
 	}
 	n, err := store.MentionSendsSince(o.ctx, o.tx, org, author, now.Add(-time.Hour))
 	if err != nil {

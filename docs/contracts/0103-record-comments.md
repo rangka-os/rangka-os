@@ -131,7 +131,10 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
   - at most 5 per organisation per rolling hour for the assistant's comments (429 `mention_rate`), on top of the
     author's limits;
   - each count runs under a transaction-level advisory lock (per author; per organisation for the assistant;
-    contract 0040 allows no session locks), so concurrent writes are counted one after another.
+    contract 0040 allows no session locks), so concurrent writes are counted one after another. The lock is tried,
+    never waited for: a write that finds another write of the same author (or another assistant mention in the
+    organisation) still being sent is refused with 429 `mention_busy` "Komentar dengan sebutan sebelumnya masih
+    dikirim. Coba kirim lagi sebentar lagi.", so no request holds a pool connection while it waits.
 - **The notice.** Each member to tell gets one notice of the built-in kind `kernel.comment.mentioned` through 0066:
   - id `kernel.comment.mentioned:<comment id>:<user id>`;
   - severity `info`; to `emails: [<member>]`; record = the comment's record, so 0066 §4.1 checks read access again
@@ -152,8 +155,9 @@ create index rk_comments_author_idx on rk_comments (org_id, author, created_at d
   needs a person, and it decides, it does not confirm); a later contract may turn an assistant's mention into a
   proposal the person confirms.
 - **A budget of their own.** Mention notices count against a per-organisation budget of 30 per minute, separate from
-  the 60 of every other notice (0066 §3 as amended), and exact under concurrency: a mention flood never drops an
-  approval request, and with each member held to 10 a minute it takes three members to fill it. Past the budget
+  the 60 of every other notice (0066 §3 as amended): a mention flood never drops an
+  approval request, and with each member held to 10 a minute it takes three members to fill it. Like every notice
+  budget it is exact while no two units emit at once and soft otherwise (0066 §3 as built). Past the budget
   the mention is dropped and counted (`notice.dropped`); the member is not added to `notified`, so a later edit can
   still tell them.
 - 0066 §4.1 said "No tool can create a notice". A mention in `rangka_comment_add` (§8) is the one way an MCP call
@@ -195,7 +199,7 @@ Session or token of a person (`/api/v1`). A `members:write` or `secrets:host` to
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before` for older comments, null at the end. `limit` 1–200 |
-| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long`, `mention_refused`, `too_many_mentions`; 413 `too_long` (request over 64 KB); 429 `mention_rate` |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long`, `mention_refused`, `too_many_mentions`; 413 `too_long` (request over 64 KB); 429 `mention_rate`, `mention_busy` |
 | PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
 | DELETE | `/r/{model}/{name}/comments/{id}` | 204. 403 `not_author`, 409 `edit_window_passed` |
 | GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, by name, `limit` 1–50, the caller included; `next` is the next offset, null at the end. Names only, never e-mails |

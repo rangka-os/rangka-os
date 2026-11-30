@@ -185,11 +185,16 @@ func AssistantMentionSendsSince(ctx context.Context, q pg.Querier, org string, s
 	return toInt(res.Rows[0][0]), nil
 }
 
-// LockMentionRate serialises mention writes of one key (an author, or the organisation's assistant) until the
-// transaction ends, so two writes never both pass the hourly count (a transaction-level advisory lock, contract 0040).
-func LockMentionRate(ctx context.Context, q pg.Querier, org, key string) error {
-	_, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtext($1))", "rk_comments:mentions:"+org+":"+key)
-	return err
+// TryLockMentionRate takes the mention-rate lock of one key (an author, or the organisation's assistant) until the
+// transaction ends, if it is free: a transaction-level advisory lock (contract 0040), tried, never waited for. ok is
+// false while another unit of work holds it.
+func TryLockMentionRate(ctx context.Context, q pg.Querier, org, key string) (bool, error) {
+	res, err := q.Query(ctx, "select pg_try_advisory_xact_lock(hashtext($1))", "rk_comments:mentions:"+org+":"+key)
+	if err != nil || len(res.Rows) == 0 {
+		return false, err
+	}
+	ok, _ := res.Rows[0][0].(bool)
+	return ok, nil
 }
 
 // LockRecordKeyShare takes a key-share lock on a record row until the transaction ends: a delete or a rename of the

@@ -178,7 +178,12 @@ func (s *Service) RevokeDevice(ctx context.Context, org, id string) error {
 		return ErrDeviceNotFound
 	}
 	// its PIN sessions end at once (0048 §5)
-	_, err = s.DB.Query(ctx, "delete from rk_sessions where device_id = $1", id)
+	if _, err = s.DB.Query(ctx, "delete from rk_sessions where device_id = $1", id); err != nil {
+		return err
+	}
+	// a revoked device never sends again: its open device_offline (contract 0058 §11) closes with it (audit F5)
+	_, err = s.DB.Query(ctx, `update rk_exceptions set resolved_by = 'revoked', resolved_at = $3
+		where org_id = $1 and device = $2 and kind = 'device_offline' and resolved_at is null`, org, id, s.now())
 	return err
 }
 

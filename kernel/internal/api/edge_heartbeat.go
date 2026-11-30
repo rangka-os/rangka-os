@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -17,7 +18,10 @@ import (
 // store.DeviceOfflineAfter while it had a shift open or events queued becomes a device_offline exception for head
 // office (and its hourly notice). A heartbeat closes that exception. Nothing in it changes money or stock.
 
-const maxHeartbeat = 16 << 10
+const (
+	maxHeartbeat  = 16 << 10
+	maxQueueCount = 1_000_000
+)
 
 type heartbeatIn struct {
 	Version  string `json:"version"`
@@ -37,10 +41,15 @@ type heartbeatIn struct {
 	} `json:"printers"`
 }
 
+// clip trims s and cuts it to at most n bytes without splitting a character (audit F7).
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)
-	if len(s) > n {
-		return s[:n]
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
 	}
 	return s
 }
@@ -49,13 +58,16 @@ func (s *Server) edgeHeartbeat(w http.ResponseWriter, r *http.Request, d *auth.D
 	if !edgeVersion(w, r) {
 		return
 	}
-	var in heartbeatIn
+	var hb *heartbeatIn
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHeartbeat))
-	if err := dec.Decode(&in); err != nil {
+	if err := dec.Decode(&hb); err != nil || hb == nil || dec.More() {
 		writeError(w, http.StatusBadRequest, "payload_invalid", "Isi heartbeat tidak bisa dibaca.")
 		return
 	}
-	if in.Queue.Pending < 0 || in.Queue.Rejected < 0 || len(in.Printers) > 8 {
+	in := *hb
+	// counts stay far below anything a queue of one till holds, so no cast in the offline sweep can overflow (audit F2)
+	if in.Queue.Pending < 0 || in.Queue.Rejected < 0 || in.Queue.Pending > maxQueueCount || in.Queue.Rejected > maxQueueCount ||
+		len(in.Printers) > 8 {
 		writeError(w, http.StatusBadRequest, "payload_invalid", "Isi heartbeat tidak sah.")
 		return
 	}

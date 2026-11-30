@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,4 +80,70 @@ func TestHeartbeatRefusals(t *testing.T) {
 	x.dev.hdr = http.Header{"Rangka-Edge-Sync": {"v1"}}
 	// a signed-in owner without a device is not a device
 	x.owner.must(401, "POST", "/api/v1/edge/heartbeat", heartbeat(true, 0))
+}
+
+// Audit 2026-11-30 (reports/audit/2026-11-30-audit-device-heartbeat-os.md) F2-F7.
+func TestHeartbeatAuditFixes(t *testing.T) {
+	x := newEdgeEnv(t)
+	ctx := context.Background()
+	db := x.owner.s.DB
+	// F2: a count no queue holds is refused, so the sweep never casts it
+	x.dev.must(400, "POST", "/api/v1/edge/heartbeat", map[string]any{"queue": map[string]any{"pending": 3000000000}})
+	// F7: null, trailing junk
+	for _, raw := range []string{"null", `{"queue":{"pending":1}} {"x":1}`} {
+		if st := rawPost(t, x.dev, "/api/v1/edge/heartbeat", raw); st != 400 {
+			t.Fatalf("%s: %d, want 400", raw, st)
+		}
+	}
+
+	x.dev.must(200, "POST", "/api/v1/edge/heartbeat", heartbeat(true, 2))
+	// F3: several kernel processes sweep at once: one open exception
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		go func() { _, err := store.RaiseOfflineDevices(ctx, db, fixedNow().Add(20*time.Minute)); errs <- err }()
+	}
+	for i := 0; i < 6; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent sweep: %v", err)
+		}
+	}
+	got := openOffline(t, x)
+	if len(got) != 1 {
+		t.Fatalf("open after concurrent sweeps: %d", len(got))
+	}
+	// F4: head office resolves it; the same silence does not come back
+	id := get(got[0], "id")
+	x.owner.must(200, "POST", fmt.Sprintf("/api/v1/exceptions/%v/resolve", id), nil)
+	if n, _ := store.RaiseOfflineDevices(ctx, db, fixedNow().Add(2*time.Hour)); n != 0 {
+		t.Fatalf("re-raised after a manual resolve: %d", n)
+	}
+	// a heartbeat after that, then silence again: a new exception (status_at and created_at both on the database clock here)
+	if _, err := db.Query(ctx, `update rk_devices set status_at = now() + interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.RaiseOfflineDevices(ctx, db, time.Now().Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("a newer silence should raise once: %d %v", n, err)
+	}
+	// F5: revoking the device closes its open device_offline
+	devID := get(x.owner.must(200, "GET", "/api/v1/devices", nil).JSON, "items", 0, "id")
+	x.owner.must(204, "DELETE", fmt.Sprintf("/api/v1/devices/%v", devID), nil)
+	if got := openOffline(t, x); len(got) != 0 {
+		t.Fatalf("open after revoke: %v", got)
+	}
+}
+
+// rawPost sends body as it is (not JSON-encoded) with the env's cookies and headers.
+func rawPost(t *testing.T, e *env, path, body string) int {
+	t.Helper()
+	req, _ := http.NewRequest("POST", e.ts.URL+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range e.hdr {
+		req.Header[k] = v
+	}
+	res, err := (&http.Client{Jar: e.jar}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
 }

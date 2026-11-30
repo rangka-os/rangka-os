@@ -2033,7 +2033,12 @@ def test_delete_blocked_by_links(page, ctx):
     note = main_area(page).locator(".ap-routefilter")
     note.wait_for(timeout=10000)
     assert "CUST-0012" in note.inner_text(), f"the list says why it is filtered: {note.inner_text()}"
-    main_area(page).locator("text=" + rec["name"]).first.wait_for(timeout=10000)
+    st, want = h.call("GET", "/api/v1/r/sales_invoice?limit=1&filter=" + urllib.parse.quote("customer == 'CUST-0012'"))
+    assert st == 200 and want["total"] >= 1, f"filtered list: {st} {want}"
+    count = main_area(page).locator(".ap-headcount")
+    count.wait_for(timeout=10000)
+    page.wait_for_function("(n) => (document.querySelector('.ap-main .ap-headcount') || {}).textContent === n.toLocaleString('id-ID') + ' data'",
+                           arg=want["total"], timeout=10000)
     note.get_by_role("button", name="Hapus saringan").click()
     page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
 

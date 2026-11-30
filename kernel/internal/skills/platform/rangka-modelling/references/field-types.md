@@ -139,5 +139,6 @@ filters or reports on.
 | `unique` | no two records share the value (per organisation) | real columns only: no effect on `x_` overlay fields |
 | `index` | the kernel indexes it | links are indexed already |
 | `set_once` | a client fills it once | proof fields |
+| `on_delete` | links: what deleting the linked record does here. `restrict` (default) refuses the delete, `cascade` deletes this record too, `set_null` empties the field | `cascade` only on a model that is not a document, a child or a ledger (an address of a customer); `set_null` not on a required field (contract 0106) |
 | `read_only_for` / `hidden_for` | per role | adding or changing them is high risk |
 | `help` | a sentence under the field | owner's words |

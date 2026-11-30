@@ -49,6 +49,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md) | Two-factor sign-in (TOTP) with recovery codes | as built |
 | [0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md) | Record history: field-level before and after on every write | implemented |
 | [0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md) | Sampah: deleted records go to a restore bin | implemented |
+| [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
 
 The base contract (v0) follows.
 

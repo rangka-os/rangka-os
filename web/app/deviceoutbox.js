@@ -417,7 +417,9 @@
     markShift: function (actor, name) {
       if (actor == null) return Promise.resolve();
       return getMeta("shifts").then(function (m) {
-        var next = Object.assign({}, m || {}), k = String(actor);
+        // per cashier (a shift belongs to one cashier, 0058 §6): the counter passes the unlocked cashier object
+        var k = typeof actor === "object" ? String(actor.user != null ? actor.user : actor.id) : String(actor);
+        var next = Object.assign({}, m || {});
         if (name) next[k] = { name: String(name), at: new Date().toISOString() }; else delete next[k];
         return setMeta("shifts", next);
       });

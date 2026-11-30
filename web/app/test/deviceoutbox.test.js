@@ -305,4 +305,10 @@ test("heartbeat (0058 §11): queue, last pull, unlocked cashier and printer go t
   const B = load();
   assert.strictEqual(await B.deviceOutbox.heartbeat({ fetch }), false);
   assert.strictEqual(calls.length, 2);
+  // re-audit R1: keyed by the cashier the counter passes (an object): B unlocking without a shift keeps A's open
+  await A.deviceOutbox.markShift({ user: 12, name: "A" }, "SESI-BTR-K1-2611-0002");
+  await A.deviceOutbox.markShift({ user: 13, name: "B" }, null);
+  await A.deviceOutbox.heartbeat({ fetch });
+  assert.strictEqual(JSON.parse(calls[2].init.body).shift_open, true);
+  assert.deepStrictEqual(Object.keys(await A.deviceOutbox.getMeta("shifts")), ["12"]);
 });

@@ -306,14 +306,16 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   `close_date`. A receipt with `sold_at <= closed_at` was in the counted drawer: `gl_pos_sale_post` lines 12 to 14 post
   cash Dr 6-1300 / QRIS Dr 1-1200, Cr 1-1150 on the close's `close_date`, the shift keeps `late_count`,
   `late_cash_total` and `late_qris_total`, and its `cash_difference` (the one `kasir_ringkas` shows) leaves that cash
-  out. A receipt with `sold_at > closed_at` was paid after the count: it stays in 1-1150 and head office gets a second
-  `rule_overridden` exception, rule `sold_after_count`, to settle it with the outlet's next deposit. Each late receipt
-  has a tracker `pos_late_sale` (kind `settled` or `after_count`); a void reverses the settlement with the rest of the
-  journal, never touches the shift's sales totals, and head office may void a late receipt while its shift stays
-  closed. A period locked by Tutup buku refuses a late receipt like any other posting of that date. Known limits: the
-  comparison trusts the device clock against the kernel's (drift is visible through `occurred_at`); an
-  `after_count` receipt on a shift head office reopens and closes again is counted in the drawer but not in the
-  shift's expected cash, so that re-close shows it as a surplus.
+  out. A receipt with `sold_at > closed_at` (or on a shift closed before `closed_at` existed) was not in the count: it
+  stays in 1-1150 and head office gets a second `rule_overridden` exception, rule `sold_after_count`; head office
+  settles it by cancelling the close and counting again. Each late receipt has a tracker `pos_late_sale` (kind
+  `settled`, `after_count`, or `counted` once its shift is reopened). Cancelling the close (reopen) moves the shift's
+  live late receipts into its sales totals and reverses their settlement lines on their own date, so the next close
+  settles them with the rest on its own date. A void reverses only the journal lines still standing and never takes a
+  late receipt off sales totals that never held it; head office may void a late receipt while its shift stays
+  closed. A period locked by Tutup buku refuses a late receipt like any other posting of that date. Known limit: the
+  comparison trusts the till clock against the time head office submits the close (the till may run up to 5 minutes
+  ahead; drift is visible through `occurred_at`).
 
 ## Consequences
 - A paired PC or Android device sells, prints, switches cashier and closes the shift without internet, and nothing it

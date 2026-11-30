@@ -119,39 +119,25 @@ func TestCommentMentionToggleTellsOnce(t *testing.T) {
 	}
 }
 
-// M2 and N2: mentions have a budget of their own, counted exactly under concurrency: 32 mention comments from four
-// members at once (8 each, within each member's share of 10 a minute) keep exactly 30 and drop 2, recorded as one drop
-// row with its count; an approval in the same minute still reaches its approvers.
+// M2 and N2: mentions have a budget of their own, exact while no two units emit at once: 32 mention comments from
+// four members (8 each, within each member's share of 10 a minute) keep exactly 30 and drop 2; an approval in the same
+// minute still reaches its approvers. A drop that lands in a minute already audited (clock skew between instances) is
+// audited on its own, never with the rows audited before.
 func TestApprovalsDeliverDuringMentionFlood(t *testing.T) {
 	e, owner, mgr, rep, rep2 := approvalEnv(t, nil)
 	mgrID, ownerID := userID(t, e, "manager@kopisenja.id"), userID(t, e, "ceo@saga.co.id")
 	inv := owner.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
 		"items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}}).JSON["name"].(string)
 	path := "/api/v1/r/sales_invoice/" + inv + "/comments"
-	type post struct {
-		u    *env
-		body string
-	}
-	var posts []post
 	for i := 0; i < 8; i++ {
-		posts = append(posts, post{owner, fmt.Sprintf("%s a%d", mention(mgrID, "m"), i)}, post{mgr, fmt.Sprintf("%s b%d", mention(ownerID, "o"), i)},
-			post{rep, fmt.Sprintf("%s c%d", mention(mgrID, "m"), i)}, post{rep2, fmt.Sprintf("%s d%d", mention(mgrID, "m"), i)})
+		owner.must(201, "POST", path, map[string]any{"body": fmt.Sprintf("%s a%d", mention(mgrID, "m"), i)})
+		mgr.must(201, "POST", path, map[string]any{"body": fmt.Sprintf("%s b%d", mention(ownerID, "o"), i)})
+		rep.must(201, "POST", path, map[string]any{"body": fmt.Sprintf("%s c%d", mention(mgrID, "m"), i)})
+		rep2.must(201, "POST", path, map[string]any{"body": fmt.Sprintf("%s d%d", mention(mgrID, "m"), i)})
 	}
-	var wg sync.WaitGroup
-	for _, p := range posts {
-		wg.Add(1)
-		go func(p post) {
-			defer wg.Done()
-			if r := p.u.do("POST", path, map[string]any{"body": p.body}); r.Status != 201 {
-				t.Errorf("post: %d %s", r.Status, r.Body)
-			}
-		}(p)
-	}
-	wg.Wait()
-	if kept, dropped, rows := countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and not dropped"),
-		countQ(t, e, "select coalesce(sum(n), 0)::bigint from rk_notice_slots where budget = 'mention' and dropped"),
-		countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and dropped"); kept != 30 || dropped != 2 || rows != 1 {
-		t.Fatalf("mention budget: %d kept, %d dropped in %d rows; want 30, 2, 1", kept, dropped, rows)
+	if kept, dropped := countQ(t, e, "select count(*) from rk_notice_slots where budget = 'mention' and not dropped"),
+		countQ(t, e, "select coalesce(sum(n), 0)::bigint from rk_notice_slots where budget = 'mention' and dropped"); kept != 30 || dropped != 2 {
+		t.Fatalf("mention budget: %d kept, %d dropped; want 30 and 2", kept, dropped)
 	}
 	draft := rep.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
 		"items": []any{map[string]any{"item": "BRG-0044", "qty": 4}}}).JSON["name"].(string)
@@ -172,6 +158,75 @@ func TestApprovalsDeliverDuringMentionFlood(t *testing.T) {
 	}
 	if n := countQ(t, e, "select count(*) from rk_audit where kind = 'notice.dropped' and data->'kinds'->>'kernel.comment.mentioned' = '2'"); n != 1 {
 		t.Fatalf("notice.dropped audits: %d", n)
+	}
+	// a late drop into that audited minute (an instance whose clock is behind) gets a row of its own
+	ctx := context.Background()
+	tx, err := e.s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.TakeNoticeSlot(ctx, tx, "kopi-senja", "kernel.comment.mentioned", store.NoticeBudgetMention, fixedNow(), store.NoticeDrops{}); err != nil || ok {
+		t.Fatalf("late slot: %v %v", ok, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := flushDropped(e); err != nil {
+		t.Fatal(err)
+	}
+	if n := countQ(t, e, "select count(*) from rk_audit where kind = 'notice.dropped' and data->'kinds'->>'kernel.comment.mentioned' = '1'"); n != 1 {
+		t.Fatalf("the late drop is audited alone: %d", n)
+	}
+}
+
+// N6: a notice slot never waits. A unit of work that raised a system notice and is still running (the slot lock held
+// in an open transaction) does not hold up other units' notices: with a pool of 3, two approval submits and an
+// unrelated read all finish promptly, and the approvers are told.
+func TestNoticeSlotNeverWaits(t *testing.T) {
+	e, _, mgr, rep, _ := approvalEnv(t, func(apps, site string) {
+		p := filepath.Join(site, "system.rk")
+		b, _ := os.ReadFile(p)
+		os.WriteFile(p, []byte(strings.Replace(string(b), "pool: 10", "pool: 3", 1)), 0o644)
+	})
+	drafts := []string{}
+	for i := 0; i < 2; i++ {
+		drafts = append(drafts, rep.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": "OUT-01",
+			"items": []any{map[string]any{"item": "BRG-0044", "qty": 4}}}).JSON["name"].(string))
+	}
+	ctx := context.Background()
+	tx, err := e.s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, b := range []string{"system", "mention"} {
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtext($1))", "rk_notice_slots:kopi-senja:"+b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statuses := make([]int, 3)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			statuses[i] = rep.do("POST", "/api/v1/r/sales_invoice/"+drafts[i]+"/submit", map[string]any{"force": true}).Status
+		}(i)
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); statuses[2] = rep.do("GET", "/api/v1/r/sales_invoice?limit=1", nil).Status }()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("submits and a read waited behind a held notice slot lock")
+	}
+	if statuses[0] != 202 || statuses[1] != 202 || statuses[2] != 200 {
+		t.Fatalf("statuses: %v", statuses)
+	}
+	if items, _ := inbox(t, mgr, ""); len(items) != 2 {
+		t.Fatalf("the approver was not told while the lock was held: %v", items)
 	}
 }
 
@@ -255,36 +310,49 @@ func TestAssistantMentionsInboxOnly(t *testing.T) {
 	call(ai, "rangka_comment_add", map[string]any{"model": "deal", "name": "DEAL-00011", "body": "ringkasan tanpa sebutan"})
 }
 
-// L1: the hourly count is serialised per author: four posters at once never take an author past 50 notices.
+// L1: the hourly count is serialised per author without waiting: four posters at once get 201, or 429 (mention_busy
+// while another of the author's writes is being sent, mention_rate past the limit), and the author never passes 50
+// notices; posting on one at a time then fills exactly to 50.
 func TestMentionRateUnderConcurrency(t *testing.T) {
 	e, _, _, rep, _ := approvalEnv(t, nil)
 	mgrID, ownerID := userID(t, e, "manager@kopisenja.id"), userID(t, e, "ceo@saga.co.id")
 	if err := prefillSends(context.Background(), e, "rep@kopisenja.id", 44); err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	accepted := 0
+	body := func(tag string) map[string]any {
+		return map[string]any{"body": fmt.Sprintf("%s %s %s", mention(mgrID, "m"), mention(ownerID, "o"), tag)}
+	}
 	var wg sync.WaitGroup
 	for w := 0; w < 4; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
 			for i := 0; i < 5; i++ {
-				r := rep.do("POST", dealPath, map[string]any{"body": fmt.Sprintf("%s %s %d-%d", mention(mgrID, "m"), mention(ownerID, "o"), w, i)})
+				r := rep.do("POST", dealPath, body(fmt.Sprintf("%d-%d", w, i)))
 				if r.Status == 201 {
-					mu.Lock()
-					accepted++
-					mu.Unlock()
-				} else if r.Status != 429 {
+					continue
+				}
+				if code := get(r.JSON, "error", "code"); !(r.Status == 429 && (code == "mention_busy" || code == "mention_rate")) {
 					t.Errorf("post: %d %s", r.Status, r.Body)
 				}
 			}
 		}(w)
 	}
 	wg.Wait()
-	sent := countQ(t, e, "select count(*) from rk_mention_sends where author = 'rep@kopisenja.id'")
-	if accepted != 3 || sent != 50 {
-		t.Fatalf("accepted %d comments, %d notices counted; want 3 and 50", accepted, sent)
+	sent := func() int64 {
+		return countQ(t, e, "select count(*) from rk_mention_sends where author = 'rep@kopisenja.id'")
+	}
+	if n := sent(); n > 50 || n%2 != 0 {
+		t.Fatalf("%d notices counted after the concurrent posts", n)
+	}
+	for i := 0; sent() < 50 && i < 10; i++ {
+		rep.must(201, "POST", dealPath, body(fmt.Sprintf("s%d", i)))
+	}
+	if r := rep.do("POST", dealPath, body("over")); r.Status != 429 || get(r.JSON, "error", "code") != "mention_rate" {
+		t.Fatalf("past 50: %d %s", r.Status, r.Body)
+	}
+	if n := sent(); n != 50 {
+		t.Fatalf("%d notices counted; want 50", n)
 	}
 }
 

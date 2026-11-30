@@ -808,6 +808,9 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 			return err
 		}
+		if str(cur[store.RIDKey]) == "" { // a row the uid backfill had not reached: one uid for its last version and
+			cur[store.RIDKey] = newUUID() // the requests and files stamped below, so they stay together (contract 0105 §2)
+		}
 		o.version(m, "deleted", cur, nil)
 		// its comments go with it, so a record created again under this name starts without them (contract 0103 §6)
 		if err := store.DeleteRecordComments(o.ctx, o.tx, o.actor.Org, m.Name, name); err != nil {
@@ -815,11 +818,7 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		}
 		// its requests and files without a uid get the deleted record's, so a later record of the name never lists
 		// them in its timeline (contract 0105 §2)
-		gone := str(cur[store.RIDKey])
-		if gone == "" { // a row the uid backfill had not reached: any uid no live record has keeps them out
-			gone = newUUID()
-		}
-		if err := store.StampRecordRID(o.ctx, o.tx, o.actor.Org, m.Name, name, gone); err != nil {
+		if err := store.StampRecordRID(o.ctx, o.tx, o.actor.Org, m.Name, name, str(cur[store.RIDKey])); err != nil {
 			return err
 		}
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {

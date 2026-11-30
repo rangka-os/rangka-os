@@ -34,7 +34,7 @@ const (
 	timelineVersionBytes = historyReadBytes
 	timelineVersionRows  = historyReadRows
 	// timelineVersionBatch is how many versions one query reads, whatever the page's limit
-	timelineVersionBatch = 250
+	timelineVersionBatch = 50 // like 0101's history reads: 50 × 64 KiB stays near the 2 MiB read cap
 )
 
 // timelineVersionQueries counts the version queries of timeline reads (a test bounds them per request).

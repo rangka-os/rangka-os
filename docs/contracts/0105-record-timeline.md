@@ -106,10 +106,10 @@ fields refreshed): 403 or 404 as that route answers; child models 404. Then each
   `rk_approvals (org_id, rid, requested_at desc)` and `(org_id, rid, decided_at desc)` where decided,
   `rk_attachments (org_id, rid, created_at desc)`, `rk_notices (org_id, user_id, rid, at desc)` where `rid` is set.
   At most six sources per page.
-- Versions hidden from the caller: the version source reads batches of a fixed 250 versions (or `limit + 1` when
+- Versions hidden from the caller: the version source reads batches of a fixed 50 versions, as 0101's history reads do (or `limit + 1` when
   larger), whatever the page's limit, until it has `limit + 1` visible versions, or has read 2,000 versions or 2 MiB
   of stored history (each version charged 256 bytes on top), the bounds of 0101 §7. A flood of hidden versions costs
-  at most nine version queries per page, also at `limit=1`, and few pages.
+  at most 41 version queries per page, also at `limit=1`, and few pages.
 - **The merge.** A source that returned as many rows as it asked for may hold more; the position of the last row it
   read (seen by the caller or not) is its frontier. Only entries at or above the highest frontier are answered, since
   an entry below it could have an unread row before it. `next` is the last answered entry's position on a full page,

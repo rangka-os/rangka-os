@@ -206,19 +206,32 @@ func TestTimelineAPI(t *testing.T) {
 	}
 	// a token minted for the member API or the host's secrets holds no inbox: no notice entries over REST or MCP, and
 	// rangka_notices reads nothing (review L3)
+	if ownTL, _ := timelineOf(t, owner, "sales_invoice", num, ""); len(tlKind(ownTL, "notice")) == 0 {
+		t.Fatalf("owner holds no notice on %s, so the scoped-token checks below would prove nothing", num)
+	}
 	for _, scope := range []string{auth.ScopeMembersWrite, "secrets:host"} {
 		tok := owner.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "host-" + scope, "scopes": []any{scope}}).JSON["token"].(string)
 		h := &env{t: t, ts: e.ts, token: tok}
-		if r := h.do("GET", "/api/v1/r/sales_invoice/"+num+"/timeline", nil); r.Status == 200 {
-			if n := len(tlKind(rowsAsMaps(r.JSON), "notice")); n != 0 {
-				t.Fatalf("%s token: %d notice entries over REST", scope, n)
+		r := h.do("GET", "/api/v1/r/sales_invoice/"+num+"/timeline", nil)
+		if scope == auth.ScopeMembersWrite { // records are out of this token's reach altogether (scope_limited)
+			if r.Status != 403 {
+				t.Fatalf("%s token: timeline answered %d, want 403", scope, r.Status)
 			}
+			continue
 		}
-		// over MCP the token may be refused outright (401); when it is let in, it reads no notices
+		if r.Status != 200 { // the host's token reads records: it must get the timeline, without the owner's notices
+			t.Fatalf("%s token: timeline answered %d, want 200 without notices", scope, r.Status)
+		}
+		if n := len(tlKind(rowsAsMaps(r.JSON), "notice")); n != 0 {
+			t.Fatalf("%s token: %d notice entries over REST", scope, n)
+		}
 		for _, tool := range []string{"rangka_record_timeline", "rangka_notices"} {
 			r := h.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call",
 				"params": map[string]any{"name": tool, "arguments": map[string]any{"model": "sales_invoice", "name": num}}})
-			if r.Status == 200 && (strings.Contains(string(r.Body), `\"kind\":\"notice\"`) || strings.Contains(string(r.Body), "ntc_")) {
+			if r.Status != 200 || strings.Contains(string(r.Body), `"isError":true`) {
+				t.Fatalf("%s token: %s answered %d %s, want a result without notices", scope, tool, r.Status, r.Body)
+			}
+			if strings.Contains(string(r.Body), `\"kind\":\"notice\"`) || strings.Contains(string(r.Body), "ntc_") {
 				t.Fatalf("%s token: %s reads the owner's notices: %s", scope, tool, r.Body)
 			}
 		}

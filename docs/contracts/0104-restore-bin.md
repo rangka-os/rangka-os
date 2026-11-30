@@ -106,10 +106,13 @@ entries it already has in Sampah.
      refused the same way, and one whose original has another live amendment is refused with 409 `already_amended`;
    - a unique field another record now holds answers 422 with the field's `unique` issue (the database decides, as on
      any save);
-   - **masking**: an issue on a field hidden from the caller (the field, or the table field above a row field) keeps
-     its `field` path but its message says only "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah
-     tidak ada; minta pemilik memulihkannya" (a gone link) or "… tidak lolos pemeriksaan …" (any other check), never
-     the value, the linked name or an option.
+   - **masking**: an issue on a field hidden from the caller (the field, or the table field above a row field) says
+     only "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah tidak ada; minta pemilik memulihkannya"
+     (a gone link) or "… tidak lolos pemeriksaan …" (any other check), never the value, the linked name or an option,
+     and its `field` path becomes the nearest visible ancestor without a row index: the table field for a hidden row
+     field (`parts`, not `parts.2.cost`), `record` for a hidden top-level field or table. Visibility is decided from
+     the models, whatever the row index. A `missing_rate` issue leaves the currency code out for a caller who has
+     hidden fields (the code may come from one).
 5. The row is inserted with its name, its uid (`_rid`), `created_by`, `created_at`, `docstatus`, `amended_from` and its
    child rows with their row names and order. `modified_at` is the restore's time. The attachment rows go back. The
    entry is deleted.
@@ -127,11 +130,11 @@ What a restore does **not** do:
 - **Flows and automations** do not run on a restore: the record returns as it was, not as a new record. Flows on
   `<model>.deleted` that ran at the delete are not undone, so derived data a flow keeps (a counter it decremented, a
   summary it rebuilt) drifts until something writes it again. A `<model>.restored` trigger is left for later.
+- Notices (0066) that link to the record open "not found" while it is in Sampah and work again after a restore.
 
 **Cross-site requests.** Restore (`POST`) and purge (`DELETE`, `POST /trash/purge`) are cookie-authenticated writes. They
 rely on the cookie-auth CSRF and CORS protection of rangka-os#416 (an origin allow-list that refuses cross-origin
 writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
-- Notices (0066) that link to the record open "not found" while it is in Sampah and work again after a restore.
 
 ### 5. Reading: `GET /api/v1/trash` and `GET /api/v1/trash/{model}/{uid}`
 
@@ -142,10 +145,14 @@ writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
   the title, by the current rules, as the form and the history do. A field the model no longer has is shown to the
   owner only. The title is read at request time from the stored record by the model's `title_field` now (the stored
   title column serves only models the site no longer has), and masked like any field.
-- **Search.** `q` narrows in SQL to entries whose name or stored record text contains it (a superset), then the kernel
-  keeps an entry only when its name or its visible title contains it. A full page or a spent budget sets `next`
-  whatever lies behind it, and a page ends without `next` only when the matching rows run out, so neither `data` nor
-  `next` tells the caller that entries or values hidden from them match.
+- **Search.** `q` never reaches the database. A list request scans the org's entries (of `?model=` when given) newest
+  first from the cursor, within the row and byte budget below, decodes each one to decide whether the caller may see
+  it, and keeps it when `q` is empty or its name or visible title contains `q` (case-insensitive). So the rows
+  scanned, the budget they use, the time the request takes and `next` depend only on the org, the model filter and
+  the cursor, never on stored content: neither `data`, `next` nor the timing tells the caller whether text hidden
+  from them (a hidden field, a record they cannot read) matches. A full page or a spent budget sets `next`; a page
+  ends without `next` only when the entries run out. A page can therefore be empty with `next` while the scan moves
+  through entries the caller cannot see; the web app asks on by itself (up to ten slices) before it shows that.
 - **List.** `?model=` (one model), `?q=` (name or title, case-insensitive), `?limit=` 1 to 100 (default 50),
   `?before=<id>` (the `next` of the previous page). Newest first. Each request reads at most 1,000 entries and 8 MiB of
   stored entries (each entry charged 256 bytes on top of its size); when it stops early it answers what it has and
@@ -173,9 +180,17 @@ writes, beyond `SameSite=Lax`), and this contract's routes merge after it.
 - **Bulk purge** `POST /api/v1/trash/purge`: `{entries: [{model, uid}]}` (1 to 500) purges a selection, `{all: true}`
   empties Sampah ("Kosongkan Sampah"), `{all: true, model}` one model's entries. The same owner and browser-session
   rule. It runs in transactions of 500 entries, each audited in its own transaction (`trash.purged` for a selection,
-  `trash.emptied` for all: who, how many, the first names and uids), then removes the unused blobs of every batch
-  that committed. Answer `{purged: n}`. The web app's Sampah list offers Kosongkan Sampah to the owner (the filtered
-  model's entries when a model is chosen).
+  `trash.emptied` for all: who, how many, the first names and uids), for at most 20 seconds per request, then
+  removes the unused blobs of every batch that committed. Answer `{purged: n, more: bool}`; `more` means the time ran
+  out (or a batch failed after others committed) with entries possibly left, and the app asks again. The web app's
+  Sampah list offers Kosongkan Sampah to the owner: it follows the model filter, is off while a search is typed (it
+  never purges "only the results"), and its confirmation says the scope (every entry, or every entry of the model,
+  including those not on screen).
+- **Files after a purge** (single, bulk or retention) are removed on a context of their own (not the request's, with
+  its own two-minute limit), so a closed tab or a proxy timeout after the commit leaves no file behind, and the
+  files lock is taken one file at a time, so uploads never wait for a whole purge. A crash between the commit and the
+  removal can still leave a file no row points at; an hourly sweep of unreferenced files is a follow-up (it needs a
+  list operation on the files store and an age guard against uploads in flight).
 - The record's history (0101) stays until the history retention removes it; the owner erases it by uid with 0101
   §10a when a person's data must go (UU PDP).
 

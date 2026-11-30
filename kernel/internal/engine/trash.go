@@ -137,27 +137,35 @@ func keepTwins(reg *meta.Registry, m *meta.Model, raw map[string]any, rec map[st
 }
 
 // issueField resolves an issue's field path ("field", or "table.<i>.field" down the child rows) on rec: the field it
-// names, its value, and whether a may not see it (the field, or a table field above it, is hidden from a).
-func (e *Engine) issueField(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, path string) (f *meta.Field, val any, hidden bool) {
+// names, its value, whether a may not see it (the field, or a table field above it, is hidden from a), and the path a
+// may be shown: the path itself when visible, else the nearest visible ancestor without a row index ("record" for a
+// hidden top-level field). Visibility is decided from the models alone, whatever the row index says.
+func (e *Engine) issueField(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, path string) (f *meta.Field, val any, hidden bool, shown string) {
 	if m == nil || path == "" {
-		return nil, nil, false
+		return nil, nil, false, path
 	}
 	parts := strings.SplitN(path, ".", 3)
 	f = m.Field(parts[0])
 	if f == nil {
-		return nil, nil, false
+		return nil, nil, false, path
 	}
-	hidden = e.FieldHidden(a, m, f)
+	if e.FieldHidden(a, m, f) {
+		return f, rec[parts[0]], true, "record"
+	}
 	if len(parts) < 3 || f.Type != "table" {
-		return f, rec[parts[0]], hidden
+		return f, rec[parts[0]], false, path
 	}
-	i, err := strconv.Atoi(parts[1])
-	rr := rows(rec[parts[0]])
-	if err != nil || i < 0 || i >= len(rr) {
-		return nil, nil, hidden
+	row := map[string]any{}
+	if i, err := strconv.Atoi(parts[1]); err == nil {
+		if rr := rows(rec[parts[0]]); i >= 0 && i < len(rr) {
+			row = rr[i]
+		}
 	}
-	cf, v, h := e.issueField(reg, a, reg.Model(f.Of), rr[i], parts[2])
-	return cf, v, hidden || h
+	cf, v, h, _ := e.issueField(reg, a, reg.Model(f.Of), row, parts[2])
+	if h {
+		return cf, v, true, parts[0]
+	}
+	return cf, v, false, path
 }
 
 func decodeTrash(b json.RawMessage) map[string]any {
@@ -229,12 +237,14 @@ type TrashQuery struct {
 }
 
 // Bounds on one Sampah list read (contract 0104 §5): at most trashReadRows entries and trashReadBytes of stored entries,
-// each charged trashRowCost on top of its size, so entries hidden from the caller cannot make one request heavy.
-const (
-	trashReadRows  = 1000
-	trashReadBytes = 8 << 20
-	trashRowCost   = 256
+// each charged trashRowCost on top of its size, so entries hidden from the caller cannot make one request heavy. They
+// are variables only so a test can make the byte budget bind with a few small entries.
+var (
+	trashReadRows        = 1000
+	trashReadBytes int64 = 8 << 20
 )
+
+const trashRowCost = 256
 
 // trashItem is entry as a sees it; ok is false when a may not see it. full adds the masked record and its files.
 func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, entry store.TrashEntry, q string, full bool) (TrashItem, bool) {
@@ -308,8 +318,9 @@ const trashChunkBytes = 1 << 20
 // TrashList lists the entries of Sampah a may see, newest first (contract 0104 §5): an entry is shown when a could
 // have read the record as it was (the read grant and its if:, then the row scope), with the fields a may see now. It
 // reads ids and sizes first and fetches payloads in chunks of trashChunkBytes, stopping at trashReadRows entries or
-// trashReadBytes of stored entries. next is set whenever the page stops before the matching rows run out, whether or
-// not more of them are visible, so it never tells the caller that hidden entries match.
+// trashReadBytes of stored entries. The search q never reaches SQL: the rows scanned, the budget they use, the time it
+// takes and the cursor depend only on the org, the model filter and the position, and q is matched in Go against the
+// name and the title the caller can see. So neither data, next nor the timing tells whether hidden content matches.
 func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPage, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -328,7 +339,7 @@ func (e *Engine) TrashList(ctx context.Context, a Actor, f TrashQuery) (*TrashPa
 	}
 	const batch = 200
 	for {
-		refs, err := store.ListTrashRefs(ctx, e.DB, a.Org, store.TrashFilter{Model: f.Model, Q: f.Q, Before: cursor, Limit: batch})
+		refs, err := store.ListTrashRefs(ctx, e.DB, a.Org, store.TrashFilter{Model: f.Model, Before: cursor, Limit: batch})
 		if err != nil {
 			return nil, err
 		}
@@ -546,19 +557,24 @@ func (o *op) restore(model, uid string) (*Result, error) {
 // field hidden from a says so without the field's value or option.
 func (e *Engine) restoreIssues(reg *meta.Registry, a Actor, m *meta.Model, rec map[string]any, name string, in []Issue) []Issue {
 	out := make([]Issue, 0, len(in))
+	hides := e.hidesAny(reg, a, m)
 	for _, is := range in {
-		f, val, hidden := e.issueField(reg, a, m, rec, is.Field)
+		f, val, hidden, shown := e.issueField(reg, a, m, rec, is.Field)
 		if is.Code == "link_not_found" && f != nil && str(val) == name {
 			if tm := reg.Model(f.To); tm != nil && tm.Name == m.Name {
 				continue
 			}
 		}
-		if hidden {
+		switch {
+		case hidden:
+			is.Field = shown // the nearest visible ancestor: neither the hidden field's name nor a row position
 			if is.Code == "link_not_found" {
 				is.Message = "Sebuah isian yang tidak bisa kamu lihat menautkan record yang sudah tidak ada; minta pemilik memulihkannya"
 			} else {
 				is.Message = "Sebuah isian yang tidak bisa kamu lihat tidak lolos pemeriksaan; minta pemilik memulihkan data ini"
 			}
+		case is.Code == "missing_rate" && hides: // the currency code may come from a field hidden from a
+			is.Message = "Kurs wajib diisi untuk mata uang dokumen ini"
 		}
 		out = append(out, is)
 	}
@@ -628,21 +644,24 @@ const (
 
 // purgeTrash runs PurgeTrashBatch for org until nothing p selects is left or deadline (zero: none) passes, and returns
 // everything the committed batches removed, also when a later batch fails, so the caller still removes their blobs.
-// Each batch is audited in its own transaction.
-func (e *Engine) purgeTrash(ctx context.Context, org string, p store.TrashPurge, deadline time.Time) (*store.PurgedTrash, error) {
-	all := &store.PurgedTrash{Org: org}
+// more reports that it stopped at the deadline with entries possibly left. Each batch is audited in its own transaction.
+func (e *Engine) purgeTrash(ctx context.Context, org string, p store.TrashPurge, deadline time.Time) (all *store.PurgedTrash, more bool, err error) {
+	all = &store.PurgedTrash{Org: org}
 	for {
-		if (!deadline.IsZero() && time.Now().After(deadline)) || ctx.Err() != nil {
-			return all, ctx.Err()
+		if ctx.Err() != nil {
+			return all, true, ctx.Err()
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return all, true, nil
 		}
 		got, err := store.PurgeTrashBatch(ctx, e.DB, org, p, trashPurgeBatch)
 		if err != nil {
-			return all, err
+			return all, true, err
 		}
 		all.Names = append(all.Names, got.Names...)
 		all.Attachments = append(all.Attachments, got.Attachments...)
 		if len(got.Names) < trashPurgeBatch {
-			return all, nil
+			return all, false, nil
 		}
 	}
 }
@@ -662,7 +681,7 @@ func (e *Engine) ExpireTrash(ctx context.Context, now, deadline time.Time) ([]*s
 	var out []*store.PurgedTrash
 	for _, org := range orgs {
 		days := e.TrashRetentionDays(org)
-		got, err := e.purgeTrash(ctx, org, store.TrashPurge{Before: now.Add(-time.Duration(days) * 24 * time.Hour), Actor: "system", Kind: "trash.expired",
+		got, _, err := e.purgeTrash(ctx, org, store.TrashPurge{Before: now.Add(-time.Duration(days) * 24 * time.Hour), Actor: "system", Kind: "trash.expired",
 			Summary: "%d record dihapus permanen dari Sampah setelah " + strconv.Itoa(days) + " hari", Data: map[string]any{"retention_days": days}}, deadline)
 		if len(got.Names) > 0 {
 			out = append(out, got)
@@ -683,13 +702,18 @@ type TrashKey struct {
 	UID   string `json:"uid"`
 }
 
+// trashEmptyBudget bounds one "Kosongkan Sampah" request: it answers more and the app asks again, so a large bin never
+// outlives a request's time limit (a proxy, a request-only kernel's platform).
+const trashEmptyBudget = 20 * time.Second
+
 // PurgeTrashMany deletes entries of Sampah for good, for the owner (contract 0104 §6): the given entries (at most 500),
-// or with all every entry (of model when it is set), "Kosongkan Sampah". Each batch is audited in its own transaction
-// (trash.purged for a selection, trash.emptied for all). It returns what went, also after a failed batch, so the caller
-// removes the blobs nothing points at any more.
-func (e *Engine) PurgeTrashMany(ctx context.Context, a Actor, keys []TrashKey, all bool, model string) (*store.PurgedTrash, error) {
+// or with all every entry (of model when it is set), "Kosongkan Sampah", for at most trashEmptyBudget (more: entries
+// may be left; ask again). Each batch is audited in its own transaction (trash.purged for a selection, trash.emptied
+// for all). It returns what went, also after a failed batch, so the caller removes the blobs nothing points at.
+func (e *Engine) PurgeTrashMany(ctx context.Context, a Actor, keys []TrashKey, all bool, model string) (got *store.PurgedTrash, more bool, err error) {
+	none := &store.PurgedTrash{Org: a.Org}
 	if !unrestricted(a) {
-		return &store.PurgedTrash{Org: a.Org}, Denied("trash", "purge")
+		return none, false, Denied("trash", "purge")
 	}
 	p := store.TrashPurge{Actor: a.ID, Model: model}
 	switch {
@@ -699,16 +723,16 @@ func (e *Engine) PurgeTrashMany(ctx context.Context, a Actor, keys []TrashKey, a
 			p.Data = map[string]any{"model": model}
 		}
 	case len(keys) == 0 || len(keys) > 500:
-		return &store.PurgedTrash{Org: a.Org}, badRequest("entries: 1 to 500 {model, uid}, or all: true")
+		return none, false, badRequest("entries: 1 to 500 {model, uid}, or all: true")
 	default:
 		p.Kind, p.Summary, p.Model = "trash.purged", "%d record dihapus permanen dari Sampah", ""
 		p.Keys = make([]string, 0, len(keys))
 		for _, k := range keys {
 			if err := trashKey(k.Model, k.UID); err != nil {
-				return &store.PurgedTrash{Org: a.Org}, err
+				return none, false, err
 			}
 			p.Keys = append(p.Keys, k.Model+"/"+k.UID)
 		}
 	}
-	return e.purgeTrash(pg.WithOrg(ctx, a.Org), a.Org, p, time.Time{})
+	return e.purgeTrash(pg.WithOrg(ctx, a.Org), a.Org, p, time.Now().Add(trashEmptyBudget))
 }

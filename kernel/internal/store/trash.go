@@ -95,12 +95,11 @@ func DeleteTrash(ctx context.Context, q pg.Querier, org string, id int64) (bool,
 	return res.RowsAffected() > 0, nil
 }
 
-// TrashFilter narrows a Sampah list: one model, a search text (case-insensitive, over the name and the stored record,
-// a superset the engine narrows to what the caller may see), entries below the id cursor Before (0: from the newest),
-// at most Limit rows.
+// TrashFilter narrows a Sampah list scan: one model, entries below the id cursor Before (0: from the newest), at most
+// Limit rows. There is deliberately no search text: what a scan reads must not depend on stored content the caller may
+// not see (contract 0104 §5); the engine matches the search on what the caller can see.
 type TrashFilter struct {
 	Model  string
-	Q      string
 	Before int64
 	Limit  int
 }
@@ -121,9 +120,6 @@ func ListTrashRefs(ctx context.Context, q pg.Querier, org string, f TrashFilter)
 	}
 	if f.Model != "" {
 		add("model = ?", f.Model)
-	}
-	if f.Q != "" {
-		add("(name ilike ? or record::text ilike ?)", "%"+likeEscape(f.Q)+"%")
 	}
 	if f.Before > 0 {
 		add("id < ?", f.Before)
@@ -159,11 +155,6 @@ func TrashByIDs(ctx context.Context, q pg.Querier, org string, ids []int64) ([]T
 		out = append(out, scanTrash(r))
 	}
 	return out, nil
-}
-
-// likeEscape escapes the wildcards of an ilike pattern (the default escape character is a backslash).
-func likeEscape(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 // PurgedTrash is what a purge removed: the entries' names and the attachment rows whose blobs may now be unused.

@@ -172,10 +172,37 @@ func TestTrashPurgeManyAPI(t *testing.T) {
 	if exists(blob) {
 		t.Fatal("blob left after the selected purge")
 	}
-	if r := e.must(200, "POST", "/api/v1/trash/purge", map[string]any{"all": true}).JSON; r["purged"] != 1.0 {
+	if r := e.must(200, "POST", "/api/v1/trash/purge", map[string]any{"all": true}).JSON; r["purged"] != 1.0 || r["more"] != false {
 		t.Fatalf("empty Sampah: %v", r)
 	}
 	if au := e.must(200, "GET", "/api/v1/system/audit?kind=trash.emptied", nil).JSON["data"].([]any); len(au) != 1 {
 		t.Fatalf("emptied audit: %v", au)
+	}
+}
+
+// Fix round 2 R1 over REST and MCP: text only in an entry the caller cannot read gives the same answer as text nowhere.
+func TestTrashSearchNoHiddenOracleAPI(t *testing.T) {
+	owner, staff := scopedEnv(t, []string{"OUT-01"})
+	mk := func(outlet, notes string) {
+		n := owner.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0012", "outlet": outlet, "notes": notes,
+			"items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}}).JSON["name"].(string)
+		owner.must(204, "DELETE", "/api/v1/r/sales_invoice/"+n, nil)
+	}
+	mk("OUT-02", "kode-QX7731") // another outlet: the staff member cannot read it
+	mk("OUT-01", "biasa")
+	shape := func(v map[string]any) string { return fmt.Sprintf("%d %v", len(v["data"].([]any)), v["next"]) }
+	a := staff.must(200, "GET", "/api/v1/trash?q=kode-QX77", nil).JSON
+	b := staff.must(200, "GET", "/api/v1/trash?q=kode-QX99", nil).JSON
+	if shape(a) != shape(b) || len(a["data"].([]any)) != 0 {
+		t.Fatalf("REST: q=QX77 %s, q=QX99 %s", shape(a), shape(b))
+	}
+	tok := personToken(staff, "staff@example.test", "kopi-senja")
+	ma := call(tok, "rangka_trash", map[string]any{"q": "kode-QX77"})
+	mb := call(tok, "rangka_trash", map[string]any{"q": "kode-QX99"})
+	if shape(ma) != shape(mb) || len(ma["data"].([]any)) != 0 {
+		t.Fatalf("MCP: q=QX77 %s, q=QX99 %s", shape(ma), shape(mb))
+	}
+	if v := owner.must(200, "GET", "/api/v1/trash?q=kode-QX77", nil).JSON; len(v["data"].([]any)) != 0 {
+		t.Fatalf("notes is not the title: the owner's search matches names and titles only: %v", v)
 	}
 }

@@ -124,14 +124,23 @@
     var bs = useState(false), emptying = bs[0], setEmptying = bs[1];
     var owner = (((ctx.meta && ctx.meta.user) || {}).roles || []).indexOf("owner") >= 0;
 
+    // Kosongkan Sampah: the kernel empties for a bounded time per request and answers more; ask again until done.
     function empty() {
       setConfirmEmpty(false);
       setEmptying(true);
-      ctx.api.purgeTrashMany(model ? { all: true, model: model } : { all: true }).then(function (r) {
+      var total = 0;
+      function round(left) {
+        return ctx.api.purgeTrashMany(model ? { all: true, model: model } : { all: true }).then(function (r) {
+          total += (r && r.purged) || 0;
+          return r && r.more && left > 1 ? round(left - 1) : r;
+        });
+      }
+      round(50).then(function (r) {
         setEmptying(false);
-        ctx.toast("info", "Sampah dikosongkan", (r && r.purged ? r.purged : 0) + " data dihapus permanen.");
+        if (r && r.more) ctx.toast("warn", "Sampah belum kosong", total + " data dihapus permanen; sisanya bisa dikosongkan lagi.");
+        else ctx.toast("info", "Sampah dikosongkan", total + " data dihapus permanen.");
         setTick(function (x) { return x + 1; });
-      }, function (e) { setEmptying(false); ctx.toast("bad", "Sampah tidak bisa dikosongkan", trashError(e)); });
+      }, function (e) { setEmptying(false); setTick(function (x) { return x + 1; }); ctx.toast("bad", "Sampah tidak bisa dikosongkan", trashError(e)); });
     }
 
     useEffect(function () { // a short pause after typing, so each key does not ask the server
@@ -139,13 +148,22 @@
       return function () { clearTimeout(t); };
     }, [q]);
 
+    // A page may come back empty with next: the kernel scans a bounded slice of Sampah per request and matches the
+    // search only on what this person can see. Ask on (up to 10 slices) until something shows or Sampah ends.
     function load(before) {
       var dead = false;
       setS(function (cur) { return Object.assign({}, cur, { busy: true, error: null }, before ? {} : { items: null }); });
-      ctx.api.trash({ model: model, q: query, before: before }).then(function (r) {
+      function step(cursor, got, left) {
+        return ctx.api.trash({ model: model, q: query, before: cursor }).then(function (r) {
+          var items = got.concat(r.data || []);
+          if (!dead && !items.length && r.next && left > 1) return step(r.next, items, left - 1);
+          return { items: items, next: r.next || null, days: r.retention_days || null };
+        });
+      }
+      step(before, [], 10).then(function (r) {
         if (dead) return;
         setS(function (cur) {
-          return { items: before ? (cur.items || []).concat(r.data || []) : r.data || [], next: r.next || null, days: r.retention_days || null, error: null, busy: false };
+          return { items: before ? (cur.items || []).concat(r.items) : r.items, next: r.next, days: r.days, error: null, busy: false };
         });
       }, function (e) { if (!dead) setS(function (cur) { return Object.assign({}, cur, { busy: false, error: e }); }); });
       return function () { dead = true; };
@@ -181,11 +199,15 @@
     var modelLabel = model ? (opts.filter(function (o) { return o.value === model; })[0] || {}).label || model : "";
     var canEmpty = owner && !ctx.readOnly && s.items && s.items.length > 0;
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Sampah", actions: canEmpty ? h(R.Button, { variant: "danger", disabled: emptying, loading: emptying, onClick: function () { setConfirmEmpty(true); } },
+      // Kosongkan follows the model filter, never the search: it is off while a search is typed, so it never seems to
+      // purge only the results on screen
+      h(R.PageHeader, { title: "Sampah", actions: canEmpty ? h(R.Button, { variant: "danger", disabled: emptying || !!q.trim(), loading: emptying,
+        title: q.trim() ? "Hapus dulu pencarian untuk mengosongkan Sampah" : undefined, onClick: function () { setConfirmEmpty(true); } },
         model ? "Kosongkan " + modelLabel : "Kosongkan Sampah") : null }),
       confirmEmpty ? h(R.Dialog, { variant: "danger", icon: "warning", title: model ? "Hapus permanen semua " + modelLabel + " di Sampah?" : "Kosongkan Sampah?",
         confirmLabel: "Ya, hapus permanen", cancelLabel: "Kembali", onClose: function () { setConfirmEmpty(false); }, onConfirm: empty },
-        "Semua data " + (model ? modelLabel + " " : "") + "di Sampah beserta lampirannya dihapus untuk selamanya dan tidak bisa dipulihkan lagi. Ruang penyimpanannya kembali bisa dipakai.") : null,
+        (model ? "Semua " + modelLabel + " di Sampah, termasuk yang belum tampil di daftar," : "Semua data di Sampah, dari semua jenis data,") +
+        " dihapus untuk selamanya beserta lampirannya dan tidak bisa dipulihkan lagi. Ruang penyimpanannya kembali bisa dipakai.") : null,
       h("div", { className: "rk-shell-content" },
         h("p", { className: "ap-muted" }, "Data yang dihapus disimpan di sini" + (s.days ? " selama " + s.days + " hari" : "") + ", lalu terhapus permanen. Pulihkan bila terhapus tidak sengaja."),
         h("div", { className: "ap-cat-tools" },

@@ -90,11 +90,12 @@ A delete moves the record, its child rows and its attachments into Sampah (contr
 | GET | `/trash/{model}/{uid}` | One entry plus `record` (child rows included) and `files` |
 | POST | `/trash/{model}/{uid}/restore` | The record back under its name and uid → 200 with the record. 409 `name_taken` when another record has the name now, 409 `link_gone` when a linked record is gone, 422 like a save when a check fails |
 | DELETE | `/trash/{model}/{uid}` | The owner purges it for good, audited as `trash.purged` → `{purged: true}`; a browser session only (403 `human_required` otherwise) |
-| POST | `/trash/purge` | The owner purges `{entries: [{model, uid}]}` (1–500) or empties Sampah with `{all: true, model?}`, audited as `trash.purged` / `trash.emptied` → `{purged: n}`; a browser session only |
+| POST | `/trash/purge` | The owner purges `{entries: [{model, uid}]}` (1–500) or empties Sampah with `{all: true, model?}`, audited as `trash.purged` / `trash.emptied` → `{purged: n, more}` (`more`: the 20-second budget ran out, ask again); a browser session only |
 
 - **Who sees an entry:** whoever could have read the record as it was (the `read` grant with its `if:`, then the row
-  scope); fields hidden from the caller are left out, in the record, the title and restore errors, and `q` matches only
-  the name or a visible title.
+  scope); fields hidden from the caller are left out, in the record, the title and restore errors. `q` matches only
+  the name or a visible title and never reaches the database, so a page may be empty with `next` while the scan moves
+  on.
 - **Restore** needs the model's `delete` grant on the record as it was. It keeps the record's uid, so its history reads
   on (`created … deleted, restored`), and re-runs the save checks (a cancelled document: its links only, its IDR twins
   kept as stored); a value that no longer fits its field is a 422, and a model made `append_only` refuses. Naming

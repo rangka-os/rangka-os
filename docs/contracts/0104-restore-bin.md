@@ -178,13 +178,17 @@ tools: MCP has no record writes, and a purge needs a person.
 
 ### 10. Web app: Sampah
 
-- `#/sampah` (sidebar: Sampah, beside Impor data; shown when `GET /api/v1/trash` exists): the entries the person may
-  see, newest first, with search, a model filter, who deleted it and when, and "Terhapus permanen dalam N hari".
-- An entry opens its detail: the record's fields and child rows read only, its files, and **Pulihkan** (when
-  `can_restore`) and **Hapus permanen** (when `can_purge`, with a confirmation that says it cannot be undone).
-  `name_taken`, `link_gone` and validation errors are shown as the kernel words them. A restored record opens.
-- The form's delete prompt says "Data dipindahkan ke Sampah dan bisa dipulihkan selama N hari" for a model with a bin,
-  and "Data dihapus permanen" for one without.
+- `#/sampah` (a pinned sidebar entry after Impor data, shown when `/meta` gives some model `trash: true`): the entries
+  the person may see, newest first, with search, a model filter, who deleted each and when, and "Terhapus permanen
+  dalam N hari".
+- `#/sampah/<model>/<uid>` opens one entry: the record's fields and child rows read only (fields with `hidden: true`
+  left out as on the form), its files, **Pulihkan** (when `can_restore`) and **Hapus permanen** (when `can_purge`, with
+  a confirmation that says it cannot be undone). `name_taken`, `link_gone` and validation errors are shown in the
+  kernel's words. A restored record opens at its own route.
+- The form gets **Hapus** in its menu (a saved record that is not submitted, when `can.delete` is not `false`). Its
+  confirmation says "dipindahkan ke Sampah … bisa dipulihkan" for a model with a bin and "dihapus permanen" for one
+  without; a record that is not found offers "Cari di Sampah".
+- Riwayat (0101 §9) reads a `restored` version as "memulihkan dari Sampah".
 
 ### 11. Backups
 

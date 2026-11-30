@@ -355,6 +355,8 @@ func configKeyRisk(k string) string {
 	switch k {
 	case "tax", "ai", "connector_auth": // connector_auth decides who sets connector secrets and replays jobs
 		return "high"
+	case "audit": // a lower audit.retention_days erases audit entries at the next hourly purge (rangka-os#418)
+		return "high"
 	case "theme", "layout", "locale":
 		return "low"
 	}

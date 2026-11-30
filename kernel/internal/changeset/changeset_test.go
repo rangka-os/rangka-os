@@ -120,6 +120,7 @@ func TestAssess(t *testing.T) {
 		{"config tax", []Op{{Op: "patch", Path: "config.rk"}}, with("config.rk", map[string]any{"apps": cfg["apps"], "tax": map[string]any{"ppn_rate": 11}, "theme": "a"}), "high", 4},
 		{"config connector_auth", []Op{{Op: "patch", Path: "config.rk"}}, with("config.rk", map[string]any{"apps": cfg["apps"], "tax": cfg["tax"], "theme": "a", "connector_auth": []any{"kasir"}}), "high", 4},
 		{"config theme", []Op{{Op: "patch", Path: "config.rk"}}, with("config.rk", map[string]any{"apps": cfg["apps"], "tax": cfg["tax"], "theme": "b"}), "low", 4},
+		{"config audit", []Op{{Op: "patch", Path: "config.rk"}}, with("config.rk", map[string]any{"apps": cfg["apps"], "tax": cfg["tax"], "theme": "a", "audit": map[string]any{"retention_days": 90}}), "high", 4},
 		{"features", []Op{{Op: "patch", Path: "features.rk"}}, before, "medium", 4},
 		// contract 0045 §2b: company pieces that touch money, stock or core drafts
 		{"submittable company model", []Op{{Op: "create", Path: "models/x_baru.rk"}}, with("models/x_baru.rk", map[string]any{"name": "x_baru", "is_submittable": true, "permissions": []any{}}), "high", 4},

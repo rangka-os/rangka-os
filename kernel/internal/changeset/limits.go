@@ -45,6 +45,7 @@ func assistantForbiddenOp(op Op, before, after func(string) (map[string]any, boo
 		return true
 	case p == "config.rk":
 		return differs("plan") || differs("ai") || differs("sso") || differs("connector_auth") || // connector_auth: who sets connector secrets
+			differs("audit") || // audit: how long the evidence of what happened is kept (rangka-os#418)
 			orgForbidden(old["orgs"], nw["orgs"])
 	case strings.HasPrefix(p, "roles/") || strings.Contains(p, "/roles/"):
 		return true
@@ -66,7 +67,7 @@ func ownAppFile(p string) bool {
 }
 
 // orgForbidden reports whether an org's config (orgs.<id>.config) changes a key the assistant may not change for the
-// site: plan, ai, sso, connector_auth (audit C3-1). An org added or removed with any of them set counts too.
+// site: plan, ai, sso, connector_auth, audit (audit C3-1). An org added or removed with any of them set counts too.
 func orgForbidden(old, nw any) bool {
 	cfg := func(orgs any, id string) map[string]any {
 		e, _ := asMapAny(orgs)[id].(map[string]any)
@@ -82,7 +83,7 @@ func orgForbidden(old, nw any) bool {
 	}
 	for id := range ids {
 		o, n := cfg(old, id), cfg(nw, id)
-		for _, k := range []string{"plan", "ai", "sso", "connector_auth"} {
+		for _, k := range []string{"plan", "ai", "sso", "connector_auth", "audit"} {
 			if !reflect.DeepEqual(normalize(o[k]), normalize(n[k])) {
 				return true
 			}

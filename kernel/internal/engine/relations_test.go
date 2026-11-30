@@ -694,22 +694,25 @@ func TestOnDeleteLocksRowsAndTimesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback(r.ctx)
 	if _, err := tx.Exec(r.ctx, "select 1 from r_alamat where org_id = 'toko' and name = $1 for update", last); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- r.e.Delete(r.ctx, r.owner, "pelanggan", p) }()
 	time.Sleep(500 * time.Millisecond)
-	res, err := r.e.DB.Query(r.ctx, "select count(*) from pg_locks where locktype = 'advisory' and granted")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := toInt(res.Rows[0][0]); n > 1 {
-		t.Fatalf("the delete holds %d advisory locks; want only its record's", n)
+	// pg_locks is cluster-wide: count only this test database's advisory locks (other packages run alongside)
+	res, err := r.e.DB.Query(r.ctx, "select count(*) from pg_locks where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())")
+	n := int64(-1)
+	if err == nil {
+		n = toInt(res.Rows[0][0])
 	}
 	tx.Rollback(r.ctx)
 	if err := <-done; err != nil {
 		t.Fatalf("delete after the lock was released: %v", err)
+	}
+	if n < 0 || n > 1 {
+		t.Fatalf("the delete held %d advisory locks; want only its record's", n)
 	}
 
 	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})

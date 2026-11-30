@@ -12,6 +12,8 @@ import (
 
 // Fix round 1 of the saved views review (contract 0102).
 
+var longName = strings.Repeat("Panjang ", 10)
+
 // I-1: a member's views follow an e-mail change, a former member's leftovers are dropped, and removal deletes their
 // personal views (shared ones stay), so a later member with the same address never inherits them.
 func TestViewsFollowEmailAndRemoval(t *testing.T) {
@@ -26,6 +28,9 @@ func TestViewsFollowEmailAndRemoval(t *testing.T) {
 		`insert into rk_view_defaults (org_id, model, role, view_id, set_by) values ('kopi-senja', 'sales_invoice', 'sales_rep', 'vw_sari_team', 'sari@example.com')`,
 		// left over from a former member who had the new address
 		`insert into rk_views (id, org_id, model, owner, name) values ('vw_ghost', 'kopi-senja', 'sales_invoice', 'sari.baru@example.com', 'Peninggalan')`,
+		// a shared leftover under the new address with the 80-character name of one of Sari's views
+		`insert into rk_views (id, org_id, model, owner, name) values ('vw_long', 'kopi-senja', 'sales_invoice', 'sari@example.com', '` + longName + `')`,
+		`insert into rk_views (id, org_id, model, owner, name, shared_with) values ('vw_long_old', 'kopi-senja', 'sales_invoice', 'sari.baru@example.com', '` + longName + `', '{sales_rep}')`,
 	} {
 		if _, err := e.s.DB.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -41,12 +46,19 @@ func TestViewsFollowEmailAndRemoval(t *testing.T) {
 	if got := dbOne(e, "select set_by from rk_view_defaults where view_id = 'vw_sari_team'"); got != "sari.baru@example.com" {
 		t.Fatalf("set_by stayed with the old address: %v", got)
 	}
+	if got := dbOne(e, "select name from rk_views where id = 'vw_long_old'").(string); len([]rune(got)) > engine.ViewMaxName || !strings.HasSuffix(got, "(vw_long_old)") {
+		t.Fatalf("collision rename: %q", got)
+	}
 	if n := countRows(e, "select 1 from rk_views where id = 'vw_ghost'"); n != 0 {
 		t.Fatal("a former member's personal view went to the person who took the address")
 	}
 	again := personSession(e, "sari.baru@example.com", "kopi-senja")
 	vs := viewsOf(again, "sales_invoice")
-	if len(vs) != 2 || get(vs[0], "name") != "Punya Sari" || get(vs[0], "mine") != true {
+	found := false
+	for _, v := range vs {
+		found = found || get(v, "name") == "Punya Sari" && get(v, "mine") == true
+	}
+	if len(vs) != 4 || !found {
 		t.Fatalf("after the e-mail change: %v", vs)
 	}
 	// removal: personal views go, the shared one stays for the owner and head office to manage
@@ -60,8 +72,8 @@ func TestViewsFollowEmailAndRemoval(t *testing.T) {
 	// whoever holds the address when it joins again finds no personal view from before
 	host.must(200, "PUT", memberPath("sub-sari"), map[string]any{"email": "sari.baru@example.com", "role": "sales_rep"})
 	for _, v := range viewsOf(personSession(e, "sari.baru@example.com", "kopi-senja"), "sales_invoice") {
-		if get(v, "id") != "vw_sari_team" {
-			t.Fatalf("the new member inherited %v", v)
+		if len(get(v, "shared_with").([]any)) == 0 {
+			t.Fatalf("the new member inherited a personal view: %v", v)
 		}
 	}
 	if n := countRows(e, "select 1 from rk_views where owner = 'sari@example.com'"); n != 0 {
@@ -123,7 +135,26 @@ func TestViewsHiddenAndGoneLookAlike(t *testing.T) {
 	if r := w.owner.do("GET", "/api/v1/r/crew?view=vw_gone", nil); r.Status != 409 || !strings.Contains(string(r.Body), "old_rate") {
 		t.Fatalf("author: %d %s", r.Status, r.Body)
 	}
+	// a contains row on a hidden numeric field answers exactly as one on a field that does not exist (re-review R-2)
+	row := func(f string) map[string]any {
+		return map[string]any{"name": "berisi", "filter_rows": []any{map[string]any{"field": f, "op": "contains", "value": "1"}}}
+	}
+	h, g = w.staff1.do("POST", "/api/v1/views/crew", row("pay")), w.staff1.do("POST", "/api/v1/views/crew", row("nosuch"))
+	if h.Status != 422 || string(h.Body) != string(g.Body) {
+		t.Fatalf("contains on hidden %d %s\nunknown %d %s", h.Status, h.Body, g.Status, g.Body)
+	}
+	// a manager who only unshares a view does not become the author of its filter (re-review N-1)
+	w.office.must(200, "PATCH", "/api/v1/views/crew/vw_gone", map[string]any{"shared_with": []any{}})
+	if r := w.office.do("GET", "/api/v1/r/crew?view=vw_gone", nil); r.Status != 409 || strings.Contains(string(r.Body), "old_rate") || string(r.Body) != string(g2(w)) {
+		t.Fatalf("the unsharer: %d %s", r.Status, r.Body)
+	}
+	// writing the filter makes them its author
+	w.office.must(200, "PATCH", "/api/v1/views/crew/vw_gone", map[string]any{"filter": "shift == 'pagi'"})
+	w.office.must(200, "GET", "/api/v1/r/crew?view=vw_gone", nil)
 }
+
+// g2 is staff1's answer for the hidden view: what anyone but the author gets.
+func g2(w *viewsWorld) []byte { return w.staff1.do("GET", "/api/v1/r/crew?view=vw_hid", nil).Body }
 
 // M-3, M-4: row values of any text (newlines, tabs, quotes, backslashes, unicode) save and filter exactly; each
 // value and the filter the view runs are bounded.
@@ -175,16 +206,20 @@ func TestViewsDefaultAudit(t *testing.T) {
 	w.owner.must(204, "DELETE", "/api/v1/views/sales_invoice/defaults/sales_rep", nil)
 	w.owner.must(200, "PUT", "/api/v1/views/sales_invoice/defaults/sales_rep", map[string]any{"view": a})
 	w.owner.must(200, "PATCH", "/api/v1/views/sales_invoice/"+a, map[string]any{"shared_with": []any{"outlet_staff"}})
-	w.owner.must(200, "PUT", "/api/v1/views/sales_invoice/defaults/outlet_staff", map[string]any{"view": b})
+	w.owner.must(200, "PUT", "/api/v1/views/sales_invoice/defaults/outlet_staff", map[string]any{"view": a})
+	w.owner.must(200, "PUT", "/api/v1/views/sales_invoice/defaults/outlet_staff", map[string]any{"view": b}) // replaces a
 	w.owner.must(204, "DELETE", "/api/v1/views/sales_invoice/"+b, nil)
 	res, err := w.owner.s.DB.Query(pg.WithOrg(context.Background(), "kopi-senja"),
 		"select target, data->>'reason', data->'roles'->>0 from rk_audit where kind = 'view.default_cleared' order by id")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprint([][]any{{"view/" + a, "cleared", "sales_rep"}, {"view/" + a, "unshared", "sales_rep"}, {"view/" + b, "deleted", "outlet_staff"}})
+	want := fmt.Sprint([][]any{{"view/" + a, "cleared", "sales_rep"}, {"view/" + a, "unshared", "sales_rep"}, {"view/" + a, "replaced", "outlet_staff"}, {"view/" + b, "deleted", "outlet_staff"}})
 	if got := fmt.Sprint(res.Rows); got != want {
 		t.Fatalf("default_cleared:\n%s\nwant\n%s", got, want)
+	}
+	if n := countRows(w.owner, "select 1 from rk_audit where kind = 'view.default_set' and data->'roles'->>0 is null"); n != 0 {
+		t.Fatalf("%d default_set events without roles", n)
 	}
 }
 
@@ -199,6 +234,13 @@ func TestViewsUntraceableShared(t *testing.T) {
 		"[customer][0].credit_limit > 0",
 		"{'a': customer}['a'].credit_limit > 0",
 		"customer.exists(k, k == 'credit_limit')",
+		// bracket reads with a literal key on what the check cannot type (re-review R-1)
+		"items.map(r, r).exists(x, x['qty'] > 1)",
+		"(true ? customer : customer)['credit_limit'] > 0",
+		"[customer][0]['credit_limit'] > 0",
+		"{'a': customer}['a']['credit_limit'] > 0",
+		"items.map(r, r)[0]['qty'] > 1",
+		"[items][0][0]['qty'] > 1",
 	}
 	for _, f := range untraceable {
 		r := w.owner.do("POST", "/api/v1/views/sales_invoice", map[string]any{"name": "tim", "shared_with": []any{"*"}, "filter": f})
@@ -214,7 +256,8 @@ func TestViewsUntraceableShared(t *testing.T) {
 		t.Fatalf("sharing an untraceable personal view: %d %s", r.Status, r.Body)
 	}
 	// traceable forms are shared as before
-	for i, f := range []string{"items.exists(i, i.qty > 1)", "items[0].qty > 1", "customer.name != ''", "user.roles.exists(r, r == 'owner') || true"} {
+	for i, f := range []string{"items.exists(i, i.qty > 1)", "items[0].qty > 1", "items[0]['qty'] > 1", "customer['name'] != ''", "customer.name != ''",
+		"user.roles.exists(r, r == 'owner') || true", "user['roles'].size() >= 0", "[1, 2][0] > 0 && {'a': 1}['a'] == 1", "[1, 2].exists(x, x > 1)"} {
 		w.owner.must(201, "POST", "/api/v1/views/sales_invoice", map[string]any{"name": fmt.Sprintf("jelas %d", i), "shared_with": []any{"*"}, "filter": f})
 	}
 	// a legacy row stored before the rule

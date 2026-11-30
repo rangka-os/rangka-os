@@ -17,6 +17,7 @@ type View struct {
 	ID         string          `json:"id"`
 	Model      string          `json:"model"`
 	Owner      string          `json:"owner"`
+	FilterBy   string          `json:"-"` // who wrote the current filter and rows (contract 0102 §4.3)
 	Name       string          `json:"name"`
 	ViewType   string          `json:"view_type"`
 	Filter     string          `json:"filter"`
@@ -41,7 +42,7 @@ func NewViewID() string {
 	return "vw_" + hex.EncodeToString(b)
 }
 
-const viewCols = `id, model, owner, name, view_type, filter, filter_rows, columns, sort, group_by, board, page_size, shared_with, created_at, updated_at`
+const viewCols = `id, model, owner, name, view_type, filter, filter_rows, columns, sort, group_by, board, page_size, shared_with, created_at, updated_at, filter_by`
 
 func viewOf(r []any) View {
 	v := View{ID: str(r[0]), Model: str(r[1]), Owner: str(r[2]), Name: str(r[3]), ViewType: str(r[4]), Filter: str(r[5]),
@@ -61,6 +62,7 @@ func viewOf(r []any) View {
 	v.SharedWith = strList(r[12])
 	v.CreatedAt, _ = r[13].(time.Time)
 	v.UpdatedAt, _ = r[14].(time.Time)
+	v.FilterBy = str(r[15])
 	return v
 }
 
@@ -138,9 +140,9 @@ func CountViews(ctx context.Context, q pg.Querier, org, model, owner string) (ow
 // ErrViewNameTaken.
 func InsertView(ctx context.Context, q pg.Querier, org string, v View, at time.Time) error {
 	_, err := q.Exec(ctx, `insert into rk_views (id, org_id, model, owner, name, view_type, filter, filter_rows, columns, sort,
-		group_by, board, page_size, shared_with, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)`,
+		group_by, board, page_size, shared_with, created_at, updated_at, filter_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16)`,
 		v.ID, org, v.Model, v.Owner, v.Name, v.ViewType, v.Filter, rowsJSON(v.FilterRows), orEmpty(v.Columns), v.Sort, v.GroupBy, v.Board,
-		v.PageSize, orEmpty(v.SharedWith), at)
+		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy)
 	if pg.IsCode(err, "23505") {
 		return ErrViewNameTaken
 	}
@@ -150,9 +152,9 @@ func InsertView(ctx context.Context, q pg.Querier, org string, v View, at time.T
 // UpdateView rewrites every stored key of v (by org, model and id) except created_at.
 func UpdateView(ctx context.Context, q pg.Querier, org string, v View, at time.Time) error {
 	res, err := q.Exec(ctx, `update rk_views set owner = $4, name = $5, view_type = $6, filter = $7, filter_rows = $8, columns = $9,
-		sort = $10, group_by = $11, board = $12, page_size = $13, shared_with = $14, updated_at = $15 where org_id = $1 and model = $2 and id = $3`,
+		sort = $10, group_by = $11, board = $12, page_size = $13, shared_with = $14, updated_at = $15, filter_by = $16 where org_id = $1 and model = $2 and id = $3`,
 		org, v.Model, v.ID, v.Owner, v.Name, v.ViewType, v.Filter, rowsJSON(v.FilterRows), orEmpty(v.Columns), v.Sort, v.GroupBy, v.Board,
-		v.PageSize, orEmpty(v.SharedWith), at)
+		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy)
 	if pg.IsCode(err, "23505") {
 		return ErrViewNameTaken
 	}
@@ -236,9 +238,10 @@ func DropViewDefaultsExcept(ctx context.Context, q pg.Querier, org, model, view 
 func MoveViewOwner(ctx context.Context, q pg.Querier, org, from, to string) error {
 	for _, sql := range []string{
 		`delete from rk_views where org_id = $1 and owner = $3 and cardinality(shared_with) = 0 and $2::text <> $3`,
-		`update rk_views v set name = v.name || ' (' || v.id || ')' where v.org_id = $1 and v.owner = $3 and exists (select 1 from rk_views o
+		`update rk_views v set name = left(v.name, 80 - length(v.id) - 3) || ' (' || v.id || ')' where v.org_id = $1 and v.owner = $3 and exists (select 1 from rk_views o
 			where o.org_id = v.org_id and o.model = v.model and o.owner = $2 and lower(o.name) = lower(v.name))`,
 		`update rk_views set owner = $3 where org_id = $1 and owner = $2`,
+		`update rk_views set filter_by = $3 where org_id = $1 and filter_by = $2`,
 		`update rk_view_defaults set set_by = $3 where org_id = $1 and set_by = $2`,
 	} {
 		if _, err := q.Exec(ctx, sql, org, from, to); err != nil {
@@ -250,8 +253,14 @@ func MoveViewOwner(ctx context.Context, q pg.Querier, org, from, to string) erro
 
 // DeleteMemberViews removes the personal views of a member leaving org (contract 0102 §2), so a later member given
 // the same address never finds them. Their shared views stay, managed by the owner and head office.
+// The filters they wrote in shared views are marked as written by someone who left, so whoever later holds the
+// address is not their author.
 func DeleteMemberViews(ctx context.Context, q pg.Querier, org string, userID int64) error {
-	_, err := q.Exec(ctx, `delete from rk_views where org_id = $1 and cardinality(shared_with) = 0
-		and owner = (select email from rk_users where id = $2)`, org, userID)
+	if _, err := q.Exec(ctx, `delete from rk_views where org_id = $1 and cardinality(shared_with) = 0
+		and owner = (select email from rk_users where id = $2)`, org, userID); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, `update rk_views set filter_by = 'left:' || (select email from rk_users where id = $2) where org_id = $1
+		and (filter_by = (select email from rk_users where id = $2) or filter_by = '' and owner = (select email from rk_users where id = $2))`, org, userID)
 	return err
 }

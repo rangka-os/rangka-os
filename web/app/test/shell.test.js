@@ -183,6 +183,12 @@ test("orgByLabel finds the org a user-menu item names", () => {
   assert.strictEqual(A.orgByLabel(orgs, "Lain"), null);
 });
 
+test("parseRoute reads a list's filter from Terkait (contract 0106 §9)", () => {
+  assert.deepStrictEqual(plain(A.parseRoute("#/r/sales_invoice?filter=customer%20%3D%3D%20'CUST-1'&ket=menautkan%20CUST-1")),
+    { kind: "list", model: "sales_invoice", filter: "customer == 'CUST-1'", ket: "menautkan CUST-1" });
+  assert.deepStrictEqual(plain(A.parseRoute("#/r/lead?ubah=1")), { kind: "list", model: "lead" });
+});
+
 test("parseRoute ignores the hash query", () => {
   assert.deepStrictEqual(plain(A.parseRoute("#/d/crm_overview?ubah=1")), { kind: "dash", dash: "crm_overview" });
   assert.deepStrictEqual(plain(A.parseRoute("#/r/lead/new?preview=cs_1")), { kind: "form", model: "lead", name: null, isNew: true });

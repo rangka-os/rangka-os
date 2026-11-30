@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 )
 
 // keyEnv is kopi-senja with the owner signed in.
@@ -288,4 +290,35 @@ func keysOf(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// Audit 266a delta F1 and F2: the member-record repair loop gives a key's service member no person record, and a
+// notice to its role (a change set waiting for approval) never lands in the service member's inbox (contract 0106 §2).
+func TestIntegrationKeyNoPersonRecordNoNotice(t *testing.T) {
+	e := keyEnv(t, nil)
+	if !e.s.Engine.HasMemberRecord() {
+		t.Fatal("the site has no member record model; the repair check below proves nothing")
+	}
+	mintKey(t, e, "sales_rep", "api:read:customer")
+	org := dbOne(e, "select m.org_id from rk_members m join rk_users u on u.id = m.user_id where u.service limit 1").(string)
+	email := dbOne(e, "select email from rk_users where service limit 1").(string)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, err := e.s.Engine.RepairMemberRecords(ctx, org); err != nil {
+			t.Fatalf("repair: %v", err)
+		}
+	}
+	if n := countRows(e, "select 1 from rk_members m join rk_users u on u.id = m.user_id where u.service and coalesce(m.record, '') <> ''"); n != 0 {
+		t.Fatalf("the key's service member got a person record: %d", n)
+	}
+	if r := e.do("GET", "/api/v1/r/user?limit=500", nil); r.Status == 200 && strings.Contains(string(r.Body), email) {
+		t.Fatalf("the user list shows the key account: %s", r.Body)
+	}
+	e.s.Engine.NoticeChangesetProposed(ctx, org, engine.ChangesetNotice{ID: "cs-266", Title: "uji", Risk: "high", Source: "human", Approvers: []string{"sales_rep"}})
+	if n := countRows(e, "select 1 from rk_notices n join rk_users u on u.id = n.user_id where u.service"); n != 0 {
+		t.Fatalf("a notice reached the key's service member: %d", n)
+	}
+	if n := countRows(e, "select 1 from rk_notices where event_id like 'kernel.changeset.proposed:cs-266%'"); n == 0 {
+		t.Fatalf("the owner got no notice either; the check above proves nothing")
+	}
 }

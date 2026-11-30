@@ -39,11 +39,16 @@ func TestCommentBodyAndPlain(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"buka https://evil.example/login?x=1 atau www.evil.example dan mailto:a@b.id [klik](https://x.id)": "buka [tautan] atau [tautan] dan [tautan] klik",
-		"**penting** ftp://x.y/z": "penting [tautan]",
+		"**penting** ftp://x.y/z":                              "penting [tautan]",
+		"masuk di contoh.com/masuk atau Login.Contoh.co.id ya": "masuk di [tautan] atau [tautan] ya",
+		"bayar Rp 1.250.000 hari ini, dll. ok":                 "bayar Rp 1.250.000 hari ini, dll. ok",
 	} {
 		if got := CommentPlainNoLinks(in, 140); got != want {
 			t.Errorf("CommentPlainNoLinks(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if got := NoticePlain("\u0645\u06CC\u200C\u062E a\u00ADb\U000E0041", 80); got != "\u0645\u06CC\u200C\u062E ab" {
+		t.Errorf("ZWNJ stays, soft hyphen and tag characters go: %q", got)
 	}
 	if got := NoticePlain("Ri\u202Ena \u200Bx", 80); got != "Rina x" {
 		t.Errorf("NoticePlain drops format characters: %q", got)

@@ -252,9 +252,8 @@ func TestCommentMentions(t *testing.T) {
 	if r := rep.do("POST", dealPath, map[string]any{"body": many}); r.Status != 422 || get(r.JSON, "errors", 0, "code") != "too_many_mentions" {
 		t.Fatalf("11 mentions: %d %s", r.Status, r.Body)
 	}
-	// at most 50 mentions an hour per author, tombstones included
-	if _, err := e.s.DB.Exec(ctx, `insert into rk_comments (id, org_id, model, record, author, body, notified, created_at, deleted)
-		values ('cmt_rate', 'kopi-senja', 'deal', 'DEAL-00011', 'rep@kopisenja.id', '', array_fill(1::bigint, array[47]), $1, true)`, fixedNow()); err != nil {
+	// at most 50 mention notices an hour per author, counted in the send ledger
+	if err := prefillSends(ctx, e, "rep@kopisenja.id", 47); err != nil {
 		t.Fatal(err)
 	}
 	// 47 notices sent + the 2 of the edited comment = 49: one more fits, two do not

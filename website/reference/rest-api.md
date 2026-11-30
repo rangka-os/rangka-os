@@ -146,7 +146,7 @@ a person; a `members:write` token gets 403 `scope_limited`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
-| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour, 5 for the assistant's comments per organisation) |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour or 10 a minute per author, 5 an hour for the assistant's comments per organisation; deleting the comment or the record does not reset the count) |
 | PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
 | DELETE | `/r/{model}/{name}/comments/{id}` | 204; the comment stays as a tombstone. The author within 15 minutes, or the owner at any time (audited) |
 | GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, names only |

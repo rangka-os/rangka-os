@@ -156,11 +156,29 @@ func SetCommentNotified(ctx context.Context, q pg.Querier, org, id string, notif
 	return err
 }
 
-// NotifiedSince counts the mention notices sent for comments created at or after since: the author's (author != ""),
-// or the assistant's in the whole organisation (author == "", kind assistant). Tombstones count.
-func NotifiedSince(ctx context.Context, q pg.Querier, org, author string, since time.Time) (int64, error) {
-	res, err := q.Query(ctx, `select coalesce(sum(cardinality(notified)), 0) from rk_comments
-		where org_id = $1 and created_at >= $3 and (case when $2 = '' then author_kind = 'assistant' else author = $2 end)`, org, author, since)
+// RecordMentionSends writes n rows of the send ledger for an author at at (one per mention notice written).
+func RecordMentionSends(ctx context.Context, q pg.Querier, org, author, kind string, n int, at time.Time) error {
+	if n <= 0 {
+		return nil
+	}
+	_, err := q.Exec(ctx, "insert into rk_mention_sends (org_id, author, author_kind, at) select $1, $2, $3, $4 from generate_series(1, $5)",
+		org, author, kind, at, n)
+	return err
+}
+
+// MentionSendsSince counts the author's mention notices sent at or after since.
+func MentionSendsSince(ctx context.Context, q pg.Querier, org, author string, since time.Time) (int64, error) {
+	res, err := q.Query(ctx, "select count(*) from rk_mention_sends where org_id = $1 and author = $2 and at >= $3", org, author, since)
+	if err != nil {
+		return 0, err
+	}
+	return toInt(res.Rows[0][0]), nil
+}
+
+// AssistantMentionSendsSince counts the mention notices the assistant's comments sent in the organisation at or after
+// since.
+func AssistantMentionSendsSince(ctx context.Context, q pg.Querier, org string, since time.Time) (int64, error) {
+	res, err := q.Query(ctx, "select count(*) from rk_mention_sends where org_id = $1 and author_kind = 'assistant' and at >= $2", org, since)
 	if err != nil {
 		return 0, err
 	}

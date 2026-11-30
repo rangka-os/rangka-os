@@ -34,6 +34,9 @@ const (
 	// CommentAssistantMentionsPerHour is the most mention notices the assistant's comments may send in a rolling hour,
 	// per organisation (§5).
 	CommentAssistantMentionsPerHour = 5
+	// CommentMentionsPerMinute is one author's share of the organisation's mention budget per minute (§5), so one
+	// member never uses up the budget of everyone else.
+	CommentMentionsPerMinute = 10
 	// CommentNoticeKind is the built-in notice of a mention (§5).
 	CommentNoticeKind = "kernel.comment.mentioned"
 
@@ -48,7 +51,10 @@ var (
 	commentEm      = regexp.MustCompile(`(^|[\s(])[*_]([^*_\s](?:[^*_\n]*[^*_\s])?)[*_]`)
 	commentListMk  = regexp.MustCompile(`(?m)^[ \t]*([-*+]|\d{1,3}[.)])[ \t]+`)
 	commentURL     = regexp.MustCompile(`(?i)(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\bmailto:)\S*`)
-	commentLabelX  = strings.NewReplacer("[", "", "]", "", "(", "", ")", "", "\n", " ")
+	// a bare domain with an optional path: contoh.com, login.contoh.co.id/masuk (letters after the last dot, so
+	// amounts such as 1.250.000 stay)
+	commentDomain = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b(?:/\S*)?`)
+	commentLabelX = strings.NewReplacer("[", "", "]", "", "(", "", ")", "", "\n", " ")
 )
 
 // CommentAuthor is who wrote a comment, as the API shows it.
@@ -128,10 +134,12 @@ func CommentPlain(body string, max int) string {
 	return NoticePlain(commentPlain(body), max)
 }
 
-// CommentPlainNoLinks is CommentPlain with every address (scheme://…, www.…, mailto:…) replaced by "[tautan]": the
-// excerpt of an assistant's comment (§5), so text it was led to write cannot carry a link into an inbox.
+// CommentPlainNoLinks is CommentPlain with every address (scheme://…, www.…, mailto:…, a bare domain such as
+// contoh.com/masuk) replaced by "[tautan]": the excerpt of an assistant's comment (§5), so text it was led to write
+// cannot carry a link into an inbox.
 func CommentPlainNoLinks(body string, max int) string {
-	return NoticePlain(commentURL.ReplaceAllString(commentPlain(body), "[tautan]"), max)
+	s := commentURL.ReplaceAllString(commentPlain(body), "[tautan]")
+	return NoticePlain(commentDomain.ReplaceAllString(s, "[tautan]"), max)
 }
 
 func commentPlain(body string) string {
@@ -277,13 +285,26 @@ func (o *op) commentBody(m *meta.Model, rec store.Record, name, body string) (st
 	for _, mb := range members {
 		byID[mb.user] = mb
 	}
+	// every id gets the same work before the answer: an id that is no member is checked as the caller would be, so a
+	// refusal takes about as long for a member who may not read the record as for nobody (§5)
+	self := commentMember{noticeMember: noticeMember{email: strings.ToLower(o.actor.ID), role: firstRole(o.actor), record: o.actor.UserName, outlets: o.actor.Outlets}}
 	var mentioned []commentMember
+	refused := false
 	for _, id := range ids {
 		mb, ok := byID[id]
-		if !ok || !o.memberCanRead(m, rec, mb) {
-			return "", nil, commentInvalid("mention_refused", "Ada orang yang disebut yang tidak bisa membuka "+name+" atau tidak ada di tim ini. Pilih orang dari daftar saat mengetik @.")
+		if !ok {
+			o.memberCanRead(m, rec, self)
+			refused = true
+			continue
+		}
+		if !o.memberCanRead(m, rec, mb) {
+			refused = true
+			continue
 		}
 		mentioned = append(mentioned, mb)
+	}
+	if refused {
+		return "", nil, commentInvalid("mention_refused", "Ada orang yang disebut yang tidak bisa membuka "+name+" atau tidak ada di tim ini. Pilih orang dari daftar saat mengetik @.")
 	}
 	body = commentMention.ReplaceAllStringFunc(body, func(tok string) string {
 		sm := commentMention.FindStringSubmatch(tok)
@@ -310,20 +331,21 @@ func (o *op) toNotify(mentioned []commentMember, notified []int64) []commentMemb
 	return out
 }
 
-// mentionRate refuses a write whose notices would take the author past CommentMentionsPerHour, or the assistant past
-// CommentAssistantMentionsPerHour in the organisation (§5). It counts notices sent (the notified sets), under a
-// transaction-level advisory lock per author (and per organisation for the assistant), so concurrent writes are
-// counted one after another.
+// mentionRate refuses a write whose notices would take the author past CommentMentionsPerHour or past their share of
+// the organisation's mention budget this minute (CommentMentionsPerMinute), or the assistant past
+// CommentAssistantMentionsPerHour in the organisation (§5). It counts the send ledger (rk_mention_sends, by send time:
+// neither an edit nor a record delete resets it), under a transaction-level advisory lock per author (and per
+// organisation for the assistant, taken first), so concurrent writes are counted one after another.
 func (o *op) mentionRate(adding int, assistant bool) error {
 	if adding == 0 {
 		return nil
 	}
-	org, since := o.actor.Org, o.e.Now().Add(-time.Hour)
+	org, now := o.actor.Org, o.e.Now()
 	if assistant {
 		if err := store.LockMentionRate(o.ctx, o.tx, org, ""); err != nil {
 			return err
 		}
-		n, err := store.NotifiedSince(o.ctx, o.tx, org, "", since)
+		n, err := store.AssistantMentionSendsSince(o.ctx, o.tx, org, now.Add(-time.Hour))
 		if err != nil {
 			return err
 		}
@@ -335,12 +357,19 @@ func (o *op) mentionRate(adding int, assistant bool) error {
 	if err := store.LockMentionRate(o.ctx, o.tx, org, author); err != nil {
 		return err
 	}
-	n, err := store.NotifiedSince(o.ctx, o.tx, org, author, since)
+	n, err := store.MentionSendsSince(o.ctx, o.tx, org, author, now.Add(-time.Hour))
 	if err != nil {
 		return err
 	}
 	if n+int64(adding) > CommentMentionsPerHour {
 		return &StatusError{429, "mention_rate", fmt.Sprintf("Kamu sudah menyebut %d orang dalam satu jam terakhir. Coba lagi nanti.", n)}
+	}
+	m, err := store.MentionSendsSince(o.ctx, o.tx, org, author, now.UTC().Truncate(time.Minute))
+	if err != nil {
+		return err
+	}
+	if m+int64(adding) > CommentMentionsPerMinute {
+		return &StatusError{429, "mention_rate", fmt.Sprintf("Kamu sudah menyebut %d orang dalam semenit ini. Tunggu sebentar, lalu kirim lagi.", m)}
 	}
 	return nil
 }
@@ -376,10 +405,14 @@ func (o *op) commentNotices(m *meta.Model, name string, c *store.Comment, notify
 			grown = append(grown, mb.user)
 		}
 	}
-	if len(grown) == len(c.Notified) {
+	sent := len(grown) - len(c.Notified)
+	if sent == 0 {
 		return nil
 	}
 	c.Notified = grown
+	if err := store.RecordMentionSends(o.ctx, o.tx, c.Org, strings.ToLower(o.actor.ID), c.AuthorKind, sent, o.e.Now().UTC()); err != nil {
+		return err
+	}
 	return store.SetCommentNotified(o.ctx, o.tx, c.Org, c.ID, grown)
 }
 
@@ -674,4 +707,12 @@ func memberIDs(ms []commentMember) []int64 {
 // step: a restored record comes back without its comments until they are keyed by rid (contract 0103 §7).
 func (o *op) deleteComments(m *meta.Model, cur store.Record) error {
 	return store.DeleteRecordComments(o.ctx, o.tx, o.actor.Org, m.Name, str(cur["name"]))
+}
+
+// firstRole is the actor's first role ("" without one).
+func firstRole(a Actor) string {
+	if len(a.Roles) > 0 {
+		return a.Roles[0]
+	}
+	return ""
 }

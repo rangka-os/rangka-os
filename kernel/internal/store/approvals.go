@@ -28,6 +28,9 @@ type Approval struct {
 	DecidedAt   *time.Time     `json:"decided_at,omitempty"`
 	Reason      string         `json:"reason"`
 	UsedAt      *time.Time     `json:"used_at,omitempty"` // set when the verb ran with this approval (single-use)
+	// RID is the record incarnation of a document request (r_<model>._rid, contract 0105 §2), "" for a flow request
+	// or a record the uid backfill had not reached; written on insert only, never sent to clients
+	RID string `json:"-"`
 }
 
 // ApprovalFilter narrows ListApprovals; empty fields match everything.
@@ -92,10 +95,10 @@ func InsertApproval(ctx context.Context, q pg.Querier, a *Approval) error {
 	if a.DecidedAt != nil {
 		decidedAt = *a.DecidedAt
 	}
-	res, err := q.Query(ctx, `insert into rk_approvals (id, org_id, model, name, verb, policy, label, approvers, state, snapshot, args, requested_by, requester, decided_by, decided_at, reason)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning requested_at`,
+	res, err := q.Query(ctx, `insert into rk_approvals (id, org_id, model, name, verb, policy, label, approvers, state, snapshot, args, requested_by, requester, decided_by, decided_at, reason, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, nullif($17, '')::uuid) returning requested_at`,
 		a.ID, a.Org, a.Model, a.Name, a.Verb, a.Policy, label, pg.Array(a.Approvers), a.State, a.Snapshot,
-		pg.JSON{V: a.Args}, a.RequestedBy, pg.JSON{V: a.Requester}, decidedBy, decidedAt, a.Reason)
+		pg.JSON{V: a.Args}, a.RequestedBy, pg.JSON{V: a.Requester}, decidedBy, decidedAt, a.Reason, a.RID)
 	if err != nil {
 		return err
 	}

@@ -21,6 +21,9 @@ type Attachment struct {
 	SHA256      string    `json:"sha256"`
 	CreatedBy   string    `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
+	// RID is the record's incarnation (r_<model>._rid, contract 0105 §2), set by the caller on insert ("" while the uid
+	// backfill has not reached the record); never sent to clients
+	RID string `json:"-"`
 }
 
 const attCols = "id, org_id, model, record, filename, content_type, size, sha256, created_by, created_at"
@@ -46,9 +49,9 @@ func InsertAttachment(ctx context.Context, q pg.Querier, a *Attachment) error {
 		return err
 	}
 	a.ID = "att_" + hex.EncodeToString(b)
-	res, err := q.Query(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning created_at`,
-		a.ID, a.Org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy)
+	res, err := q.Query(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, '')::uuid) returning created_at`,
+		a.ID, a.Org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy, a.RID)
 	if err != nil {
 		return err
 	}

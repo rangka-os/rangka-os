@@ -64,6 +64,7 @@
     "dashboard.js",
     "docs.js",
     "history.js",
+    "timeline.js",
     "comments.js",
     "import.js",
     "../canvas/canvas.js",

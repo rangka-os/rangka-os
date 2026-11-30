@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 )
 
@@ -83,6 +84,23 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller)
 		return
 	}
 	page, err := s.Engine.Versions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), before, intParam(r, "limit", 50))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// recordTimeline answers GET /api/v1/r/{model}/{name}/timeline?limit=&before= (contract 0105 §4): the record's
+// entries newest first, each filtered by its source's rule; notices are the caller's own (none for a token minted for
+// the member API or the host's secrets, which hold no inbox).
+func (s *Server) recordTimeline(w http.ResponseWriter, r *http.Request, c *caller) {
+	user := c.p.User.ID
+	if c.p.Via == "token" && (c.p.HasScope(auth.ScopeMembersWrite) || c.p.HasScope("secrets:host")) {
+		user = 0
+	}
+	page, err := s.Engine.Timeline(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"),
+		engine.TimelineOpts{Limit: intParam(r, "limit", engine.TimelineDefaultLimit), Before: r.URL.Query().Get("before"), User: user})
 	if err != nil {
 		fail(w, err)
 		return

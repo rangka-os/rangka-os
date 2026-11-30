@@ -116,7 +116,18 @@
     return v == null ? "" : String(v);
   }
 
-  var HISTORY_TAB = "__riwayat";
+  var HISTORY_TAB = "__riwayat", TIMELINE_TAB = "__linimasa";
+
+  /** The form's tabs plus Linimasa (contract 0105 §7) and then Riwayat (0101 §9) when on; a form without tabs gets
+   *  "Rincian" (every section) first. */
+  function withRecordTabs(tabs, layout, on) {
+    on = on || {};
+    if (!on.timeline && !on.history) return tabs;
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
+    if (on.timeline) base.push({ value: TIMELINE_TAB, label: "Linimasa", sections: [] });
+    if (on.history) base.push({ value: HISTORY_TAB, label: "Riwayat", sections: [] });
+    return base;
+  }
 
   /** The form's tabs plus Riwayat last (contract 0101 §9); a form without tabs gets "Rincian" (every section) first. */
   function withHistoryTab(tabs, layout) {
@@ -242,6 +253,7 @@
   RA.docPanelSections = docPanelSections;
   RA.formTabs = formTabs;
   RA.withHistoryTab = withHistoryTab;
+  RA.withRecordTabs = withRecordTabs;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -269,6 +281,15 @@
      changes and the view remounts): the new view shows that answer instead of asking again. */
   var handoff = null;
   function handOff(m, rec, extra) { handoff = Object.assign({ key: m + "/" + rec.name, rec: rec }, extra || {}); }
+  // the tab to open on the next form of m/name: the Linimasa tab follows a draft that a submit elsewhere numbered (the
+  // shell mounts a new form for the new address)
+  var nextTab = null;
+  function takeNextTab(m, name) {
+    if (!nextTab || nextTab.key !== m + "/" + name) return null;
+    var t = nextTab.tab;
+    nextTab = null;
+    return t;
+  }
   function takeHandoff(m, name) {
     if (!handoff || handoff.key !== m + "/" + name) return null;
     var x = handoff;
@@ -321,7 +342,7 @@
     var genRef = useRef(0); // bumped by every server answer: late browser-side work started before it must not touch the record
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation"
-    var tbs = useState(null), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
+    var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
@@ -587,9 +608,12 @@
     // Riwayat (contract 0101 §9): a saved record of a tracked model gets the tab after the form's own ("Rincian" alone
     // when the form has none)
     var histOn = !isNew && mm.track_changes !== false && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
-    if (histOn) tabs = withHistoryTab(tabs, layout);
+    // Linimasa (contract 0105 §7): every saved record, tracked or not (comments, approvals, files, notices)
+    var tlOn = !isNew && !!RA.RecordTimeline && !!(ctx.api && ctx.api.timeline);
+    tabs = withRecordTabs(tabs, layout, { timeline: tlOn, history: histOn });
     var activeTab = tabs.filter(function (t) { return t.value === tab; })[0] || tabs[0] || null;
-    var onHistory = !!activeTab && activeTab.value === HISTORY_TAB;
+    var onTimeline = !!activeTab && activeTab.value === TIMELINE_TAB;
+    var onHistory = (!!activeTab && activeTab.value === HISTORY_TAB) || onTimeline;
     function onTab(i) { return !activeTab || activeTab.sections.indexOf(i) >= 0; }
     function namesOf(s) { return s.columns ? [].concat.apply([], s.columns) : s.fields || []; }
     function srvErrIn(i) { return namesOf(layout[i]).some(function (n) { return srvErr.fields[n]; }); }
@@ -823,6 +847,9 @@
             sumEl,
             lockNote,
             // While a request is in flight every editor is disabled: an edit typed now would be replaced by the answer.
+            onTimeline ? h(RA.RecordTimeline, { ctx: ctx, model: m, name: rec.name, rev: apRev,
+              // a submit elsewhere numbered the draft: follow it to its number (the draft name is gone)
+              onRenamed: function (to) { nextTab = { key: m + "/" + to, tab: TIMELINE_TAB }; ctx.navigate("#/r/" + m + "/" + enc(to)); } }) :
             onHistory ? h(RA.RecordHistory, { ctx: ctx, model: m, name: rec.name, rev: apRev }) :
             h("fieldset", { className: "ap-form-fields", disabled: !!busy, "aria-busy": busy ? "true" : undefined },
               sectionEls),

@@ -182,6 +182,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, c *cal
 	}
 	a := &store.Attachment{Org: c.actor.Org, Model: model, Record: name, Filename: filename,
 		ContentType: files.SniffType(cr.head, filename), Size: size, SHA256: sum, CreatedBy: c.actor.ID}
+	a.RID, _ = store.RecordRID(ctx, s.DB, c.actor.Org, model, name) // the timeline's key (contract 0105 §2); "" until backfilled
 	s.blobMu.Lock()
 	// a delete of another row with the same bytes may have removed the blob between Put and here
 	f, err := s.Files.Open(c.actor.Org, sum)
@@ -205,6 +206,9 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, c *cal
 	if err := store.Audit(ctx, s.DB, a.Org, c.actor.ID, "attachment.added", model+"/"+name, filename,
 		map[string]any{"id": a.ID, "filename": filename, "size": size, "sha256": sum}); err != nil {
 		s.logf("attachments: audit %s: %v", a.ID, err)
+	}
+	if err := s.Engine.TimelineEvent(ctx, c.actor, model, name); err != nil { // contract 0105 §5
+		s.logf("attachments: timeline event %s: %v", a.ID, err)
 	}
 	writeJSON(w, http.StatusCreated, attachmentItem(a))
 }
@@ -341,6 +345,9 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, c *cal
 	if err := store.Audit(ctx, s.DB, row.Org, c.actor.ID, "attachment.deleted", row.Model+"/"+row.Record, row.Filename,
 		map[string]any{"id": row.ID, "filename": row.Filename, "size": row.Size, "sha256": row.SHA256}); err != nil {
 		s.logf("attachments: audit %s: %v", row.ID, err)
+	}
+	if err := s.Engine.TimelineEvent(ctx, c.actor, row.Model, row.Record); err != nil { // contract 0105 §5
+		s.logf("attachments: timeline event %s: %v", row.ID, err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

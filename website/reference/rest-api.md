@@ -100,6 +100,7 @@ a person; a `members:write` token gets 403 `scope_limited`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| GET | `/r/{model}/{name}/timeline` | `?limit=30&before=<cursor>` → `{data: [entry], next}`, newest first (contract 0105). Each entry is `{id, kind, at}` plus one payload by kind: `version` and `status` (the history item, fields hidden from you left out), `comment`, `approval` (`event` requested, approved or rejected), `attachment`, `notice` (your own notices about the record only, with `mail` when the kernel mailed you). A page can be shorter than `limit`, even empty, and still have `next`. A cursor of another record is 400. Live: the event stream sends `timeline {model, name}` when a comment or file changes, and `record` events carry `was` when a submit renamed the draft |
 | GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
 | POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour or 10 a minute per author, 5 an hour for the assistant's comments per organisation; deleting the comment or the record does not reset the count; `mention_busy` while another of your mention comments is still being sent: try again) |
 | PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
@@ -222,11 +223,20 @@ Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`
 
 ## Realtime
 
-`GET /events` is a Server-Sent Events stream (`?models=deal,lead` to filter), with a heartbeat every 15 s:
+`GET /events` is a Server-Sent Events stream (`?models=deal,lead` filters record and timeline events), with a heartbeat every 15 s.
+Each event goes only to callers who may see it: record and timeline events to readers of the record, `notice` to its
+recipient. A `timeline` event says only that a record's timeline changed (contract 0105); read it with
+`GET /r/{model}/{name}/timeline`.
 
 ```text
 event: record
 data: {"model":"deal","name":"DEAL-00012","op":"updated","docstatus":0}
+
+event: record
+data: {"model":"sales_invoice","name":"INV-2026-00047","op":"submitted","docstatus":1,"was":"DRAFT-9XVZD"}
+
+event: timeline
+data: {"model":"deal","name":"DEAL-00012"}
 
 event: changeset
 data: {"id":"cs_rzlzncahuf","status":"applied"}

@@ -403,4 +403,5 @@
   }
 
   RA.Comments = Comments;
+  RA.CommentBody = CommentBody; // the timeline draws comments the same way (timeline.js)
 })(window);

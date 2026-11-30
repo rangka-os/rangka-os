@@ -25,7 +25,7 @@ func (s *Server) eventAllow(ctx context.Context, a engine.Actor) func(store.Even
 		if ev.Type == "appearance" || ev.Type == "notice" { // only the person's own connections (contracts 0067 §6, 0066 §4.1)
 			return ev.ID != "" && strings.EqualFold(ev.ID, a.ID)
 		}
-		if ev.Type != "record" {
+		if ev.Type != "record" && ev.Type != "timeline" { // a timeline event is filtered as its record's (contract 0105 §5)
 			return true
 		}
 		if inScope != nil && !inScope(ev) {

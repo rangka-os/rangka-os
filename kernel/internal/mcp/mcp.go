@@ -264,7 +264,7 @@ var errUnknownTool = errors.New("unknown tool")
 // assistantTools are the tools the embedded assistant (auth Via ai) may call: read, and propose change sets
 // up to preview. Anything else, rangka_approve included, is a JSON-RPC error with data.code ai_forbidden.
 var assistantTools = map[string]bool{
-	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_dashboard": true,
+	"rangka_meta": true, "rangka_get_file": true, "rangka_query": true, "rangka_get_record": true, "rangka_record_versions": true, "rangka_record_timeline": true, "rangka_dashboard": true,
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
@@ -298,6 +298,8 @@ func tools() []any {
 			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows.", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_record_versions", "title": "Record history", "description": "Who changed a record, when, through what, and each field's old and new value, newest first (contract 0101). Fields hidden from the caller are left out. Page with before = the next of the previous answer.", "inputSchema": obj(map[string]any{
+			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
+		map[string]any{"name": "rangka_record_timeline", "title": "Record timeline", "description": "Everything that happened to a record, newest first, in one list (contract 0105): versions and status changes (fields hidden from the caller left out), comments, approval requests and decisions, attachments, and the caller's own notices about it. Each entry has kind (version, status, comment, approval, attachment, notice) and that payload. Page with before = the next of the previous answer; a page can hold fewer than limit entries and still have next.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_system_status", "title": "System status", "description": "Kernel version, capabilities (db, cache, queue, scheduler, realtime …), apps and counts.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -394,6 +396,8 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			return nil, err
 		}
 		return e.Versions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), before, iarg(args, "limit"))
+	case "rangka_record_timeline":
+		return e.Timeline(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.TimelineOpts{Limit: iarg(args, "limit"), Before: sarg(args, "before"), User: c.UserID})
 	case "rangka_dashboard":
 		d, _, err := e.Dashboard(ctx, c.Actor, sarg(args, "name"), iarg(args, "period"))
 		return d, err

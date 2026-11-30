@@ -27,6 +27,9 @@ type Notice struct {
 	Data     map[string]any `json:"-"`
 	At       time.Time      `json:"at"`
 	Read     bool           `json:"read"`
+	// RID is the incarnation of the record the notice is about (contract 0105 §2), "" when it names none; written on
+	// insert only, never sent to clients or the host
+	RID string `json:"-"`
 }
 
 // NewNoticeID is ntc_<random>.
@@ -46,9 +49,9 @@ func InsertNotice(ctx context.Context, q pg.Querier, org, eventID string, userID
 	if data == nil {
 		data = map[string]any{}
 	}
-	res, err := q.Query(ctx, `insert into rk_notices (id, org_id, event_id, user_id, kind, severity, title, text, link, data, at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (org_id, event_id, user_id) do nothing returning id`,
-		n.ID, org, eventID, userID, n.Kind, n.Severity, n.Title, n.Text, n.Link, pg.JSON{V: data}, n.At)
+	res, err := q.Query(ctx, `insert into rk_notices (id, org_id, event_id, user_id, kind, severity, title, text, link, data, at, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12, '')::uuid) on conflict (org_id, event_id, user_id) do nothing returning id`,
+		n.ID, org, eventID, userID, n.Kind, n.Severity, n.Title, n.Text, n.Link, pg.JSON{V: data}, n.At, n.RID)
 	if err != nil || len(res.Rows) == 0 {
 		return "", err
 	}

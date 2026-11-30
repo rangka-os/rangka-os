@@ -436,6 +436,26 @@ func (o *op) commentAuthorName(id string) string {
 	return commentName("", 0)
 }
 
+// commentNames reads the display names of the authors of rows in one query (by e-mail; "system" is Sistem).
+func (o *op) commentNames(rows []store.Comment) (map[string]string, error) {
+	emails := []string{}
+	for _, c := range rows {
+		emails = append(emails, strings.ToLower(c.Author))
+	}
+	names := map[string]string{"system": "Sistem"}
+	if len(emails) > 0 {
+		res, err := o.tx.Query(o.ctx, "select email, id, coalesce(full_name, '') from rk_users where email = any($1)", emails)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range res.Rows {
+			uid, _ := r[1].(int64)
+			names[strings.ToLower(str(r[0]))] = commentName(str(r[2]), uid)
+		}
+	}
+	return names, nil
+}
+
 // commentOut is a stored comment as the caller sees it.
 func (o *op) commentOut(c *store.Comment, names map[string]string) Comment {
 	name, ok := names[strings.ToLower(c.Author)]
@@ -474,20 +494,9 @@ func (e *Engine) ListComments(ctx context.Context, a Actor, model, name string, 
 		if err != nil {
 			return err
 		}
-		emails := []string{}
-		for _, c := range rows {
-			emails = append(emails, strings.ToLower(c.Author))
-		}
-		names := map[string]string{"system": "Sistem"}
-		if len(emails) > 0 {
-			res, err := o.tx.Query(o.ctx, "select email, id, coalesce(full_name, '') from rk_users where email = any($1)", emails)
-			if err != nil {
-				return err
-			}
-			for _, r := range res.Rows {
-				uid, _ := r[1].(int64)
-				names[strings.ToLower(str(r[0]))] = commentName(str(r[2]), uid)
-			}
+		names, err := o.commentNames(rows)
+		if err != nil {
+			return err
 		}
 		page = &CommentPage{Data: make([]Comment, 0, len(rows))}
 		for i := range rows {
@@ -546,6 +555,9 @@ func (e *Engine) AddComment(ctx context.Context, a Actor, model, name, body stri
 			return err
 		}
 		if err := o.commentNotices(m, name, c, notify); err != nil {
+			return err
+		}
+		if err := o.timelineEvent(m, rec); err != nil { // contract 0105 §5
 			return err
 		}
 		v := o.commentOut(c, nil)
@@ -607,6 +619,9 @@ func (e *Engine) EditComment(ctx context.Context, a Actor, model, name, id, body
 		if err := o.commentNotices(m, name, c, notify); err != nil {
 			return err
 		}
+		if err := o.timelineEvent(m, rec); err != nil { // contract 0105 §5
+			return err
+		}
 		v := o.commentOut(c, nil)
 		out = &v
 		return nil
@@ -618,7 +633,7 @@ func (e *Engine) EditComment(ctx context.Context, a Actor, model, name, id, body
 // owner. Deleting a tombstone again does nothing.
 func (e *Engine) DeleteComment(ctx context.Context, a Actor, model, name, id string) error {
 	return e.run(ctx, a, func(o *op) error {
-		m, _, err := o.commentRecord(model, name, true)
+		m, rec, err := o.commentRecord(model, name, true)
 		if err != nil {
 			return err
 		}
@@ -649,7 +664,10 @@ func (e *Engine) DeleteComment(ctx context.Context, a Actor, model, name, id str
 		if !(own && open) {
 			data["by_owner"], data["author"] = true, c.Author
 		}
-		return store.Audit(o.ctx, o.tx, a.Org, a.ID, "comment.deleted", m.Name+"/"+name, "comment "+c.ID+" deleted", data)
+		if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "comment.deleted", m.Name+"/"+name, "comment "+c.ID+" deleted", data); err != nil {
+			return err
+		}
+		return o.timelineEvent(m, rec) // contract 0105 §5
 	})
 }
 

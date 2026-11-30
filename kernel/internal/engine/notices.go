@@ -333,6 +333,9 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 			}
 		}
 		n := store.Notice{Kind: ev.Kind, Severity: ev.Severity, Title: ev.Title, Text: ev.Text, Link: ev.Link, Data: ev.Data, At: at}
+		if recModel != nil && !recModel.IsChild { // the record's incarnation: the timeline lists the notice there (contract 0105 §2)
+			n.RID = str(rec[store.RIDKey])
+		}
 		id, err := store.InsertNotice(o.ctx, o.tx, ev.Org, ev.ID, m.user, n)
 		if err != nil {
 			return sent, err

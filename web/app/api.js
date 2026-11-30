@@ -437,6 +437,14 @@
       return json("GET", wrec(model, name) + "/versions" + (q.length ? "?" + q.join("&") : ""));
     };
 
+    /* ----- record timeline (contract 0105 §4): newest first; before is the next of the previous page */
+    api.timeline = function (model, name, before, limit) {
+      var q = [];
+      if (before) q.push("before=" + enc(before));
+      if (limit) q.push("limit=" + enc(limit));
+      return json("GET", wrec(model, name) + "/timeline" + (q.length ? "?" + q.join("&") : ""));
+    };
+
     /* ----- attachments */
     api.attachments = function (model, name) {
       return json("GET", wrec(model, name) + "/attachments").then(function (r) { return r; }, function (e) {

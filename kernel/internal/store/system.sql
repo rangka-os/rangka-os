@@ -661,3 +661,16 @@ alter table rk_comments enable row level security;
 alter table rk_comments force row level security;
 drop policy if exists rk_org on rk_comments;
 create policy rk_org on rk_comments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+
+-- the record timeline (contract 0105): every source is read as one ordered index scan of a record incarnation (rid,
+-- r_<model>._rid), newest first. Approvals, attachments and notices get the uid on insert; rows from before it are
+-- read by name (approvals and attachments, from the record's creation on) or not at all (notices).
+create index if not exists rk_record_versions_rid_at_idx on rk_record_versions (org_id, rid, at desc, id desc);
+create index if not exists rk_comments_rid_at_idx on rk_comments (org_id, rid, created_at desc, seq desc);
+alter table rk_approvals add column if not exists rid uuid;
+create index if not exists rk_approvals_rid_idx on rk_approvals (org_id, rid, requested_at desc) where rid is not null;
+create index if not exists rk_approvals_rid_decided_idx on rk_approvals (org_id, rid, decided_at desc) where rid is not null and decided_at is not null;
+alter table rk_attachments add column if not exists rid uuid;
+create index if not exists rk_attachments_rid_idx on rk_attachments (org_id, rid, created_at desc) where rid is not null;
+alter table rk_notices add column if not exists rid uuid;
+create index if not exists rk_notices_rid_idx on rk_notices (org_id, user_id, rid, at desc) where rid is not null;

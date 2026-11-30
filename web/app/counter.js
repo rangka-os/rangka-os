@@ -13,7 +13,8 @@
  *     line.assignee: a link of the line to user, the staff who did the work, picked on a line the cashier opens (like its note);
  *     the sale's default staff is a checkout field. A line with its own staff is never merged with another.
  *     line.flag: a check of the line the cashier switches on a cart line (e.g. a promo's free gift); a flagged line is
- *     never merged with another. checkout [field | {field, filter}] (contract 0069 §1): fields of the document filled
+ *     never merged with another. line.hold (contract 0077 §3): a check of the line, the "Sajikan nanti" switch (not
+ *     "Tahan", which parks the bill): the kitchen keeps the line until the pass fires it; such a line is never merged. checkout [field | {field, filter}] (contract 0069 §1): fields of the document filled
  *     before paying (customer, promo, voucher code); they ride in the compute call, so the breakdown follows them.
  *   payments {table, method, amount, methods}: tender. Cash quick amounts (uang pas and round notes), QRIS full or part;
  *     change = cash given - (total - QRIS).
@@ -48,7 +49,7 @@
   function cartAdd(cart, item) {
     var out = (cart || []).map(function (l) { return Object.assign({}, l); });
     for (var i = 0; i < out.length; i++) {
-      if (out[i].item === item.item && !out[i].note && !out[i].flag && !out[i].assignee && !out[i].saved) { out[i].qty += 1; return out; }
+      if (out[i].item === item.item && !out[i].note && !out[i].flag && !out[i].hold && !out[i].assignee && !out[i].saved) { out[i].qty += 1; return out; }
     }
     out.push({ key: item.item + "#" + out.length + "#" + Date.now(), item: item.item, title: item.title, price: Number(item.price) || 0, qty: 1, note: "" });
     return out;
@@ -108,6 +109,7 @@
       if (doc.line.note && l.note) r[doc.line.note] = l.note;
       if (doc.line.flag && l.flag) r[doc.line.flag] = true;
       if (doc.line.assignee && l.assignee) r[doc.line.assignee] = l.assignee;
+      if (doc.line.hold && l.hold) r[doc.line.hold] = true;
       return r;
     });
     if (slots.payments && pay) {
@@ -567,10 +569,15 @@
     function computeBody() {
       if (!bill || !tbl) return saleBody(c, cart, null, shiftName, sets.document, customer, checkout);
       var body = saleBody(c, cart, null, shiftName, sets.document, customer, Object.assign({}, bill.kept || {}, checkout));
+      body[doc.lines] = RA.tables.billLines(doc, cart, body[doc.lines]);
       body[tbl.link] = bill.table;
       if (tbl.guests) body[tbl.guests] = bill.guests;
-      return body;
+      return Object.assign(body, bill.tables || {});
     }
+    /* the bill's own tables the counter does not edit (options a guest chose on the table QR, contract 0048 §1, by
+       line key): carried back as stored, writable fields only, on every preview and save, so the model prices the
+       lines the same way here as on the server */
+    function billTables(rec) { return RA.tables.billTables(ctx.meta.models || {}, doc.model, doc.lines, c.payments && c.payments.table, rec); }
     /* the checkout values a bill record stores (the order type the server gave it, a member picked earlier) */
     function billKept(rec) {
       var o = {};
@@ -703,7 +710,7 @@
       body[doc.lines] = RA.tables.billLines(doc, cart, body[doc.lines]);
       body[tbl.link] = bill.table;
       if (tbl.guests) body[tbl.guests] = bill.guests;
-      return Object.assign(body, extra || {});
+      return Object.assign(body, bill.tables || {}, extra || {});
     }
     function billErr(e) {
       if (e && e.status === 409) return "Tagihan ini sudah diubah di perangkat lain. Buka lagi dari peta meja.";
@@ -723,7 +730,7 @@
       }
       return r0.then(function (r) {
         var rec = r && r.record ? r.record : r;
-        setBill(Object.assign({}, bill, { name: rec.name, rev: Number(rec.rev) || 0, asked: !!rec[tbl.bill], kept: billKept(rec) }));
+        setBill(Object.assign({}, bill, { name: rec.name, rev: Number(rec.rev) || 0, asked: !!rec[tbl.bill], kept: billKept(rec), tables: billTables(rec) }));
         setCart(RA.tables.cartFromBill(doc, rec));
         return rec;
       });
@@ -760,7 +767,7 @@
         var rec = r && r.data && r.data[0];
         if (!rec) throw new Error("Tagihan tidak ditemukan");
         billKey.current = null;
-        setBill({ table: x.name, title: x.title, guests: Number(rec[tbl.guests]) || 1, name: rec.name, rev: Number(rec.rev) || 0, asked: !!rec[tbl.bill], kept: billKept(rec) });
+        setBill({ table: x.name, title: x.title, guests: Number(rec[tbl.guests]) || 1, name: rec.name, rev: Number(rec.rev) || 0, asked: !!rec[tbl.bill], kept: billKept(rec), tables: billTables(rec) });
         setCart(RA.tables.cartFromBill(doc, rec)); setCustomer(rec[c.customer.field] || ""); setTmode(null);
       }, function (e) { setErr(errText(e)); }).then(function () { setBusy(false); });
     }
@@ -1092,6 +1099,9 @@
     var lineMeta = doc.line && ((ctx.meta.models || {})[((docMeta.fields || []).filter(function (f) { return f.name === doc.lines; })[0] || {}).of] || {});
     var assigneeField = doc.line && doc.line.assignee ? ((lineMeta.fields || []).filter(function (f) { return f.name === doc.line.assignee; })[0] || { name: doc.line.assignee, type: "link", to: "user" }) : null;
     var flagField = doc.line && doc.line.flag ? ((lineMeta.fields || []).filter(function (f) { return f.name === doc.line.flag; })[0] || { name: doc.line.flag }) : null;
+    // the hold switch only where its field applies (depends_on: a shop without a kitchen never sees it)
+    var holdField = doc.line && doc.line.hold ? (lineMeta.fields || []).filter(function (f) { return f.name === doc.line.hold; })[0] : null;
+    var holdOn = !!holdField && fieldShown(holdField, {});
     function amountView(l, i) {
       var plainAmt = Math.round(l.qty * l.price), modelAmt = fresh ? lineAmount(doc, fresh.rec, i) : null;
       if (modelAmt === null || modelAmt === plainAmt) return h("span", { className: "ap-counter-amt" }, rp(plainAmt));
@@ -1102,7 +1112,8 @@
       return h("li", { key: l.key },
         h("div", { className: "ap-counter-line" },
           h("button", { type: "button", className: "ap-counter-line-t", onClick: function () { setNoteLine(noteLine === i ? null : i); } }, l.title,
-            l.note ? h("small", null, l.note) : doc.line && (doc.line.note || doc.line.flag || doc.line.assignee) ? h("small", { className: "ap-counter-addnote" }, doc.line.note ? "+ catatan" : "+ pilihan") : null,
+            l.hold ? h("small", { className: "ap-counter-later" }, "Sajikan nanti") : null,
+            l.note ? h("small", null, l.note) : doc.line && (doc.line.note || doc.line.flag || doc.line.hold || doc.line.assignee) ? h("small", { className: "ap-counter-addnote" }, doc.line.note ? "+ catatan" : "+ pilihan") : null,
             h("small", { className: "ap-counter-unit" }, rp(l.price))),
           h("div", { className: "ap-counter-qty" },
             h("button", { type: "button", "aria-label": "Kurangi " + l.title, onClick: function () { setLine(i, { qty: l.qty - 1 }); } }, "−"),
@@ -1113,6 +1124,9 @@
         // the switch shows on a line the cashier opened (tap its name, like the note) or one already switched on
         flagField && (l.flag || noteLine === i) ? h("button", { type: "button", className: "ap-counter-flag", "aria-pressed": l.flag ? "true" : "false",
           onClick: function () { setLine(i, { flag: !l.flag }); } }, h(R.Icon, { name: l.flag ? "check" : "add" }), L(flagField.label) || flagField.name) : null,
+        // contract 0077 §3: hold the line at the kitchen until the pass fires it (dessert later, mains after starters)
+        holdOn && (l.hold || noteLine === i) ? h("button", { type: "button", className: "ap-counter-flag", "aria-pressed": l.hold ? "true" : "false",
+          onClick: function () { setLine(i, { hold: !l.hold }); } }, h(R.Icon, { name: l.hold ? "check" : "add" }), "Sajikan nanti, dilepas dari Penyerahan") : null,
         // the staff of the line: shown on a line the cashier opened or one that already has its own staff
         assigneeField && (l.assignee || noteLine === i) ? h("div", { className: "ap-work-fields ap-counter-assignee" }, h(RA.FieldEditor, { ctx: ctx, model: lineMeta.name || doc.model, field: assigneeField, rec: { [assigneeField.name]: l.assignee || "" }, readOnly: !!jobRef.current,
           onChange: function (n, v) { setLine(i, { assignee: v || "" }); } })) : null,

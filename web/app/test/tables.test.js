@@ -53,7 +53,10 @@ test("ageLabel and clockLabel", () => {
 test("cartFromBill keeps the bill's line keys; billLines adds them to a body", () => {
   const doc = { lines: "items", line: { item: "item", qty: "qty", price: "rate", note: "note" } };
   const cart = T.cartFromBill(doc, { items: [{ line_key: "a1", item: "M1", description: "Kopi", qty: 2, rate: 18000, note: "" }] });
-  assert.deepStrictEqual(plain(cart), [{ key: "a1", item: "M1", title: "Kopi", price: 18000, qty: 2, note: "", assignee: "", saved: true }]);
+  assert.deepStrictEqual(plain(cart), [{ key: "a1", item: "M1", title: "Kopi", price: 18000, qty: 2, note: "", hold: false, assignee: "", saved: true }]);
+  // contract 0077 §3: a held line stays held when the bill is opened again
+  const held = T.cartFromBill(Object.assign({}, doc, { line: Object.assign({ hold: "hold" }, doc.line) }), { items: [{ line_key: "b1", item: "M2", qty: 1, hold: true }] });
+  assert.strictEqual(held[0].hold, true);
   assert.deepStrictEqual(plain(T.billLines(doc, cart, [{ item: "M1", qty: 2 }])), [{ line_key: "a1", item: "M1", qty: 2 }]);
 });
 
@@ -61,4 +64,17 @@ test("cartFromBill keeps a line's staff (line.assignee) so saving the bill again
   const doc = { lines: "items", line: { item: "item", qty: "qty", price: "rate", note: "note", assignee: "staff" } };
   const cart = T.cartFromBill(doc, { items: [{ line_key: "a1", item: "S1", description: "Potong", qty: 1, rate: 50000, staff: "budi@example.com" }] });
   assert.strictEqual(cart[0].assignee, "budi@example.com");
+});
+
+test("billTables: a bill's option rows travel back with their writable fields only; lines and payments never do", () => {
+  const models = {
+    pos_sale: { fields: [{ name: "options", type: "table", of: "pos_sale_option" }, { name: "items", type: "table", of: "pos_sale_item" },
+      { name: "payments", type: "table", of: "pos_payment" }, { name: "sent_to_kitchen", type: "json" }] },
+    pos_sale_option: { fields: [{ name: "line", type: "data" }, { name: "option", type: "link" }, { name: "label", type: "data", compute: "option.label" },
+      { name: "price_delta", type: "currency", compute: "option.price_delta" }] },
+  };
+  const rec = { options: [{ name: "ROW-1", idx: 1, line: "SO-1:L1", option: "OPT-SHOT", label: "Extra shot", price_delta: 6000 }],
+    items: [{ item: "KOPI" }], payments: [{ method: "cash" }], sent_to_kitchen: [{ key: "SO-1:L1" }] };
+  assert.deepStrictEqual(plain(T.billTables(models, "pos_sale", "items", "payments", rec)), { options: [{ line: "SO-1:L1", option: "OPT-SHOT" }] });
+  assert.deepStrictEqual(plain(T.billTables(models, "pos_sale", "items", "payments", {})), { options: [] });
 });

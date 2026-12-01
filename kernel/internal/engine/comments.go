@@ -343,7 +343,7 @@ func (o *op) mentionRate(adding int, assistant bool) error {
 		return nil
 	}
 	org, now := o.actor.Org, o.e.Now()
-	busy := &StatusError{429, "mention_busy", "Komentar dengan sebutan sebelumnya masih dikirim. Coba kirim lagi sebentar lagi."}
+	busy := &StatusError{Status: 429, Code: "mention_busy", Msg: "Komentar dengan sebutan sebelumnya masih dikirim. Coba kirim lagi sebentar lagi."}
 	if assistant {
 		if ok, err := store.TryLockMentionRate(o.ctx, o.tx, org, ""); err != nil {
 			return err
@@ -355,7 +355,7 @@ func (o *op) mentionRate(adding int, assistant bool) error {
 			return err
 		}
 		if n+int64(adding) > CommentAssistantMentionsPerHour {
-			return &StatusError{429, "mention_rate", fmt.Sprintf("Asisten sudah menyebut %d orang dalam satu jam terakhir. Sebut orangnya sendiri di aplikasi.", n)}
+			return &StatusError{Status: 429, Code: "mention_rate", Msg: fmt.Sprintf("Asisten sudah menyebut %d orang dalam satu jam terakhir. Sebut orangnya sendiri di aplikasi.", n)}
 		}
 	}
 	author := strings.ToLower(o.actor.ID)
@@ -369,14 +369,14 @@ func (o *op) mentionRate(adding int, assistant bool) error {
 		return err
 	}
 	if n+int64(adding) > CommentMentionsPerHour {
-		return &StatusError{429, "mention_rate", fmt.Sprintf("Kamu sudah menyebut %d orang dalam satu jam terakhir. Coba lagi nanti.", n)}
+		return &StatusError{Status: 429, Code: "mention_rate", Msg: fmt.Sprintf("Kamu sudah menyebut %d orang dalam satu jam terakhir. Coba lagi nanti.", n)}
 	}
 	m, err := store.MentionSendsSince(o.ctx, o.tx, org, author, now.UTC().Truncate(time.Minute))
 	if err != nil {
 		return err
 	}
 	if m+int64(adding) > CommentMentionsPerMinute {
-		return &StatusError{429, "mention_rate", fmt.Sprintf("Kamu sudah menyebut %d orang dalam semenit ini. Tunggu sebentar, lalu kirim lagi.", m)}
+		return &StatusError{Status: 429, Code: "mention_rate", Msg: fmt.Sprintf("Kamu sudah menyebut %d orang dalam semenit ini. Tunggu sebentar, lalu kirim lagi.", m)}
 	}
 	return nil
 }
@@ -591,7 +591,7 @@ func (e *Engine) EditComment(ctx context.Context, a Actor, model, name, id, body
 			return conflict("deleted", "Komentar ini sudah dihapus.")
 		}
 		if !strings.EqualFold(c.Author, a.ID) || a.System {
-			return &StatusError{403, "not_author", "Hanya penulisnya yang bisa mengubah komentar ini."}
+			return &StatusError{Status: 403, Code: "not_author", Msg: "Hanya penulisnya yang bisa mengubah komentar ini."}
 		}
 		if o.e.Now().Sub(c.CreatedAt) >= CommentEditWindow {
 			return conflict("edit_window_passed", "Komentar hanya bisa diubah dalam 15 menit setelah dikirim.")
@@ -655,7 +655,7 @@ func (e *Engine) DeleteComment(ctx context.Context, a Actor, model, name, id str
 		case own:
 			return conflict("edit_window_passed", "Komentar hanya bisa dihapus dalam 15 menit setelah dikirim.")
 		default:
-			return &StatusError{403, "not_author", "Hanya penulisnya atau pemilik yang bisa menghapus komentar ini."}
+			return &StatusError{Status: 403, Code: "not_author", Msg: "Hanya penulisnya atau pemilik yang bisa menghapus komentar ini."}
 		}
 		if err := store.TombstoneComment(o.ctx, o.tx, a.Org, c.ID, strings.ToLower(a.ID), o.e.Now().UTC()); err != nil {
 			return err

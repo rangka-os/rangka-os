@@ -532,6 +532,10 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 		}
 		return cs, false, &Error{409, "invalid", "the change set has validation errors", cs}
 	}
+	// contract 0107 §8: no record may be left without a state (counted in every org; again at apply)
+	if err := s.workflowInUse(ctx, reg); err != nil {
+		return nil, false, err
+	}
 	live, err := store.Introspect(ctx, s.DB)
 	if err != nil {
 		return nil, false, err
@@ -877,6 +881,10 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 			return nil, err
 		}
 		return cs, &Error{409, "invalid", "the change no longer validates against the current metadata", cs}
+	}
+	// records written since the preview may sit in a state the change removes (contract 0107 §8)
+	if err := s.workflowInUse(ctx, after); err != nil {
+		return nil, err
 	}
 	live := s.live()
 	// a features.rk op proposed before plans were pinned (pinPlans) carries no base: if the file exists it may hold
@@ -1245,6 +1253,11 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	if risk == "high" && !hasRole(a, "owner") {
 		return nil, &Error{403, "owner_required", "reverting a high-risk change set needs the owner", nil}
 	}
+	// the restored workflows may strand records as a change set would (contract 0107 §8): a state the change set added
+	// that records have entered, a docstatus edit taken back under records in that state
+	if err := s.revertWorkflowInUse(ctx, cs); err != nil {
+		return nil, err
+	}
 	if err := s.write(live, cs.previous); err != nil {
 		return nil, err
 	}
@@ -1260,6 +1273,31 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, current["config.rk"], prev)
 	}
 	return cs, nil
+}
+
+// revertWorkflowInUse runs the workflow in-use check on the registry the revert would load.
+func (s *Service) revertWorkflowInUse(ctx context.Context, cs *ChangeSet) error {
+	if s.DB == nil {
+		return nil
+	}
+	back := &ChangeSet{Org: cs.Org}
+	for p, c := range cs.previous {
+		if c == nil {
+			back.Ops = append(back.Ops, Op{Op: "delete", Path: p})
+		} else {
+			back.Ops = append(back.Ops, Op{Op: "replace", Path: p, Content: *c})
+		}
+	}
+	sort.Slice(back.Ops, func(i, j int) bool { return back.Ops[i].Path < back.Ops[j].Path })
+	v, after, _, cleanup, err := s.check(back)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if len(v.Errors) > 0 { // the restore no longer validates: the reload refuses it on its own
+		return nil
+	}
+	return s.workflowInUse(ctx, after)
 }
 
 // notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site

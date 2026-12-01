@@ -150,11 +150,11 @@ func postDeclaredMoves(h *HookCtx, sp *stockSpec) (map[string]any, error) {
 				sc.extra = map[string]any{"doc": map[string]any(rec), "line": row}
 				v, err := sc.eval(ru.cond)
 				if err != nil {
-					return nil, &StatusError{422, "stock_if", fmt.Sprintf("stock.moves[%d].if of %s: %v", i, h.Model.Name, err)}
+					return nil, &StatusError{Status: 422, Code: "stock_if", Msg: fmt.Sprintf("stock.moves[%d].if of %s: %v", i, h.Model.Name, err)}
 				}
 				b, ok := v.(bool)
 				if !ok {
-					return nil, &StatusError{422, "stock_if", fmt.Sprintf("stock.moves[%d].if of %s must be true or false, got %v", i, h.Model.Name, v)}
+					return nil, &StatusError{Status: 422, Code: "stock_if", Msg: fmt.Sprintf("stock.moves[%d].if of %s must be true or false, got %v", i, h.Model.Name, v)}
 				}
 				if !b {
 					continue

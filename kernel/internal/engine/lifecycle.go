@@ -484,6 +484,8 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
 	}
+	// contract 0107 §2: the workflow field as sent, read before read_only and hidden fields are dropped
+	wfSent := workflowSent(m, input)
 	if opts.client { // contract 0027: a client (form, import) does not set a field hidden from it
 		input = o.e.dropHiddenIn(o.registry(), o.actor, m, input)
 	}
@@ -491,6 +493,7 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
+	workflowFillInitial(m, rec)
 	// the device write's own document of a naming_on: device model (contract 0058 §10): its money is the device's
 	// and its rule failures go to head office
 	paid := own && m.NamingOn == "device" && deviceWriteFor(o.ctx, m.Name) != nil
@@ -502,6 +505,13 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 		if err := o.authorize(m, "create", rec); err != nil {
 			return nil, err
 		}
+	}
+	// after the grant, so a caller who may not create learns nothing from the field lock (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, workflowInitial(m), true, false); err != nil {
+		return nil, err
+	}
+	if err := o.workflowCreateGate(m, rec); err != nil {
+		return nil, err
 	}
 	if err := o.deviceLinks(m, rec); err != nil {
 		return nil, err
@@ -673,6 +683,8 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err != nil {
 		return nil, err
 	}
+	// contract 0107 §2: the workflow field as sent, read before keepHidden restores a hidden field
+	wfSent := workflowSent(m, patch)
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
 		patch = o.e.keepHiddenIn(o.registry(), o.actor, m, patch, cur)
 	}
@@ -686,20 +698,34 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 			return nil, err
 		}
 	}
+	// after the grant and the row scope, so the answer cannot tell an outsider the stored state (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, str(cur[workflowField(m)]), false, guard); err != nil {
+		return nil, err
+	}
 	if o.expect != nil {
 		if err := o.checkExpect(m, cur); err != nil {
 			return nil, err
 		}
 		o.expect = nil // flows the update starts write without the precondition
 	}
-	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 {
+	// a submitted record stays immutable, unless its workflow state leaves fields editable (contract 0107 §4)
+	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 && !o.workflowSubmittedSave(m, cur) {
 		return nil, conflict("immutable", "Dokumen yang sudah diajukan tidak bisa diubah; batalkan lalu ubah (amend)")
 	}
 	rec, issues := o.e.normalizeIn(o.registry(), m, patch, cur, guard)
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
+	if err := o.workflowSaveGate(m, cur, rec); err != nil {
+		return nil, err
+	}
 	o.prepare(m, rec, false)
+	// a submitted workflow state's editable fields may not move money through a recompute (contract 0107 §4)
+	if m.Workflow != nil && m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
+		if err := o.sensitiveMoved(m, m.WorkflowState(str(cur[m.Workflow.Field])), cur, rec); err != nil {
+			return nil, err
+		}
+	}
 	if authorize { // write must also hold after the patch (no handing a record to someone else)
 		if err := o.authorize(m, "write", o.e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err
@@ -735,6 +761,7 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.inTransition = false // a transition's own write is done: what the save starts writes under the usual gates
 	o.version(m, "updated", cur, rec)
 	if err := o.voidApprovals(m.Name, name, ""); err != nil {
 		return nil, err
@@ -888,11 +915,20 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.authorize(m, "submit", e.Output(m, copyRecord(rec))); err != nil {
-		return nil, err
+	// a workflow transition entering a submitted state (contract 0107 §3): its state and values are in the record
+	// submit checks, holds and writes; the transition checked the submit grant and the write row scope
+	// (transitionGrants), so they are not checked again here
+	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "submit")
 	}
-	if err := o.guard(m, rec, "submit"); err != nil {
-		return nil, err
+	if orig == nil {
+		if err := o.authorize(m, "submit", e.Output(m, copyRecord(rec))); err != nil {
+			return nil, err
+		}
+		if err := o.guard(m, rec, "submit"); err != nil {
+			return nil, err
+		}
 	}
 	if toInt(rec["docstatus"]) != 0 {
 		return nil, conflict("not_draft", "Hanya draf yang bisa diajukan")
@@ -903,6 +939,10 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		}
 	}
 	stored := cloneRecord(rec) // snapshot and approval when: read the stored record (0007 §2, §3)
+	before := stored           // the history and flows: the record as it was before this write
+	if orig != nil {
+		before = orig
+	}
 	paid := own && m.NamingOn == "device" && deviceWriteFor(o.ctx, m.Name) != nil
 	if dw := deviceWriteFor(o.ctx, m.Name); paid {
 		// the device's money stays binding at submit (contract 0058 §10): what it sent with this write, checked
@@ -934,12 +974,14 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		v.NeedsForce = true
 		return nil, v
 	}
-	pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+	if orig == nil { // a transition asked for the submit policies itself, as its own requests (0107 §3 step 6)
+		pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+		}
 	}
 	newName := name
 	if strings.HasPrefix(name, "DRAFT-") {
@@ -956,7 +998,7 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
-	o.version(m, "submitted", stored, rec) // the record keeps its _rid: its history follows the new name
+	o.version(m, "submitted", before, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
 		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
@@ -993,7 +1035,7 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := o.automations(m, rec, rec, "submitted"); err != nil {
 		return nil, err
 	}
-	if _, err := o.recordFlows(m, stored, rec, "submitted"); err != nil {
+	if _, err := o.recordFlows(m, before, rec, "submitted"); err != nil {
 		return nil, err
 	}
 	return &Result{Record: e.Output(m, rec), Warnings: warns}, nil
@@ -1068,11 +1110,18 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.authorize(m, "cancel", e.Output(m, copyRecord(rec))); err != nil {
-		return nil, err
+	// a workflow transition entering a cancelled state (contract 0107 §3), as in submit
+	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "cancel")
 	}
-	if err := o.guard(m, rec, "cancel"); err != nil {
-		return nil, err
+	if orig == nil {
+		if err := o.authorize(m, "cancel", e.Output(m, copyRecord(rec))); err != nil {
+			return nil, err
+		}
+		if err := o.guard(m, rec, "cancel"); err != nil {
+			return nil, err
+		}
 	}
 	if toInt(rec["docstatus"]) != 1 {
 		return nil, conflict("not_submitted", "Hanya dokumen yang sudah diajukan yang bisa dibatalkan")
@@ -1085,14 +1134,19 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if errs, warns := o.cancelRules(m, rec); len(errs) > 0 {
 		return nil, validation(errs, warns)
 	}
-	pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+	if orig == nil { // as in submit: a transition asked for the cancel policies itself
+		pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+		}
 	}
 	before := copyRecord(rec)
+	if orig != nil {
+		before = orig
+	}
 	rec["docstatus"] = int64(2)
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, err
@@ -1179,6 +1233,9 @@ func (o *op) amend(model, name string) (*Result, error) {
 		}
 	}
 	rec["name"], rec["docstatus"], rec["amended_from"] = "DRAFT-"+store.RandomName(5), int64(0), name
+	if w := m.Workflow; w != nil { // the amendment is a new draft in the workflow's initial state (contract 0107 §3)
+		rec[w.Field] = w.Initial
+	}
 	rec["created_by"] = a.ID
 	o.prepare(m, rec, false)
 	// a unique value the cancelled original still holds (the index covers cancelled rows) is a validation error,

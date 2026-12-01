@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# on: submit and on: cancel approvals, and transitions into a submitted and a cancelled state
+name: wf_approval_overlap
+label: {id: wf_approval_overlap}
+is_submittable: true
+approvals:
+  - {name: setuju_submit, on: submit, approvers: [manager]}
+  - {name: setuju_batal, on: cancel, approvers: [manager]}
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+      - {value: c, label: {id: C}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+    - {name: c, label: C, docstatus: 2}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [b], to: c, roles: [staff]}

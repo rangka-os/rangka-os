@@ -122,3 +122,27 @@ test("historyView: an empty page with next offers more, never the empty state", 
   assert.strictEqual(A.historyView([], "17613"), "more");
   assert.strictEqual(A.historyView([{ id: "1" }], "1"), "list");
 });
+
+const WF_MODELS = {
+  bayar: {
+    fields: [{ name: "state", type: "select", options: [] }],
+    workflow: {
+      field: "state", initial: "draft",
+      states: [{ name: "draft", label: { id: "Draf" } }, { name: "diperiksa", label: { id: "Diperiksa" } }],
+      transitions: [{ name: "ajukan", label: { id: "Ajukan" }, from: ["draft"], to: "diperiksa" }]
+    }
+  }
+};
+
+test("transitioned: the verb, and the entry reads <transisi>: <dari> → <ke> with labels from meta", () => {
+  assert.strictEqual(A.historyAction("transitioned"), "memindahkan tahap");
+  const v = { op: "transitioned", transition: { name: "ajukan", label: "ajukan", from: "draft", from_label: "draft", to: "diperiksa", to_label: "diperiksa" }, fields: [] };
+  assert.strictEqual(A.historyEntries(v, WF_MODELS, "bayar").transition, "Ajukan: Draf → Diperiksa");
+});
+
+test("transitioned: without meta for a state the server's labels, then the names, stand in", () => {
+  const v = { op: "transitioned", transition: { name: "lunas", label: "Lunas", from: "a", from_label: "Tahap A", to: "b", to_label: "b" } };
+  assert.strictEqual(A.historyEntries(v, WF_MODELS, "bayar").transition, "Lunas: Tahap A → b");
+  assert.strictEqual(A.historyEntries({ op: "transitioned", fields: [] }, WF_MODELS, "bayar").transition, undefined, "hidden: no entry");
+  assert.strictEqual(A.historyEntries({ op: "updated", fields: [] }, WF_MODELS, "bayar").transition, undefined);
+});

@@ -1,6 +1,6 @@
 /* Rangka end-user app: field editors and the child-table grid for the form view (form.js loads after this file).
  *
- * RangkaApp.FieldEditor({ctx, model, field, rec, readOnly, error, hint, onChange(name, value)}) renders one field by type:
+ * RangkaApp.FieldEditor({ctx, model, field, rec, readOnly, lockNote, error, hint, onChange(name, value)}) renders one field by type:
  *   link      LinkInput: R.LinkField fed by a debounced GET /api/v1/r/<to>?q=…&limit=20; picked records go into ctx.cache
  *   date      R.DatePicker (presets relative to `relative_to`)
  *   select    R.Select; check: R.Checkbox; text: R.Textarea
@@ -425,7 +425,8 @@
               h("a", { className: "ap-work-link", href: RA.mapsUrl(v), target: "_blank", rel: "noopener" }, "Buka di peta"),
               h("span", { className: "ap-geo" }, fieldText(ctx, f, v)))));
       }
-      return h("div", { className: "rk-field" }, h("label", null, label), h("div", { className: cx("pv-ro", numeric(f) && "num") }, fieldText(ctx, f, v)));
+      return h("div", { className: "rk-field" }, h("label", null, label), h("div", { className: cx("pv-ro", numeric(f) && "num") }, fieldText(ctx, f, v)),
+        p.lockNote ? h("span", { className: "rk-field-hint ap-lock-note" }, h(R.Icon, { name: "lock" }), p.lockNote) : null);
     }
     var hint = p.error ? undefined : p.hint;
     switch (f.type) {

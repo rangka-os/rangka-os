@@ -342,6 +342,18 @@
         return { record: r.body, approval: null };
       });
     };
+    /** GET …/transitions (contract 0107 §6) → [{name, label, to, fields, require, held, primary}]: what the caller may
+     *  run on this record now. */
+    api.transitions = function (model, name) { return json("GET", wrec(model, name) + "/transitions").then(function (r) { return Array.isArray(r) ? r : (r && r.data) || []; }); };
+    /** POST …/transition {transition, values} → {record, approval}: a 202 {approval, approvals, record} means the
+     *  transition waits for approval. 409 state_changed, 403 state_locked / transition_forbidden, 422 transition_condition /
+     *  field_not_allowed / unknown_transition reject as ApiError. */
+    api.transition = function (model, name, transition, values) {
+      return call("POST", wrec(model, name) + "/transition", { transition: transition, values: values || {} }).then(function (r) {
+        if (r.status === 202) return { record: r.body && r.body.record, approval: (r.body && r.body.approval) || null };
+        return { record: r.body, approval: null };
+      });
+    };
     /** POST /r/{model}/submit {names, force} (Kernel v0 additions, Nov 2026) → {results: [{name, status, new_name |
      *  approval | error}], submitted, held, failed}: each draft on its own, one refusal does not stop the others. */
     api.submitMany = function (model, names, force) { return json("POST", wrec(model) + "/submit", { names: names, force: !!force }); };
@@ -555,7 +567,7 @@
     /* ----- preview mode: reads go to /preview/{id}, every write is refused */
     api.setPreview = function (id) { previewing = id || null; };
     api.previewId = function () { return previewing; };
-    [ "create", "update", "remove", "submit", "submitMany", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
+    [ "create", "update", "remove", "submit", "submitMany", "transition", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
       "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {

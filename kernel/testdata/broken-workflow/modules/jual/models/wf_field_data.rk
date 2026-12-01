@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# field is a data field, not a select
+name: wf_field_data
+label: {id: wf_field_data}
+is_submittable: true
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - {name: state, type: data, label: {id: Tahap}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+    - {name: c, label: C, docstatus: 2}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [b], to: c, roles: [staff]}

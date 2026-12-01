@@ -268,7 +268,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_transitions": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -326,6 +326,12 @@ func tools() []any {
 		map[string]any{"name": "rangka_skill_file", "title": "Read a skill file", "description": "One file of a skill (a reference), by its path inside the skill.", "inputSchema": obj(map[string]any{"name": strp("skill name"), "path": strp("path inside the skill, e.g. references/apps.md")}, "name", "path"), "annotations": ro},
 		map[string]any{"name": "rangka_approve", "title": "Approve or reject", "description": "Decide an approval request. Needs a person (browser session): agent and API-token callers get human_required. A reject needs a reason.",
 			"inputSchema": obj(map[string]any{"id": strp("approval id (apr_…)"), "decision": map[string]any{"enum": []string{"approve", "reject"}}, "reason": strp("why (required for reject)")}, "id", "decision"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
+		map[string]any{"name": "rangka_transitions", "title": "Transitions of a record", "description": "The workflow transitions the caller may run on a record now (contract 0107): name, label, to, fields the transition may set, require (fields that must be filled), and held (it waits for approval). Needs read permission on the record.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
+		map[string]any{"name": "rangka_transition", "title": "Run a transition", "description": "Move a record along its workflow (contract 0107): the same checks as the button in the app (state, role, condition, fields, grants). Answers the record, or held: true with the approval request when the transition waits for approval. Needs a person's grants; the embedded assistant cannot call it.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "transition": strp("transition name, from rangka_transitions"),
+				"values": map[string]any{"type": "object", "description": "fields to set, only those the transition lists in fields"}}, "model", "name", "transition"),
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
 	}
 }
@@ -476,6 +482,33 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return e.ListComments(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), 50, sarg(args, "before"))
 	case "rangka_comment_add":
 		return e.AddComment(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "body"), engine.CommentOpts{Assistant: c.Change.Assistant})
+	case "rangka_transitions":
+		list, err := e.Transitions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"data": list}, nil
+	case "rangka_transition":
+		values, isObject := args["values"].(map[string]any)
+		if v, sent := args["values"]; sent && v != nil && !isObject { // as REST answers it
+			return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "values must be an object of field: value"}
+		}
+		res, err := e.Transition(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "transition"), values)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{"record": res.Record, "held": len(res.Held) > 0}
+		if len(res.Warnings) > 0 {
+			out["warnings"] = res.Warnings
+		}
+		if len(res.Held) > 0 {
+			items := make([]map[string]any, 0, len(res.Held))
+			for i := range res.Held {
+				items = append(items, approvalItem(c.Actor, &res.Held[i]))
+			}
+			out["approvals"] = items
+		}
+		return out, nil
 	case "rangka_approve":
 		var d *engine.Decision
 		var err error

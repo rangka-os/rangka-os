@@ -43,6 +43,228 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_child", "set_once is for fields of the document itself; a table row can be removed and added again")
     elif f.get("type") in SET_ONCE_EMPTY_IS_VALUE:
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
+def workflow_sensitive(model, fields, visible=None):
+    """Contract 0107 §4: the money and stock field names of a model (workflow_sensitive.go WorkflowSensitiveIn).
+    A table whose row model is not in visible counts as sensitive."""
+    out = {n for n, f in fields.items() if sensitive_field(f)}
+    st = model.get("stock")
+    if isinstance(st, dict):
+        def mark(n):
+            if n in fields:
+                out.add(n)
+
+        for k in ("date", "cogs_total"):
+            if isinstance(st.get(k), str):
+                mark(st[k])
+        for r in st.get("moves", []) if isinstance(st.get("moves"), list) else []:
+            if not isinstance(r, dict):
+                continue
+            lines = r.get("lines") if isinstance(r.get("lines"), str) else ""
+            mark(lines)
+
+            def read(s, row):
+                if s.startswith("line.") or (row and lines):
+                    mark(lines)
+                else:
+                    mark(s)
+
+            for k in ("in", "out"):
+                if isinstance(r.get(k), str):
+                    read(r[k], False)
+            read(r["item"] if isinstance(r.get("item"), str) else "item", True)
+            for k in ("qty", "cogs", "serials"):
+                if isinstance(r.get(k), str):
+                    read(r[k], True)
+            lot = r.get("lot")
+            if isinstance(lot, dict):
+                for k in ("no", "expiry", "made", "pick"):
+                    if isinstance(lot.get(k), str):
+                        read(lot[k], True)
+            c = r.get("cost")
+            if isinstance(c, dict):
+                for k in ("unit", "amount", "split"):
+                    if isinstance(c.get(k), str):
+                        read(c[k], True)
+                if isinstance(c.get("source"), str):
+                    read(c["source"], False)
+    for n, f in fields.items():
+        if f.get("type") != "table" or n in out:
+            continue
+        cm = (visible or {}).get(f.get("of"))
+        if cm is None or any(sensitive_field(cf) for cf in cm[2].get("fields", []) if isinstance(cf, dict)):
+            out.add(n)
+    # the reverse closure never adds the workflow field: a transition changes it (engine transitionNarrow)
+    wf = model.get("workflow")
+    wf_field = wf.get("field") if isinstance(wf, dict) and isinstance(wf.get("field"), str) else ""
+    changed = True
+    while changed:
+        changed = False
+        for n in sorted(fields):
+            c = fields[n].get("compute")
+            if not isinstance(c, str):
+                continue
+            refs = idents(c)
+            if n not in out and any(kind == "ref" and head in out for kind, head, _ in refs):
+                out.add(n)
+                changed = True
+            if n not in out:
+                continue
+            # a field a money or stock compute reads moves the money when it changes
+            for kind, head, _ in refs:
+                if kind == "ref" and head in fields and head not in out and head != wf_field:
+                    out.add(head)
+                    changed = True
+    return out
+
+
+def check_workflow(rep, p, m, fields, visible=None):
+    """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
+    wf = m.get("workflow")
+    if not isinstance(wf, dict):
+        return
+    if m.get("is_child") is True:
+        rep.add("error", p, "workflow", "workflow_child", "a child model has no workflow: its rows are saved with their document; declare the workflow on the document model")
+        return
+    submittable = m.get("is_submittable") is True
+    sens = workflow_sensitive(m, fields, visible)
+
+    def dstatus(d):
+        v = d.get("docstatus")
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    by_name = {}  # state name -> docstatus (the first state of that name)
+    for i, sm in enumerate(wf.get("states", [])):
+        if not isinstance(sm, dict):
+            continue
+        n, ds = pystr(sm.get("name")), dstatus(sm)
+        if n in by_name:
+            rep.add("error", p, f"workflow/states/{i}/name", "workflow_duplicate", f'state "{n}" is declared twice')
+        else:
+            by_name[n] = ds
+        if ds > 0 and not submittable:
+            rep.add("error", p, f"workflow/states/{i}/docstatus", "workflow_not_submittable", f'state "{n}" has docstatus {ds}, which needs is_submittable: true on the model')
+        for j, e in enumerate(sm.get("editable", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif ds == 1 and pystr(e) in sens:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; submitted state "{n}" may not leave it editable (contract 0107 §4)')
+
+    fn = pystr(wf.get("field"))
+    if fn not in fields:
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is not a field of this model; the workflow field must be a select')
+    elif pystr(fields[fn].get("type")) != "select":
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is a {pystr(fields[fn].get("type"))} field; the workflow field must be a select')
+    else:
+        opts = {pystr(o.get("value")) for o in fields[fn].get("options", []) if isinstance(o, dict)}
+        missing = sorted(n for n in by_name if n not in opts)
+        extra = sorted(o for o in opts if o not in by_name)
+        if missing or extra:
+            msg = f'the options of "{fn}" must be exactly the state names'
+            if missing:
+                msg += "; missing from the options: " + ", ".join(missing)
+            if extra:
+                msg += "; not a state: " + ", ".join(extra)
+            rep.add("error", p, "workflow/field", "workflow_options_mismatch", msg)
+    if fn in fields and fields[fn].get("compute") is not None:
+        rep.add("error", p, "workflow/field", "workflow_field_compute", f'"{fn}" has a compute; the workflow field changes only through a transition')
+
+    initial = pystr(wf.get("initial"))
+    if initial not in by_name:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" is not a state')
+    elif by_name[initial] != 0:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" has docstatus {by_name[initial]}; a new record starts as a draft (docstatus 0)')
+    # a new record starts in initial whatever a default says (the engine fills initial first)
+    if fn in fields and pystr(fields[fn].get("type")) == "select" and fields[fn].get("default") is not None:
+        d = pystr(fields[fn].get("default"))
+        if d.strip("'\"") != initial:
+            rep.add("error", p, "workflow/field", "workflow_field_default", f'"{fn}" has default {d}; a new record starts in initial "{initial}", so drop the default or make it \'{initial}\'')
+
+    # the transitioned event puts from, to and transition on top of the record's fields (contract 0107 §5)
+    for i, fd in enumerate(m.get("fields", [])):
+        n = pystr(fd.get("name")) if isinstance(fd, dict) else ""
+        if n in ("from", "to", "transition"):
+            rep.add("warn", p, f"fields/{i}/name", "workflow_event_shadow", f'field "{n}" is hidden in the transitioned event by event.{n} (the transition\'s); flows read the field as event.record.{n} (contract 0107 §5)')
+
+    has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
+    has_cancel_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "cancel" for a in m.get("approvals", []))
+    seen = set()
+    nxt = {}
+    for i, tm in enumerate(wf.get("transitions", [])):
+        if not isinstance(tm, dict):
+            continue
+        tp = f"workflow/transitions/{i}"
+        tn = pystr(tm.get("name"))
+        if tn in seen:
+            rep.add("error", p, tp + "/name", "workflow_duplicate", f'transition "{tn}" is declared twice')
+        seen.add(tn)
+        to = pystr(tm.get("to"))
+        to_ok = to in by_name
+        to_ds = by_name.get(to, 0)
+        if not to_ok:
+            rep.add("error", p, tp + "/to", "workflow_unknown_state", f'"{to}" is not a state of this workflow')
+        from_draft = False
+        for j, fv in enumerate(tm.get("from", [])):
+            frm = pystr(fv)
+            if frm not in by_name:
+                rep.add("error", p, f"{tp}/from/{j}", "workflow_unknown_state", f'"{frm}" is not a state of this workflow')
+                continue
+            from_ds = by_name[frm]
+            from_draft = from_draft or from_ds == 0
+            if to_ok:
+                nxt.setdefault(frm, []).append(to)
+                if (from_ds > 0 and to_ds == 0) or (from_ds == 2 and to_ds == 1):
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_backward", f'"{tn}" goes from {frm} (docstatus {from_ds}) back to {to} (docstatus {to_ds}); a submitted or cancelled document never goes back')
+                elif from_ds == 0 and to_ds == 2:
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_draft_cancel", f'"{tn}" cancels the draft {frm}; a draft is deleted, not cancelled')
+        submitted_from = next((pystr(fv) for fv in tm.get("from", []) if by_name.get(pystr(fv)) == 1), "")
+        fields_list = set()
+        for j, e in enumerate(tm.get("fields", [])):
+            fields_list.add(pystr(e))
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif pystr(e) in sens and submitted_from:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; "{tn}" starts from submitted state "{submitted_from}" and may not set it (contract 0107 §4)')
+        for j, e in enumerate(tm.get("require", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            if pystr(e) not in fields_list:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_require_not_in_fields", f'"{pystr(e)}" must also be in the fields of "{tn}": a transition can only require what it may set')
+        if not tm.get("roles") and tm.get("auto") is not True:
+            rep.add("error", p, tp, "workflow_no_actor", f'"{tn}" has neither roles nor auto: true, so nobody could run it')
+        if has_submit_approval and to_ok and to_ds == 1 and from_draft:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)')
+        if has_cancel_approval and to_ok and to_ds == 2 and submitted_from:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" cancels the document and the model has an approval on cancel: both would hold it; use one or the other (contract 0107 §3)')
+
+    if initial in by_name:
+        reached = {initial}
+        queue = [initial]
+        while queue:
+            cur = queue.pop(0)
+            for to in nxt.get(cur, []):
+                if to not in reached:
+                    reached.add(to)
+                    queue.append(to)
+        for i, sm in enumerate(wf.get("states", [])):
+            if isinstance(sm, dict) and pystr(sm.get("name")) not in reached:
+                rep.add("error", p, f"workflow/states/{i}/name", "workflow_unreachable", f'state "{pystr(sm.get("name"))}" cannot be reached from "{initial}"')
+
+    mm = wf.get("migrate")
+    if isinstance(mm, dict):
+        for k in sorted(mm, key=str):
+            if k == "docstatus":
+                continue
+            if k in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{k}" is a current state; migrate maps only values the workflow no longer has')
+            if pystr(mm[k]) not in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{pystr(mm[k])}" is not a state of this workflow')
+        dm = mm.get("docstatus")
+        if isinstance(dm, dict):
+            for k in sorted(dm, key=str):
+                if pystr(dm[k]) not in by_name:
+                    rep.add("error", p, f"workflow/migrate/docstatus/{k}", "workflow_migrate", f'"{pystr(dm[k])}" is not a state of this workflow')
+
+
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
 METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"]
 FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
@@ -563,6 +785,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     continue
                 if pr.get("role") not in roles:
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
+            check_workflow(rep, p, m, fields, visible)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):
@@ -837,7 +1060,7 @@ def check_cycles(rep, p, fields):
 
 # ---------- pass 3 (v0.1): flows, roles, connectors, site, overlays
 
-FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted")
+FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted", "transitioned")
 TOKENS_JSON = os.path.join(HERE, "..", "web", "design-system", "tokens.json")
 TEMPLATES_DIR = os.path.join(HERE, "..", "templates")
 
@@ -1625,6 +1848,32 @@ def check_import(rep, V, allmodels, stem, p, d):
             rep.add("warn", p, "per", "import_no_key", "per: outlet imports should set key so overlapping files are not imported twice")
 
 
+def check_transition_step(rep, p, at, tr, allmodels):
+    """Contract 0107 §5: a transition: step names a model with a workflow and an auto transition (validate_ext.go transitionStep)."""
+    parens(rep, p, f"{at}/name", tr.get("name"))
+    mn = tr.get("model")
+    if not isinstance(mn, str) or mn == "":
+        return
+    if mn not in allmodels:
+        rep.add("error", p, f"{at}/model", "unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
+        return
+    wf = allmodels[mn][2].get("workflow")
+    if not isinstance(wf, dict):
+        rep.add("error", p, f"{at}/model", "workflow_step_unknown", f'"{mn}" has no workflow')
+        return
+    trs = [t for t in wf.get("transitions", []) if isinstance(t, dict)]
+    name = tr.get("transition")
+    if isinstance(name, str):
+        t = next((t for t in trs if t.get("name") == name), None)
+        if t is None:
+            rep.add("error", p, f"{at}/transition", "workflow_step_unknown", f'"{name}" is not a transition of {mn}')
+        elif not t.get("auto"):
+            rep.add("error", p, f"{at}/transition", "workflow_step_not_auto", f'"{name}" is not auto: true; a flow can only run auto transitions (contract 0107 §5)')
+    to = tr.get("to")
+    if isinstance(to, str) and not any(t.get("auto") and t.get("to") == to for t in trs):
+        rep.add("error", p, f"{at}/to", "workflow_step_unknown", f'no auto transition of {mn} goes to "{to}"')
+
+
 def check_steps(rep, p, at, steps, allmodels, conns):
     if not isinstance(steps, list):
         return
@@ -1642,6 +1891,8 @@ def check_steps(rep, p, at, steps, allmodels, conns):
                     for fk in sorted(st["set"]):
                         if fk not in known:
                             rep.add("error", p, f"{w}/set/{fk}", "unknown_field", f'"{fk}" is not a field of {mn}')
+        if isinstance(st.get("transition"), dict):
+            check_transition_step(rep, p, f"{w}/transition", st["transition"], allmodels)
         call = st.get("call")
         if isinstance(call, str) and "." in call and conns:
             cn, act = call.split(".", 1)

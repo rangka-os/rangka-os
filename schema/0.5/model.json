@@ -91,6 +91,190 @@
         "$ref": "#/$defs/approval"
       }
     },
+    "workflow": {
+      "type": "object",
+      "required": [
+        "field",
+        "initial",
+        "states",
+        "transitions"
+      ],
+      "additionalProperties": false,
+      "description": "A declared state machine on this model (contract 0107): the select field that holds the state, the states with their docstatus and edit rights, and the transitions between them. The field changes only through a transition.",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/name",
+          "description": "A select field of this model; its options must equal the state names"
+        },
+        "initial": {
+          "$ref": "#/$defs/name",
+          "description": "The state of a new record; a state with docstatus 0"
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "docstatus"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 140,
+                "description": "The shown label of the state"
+              },
+              "docstatus": {
+                "enum": [
+                  0,
+                  1,
+                  2
+                ],
+                "description": "Entering the state runs the matching lifecycle step (draft, submit, cancel)"
+              },
+              "editable_by": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Roles that may save the record in this state; owner means the record's creator. Omitted: everyone the model's grants allow"
+              },
+              "editable": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Only these fields may change in a save while in this state. Omitted: every field the caller may write"
+              }
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 140,
+                "description": "The button label"
+              },
+              "from": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "The states it leaves from"
+              },
+              "to": {
+                "$ref": "#/$defs/name",
+                "description": "The state it enters"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Roles that may run it; owner is allowed"
+              },
+              "auto": {
+                "type": "boolean",
+                "default": false,
+                "description": "Flows and Go code may run it; needs no roles"
+              },
+              "if": {
+                "$ref": "#/$defs/cel",
+                "description": "Must be true on the record with the values applied"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Fields the transition may set in the same request"
+              },
+              "require": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Fields that must be non-empty afterwards; a subset of fields"
+              },
+              "primary": {
+                "type": "boolean",
+                "default": false,
+                "description": "The main button of its source states"
+              },
+              "approve": {
+                "type": "object",
+                "required": [
+                  "approvers"
+                ],
+                "additionalProperties": false,
+                "description": "Hold the transition through a document approval (contract 0007)",
+                "properties": {
+                  "when": {
+                    "$ref": "#/$defs/cel",
+                    "description": "The hold applies only when this is true (absent: always)"
+                  },
+                  "approvers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "description": "Roles that may approve; owner always may"
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 140
+                  }
+                }
+              }
+            }
+          }
+        },
+        "migrate": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Mapping for records in a state the workflow no longer has, applied at load (contract 0107 §8). Keys are old state values; docstatus maps 0, 1 and 2 to a state, for a model that gains a workflow",
+          "properties": {
+            "docstatus": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "0": {
+                  "$ref": "#/$defs/name"
+                },
+                "1": {
+                  "$ref": "#/$defs/name"
+                },
+                "2": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "on_submit": {
       "type": "array",
       "items": {

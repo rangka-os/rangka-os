@@ -92,6 +92,8 @@ compare-python: build
 	            "testdata/broken-limit-scope/apps --site testdata/broken-limit-scope/site" \
 	            "testdata/member-apps/apps --site testdata/member-apps/site" \
 	            "testdata/broken-member-apps/apps --site testdata/broken-member-apps/site" \
+	            "testdata/workflow/apps --site testdata/workflow/site" \
+	            "testdata/broken-workflow/apps --site testdata/broken-workflow/site" \
 	            "testdata/modules-apps/apps --site testdata/maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-subdomains" \

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +93,7 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 	}
 	name, _ := body["name"].(string)
 	if name == "" {
-		return nil, &StatusError{422, "event_name", "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
+		return nil, &StatusError{Status: 422, Code: "event_name", Msg: "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
 	}
 	rec, err := e.Get(ctx, a, model, name)
 	if err != nil {
@@ -123,6 +124,8 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 // A flow runs as its actor: find, create and update steps are authorized like the public entry points
 // (read, create, write), so a person running a flow can do no more than they could by hand. Flows the
 // kernel starts (schedules, events) run as a System actor; a wait: resumes as the actor that started the run.
+// A transition: step is the exception (contract 0107 §5): whoever the flow runs as, it runs the transition as the
+// system, which may run auto transitions only.
 func (e *Engine) RunFlowFrom(ctx context.Context, a Actor, flowName string, event map[string]any, start int, vars map[string]any) (*FlowResult, error) {
 	return e.runFlowFrom(ctx, a, flowName, event, start, vars, false, nil, FlowResume{})
 }
@@ -318,7 +321,7 @@ func (r *flowRun) claimKey() (dup bool, err error) {
 		if err != nil {
 			msg += " (" + err.Error() + ")"
 		}
-		return false, &StatusError{422, "idempotency_key", msg}
+		return false, &StatusError{Status: 422, Code: "idempotency_key", Msg: msg}
 	}
 	fresh, docs, err := store.ClaimFlowKey(r.o.ctx, r.o.tx, r.a.Org, r.f.Name, key)
 	if err != nil {
@@ -759,6 +762,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			r.vars[str(st["update"])] = record(mn, res.Record)
 			r.out.Updated = append(r.out.Updated, mn+"/"+name)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: update %s %s", i, mn, name))
+		case st["transition"] != nil:
+			if err := r.transitionStep(st, i, as); err != nil {
+				return err
+			}
 		case st["notify"] != nil:
 			to := str(st["notify"])
 			ch := str(st["channel"])
@@ -915,7 +922,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				}
 			}
 			if e.Queue == nil {
-				return &StatusError{503, "no_queue", "wait needs the queue"}
+				return &StatusError{Status: 503, Code: "no_queue", Msg: "wait needs the queue"}
 			}
 			args := map[string]any{"flow": r.f.Name, "event": r.vars["event"], "resume": next, resumedArg: true, "vars": r.saved(), "actor": a.JobArgs(), "manual": o.manualRun, flowKeyArg: r.keyArgs()}
 			if !deadline.IsZero() {
@@ -952,6 +959,65 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			return badRequest(fmt.Sprintf("flow %s step %s: unknown step", r.f.Name, i))
 		}
 	}
+	return nil
+}
+
+// transitionStep runs a transition: step as the system (contract 0107 §5). Only auto transitions run; to: picks the
+// one auto transition from the record's state to that state. A transition held for approval is not an error: the
+// request stands and the flow goes on, with the record as it is.
+func (r *flowRun) transitionStep(st map[string]any, i, as string) error {
+	spec := meta.AsMap(st["transition"])
+	m, err := r.o.model(str(spec["model"]))
+	if err != nil {
+		return err
+	}
+	if m.Workflow == nil {
+		return badRequest(fmt.Sprintf("flow %s step %s: %s has no workflow", r.f.Name, i, m.Name))
+	}
+	v, err := cel.Eval(str(spec["name"]), r.env())
+	if err != nil {
+		return fmt.Errorf("step %s transition name: %w", i, err)
+	}
+	name := str(cel.Unwrap(v))
+	if name == "" {
+		return badRequest(fmt.Sprintf("flow %s step %s: transition needs the name of a record", r.f.Name, i))
+	}
+	var t *meta.Transition
+	if tn := str(spec["transition"]); tn != "" {
+		if t = m.Workflow.Transition(tn); t == nil {
+			return &StatusError{Status: 422, Code: "unknown_transition", Msg: "Tombol tahap " + tn + " tidak ada di " + m.Name,
+				Detail: map[string]any{"transition": tn}}
+		}
+	} else {
+		cur, err := r.o.load(m, name)
+		if err != nil {
+			return err
+		}
+		from, to := str(cur[m.Workflow.Field]), str(spec["to"])
+		n := 0
+		for k := range m.Workflow.Transitions {
+			c := &m.Workflow.Transitions[k]
+			if c.Auto && c.To == to && slices.Contains(c.From, from) {
+				t, n = c, n+1
+			}
+		}
+		if n != 1 {
+			return badRequest(fmt.Sprintf("flow %s step %s: %d auto transitions of %s go from %q to %q, want exactly 1", r.f.Name, i, n, m.Name, from, to))
+		}
+	}
+	res, err := r.o.transition(m, name, t, nil, true)
+	if err != nil {
+		return fmt.Errorf("step %s transition %s %s %s: %w", i, m.Name, name, t.Name, err)
+	}
+	if as != "" {
+		r.vars[as] = record(m.Name, res.Record)
+	}
+	if len(res.Held) > 0 {
+		r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s held for approval", i, m.Name, name, t.Name))
+		return nil
+	}
+	r.out.Updated = append(r.out.Updated, m.Name+"/"+name)
+	r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s", i, m.Name, name, t.Name))
 	return nil
 }
 
@@ -1101,6 +1167,12 @@ func sortedKeys(m map[string]any) []string {
 // with model, name, op, record (the record) and before (the stored record before the write; null on created)
 // on top. Writes made by a flow do not start flows again. ran reports whether a flow ran (not skipped by if:).
 func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) (ran bool, err error) {
+	return o.recordFlowsWith(m, before, rec, event, nil)
+}
+
+// recordFlowsWith is recordFlows with extra keys on the event (transitioned: from, to and transition, contract 0107
+// §5).
+func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event string, extra map[string]any) (ran bool, err error) {
 	if o.inFlow {
 		return false, nil
 	}
@@ -1124,6 +1196,9 @@ func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) 
 		}
 		ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), event
 		ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+		for k, v := range extra {
+			ev[k] = v
+		}
 		out := newFlowResult(n)
 		if err := o.e.flowIn(o, reg.Flows[n], ev, 0, nil, nil, FlowResume{}, out); err != nil {
 			return ran, fmt.Errorf("flow %s: %w", n, err)

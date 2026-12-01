@@ -228,6 +228,11 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	e.Log = logFor(logx.CompFlow)
 	e.Cache = cache.New(strCfg(reg, "cache.driver", "memory"), intCfg(reg, "cache.max_mb", 64), strCfg(reg, "cache.url", ""))
 	s.Engine = e
+	if !cfg.RequestOnly { // contract 0107 §8: a workflow edited in the files moves its records at start (request-only: on the tick)
+		if err := e.MigrateWorkflows(pg.WithOrg(ctx, "")); err != nil {
+			cfg.Logf("workflow migration: %v", err)
+		}
+	}
 	if err := e.Plan.Refresh(ctx, db, reg, e.Now()); err != nil { // the read-only check reads this snapshot (contract 0028)
 		cfg.Logf("plan: %v", err)
 	}
@@ -578,6 +583,11 @@ func (s *Server) historyLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
+			// contract 0107 §8: a workflow migration a load left unfinished (a run past its budget, rows another
+			// transaction held); once a registry's migration is done this is one pointer compare
+			if _, err := s.Engine.MigrateWorkflowsUntil(pg.WithOrg(ctx, ""), time.Now().Add(30*time.Second)); err != nil && ctx.Err() == nil {
+				s.Cfg.Logf("workflow migration: %v", err)
+			}
 		}
 	}
 }
@@ -720,6 +730,11 @@ func (s *Server) Reload(ctx context.Context) error {
 		return err
 	}
 	s.Engine.SetRegistry(reg)
+	// contract 0107 §8: records move to their mapped workflow states on the new registry, within the step's own budget;
+	// what is left moves on the next load or tick (the step is idempotent), so a failure does not fail the reload
+	if err := s.Engine.MigrateWorkflows(ctx); err != nil {
+		s.Cfg.Logf("workflow migration: %v", err)
+	}
 	s.setNoticeMail(reg)
 	s.Sched.SetStagger(time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second)
 	s.Sched.SetFlows(reg, s.Cfg.Org)

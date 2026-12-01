@@ -82,7 +82,8 @@ type Engine struct {
 	permCache   sync.Map // *meta.Model → *modelPerms
 	dashGens    sync.Map // org → *atomic.Uint64, the write generation of its dashboards (dashboard.go)
 	dashGenAll  atomic.Uint64
-	parentCache sync.Map // child *meta.Model → parent *meta.Model
+	parentCache sync.Map                      // child *meta.Model → parent *meta.Model
+	wfMigrated  atomic.Pointer[meta.Registry] // the registry whose workflow migration finished (workflow_migrate.go)
 }
 
 // New makes an engine with the built-in hooks.
@@ -175,20 +176,24 @@ func (v *ValidationError) Error() string {
 	return strings.Join(parts, "; ")
 }
 
-// StatusError carries an HTTP status (404, 409, 400, 501).
+// StatusError carries an HTTP status (404, 409, 400, 501). Detail, when set, adds keys to the error body beside code
+// and message (state_locked carries state and field, contract 0107 §4).
 type StatusError struct {
 	Status int
 	Code   string
 	Msg    string
+	Detail map[string]any
 }
 
 func (s *StatusError) Error() string { return s.Msg }
 
-func notFound(what string) error { return &StatusError{404, "not_found", what + " not found"} }
-func conflict(code, msg string) error {
-	return &StatusError{409, code, msg}
+func notFound(what string) error {
+	return &StatusError{Status: 404, Code: "not_found", Msg: what + " not found"}
 }
-func badRequest(msg string) error { return &StatusError{400, "bad_request", msg} }
+func conflict(code, msg string) error {
+	return &StatusError{Status: 409, Code: code, Msg: msg}
+}
+func badRequest(msg string) error { return &StatusError{Status: 400, Code: "bad_request", Msg: msg} }
 
 // ---------- transactions
 
@@ -235,6 +240,13 @@ type op struct {
 	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
 	hist                *historyBuf
 	flow, flowRun, hook string
+	// inTransition is set while a workflow transition writes its own record (contract 0107 §3): the write passes
+	// the workflow field lock and the per-state edit rights
+	inTransition bool
+	// transitionNote is the transition the next version of its record records; overlay the state and values a
+	// transition hands to the submit or cancel it runs (workflow.go)
+	transitionNote *transitionNote
+	overlay        *verbOverlay
 	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
 	noticeDrops store.NoticeDrops
 }

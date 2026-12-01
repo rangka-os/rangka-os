@@ -688,7 +688,7 @@ func copyVars(vars map[string]map[string]bool) map[string]map[string]bool {
 }
 
 // recordEvents are the <model>.<event> suffixes flow.json names for a record's own event.
-var recordEvents = map[string]bool{"created": true, "updated": true, "submitted": true, "cancelled": true}
+var recordEvents = map[string]bool{"created": true, "updated": true, "submitted": true, "cancelled": true, "transitioned": true}
 
 // bind adds model to the models a variable may hold: a variable bound in both branches of an if, or bound twice,
 // may hold either at runtime, so a write is judged against all of them.

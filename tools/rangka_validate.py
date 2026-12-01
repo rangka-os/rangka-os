@@ -1068,7 +1068,7 @@ def check_cycles(rep, p, fields):
 
 # ---------- pass 3 (v0.1): flows, roles, connectors, site, overlays
 
-FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted")
+FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted", "transitioned")
 TOKENS_JSON = os.path.join(HERE, "..", "web", "design-system", "tokens.json")
 TEMPLATES_DIR = os.path.join(HERE, "..", "templates")
 
@@ -1888,6 +1888,31 @@ def check_import(rep, V, allmodels, stem, p, d):
             rep.add("warn", p, "per", "import_no_key", "per: outlet imports should set key so overlapping files are not imported twice")
 
 
+def check_transition_step(rep, p, at, tr, allmodels):
+    """Contract 0107 §5: a transition: step names a model with a workflow and an auto transition (validate_ext.go transitionStep)."""
+    mn = tr.get("model")
+    if not isinstance(mn, str) or mn == "":
+        return
+    if mn not in allmodels:
+        rep.add("error", p, f"{at}/model", "unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
+        return
+    wf = allmodels[mn][2].get("workflow")
+    if not isinstance(wf, dict):
+        rep.add("error", p, f"{at}/model", "workflow_step_unknown", f'"{mn}" has no workflow')
+        return
+    trs = [t for t in wf.get("transitions", []) if isinstance(t, dict)]
+    name = tr.get("transition")
+    if isinstance(name, str):
+        t = next((t for t in trs if t.get("name") == name), None)
+        if t is None:
+            rep.add("error", p, f"{at}/transition", "workflow_step_unknown", f'"{name}" is not a transition of {mn}')
+        elif not t.get("auto"):
+            rep.add("error", p, f"{at}/transition", "workflow_step_not_auto", f'"{name}" is not auto: true; a flow can only run auto transitions (contract 0107 §5)')
+    to = tr.get("to")
+    if isinstance(to, str) and not any(t.get("auto") and t.get("to") == to for t in trs):
+        rep.add("error", p, f"{at}/to", "workflow_step_unknown", f'no auto transition of {mn} goes to "{to}"')
+
+
 def check_steps(rep, p, at, steps, allmodels, conns):
     if not isinstance(steps, list):
         return
@@ -1905,6 +1930,8 @@ def check_steps(rep, p, at, steps, allmodels, conns):
                     for fk in sorted(st["set"]):
                         if fk not in known:
                             rep.add("error", p, f"{w}/set/{fk}", "unknown_field", f'"{fk}" is not a field of {mn}')
+        if isinstance(st.get("transition"), dict):
+            check_transition_step(rep, p, f"{w}/transition", st["transition"], allmodels)
         call = st.get("call")
         if isinstance(call, str) and "." in call and conns:
             cn, act = call.split(".", 1)

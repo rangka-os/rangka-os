@@ -1,6 +1,6 @@
 # 0107 Workflows: declared state machines on a model
 
-Status: proposed (30 Nov 2026) · Owner of the change: rangka-os (`.rk` validator and its Python twin, engine, flows,
+Status: implemented in rangka-os (2026-12-01) · Owner of the change: rangka-os (`.rk` validator and its Python twin, engine, flows,
 REST, MCP, web app form and list, process canvas) · Affects: rangka-apps (models may add `workflow:`; hooks that write
 a workflow field move to `Transition`), rangka-ai (Zafdoz may list and run transitions over MCP) · Builds on: 0007
 (document approvals), 0010 (row scope), 0014 (process canvas), 0027 (field visibility), 0101 (record history), 0105

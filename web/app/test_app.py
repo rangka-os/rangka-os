@@ -3621,6 +3621,93 @@ def test_import_file_too_large(page, ctx):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_workflow_purchase_request(page, ctx):
+    """Contract 0107 end to end: ajukan, tolak with a reason, ajukan again, a held setujui decided by the owner, and a
+    payment that moves the record to Dibayar through the lunas flow; then the list's Tahap filter."""
+    h = Http(ctx.base).login(*ctx.owner)
+    state = lambda: page.locator(".rk-pagehead .rk-chip", has_text=re.compile("^(Draft|Diperiksa|Disetujui|Dibayar|Batal)$"))
+    open_route(page, ctx, "#/r/pengajuan_beli/new", who=SALES)
+    wait_form(page)
+    by_label(page, "Perihal").fill("Kursi kantor")
+    by_label(page, "Total").fill("12500000")
+    assert page.get_by_role("button", name="Ajukan", exact=True).count() == 0, "a new record has no transitions yet"
+    page.get_by_role("button", name="Simpan draf", exact=True).click()
+    page.wait_for_function("() => /^#\\/r\\/pengajuan_beli\\/(?!new$)[^/]+$/.test(location.hash)", timeout=10000)
+    draft = urllib.parse.unquote(page.evaluate("location.hash").rsplit("/", 1)[-1])
+    page.get_by_role("button", name="Ajukan", exact=True).click()
+    state().filter(has_text="Diperiksa").wait_for(timeout=10000)
+    st, rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    assert rec.get("state") == "diperiksa", (st, rec)
+    assert page.get_by_role("button", name="Ajukan", exact=True).count() == 0, "no Ajukan once it is with the checker"
+
+    # the checker refuses it; the dialog wants a reason
+    sign_out(page)
+    sign_in_as(page, ctx, MANAGER, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    page.get_by_role("button", name="Tolak", exact=True).wait_for(timeout=10000)
+    page.get_by_role("button", name="Tolak", exact=True).click()
+    dlg = page.get_by_role("dialog")
+    dlg.get_by_role("button", name="Tolak", exact=True).click()
+    assert dlg.count() == 1, "no reason: the dialog stays open"
+    by_label(dlg, "Alasan tolak").fill("Harga terlalu tinggi")
+    dlg.get_by_role("button", name="Tolak", exact=True).click()
+    state().filter(has_text="Draft").wait_for(timeout=10000)
+    rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))[1]
+    assert rec["state"] == "draft" and rec["alasan_tolak"] == "Harga terlalu tinggi", rec
+    main_area(page).get_by_text("Harga terlalu tinggi").first.wait_for(timeout=5000)  # the manager only reads a draft: the reason shows as text
+    shot(page, ctx, "workflow-rejected")
+
+    # the staff member sends it again
+    sign_out(page)
+    sign_in_as(page, ctx, SALES, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    page.get_by_role("button", name="Ajukan", exact=True).click()
+    state().filter(has_text="Diperiksa").wait_for(timeout=10000)
+
+    # a total above 10 M: Setujui waits for the director
+    sign_out(page)
+    sign_in_as(page, ctx, MANAGER, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    more_item(page, "Setujui").click()  # the second transition from Diperiksa sits in the ⋯ menu
+    main_area(page).locator(".rk-pagehead .rk-chip", has_text="Menunggu persetujuan").wait_for(timeout=10000)
+    rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))[1]
+    assert rec["state"] == "diperiksa" and rec["docstatus"] == 0, f"held: not moved, {rec['state']} {rec['docstatus']}"
+    shot(page, ctx, "workflow-held")
+
+    # the owner decides it: Disetujui, renamed and submitted
+    sign_out(page)
+    sign_in_as(page, ctx, ctx.owner)
+    open_inbox(page)
+    wait_inbox(page)
+    where = decide_scope(page, draft)
+    assert where.get_by_text("Persetujuan direktur").count() >= 1, "the policy label shows"
+    where.get_by_role("button", name="Setujui", exact=True).click()
+    inbox_row(page, draft).wait_for(state="detached", timeout=10000)
+    st, items = h.call("GET", "/api/v1/r/pengajuan_beli?filter=" + urllib.parse.quote("state == 'disetujui'"))
+    assert st == 200 and len(items["data"]) == 1, items
+    number = items["data"][0]["name"]
+    assert re.match(r"^PBL-\d{4}-\d{4}$", number) and items["data"][0]["docstatus"] == 1, f"renamed and submitted: {items['data'][0]}"
+    page.evaluate("(h) => { location.hash = h; }", "#/r/pengajuan_beli/" + number)
+    state().filter(has_text="Disetujui").wait_for(timeout=10000)
+
+    # a submitted payment settles it
+    st, pay = h.call("POST", "/api/v1/r/bukti_bayar", {"against": number})
+    assert st == 201, f"{st} {pay}"
+    st, res = h.call("POST", f"/api/v1/r/bukti_bayar/{pay['name']}/submit", {})
+    assert st == 200, f"{st} {res}"
+    page.reload()
+    state().filter(has_text="Dibayar").wait_for(timeout=10000)
+    assert h.call("GET", "/api/v1/r/pengajuan_beli/" + number)[1]["state"] == "dibayar"
+    shot(page, ctx, "workflow-paid")
+
+    # the list's Tahap chip filters to Dibayar
+    page.evaluate("(h) => { location.hash = h; }", "#/r/pengajuan_beli")
+    wait_rows(page)
+    page.locator(".rk-filterbar").get_by_role("button", name="Tahap").click()
+    page.locator(".rk-fopt", has_text="Dibayar").click()
+    page.wait_for_timeout(500)
+    wait_rows(page)
+    texts = table_rows(page).all_inner_texts()
+    assert len(texts) == 1 and number in texts[0], texts
+
+
 # ---------------------------------------------------------------------------------------------- runner
 CTX = None
 PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|r/[^/]+/[^/]+/attachments)(\?|$)")
@@ -3685,6 +3772,83 @@ def enable_approval_policy(site):
     with open(os.path.join(site, "custom", "lead.rk"), "w") as f:
         f.write(LEAD_APPROVAL_OVERLAY)
     return True
+
+
+PENGAJUAN_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pengajuan_beli
+label: {id: Pengajuan beli}
+icon: invoice
+is_submittable: true
+naming: PBL-{YYYY}-{####}
+title_field: perihal
+fields:
+  - {name: perihal, type: data, label: {id: Perihal}, required: true, in_list: true}
+  - {name: total, type: currency, label: {id: Total}, in_list: true}
+  - {name: catatan_periksa, type: text, label: {id: Catatan periksa}}
+  - {name: tgl_rencana_bayar, type: date, label: {id: Tanggal rencana bayar}}
+  - {name: alasan_tolak, type: text, label: {id: Alasan tolak}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    default: "'draft'"
+    options:
+      - {value: draft, label: {id: Draft}}
+      - {value: diperiksa, label: {id: Diperiksa}}
+      - {value: disetujui, label: {id: Disetujui}}
+      - {value: dibayar, label: {id: Dibayar}}
+      - {value: batal, label: {id: Batal}}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true}
+  - {role: sales_manager, read: true, create: true, write: true, submit: true, cancel: true}
+workflow:
+  field: state
+  initial: draft
+  states:
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, sales_rep]}
+    - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [sales_manager], editable: [catatan_periksa]}
+    - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
+    - {name: dibayar, label: Dibayar, docstatus: 1}
+    - {name: batal, label: Batal, docstatus: 2}
+  transitions:
+    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [creator, sales_rep]}
+    - {name: tolak, label: Tolak, from: [diperiksa], to: draft, roles: [sales_manager], fields: [alasan_tolak], require: [alasan_tolak]}
+    - name: setujui
+      label: Setujui
+      from: [diperiksa]
+      to: disetujui
+      roles: [sales_manager]
+      if: "total > 0"
+      approve: {when: "total > 10000000", approvers: [owner], label: Persetujuan direktur}
+    - {name: lunas, label: Lunas, from: [disetujui], to: dibayar, auto: true}
+    - {name: batalkan, label: Batalkan, from: [disetujui], to: batal, roles: [sales_manager]}
+"""
+
+BUKTI_BAYAR_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: bukti_bayar
+label: {id: Bukti bayar}
+is_submittable: true
+fields:
+  - {name: against, type: data, label: {id: Untuk pengajuan}}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true, submit: true}
+"""
+
+LUNAS_FLOW_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: lunas
+label: {id: Pengajuan beli lunas}
+on: bukti_bayar.submitted
+steps:
+  - transition: {model: pengajuan_beli, name: event.record.against, to: dibayar}
+"""
+
+
+def enable_workflow(apps):
+    """Contract 0107: a four-state purchase request (pengajuan_beli) next to the crm models, a bukti_bayar that settles
+    it through the `lunas` flow, and nothing else: no other scenario touches either model."""
+    crm = os.path.join(apps, "crm")
+    for rel, text in (("models/pengajuan_beli.rk", PENGAJUAN_RK), ("models/bukti_bayar.rk", BUKTI_BAYAR_RK), ("flows/lunas.rk", LUNAS_FLOW_RK)):
+        with open(os.path.join(crm, rel), "w") as f:
+            f.write(text)
 
 
 def enable_item_active(apps):
@@ -5490,6 +5654,7 @@ def main():
         use_side_only(SITE)
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
+        enable_workflow(APPS)
         enable_queue_dashboard(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)

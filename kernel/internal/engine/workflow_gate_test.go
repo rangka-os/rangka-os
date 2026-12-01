@@ -80,15 +80,28 @@ type wfFixture struct {
 func setupWorkflow(t *testing.T) *wfFixture { return setupWorkflowModel(t, wfModel) }
 
 func setupWorkflowModel(t *testing.T, model string) *wfFixture {
+	return setupWorkflowFiles(t, model, nil, nil)
+}
+
+// setupWorkflowFiles is setupWorkflowModel with more files in the app, and edit to change the registry after it is
+// validated.
+func setupWorkflowFiles(t *testing.T, model string, extra map[string]string, edit func(*meta.Registry)) *wfFixture {
 	t.Helper()
-	dir := writeUnitApp(t, map[string]string{
+	files := map[string]string{
 		"keu/app.rk":                unitHead + "app.json\nname: keu\nversion: 1.0.0\ntitle: {id: Keuangan}\n",
 		"keu/models/pembayaran.rk":  model,
 		"keu/roles/outlet_staff.rk": unitHead + "role.json\nname: outlet_staff\nlabel: {id: Staf outlet}\nscope: {field: outlet, from: user.outlets}\n",
-	})
+	}
+	for k, v := range extra {
+		files[k] = v
+	}
+	dir := writeUnitApp(t, files)
 	reg, rep := meta.Validate(dir, "", nil, schema.Embedded())
 	if rep.Errors() > 0 {
 		t.Fatalf("fixture: %v", rep.All())
+	}
+	if edit != nil {
+		edit(reg)
 	}
 	url := testdb.New(t)
 	ctx := context.Background()

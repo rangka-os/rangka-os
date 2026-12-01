@@ -1,0 +1,432 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/cel"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
+)
+
+// Running a workflow transition (contract 0107 §3): the one path that changes a model's workflow field.
+
+// TransitionResult is a transition's answer: the record, or the approval requests that hold it (Held non-empty, the
+// record unchanged).
+type TransitionResult struct {
+	Record store.Record
+	Held   []store.Approval
+}
+
+// AvailableTransition is a transition the caller may run on a record now (§6 GET …/transitions): the state, the
+// caller and the transition's if: allow it. Held says it will wait for approval.
+type AvailableTransition struct {
+	Name, Label, To string
+	Fields, Require []string
+	Held, Primary   bool
+}
+
+// transitionNote is the transition the next history version of model/name records (o.version attaches it).
+type transitionNote struct {
+	model, name string
+	change      *transitionChange
+}
+
+// verbOverlay is the state and values a transition hands to submit or cancel: applied to the record the verb loads
+// under its row lock, so its checks, its hold and its single write see the state entered (§3 step 7).
+type verbOverlay struct {
+	model, name string
+	set         store.Record
+}
+
+// Transition runs transition on model/name as a (§3). A kernel actor runs it as Go code: only auto transitions.
+func (e *Engine) Transition(ctx context.Context, a Actor, model, name, transition string, values map[string]any) (*TransitionResult, error) {
+	var res *TransitionResult
+	err := e.run(ctx, a, func(o *op) error {
+		m, err := o.model(model)
+		if err != nil {
+			return err
+		}
+		t, err := workflowTransition(m, transition)
+		if err != nil {
+			return err
+		}
+		res, err = o.transition(m, name, t, values, a.System)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if m := e.Reg().Model(model); m != nil && res.Record != nil { // contract 0027: the record as a may see it
+		e.Redact(a, m, res.Record)
+	}
+	return res, nil
+}
+
+// Transition runs a transition from a hook (§2): Go code, so only auto transitions, whoever the request is by.
+func (h *HookCtx) Transition(model, name, transition string, values map[string]any) (store.Record, error) {
+	m, err := h.op.model(model)
+	if err != nil {
+		return nil, err
+	}
+	t, err := workflowTransition(m, transition)
+	if err != nil {
+		return nil, err
+	}
+	res, err := h.op.transition(m, name, t, values, true)
+	if err != nil {
+		return nil, err
+	}
+	return res.Record, nil
+}
+
+// workflowTransition is the transition called name of m's workflow, else 422 unknown_transition.
+func workflowTransition(m *meta.Model, name string) (*meta.Transition, error) {
+	if m.Workflow != nil {
+		if t := m.Workflow.Transition(name); t != nil {
+			return t, nil
+		}
+	}
+	return nil, &StatusError{Status: 422, Code: "unknown_transition", Msg: "Tombol tahap " + name + " tidak ada di " + m.Name,
+		Detail: map[string]any{"transition": name}}
+}
+
+// transition runs t on m/name in o's transaction, in the order of §3. bySystem marks Go code and flows: they need
+// auto: true and skip the read grant and row scope, as hooks skip grants; a person needs one of t's roles.
+func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values map[string]any, bySystem bool) (*TransitionResult, error) {
+	w := m.Workflow
+	// 1. the record under its row lock (advisory lock, then row: two runs at once queue here)
+	cur, err := o.lockLoad(m, name)
+	if err != nil {
+		return nil, err
+	}
+	if !bySystem {
+		if err := o.transitionReadable(m, cur); err != nil {
+			return nil, err
+		}
+	}
+	// 2. the state it leaves, read under the lock
+	from := str(cur[w.Field])
+	if !slices.Contains(t.From, from) {
+		return nil, o.stateChanged(m, from)
+	}
+	// 3. the caller
+	if err := o.transitionCaller(t, cur, bySystem); err != nil {
+		return nil, err
+	}
+	if !bySystem {
+		if err := o.planReadOnly(m, "write", cur); err != nil {
+			return nil, err
+		}
+	}
+	// 4. the values: only the transition's fields, as the caller may write them
+	next, err := o.transitionValues(m, cur, t, values, bySystem)
+	if err != nil {
+		return nil, err
+	}
+	// 5. require and if, on the record with the values and the new state
+	probe := cloneRecord(next)
+	o.prepare(m, probe, false)
+	if err := o.transitionCondition(m, probe, t); err != nil {
+		return nil, err
+	}
+	// 6. the transition's own approval (Task 5)
+	if held, err := o.transitionHold(m, cur, t, values); err != nil || len(held) > 0 {
+		if err != nil {
+			return nil, err
+		}
+		return &TransitionResult{Record: o.e.Output(m, cur), Held: held}, nil
+	}
+	// 7. enter the state
+	set := store.Record{w.Field: t.To}
+	for k := range values {
+		set[k] = next[k]
+	}
+	o.transitionNote = &transitionNote{model: m.Name, name: name, change: &transitionChange{Name: t.Name, From: from, To: t.To}}
+	defer func() { o.transitionNote, o.overlay, o.inTransition = nil, nil, false }()
+	fromDS, toDS := int64(0), int64(0)
+	if m.IsSubmittable {
+		fromDS = toInt(cur["docstatus"])
+		if st := m.WorkflowState(t.To); st != nil {
+			toDS = int64(st.Docstatus)
+		}
+	}
+	var rec store.Record
+	switch {
+	case fromDS == 0 && toDS == 0:
+		patch := map[string]any{}
+		for k, v := range set {
+			patch[k] = v
+		}
+		o.inTransition = true // the save passes the field lock and the state's edit rights; update clears it once written
+		res, err := o.update(m.Name, name, patch, false, false)
+		if err != nil {
+			return nil, err
+		}
+		rec = res.Record
+	case fromDS == 0 && toDS == 1, fromDS == 1 && toDS == 2:
+		o.overlay = &verbOverlay{model: m.Name, name: name, set: set}
+		var res *Result
+		if toDS == 1 {
+			res, err = o.submit(m.Name, name, false)
+		} else {
+			res, err = o.cancel(m.Name, name)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if res.Held { // a model approvals: policy holds the verb: nothing was written
+			return &TransitionResult{Record: o.e.Output(m, cur), Held: res.Approvals}, nil
+		}
+		rec = res.Record
+	case fromDS == 1 && toDS == 1:
+		if rec, err = o.transitionNarrow(m, cur, set); err != nil {
+			return nil, err
+		}
+	default: // the validator refuses these (0 → 2, out of a cancelled state)
+		return nil, conflict("immutable", fmt.Sprintf("Tombol %s tidak bisa dijalankan dari dokumen berstatus %d ke %d", transitionLabel(t), fromDS, toDS))
+	}
+	o.transitionNote, o.inTransition = nil, false
+	// 8 is the version written above. 9. the event, and flows on it (none for a flow's own transition: no chains, §5)
+	if err := o.event(m, rec, "transitioned"); err != nil {
+		return nil, err
+	}
+	if !(bySystem && o.inFlow) {
+		extra := map[string]any{"from": from, "to": t.To, "transition": t.Name}
+		ran, err := o.recordFlowsWith(m, cur, rec, "transitioned", extra)
+		if err != nil {
+			return nil, err
+		}
+		if ran { // a flow may have written the record: answer with what is stored now
+			if rec, err = o.load(m, str(rec["name"])); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &TransitionResult{Record: o.e.Output(m, rec)}, nil
+}
+
+// transitionReadable refuses a record the person cannot read or that lies outside their row scope with 404 (§3
+// step 1), so the answer does not tell them it exists.
+func (o *op) transitionReadable(m *meta.Model, cur store.Record) error {
+	err := o.authorize(m, "read", o.e.Output(m, copyRecord(cur)))
+	if err == nil {
+		err = o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "read")
+	}
+	var pe *PermissionError
+	if errors.As(err, &pe) {
+		return notFound(m.Name + " " + str(cur["name"]))
+	}
+	return err
+}
+
+// stateChanged is the 409 of a transition whose from no longer holds; the state is named unless hidden from the
+// caller.
+func (o *op) stateChanged(m *meta.Model, state string) error {
+	se := &StatusError{Status: 409, Code: "state_changed", Msg: "Dokumen sudah pindah tahap; muat ulang lalu coba lagi"}
+	if !o.e.FieldHidden(o.actor, m, m.Field(m.Workflow.Field)) {
+		label := state
+		if st := m.WorkflowState(state); st != nil {
+			label = stateLabel(st)
+		}
+		se.Msg = "Dokumen sudah di tahap " + label + "; muat ulang lalu coba lagi"
+		se.Detail = map[string]any{"state": state}
+	}
+	return se
+}
+
+// transitionCaller checks who runs t (§3 step 3): Go code and flows need auto: true, a person one of t's roles.
+func (o *op) transitionCaller(t *meta.Transition, cur store.Record, bySystem bool) error {
+	if bySystem && t.Auto || !bySystem && o.holdsStateRole(t.Roles, cur) {
+		return nil
+	}
+	msg := "Anda tidak berhak menjalankan " + transitionLabel(t)
+	if bySystem {
+		msg = transitionLabel(t) + " hanya dijalankan oleh orang (bukan auto)"
+	}
+	return &StatusError{Status: 403, Code: "transition_forbidden", Msg: msg, Detail: map[string]any{"transition": t.Name}}
+}
+
+// transitionValues applies values to cur (§3 step 4): only keys in t's fields, never the workflow field, and for a
+// person only fields they may write (not read_only, read_only_for or hidden). From a submitted state, a money or
+// stock field (computed now, §4) is refused 409 immutable. It returns the record with the values and the new state.
+func (o *op) transitionValues(m *meta.Model, cur store.Record, t *meta.Transition, values map[string]any, bySystem bool) (store.Record, error) {
+	w := m.Workflow
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var sensitive map[string]bool
+	if m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
+		sensitive = meta.WorkflowSensitiveIn(m, o.registry().Model)
+	}
+	for _, k := range keys {
+		f := m.Field(k)
+		if f == nil || k == w.Field || !slices.Contains(t.Fields, k) ||
+			!bySystem && (f.ReadOnly || o.e.clientLocked(o.actor, m, f)) {
+			return nil, &StatusError{Status: 422, Code: "field_not_allowed", Msg: k + " tidak bisa diisi lewat " + transitionLabel(t),
+				Detail: map[string]any{"field": k}}
+		}
+		if sensitive[k] {
+			return nil, o.immutableField(m, m.WorkflowState(str(cur[w.Field])), f)
+		}
+	}
+	next, issues := o.e.normalizeIn(o.registry(), m, values, cur, false)
+	if len(issues) > 0 {
+		return nil, validation(issues, nil)
+	}
+	next[w.Field] = t.To
+	return next, nil
+}
+
+// transitionCondition checks t's require and if on rec (§3 step 5): 422 transition_condition naming the failing part.
+// An if that cannot be evaluated fails (fail closed, as rules do).
+func (o *op) transitionCondition(m *meta.Model, rec store.Record, t *meta.Transition) error {
+	for _, r := range t.Require {
+		if missing(rec[r]) {
+			label := r
+			if f := m.Field(r); f != nil {
+				label = labelOr(f)
+			}
+			return &StatusError{Status: 422, Code: "transition_condition", Msg: label + " wajib diisi untuk " + transitionLabel(t),
+				Detail: map[string]any{"field": r}}
+		}
+	}
+	if ok := o.transitionIf(m, rec, t); !ok {
+		return &StatusError{Status: 422, Code: "transition_condition", Msg: "Syarat " + transitionLabel(t) + " belum terpenuhi",
+			Detail: map[string]any{"condition": "if"}}
+	}
+	return nil
+}
+
+// transitionIf evaluates t's if on rec: true without one, false when it fails or cannot be evaluated.
+func (o *op) transitionIf(m *meta.Model, rec store.Record, t *meta.Transition) bool {
+	if t.If == "" {
+		return true
+	}
+	v, err := o.scope(m, rec).eval(t.If)
+	if err != nil {
+		o.e.Log("workflow %s.%s if could not be evaluated on %v: %v", m.Name, t.Name, rec["name"], err)
+		return false
+	}
+	return cel.Truthy(v)
+}
+
+// transitionHold is §3 step 6, the transition's own approve: hold. Task 5 fills it; nothing holds yet.
+func (o *op) transitionHold(m *meta.Model, cur store.Record, t *meta.Transition, values map[string]any) ([]store.Approval, error) {
+	return nil, nil
+}
+
+// transitionNarrow is the 1 → 1 write (§3 step 7, §4): the workflow field and the transition's values, computed
+// fields that read them, and nothing else. No save rules run, no approvals are voided and no updated event is sent.
+func (o *op) transitionNarrow(m *meta.Model, cur, set store.Record) (store.Record, error) {
+	rec := cloneRecord(cur)
+	changed := map[string]bool{}
+	for k, v := range set {
+		rec[k] = v
+		changed[k] = true
+	}
+	o.recomputeDependents(m, rec, changed)
+	name := str(cur["name"])
+	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
+		return nil, dbIssue(m, err)
+	}
+	o.version(m, "transitioned", cur, rec)
+	delete(o.links, m.Name+"/"+name)
+	return rec, nil
+}
+
+// takeOverlay applies the transition's overlay for m/name to rec, the record submit or cancel just loaded under
+// its lock. orig is the record as stored (nil without an overlay).
+func (o *op) takeOverlay(m *meta.Model, name string, rec store.Record) (orig store.Record) {
+	ov := o.overlay
+	if ov == nil || ov.model != m.Name || ov.name != name {
+		return nil
+	}
+	o.overlay = nil // the verb's own record only: hooks and flows it starts submit other documents as usual
+	orig = cloneRecord(rec)
+	for k, v := range ov.set {
+		rec[k] = v
+	}
+	return orig
+}
+
+// takeTransitionNote is the transition the version of m from before records, if a transition is writing it.
+func (o *op) takeTransitionNote(m *meta.Model, before store.Record) *transitionChange {
+	tn := o.transitionNote
+	if tn == nil || before == nil || tn.model != m.Name || tn.name != str(before["name"]) {
+		return nil
+	}
+	o.transitionNote = nil
+	return tn.change
+}
+
+// Transitions lists the transitions a may run on model/name now (§6): from the record's state, held by the caller
+// (auto ones for a kernel actor) and passing their if. A record a cannot read is 404.
+func (e *Engine) Transitions(ctx context.Context, a Actor, model, name string) ([]AvailableTransition, error) {
+	out := []AvailableTransition{}
+	err := e.run(ctx, a, func(o *op) error {
+		out = out[:0]
+		m, err := o.model(model)
+		if err != nil {
+			return err
+		}
+		cur, err := o.load(m, name)
+		if err != nil {
+			return err
+		}
+		bySystem := a.System
+		if !bySystem {
+			if err := o.transitionReadable(m, cur); err != nil {
+				return err
+			}
+		}
+		if m.Workflow == nil {
+			return nil
+		}
+		state := str(cur[m.Workflow.Field])
+		for i := range m.Workflow.Transitions {
+			t := &m.Workflow.Transitions[i]
+			if !slices.Contains(t.From, state) || o.transitionCaller(t, cur, bySystem) != nil || !o.transitionIf(m, cur, t) {
+				continue
+			}
+			out = append(out, AvailableTransition{Name: t.Name, Label: transitionLabel(t), To: t.To,
+				Fields: nonNil(t.Fields), Require: nonNil(t.Require), Held: o.transitionWillHold(m, cur, t), Primary: t.Primary})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// transitionWillHold reports whether t's approve: would hold it on rec now (a when that cannot be evaluated holds).
+func (o *op) transitionWillHold(m *meta.Model, rec store.Record, t *meta.Transition) bool {
+	if t.Approve == nil {
+		return false
+	}
+	if t.Approve.When == "" {
+		return true
+	}
+	v, err := o.scope(m, rec).eval(t.Approve.When)
+	return err != nil || cel.Truthy(v)
+}
+
+func transitionLabel(t *meta.Transition) string {
+	if t.Label != "" {
+		return t.Label
+	}
+	return t.Name
+}
+
+func nonNil(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
+}

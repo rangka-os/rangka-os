@@ -86,6 +86,15 @@ type changeSet struct {
 	Fields    map[string]*fieldChange `json:"fields,omitempty"`
 	Tables    map[string]*tableChange `json:"tables,omitempty"`
 	Truncated bool                    `json:"truncated,omitempty"`
+	// Transition is set on the version a workflow transition wrote (contract 0107 §3 step 8)
+	Transition *transitionChange `json:"transition,omitempty"`
+}
+
+// transitionChange is the workflow transition a version records: its name and the states it left and entered.
+type transitionChange struct {
+	Name string `json:"name"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 func (c *changeSet) empty() bool { return len(c.Fields) == 0 && len(c.Tables) == 0 }
@@ -365,6 +374,12 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 		}
 	}
 	cs := diffRecord(o.registry(), m, opName, before, after)
+	if tc := o.takeTransitionNote(m, before); tc != nil { // contract 0107 §3 step 8
+		cs.Transition = tc
+		if opName == "updated" {
+			opName = "transitioned"
+		}
+	}
 	if opName == "updated" && cs.empty() {
 		return // a save that changed nothing the history keeps
 	}
@@ -462,6 +477,41 @@ type VersionItem struct {
 	Fields    []VersionField `json:"fields"`
 	Tables    []VersionTable `json:"tables"`
 	Truncated bool           `json:"truncated"`
+	// Transition is the workflow transition the version recorded (contract 0107 §3), nil for any other write
+	Transition *VersionTransition `json:"transition,omitempty"`
+}
+
+// versionTransition is a stored transition entry as a sees it: nil when the workflow field is hidden from a.
+func versionTransition(e *Engine, a Actor, m *meta.Model, tc *transitionChange) *VersionTransition {
+	if tc == nil {
+		return nil
+	}
+	if w := m.Workflow; w != nil && e.FieldHidden(a, m, m.Field(w.Field)) {
+		return nil
+	}
+	vt := &VersionTransition{Name: tc.Name, Label: tc.Name, From: tc.From, FromLabel: tc.From, To: tc.To, ToLabel: tc.To}
+	if w := m.Workflow; w != nil { // the labels of the workflow as it is now; a state or transition since removed keeps its name
+		if t := w.Transition(tc.Name); t != nil {
+			vt.Label = transitionLabel(t)
+		}
+		if st := m.WorkflowState(tc.From); st != nil {
+			vt.FromLabel = stateLabel(st)
+		}
+		if st := m.WorkflowState(tc.To); st != nil {
+			vt.ToLabel = stateLabel(st)
+		}
+	}
+	return vt
+}
+
+// VersionTransition is a workflow transition as the history shows it, with the labels of the current workflow.
+type VersionTransition struct {
+	Name      string `json:"name"`
+	Label     string `json:"label"`
+	From      string `json:"from"`
+	FromLabel string `json:"from_label"`
+	To        string `json:"to"`
+	ToLabel   string `json:"to_label"`
 }
 
 // VersionPage is a page of a record's history, newest first; UID is the record incarnation's id, Next the cursor of
@@ -741,8 +791,12 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 			item.Tables = append(item.Tables, vt)
 		}
 	}
+	item.Transition = versionTransition(e, a, m, cs.Transition)
 	if v.Op == "updated" && len(item.Fields) == 0 && len(item.Tables) == 0 {
 		return item, false
+	}
+	if v.Op == "transitioned" && item.Transition == nil && len(item.Fields) == 0 && len(item.Tables) == 0 {
+		return item, false // a transition of a workflow field hidden from a, with nothing else a may see
 	}
 	if item.Truncated && e.hidesAny(reg, a, m) {
 		// the cut may have been in a field a cannot see: say so only when a visible value was cut

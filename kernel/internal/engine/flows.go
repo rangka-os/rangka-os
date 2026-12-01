@@ -1101,6 +1101,12 @@ func sortedKeys(m map[string]any) []string {
 // with model, name, op, record (the record) and before (the stored record before the write; null on created)
 // on top. Writes made by a flow do not start flows again. ran reports whether a flow ran (not skipped by if:).
 func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) (ran bool, err error) {
+	return o.recordFlowsWith(m, before, rec, event, nil)
+}
+
+// recordFlowsWith is recordFlows with extra keys on the event (transitioned: from, to and transition, contract 0107
+// §5).
+func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event string, extra map[string]any) (ran bool, err error) {
 	if o.inFlow {
 		return false, nil
 	}
@@ -1124,6 +1130,9 @@ func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) 
 		}
 		ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), event
 		ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+		for k, v := range extra {
+			ev[k] = v
+		}
 		out := newFlowResult(n)
 		if err := o.e.flowIn(o, reg.Flows[n], ev, 0, nil, nil, FlowResume{}, out); err != nil {
 			return ran, fmt.Errorf("flow %s: %w", n, err)

@@ -140,9 +140,10 @@ test("serial transport: ESC/POS bytes to the port the browser remembers; a copy 
   const nav = { serial: { getPorts: () => Promise.resolve([portObj]), requestPort: () => Promise.reject(new Error("no gesture")) } };
   const A = await pairedApp();
   await A.printer.print(Object.assign({}, FIX.job, { drawer: undefined }), { nav, settings: { transport: "serial", drawer: true } });
-  assert.strictEqual(hex(written[0]), FIX.cols48, "the same bytes as rangka-edge with the drawer on");
+  const WAKE = "00".repeat(128); // the wake preamble, then rangka-edge's bytes
+  assert.strictEqual(hex(written[0]), WAKE + FIX.cols48, "the same bytes as rangka-edge with the drawer on");
   await A.printer.print(Object.assign({}, FIX.job, { copy: true }), { nav, settings: { transport: "serial", drawer: true } });
-  assert.strictEqual(hex(written[1]), FIX.copy48);
+  assert.strictEqual(hex(written[1]), WAKE + FIX.copy48);
   assert.ok(!hex(written[1]).endsWith("1b700019fa"));
 });
 
@@ -154,7 +155,7 @@ test("bluetooth transport: writes in chunks of at most 100 bytes to a writable c
   const A = await pairedApp();
   await A.printer.print(FIX.job, { nav, settings: { transport: "bluetooth", drawer: true } });
   assert.ok(parts.length > 1 && parts.every((p) => p.length <= 100));
-  assert.strictEqual(parts.map(hex).join(""), FIX.cols48);
+  assert.strictEqual(parts.map(hex).join(""), "00".repeat(128) + FIX.cols48, "128 NUL bytes wake the printer first");
 });
 
 test("a QRIS-only sale never opens the drawer; an unpaired browser prints without events", async () => {
@@ -166,4 +167,19 @@ test("a QRIS-only sale never opens the drawer; an unpaired browser prints withou
   await A.printer.print({ doc }, { nav, settings: { transport: "serial", drawer: true } });
   assert.ok(!hex(written[0]).endsWith("1b700019fa"));
   assert.strictEqual((await A.deviceOutbox.list()).length, 0);
+});
+
+test("usb transport: the wake preamble, then the receipt, in one transfer", async () => {
+  const sent = [];
+  const usbDev = { configuration: { interfaces: [{ interfaceNumber: 0, alternates: [{ endpoints: [{ direction: "out", endpointNumber: 2 }] }] }] },
+    opened: true, open() { return Promise.resolve(); }, selectConfiguration() { return Promise.resolve(); },
+    claimInterface() { return Promise.resolve(); }, transferOut(ep, b) { sent.push([ep, b]); return Promise.resolve({ status: "ok" }); } };
+  const nav = { usb: { getDevices: () => Promise.resolve([usbDev]), requestDevice: () => Promise.resolve(usbDev) } };
+  const A = await pairedApp();
+  await A.printer.print(Object.assign({}, FIX.job, { drawer: undefined }), { nav, settings: { transport: "usb", drawer: true } });
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0][0], 2);
+  assert.strictEqual(hex(sent[0][1]), "00".repeat(128) + FIX.cols48);
+  const P = load().printerPure;
+  assert.strictEqual(hex(P.withWake(Uint8Array.from([0x1b, 0x40]))), "00".repeat(128) + "1b40");
 });

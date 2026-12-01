@@ -385,8 +385,9 @@ var (
 	// import() reaches the qjs:std/os/bjson native modules linked into this build
 	// (std.evalScript and bjson.read are eval by another name), and the build
 	// cannot unregister them, so the source is refused. Conservative: it also
-	// refuses the word in strings and comments.
-	importRe = regexp.MustCompile(`\bimport\b|\\u0069|\\u\{0*69\}`)
+	// refuses the word in strings and comments. Escaped spellings (im\u0070ort)
+	// need no rule: quickjs-ng rejects escaped keywords as a SyntaxError.
+	importRe = regexp.MustCompile(`\bimport\b`)
 	lineRe   = regexp.MustCompile(regexp.QuoteMeta(scriptFile) + `:(\d+)`)
 )
 

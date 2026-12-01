@@ -104,17 +104,22 @@ func TestNoEval(t *testing.T) {
 
 // import() would reach the qjs:std / qjs:os / qjs:bjson native modules that the
 // build links in (std.evalScript and bjson.read are eval by another name).
+// The escaped spellings are refused by the parser, not by the source scan.
 func TestNoDynamicImport(t *testing.T) {
 	r := rt(t)
 	for _, src := range []string{
 		`function run() { return import("qjs:std"); }`,
-		`function run() { return import("qjs:std"); }`,
+		`function run() { return \u0069mport("qjs:std"); }`,
 		`function run() { return import ("qjs:bjson"); }`,
+		`function run() { return im\u0070ort("qjs:std"); }`,
+		`function run() { return i\u{6D}port("qjs:std"); }`,
 	} {
 		_, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), defaultLimits)
 		var se *ScriptError
 		if !errors.As(err, &se) {
 			t.Errorf("%s: want a ScriptError, got %v", src, err)
+		} else {
+			t.Logf("%s: %v", src, err)
 		}
 	}
 }

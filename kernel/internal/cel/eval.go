@@ -1,7 +1,9 @@
 package cel
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -52,7 +54,25 @@ type Env struct {
 	Loc    *time.Location                        // the site's timezone for clock() (UTC when nil)
 	Option func(field, attr string) (any, error) // option('stage', 'probability')
 	Apps   func(name string) bool                // app_installed('sales')
+	// MaxSteps, when above 0, bounds the work of an evaluation: one step per node evaluated, plus the size of every
+	// value a node yields (a string's length / 64, a list's or map's items), so building large strings or lists costs
+	// what it allocates. With a budget, no value may exceed MaxString bytes or MaxItems items. Past either the
+	// evaluation fails with ErrBudget. Steps, when set, is the counter, shared by several evaluations (one budget for
+	// a whole mapping preview); else each evaluation counts on its own. Ctx, when set, stops it once cancelled. For
+	// expressions a caller supplies over a caller-supplied payload (the mapping preview, contract 0081 §5).
+	MaxSteps int64
+	Steps    *int64
+	Ctx      context.Context
 }
+
+// MaxString and MaxItems cap any value of a budgeted evaluation (Env.MaxSteps > 0).
+const (
+	MaxString = 1 << 20
+	MaxItems  = 100_000
+)
+
+// ErrBudget is the error of an evaluation that went past Env.MaxSteps.
+var ErrBudget = errors.New("expression does too much work")
 
 // Program is a compiled expression.
 type Program struct {
@@ -60,19 +80,20 @@ type Program struct {
 	Root Expr
 }
 
-var cache sync.Map
-
-// Compile parses src (memoised).
+// Compile parses src (memoised in a bounded cache, see CacheSize). What Parse's limits guarantee: MaxDepth counts
+// nesting constructs (brackets, calls, arguments, conditionals, unary operators); a flat left-associative chain
+// (1+1+…, a && b && …, x.trim().trim()…) is not counted, so long ones stay valid, and is bounded by MaxSource only:
+// its evaluation may recurse some 50,000 levels deep (tens of MB of goroutine stack, far below Go's 1 GB limit).
 func Compile(src string) (*Program, error) {
-	if p, ok := cache.Load(src); ok {
-		return p.(*Program), nil
+	if p, ok := cachedProgram(src); ok {
+		return p, nil
 	}
 	e, err := Parse(src)
 	if err != nil {
 		return nil, err
 	}
 	p := &Program{Src: src, Root: e}
-	cache.Store(src, p)
+	cacheProgram(p)
 	return p, nil
 }
 
@@ -128,7 +149,51 @@ type frame struct {
 	up   *frame
 }
 
-type evaluator struct{ env *Env }
+type evaluator struct {
+	env   *Env
+	steps int64
+}
+
+// step counts n units of work against the budget and checks the context every 1024 units.
+func (e *evaluator) step(n int64) error {
+	c := &e.steps
+	if e.env.Steps != nil {
+		c = e.env.Steps
+	}
+	before := *c
+	*c += n
+	if e.env.MaxSteps > 0 && *c > e.env.MaxSteps {
+		return wrapErr(ErrBudget)
+	}
+	if e.env.Ctx != nil && (*c>>10) != (before>>10) {
+		if err := e.env.Ctx.Err(); err != nil {
+			return wrapErr(err)
+		}
+	}
+	return nil
+}
+
+// charge counts the size of a value a node yielded and refuses one past MaxString or MaxItems (budgeted only).
+func (e *evaluator) charge(v any) error {
+	switch t := v.(type) {
+	case string:
+		if len(t) > MaxString {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)) / 64)
+	case []any:
+		if len(t) > MaxItems {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)))
+	case map[string]any:
+		if len(t) > MaxItems {
+			return wrapErr(ErrBudget)
+		}
+		return e.step(int64(len(t)))
+	}
+	return nil
+}
 
 func (e *evaluator) lookup(name string, f *frame) (any, error) {
 	for x := f; x != nil; x = x.up {
@@ -145,6 +210,19 @@ func (e *evaluator) lookup(name string, f *frame) (any, error) {
 }
 
 func (e *evaluator) eval(x Expr, f *frame) (any, error) {
+	if err := e.step(1); err != nil {
+		return nil, err
+	}
+	v, err := e.eval0(x, f)
+	if err == nil && e.env.MaxSteps > 0 {
+		if err := e.charge(v); err != nil {
+			return nil, err
+		}
+	}
+	return v, err
+}
+
+func (e *evaluator) eval0(x Expr, f *frame) (any, error) {
 	switch n := x.(type) {
 	case *Lit:
 		return n.V, nil
@@ -183,6 +261,9 @@ func (e *evaluator) eval(x Expr, f *frame) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := e.printable(idx); err != nil {
+			return nil, err
+		}
 		return index(obj, idx)
 	case *List:
 		out := make([]any, len(n.Elems))
@@ -203,6 +284,9 @@ func (e *evaluator) eval(x Expr, f *frame) (any, error) {
 			}
 			v, err := e.eval(n.Vals[i], f)
 			if err != nil {
+				return nil, err
+			}
+			if err := e.printable(k); err != nil {
 				return nil, err
 			}
 			out[fmt.Sprint(Unwrap(k))] = v
@@ -245,6 +329,11 @@ func (e *evaluator) eval(x Expr, f *frame) (any, error) {
 		r, err := e.eval(n.R, f)
 		if err != nil {
 			return nil, err
+		}
+		if n.Op == "in" {
+			if err := e.printable(l); err != nil { // a map's key
+				return nil, err
+			}
 		}
 		return binary(n.Op, l, r)
 	case *Cond:
@@ -897,6 +986,96 @@ func ParseDuration(s string) (time.Duration, error) {
 // JSRound rounds half up like JavaScript's Math.round (the prototype's round()).
 func JSRound(f float64) float64 { return math.Floor(f + 0.5) }
 
+// methodSize refuses, before it is built, a text a method would make past MaxString (budgeted only): replace and
+// join can return far more than their arguments, which charge (after the fact) would only see once allocated.
+func (e *evaluator) methodSize(name string, t any, args []any) error {
+	var n int
+	switch name {
+	case "replace":
+		s, ok1 := t.(string)
+		if !ok1 || len(args) != 2 {
+			return nil
+		}
+		old, ok2 := Unwrap(args[0]).(string)
+		nw, ok3 := Unwrap(args[1]).(string)
+		if !ok2 || !ok3 || old == "" || len(nw) <= len(old) {
+			return nil
+		}
+		k := strings.Count(s, old)
+		if k > 0 && (len(nw)-len(old)) > (MaxString-len(s))/k {
+			return wrapErr(ErrBudget)
+		}
+		n = len(s) + k*(len(nw)-len(old))
+	case "join":
+		l, ok := t.([]any)
+		if !ok || len(args) > 1 {
+			return nil
+		}
+		if len(args) == 1 {
+			sep, _ := Unwrap(args[0]).(string)
+			if len(l) > 1 && len(sep) > MaxString/(len(l)-1) {
+				return wrapErr(ErrBudget)
+			}
+			n = len(sep) * max(len(l)-1, 0)
+		}
+		for _, x := range l {
+			if n += textSize(x, MaxString-n); n > MaxString {
+				return wrapErr(ErrBudget)
+			}
+		}
+	default:
+		return nil
+	}
+	if n > MaxString {
+		return wrapErr(ErrBudget)
+	}
+	return nil
+}
+
+// printable refuses, in a budgeted evaluation, a list or map whose text (fmt.Sprint, as string() and map keys
+// write it) would pass MaxString: its items were charged when built, but one list can hold the same long text many
+// times.
+func (e *evaluator) printable(vs ...any) error {
+	if e.env.MaxSteps <= 0 {
+		return nil
+	}
+	for _, v := range vs {
+		switch Unwrap(v).(type) {
+		case []any, map[string]any:
+			if textSize(v, MaxString) > MaxString {
+				return wrapErr(ErrBudget)
+			}
+		}
+	}
+	return nil
+}
+
+// textSize estimates the length of v written as text, stopping once it passes limit: a text's length, a fixed 24
+// per other scalar, and a list's or map's items (keys too) plus 2 per item for brackets and separators.
+func textSize(v any, limit int) int {
+	switch t := Unwrap(v).(type) {
+	case string:
+		return len(t)
+	case []any:
+		n := 2
+		for _, x := range t {
+			if n += 2 + textSize(x, limit-n); n > limit {
+				return n
+			}
+		}
+		return n
+	case map[string]any:
+		n := 2
+		for k, x := range t {
+			if n += 2 + len(k) + textSize(x, limit-n); n > limit {
+				return n
+			}
+		}
+		return n
+	}
+	return 24
+}
+
 func (e *evaluator) call(n *Call, f *frame) (any, error) {
 	args := make([]any, len(n.Args))
 	for i, a := range n.Args {
@@ -911,7 +1090,18 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return method(n.Fn, Unwrap(t), args)
+		t = Unwrap(t)
+		if s, ok := t.(string); ok && n.Fn == "matches" && len(args) == 1 {
+			if p, ok := Unwrap(args[0]).(string); ok {
+				return e.matches(s, p)
+			}
+		}
+		if e.env.MaxSteps > 0 {
+			if err := e.methodSize(n.Fn, t, args); err != nil {
+				return nil, err
+			}
+		}
+		return method(n.Fn, t, args)
 	}
 	need := func(k int) error {
 		if len(args) != k {
@@ -1126,6 +1316,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return nil, errf("truncate() takes text and a length")
 		}
+		if err := e.printable(args[0]); err != nil {
+			return nil, err
+		}
 		s := fmt.Sprint(Unwrap(args[0]))
 		if args[0] == nil {
 			s = ""
@@ -1150,6 +1343,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		if e.env.Option == nil {
 			return nil, nil
 		}
+		if err := e.printable(args...); err != nil {
+			return nil, err
+		}
 		return e.env.Option(fmt.Sprint(args[0]), fmt.Sprint(args[1]))
 	case "app_installed":
 		if err := need(1); err != nil {
@@ -1157,6 +1353,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		}
 		if e.env.Apps == nil {
 			return false, nil
+		}
+		if err := e.printable(args[0]); err != nil {
+			return nil, err
 		}
 		return e.env.Apps(fmt.Sprint(args[0])), nil
 	case "int":
@@ -1223,6 +1422,9 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		case Duration:
 			return a.D.String(), nil
 		default:
+			if err := e.printable(a); err != nil {
+				return nil, err
+			}
 			return fmt.Sprint(a), nil
 		}
 	case "bool":

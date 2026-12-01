@@ -35,13 +35,13 @@ workflow:
   field: state                 # a select field on this model; its options must equal the state names
   initial: draft               # the state of a new record
   states:
-    - { name: draft,     label: Draft,     docstatus: 0, editable_by: [owner, staff] }
+    - { name: draft,     label: Draft,     docstatus: 0, editable_by: [creator, staff] }
     - { name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [checker], editable: [catatan_periksa] }
     - { name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar] }
     - { name: dibayar,   label: Dibayar,   docstatus: 1 }
     - { name: batal,     label: Batal,     docstatus: 2 }
   transitions:
-    - { name: ajukan,   label: Ajukan,   from: [draft],     to: diperiksa, roles: [owner, staff] }
+    - { name: ajukan,   label: Ajukan,   from: [draft],     to: diperiksa, roles: [creator, staff] }
     - { name: tolak,    label: Tolak,    from: [diperiksa], to: draft,     roles: [checker],
         fields: [alasan_tolak], require: [alasan_tolak] }
     - { name: setujui,  label: Setujui,  from: [diperiksa], to: disetujui, roles: [manager],
@@ -57,7 +57,7 @@ workflow:
 |---|---|
 | `name`, `label` | The value stored in `field` and its shown label. |
 | `docstatus` | 0, 1 or 2. Entering the state runs the matching lifecycle step (§3). |
-| `editable_by` | Optional. Roles that may save the record in this state. `owner` means the record's creator. Omitted means everyone the model's grants already allow. |
+| `editable_by` | Optional. Roles that may save the record in this state. `creator` means the person who created the record. `owner` is the organisation's owner role, as everywhere else, and gets no exemption: a workflow narrows everyone it names. Omitted means everyone the model's grants already allow. |
 | `editable` | Optional before submit: only these fields may change in a save. Omitted means every field the caller may write. On a `docstatus: 1` state, only these fields may change, and they are checked against the money and stock rule (§4). |
 
 **Transitions**
@@ -66,7 +66,7 @@ workflow:
 |---|---|
 | `name`, `label` | Identifier and button label. Names are unique per workflow. |
 | `from`, `to` | The states it leaves from (one or more) and the state it enters. |
-| `roles` | Roles that may run it. `owner` is allowed. |
+| `roles` | Roles that may run it. `creator` is allowed. |
 | `auto` | `true` marks a transition that flows and Go code may run (§5). It needs no `roles`, and it may also have them. |
 | `if` | Optional CEL over the record, with the same variables as a rule (`user`, `org`, `docstatus`, and so on). |
 | `fields`, `require` | Fields the transition may set in the same request, and the ones that must be non-empty afterwards. `require` must be a subset of `fields`. |

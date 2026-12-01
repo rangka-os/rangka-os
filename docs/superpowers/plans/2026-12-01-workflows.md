@@ -233,7 +233,7 @@ func (w *Workflow) Transition(name string) *Transition
   Expected: FAIL.
 - [ ] **Step 3: Implement the gates per spec §2 and §4.**
   - Narrowing applies after grants.
-  - `owner` is matched against the record's creator (the `owner` column the engine already stamps).
+  - The pseudo-role `creator` is matched against the record's creator (the column the engine already stamps). `owner` is the org owner role and is not exempt.
   - On docstatus 1, only the state's `editable` minus `WorkflowSensitive(m)` may differ. With none, use the existing
     409 `immutable`.
 - [ ] **Step 4: Verify.** Run the tests, then all of `go test ./internal/engine ./internal/api -count=1`. Expected:
@@ -272,7 +272,7 @@ func (h *HookCtx) Transition(model, name, transition string, values map[string]a
 
   | Test | Expectation |
   |---|---|
-  | `TestTransitionHappyPath` | `ajukan` by the owner moves to `diperiksa`; a history entry has `transition.from=="draft"` |
+  | `TestTransitionHappyPath` | `ajukan` by the creator moves to `diperiksa`; a history entry has `transition.from=="draft"` |
   | `TestTransitionForbiddenRole` | `setujui` by `staff` gives 403 `transition_forbidden` |
   | `TestTransitionWrongFrom` | `setujui` from `draft` gives 409 `state_changed` with `Detail{"state":"draft"}` |
   | `TestTransitionUnknown` | gives 422 `unknown_transition` |

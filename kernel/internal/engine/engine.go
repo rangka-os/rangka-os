@@ -247,6 +247,10 @@ type op struct {
 	// inTransition is set while a workflow transition writes its own record (contract 0107 §3): the write passes
 	// the workflow field lock and the per-state edit rights
 	inTransition bool
+	// transitionNote is the transition the next version of its record records; overlay the state and values a
+	// transition hands to the submit or cancel it runs (workflow.go)
+	transitionNote *transitionNote
+	overlay        *verbOverlay
 	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
 	noticeDrops store.NoticeDrops
 }

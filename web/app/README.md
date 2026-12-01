@@ -128,6 +128,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
 | `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |

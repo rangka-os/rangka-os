@@ -228,6 +228,8 @@ type op struct {
 	override bool
 	// exceptions are the head-office exceptions of a device write, written when the unit commits
 	exceptions []pendingException
+	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
+	noticeDrops store.NoticeDrops
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.

@@ -444,6 +444,13 @@
     api.attachmentUrl = function (id) { return base + "/api/v1/attachments/" + enc(id); };
     api.removeAttachment = function (id) { return json("DELETE", "/api/v1/attachments/" + enc(id)); };
 
+    /* ----- comments (contract 0103) */
+    api.comments = function (model, name, before) { return call("GET", wrec(model, name) + "/comments" + qs([["before", before]])).then(function (r) { return r.body; }); };
+    api.addComment = function (model, name, body) { return json("POST", wrec(model, name) + "/comments", { body: body }); };
+    api.editComment = function (model, name, id, body) { return json("PATCH", wrec(model, name) + "/comments/" + enc(id), { body: body }); };
+    api.removeComment = function (model, name, id) { return json("DELETE", wrec(model, name) + "/comments/" + enc(id)); };
+    api.mentionable = function (model, name, q) { return json("GET", wrec(model, name) + "/comments/mentionable" + qs([["q", q]])); };
+
     /* ----- imports */
     api.importUpload = function (name, file, o) {
       var fd = new FormData();

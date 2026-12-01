@@ -134,46 +134,108 @@ func PruneNotices(ctx context.Context, q pg.Querier, now time.Time) error {
 	if _, err := q.Exec(ctx, "delete from rk_notices where at < $1", now.Add(-NoticeKeepDays*24*time.Hour)); err != nil {
 		return err
 	}
-	_, err := q.Exec(ctx, "delete from rk_notice_rate where minute < $1 and (audited or dropped = '{}'::jsonb)", now.Add(-24*time.Hour))
+	if _, err := q.Exec(ctx, "delete from rk_notice_slots where minute < $1 and (audited or not dropped)", now.Add(-24*time.Hour)); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, "delete from rk_mention_sends where at < $1", now.Add(-24*time.Hour)); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, "delete from rk_notice_rate where minute < $1", now.Add(-24*time.Hour))
 	return err
 }
 
-// TakeNoticeSlot counts one notice of org against the minute of now; ok is false past NoticeRatePerMinute, and
-// the drop is counted under kind for the notice.dropped audit entry. It runs on its own connection (not the
-// emitting transaction), so a busy org never waits on another transaction's counter row.
-func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind string, now time.Time) (bool, error) {
-	minute := now.UTC().Truncate(time.Minute)
-	res, err := q.Query(ctx, `insert into rk_notice_rate (org_id, minute, n) values ($1, $2, 1)
-		on conflict (org_id, minute) do update set n = rk_notice_rate.n + 1 returning n`, org, minute)
-	if err != nil || len(res.Rows) == 0 {
-		return true, err
+// Notice budgets (contract 0066 §3 as amended by 0103 §5): mentions people write have a cap of their own, so they never
+// crowd out the kernel's and the flows' notices.
+const (
+	NoticeBudgetSystem  = "system"
+	NoticeBudgetMention = "mention"
+	// NoticeMentionRatePerMinute is the cap of the mention budget per organisation and minute.
+	NoticeMentionRatePerMinute = 30
+)
+
+// NoticeBudgetCap is the per-minute cap of a budget.
+func NoticeBudgetCap(budget string) int {
+	if budget == NoticeBudgetMention {
+		return NoticeMentionRatePerMinute
 	}
-	if n, _ := res.Rows[0][0].(int64); n <= NoticeRatePerMinute {
-		return true, nil
-	}
-	_, err = q.Exec(ctx, `update rk_notice_rate set dropped = jsonb_set(dropped, array[$3::text], to_jsonb(coalesce((dropped ->> $3)::int, 0) + 1))
-		where org_id = $1 and minute = $2`, org, minute, kind)
-	return false, err
+	return NoticeRatePerMinute
 }
 
-// FlushDroppedNotices writes one notice.dropped audit entry per past minute that dropped notices (§3): the kinds
-// and their counts.
+// NoticeDrops are the drop rows one unit of work wrote, by budget, minute and kind (TakeNoticeSlot fills it): later
+// drops of the unit add to its own row, so a flood writes one row per kind and nothing waits on another unit's row.
+type NoticeDrops map[string]int64
+
+// TakeNoticeSlot counts one notice of org against the minute of now in budget; ok is false past the budget's cap, and
+// the drop is counted under kind for the notice.dropped audit entry. q is the emitting transaction; the slot is a row
+// of its own (no second connection, no shared counter row) and a rolled-back unit gives it back. It never waits:
+//   - it tries a transaction-level advisory lock per org and budget (pg_try_advisory_xact_lock). Granted, the count is
+//     exact; not granted (another unit of this org and budget is emitting and has not committed), it counts without
+//     it, so the cap is soft by what the units emitting at once write before they commit;
+//   - sent slots are counted through a partial index, stopping at the cap;
+//   - a drop is one row per unit of work, budget, minute and kind (drops), never a row another unit can hold.
+func TakeNoticeSlot(ctx context.Context, q pg.Querier, org, kind, budget string, now time.Time, drops NoticeDrops) (bool, error) {
+	minute := now.UTC().Truncate(time.Minute)
+	if _, err := q.Exec(ctx, "select pg_try_advisory_xact_lock(hashtext($1))", "rk_notice_slots:"+org+":"+budget); err != nil {
+		return true, err
+	}
+	limit := NoticeBudgetCap(budget)
+	res, err := q.Query(ctx, `select count(*) from (select 1 from rk_notice_slots where org_id = $1 and minute = $2 and budget = $3
+		and not dropped limit $4) s`, org, minute, budget, limit)
+	if err != nil {
+		return true, err
+	}
+	if toInt(res.Rows[0][0]) < int64(limit) {
+		_, err = q.Exec(ctx, "insert into rk_notice_slots (org_id, minute, budget, kind) values ($1, $2, $3, $4)", org, minute, budget, kind)
+		return true, err
+	}
+	key := budget + "|" + minute.Format(time.RFC3339) + "|" + kind
+	if id, ok := drops[key]; ok && drops != nil {
+		_, err = q.Exec(ctx, "update rk_notice_slots set n = n + 1 where id = $1 and dropped", id)
+		return false, err
+	}
+	res, err = q.Query(ctx, `insert into rk_notice_slots (org_id, minute, budget, kind, dropped, n) values ($1, $2, $3, $4, true, 1)
+		returning id`, org, minute, budget, kind)
+	if err != nil {
+		return false, err
+	}
+	if drops != nil {
+		drops[key] = toInt(res.Rows[0][0])
+	}
+	return false, nil
+}
+
+// FlushDroppedNotices writes one notice.dropped audit entry per organisation and past minute that dropped notices
+// (§3): the kinds and their counts.
 func FlushDroppedNotices(ctx context.Context, q pg.Querier, now time.Time) error {
-	res, err := q.Query(ctx, `update rk_notice_rate set audited = true where not audited and dropped <> '{}'::jsonb and minute < $1
-		returning org_id, minute, dropped`, now.UTC().Truncate(time.Minute))
+	res, err := q.Query(ctx, `update rk_notice_slots set audited = true where dropped and not audited and minute < $1
+		returning org_id, minute, kind, n`, now.UTC().Truncate(time.Minute))
 	if err != nil {
 		return err
 	}
+	type key struct {
+		org    string
+		minute time.Time
+	}
+	groups := map[key]map[string]any{}
+	order := []key{}
 	for _, r := range res.Rows {
-		kinds, _ := r[2].(map[string]any)
+		m, _ := r[1].(time.Time)
+		k := key{str(r[0]), m.UTC()}
+		if groups[k] == nil {
+			groups[k] = map[string]any{}
+			order = append(order, k)
+		}
+		groups[k][str(r[2])] = toFloat(groups[k][str(r[2])]) + toFloat(r[3])
+	}
+	for _, k := range order {
+		kinds := groups[k]
 		total := 0
 		for _, v := range kinds {
 			total += int(toFloat(v))
 		}
-		minute, _ := r[1].(time.Time)
 		b, _ := json.Marshal(kinds)
-		if err := Audit(ctx, q, str(r[0]), "system", "notice.dropped", "notices", "lebih dari 60 kabar per menit: "+string(b),
-			map[string]any{"minute": minute.UTC().Format(time.RFC3339), "count": total, "kinds": kinds}); err != nil {
+		if err := Audit(ctx, q, k.org, "system", "notice.dropped", "notices", "kabar melewati batas per menit: "+string(b),
+			map[string]any{"minute": k.minute.Format(time.RFC3339), "count": total, "kinds": kinds}); err != nil {
 			return err
 		}
 	}

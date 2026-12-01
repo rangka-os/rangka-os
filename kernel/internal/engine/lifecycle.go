@@ -910,7 +910,8 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		return nil, err
 	}
 	// a workflow transition entering a submitted state (contract 0107 §3): its state and values are in the record
-	// submit checks, holds and writes; the transition checked the submit grant and the row scope
+	// submit checks, holds and writes; the transition checked the submit grant and the write row scope
+	// (transitionGrants), so they are not checked again here
 	orig := o.takeOverlay(m, name, rec)
 	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
 		return nil, transitionRequired(m, "submit")

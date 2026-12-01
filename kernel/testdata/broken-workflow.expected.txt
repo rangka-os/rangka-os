@@ -6,6 +6,8 @@
 ../modules/jual/models/wf_draft_cancel.rk:26:28  error  workflow_draft_cancel  workflow/transitions/2/from/0  "buang" cancels the draft a; a draft is deleted, not cancelled
 ../modules/jual/models/wf_duplicate.rk:24:14  error  workflow_duplicate  workflow/states/3/name  state "b" is declared twice
 ../modules/jual/models/wf_duplicate.rk:28:14  error  workflow_duplicate  workflow/transitions/2/name  transition "ke_b" is declared twice
+../modules/jual/models/wf_event_shadow.rk:6:12  warn   workflow_event_shadow  fields/0/name  field "to" is hidden in the transitioned event by event.to (the transition's); flows read the field as event.record.to (contract 0107 §5)
+../modules/jual/models/wf_event_shadow.rk:8:12  warn   workflow_event_shadow  fields/2/name  field "transition" is hidden in the transitioned event by event.transition (the transition's); flows read the field as event.record.transition (contract 0107 §5)
 ../modules/jual/models/wf_field_data.rk:11:10  error  workflow_field_not_select  workflow/field  "state" is a data field; the workflow field must be a select
 ../modules/jual/models/wf_field_default.rk:16:10  error  workflow_field_default  workflow/field  "state" has default 'b'; a new record starts in initial "a", so drop the default or make it 'a'
 ../modules/jual/models/wf_initial_submitted.rk:18:12  error  workflow_initial  workflow/initial  initial "b" has docstatus 1; a new record starts as a draft (docstatus 0)
@@ -32,4 +34,4 @@
 ../modules/jual/models/wf_unknown_state.rk:26:29  error  workflow_unknown_state  workflow/transitions/2/from/0  "q" is not a state of this workflow
 ../modules/jual/models/wf_unreachable.rk:22:14  error  workflow_unreachable  workflow/states/2/name  state "c" cannot be reached from "a"
 
-31 error(s), 2 warning(s)
+31 error(s), 4 warning(s)

@@ -532,6 +532,10 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 		}
 		return cs, false, &Error{409, "invalid", "the change set has validation errors", cs}
 	}
+	// contract 0107 §8: no record may be left without a state (counted in every org; again at apply)
+	if err := s.workflowInUse(ctx, reg); err != nil {
+		return nil, false, err
+	}
 	live, err := store.Introspect(ctx, s.DB)
 	if err != nil {
 		return nil, false, err
@@ -877,6 +881,10 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 			return nil, err
 		}
 		return cs, &Error{409, "invalid", "the change no longer validates against the current metadata", cs}
+	}
+	// records written since the preview may sit in a state the change removes (contract 0107 §8)
+	if err := s.workflowInUse(ctx, after); err != nil {
+		return nil, err
 	}
 	live := s.live()
 	// a features.rk op proposed before plans were pinned (pinPlans) carries no base: if the file exists it may hold

@@ -82,7 +82,8 @@ type Engine struct {
 	permCache   sync.Map // *meta.Model → *modelPerms
 	dashGens    sync.Map // org → *atomic.Uint64, the write generation of its dashboards (dashboard.go)
 	dashGenAll  atomic.Uint64
-	parentCache sync.Map // child *meta.Model → parent *meta.Model
+	parentCache sync.Map                      // child *meta.Model → parent *meta.Model
+	wfMigrated  atomic.Pointer[meta.Registry] // the registry whose workflow migration finished (workflow_migrate.go)
 }
 
 // New makes an engine with the built-in hooks.

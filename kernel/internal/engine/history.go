@@ -88,6 +88,8 @@ type changeSet struct {
 	Truncated bool                    `json:"truncated,omitempty"`
 	// Transition is set on the version a workflow transition wrote (contract 0107 §3 step 8)
 	Transition *transitionChange `json:"transition,omitempty"`
+	// By names what wrote a version outside a unit of work: "workflow migration" for a state migration (0107 §8)
+	By string `json:"by,omitempty"`
 }
 
 // transitionChange is the workflow transition a version records: its name and the states it left and entered.
@@ -479,6 +481,8 @@ type VersionItem struct {
 	Truncated bool           `json:"truncated"`
 	// Transition is the workflow transition the version recorded (contract 0107 §3), nil for any other write
 	Transition *VersionTransition `json:"transition,omitempty"`
+	// By is "workflow migration" on the entry a state migration wrote (contract 0107 §8), "" otherwise
+	By string `json:"by,omitempty"`
 }
 
 // versionTransition is a stored transition entry as a sees it: nil when the workflow field is hidden from a.
@@ -792,6 +796,7 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 		}
 	}
 	item.Transition = versionTransition(e, a, m, cs.Transition)
+	item.By = cs.By
 	if v.Op == "updated" && len(item.Fields) == 0 && len(item.Tables) == 0 {
 		return item, false
 	}

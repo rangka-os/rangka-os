@@ -170,6 +170,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 				assessCompanyFlow(a, p, nw, env)
 			case kind == "models":
 				newHooks(a, p, nil, nw)
+				assessWorkflow(a, p, nil, nw)
 				if strings.HasPrefix(p, "models/") && (nw["is_submittable"] == true || nw["append_only"] == true || nw["stock"] != nil) {
 					a.raise("high", "new company model "+p+" is submittable, append-only or moves stock")
 				}
@@ -466,6 +467,15 @@ func assessModel(a *Assessment, p string, old, nw map[string]any) {
 	if ao, an := old["append_only"] == true, nw["append_only"] == true; ao != an {
 		a.raise("high", "changes append_only of "+p+" (a ledger's rows become editable or stop being so, contract 0026)")
 	}
+	assessWorkflow(a, p, old, nw)
+}
+
+// assessWorkflow raises high for any change to a model's workflow: (contract 0107 §8): like permissions, it decides who
+// may change and submit documents. Labels too, and adding or removing one.
+func assessWorkflow(a *Assessment, p string, old, nw map[string]any) {
+	if !reflect.DeepEqual(normalize(old["workflow"]), normalize(nw["workflow"])) {
+		a.raise("high", "changes workflow of "+p+" (who may change and submit documents, contract 0107)")
+	}
 }
 
 // modelHooks are the kernel hooks a model file calls (on_submit, on_cancel, automations' do, actions' hook): named Go
@@ -533,6 +543,7 @@ func assessOverlay(a *Assessment, p string, old map[string]any, existed bool, nw
 		}
 	}
 	assessFields(a, p, old, nw, submittable && existed)
+	assessWorkflow(a, p, old, nw)
 	// an overlay that names a set_once field of the model with set_once off: the loader keeps the model's own field
 	// (applyOverlays skips names it has), so this is the intent to make evidence editable; rated high to be safe
 	base, _ := fieldsByName(target)

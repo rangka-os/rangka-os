@@ -1,6 +1,8 @@
 # 0108 Sandboxed scripts: one JavaScript runtime for the server and the form
 
-Status: proposed (1 Dec 2026). Accepted only after the spike in §9 meets its targets.
+Status: proposed (1 Dec 2026). Accepted only after the spike in §9 meets its targets. The spike ran on 1 Dec 2026
+and missed them (`0108-spike-report.md`); the amendment it supports is under "Amendment from the spike" and awaits a
+decision.
 
 - **Owner of the change:** rangka-os (`.rk` validator and its Python twin, a script runtime package, engine hooks,
   REST, tick, web app form).
@@ -221,6 +223,158 @@ The spike is a throwaway branch with QuickJS-WASM under wazero, three host funct
 
 If QuickJS-WASM misses the targets, the spike reports by how much. The fallback is decided by amending this
 contract, not inside #364.
+
+## Amendment from the spike (proposed, awaiting decision)
+
+Every item below is a **proposal for the owner to accept, change or reject**. None of it is decided. The evidence is
+in `0108-spike-report.md` (i5-6500, 4 cores, Go 1.27.4, wazero v1.12.0, Chromium 148, the prebuilt `qjs.wasm` from
+fastschema/qjs v0.0.6). The sandbox held, with the workarounds and gaps listed in the report: a source scan keeps
+`eval` out, deep recursion traps instead of throwing, and the browser has no CPU or memory cut. The cost of wazero's
+interrupt, the only way to cut the prebuilt build, explains the instantiate and validate misses (measured) and
+probably part of the `rk.find` miss (unmeasured). Cold compile, browser first run and concurrency have other causes,
+covered in A3, A4 and A5.
+
+### A1. A custom quickjs-ng WASI build is a prerequisite for #364
+
+- **What the build must have:**
+  - a pinned quickjs-ng commit, built with wasi-sdk, recorded in the repository with its licence (MIT);
+  - no `qjs:std`, `qjs:os` or `qjs:bjson` modules and no std helpers, so `import()` reaches nothing and no source scan
+    is needed;
+  - a working stack limit (stack-first layout), so deep recursion throws a catchable `RangeError` with a line;
+  - an exported interrupt handler: quickjs-ng's `JS_SetInterruptHandler`, calling a host import (for example
+    `env.rk_interrupt`) that returns 1 when the script's CPU budget is spent **or the request context is done**.
+    wazero then runs with `WithCloseOnContextDone(false)`, so the handler is the only cut inside script code, and the
+    request deadline still ends a run that is busy in pure script time. Inside a host call, the call's own `ctx` does
+    the cut (A2);
+  - a real `InternalError` on out-of-memory, instead of `out of memory` text or a bare `null`;
+  - a declared memory maximum of 16 MB for the browser copy, if the same file can carry it (see A5);
+  - nothing in the realm beyond ECMAScript built-ins, `rk` and `console` (drop `SharedArrayBuffer`,
+    `queueMicrotask`, `performance` and `DOMException` unless a reason appears).
+- **Effort (estimate, not measured):** 2 to 3 days to build and wire it, plus 1 day to re-run §9. The interrupt
+  handler alone was estimated at half a day to a day. This estimate is higher because it covers the whole build, not
+  only the handler: pinning and auditing a quickjs-ng commit, a wasi-sdk build pipeline we own, the stack-first layout
+  and limit, removing the std modules and trimming the realm, the out-of-memory error, and a reproducible build in
+  CI.
+- **Expected effect (unmeasured):** with the interrupt off, the spike measured instantiate at 1.8 to 2.1 ms, typical
+  validate at 2.2 ms and tight loops 6.8x faster than with it on. The handler's own cost is not known.
+- **Acceptance re-run.** The same §9 table, on the same machine and on one production-class machine, with the custom
+  build and the A2 to A5 rules in place:
+  - instantiate < 2 ms p50 and < 5 ms p99;
+  - cold compile < 300 ms with the disk cache from A3, and the empty-cache figure reported beside it;
+  - typical validate < 3 ms;
+  - `rk.find` of 100 rows < 5 ms over the engine call;
+  - memory per instance, reported idle and filled (see A7);
+  - browser first run < 150 ms at 4x, and on one real mid-range phone over a throttled network;
+  - 50 concurrent calls in an open loop, after the profile in A4;
+  - limit cuts on both sides, including a CPU cut in the Worker through the handler;
+  - the parity corpus identical on both sides.
+
+  Instantiate is expected to land near the 2 ms target, not clearly under it. If the re-run still misses there, the
+  next proposal is a lower target or a prelude built into the C init, decided then.
+
+### A2. CPU counts script time only; host time is bounded by the request
+
+- **Rule.** The CPU limit counts time inside the script. Time inside `rk.*` calls does not count. With the A1 handler,
+  script time is `now - start - host_time`, where the host adds up the time of each `rk.*` call.
+- **Host calls take `ctx`.** Every `rk.*` host function receives the request context and passes it to Postgres,
+  connectors and anything else that can block. The spike proved this works: a 300 ms host call under a 100 ms
+  deadline returned after 101 ms, and the next call ran normally. A host function without `ctx` could not be
+  interrupted (306 ms). Production host functions must all take `ctx`.
+- **What bounds host time instead:**
+  - each call's own engine limits (the 0088 CEL budget, `limit` at most 200, the connector 30 s timeout and 1 MiB cap);
+  - the `rk.*` call count and rows-read limits in §5;
+  - the request deadline (for `schedule`, the tick budget). It ends the run in both places: inside a host call
+    through the call's `ctx`, and inside script code through the A1 interrupt handler, which returns 1 once the
+    request context is done.
+    **Proposal:** a run cut this way ends with a new `script_limit {kind: wall}`, so the log tells it apart from a
+    CPU cut.
+- **Known limit of "script time".** Go cannot read a goroutine's own CPU time, so time a call spends waiting for a
+  core still counts as script time. At 50 callers on 4 cores and a 200 ms limit, 2% of calls were cut this way. A4's
+  concurrency bound is the proposed answer: wait for a slot before the run starts, outside the timer.
+
+### A3. Cold start needs an on-disk compilation cache in request-only mode
+
+- **Rule.** The kernel uses wazero's on-disk compilation cache. In request-only mode (0040) the cache directory must be
+  writable and survive between invocations, and the deploy image is warmed at build time so a fresh container
+  starts with it.
+- **Evidence.** In-memory only, a cold compile took 0.79 s (2.6x the target). From a warm disk cache it took 0.25 s
+  (0.24 to 0.26), inside the 300 ms target with 20% margin.
+- **Open point.** A platform that gives no surviving directory pays the 0.7 to 0.8 s on every cold start. §8 should
+  name which platforms provide one.
+
+### A4. Concurrency is not understood yet; profile before setting limits
+
+- **Finding.** 50 concurrent calls had no errors at a 5 s limit, but p99/p50 was 124x in a closed loop and about 5x
+  in an open loop below saturation. Four cores gave 2.3x the throughput of one, so something is serialised. GC is not
+  the main cause on one `GOGC=400` run. Page faults and zeroing of linear memory, and wazero's internal locks, are
+  suspects. **None of this was profiled.**
+- **Action item.** Before #364 sets any per-process limit, take mutex, block and CPU profiles of the open-loop
+  benchmark, with the custom build.
+- **Then (proposal).** Bound in-flight script runs per process with a semaphore sized from the profile, likely near
+  the core count. A run waits for a slot before its CPU timer starts. The wait counts against the request deadline
+  only. No number is proposed until the profile exists.
+- **Memory planning.** A script that fills a 16 MB limit held 24.7 to 30 MB RSS, so the bound above also caps memory:
+  50 filled instances is roughly 1.2 to 1.5 GB.
+
+### A5. The browser enforces its budget with a watchdog
+
+- **What the browser has.** With the prebuilt build, the Worker has no CPU cut and no memory cut except
+  `worker.terminate()`, which returns at once while the page stays responsive. A browser cannot impose a memory
+  maximum on a module that declares none.
+- **Rule.** The form runs scripts in a dedicated Worker, never on the UI thread. A watchdog on the page terminates the
+  Worker when the form budget (§5) runs out, reports `script_limit {kind: cpu}`, and starts a new Worker for the next
+  event. This stays even after the A1 handler gives the Worker its own CPU cut, as the backstop for anything the
+  handler misses.
+- **Memory.** If the A1 build can declare a 16 MB maximum and still serve the server's other limits, the form gets a
+  real memory cut. Otherwise the form has no memory limit and relies on the watchdog and on the server enforcing
+  every rule again (§3). That gap is accepted only if the owner agrees.
+- **First run.** The first run (fetch, compile, first validate) measured 53.6 ms at 1x and 161.9 ms at 4x CPU
+  throttle. The 4x figure is a lower bound for a phone: Chromium cannot throttle a Worker, so it ran on the page
+  thread, and fetch, gunzip and compile were not slowed. The first validate (instantiate, prelude and script) is the
+  largest part.
+  - **Proposal:** load the module and run one empty warm-up call when the form opens, outside any script's budget.
+    The 100 ms form budget then covers one script run with its fresh instance: a typical validate measured 1.7 to
+    2.2 ms at 1x and 6.4 to 7.1 ms at 4x (p50, whole run), of which instantiate and prelude were 1.4 ms and 5.3 ms.
+- **`rk.get` and `rk.find` need prefetched data.** A host call must return inside the wasm call, and a `postMessage`
+  reply is asynchronous. Before a run, the form hands the Worker the records the script may read: from the offline
+  cache, plus records named by fields on the form.
+  - **Proposal:** the manifest of a `runs: [form, server]` script declares what it reads, for example
+    `reads: [customer]`, so the form knows what to prefetch. A read of anything not prefetched throws in the form,
+    and the server's answer decides on save (§3). This is a new manifest key and needs a validator rule.
+- **Field order (proposal).** Both hosts hand records to the script in one fixed order, the model's field order, so
+  `Object.keys` agrees on both sides.
+
+### A6. Dates are UTC inside scripts; local dates need a decision
+
+- **Finding.** The module gets no environment, so `new Date().getHours()`, `toString()`, `getTimezoneOffset()` and
+  `toLocaleString()` give UTC on both sides, even when the server and the browser run in Asia/Jakarta. Server and
+  form agree, but a script that reads hours or "today" gets a UTC answer.
+- **Proposal, not decided.** Keep the engine on UTC, which keeps server and form identical, and add one host call:
+  - `rk.tz()` returns `{name, offset_minutes}` for the org's zone (not the browser's), fixed at the start of the run
+    so replays agree. Scripts that need a local date shift by `offset_minutes`;
+  - date fields arrive as ISO strings (`"2026-12-01"`), so comparing two dates, like the §2 example, needs no zone at
+    all. This is assumed from how records are serialised; the spike did not test date fields.
+- **Alternatives for the owner.** Give the engine the org's offset so local `Date` methods use it (needs a custom
+  build hook, and DST zones need more than an offset); or leave UTC and document it, with no host call.
+
+### A7. §5 limit numbers: unchanged
+
+The spike gives no reason to move a §5 number. It does give reasons to clarify how they are counted:
+
+- **CPU limits stay.** A typical validate took 4.3 ms against a 200 ms limit, and the cut landed within 5 ms of a
+  50 ms limit. Tight loops ran 6.8x slower under the current interrupt, which buys less work per millisecond, but the
+  A1 build is expected to remove that, so cutting or raising a number now would track a temporary cost.
+- **Memory limits stay.** A 16 MB instance held a 20,000-row `rk.find` result, far above the 200-row cap, and an
+  allocation loop was cut at the page limit. The RSS cost (24.7 to 30 MB at a filled 16 MB) bears on A4's concurrency
+  bound, not on the limit.
+- **`rk.*` calls and rows read stay.** Nothing in the spike measured them.
+- **Form, per event, 100 ms stays,** counted per A5: one run after the warm-up, not the first module load.
+- **Clarifications proposed for §5:**
+  - CPU counts script time as A2 defines it, and a run cut by the request deadline ends with
+    `script_limit {kind: wall}`;
+  - the form's memory limit applies only if A5's declared maximum works;
+  - the §9 memory row is read as idle or typical resident memory per instance, with the filled figure reported for
+    capacity planning.
 
 ## Consequences
 

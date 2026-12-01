@@ -1,0 +1,22 @@
+{
+ "ambient-probe": "{\"fetch\":\"undefined\",\"self\":\"undefined\",\"postMessage\":\"undefined\",\"importScripts\":\"undefined\",\"indexedDB\":\"undefined\",\"XMLHttpRequest\":\"undefined\",\"WebSocket\":\"undefined\",\"caches\":\"undefined\",\"navigator\":\"undefined\",\"window\":\"undefined\",\"document\":\"undefined\",\"localStorage\":\"undefined\",\"WebAssembly\":\"undefined\",\"SharedArrayBuffer\":\"function\",\"Atomics\":\"undefined\",\"setTimeout\":\"undefined\",\"setInterval\":\"undefined\",\"queueMicrotask\":\"function\",\"require\":\"undefined\",\"process\":\"undefined\",\"std\":\"undefined\",\"os\":\"undefined\",\"bjson\":\"undefined\",\"print\":\"undefined\",\"performance\":\"object\",\"crypto\":\"undefined\",\"nowIsFrozen\":true} logs=[]",
+ "clock-and-random": "[1796083200000,\"2026-12-01T00:00:00.000Z\",0.5721913777844538,0.4014971811133088] logs=[]",
+ "find-count": "{\"n\":30,\"first\":{\"item\":\"ITEM-1\",\"qty\":1,\"rate\":1001},\"total\":474455} logs=[]",
+ "find-limit": "[\"ITEM-1\",\"ITEM-2\",\"ITEM-3\"] logs=[]",
+ "fn-undefined": "ERR script \"validate is not defined\" line=0 logs=[]",
+ "get-missing-caught": "{\"error\":\"customer \\\"NOPE\\\" not found\",\"field\":\"customer\"} logs=[]",
+ "get-missing-throws": "ERR script \"customer \\\"NOPE\\\" not found\" line=1 logs=[]",
+ "import-refused": "ERR script \"import is not allowed in scripts\" line=1 logs=[]",
+ "log-and-console": "\"é\u2028ok\" logs=[halo 1 {\"a\":[1,2]} dua]",
+ "multi-error-list": "[{\"error\":\"Customer wajib.\",\"field\":\"customer\"},{\"error\":\"Jumlah harus positif.\",\"field\":\"qty\"}] logs=[]",
+ "no-eval": "{\"eval\":\"undefined\",\"Function\":\"undefined\",\"ctor\":\"code generation from strings is disabled\",\"indirect\":\"not a function\"} logs=[]",
+ "number-edges": "{\"a\":0.30000000000000004,\"big\":9007199254740994,\"neg0\":0,\"tiny\":1e-7,\"huge\":1e+21,\"fixed\":\"1234.57\",\"s\":\"é\u2028\\u0001\",\"nan\":null,\"d\":\"1970-01-01T00:00:00.000Z\"} logs=[]",
+ "proto-key-own": "{\"own\":true,\"polluted\":false} logs=[]",
+ "spec-base-refused": "{\"error\":\"Tanggal kirim harus sesudah tanggal pesan.\",\"field\":\"tgl_kirim\"} logs=[]",
+ "spec-dates-ok": "undefined logs=[]",
+ "spec-vip-passes": "undefined logs=[]",
+ "syntax-error": "ERR script \"unexpected token in expression: ';'\" line=2 logs=[]",
+ "tamper-own-globals": "\"x\" logs=[]",
+ "throw-line-3": "ERR script \"boom 1\" line=3 logs=[]",
+ "typical-ten-reads": "{\"error\":\"Terlalu panjang: 70\",\"field\":\"a0\"} logs=[]"
+}

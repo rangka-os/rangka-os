@@ -1,0 +1,165 @@
+[
+ {
+  "id": "spec-vip-passes",
+  "ok": true,
+  "result": null,
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "spec-base-refused",
+  "ok": true,
+  "result": "{\"error\":\"Tanggal kirim harus sesudah tanggal pesan.\",\"field\":\"tgl_kirim\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "spec-dates-ok",
+  "ok": true,
+  "result": null,
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "multi-error-list",
+  "ok": true,
+  "result": "[{\"error\":\"Customer wajib.\",\"field\":\"customer\"},{\"error\":\"Jumlah harus positif.\",\"field\":\"qty\"}]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "get-missing-throws",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "customer \"NOPE\" not found",
+   "line": 1
+  }
+ },
+ {
+  "id": "get-missing-caught",
+  "ok": true,
+  "result": "{\"error\":\"customer \\\"NOPE\\\" not found\",\"field\":\"customer\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "find-count",
+  "ok": true,
+  "result": "{\"n\":30,\"first\":{\"item\":\"ITEM-1\",\"qty\":1,\"rate\":1001},\"total\":474455}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "find-limit",
+  "ok": true,
+  "result": "[\"ITEM-1\",\"ITEM-2\",\"ITEM-3\"]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "typical-ten-reads",
+  "ok": true,
+  "result": "{\"error\":\"Terlalu panjang: 70\",\"field\":\"a0\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "log-and-console",
+  "ok": true,
+  "result": "\"é\u2028ok\"",
+  "logs": [
+   "halo 1 {\"a\":[1,2]}",
+   "dua"
+  ],
+  "error": null
+ },
+ {
+  "id": "throw-line-3",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "boom 1",
+   "line": 3
+  }
+ },
+ {
+  "id": "syntax-error",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "unexpected token in expression: ';'",
+   "line": 2
+  }
+ },
+ {
+  "id": "fn-undefined",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "validate is not defined",
+   "line": 0
+  }
+ },
+ {
+  "id": "import-refused",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "import is not allowed in scripts",
+   "line": 1
+  }
+ },
+ {
+  "id": "no-eval",
+  "ok": true,
+  "result": "{\"eval\":\"undefined\",\"Function\":\"undefined\",\"ctor\":\"code generation from strings is disabled\",\"indirect\":\"not a function\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "ambient-probe",
+  "ok": true,
+  "result": "{\"fetch\":\"undefined\",\"self\":\"undefined\",\"postMessage\":\"undefined\",\"importScripts\":\"undefined\",\"indexedDB\":\"undefined\",\"XMLHttpRequest\":\"undefined\",\"WebSocket\":\"undefined\",\"caches\":\"undefined\",\"navigator\":\"undefined\",\"window\":\"undefined\",\"document\":\"undefined\",\"localStorage\":\"undefined\",\"WebAssembly\":\"undefined\",\"SharedArrayBuffer\":\"function\",\"Atomics\":\"undefined\",\"setTimeout\":\"undefined\",\"setInterval\":\"undefined\",\"queueMicrotask\":\"function\",\"require\":\"undefined\",\"process\":\"undefined\",\"std\":\"undefined\",\"os\":\"undefined\",\"bjson\":\"undefined\",\"print\":\"undefined\",\"performance\":\"object\",\"crypto\":\"undefined\",\"nowIsFrozen\":true}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "clock-and-random",
+  "ok": true,
+  "result": "[1796083200000,\"2026-12-01T00:00:00.000Z\",0.5721913777844538,0.4014971811133088]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "number-edges",
+  "ok": true,
+  "result": "{\"a\":0.30000000000000004,\"big\":9007199254740994,\"neg0\":0,\"tiny\":1e-7,\"huge\":1e+21,\"fixed\":\"1234.57\",\"s\":\"é\u2028\\u0001\",\"nan\":null,\"d\":\"1970-01-01T00:00:00.000Z\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "proto-key-own",
+  "ok": true,
+  "result": "{\"own\":true,\"polluted\":false}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "tamper-own-globals",
+  "ok": true,
+  "result": "\"x\"",
+  "logs": [],
+  "error": null
+ }
+]

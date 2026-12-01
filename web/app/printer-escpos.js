@@ -24,18 +24,35 @@
     ["n", "ñ"], ["N", "Ñ"], ["o", "òóôõöøō"], ["O", "ÒÓÔÕÖØŌ"], ["u", "ùúûüū"], ["U", "ÙÚÛÜŪ"], ["y", "ýÿ"], ["Y", "Ý"]]
     .forEach(function (p) { Array.from(p[1]).forEach(function (r) { FOLD[r] = p[0]; }); });
 
-  /** Text folded to printable ASCII, as rangka-edge's escpos.Clean. */
+  /**
+   * The pictographs a thermal printer cannot draw (escpos.emoji): U+1F000-U+1FAFF, U+2600-U+27BF, variation selectors,
+   * the zero-width joiner, tags. Ranges, not Unicode categories, so both sides agree byte for byte.
+   */
+  function emoji(c) {
+    return (c >= 0x1F000 && c <= 0x1FAFF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0xFE00 && c <= 0xFE0F) || c === 0x200D ||
+      (c >= 0xE0000 && c <= 0xE007F);
+  }
+
+  /** Text folded to printable ASCII, as rangka-edge's escpos.Clean (emoji dropped with the space they leave). */
   function clean(s) {
-    var out = "";
+    var out = "", dropped = false;
     Array.from(String(s == null ? "" : s)).forEach(function (r) {
-      var c = r.codePointAt(0);
-      if (FOLD[r]) out += FOLD[r];
-      else if (r === "\t" || r === "\n" || r === "\r") out += " ";
-      else if (r === "–" || r === "—") out += "-";
-      else if (r === "‘" || r === "’") out += "'";
-      else if (r === "“" || r === "”") out += "\"";
-      else if (c >= 0x20 && c < 0x7f) out += r;
-      else out += "?";
+      var c = r.codePointAt(0), ch;
+      if (emoji(c)) {
+        if (out.charAt(out.length - 1) === " ") out = out.slice(0, -1);
+        dropped = true;
+        return;
+      }
+      if (FOLD[r]) ch = FOLD[r];
+      else if (r === "\t" || r === "\n" || r === "\r") ch = " ";
+      else if (r === "–" || r === "—") ch = "-";
+      else if (r === "‘" || r === "’") ch = "'";
+      else if (r === "“" || r === "”") ch = "\"";
+      else if (c >= 0x20 && c < 0x7f) ch = r;
+      else ch = "?";
+      if (ch === " " && dropped && out === "") return;
+      dropped = false;
+      out += ch;
     });
     return out;
   }
@@ -137,7 +154,30 @@
     return d + " " + MONTHS[mo - 1] + " " + m[1];
   }
 
-  /** The cashier receipt of a pos_sale (rangka-edge printdoc.Receipt). job: {doc, header?, outlet_name?, drawer?, copy?}. */
+  var ORDER_TYPES = { dine_in: "Makan di sini", takeaway: "Bawa pulang", online: "Online" };
+  // as printdoc's ClockOf: the wall-clock "HH.MM" written in a timestamp, in its own offset, never converted
+  function clockOf(s) {
+    s = str(s);
+    var m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})/.exec(s);
+    if (!m || date(m[1]) === m[1] || m[2] > "23" || m[3] > "59") return "";
+    return m[2] + "." + m[3];
+  }
+  // as printdoc's truthy: true, "1" or "true", or a non-zero number
+  function truthy(v) { return typeof v === "boolean" ? v : typeof v === "string" ? v === "1" || v === "true" : num(v) !== 0; }
+  function optLabel(o) { return str(o.label) || str(o.option); }
+  function lineOptions(opts, key) { return key ? opts.filter(function (o) { return str(o.line) === key; }) : []; }
+  function tableLine(b, job, label) {
+    var d = job.doc || {}, table = str(job.table) || str(d.table), kind = ORDER_TYPES[str(d.order_type)] || "";
+    if (table && kind) b.pair("Meja", table + " (" + kind + ")");
+    else if (table) b.pair("Meja", table);
+    else if (kind) b.pair(label, kind);
+  }
+
+  /**
+   * The cashier receipt of a pos_sale (rangka-edge printdoc.Receipt). job: {doc, header?, outlet_name?, cashier?, time?,
+   * table?, drawer?, copy?}. Amounts as module pos's pos_receipt: options and promos under each line, subtotal, bill
+   * promos and discounts, service charge, PBJT, rounding, TOTAL, payments, change.
+   */
   function receipt(job, cols) {
     var d = job.doc || {}, hd = job.header || {}, b = Builder(cols);
     b.align(CENTER);
@@ -149,29 +189,65 @@
     if (job.copy) b.bold(true).line("SALINAN").bold(false);
     b.align(LEFT).rule("-");
     b.pair("Struk", str(d.name));
-    b.pair("Tanggal", date(d.date));
+    var when = date(d.date), t = str(job.time) || clockOf(d.sold_at);
+    if (t) when += " " + t;
+    b.pair("Tanggal", when);
+    if (str(job.cashier)) b.pair("Kasir", str(job.cashier));
+    tableLine(b, job, "Pesanan");
     if (str(d.buyer)) b.pair("Pembeli", str(d.buyer));
     b.rule("-");
+    // every amount on a line is its own price and the lines add up to the subtotal (printdoc.Receipt, owner's call on
+    // paper 1 Dec 2026): base price row, each paid option, the line discount taking the rest, then the line promo
+    var opts = rows(d.options);
     rows(d.items).forEach(function (row) {
       b.line(str(row.description) || str(row.item));
-      var left = number(row.qty) + " x " + rupiah(row.rate);
-      if (num(row.discount_pct) !== 0) left += " (-" + number(row.discount_pct) + "%)";
-      b.pair("  " + left, rupiah(row.amount));
+      var qty = num(row.qty), rate = num(row.rate), los = lineOptions(opts, str(row.line_key)), extra = num(row.option_delta);
+      if (!Object.prototype.hasOwnProperty.call(row, "option_delta")) los.forEach(function (o) { extra += num(o.price_delta); });
+      if (truthy(row.is_gift)) {
+        b.pair("  " + number(qty) + " x " + rupiah(rate - extra), "Gratis");
+        los.forEach(function (o) { b.line("  + " + optLabel(o)); });
+        return;
+      }
+      var baseAmt = round(qty * (rate - extra)), printed = baseAmt;
+      b.pair("  " + number(qty) + " x " + rupiah(rate - extra), rupiah(baseAmt));
+      los.forEach(function (o) {
+        var label = optLabel(o), v = num(o.price_delta);
+        if (v === 0) { b.line("  + " + label); return; }
+        if (qty !== 1) label += " (" + number(qty) + "x)";
+        b.pair("  + " + label, rupiah(round(v * qty)));
+        printed += round(v * qty);
+      });
+      var promo = round(num(row.promo_discount)), off = round(num(row.amount)) - printed + promo;
+      if (off !== 0) b.pair("  Diskon" + (num(row.discount_pct) !== 0 ? " " + number(row.discount_pct) + "%" : ""), rupiah(off));
+      if (promo !== 0) b.pair("  Promo " + str(row.promo_name), "-" + rupiah(promo));
     });
     b.rule("-");
-    if (num(d.discount_amount) !== 0) {
-      b.pair("Subtotal", rupiah(d.subtotal));
-      b.pair("Diskon nota", "-" + rupiah(d.discount_amount));
-    }
-    b.bold(true).pair("Total", rupiah(d.grand_total)).bold(false);
+    var adds = ["discount_amount", "bill_promo", "member_discount", "points_discount", "service_charge", "pbjt", "rounding"]
+      .some(function (f) { return num(d[f]) !== 0; });
+    if (adds) b.pair("Subtotal", rupiah(d.subtotal));
+    if (num(d.bill_promo) !== 0) b.pair(("Promo nota " + str(d.promo_name)).trim(), "-" + rupiah(d.bill_promo));
+    if (num(d.member_discount) !== 0) b.pair("Diskon member", "-" + rupiah(d.member_discount));
+    if (num(d.points_discount) !== 0) b.pair("Tukar " + number(d.points_redeemed) + " poin", "-" + rupiah(d.points_discount));
+    if (num(d.discount_amount) !== 0) b.pair("Diskon nota", "-" + rupiah(d.discount_amount));
+    if (num(d.promo_total) !== 0) b.pair("Hemat dari promo", rupiah(d.promo_total));
+    if (num(d.service_charge) !== 0) b.pair("Service charge " + number(d.service_pct) + "%", rupiah(d.service_charge));
+    if (num(d.pbjt) !== 0) b.pair("PBJT " + number(d.pbjt_pct) + "%", rupiah(d.pbjt));
+    if (num(d.rounding) !== 0) b.pair("Pembulatan", rupiah(d.rounding));
+    b.bold(true).pair("TOTAL", rupiah(d.grand_total)).bold(false);
     if (num(d.ppn_in_sales) !== 0) b.pair("Termasuk PPN", rupiah(d.ppn_in_sales));
-    var pays = rows(d.payments);
+    if (num(d.deposit_used) !== 0) b.pair("Deposit", rupiah(d.deposit_used));
+    var pays = rows(d.payments), split = num(d.parties) > 1;
     pays.forEach(function (p) {
       var label = "Tunai";
       if (str(p.method) === "qris") { label = "QRIS"; if (str(p.ref)) label += " " + str(p.ref); }
+      if (split) label = "Bagian " + str(p.party) + ": " + label;
       b.pair(label, rupiah(p.amount));
     });
-    if (!pays.length) b.pair("Tunai", rupiah(d.grand_total));
+    if (!pays.length) {
+      // pos_receipt prints the amount due (the total less a member's deposit); a record without it, the total
+      if (Object.prototype.hasOwnProperty.call(d, "amount_due")) { if (num(d.amount_due) !== 0) b.pair("Tunai", rupiah(d.amount_due)); }
+      else b.pair("Tunai", rupiah(d.grand_total));
+    }
     if (num(d.change_amount) !== 0) b.pair("Kembalian", rupiah(d.change_amount));
     b.align(CENTER).bold(true);
     var ds = str(d.docstatus);
@@ -190,6 +266,6 @@
     return out;
   }
 
-  RA.escpos = { Builder: Builder, receipt: receipt, clean: clean, wrap: wrap, rupiah: rupiah, number: number, date: date, chunks: chunks,
+  RA.escpos = { Builder: Builder, receipt: receipt, clean: clean, clockOf: clockOf, wrap: wrap, rupiah: rupiah, number: number, date: date, chunks: chunks,
     COLS80: COLS80, COLS58: COLS58 };
 })(typeof window !== "undefined" ? window : self);

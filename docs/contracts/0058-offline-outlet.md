@@ -266,6 +266,16 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   never for a copy, a void, card, transfer, e-wallet or QRIS.
   Each try queues `print.done` or `print.failed` on a paired device. No transport has been certified on real
   hardware yet: the spike (Work row 0) waits for the pilot printers.
+- **Receipt content (F&B pilot G1, G2).** The thermal receipt follows module pos's HTML `pos_receipt` (it adds each line's options, whose
+  price extras are already inside the line's rate): options and promos under each line, subtotal, bill promo, member and points discounts, bill discount, service charge, PBJT,
+  rounding, TOTAL, deposit, split payments, change. The print job carries `cashier` (the unlocked person's name),
+  `time` (the sale's "HH.MM" in the outlet's zone; else the wall clock written in `sold_at`) and `table` (the open
+  bill's table name when the device prints one; else the record's link value: device sales do not carry table bills
+  yet, so a device receipt prints the link value). `/edge/config` carries `receipt_header` (the org letterhead's `legal_name`, `address`,
+  `phone`, `npwp`; never the logo path, bank accounts or signatory) so a device receipt has the same head as the
+  browser's. Emoji in names are dropped (escpos.Clean). Checked on paper on a Panda PRJ-58B (Rongta RPP210A) over USB;
+  over macOS Bluetooth serial a write to a printer that is off still "succeeds", so `print.done` there is not proof of
+  paper (pilot finding F-P1).
 - **Not wired yet (slice a).** Superseded by the slice b notes below.
 
 ## Implementation notes (paired counter, rangka-os#262 slice b)
@@ -294,8 +304,12 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   same scheme.
 - **Numbers (§3).** `deviceData.takeName(model)` renders the pattern with the device code, the outlet's fields
   (`code`) and the date in the outlet's time zone, and counts per rendered prefix (so per device, model and month) in
-  IndexedDB meta `numbers` under a Web Lock. A cleared browser starts its counters again at 1 and the next names come
-  back `duplicate_name` (follow-up: seed the counters from the kernel's last device number at pull).
+  IndexedDB meta `numbers` under a Web Lock. `/edge/config` carries `numbers`
+  ({model: {period: last}}, this device's series only, for the periods it may still name in: this one and the one
+  before, or "" without a reset), and the next number is max(local counter, kernel's last) + 1. That covers a counter
+  that fell behind the kernel while the pairing stayed (storage restored from an older copy, the counter lost alone).
+  Clearing the browser's storage also clears the pairing: the device pairs again with a new id and code and its
+  series starts at 1 without clashing; sales still queued on it are lost with the storage (F&B pilot G8).
 - **The counter on a paired device (Work rows 5, 6).** With a paired device, an unlocked cashier and a pulled config
   that names the document model, the counter computes the cart with `prepare()` over the pulled records (no
   "perkiraan": the totals are binding), shows rule errors except those that read `user.` or a link whose records the

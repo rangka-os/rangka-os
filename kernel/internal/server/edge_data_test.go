@@ -69,6 +69,12 @@ func TestEdgeConfig(t *testing.T) {
 	if get(cfg, "outlet", "service_pct") != 5.0 || get(cfg, "outlet", "address") != nil {
 		t.Fatalf("outlet charge fields = %v", cfg["outlet"])
 	}
+	// the receipt's head is the letterhead's text (contract 0058 §8); bank accounts and signatory stay on the server
+	if get(cfg, "receipt_header", "legal_name") != "Kopi Senja" || get(cfg, "receipt_header", "phone") != "0812-0000-0000" ||
+		get(cfg, "receipt_header", "address") != "Jl. Batununggal Indah No. 12\nBandung\n" ||
+		get(cfg, "receipt_header", "bank") != nil || get(cfg, "receipt_header", "signatory") != nil {
+		t.Fatalf("receipt_header = %v", cfg["receipt_header"])
+	}
 	if get(cfg, "device", "code") != "K1" || get(cfg, "device", "id") == "" {
 		t.Fatalf("device = %v", cfg["device"])
 	}

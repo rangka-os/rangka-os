@@ -54,6 +54,12 @@ type Host struct {
 	Find func(model, filter string, limit int) ([]map[string]any, error)
 	Log  func(string)
 	Now  time.Time
+	// GetCtx and FindCtx are the context-aware forms and win over Get and Find.
+	// ctx is cancelled when the request deadline or the CPU limit ends, so a host
+	// call that selects on ctx.Done() lets the runtime tear the instance down at
+	// once. A host call that ignores ctx cannot be interrupted (Go cannot kill it).
+	GetCtx  func(ctx context.Context, model, name string) (map[string]any, error)
+	FindCtx func(ctx context.Context, model, filter string, limit int) ([]map[string]any, error)
 }
 
 // Runtime holds one wazero runtime and compiled module per memory limit.
@@ -73,6 +79,9 @@ type engine struct {
 }
 
 const defaultMemoryMB = 16
+
+// nearLimitSlack: a refused memory.grow leaves the instance this close to its limit.
+const nearLimitSlack = 4 << 20
 
 func NewRuntime(ctx context.Context) (*Runtime, error) {
 	return NewRuntimeWithOptions(ctx, Options{})
@@ -98,6 +107,17 @@ func NewRuntimeWithOptions(ctx context.Context, o Options) (*Runtime, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// Close releases the compiled engines and the compilation cache.
+func (r *Runtime) Close(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.engines {
+		e.rt.Close(ctx)
+	}
+	r.engines = map[int]*engine{}
+	r.cache.Close(ctx)
 }
 
 func (r *Runtime) engine(ctx context.Context, mb int) (*engine, error) {
@@ -344,13 +364,16 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 	h := stateOf(ctx).host
 	switch op {
 	case "get":
-		if h.Get == nil {
+		switch {
+		case h.GetCtx != nil:
+			reply(h.GetCtx(ctx, str(0), str(1)))
+		case h.Get != nil:
+			reply(h.Get(str(0), str(1)))
+		default:
 			reply(nil, errors.New("rk.get is not available"))
-			return
 		}
-		reply(h.Get(str(0), str(1)))
 	case "find":
-		if h.Find == nil {
+		if h.Find == nil && h.FindCtx == nil {
 			reply(nil, errors.New("rk.find is not available"))
 			return
 		}
@@ -360,7 +383,11 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 				limit = int(f)
 			}
 		}
-		reply(h.Find(str(0), str(1), limit))
+		if h.FindCtx != nil {
+			reply(h.FindCtx(ctx, str(0), str(1), limit))
+		} else {
+			reply(h.Find(str(0), str(1), limit))
+		}
 	case "log":
 		if h.Log != nil {
 			h.Log(str(0))
@@ -603,10 +630,13 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 		if cpuCtx.Err() != nil && parent.Err() == nil {
 			return ErrCPULimit
 		}
-		// quickjs-ng throws a bare null when it runs out of memory while already
-		// handling an out-of-memory (seen in JSON.parse of a large rk.find result).
-		nullAtLimit := se.Message == "null" && uint64(in.mod.Memory().Size()) >= e.limit/2
-		if st.oom || nullAtLimit || strings.Contains(se.Message, "out of memory") {
+		// quickjs-ng throws its own "out of memory", or a bare null when it runs
+		// out of memory while already handling one (JSON.parse of a big find).
+		// A script can throw either text itself, so the text only counts when the
+		// instance memory is within nearLimitSlack of the page limit.
+		sz := uint64(in.mod.Memory().Size())
+		nearLimit := sz+nearLimitSlack >= e.limit
+		if st.oom || (nearLimit && (se.Message == "null" || strings.Contains(se.Message, "out of memory"))) {
 			return ErrMemoryLimit
 		}
 		return se

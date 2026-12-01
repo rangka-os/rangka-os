@@ -121,7 +121,7 @@ func (o *op) workflowSaveGate(m *meta.Model, cur, next store.Record) error {
 		// a value outside the workflow (a row from before it, or a state removed and not yet migrated): a person may not
 		// save it until the load step moves it (fail closed, contract 0107 §8); hooks, flows and the kernel still may
 		if o.personSave() {
-			return strandedLocked(str(cur[w.Field]))
+			return o.strandedLocked(m, str(cur[w.Field]))
 		}
 		return nil
 	}
@@ -138,7 +138,7 @@ func (o *op) workflowSaveGate(m *meta.Model, cur, next store.Record) error {
 		return nil
 	}
 	if st.EditableBy != nil && !o.holdsStateRole(st.EditableBy, cur) {
-		return stateLocked(st, "")
+		return o.stateLocked(m, st, "")
 	}
 	if st.Editable != nil {
 		editable := map[string]bool{}
@@ -150,9 +150,9 @@ func (o *op) workflowSaveGate(m *meta.Model, cur, next store.Record) error {
 				continue
 			}
 			if o.e.FieldHidden(o.actor, m, f) {
-				return stateLocked(st, "")
+				return o.stateLocked(m, st, "")
 			}
-			return stateLocked(st, f.Name)
+			return o.stateLocked(m, st, f.Name)
 		}
 	}
 	return nil
@@ -224,31 +224,54 @@ func (o *op) holdsStateRole(roles []string, rec store.Record) bool {
 	return false
 }
 
-// stateLocked is the 403 of a save the state does not allow; field is "" when the refusal names none.
-func stateLocked(st *meta.WorkflowState, field string) error {
-	d := map[string]any{"state": st.Name}
+// stateHidden reports whether m's workflow field is hidden from the caller (contract 0027): refusals then name no
+// state, as stateChanged does.
+func (o *op) stateHidden(m *meta.Model) bool {
+	return o.e.FieldHidden(o.actor, m, m.Field(m.Workflow.Field))
+}
+
+// stateLocked is the 403 of a save the state does not allow; field is "" when the refusal names none. The state is
+// left out when the workflow field is hidden from the caller.
+func (o *op) stateLocked(m *meta.Model, st *meta.WorkflowState, field string) error {
+	d := map[string]any{}
+	msg := "Terkunci di tahap ini"
+	if !o.stateHidden(m) {
+		d["state"] = st.Name
+		msg = "Terkunci di tahap " + stateLabel(st)
+	}
 	if field != "" {
 		d["field"] = field
 	}
-	return &StatusError{Status: 403, Code: "state_locked", Msg: "Terkunci di tahap " + stateLabel(st), Detail: d}
+	return &StatusError{Status: 403, Code: "state_locked", Msg: msg, Detail: d}
 }
 
-// strandedLocked is the 403 state_locked of a person's save of a record whose workflow value is no current state.
-func strandedLocked(value string) error {
-	msg := "Terkunci: tahap " + value + " tidak ada lagi di alur kerja; tunggu tahapnya dipindahkan"
+// strandedLocked is the 403 state_locked of a person's save of a record whose workflow value is no current state:
+// the fix is the owner's (a migrate mapping), so the message points there. The value is left out when the workflow
+// field is hidden from the caller.
+func (o *op) strandedLocked(m *meta.Model, value string) error {
+	const fix = "; minta pemilik menambah pemetaan migrate"
+	if o.stateHidden(m) {
+		return &StatusError{Status: 403, Code: "state_locked", Msg: "Terkunci: tahap catatan ini tidak dikenal" + fix, Detail: map[string]any{}}
+	}
+	msg := "Terkunci: tahap " + value + " tidak dikenal di alur kerja" + fix
 	if value == "" {
-		msg = "Terkunci: dokumen ini belum punya tahap di alur kerja; tunggu tahapnya diisi"
+		msg = "Terkunci: catatan ini belum punya tahap di alur kerja" + fix
 	}
 	return &StatusError{Status: 403, Code: "state_locked", Msg: msg, Detail: map[string]any{"state": value}}
 }
 
-// immutableField is the 409 of a change to a field a submitted state does not leave editable.
+// immutableField is the 409 of a change to a field a submitted state does not leave editable. Neither the field nor
+// the state is named when hidden from the caller.
 func (o *op) immutableField(m *meta.Model, st *meta.WorkflowState, f *meta.Field) error {
 	what := "Kolom ini"
 	if !o.e.FieldHidden(o.actor, m, f) {
 		what = labelOr(f)
 	}
-	return conflict("immutable", what+" tidak bisa diubah di tahap "+stateLabel(st)+"; dokumen sudah diajukan")
+	where := "di tahap ini"
+	if st != nil && !o.stateHidden(m) {
+		where = "di tahap " + stateLabel(st)
+	}
+	return conflict("immutable", what+" tidak bisa diubah "+where+"; dokumen sudah diajukan")
 }
 
 func stateLabel(st *meta.WorkflowState) string {

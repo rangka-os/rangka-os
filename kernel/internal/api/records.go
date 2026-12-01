@@ -257,7 +257,8 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 }
 
 // transitionRecord answers POST /api/v1/r/{model}/{name}/transition with {transition, values?} (contract 0107 §6):
-// the record on 200, the held request on 202 (as a held submit), the engine's refusals through fail.
+// the record on 200 (with _warnings, as a save), the held request on 202 (as a held submit), the engine's refusals
+// through fail.
 func (s *Server) transitionRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	body, ok := readObject(w, r)
 	if !ok {
@@ -282,7 +283,7 @@ func (s *Server) transitionRecord(w http.ResponseWriter, r *http.Request, c *cal
 		writeHeld(w, c.actor, res.Held, res.Record)
 		return
 	}
-	writeJSON(w, 200, res.Record)
+	writeJSON(w, 200, recordOut(&engine.Result{Record: res.Record, Warnings: res.Warnings}))
 }
 
 // recordTransitions answers GET /api/v1/r/{model}/{name}/transitions: what the caller may run on the record now.

@@ -23,8 +23,9 @@ var ErrTransitionHeld = errors.New("transition held for approval")
 // TransitionResult is a transition's answer: the record, or the approval requests that hold it (Held non-empty, the
 // record unchanged).
 type TransitionResult struct {
-	Record store.Record
-	Held   []store.Approval
+	Record   store.Record
+	Held     []store.Approval
+	Warnings []Issue // the warn rules of the save, submit or cancel the transition ran, as Result carries them
 }
 
 // AvailableTransition is a transition the caller may run on a record now (§6 GET …/transitions): the state, the
@@ -32,7 +33,7 @@ type TransitionResult struct {
 type AvailableTransition struct {
 	Name    string   `json:"name"`
 	Label   string   `json:"label"`
-	To      string   `json:"to"`
+	To      string   `json:"to,omitempty"` // left out when the workflow field is hidden from the caller (contract 0027)
 	Fields  []string `json:"fields"`
 	Require []string `json:"require"`
 	Held    bool     `json:"held"`
@@ -145,7 +146,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	probe := cloneRecord(next)
 	o.prepare(m, probe, false)
 	if !bySystem && len(values) > 0 {
-		if err := o.transitionWriteAfter(m, probe, from); err != nil {
+		if err := o.transitionWriteAfter(m, probe, from, fromDS, toDS); err != nil {
 			return nil, err
 		}
 	}
@@ -171,6 +172,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	o.transitionNote = &transitionNote{model: m.Name, name: name, change: &transitionChange{Name: t.Name, From: from, To: t.To}}
 	defer func() { o.transitionNote, o.overlay, o.inTransition = nil, nil, false }()
 	var rec store.Record
+	var warns []Issue
 	switch {
 	case fromDS == 0 && toDS == 0:
 		patch := map[string]any{}
@@ -182,7 +184,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 		if err != nil {
 			return nil, err
 		}
-		rec = res.Record
+		rec, warns = res.Record, res.Warnings
 	case fromDS == 0 && toDS == 1, fromDS == 1 && toDS == 2:
 		o.overlay = &verbOverlay{model: m.Name, name: name, set: set}
 		var res *Result
@@ -194,7 +196,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 		if err != nil {
 			return nil, err
 		}
-		rec = res.Record // never held here: step 6 asked for the verb's policies (submit and cancel skip their hold)
+		rec, warns = res.Record, res.Warnings // never held here: step 6 asked for the verb's policies (submit and cancel skip their hold)
 	case fromDS == 1 && toDS == 1:
 		if rec, err = o.transitionNarrow(m, cur, set); err != nil {
 			return nil, err
@@ -219,7 +221,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 			}
 		}
 	}
-	return &TransitionResult{Record: o.e.Output(m, rec)}, nil
+	return &TransitionResult{Record: o.e.Output(m, rec), Warnings: warns}, nil
 }
 
 // transitionReadable refuses a record the person cannot read or that lies outside their row scope with 404 (§3
@@ -244,15 +246,7 @@ func (o *op) transitionReadable(m *meta.Model, cur store.Record) error {
 // field in the caller's scope (RowScope.Writable), not the read rule's any one.
 func (o *op) transitionGrants(m *meta.Model, cur store.Record, fromDS, toDS int64) error {
 	out := o.e.Output(m, copyRecord(cur))
-	type check struct{ grant, guard string }
-	checks := []check{{"write", "update"}}
-	switch {
-	case fromDS == 0 && toDS == 1:
-		checks = append(checks, check{"submit", "submit"})
-	case fromDS == 1 && toDS == 2:
-		checks = append(checks, check{"cancel", "cancel"})
-	}
-	for _, c := range checks {
+	for _, c := range transitionGrantChecks(fromDS, toDS) {
 		if err := o.authorize(m, c.grant, out); err != nil {
 			return err
 		}
@@ -263,17 +257,40 @@ func (o *op) transitionGrants(m *meta.Model, cur store.Record, fromDS, toDS int6
 	return nil
 }
 
-// transitionWriteAfter checks a person's write grant and write row scope on the record with the transition's values
-// applied (rec, prepared), as a save checks the patched record: values may not hand the record outside them. The
-// workflow field is checked at the state the record leaves (from), so a grant such as if: state == 'draft' does not
-// refuse every transition out of draft.
-func (o *op) transitionWriteAfter(m *meta.Model, rec store.Record, from string) error {
+// grantCheck is a grant a transition needs and the guardIn action of its row scope check.
+type grantCheck struct{ grant, guard string }
+
+// transitionGrantChecks are the grants a transition from docstatus fromDS to toDS needs: write, and submit for
+// 0 → 1 or cancel for 1 → 2.
+func transitionGrantChecks(fromDS, toDS int64) []grantCheck {
+	checks := []grantCheck{{"write", "update"}}
+	switch {
+	case fromDS == 0 && toDS == 1:
+		checks = append(checks, grantCheck{"submit", "submit"})
+	case fromDS == 1 && toDS == 2:
+		checks = append(checks, grantCheck{"cancel", "cancel"})
+	}
+	return checks
+}
+
+// transitionWriteAfter checks a person's grants and row scope on the record with the transition's values applied
+// (rec, prepared), as a save checks the patched record: values may not hand the record outside them. The grants are
+// write, and submit (0 → 1) or cancel (1 → 2) with it, each with its verb's row scope check: submit and cancel skip
+// their own grant check under the transition's overlay, so a computed field the values raise past a submit grant's
+// if: is refused here. The workflow field is checked at the state the record leaves (from), so a grant such as
+// if: state == 'draft' does not refuse every transition out of draft.
+func (o *op) transitionWriteAfter(m *meta.Model, rec store.Record, from string, fromDS, toDS int64) error {
 	chk := copyRecord(rec)
 	chk[m.Workflow.Field] = from
-	if err := o.authorize(m, "write", o.e.Output(m, copyRecord(chk))); err != nil {
-		return err
+	for _, c := range transitionGrantChecks(fromDS, toDS) {
+		if err := o.authorize(m, c.grant, o.e.Output(m, copyRecord(chk))); err != nil {
+			return err
+		}
+		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, chk, c.guard); err != nil {
+			return err
+		}
 	}
-	return o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, chk, "update")
+	return nil
 }
 
 // transitionRequired is the 409 of a plain submit or cancel of a document whose model has a workflow (§2): it would
@@ -312,7 +329,9 @@ func (o *op) transitionCaller(t *meta.Transition, cur store.Record, bySystem boo
 
 // transitionValues applies values to cur (§3 step 4): only keys in t's fields, never the workflow field, and for a
 // person only fields they may write (not read_only, read_only_for or hidden). From a submitted state, a money or
-// stock field (computed now, §4) is refused 409 immutable. It returns the record with the values and the new state.
+// stock field (computed now, §4) is refused 409 immutable. A person's values then pass a client save's checks
+// (min_rows of a sent table, image and signature attachments of this record, set_once; 422). It returns the record
+// with the values and the new state.
 func (o *op) transitionValues(m *meta.Model, cur store.Record, t *meta.Transition, values map[string]any, bySystem bool) (store.Record, error) {
 	w := m.Workflow
 	keys := make([]string, 0, len(values))
@@ -339,17 +358,35 @@ func (o *op) transitionValues(m *meta.Model, cur store.Record, t *meta.Transitio
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
+	if !bySystem { // a person's values pass the client-write checks of a save
+		issues = minRows(m, next, func(f string) bool { _, sent := values[f]; return sent })
+		more, err := o.checkAttachFields(m, next, cur, str(cur["name"]))
+		if err != nil {
+			return nil, err
+		}
+		issues = append(issues, more...)
+		issues = append(issues, checkSetOnce(m, next, cur)...)
+		if len(issues) > 0 {
+			return nil, validation(issues, nil)
+		}
+	}
 	next[w.Field] = t.To
 	return next, nil
 }
 
-// transitionCondition checks t's require and if on rec (§3 step 5): 422 transition_condition naming the failing part.
+// transitionCondition checks t's require and if on rec (§3 step 5): 422 transition_condition naming the failing part
+// (a require field hidden from the caller is not named).
 // An if that cannot be evaluated fails (fail closed, as rules do).
 func (o *op) transitionCondition(m *meta.Model, rec store.Record, t *meta.Transition) error {
 	for _, r := range t.Require {
 		if missing(rec[r]) {
+			f := m.Field(r)
+			if f != nil && o.e.FieldHidden(o.actor, m, f) { // contract 0027: a hidden field is not named
+				return &StatusError{Status: 422, Code: "transition_condition", Msg: "Syarat " + transitionLabel(t) + " belum terpenuhi",
+					Detail: map[string]any{"condition": "require"}}
+			}
 			label := r
-			if f := m.Field(r); f != nil {
+			if f != nil {
 				label = labelOr(f)
 			}
 			return &StatusError{Status: 422, Code: "transition_condition", Msg: label + " wajib diisi untuk " + transitionLabel(t),
@@ -503,11 +540,8 @@ func (o *op) transitionNarrow(m *meta.Model, cur, set store.Record) (store.Recor
 	}
 	o.recomputeDependents(m, rec, changed)
 	// a computed money or stock field that follows the state or a value may not move on a submitted document (§4)
-	st := m.WorkflowState(str(cur[m.Workflow.Field]))
-	for n := range meta.WorkflowSensitiveIn(m, o.registry().Model) {
-		if f := m.Field(n); f != nil && st != nil && f.Type != "table" && !bytes.Equal(encodeValue(f, cur[n]), encodeValue(f, rec[n])) {
-			return nil, o.immutableField(m, st, f)
-		}
+	if err := o.sensitiveMoved(m, m.WorkflowState(str(cur[m.Workflow.Field])), cur, rec); err != nil {
+		return nil, err
 	}
 	name := str(cur["name"])
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
@@ -516,6 +550,22 @@ func (o *op) transitionNarrow(m *meta.Model, cur, set store.Record) (store.Recor
 	o.version(m, "transitioned", cur, rec)
 	delete(o.links, m.Name+"/"+name)
 	return rec, nil
+}
+
+// sensitiveMoved refuses (409 immutable) a write of a submitted record in state st that changes a money or stock
+// field (§4) between cur and rec, rec prepared: a recompute may not move money that the state's editable fields or a
+// transition's values do not name. Table fields are left to the editable check (their rows are compared there).
+func (o *op) sensitiveMoved(m *meta.Model, st *meta.WorkflowState, cur, rec store.Record) error {
+	if st == nil {
+		return nil
+	}
+	sens := meta.WorkflowSensitiveIn(m, o.registry().Model)
+	for _, f := range m.Fields { // model order: the first one named is stable
+		if sens[f.Name] && f.Type != "table" && !bytes.Equal(encodeValue(f, cur[f.Name]), encodeValue(f, rec[f.Name])) {
+			return o.immutableField(m, st, f)
+		}
+	}
+	return nil
 }
 
 // takeOverlay applies the transition's overlay for m/name to rec, the record submit or cancel just loaded under
@@ -567,6 +617,7 @@ func (e *Engine) Transitions(ctx context.Context, a Actor, model, name string) (
 			return nil
 		}
 		state := str(cur[m.Workflow.Field])
+		hidden := !bySystem && o.stateHidden(m)
 		for i := range m.Workflow.Transitions {
 			t := &m.Workflow.Transitions[i]
 			if !slices.Contains(t.From, state) || o.transitionCaller(t, cur, bySystem) != nil || !o.transitionIf(m, cur, t) {
@@ -577,7 +628,11 @@ func (e *Engine) Transitions(ctx context.Context, a Actor, model, name string) (
 					continue
 				}
 			}
-			out = append(out, AvailableTransition{Name: t.Name, Label: transitionLabel(t), To: t.To,
+			to := t.To
+			if hidden {
+				to = ""
+			}
+			out = append(out, AvailableTransition{Name: t.Name, Label: transitionLabel(t), To: to,
 				Fields: nonNil(t.Fields), Require: nonNil(t.Require), Held: o.transitionWillHold(m, cur, t), Primary: t.Primary})
 		}
 		return nil

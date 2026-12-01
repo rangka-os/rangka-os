@@ -124,6 +124,8 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 // A flow runs as its actor: find, create and update steps are authorized like the public entry points
 // (read, create, write), so a person running a flow can do no more than they could by hand. Flows the
 // kernel starts (schedules, events) run as a System actor; a wait: resumes as the actor that started the run.
+// A transition: step is the exception (contract 0107 §5): whoever the flow runs as, it runs the transition as the
+// system, which may run auto transitions only.
 func (e *Engine) RunFlowFrom(ctx context.Context, a Actor, flowName string, event map[string]any, start int, vars map[string]any) (*FlowResult, error) {
 	return e.runFlowFrom(ctx, a, flowName, event, start, vars, false, nil, FlowResume{})
 }

@@ -14,6 +14,10 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 	if wf == nil {
 		return
 	}
+	if boolean(m.Raw, "is_child") {
+		add("error", p, "workflow", "workflow_child", "a child model has no workflow: its rows are saved with their document; declare the workflow on the document model")
+		return
+	}
 	submittable := boolean(m.Raw, "is_submittable")
 	sens := WorkflowSensitiveIn(m, func(n string) *Model {
 		if x, ok := visible[n]; ok {
@@ -81,6 +85,10 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 		}
 	}
 
+	if f, ok := fields[fn]; ok && f["compute"] != nil {
+		add("error", p, "workflow/field", "workflow_field_compute", fmt.Sprintf(`"%s" has a compute; the workflow field changes only through a transition`, fn))
+	}
+
 	initial := pyStr(wf["initial"])
 	if ds, ok := byName[initial]; !ok {
 		add("error", p, "workflow/initial", "workflow_initial", fmt.Sprintf(`initial "%s" is not a state`, initial))
@@ -102,10 +110,13 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 		}
 	}
 
-	hasSubmitApproval := false
+	hasSubmitApproval, hasCancelApproval := false, false
 	for _, av := range asList(m.Raw["approvals"]) {
-		if pyStr(asMap(av)["on"]) == "submit" {
+		switch pyStr(asMap(av)["on"]) {
+		case "submit":
 			hasSubmitApproval = true
+		case "cancel":
+			hasCancelApproval = true
 		}
 	}
 	seen := map[string]bool{}
@@ -173,6 +184,9 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 		}
 		if hasSubmitApproval && toOK && toDS == 1 && fromDraft {
 			add("warn", p, tp, "workflow_approval_overlap", fmt.Sprintf(`"%s" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)`, tn))
+		}
+		if hasCancelApproval && toOK && toDS == 2 && submittedFrom != "" {
+			add("warn", p, tp, "workflow_approval_overlap", fmt.Sprintf(`"%s" cancels the document and the model has an approval on cancel: both would hold it; use one or the other (contract 0107 §3)`, tn))
 		}
 	}
 

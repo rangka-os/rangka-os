@@ -84,6 +84,8 @@ workflow:
 - `editable` on a `docstatus: 1` state, and `fields` on a transition whose `from` includes one, must not name a money
   or stock field (§4).
 - Every transition has `roles` or `auto: true`.
+- The workflow field has no `compute` (`workflow_field_compute`): it changes only through a transition.
+- A child model (`is_child: true`) has no `workflow:` (`workflow_child`): its rows are saved with their document.
 
 ### 2. One path to change the state
 
@@ -118,13 +120,19 @@ working until they move.
      (with its `if:`) for every transition, `submit` for one entering a `docstatus: 1` state, and `cancel` for one
      entering `docstatus: 2`. Missing one is the usual `403 permission_denied`.
 4. Apply `values` to the record. Only keys in the transition's `fields` are allowed; any other key is
-   `422 field_not_allowed`. The caller's field-level write rights (`read_only`, `read_only_for`, 0027) still apply.
+   `422 field_not_allowed`. The caller's field-level write rights (`read_only`, `read_only_for`, 0027) still apply,
+   and so do a client save's checks: `set_once`, image and signature attachments of this record, and `min_rows` of a
+   table the values send. The grants of step 3 (`write`, and `submit` or `cancel`) and their row scope are checked
+   again on the record with the values applied and its computes run, the workflow field still at `from`.
 5. Check every `require` field is non-empty and evaluate `if` on the record with the values applied. A failure is
-   `422 transition_condition` with the failing part.
+   `422 transition_condition` with the failing part; a `require` field hidden from the caller (0027) is not named.
 6. **Approval.** If `approve` is present and its `when` is true, create a 0007 request bound to the snapshot hash and
    the transition. The answer is `202` with the request, and nothing else changes.
    - When the request is approved, the kernel repeats steps 1–5 as the requester, as 0007 re-runs every held verb,
      and then continues with step 7. The approver's decision is recorded on the request.
+   - As in 0007, the requester's roles (and outlets) are the ones saved on the request. Their grants, the grants'
+     `if:` and their row scope are checked again on the re-run, so a requester whose grant or scope no longer holds
+     gets `403 permission_denied`, the approval rolls back and the record does not move.
    - Any edit to the record voids a pending request, as 0007 already does.
    - A request whose `from` no longer matches when approved ends `void` with `state_changed`.
 7. **Enter the state:**
@@ -139,8 +147,9 @@ working until they move.
 **Amend.** Amending a cancelled document makes a new draft in `initial`, as amend does today.
 
 **Existing approvals.** The model's own `approvals:` (0007) keep working. A transition into a `docstatus: 1` state
-runs submit, so an `approvals: [{on: submit}]` policy holds it like any submit. Authors should use one or the other;
-the validator warns when both cover the same step.
+runs submit, so an `approvals: [{on: submit}]` policy holds it like any submit, and one into a `docstatus: 2` state
+runs cancel, held by an `{on: cancel}` policy alike. Authors should use one or the other; the validator warns
+(`workflow_approval_overlap`) when both cover the same step.
 
 ### 4. Edit rights per state
 
@@ -161,11 +170,17 @@ On every save (not a transition):
   `stock: true`. This is the same rule the change-set risk table and 0033 use, and it has a Python twin;
 - a field that the model's `stock:` block (0021) reads, such as item, warehouse, qty or rate;
 - a `table` whose rows hold any field of the kinds above;
-- a field whose `compute` reads a field of the kinds above.
+- a field whose `compute` reads a field of the kinds above;
+- a field that the `compute` of a field of the kinds above reads (a discount percentage a total computes from),
+  except the workflow field itself, since a transition changes it and the 1 → 1 write refuses any money it moves.
 
 The validator computes this set and refuses it in `editable` on submitted states and in `fields` of transitions that
 start from a submitted state. The engine checks the same set again at runtime, so a later model edit cannot slip a
-money field in.
+money field in. After the save's computes run, no field of the set may differ from the stored record on a
+`docstatus: 1` state either (`409 immutable`): a recompute cannot move money that the save did not name.
+
+**Hidden state.** When the workflow field is hidden from the caller (0027), `state_locked`, `state_changed` and
+`immutable` name no state, and the transition list leaves out each entry's `to`.
 
 ### 5. Events and flows
 
@@ -190,7 +205,8 @@ money field in.
 ### 6. REST and MCP
 
 - `POST /api/v1/r/{model}/{name}/transition` with `{transition, values?}` answers:
-  - `200` with the record;
+  - `200` with the record, with `_warnings` when the save, submit or cancel it ran raised warn rules;
+  - `400 bad_json` when `values` is not an object (REST and MCP alike);
   - `202` with the approval request;
   - `403` `transition_forbidden` or `state_locked`;
   - `404` when the record is unknown or unreadable;

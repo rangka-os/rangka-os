@@ -1030,12 +1030,14 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		v.NeedsForce = true
 		return nil, v
 	}
-	pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+	if orig == nil { // a transition asked for the submit policies itself, as its own requests (0107 §3 step 6)
+		pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+		}
 	}
 	newName := name
 	if strings.HasPrefix(name, "DRAFT-") {
@@ -1188,12 +1190,14 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if errs, warns := o.cancelRules(m, rec); len(errs) > 0 {
 		return nil, validation(errs, warns)
 	}
-	pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+	if orig == nil { // as in submit: a transition asked for the cancel policies itself
+		pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+		}
 	}
 	before := copyRecord(rec)
 	if orig != nil {

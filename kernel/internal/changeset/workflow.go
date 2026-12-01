@@ -51,12 +51,11 @@ func (s *Service) workflowInUse(ctx context.Context, after *meta.Registry) error
 		if w0 != nil && workflowsEqual(w0, w1) {
 			continue
 		}
-		added := w0 == nil || w0.Field != w1.Field
 		counts, err := store.StatesInUseBy(ctx, s.DB, n, w1.Field)
 		if err != nil {
 			return err
 		}
-		out = append(out, strandedStates(n, w1, added, counts)...)
+		out = append(out, strandedStates(n, w0, w1, counts)...)
 	}
 	if len(out) == 0 {
 		return nil
@@ -73,6 +72,8 @@ func (s *Service) workflowInUse(ctx context.Context, after *meta.Registry) error
 			why = fmt.Sprintf("docstatus tahap %s berubah, padahal %d dokumen ada di tahap itu dengan docstatus %d", v, x.Count, x.Docstatus)
 		case "migrate_docstatus":
 			why = fmt.Sprintf("migrate memindahkan %d dokumen bernilai %s (docstatus %d) ke tahap dengan docstatus lain", x.Count, v, x.Docstatus)
+		case "removed_unmapped":
+			why = fmt.Sprintf("tahap %s dihapus tanpa migrate; tambahkan migrate: {%s: <tahap>} agar dokumen yang masuk ke tahap itu sebelum alur baru dimuat ikut dipindahkan", v, v)
 		case "unmapped":
 			why = fmt.Sprintf("%d dokumen bernilai %s (docstatus %d) belum dipetakan; tambahkan migrate: {docstatus: {%d: <tahap>}} atau migrate: {%s: <tahap>}", x.Count, v, x.Docstatus, x.Docstatus, v)
 		default:
@@ -85,11 +86,18 @@ func (s *Service) workflowInUse(ctx context.Context, after *meta.Registry) error
 	return &Error{422, "workflow_state_in_use", msg, map[string]any{"error": map[string]any{"code": "workflow_state_in_use", "message": msg, "states": out}}}
 }
 
-// strandedStates applies the rules of workflowInUse to one model's counts (value → docstatus → records).
-func strandedStates(model string, w *meta.Workflow, added bool, counts map[string]map[int]int) []StateInUse {
-	ds := map[string]int{}
+// strandedStates applies the rules of workflowInUse to one model's counts (value → docstatus → records); w0 is the
+// workflow before the change (nil when the change adds it).
+func strandedStates(model string, w0, w *meta.Workflow, counts map[string]map[int]int) []StateInUse {
+	added := w0 == nil || w0.Field != w.Field
+	ds, oldDs := map[string]int{}, map[string]int{}
 	for _, st := range w.States {
 		ds[st.Name] = st.Docstatus
+	}
+	if !added {
+		for _, st := range w0.States {
+			oldDs[st.Name] = st.Docstatus
+		}
 	}
 	var values []string
 	for v := range counts {
@@ -110,7 +118,8 @@ func strandedStates(model string, w *meta.Workflow, added bool, counts map[strin
 			}
 			miss := StateInUse{Model: model, Value: v, Docstatus: d, Count: n}
 			if sd, ok := ds[v]; ok {
-				if sd != d {
+				// only a docstatus this change edits: a record already out of step with its state is not its doing
+				if od, was := oldDs[v]; was && od != sd && d != sd {
 					miss.Reason = "docstatus"
 					out = append(out, miss)
 				}
@@ -141,7 +150,38 @@ func strandedStates(model string, w *meta.Workflow, added bool, counts map[strin
 			out = append(out, miss)
 		}
 	}
+	// a removed state the old transitions can still enter needs a mapping even with no record in it now: records may
+	// enter it between this check and the reload, or on an instance still on the old registry, and the load step
+	// moves them only with one
+	if !added {
+		reach := map[string]bool{w0.Initial: true}
+		for _, t := range w0.Transitions {
+			reach[t.To] = true
+		}
+		for _, st := range w0.States {
+			if _, kept := ds[st.Name]; kept || !reach[st.Name] {
+				continue
+			}
+			if _, mapped := w.Migrate[st.Name]; mapped || listed(out, st.Name) {
+				continue
+			}
+			if to, ok := w.MigrateDocstatus[st.Docstatus]; ok && ds[to] == st.Docstatus {
+				continue // the docstatus rule takes late arrivals too
+			}
+			out = append(out, StateInUse{Model: model, Value: st.Name, Docstatus: st.Docstatus, Reason: "removed_unmapped"})
+		}
+	}
 	return out
+}
+
+// listed reports whether out already names value.
+func listed(out []StateInUse, value string) bool {
+	for _, x := range out {
+		if x.Value == value {
+			return true
+		}
+	}
+	return false
 }
 
 // workflowsEqual reports whether a change leaves a workflow's states, their docstatus, its field and its mapping as

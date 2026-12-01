@@ -137,19 +137,79 @@ func TestRemoveStateInUseRefused(t *testing.T) {
 	n := e.tugas("diperiksa", 0)
 	_, r := e.changeTugas(tugasModel(tugasNoCheck, tugasNoCheckTransitions, ""), 422)
 	wantInUse(t, r)
-	if !strings.Contains(string(r.Body), "diperiksa") || get(r.JSON, "error", "states", 0, "count") != float64(1) {
+	if !strings.Contains(string(r.Body), "diperiksa") || get(r.JSON, "error", "states", 0, "count") != float64(1) ||
+		get(r.JSON, "error", "states", 0, "reason") != "removed" {
 		t.Fatalf("the refusal names no state: %s", r.Body)
 	}
-	// counted again at apply: a record that entered the state after the preview
+	// with no record in it, a removed state the old transitions reach still needs a mapping: a record may enter it
+	// before the reload, and only a mapping moves it then
 	if _, err := e.s.DB.Exec(context.Background(), "update r_tugas set tahap = 'draft' where name = $1", n); err != nil {
 		t.Fatal(err)
 	}
-	id, _ := e.changeTugas(tugasModel(tugasNoCheck, tugasNoCheckTransitions, ""), 200)
-	e.must(200, "POST", "/api/v1/changesets/"+id+"/approve", nil)
+	_, r = e.changeTugas(tugasModel(tugasNoCheck, tugasNoCheckTransitions, ""), 422)
+	wantInUse(t, r)
+	if get(r.JSON, "error", "states", 0, "reason") != "removed_unmapped" || get(r.JSON, "error", "states", 0, "value") != "diperiksa" ||
+		!strings.Contains(get(r.JSON, "error", "message").(string), "migrate: {diperiksa:") {
+		t.Fatalf("removed_unmapped: %s", r.Body)
+	}
+}
+
+// A mapping that would move records to a state of another docstatus is refused: a migration never submits.
+func TestMigrateDocstatusMismatchRefused(t *testing.T) {
+	e := tugasEnv(t, tugasModel(tugasStates, tugasTransitions, ""))
 	e.tugas("diperiksa", 0)
-	wantInUse(t, e.must(422, "POST", "/api/v1/changesets/"+id+"/apply", nil))
-	if b, err := os.ReadFile(filepath.Join(e.apps, "crm", "models", "tugas.rk")); err != nil || !strings.Contains(string(b), "diperiksa") {
-		t.Fatalf("the refused apply wrote the file: %v", err)
+	_, r := e.changeTugas(tugasModel(tugasNoCheck, tugasNoCheckTransitions, "  migrate: {diperiksa: disetujui}\n"), 422)
+	wantInUse(t, r)
+	if get(r.JSON, "error", "states", 0, "reason") != "migrate_docstatus" {
+		t.Fatalf("reason: %s", r.Body)
+	}
+}
+
+// Empty values an existing workflow already had are not this change's doing: adding a state still applies.
+func TestEmptyValuesIgnoredOnExistingWorkflow(t *testing.T) {
+	e := tugasEnv(t, tugasModel(tugasStates, tugasTransitions, ""))
+	e.tugas("", 0)
+	e.changeTugas(tugasModel(append([]string{"arsip:0"}, tugasStates...), append([]string{"arsipkan:draft:arsip"}, tugasTransitions...), ""), 200)
+}
+
+// applyTugas proposes, previews, approves and applies a new tugas model; returns the change set's id.
+func (e *env) applyTugas(model string) string {
+	e.t.Helper()
+	id, _ := e.changeTugas(model, 200)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/approve", nil)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/apply", nil)
+	return id
+}
+
+// Revert runs the same check on the files it restores: taking back an added state removes it, so records in it
+// strand, and even an empty one needs a mapping the restored file cannot have (a new change set with migrate does it).
+func TestRevertAddedStateInUse(t *testing.T) {
+	e := tugasEnv(t, tugasModel(tugasStates, tugasTransitions, ""))
+	added := e.applyTugas(tugasModel(append(append([]string{}, tugasStates...), "arsip:0"), append(append([]string{}, tugasTransitions...), "arsipkan:draft:arsip"), ""))
+	n := e.tugas("arsip", 0)
+	r := e.must(422, "POST", "/api/v1/changesets/"+added+"/revert", nil)
+	wantInUse(t, r)
+	if get(r.JSON, "error", "states", 0, "reason") != "removed" || get(r.JSON, "error", "states", 0, "count") != float64(1) {
+		t.Fatalf("reason: %s", r.Body)
+	}
+	if _, err := e.s.DB.Exec(context.Background(), "delete from r_tugas where name = $1", n); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.must(422, "POST", "/api/v1/changesets/"+added+"/revert", nil); get(r.JSON, "error", "states", 0, "reason") != "removed_unmapped" {
+		t.Fatalf("empty added state: %s", r.Body)
+	}
+}
+
+// Taking back a docstatus edit under records in that state is refused.
+func TestRevertDocstatusEditInUse(t *testing.T) {
+	e := tugasEnv(t, tugasModel(tugasStates, tugasTransitions, ""))
+	edited := e.applyTugas(tugasModel([]string{"draft:0", "diperiksa:1", "disetujui:1", "batal:2"},
+		[]string{"ajukan:draft:diperiksa", "setujui:diperiksa:disetujui", "batalkan:disetujui:batal"}, ""))
+	e.tugas("diperiksa", 1)
+	r := e.must(422, "POST", "/api/v1/changesets/"+edited+"/revert", nil)
+	wantInUse(t, r)
+	if get(r.JSON, "error", "states", 0, "reason") != "docstatus" {
+		t.Fatalf("reason: %s", r.Body)
 	}
 }
 
@@ -195,13 +255,25 @@ func TestRemoveStateWithMigrate(t *testing.T) {
 
 func TestDocstatusChangeRefused(t *testing.T) {
 	e := tugasEnv(t, tugasModel(tugasStates, tugasTransitions, ""))
-	e.tugas("disetujui", 1)
-	// disetujui becomes a draft state (batal goes too: nothing may go from a draft to a cancelled state)
-	_, r := e.changeTugas(tugasModel([]string{"draft:0", "diperiksa:0", "disetujui:0"},
-		[]string{"ajukan:draft:diperiksa", "tolak:diperiksa:draft", "setujui:diperiksa:disetujui"}, ""), 422)
+	n := e.tugas("disetujui", 1)
+	// disetujui becomes a draft state (batal goes too, mapped: nothing may go from a draft to a cancelled state)
+	edit := tugasModel([]string{"draft:0", "diperiksa:0", "disetujui:0"},
+		[]string{"ajukan:draft:diperiksa", "tolak:diperiksa:draft", "setujui:diperiksa:disetujui"}, "  migrate: {batal: draft}\n")
+	_, r := e.changeTugas(edit, 422)
 	wantInUse(t, r)
-	if !strings.Contains(string(r.Body), "disetujui") {
+	if !strings.Contains(string(r.Body), "disetujui") || get(r.JSON, "error", "states", 0, "reason") != "docstatus" {
 		t.Fatalf("the refusal names no state: %s", r.Body)
+	}
+	// counted again at apply: a record that entered the state after the preview
+	if _, err := e.s.DB.Exec(context.Background(), "update r_tugas set tahap = 'draft', docstatus = 0 where name = $1", n); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := e.changeTugas(edit, 200)
+	e.must(200, "POST", "/api/v1/changesets/"+id+"/approve", nil)
+	e.tugas("disetujui", 1)
+	wantInUse(t, e.must(422, "POST", "/api/v1/changesets/"+id+"/apply", nil))
+	if b, err := os.ReadFile(filepath.Join(e.apps, "crm", "models", "tugas.rk")); err != nil || !strings.Contains(string(b), "batal") {
+		t.Fatalf("the refused apply wrote the file: %v", err)
 	}
 }
 

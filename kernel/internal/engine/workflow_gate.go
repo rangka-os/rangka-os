@@ -117,7 +117,12 @@ func (o *op) workflowSaveGate(m *meta.Model, cur, next store.Record) error {
 		return stateFieldLocked(m)
 	}
 	st := m.WorkflowState(str(cur[w.Field]))
-	if st == nil { // a value outside the workflow (a row from before it, not yet migrated): nothing to narrow by
+	if st == nil {
+		// a value outside the workflow (a row from before it, or a state removed and not yet migrated): a person may not
+		// save it until the load step moves it (fail closed, contract 0107 §8); hooks, flows and the kernel still may
+		if o.personSave() {
+			return strandedLocked(str(cur[w.Field]))
+		}
 		return nil
 	}
 	changed := o.changedFields(m, cur, next)
@@ -226,6 +231,15 @@ func stateLocked(st *meta.WorkflowState, field string) error {
 		d["field"] = field
 	}
 	return &StatusError{Status: 403, Code: "state_locked", Msg: "Terkunci di tahap " + stateLabel(st), Detail: d}
+}
+
+// strandedLocked is the 403 state_locked of a person's save of a record whose workflow value is no current state.
+func strandedLocked(value string) error {
+	msg := "Terkunci: tahap " + value + " tidak ada lagi di alur kerja; tunggu tahapnya dipindahkan"
+	if value == "" {
+		msg = "Terkunci: dokumen ini belum punya tahap di alur kerja; tunggu tahapnya diisi"
+	}
+	return &StatusError{Status: 403, Code: "state_locked", Msg: msg, Detail: map[string]any{"state": value}}
 }
 
 // immutableField is the 409 of a change to a field a submitted state does not leave editable.

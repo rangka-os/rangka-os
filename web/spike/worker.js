@@ -42,7 +42,6 @@ const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const LINE_RE = /script\.js:(\d+)/;
 
 const WASI_ESUCCESS = 0, WASI_EBADF = 8, WASI_ENOSYS = 52;
-const MEM_LIMIT_BYTES = 16 * 1024 * 1024;
 
 class ScriptError extends Error {
   constructor(message, line) { super(message); this.line = line || 0; }
@@ -60,6 +59,8 @@ async function load(url) {
   return { bytes: buf.byteLength, fetchMs: t1 - t0, compileMs: t2 - t1 };
 }
 
+// Built from the module's own import list, like the Go stubs. A WASI name not listed below is not rejected: it gets
+// ENOSYS. No random_get is imported by this build, so there is none to stub.
 // WASI: no preopens (EBADF), empty args/env, frozen host clock, output discarded, no random_get.
 function wasiStub(name, st) {
   switch (name) {
@@ -224,7 +225,7 @@ function run(req) {
   const out = { id: req.id, ok: false, result: null, logs: [], error: null };
   const t0 = performance.now();
   try {
-    if (!IDENT_RE.test(req.fn)) throw new Error("bad function name " + req.fn);
+    if (!IDENT_RE.test(req.fn)) throw new Error("bad function name " + JSON.stringify(req.fn));
     if (req.src.indexOf("\0") >= 0) throw new ScriptError("source contains a NUL byte");
     const im = IMPORT_RE.exec(req.src);
     if (im) throw new ScriptError("import is not allowed in scripts", 1 + (req.src.slice(0, im.index).split("\n").length - 1));
@@ -247,6 +248,11 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
       self.postMessage({ type: "loaded", ...(await load(m.url)) });
     } else if (m.type === "run") {
       self.postMessage({ type: "ran", ...run(m) });
+    } else if (m.type === "probe") {
+      // Positive control: the Worker realm itself has what the script realm must not.
+      const o = {};
+      for (const n of ["fetch", "self", "postMessage", "importScripts", "indexedDB"]) o[n] = typeof globalThis[n];
+      self.postMessage({ type: "probed", id: m.id, typeofs: o });
     } else if (m.type === "calibrate") {
       const t0 = performance.now();
       let x = 0;

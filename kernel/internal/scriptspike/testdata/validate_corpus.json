@@ -314,6 +314,68 @@
    "doc": {"__proto__": {"polluted": 1}}
   },
   {
+   "id": "bad-fn-name",
+   "fn": "1bad",
+   "src": "function validate(){ return 1; }",
+   "doc": {}
+  },
+  {
+   "id": "nul-byte-source",
+   "fn": "validate",
+   "src": "function validate(){ return 1; }\u0000",
+   "doc": {}
+  },
+  {
+   "id": "throw-string",
+   "fn": "validate",
+   "src": "function validate(){ throw \"just a string\"; }",
+   "doc": {}
+  },
+  {
+   "id": "throw-object",
+   "fn": "validate",
+   "src": "function validate(){ throw {code: 7, why: \"obj\"}; }",
+   "doc": {}
+  },
+  {
+   "id": "null-deref-typeerror",
+   "fn": "validate",
+   "src": "function validate(doc){\n  return doc.missing.x;\n}",
+   "doc": {}
+  },
+  {
+   "id": "astral-and-surrogates",
+   "fn": "validate",
+   "src": "function validate(doc){ const lone = \"a\\ud800b\"; return {astral: doc.s, len: doc.s.length, cp: doc.s.codePointAt(0), spread: [...doc.s].length, lone: lone, loneLen: lone.length, viaJSON: JSON.stringify(lone), up: \"straße\".toUpperCase(), norm: \"é\".normalize(\"NFC\").length}; }",
+   "doc": {
+    "s": "😀𝄞é"
+   }
+  },
+  {
+   "id": "throw-lone-surrogate",
+   "fn": "validate",
+   "src": "function validate(){ throw new Error(\"x\\ud800y\"); }",
+   "doc": {}
+  },
+  {
+   "id": "date-parse-local",
+   "fn": "validate",
+   "src": "function validate(){ const d = new Date(\"2026-12-01T10:30:00\"); return {h: d.getHours(), s: d.toString(), off: d.getTimezoneOffset(), iso: d.toISOString(), p: Date.parse(\"2026-12-01\"), loc: d.toLocaleString()}; }",
+   "doc": {}
+  },
+  {
+   "id": "doc-numbers",
+   "fn": "validate",
+   "src": "function validate(doc){ return {big: doc.big, one: doc.one, huge: doc.huge, negz: doc.negz, e: doc.e, text: JSON.stringify(doc), isInt: Number.isInteger(doc.one)}; }",
+   "doc": {"big": 12345678901234567890, "one": 1.0, "huge": 1e21, "negz": -0.0, "e": 1E2}
+  },
+  {
+   "id": "realm-names",
+   "fn": "validate",
+   "src": "function validate(){ return Object.getOwnPropertyNames(globalThis).sort(); }",
+   "doc": {}
+  },
+  {
    "id": "tamper-own-globals",
    "fn": "validate",
    "src": "function validate(doc){ JSON.stringify = () => \"\\\"x\\\"\"; return {error:\"tampered\", field:\"f\"}; }",

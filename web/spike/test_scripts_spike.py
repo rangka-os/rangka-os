@@ -12,13 +12,14 @@ At 1x it also runs the 20-case corpus, writes kernel/internal/scriptspike/testda
 with out_go.json (written by `go test ./internal/scriptspike -run TestParityCorpus`).
 Prints SKIP and exits 0 when Playwright is missing.
 """
-import argparse, functools, gzip, http.server, json, os, statistics, sys, threading, time
+import argparse, functools, gzip, http.server, json, os, statistics, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 PKG = os.path.join(ROOT, "kernel", "internal", "scriptspike")
 WASM = os.path.join(PKG, "qjs.wasm")
 CORPUS = os.path.join(PKG, "testdata", "validate_corpus.json")
+TZ = "Asia/Jakarta"  # pinned on both sides; neither engine should see it (the wasm gets no environment)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -65,7 +66,7 @@ def pct(xs, p):
 
 
 def new_page(br, base, rate):
-    ctx = br.new_context()
+    ctx = br.new_context(timezone_id=TZ)
     page = ctx.new_page()
     errs = []
     page.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
@@ -87,6 +88,18 @@ def main():
     except ImportError:
         print("SKIP: playwright not installed")
         return 0
+
+    # Run the Go side first so out_go.json is never stale.
+    go_out = os.path.join(PKG, "testdata", "out_go.json")
+    if os.path.exists(go_out):
+        os.remove(go_out)
+    g = subprocess.run(["go", "test", "./internal/scriptspike", "-run", "TestParityCorpus|TestRealmAllowList|TestWorkerPrelude", "-count=1"],
+                       cwd=os.path.join(ROOT, "kernel"), env=dict(os.environ, TZ=TZ), capture_output=True, text=True)
+    print("go side:", (g.stdout + g.stderr).strip().splitlines()[-1])
+    if g.returncode != 0 or not os.path.exists(go_out):
+        print(g.stdout, g.stderr)
+        print("FAIL: Go parity run")
+        return 1
 
     corpus = json.load(open(CORPUS))
     srv = start_server()
@@ -116,6 +129,9 @@ def main():
                         "wall_ms": wall, "fetch_ms": boot["fetchMs"], "compile_ms": boot["compileMs"],
                         "first_total_ms": first["totalMs"], "first_inst_ms": first["timings"]["instantiateMs"],
                         "first_run_ms": first["timings"]["runMs"], "bytes": boot["bytes"], "errs": errs,
+                        # fetch + compile + first validate, as the engine times them, without the harness round trips
+                        # (Worker start, postMessage, page.evaluate).
+                        "first_run_engine_ms": boot["fetchMs"] + boot["compileMs"] + first["totalMs"],
                     })
                     ctx.close()
                 # Warm: one worker, a fresh wasm instance per run.
@@ -138,6 +154,7 @@ def main():
                     with open(out_path, "w") as f:
                         json.dump(outs, f, indent=1, ensure_ascii=False)
                         f.write("\n")
+                    results["worker_realm_typeofs"] = page.evaluate("spike.probeWorker()")["typeofs"]
                     # A script that never returns: the page stays live and terminate() ends the Worker.
                     results["runaway_loop"] = page.evaluate("""async () => {
                         let ticks = 0; const iv = setInterval(() => ticks++, 10);
@@ -152,6 +169,7 @@ def main():
                 med = statistics.median
                 results["rates"]["%s@%dx" % (mode, rate)] = {
                     "cold_wall_ms": {"median": med(c["wall_ms"] for c in r["cold"]), "min": min(c["wall_ms"] for c in r["cold"]), "max": max(c["wall_ms"] for c in r["cold"])},
+                    "first_run_engine_ms": {"median": med(c["first_run_engine_ms"] for c in r["cold"]), "min": min(c["first_run_engine_ms"] for c in r["cold"]), "max": max(c["first_run_engine_ms"] for c in r["cold"])},
                     "cold_fetch_ms_median": med(c["fetch_ms"] for c in r["cold"]),
                     "cold_compile_ms_median": med(c["compile_ms"] for c in r["cold"]),
                     "cold_first_validate_ms_median": med(c["first_total_ms"] for c in r["cold"]),
@@ -167,25 +185,35 @@ def main():
         srv.shutdown()
 
     # Parity and probe.
-    go = json.load(open(os.path.join(PKG, "testdata", "out_go.json")))
+    go = json.load(open(go_out))
     br_out = json.load(open(os.path.join(PKG, "testdata", "out_browser.json")))
-    want = json.load(open(os.path.join(PKG, "testdata", "validate_want.json")))
-    diffs = []
-    for g, b in zip(go, br_out):
-        if g != b:
-            diffs.append({"id": g["id"], "go": g, "browser": b})
+    ids = [c["id"] for c in corpus["cases"]]
+    assert len(go) == len(br_out) == len(corpus["cases"]), (len(go), len(br_out), len(corpus["cases"]))
+    assert [o["id"] for o in go] == ids and [o["id"] for o in br_out] == ids, "case ids differ in order"
+    diffs = [{"id": g["id"], "go": g, "browser": b} for g, b in zip(go, br_out) if g != b]
     results["parity"] = {"cases": len(go), "identical": len(go) - len(diffs), "diffs": diffs}
-    probe = next(o for o in br_out if o["id"] == "ambient-probe")
-    pr = json.loads(probe["result"])
-    reach = {k: v for k, v in pr.items() if k in ("fetch", "self", "postMessage", "importScripts", "indexedDB") and v != "undefined"}
-    results["probe"] = {"required_undefined": ["fetch", "self", "postMessage", "importScripts", "indexedDB"], "reachable": reach,
-                        "all_values": {k: v for k, v in pr.items() if v != "undefined"}}
+    by_id = {o["id"]: o for o in br_out}
+    pr = json.loads(by_id["ambient-probe"]["result"])
+    must_not = ["fetch", "self", "postMessage", "importScripts", "indexedDB"]
+    reach = {k: v for k, v in pr.items() if k in must_not and v != "undefined"}
+    allow = set(json.load(open(os.path.join(PKG, "testdata", "realm_allowlist.json")))["names"])
+    names = json.loads(by_id["realm-names"]["result"])
+    unlisted = [n for n in names if n not in allow]
+    ctl = results["worker_realm_typeofs"]
+    control_ok = ctl.get("fetch") == "function" and ctl.get("postMessage") == "function" and ctl.get("importScripts") == "function"
+    results["probe"] = {"required_undefined": must_not, "reachable": reach, "realm_global_count": len(names),
+                        "unlisted_globals": unlisted, "worker_realm_typeofs": ctl, "positive_control_ok": control_ok,
+                        "present_but_harmless": {k: v for k, v in pr.items() if v != "undefined"}}
     json.dump(results, open(args.results, "w"), indent=1)
     print(json.dumps({k: v for k, v in results.items() if k != "rates"}, indent=1))
     for rate, r in results["rates"].items():
         print(rate, json.dumps({k: v for k, v in r.items() if k != "cold_samples"}, indent=1))
     if diffs:
         failed.append("parity: %d case(s) differ" % len(diffs))
+    if unlisted:
+        failed.append("probe: unlisted globals %s" % unlisted)
+    if not control_ok:
+        failed.append("probe: positive control failed, Worker realm typeofs %s" % ctl)
     if reach:
         failed.append("probe: reachable %s" % reach)
     if failed:

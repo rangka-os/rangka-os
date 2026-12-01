@@ -86,6 +86,7 @@ window.spike = {
     }
     return post({ type: "calibrate", iters });
   },
+  async probeWorker() { return post({ type: "probe" }); },
   terminate() { if (worker) worker.terminate(); worker = null; },
 };
 

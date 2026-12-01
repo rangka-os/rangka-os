@@ -156,6 +156,100 @@
   "error": null
  },
  {
+  "id": "bad-fn-name",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "other",
+   "message": "bad function name \"1bad\"",
+   "line": 0
+  }
+ },
+ {
+  "id": "nul-byte-source",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "source contains a NUL byte",
+   "line": 0
+  }
+ },
+ {
+  "id": "throw-string",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "just a string",
+   "line": 0
+  }
+ },
+ {
+  "id": "throw-object",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "[object Object]",
+   "line": 0
+  }
+ },
+ {
+  "id": "null-deref-typeerror",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "cannot read property 'x' of undefined",
+   "line": 1
+  }
+ },
+ {
+  "id": "astral-and-surrogates",
+  "ok": true,
+  "result": "{\"astral\":\"😀𝄞é\",\"len\":5,\"cp\":128512,\"spread\":3,\"lone\":\"a\\ud800b\",\"loneLen\":3,\"viaJSON\":\"\\\"a\\\\ud800b\\\"\",\"up\":\"STRASSE\",\"norm\":1}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "throw-lone-surrogate",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "x���y",
+   "line": 1
+  }
+ },
+ {
+  "id": "date-parse-local",
+  "ok": true,
+  "result": "{\"h\":10,\"s\":\"Tue Dec 01 2026 10:30:00 GMT+0000\",\"off\":0,\"iso\":\"2026-12-01T10:30:00.000Z\",\"p\":1796083200000,\"loc\":\"12/01/2026, 10:30:00 AM\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "doc-numbers",
+  "ok": true,
+  "result": "{\"big\":12345678901234567000,\"one\":1,\"huge\":1e+21,\"negz\":0,\"e\":100,\"text\":\"{\\\"big\\\":12345678901234567000,\\\"one\\\":1,\\\"huge\\\":1e+21,\\\"negz\\\":0,\\\"e\\\":100}\",\"isInt\":true}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "realm-names",
+  "ok": true,
+  "result": "[\"AggregateError\",\"Array\",\"ArrayBuffer\",\"BigInt\",\"BigInt64Array\",\"BigUint64Array\",\"Boolean\",\"DOMException\",\"DataView\",\"Date\",\"Error\",\"EvalError\",\"FinalizationRegistry\",\"Float16Array\",\"Float32Array\",\"Float64Array\",\"Infinity\",\"Int16Array\",\"Int32Array\",\"Int8Array\",\"InternalError\",\"Iterator\",\"JSON\",\"Map\",\"Math\",\"NaN\",\"Number\",\"Object\",\"Promise\",\"Proxy\",\"RangeError\",\"ReferenceError\",\"Reflect\",\"RegExp\",\"Set\",\"SharedArrayBuffer\",\"String\",\"Symbol\",\"SyntaxError\",\"TypeError\",\"URIError\",\"Uint16Array\",\"Uint32Array\",\"Uint8Array\",\"Uint8ClampedArray\",\"WeakMap\",\"WeakRef\",\"WeakSet\",\"console\",\"decodeURI\",\"decodeURIComponent\",\"encodeURI\",\"encodeURIComponent\",\"escape\",\"globalThis\",\"isFinite\",\"isNaN\",\"parseFloat\",\"parseInt\",\"performance\",\"queueMicrotask\",\"rk\",\"undefined\",\"unescape\",\"validate\"]",
+  "logs": [],
+  "error": null
+ },
+ {
   "id": "tamper-own-globals",
   "ok": true,
   "result": "\"x\"",

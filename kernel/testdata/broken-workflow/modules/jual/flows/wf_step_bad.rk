@@ -9,3 +9,4 @@ steps:
   - {transition: {model: wf_no_actor, name: event.name, to: c}}
   - {transition: {model: wf_flow_target, name: event.name, to: c}}
   - {transition: {model: wf_flow_target, name: event.name, transition: ke_c}}
+  - {transition: {model: wf_flow_target, name: "event.name)", transition: ke_c}}

@@ -327,6 +327,7 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 // transitionStep checks a flow's transition: step (contract 0107 §5): the model has a workflow and the transition is
 // an auto one, or some auto transition goes to the state.
 func (v *validator) transitionStep(p, at string, tr map[string]any, all map[string]vis) {
+	v.parens(p, at+"/name", tr["name"])
 	mn, _ := tr["model"].(string)
 	x, exists := all[mn]
 	if !exists {

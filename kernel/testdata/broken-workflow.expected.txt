@@ -19,6 +19,10 @@
 ../modules/jual/models/wf_not_submittable.rk:21:38  error  workflow_not_submittable  workflow/states/2/docstatus  state "c" has docstatus 2, which needs is_submittable: true on the model
 ../modules/jual/models/wf_options.rk:17:10  error  workflow_options_mismatch  workflow/field  the options of "state" must be exactly the state names; missing from the options: c; not a state: x
 ../modules/jual/models/wf_require_subset.rk:24:83  error  workflow_require_not_in_fields  workflow/transitions/0/require/0  "nilai" must also be in the fields of "ke_b": a transition can only require what it may set
+../modules/jual/models/wf_sensitive.rk:23:61  error  workflow_sensitive  workflow/states/1/editable/1  "total" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:23:68  error  workflow_sensitive  workflow/states/1/editable/2  "baris" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:23:75  error  workflow_sensitive  workflow/states/1/editable/3  "diskon" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:27:75  error  workflow_sensitive  workflow/transitions/1/fields/1  "total" is a money or stock field; "ke_c" starts from submitted state "b" and may not set it (contract 0107 §4)
 ../modules/jual/models/wf_unknown_field.rk:20:52  error  workflow_unknown_field  workflow/states/0/editable/0  "ghaib" is not a field of this model
 ../modules/jual/models/wf_unknown_field.rk:24:72  error  workflow_unknown_field  workflow/transitions/0/fields/1  "hantu" is not a field of this model
 ../modules/jual/models/wf_unknown_field.rk:24:99  error  workflow_unknown_field  workflow/transitions/0/require/1  "siluman" is not a field of this model
@@ -27,4 +31,4 @@
 ../modules/jual/models/wf_unknown_state.rk:26:29  error  workflow_unknown_state  workflow/transitions/2/from/0  "q" is not a state of this workflow
 ../modules/jual/models/wf_unreachable.rk:22:14  error  workflow_unreachable  workflow/states/2/name  state "c" cannot be reached from "a"
 
-26 error(s), 2 warning(s)
+30 error(s), 2 warning(s)

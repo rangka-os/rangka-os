@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a submitted state edits a money field, a table of money and a computed one; a transition from it sets money
+name: wf_sensitive
+label: {id: wf_sensitive}
+is_submittable: true
+fields:
+  - {name: total, type: currency, label: {id: Total}}
+  - {name: baris, type: table, of: wf_sensitive_baris, label: {id: Baris}}
+  - {name: diskon, type: float, compute: "total * 0.1", label: {id: Diskon}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+      - {value: c, label: {id: C}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1, editable: [catatan, total, baris, diskon]}
+    - {name: c, label: C, docstatus: 1}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [a, b], to: c, roles: [staff], fields: [catatan, total]}

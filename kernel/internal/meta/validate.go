@@ -487,7 +487,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			v.rep.add("warn", p, fmt.Sprintf("permissions/%d/role", i), "unknown_role", fmt.Sprintf(`role "%s" has no file in roles/ (it must exist at install)`, role))
 		}
 	}
-	validateWorkflow(v.rep.add, p, m, fields)
+	validateWorkflow(v.rep.add, p, m, fields, visible)
 	approvalNames := map[string]bool{}
 	for i, av := range asList(m.Raw["approvals"]) {
 		am := asMap(av)

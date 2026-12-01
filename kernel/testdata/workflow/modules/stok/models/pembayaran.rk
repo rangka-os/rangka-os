@@ -37,3 +37,6 @@ workflow:
       approve: {when: "total > 10000000", approvers: [direktur], label: Persetujuan direktur}
     - {name: lunas, label: Lunas, from: [disetujui], to: dibayar, auto: true}
     - {name: batalkan, label: Batalkan, from: [disetujui], to: batal, roles: [manager]}
+  migrate:
+    menunggu: diperiksa
+    docstatus: {0: draft, 1: dibayar, 2: batal}

@@ -7,14 +7,20 @@ import (
 )
 
 // validateWorkflow checks a model's workflow: key (contract 0107 §1; rangka_validate.py check_workflow). fields is the
-// model's fields by name. It reads the raw document, as the other model checks do, so a path index always names the
+// model's fields by name and visible the models it can see (a table's row model for the money and stock set, §4). It reads the raw document, as the other model checks do, so a path index always names the
 // entry the author wrote.
-func validateWorkflow(add func(level, path, where, code, msg string), p string, m *Model, fields map[string]map[string]any) {
+func validateWorkflow(add func(level, path, where, code, msg string), p string, m *Model, fields map[string]map[string]any, visible map[string]vis) {
 	wf := asMap(m.Raw["workflow"])
 	if wf == nil {
 		return
 	}
 	submittable := boolean(m.Raw, "is_submittable")
+	sens := WorkflowSensitiveIn(m, func(n string) *Model {
+		if x, ok := visible[n]; ok {
+			return x.m
+		}
+		return nil
+	})
 
 	byName := map[string]int{} // state name → docstatus (the first state of that name)
 	for i, sv := range asList(wf["states"]) {
@@ -34,6 +40,8 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 		for j, e := range asList(sm["editable"]) {
 			if _, ok := fields[pyStr(e)]; !ok {
 				add("error", p, fmt.Sprintf("workflow/states/%d/editable/%d", i, j), "workflow_unknown_field", fmt.Sprintf(`"%s" is not a field of this model`, pyStr(e)))
+			} else if ds == 1 && sens[pyStr(e)] {
+				add("error", p, fmt.Sprintf("workflow/states/%d/editable/%d", i, j), "workflow_sensitive", fmt.Sprintf(`"%s" is a money or stock field; submitted state "%s" may not leave it editable (contract 0107 §4)`, pyStr(e), n))
 			}
 		}
 	}
@@ -123,11 +131,19 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 				}
 			}
 		}
+		submittedFrom := "" // the first from state with docstatus 1
+		for _, fv := range asList(tm["from"]) {
+			if ds, ok := byName[pyStr(fv)]; ok && ds == 1 && submittedFrom == "" {
+				submittedFrom = pyStr(fv)
+			}
+		}
 		fieldsList := map[string]bool{}
 		for j, e := range asList(tm["fields"]) {
 			fieldsList[pyStr(e)] = true
 			if _, ok := fields[pyStr(e)]; !ok {
 				add("error", p, fmt.Sprintf("%s/fields/%d", tp, j), "workflow_unknown_field", fmt.Sprintf(`"%s" is not a field of this model`, pyStr(e)))
+			} else if sens[pyStr(e)] && submittedFrom != "" {
+				add("error", p, fmt.Sprintf("%s/fields/%d", tp, j), "workflow_sensitive", fmt.Sprintf(`"%s" is a money or stock field; "%s" starts from submitted state "%s" and may not set it (contract 0107 §4)`, pyStr(e), tn, submittedFrom))
 			}
 		}
 		for j, e := range asList(tm["require"]) {

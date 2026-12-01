@@ -35,6 +35,12 @@ func TestWorkflowValid(t *testing.T) {
 	if s := m.WorkflowState("diperiksa"); s == nil || s.EditableBy[0] != "checker" || s.Editable[0] != "catatan_periksa" {
 		t.Errorf("diperiksa = %+v", s)
 	}
+	if mg := m.Workflow.Migrate; len(mg) != 1 || mg["menunggu"] != "diperiksa" {
+		t.Errorf("migrate = %v", mg)
+	}
+	if md := m.Workflow.MigrateDocstatus; len(md) != 3 || md[0] != "draft" || md[1] != "dibayar" || md[2] != "batal" {
+		t.Errorf("migrate docstatus = %v", md)
+	}
 	if s := m.WorkflowState("dibayar"); s == nil || s.EditableBy != nil || s.Editable != nil {
 		t.Errorf("dibayar narrows nothing, got %+v", s)
 	}
@@ -46,7 +52,7 @@ func TestWorkflowValid(t *testing.T) {
 	}
 }
 
-// The broken fixture raises every workflow_ code (Task 2 adds workflow_sensitive), and Python prints the same.
+// The broken fixture raises every workflow_ code and Python prints the same.
 func TestWorkflowBroken(t *testing.T) {
 	golden(t, "testdata/broken-workflow.expected.txt", Options{AppsDir: "testdata/broken-workflow/apps", SiteDir: "testdata/broken-workflow/site"})
 	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/broken-workflow/apps", SiteDir: "../../testdata/broken-workflow/site"}, nil, schema.Embedded())
@@ -56,12 +62,9 @@ func TestWorkflowBroken(t *testing.T) {
 	}
 	for _, code := range []string{"workflow_field_not_select", "workflow_options_mismatch", "workflow_initial", "workflow_unreachable",
 		"workflow_unknown_state", "workflow_unknown_field", "workflow_require_not_in_fields", "workflow_backward", "workflow_draft_cancel",
-		"workflow_not_submittable", "workflow_no_actor", "workflow_duplicate", "workflow_migrate", "workflow_approval_overlap"} {
+		"workflow_not_submittable", "workflow_no_actor", "workflow_duplicate", "workflow_migrate", "workflow_approval_overlap", "workflow_sensitive"} {
 		if !seen[code] {
 			t.Errorf("%s never raised", code)
 		}
-	}
-	if seen["workflow_sensitive"] {
-		t.Error("workflow_sensitive belongs to Task 2")
 	}
 }

@@ -43,12 +43,76 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_child", "set_once is for fields of the document itself; a table row can be removed and added again")
     elif f.get("type") in SET_ONCE_EMPTY_IS_VALUE:
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
-def check_workflow(rep, p, m, fields):
+def workflow_sensitive(model, fields, visible=None):
+    """Contract 0107 §4: the money and stock field names of a model (workflow_sensitive.go WorkflowSensitiveIn).
+    A table whose row model is not in visible counts as sensitive."""
+    out = {n for n, f in fields.items() if sensitive_field(f)}
+    st = model.get("stock")
+    if isinstance(st, dict):
+        def mark(n):
+            if n in fields:
+                out.add(n)
+
+        for k in ("date", "cogs_total"):
+            if isinstance(st.get(k), str):
+                mark(st[k])
+        for r in st.get("moves", []) if isinstance(st.get("moves"), list) else []:
+            if not isinstance(r, dict):
+                continue
+            lines = r.get("lines") if isinstance(r.get("lines"), str) else ""
+            mark(lines)
+
+            def read(s, row):
+                if s.startswith("line.") or (row and lines):
+                    mark(lines)
+                else:
+                    mark(s)
+
+            for k in ("in", "out"):
+                if isinstance(r.get(k), str):
+                    read(r[k], False)
+            read(r["item"] if isinstance(r.get("item"), str) else "item", True)
+            for k in ("qty", "cogs", "serials"):
+                if isinstance(r.get(k), str):
+                    read(r[k], True)
+            lot = r.get("lot")
+            if isinstance(lot, dict):
+                for k in ("no", "expiry", "made", "pick"):
+                    if isinstance(lot.get(k), str):
+                        read(lot[k], True)
+            c = r.get("cost")
+            if isinstance(c, dict):
+                for k in ("unit", "amount", "split"):
+                    if isinstance(c.get(k), str):
+                        read(c[k], True)
+                if isinstance(c.get("source"), str):
+                    read(c["source"], False)
+    for n, f in fields.items():
+        if f.get("type") != "table" or n in out:
+            continue
+        cm = (visible or {}).get(f.get("of"))
+        if cm is None or any(sensitive_field(cf) for cf in cm[2].get("fields", []) if isinstance(cf, dict)):
+            out.add(n)
+    changed = True
+    while changed:
+        changed = False
+        for n in sorted(fields):
+            c = fields[n].get("compute")
+            if n in out or not isinstance(c, str):
+                continue
+            if any(kind == "ref" and head in out for kind, head, _ in idents(c)):
+                out.add(n)
+                changed = True
+    return out
+
+
+def check_workflow(rep, p, m, fields, visible=None):
     """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
     wf = m.get("workflow")
     if not isinstance(wf, dict):
         return
     submittable = m.get("is_submittable") is True
+    sens = workflow_sensitive(m, fields, visible)
 
     def dstatus(d):
         v = d.get("docstatus")
@@ -68,6 +132,8 @@ def check_workflow(rep, p, m, fields):
         for j, e in enumerate(sm.get("editable", [])):
             if pystr(e) not in fields:
                 rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif ds == 1 and pystr(e) in sens:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; submitted state "{n}" may not leave it editable (contract 0107 §4)')
 
     fn = pystr(wf.get("field"))
     if fn not in fields:
@@ -122,11 +188,14 @@ def check_workflow(rep, p, m, fields):
                     rep.add("error", p, f"{tp}/from/{j}", "workflow_backward", f'"{tn}" goes from {frm} (docstatus {from_ds}) back to {to} (docstatus {to_ds}); a submitted or cancelled document never goes back')
                 elif from_ds == 0 and to_ds == 2:
                     rep.add("error", p, f"{tp}/from/{j}", "workflow_draft_cancel", f'"{tn}" cancels the draft {frm}; a draft is deleted, not cancelled')
+        submitted_from = next((pystr(fv) for fv in tm.get("from", []) if by_name.get(pystr(fv)) == 1), "")
         fields_list = set()
         for j, e in enumerate(tm.get("fields", [])):
             fields_list.add(pystr(e))
             if pystr(e) not in fields:
                 rep.add("error", p, f"{tp}/fields/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif pystr(e) in sens and submitted_from:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; "{tn}" starts from submitted state "{submitted_from}" and may not set it (contract 0107 §4)')
         for j, e in enumerate(tm.get("require", [])):
             if pystr(e) not in fields:
                 rep.add("error", p, f"{tp}/require/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
@@ -686,7 +755,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     continue
                 if pr.get("role") not in roles:
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
-            check_workflow(rep, p, m, fields)
+            check_workflow(rep, p, m, fields, visible)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):

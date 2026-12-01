@@ -8,8 +8,8 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text` → `{data, total}` |
-| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>` → `{data, total}`; `view` applies a [saved view](#saved-views) |
+| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
@@ -17,12 +17,46 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
-| GET | `/export/r/{model}` | `?filter=&q=&sort=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
+| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
 | GET | `/export/dashboards/{name}` | `?period=`: every widget the caller may export, one CSV block per widget |
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
 | POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
+
+## Saved views
+
+A person's or a team's list settings for one model ([contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md)):
+view type, filter (structured `filter_rows` and/or a CEL `filter`), columns, sort, group, board and page size. Org data,
+not metadata: no change set. A personal view is its owner's alone; `owner` and `head_office` share views with roles
+(`shared_with`, `["*"]` = every member), change or delete shared views and set a role's default view.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/views/{model}` | `{data: [view], default: id\|null, can_share}`: the caller's own views first, then the shared views they see; `default` is the first of their roles' defaults they can use. Needs `read` on the model |
+| GET | `/views/{model}/{id}` | One view as the caller sees it; 404 `view_not_found` for a view they cannot see |
+| POST | `/views/{model}` | `{name, view_type?, filter?, filter_rows?, columns?, sort?, group_by?, board?, page_size?, shared_with?}` → 201 the view, plus `warnings` (`field_hidden_for_role`, `model_hidden_for_role`) when a role it is shared with cannot use it |
+| PATCH | `/views/{model}/{id}` | Any keys above → 200. A personal view by its owner; a shared one, and any sharing, by `owner` or `head_office` (403 `view_share_forbidden`, `view_forbidden`) |
+| DELETE | `/views/{model}/{id}` | 204; the view's role defaults go with it |
+| PUT · DELETE | `/views/{model}/defaults/{role}` | `{view: id}` makes it the role's default (the view must be shared with the role: 422 `not_shared_with_role`); DELETE clears it. `owner` and `head_office` only |
+
+A view in an answer carries `mine`, `can_edit`, `usable`, `problems: [{code, field?, message}]` and `default_for`, as
+the caller sees it: columns, sort, group and board on fields hidden from them or gone are left out. `filter_rows` are
+`{field, op, value}` with `op` `in` / `not_in` (a list), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` or `contains`; they
+compile to clauses joined with `&&`, and-ed with `filter`. Limits: 50 views per person and model, 200 shared per
+model, names up to 80 characters, 20 rows with text values up to 1,000 characters, the filter the view runs (rows
+included) up to 4,096 characters and compiling, page size up to 200. A save refuses (422 `unknown_field`, the same
+words for both, never naming the field) a filter, row, column, sort or group on a field the saver cannot see or that
+does not exist; it checks only the keys it sends. A shared view's filter must name every field directly (422
+`filter_untraceable`, [contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) §4.4).
+A member's views follow an e-mail change; their personal views are deleted when they leave.
+
+**Applying** (`?view=<id>` on `/r/{model}`, `/aggregate/{model}`, `/export/r/{model}`, and `view` on the MCP tool
+`rangka_query`) is the request the caller could send with the view's filter: their grants, row scope and field
+visibility apply. The view's filter is and-ed with the request's `filter`; its `sort` and `page_size` apply when the
+request sends none, and on export its columns when `columns` is not sent. A view the caller cannot use (its filter
+reads a field hidden from them or gone) is 409 `view_unusable`; the field is named only to the view's author, and
+only when it is gone.
 
 ## Attachments
 
@@ -112,7 +146,7 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 
 | Request | Action |
 | --- | --- |
-| `GET` record, list, `/aggregate/{model}`, `/events` | `read` |
+| `GET` record, list, `/aggregate/{model}`, `/events`; any `/views/{model}` route | `read` |
 | `POST /r/{model}` | `create` |
 | `PATCH`, `actions/{action}`, any other lifecycle verb | `write` |
 | `DELETE` | `delete` |

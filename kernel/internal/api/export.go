@@ -306,13 +306,20 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 		writeError(w, http.StatusBadRequest, "bad_request", "format harus csv atau xlsx")
 		return
 	}
-	opts := listOptsOf(r)
+	opts, view, ok := s.withView(w, r, c, listOptsOf(r), false)
+	if !ok {
+		return
+	}
 	m, rows, more, err := s.Engine.Export(r.Context(), c.actor, r.PathValue("model"), opts)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	cols := pickColumns(m, r.URL.Query().Get("columns"))
+	pick := r.URL.Query().Get("columns")
+	if pick == "" && view != nil { // the view's columns as its viewer sees them (contract 0102 §6)
+		pick = strings.Join(view.Columns, ",")
+	}
+	cols := pickColumns(m, pick)
 	if len(cols) == 0 {
 		cols = exportColumns(m, rows)
 	}

@@ -1212,7 +1212,7 @@ def test_layout_nav_top(page, ctx):
     page.unroute(re.compile(r".*/api/v1/meta$"))
     page.route(re.compile(r".*/api/v1/meta$"), meta("side-only"))
     # leaving the page cuts the first screen's reads still in flight (net::ERR_ABORTED): the next load asks again
-    ctx.allowed_failed.append(re.compile(r"/api/v1/(onboarding|approvals|notices|r/)"))
+    ctx.allowed_failed.append(re.compile(r"/api/v1/(onboarding|approvals|notices|r/|views/)"))
     page.goto("about:blank")  # a fresh load, so the app asks for /meta again (a hash change would not)
     page.goto(ctx.base + "/app/")
     page.locator(".ap-shell").wait_for(timeout=10000)
@@ -1584,6 +1584,88 @@ def test_list_prefs_persist(page, ctx):
     assert pressed == "Laporan", f"still the report after a reload, switcher shows {pressed}"
     switch_view(page, "Daftar")
     wait_rows(page)
+
+
+def view_picker(page):
+    """The "Tampilan" picker of the list bar (views.js, contract 0102)."""
+    return page.locator(".ap-view-picker .ap-toolmenu > .rk-btn")
+
+
+def pick_menu(page, label):
+    view_picker(page).click()
+    page.locator(".ap-view-picker .ap-toolmenu-pop").get_by_text(label, exact=True).click()
+
+
+def test_saved_views(page, ctx):
+    """Contract 0102 at the person's width (CI 1280, and --width 400 for phones): the owner saves the Lunas filter as a
+    view shared with everybody, changes it to the report and saves the change, reopens the list on it; a sales rep
+    finds it under Tampilan tim, applies it and may not change or delete it; the view list names nobody's hidden
+    fields. The owner deletes it at the end."""
+    h = Http(ctx.base).login(*ctx.owner)
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/sales_invoice")
+    wait_rows(page)
+    picker = view_picker(page)
+    picker.wait_for(timeout=10000)
+    assert picker.inner_text().strip() == "Tampilan: Semua data", picker.inner_text()
+    box = picker.bounding_box()
+    assert box and box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width, f"the picker fits the screen: {box}"
+    page.locator(".rk-filterbar").get_by_role("button", name="Status").click()
+    page.locator(".rk-fopt", has_text="Lunas").click()
+    page.keyboard.press("Escape")
+    wait_rows(page)
+    pick_menu(page, "Simpan tampilan\u2026")
+    dlg = page.locator(".ap-view-dialog")
+    dlg.get_by_label("Nama tampilan").fill("Lunas semua")
+    dlg.get_by_text("Semua anggota", exact=True).click()
+    shot(page, ctx, "saved-view-dialog")
+    dlg.get_by_role("button", name="Simpan", exact=True).click()
+    dlg.wait_for(state="detached", timeout=5000)
+    page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=5000)
+    _, vs = h.call("GET", "/api/v1/views/sales_invoice")
+    v = next(x for x in vs["data"] if x["name"] == "Lunas semua")
+    assert v["shared_with"] == ["*"] and v["filter_rows"] == [{"field": "status", "op": "in", "value": ["paid"]}] and v["view_type"] == "list", v
+    try:
+        # a change marks the picker; Simpan perubahan stores it
+        switch_view(page, "Laporan")
+        page.wait_for_function("() => /\\(diubah\\)$/.test((document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText || '')", timeout=5000)
+        pick_menu(page, "Simpan perubahan")
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=5000)
+        _, got = h.call("GET", "/api/v1/views/sales_invoice/" + v["id"])
+        assert got["view_type"] == "report", got
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(500)  # the list and its totals settle before the reload
+        # the list opens on the picked view again ("terakhir dipakai")
+        n = len(reqs)
+        page.reload()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=10000)
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+        assert any("/r/sales_invoice" in u and "filter=status in ['paid']" in u for m, u in reqs[n:]), f"the reopened view sends its filter, saw {reqs[n:]}"
+        pick_menu(page, "Semua data")
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Semua data'", timeout=5000)
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+
+        # a sales rep sees it under Tampilan tim, applies it, and cannot change it
+        page.context.clear_cookies()
+        open_route(page, ctx, "#/r/sales_invoice", who=SALES)
+        view_picker(page).wait_for(timeout=10000)
+        view_picker(page).click()
+        pop = page.locator(".ap-view-picker .ap-toolmenu-pop")
+        pop.get_by_text("Tampilan tim", exact=True).wait_for(timeout=5000)
+        assert pop.get_by_text("Hapus tampilan", exact=True).count() == 0
+        pop.get_by_text("Lunas semua", exact=True).click()
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        shot(page, ctx, "saved-view-sales")
+        chips = page.locator(".rk-report .rk-chip, .rk-table tbody .rk-chip, .ap-lc-item .rk-chip").all_inner_texts()
+        assert chips and {c.lower() for c in chips} == {"lunas"}, f"the shared view shows Lunas rows to the rep, got {sorted(set(chips))}"
+        view_picker(page).click()
+        assert pop.get_by_text("Simpan perubahan", exact=True).count() == 0 and pop.get_by_text("Hapus tampilan", exact=True).count() == 0, "a rep cannot change a team view"
+        page.keyboard.press("Escape")
+    finally:
+        h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])
 
 
 def test_forbidden_list(page, ctx):

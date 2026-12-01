@@ -292,3 +292,28 @@ test("bulkSubmitSummary: per row submitted, held, refused (warn-only can be forc
     { name: "DRAFT-4", message: "Melebihi plafon", force: true },
     { name: "DRAFT-5", message: "not found", force: false }]);
 });
+
+const WF_META = { models: { tagihan: {
+  fields: [
+    { name: "supplier", type: "link", to: "supplier", in_list: true },
+    { name: "state", type: "select", read_only: true, options: [{ value: "draft", label: { id: "Draf" } }, { value: "diperiksa", label: { id: "Diperiksa" } }] },
+    { name: "jenis", type: "select", options: [{ value: "a", label: { id: "A" } }] }
+  ],
+  workflow: { field: "state", initial: "draft", states: [], transitions: [] }
+} } };
+
+test("the workflow field is a quick-filter chip without chip or in_list", () => {
+  const A = load(), mm = WF_META.models.tagihan;
+  assert.strictEqual(A.isQuickSelect(mm, mm.fields[1]), true);
+  assert.strictEqual(A.isQuickSelect(mm, mm.fields[2]), false, "an ordinary select without chip/in_list is not");
+  assert.strictEqual(A.isQuickSelect(mm, { ...mm.fields[2], chip: true }), true);
+});
+
+test("the workflow field is a board column field even when read_only, and comes first", () => {
+  const A = load();
+  assert.deepStrictEqual([...A.boardFields(WF_META, "tagihan")], ["state", "jenis"]);
+  assert.strictEqual(A.boardSpec(WF_META, "tagihan", "state").group_by, "state");
+  assert.strictEqual(A.boardSpec(WF_META, "tagihan").group_by, "state");
+  assert.strictEqual(A.movableBoard(WF_META, "tagihan", "state"), false, "a card moves by transition, not by dragging");
+  assert.strictEqual(A.movableBoard(WF_META, "tagihan", "jenis"), true);
+});

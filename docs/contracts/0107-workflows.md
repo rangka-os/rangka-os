@@ -116,7 +116,8 @@ working until they move.
    `422 transition_condition` with the failing part.
 6. **Approval.** If `approve` is present and its `when` is true, create a 0007 request bound to the snapshot hash and
    the transition. The answer is `202` with the request, and nothing else changes.
-   - When the request is approved, the kernel repeats steps 1–5 as the approver and then continues with step 7.
+   - When the request is approved, the kernel repeats steps 1–5 as the requester, as 0007 re-runs every held verb,
+     and then continues with step 7. The approver's decision is recorded on the request.
    - Any edit to the record voids a pending request, as 0007 already does.
    - A request whose `from` no longer matches when approved ends `void` with `state_changed`.
 7. **Enter the state:**
@@ -153,7 +154,7 @@ On every save (not a transition):
   `stock: true`. This is the same rule the change-set risk table and 0033 use, and it has a Python twin;
 - a field that the model's `stock:` block (0021) reads, such as item, warehouse, qty or rate;
 - a `table` whose rows hold any field of the kinds above;
-- a field that a field of the kinds above copies from (`fetch`).
+- a field whose `compute` reads a field of the kinds above.
 
 The validator computes this set and refuses it in `editable` on submitted states and in `fields` of transitions that
 start from a submitted state. The engine checks the same set again at runtime, so a later model edit cannot slip a
@@ -191,10 +192,12 @@ money field in.
 - `GET /api/v1/r/{model}/{name}/transitions` lists the transitions the caller may run now. It covers state, roles and
   `if`. Each entry has its `fields`, its `require`, and whether it will be held for approval. Transitions the caller
   may not run are left out, not marked disabled.
-- `GET /api/v1/meta/{model}` carries the workflow (states, labels, docstatus, transitions without their CEL) so clients
-  can draw it.
-- MCP adds `rangka_transitions` (read) and `rangka_transition` (write). Both use the same checks; the assistant acts
-  only as the person it works for.
+- `GET /api/v1/meta` carries each model's workflow so clients can draw it: states, labels, docstatus and transitions.
+  The transitions' `if` and `approve.when` CEL is stripped there, since today that endpoint serves a model's raw keys
+  as they are.
+- MCP adds `rangka_transitions` (read) and `rangka_transition` (write), both with the same checks.
+  `rangka_transition` is the first MCP record write, and it is left off the assistant's tool list: like approvals,
+  moving a document on is a person's act.
 - A token acts with its member's grants, as for any record write. A scope-limited token (such as `secrets:host`)
   gets `403 scope_limited`.
 
@@ -209,29 +212,41 @@ money field in.
   - Fields the current state locks are shown read-only, with "Terkunci di tahap <label>".
 - **List.** The workflow field filters and groups like any select. Saved views (0102) work unchanged. A board view
   may use it as its column field.
-- **Process canvas (0014).** It shows the workflow as states and transitions. Edits become ops in a change set (§8).
+- **Process canvas (0014).** It shows the workflow as states and transitions. Editing existing scalar keys (labels,
+  roles, `if`) becomes ops in a change set (§8). Adding or removing states on the canvas waits for canvas node edits,
+  which 0014 does not have yet. Until then that is done in the file.
 
 ### 8. Changing a workflow
 
 - **Risk.** Any change to `workflow:` is a **high-risk** change set: it decides who may change and submit documents,
   like permissions. That includes edits made on the canvas.
 - **Additions** of states or transitions apply freely.
-- **Removing or renaming** a state that records are in is refused unless the change set carries a mapping:
+- **Removing or renaming** a state that records are in is refused (`422 workflow_state_in_use`, counted per org at
+  preview and again at apply) unless the workflow carries a mapping:
 
   ```yaml
-  migrate: { diperiksa: draft }
+  workflow:
+    migrate: { diperiksa: draft }     # old value → current state
   ```
 
-  The mapping runs in the apply transaction. Each moved record gets a history entry `{from, to, by: workflow
-  migration, changeset}`. No event is emitted and no flow runs.
+  Change sets have no data step, so the mapping lives in the model file.
+  - After the apply reloads the registry, the kernel moves every record whose value is a `migrate` key, org by org,
+    one transaction per org.
+  - Each moved record gets a history entry `{from, to, by: workflow migration}`. No event is emitted and no flow runs.
+  - The step is idempotent, so an interrupted run finishes on the next load. The mapping may stay in the file, and
+    removing it later is a medium change.
+  - The validator requires each key to be no current state and each value to be a current state.
 - **Changing the `docstatus`** of a state that records are in is refused: moving submitted records to draft would
   unlock posted ledgers.
 - **Adding a workflow** to a model that already has records needs a mapping from today's values to states, by
   `docstatus` or by the old field value. Example:
 
   ```yaml
-  migrate: { docstatus: { 0: draft, 1: disetujui, 2: batal } }
+  workflow:
+    migrate: { docstatus: { 0: draft, 1: disetujui, 2: batal } }
   ```
+
+  The same load step fills the field on records whose value is empty or not a state.
 
   A model with records and no mapping is refused.
 

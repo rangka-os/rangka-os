@@ -56,6 +56,7 @@ func Ops(reg *meta.Registry, g *Graph, edits []Edit) (string, []changeset.Op, er
 			// a workflow transition is an edge: edit it through a node-shaped view of its id, source and keys
 			ed := edgeByID[e.Node]
 			n = &Node{ID: ed.ID, Label: ed.Label, Source: *ed.Source, Editable: ed.Editable}
+			byID[ed.ID] = n // title names the edge too
 		}
 		if n == nil {
 			return "", nil, &EditError{"bad_edit", fmt.Sprintf("node %q is not on the canvas of %s", e.Node, g.Name)}

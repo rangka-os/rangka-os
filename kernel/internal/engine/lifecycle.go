@@ -484,11 +484,8 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
 	}
-	if m.Workflow != nil { // contract 0107 §2: a new record starts in initial, read_only field or not
-		if err := o.workflowInputLocked(m, input, m.Workflow.Initial, true); err != nil {
-			return nil, err
-		}
-	}
+	// contract 0107 §2: the workflow field as sent, read before read_only and hidden fields are dropped
+	wfSent := workflowSent(m, input)
 	if opts.client { // contract 0027: a client (form, import) does not set a field hidden from it
 		input = o.e.dropHiddenIn(o.registry(), o.actor, m, input)
 	}
@@ -496,9 +493,7 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
-	if err := o.workflowCreateGate(m, rec); err != nil {
-		return nil, err
-	}
+	workflowFillInitial(m, rec)
 	// the device write's own document of a naming_on: device model (contract 0058 §10): its money is the device's
 	// and its rule failures go to head office
 	paid := own && m.NamingOn == "device" && deviceWriteFor(o.ctx, m.Name) != nil
@@ -510,6 +505,13 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 		if err := o.authorize(m, "create", rec); err != nil {
 			return nil, err
 		}
+	}
+	// after the grant, so a caller who may not create learns nothing from the field lock (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, workflowInitial(m), true, false); err != nil {
+		return nil, err
+	}
+	if err := o.workflowCreateGate(m, rec); err != nil {
+		return nil, err
 	}
 	if err := o.deviceLinks(m, rec); err != nil {
 		return nil, err
@@ -681,11 +683,8 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err != nil {
 		return nil, err
 	}
-	if m.Workflow != nil { // contract 0107 §2: the workflow field changes only through a transition
-		if err := o.workflowInputLocked(m, patch, str(cur[m.Workflow.Field]), false); err != nil {
-			return nil, err
-		}
-	}
+	// contract 0107 §2: the workflow field as sent, read before keepHidden restores a hidden field
+	wfSent := workflowSent(m, patch)
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
 		patch = o.e.keepHiddenIn(o.registry(), o.actor, m, patch, cur)
 	}
@@ -698,6 +697,10 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "update"); err != nil {
 			return nil, err
 		}
+	}
+	// after the grant and the row scope, so the answer cannot tell an outsider the stored state (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, str(cur[workflowField(m)]), false, guard); err != nil {
+		return nil, err
 	}
 	if o.expect != nil {
 		if err := o.checkExpect(m, cur); err != nil {

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"strings"
+
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -22,18 +24,60 @@ func stateFieldLocked(m *meta.Model) error {
 		Detail: map[string]any{"field": m.Workflow.Field}}
 }
 
-// workflowInputLocked refuses a client input or patch that sets the workflow field to anything but want ("" when
-// an empty value is fine too). It runs on the raw input, before read_only and hidden fields are dropped, so a
-// read_only workflow field still answers 422 instead of being ignored.
-func (o *op) workflowInputLocked(m *meta.Model, input map[string]any, want string, emptyOK bool) error {
-	if m.Workflow == nil || o.inTransition {
+// sentValue is the workflow field as a client input or patch carried it, before read_only and hidden fields are
+// dropped: a read_only workflow field still answers 422 instead of being ignored.
+type sentValue struct {
+	v    any
+	sent bool
+}
+
+// workflowSent reads the workflow field from input (nothing for a model without a workflow).
+func workflowSent(m *meta.Model, input map[string]any) sentValue {
+	if m.Workflow == nil {
+		return sentValue{}
+	}
+	v, ok := input[m.Workflow.Field]
+	return sentValue{v, ok}
+}
+
+// workflowInitial is the initial state of m, "" without a workflow.
+func workflowInitial(m *meta.Model) string {
+	if m.Workflow == nil {
+		return ""
+	}
+	return m.Workflow.Initial
+}
+
+// workflowField is the workflow field of m, "" without a workflow.
+func workflowField(m *meta.Model) string {
+	if m.Workflow == nil {
+		return ""
+	}
+	return m.Workflow.Field
+}
+
+// workflowSentLocked refuses a sent workflow field whose value is not want (or empty, with emptyOK: a create). With hideAware (a client save), a field hidden from the caller is refused whatever it holds, so
+// the answer does not tell them whether they guessed the stored state. Callers run it after the grant and the row
+// scope checks for the same reason.
+func (o *op) workflowSentLocked(m *meta.Model, s sentValue, want string, emptyOK, hideAware bool) error {
+	if m.Workflow == nil || !s.sent || o.inTransition {
 		return nil
 	}
-	v, sent := input[m.Workflow.Field]
-	if !sent || str(v) == want || emptyOK && str(v) == "" {
+	if hideAware && o.e.FieldHidden(o.actor, m, m.Field(m.Workflow.Field)) {
+		return stateFieldLocked(m)
+	}
+	if v := str(s.v); v == want || emptyOK && v == "" {
 		return nil
 	}
 	return stateFieldLocked(m)
+}
+
+// workflowFillInitial gives a new record with an empty workflow field the initial state, before defaults, computes
+// and the create grant read it.
+func workflowFillInitial(m *meta.Model, rec store.Record) {
+	if w := m.Workflow; w != nil && str(rec[w.Field]) == "" {
+		rec[w.Field] = w.Initial
+	}
 }
 
 // workflowCreateGate gives a new record the workflow's initial state when its field is empty; any other value is
@@ -163,7 +207,7 @@ func (o *op) personSave() bool {
 func (o *op) holdsStateRole(roles []string, rec store.Record) bool {
 	for _, r := range roles {
 		if r == workflowCreator {
-			if c := str(rec["created_by"]); c != "" && c == o.actor.ID {
+			if c := str(rec["created_by"]); c != "" && strings.EqualFold(c, o.actor.ID) {
 				return true
 			}
 			continue

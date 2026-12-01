@@ -1,6 +1,9 @@
 package canvas
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,5 +94,47 @@ func TestCanvasWorkflowEditRolesAndIf(t *testing.T) {
 	}
 	if _, _, err := Ops(reg, g, []Edit{{Node: id, Key: "to", Value: "batal"}}); err == nil {
 		t.Error("to must not be editable")
+	}
+}
+
+func TestCanvasWorkflowNoopEdgeEdit(t *testing.T) {
+	reg, g := wfGraph(t, all)
+	id := "modules/stok/models/pembayaran.rk#/workflow/transitions/2"
+	title, ops, err := Ops(reg, g, []Edit{{Node: id, Key: "label", Value: "Setujui"}})
+	if err != nil || len(ops) != 0 || title == "" {
+		t.Errorf("title %q ops %v err %v", title, ops, err)
+	}
+}
+
+func TestCanvasWorkflowMultiFrom(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("cp", "-r", "../../testdata/workflow/.", dir).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	f := filepath.Join(dir, "modules/stok/models/pembayaran.rk")
+	b, _ := os.ReadFile(f)
+	s := strings.Replace(string(b), "from: [disetujui], to: batal", "from: [disetujui, dibayar], to: batal", 1)
+	if s == string(b) {
+		t.Fatal("fixture not changed")
+	}
+	os.WriteFile(f, []byte(s), 0o644)
+	reg := meta.LoadOpts(meta.Options{AppsDir: filepath.Join(dir, "apps"), SiteDir: filepath.Join(dir, "site")}, nil)
+	g := Build(reg, &meta.Process{Name: "bayar", Stages: []meta.Stage{{Name: "pembayaran", Model: "pembayaran"}}}, all)
+	id := "modules/stok/models/pembayaran.rk#/workflow/transitions/4"
+	n, lifecycle := 0, 0
+	for _, e := range g.Edges {
+		if e.ID == id {
+			n++
+		}
+		if e.Kind == EdgeLifecycle {
+			lifecycle++
+		}
+	}
+	if n != 2 || lifecycle != 0 {
+		t.Fatalf("batalkan edges = %d, lifecycle edges = %d", n, lifecycle)
+	}
+	_, ops, err := Ops(reg, g, []Edit{{Node: id, Key: "label", Value: "Void"}})
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("ops = %v, %v", ops, err)
 	}
 }

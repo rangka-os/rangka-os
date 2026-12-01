@@ -732,7 +732,7 @@ func (b *builder) workflow(m *meta.Model, srcs []src, link func(id string, chain
 		name := meta.Str(sm, "name")
 		id := b.node(KindStep, s, p, p, labelOr(nil, nil, nonEmpty(meta.Str(sm, "label"), name)), name, nil)
 		ids[name] = id
-		link(id, true, text(sm["docstatus"]) == "2" || !leaves[name], m.Workflow.Field, name)
+		link(id, false, text(sm["docstatus"]) == "2" || !leaves[name], m.Workflow.Field, name)
 		b.chain[id] = true
 	}
 	for i, tv := range meta.AsList(wm["transitions"]) {

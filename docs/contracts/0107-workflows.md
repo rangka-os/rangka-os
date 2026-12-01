@@ -95,6 +95,10 @@ The workflow field changes only through a transition. That rule covers:
 - Go hooks: `Engine.Set`, `SetSubmitted` and their kin refuse a write to the field. Hooks call
   `Engine.Transition(ctx, actor, model, name, transition, values)`, which runs every check in §3.
 
+The lifecycle verbs follow the same rule. On a model with a workflow, a plain submit or cancel (REST verb, bulk
+submit, MCP, flow or hook) is `409 transition_required`, because it would move `docstatus` without the state. Amend
+is unchanged (§3).
+
 Only models that declare `workflow:` are affected. Models that keep a hook-written `state` and all `*_guard` models keep
 working until they move.
 
@@ -110,6 +114,9 @@ working until they move.
    - a person or token needs one of `roles`;
    - a flow or `Transition` from Go needs `auto: true`;
    - both refusals are `403 transition_forbidden`.
+   - The model's grants still decide first, because a workflow only narrows. A person needs the `write` grant
+     (with its `if:`) for every transition, `submit` for one entering a `docstatus: 1` state, and `cancel` for one
+     entering `docstatus: 2`. Missing one is the usual `403 permission_denied`.
 4. Apply `values` to the record. Only keys in the transition's `fields` are allowed; any other key is
    `422 field_not_allowed`. The caller's field-level write rights (`read_only`, `read_only_for`, 0027) still apply.
 5. Check every `require` field is non-empty and evaluate `if` on the record with the values applied. A failure is

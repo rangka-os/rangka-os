@@ -25,7 +25,7 @@
     },
     "on": {
       "type": "string",
-      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled, or omitted with schedule"
+      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled|transitioned, or omitted with schedule"
     },
     "schedule": {
       "type": "string",
@@ -380,6 +380,62 @@
             "if": {
               "$ref": "model.json#/$defs/cel",
               "description": "Run the step only when this is true"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "transition",
+          "description": "Run an auto transition of a workflow record as the system (contract 0107 §5)",
+          "required": [
+            "transition"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "transition": {
+              "type": "object",
+              "required": [
+                "model",
+                "name"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "transition"
+                  ]
+                },
+                {
+                  "required": [
+                    "to"
+                  ]
+                }
+              ],
+              "properties": {
+                "model": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "Model with a workflow"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Expression that gives the record name"
+                },
+                "transition": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "The auto transition to run"
+                },
+                "to": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "The state to move to: the single auto transition from the record's state to it"
+                }
+              }
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "as": {
+              "$ref": "model.json#/$defs/name"
             }
           }
         },

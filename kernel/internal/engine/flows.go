@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -759,6 +760,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			r.vars[str(st["update"])] = record(mn, res.Record)
 			r.out.Updated = append(r.out.Updated, mn+"/"+name)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: update %s %s", i, mn, name))
+		case st["transition"] != nil:
+			if err := r.transitionStep(st, i, as); err != nil {
+				return err
+			}
 		case st["notify"] != nil:
 			to := str(st["notify"])
 			ch := str(st["channel"])
@@ -952,6 +957,65 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			return badRequest(fmt.Sprintf("flow %s step %s: unknown step", r.f.Name, i))
 		}
 	}
+	return nil
+}
+
+// transitionStep runs a transition: step as the system (contract 0107 §5). Only auto transitions run; to: picks the
+// one auto transition from the record's state to that state. A transition held for approval is not an error: the
+// request stands and the flow goes on, with the record as it is.
+func (r *flowRun) transitionStep(st map[string]any, i, as string) error {
+	spec := meta.AsMap(st["transition"])
+	m, err := r.o.model(str(spec["model"]))
+	if err != nil {
+		return err
+	}
+	if m.Workflow == nil {
+		return badRequest(fmt.Sprintf("flow %s step %s: %s has no workflow", r.f.Name, i, m.Name))
+	}
+	v, err := cel.Eval(str(spec["name"]), r.env())
+	if err != nil {
+		return fmt.Errorf("step %s transition name: %w", i, err)
+	}
+	name := str(cel.Unwrap(v))
+	if name == "" {
+		return badRequest(fmt.Sprintf("flow %s step %s: transition needs the name of a record", r.f.Name, i))
+	}
+	var t *meta.Transition
+	if tn := str(spec["transition"]); tn != "" {
+		if t = m.Workflow.Transition(tn); t == nil {
+			return &StatusError{Status: 422, Code: "unknown_transition", Msg: "Tombol tahap " + tn + " tidak ada di " + m.Name,
+				Detail: map[string]any{"transition": tn}}
+		}
+	} else {
+		cur, err := r.o.load(m, name)
+		if err != nil {
+			return err
+		}
+		from, to := str(cur[m.Workflow.Field]), str(spec["to"])
+		n := 0
+		for k := range m.Workflow.Transitions {
+			c := &m.Workflow.Transitions[k]
+			if c.Auto && c.To == to && slices.Contains(c.From, from) {
+				t, n = c, n+1
+			}
+		}
+		if n != 1 {
+			return badRequest(fmt.Sprintf("flow %s step %s: %d auto transitions of %s go from %q to %q, want exactly 1", r.f.Name, i, n, m.Name, from, to))
+		}
+	}
+	res, err := r.o.transition(m, name, t, nil, true)
+	if err != nil {
+		return fmt.Errorf("step %s transition %s %s %s: %w", i, m.Name, name, t.Name, err)
+	}
+	if as != "" {
+		r.vars[as] = record(m.Name, res.Record)
+	}
+	if len(res.Held) > 0 {
+		r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s held for approval", i, m.Name, name, t.Name))
+		return nil
+	}
+	r.out.Updated = append(r.out.Updated, m.Name+"/"+name)
+	r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s", i, m.Name, name, t.Name))
 	return nil
 }
 

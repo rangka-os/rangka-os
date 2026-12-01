@@ -16,7 +16,7 @@ import (
 // Pass 3 of rangka_validate.py (v0.1): flows, roles, connectors, the site and company overlays. The order
 // and messages follow validate_more() so the output stays byte-identical.
 
-var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted"}
+var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted", "transitioned"}
 
 func (v *validator) schemaErr(kind string, d *rk.Doc) {
 	for _, e := range v.schemaErrors(kind, d, true) {
@@ -293,6 +293,9 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				}
 			}
 		}
+		if tr, ok := st["transition"].(map[string]any); ok {
+			v.transitionStep(p, w+"/transition", tr, all)
+		}
 		if call, ok := st["call"].(string); ok && strings.Contains(call, ".") && len(conns) > 0 {
 			cn, act, _ := strings.Cut(call, ".")
 			if c := conns[cn]; c == nil {
@@ -317,6 +320,41 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 		}
 		if do, ok := st["do"].([]any); ok {
 			v.noPause(p, w+"/do", do)
+		}
+	}
+}
+
+// transitionStep checks a flow's transition: step (contract 0107 §5): the model has a workflow and the transition is
+// an auto one, or some auto transition goes to the state.
+func (v *validator) transitionStep(p, at string, tr map[string]any, all map[string]vis) {
+	mn, _ := tr["model"].(string)
+	x, exists := all[mn]
+	if !exists {
+		if mn != "" {
+			v.rep.extra("error", p, at+"/model", "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, mn, suggest(mn, keys(all))))
+		}
+		return
+	}
+	w := x.m.Workflow
+	if w == nil {
+		v.rep.extra("error", p, at+"/model", "workflow_step_unknown", fmt.Sprintf(`"%s" has no workflow`, mn))
+		return
+	}
+	if name, ok := tr["transition"].(string); ok {
+		t := w.Transition(name)
+		if t == nil {
+			v.rep.extra("error", p, at+"/transition", "workflow_step_unknown", fmt.Sprintf(`"%s" is not a transition of %s`, name, mn))
+		} else if !t.Auto {
+			v.rep.extra("error", p, at+"/transition", "workflow_step_not_auto", fmt.Sprintf(`"%s" is not auto: true; a flow can only run auto transitions (contract 0107 §5)`, name))
+		}
+	}
+	if to, ok := tr["to"].(string); ok {
+		found := false
+		for _, t := range w.Transitions {
+			found = found || (t.Auto && t.To == to)
+		}
+		if !found {
+			v.rep.extra("error", p, at+"/to", "workflow_step_unknown", fmt.Sprintf(`no auto transition of %s goes to "%s"`, mn, to))
 		}
 	}
 }

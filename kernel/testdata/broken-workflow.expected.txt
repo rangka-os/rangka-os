@@ -33,5 +33,9 @@
 ../modules/jual/models/wf_unknown_state.rk:26:37  error  workflow_unknown_state  workflow/transitions/2/to  "r" is not a state of this workflow
 ../modules/jual/models/wf_unknown_state.rk:26:29  error  workflow_unknown_state  workflow/transitions/2/from/0  "q" is not a state of this workflow
 ../modules/jual/models/wf_unreachable.rk:22:14  error  workflow_unreachable  workflow/states/2/name  state "c" cannot be reached from "a"
+../modules/jual/flows/wf_step_bad.rk:6:72  error  workflow_step_not_auto  steps/0/transition/transition  "ke_b" is not auto: true; a flow can only run auto transitions (contract 0107 §5)
+../modules/jual/flows/wf_step_bad.rk:7:72  error  workflow_step_unknown  steps/1/transition/transition  "tidak_ada" is not a transition of wf_flow_target
+../modules/jual/flows/wf_step_bad.rk:8:64  error  workflow_step_unknown  steps/2/transition/to  no auto transition of wf_flow_target goes to "a"
+../modules/jual/flows/wf_step_bad.rk:9:61  error  workflow_step_unknown  steps/3/transition/to  no auto transition of wf_no_actor goes to "c"
 
-31 error(s), 4 warning(s)
+35 error(s), 4 warning(s)

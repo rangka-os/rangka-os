@@ -66,7 +66,16 @@ func failBody(err error) (int, any) {
 	case errors.As(err, &ve):
 		return http.StatusUnprocessableEntity, ve
 	case errors.As(err, &se):
-		return se.Status, errOf(se.Code, se.Msg)
+		if len(se.Detail) == 0 {
+			return se.Status, errOf(se.Code, se.Msg)
+		}
+		// Detail adds keys to the error object; code and message stay the error's own
+		e := make(map[string]any, len(se.Detail)+2)
+		for k, v := range se.Detail {
+			e[k] = v
+		}
+		e["code"], e["message"] = se.Code, se.Msg
+		return se.Status, map[string]any{"error": e}
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, errOf("not_found", err.Error())
 	// the request ended while it waited (a metadata reload, a lock): not a server fault (card t_0214482d A4)

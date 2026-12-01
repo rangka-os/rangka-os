@@ -202,7 +202,7 @@ func (o *op) runAction(model, name, action string, args map[string]any, opts Act
 	}
 	if act.Queue != nil && !opts.FromQueue {
 		if e.Queue == nil {
-			return nil, &StatusError{503, "no_queue", "this action runs in the background but the queue is not running"}
+			return nil, &StatusError{Status: 503, Code: "no_queue", Msg: "this action runs in the background but the queue is not running"}
 		}
 		attempts := 0
 		if r, ok := act.Queue["retries"]; ok {
@@ -220,7 +220,7 @@ func (o *op) runAction(model, name, action string, args map[string]any, opts Act
 	}
 	hook := e.Hooks[act.Hook]
 	if hook == nil {
-		return nil, &StatusError{501, "hook_not_implemented", "hook " + act.Hook + " is not implemented in this kernel"}
+		return nil, &StatusError{Status: 501, Code: "hook_not_implemented", Msg: "hook " + act.Hook + " is not implemented in this kernel"}
 	}
 	res, err := callHook(act.Hook, hook, &HookCtx{op: o, Model: m, Record: rec, Args: args})
 	if err != nil {

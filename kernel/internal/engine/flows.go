@@ -92,7 +92,7 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 	}
 	name, _ := body["name"].(string)
 	if name == "" {
-		return nil, &StatusError{422, "event_name", "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
+		return nil, &StatusError{Status: 422, Code: "event_name", Msg: "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
 	}
 	rec, err := e.Get(ctx, a, model, name)
 	if err != nil {
@@ -318,7 +318,7 @@ func (r *flowRun) claimKey() (dup bool, err error) {
 		if err != nil {
 			msg += " (" + err.Error() + ")"
 		}
-		return false, &StatusError{422, "idempotency_key", msg}
+		return false, &StatusError{Status: 422, Code: "idempotency_key", Msg: msg}
 	}
 	fresh, docs, err := store.ClaimFlowKey(r.o.ctx, r.o.tx, r.a.Org, r.f.Name, key)
 	if err != nil {
@@ -915,7 +915,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				}
 			}
 			if e.Queue == nil {
-				return &StatusError{503, "no_queue", "wait needs the queue"}
+				return &StatusError{Status: 503, Code: "no_queue", Msg: "wait needs the queue"}
 			}
 			args := map[string]any{"flow": r.f.Name, "event": r.vars["event"], "resume": next, resumedArg: true, "vars": r.saved(), "actor": a.JobArgs(), "manual": o.manualRun, flowKeyArg: r.keyArgs()}
 			if !deadline.IsZero() {

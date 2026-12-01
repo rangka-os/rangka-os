@@ -189,6 +189,9 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 	}
 	changed := map[string]bool{}
 	for k, v := range fields {
+		if w := m.Workflow; w != nil && k == w.Field && !o.inTransition { // contract 0107 §2: hooks call Transition
+			return nil, stateFieldLocked(m)
+		}
 		f := m.Field(k)
 		if f == nil {
 			return nil, fmt.Errorf("SetSubmitted %s: no field %s", model, k)

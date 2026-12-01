@@ -454,7 +454,7 @@ var errApprovalVoid = conflict("approval_void", "Dokumen berubah setelah diajuka
 func (o *op) decide(id, action string) (*store.Approval, error) {
 	a := o.actor
 	if !a.Human {
-		return nil, &StatusError{403, "human_required", "Persetujuan harus dilakukan oleh orang yang masuk lewat aplikasi"}
+		return nil, &StatusError{Status: 403, Code: "human_required", Msg: "Persetujuan harus dilakukan oleh orang yang masuk lewat aplikasi"}
 	}
 	ap, err := store.GetApproval(o.ctx, o.tx, a.Org, id, false)
 	if errors.Is(err, store.ErrNotFound) {

@@ -484,12 +484,20 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
 	}
+	if m.Workflow != nil { // contract 0107 §2: a new record starts in initial, read_only field or not
+		if err := o.workflowInputLocked(m, input, m.Workflow.Initial, true); err != nil {
+			return nil, err
+		}
+	}
 	if opts.client { // contract 0027: a client (form, import) does not set a field hidden from it
 		input = o.e.dropHiddenIn(o.registry(), o.actor, m, input)
 	}
 	rec, issues := o.e.normalizeIn(o.registry(), m, input, nil, opts.client)
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
+	}
+	if err := o.workflowCreateGate(m, rec); err != nil {
+		return nil, err
 	}
 	// the device write's own document of a naming_on: device model (contract 0058 §10): its money is the device's
 	// and its rule failures go to head office
@@ -673,6 +681,11 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err != nil {
 		return nil, err
 	}
+	if m.Workflow != nil { // contract 0107 §2: the workflow field changes only through a transition
+		if err := o.workflowInputLocked(m, patch, str(cur[m.Workflow.Field]), false); err != nil {
+			return nil, err
+		}
+	}
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
 		patch = o.e.keepHiddenIn(o.registry(), o.actor, m, patch, cur)
 	}
@@ -692,12 +705,16 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 		}
 		o.expect = nil // flows the update starts write without the precondition
 	}
-	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 {
+	// a submitted record stays immutable, unless its workflow state leaves fields editable (contract 0107 §4)
+	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 && !o.workflowSubmittedSave(m, cur) {
 		return nil, conflict("immutable", "Dokumen yang sudah diajukan tidak bisa diubah; batalkan lalu ubah (amend)")
 	}
 	rec, issues := o.e.normalizeIn(o.registry(), m, patch, cur, guard)
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
+	}
+	if err := o.workflowSaveGate(m, cur, rec); err != nil {
+		return nil, err
 	}
 	o.prepare(m, rec, false)
 	if authorize { // write must also hold after the patch (no handing a record to someone else)
@@ -1179,6 +1196,9 @@ func (o *op) amend(model, name string) (*Result, error) {
 		}
 	}
 	rec["name"], rec["docstatus"], rec["amended_from"] = "DRAFT-"+store.RandomName(5), int64(0), name
+	if w := m.Workflow; w != nil { // the amendment is a new draft in the workflow's initial state (contract 0107 §3)
+		rec[w.Field] = w.Initial
+	}
 	rec["created_by"] = a.ID
 	o.prepare(m, rec, false)
 	// a unique value the cancelled original still holds (the index covers cancelled rows) is a validation error,

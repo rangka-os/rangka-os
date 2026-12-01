@@ -57,7 +57,7 @@
     }
     return "Terjadwal";
   }
-  var EVENT_VERB = { submitted: "diajukan", created: "baru tercatat", cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus" };
+  var EVENT_VERB = { submitted: "diajukan", created: "baru tercatat", cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus", transitioned: "berpindah tahap" };
   /** trigger detail → {model?, text} */
   function triggerInfo(meta, detail) {
     var d = String(detail || "").trim();

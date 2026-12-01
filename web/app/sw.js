@@ -57,6 +57,7 @@
     "engine.js",
     "list.js",
     "fields.js",
+    "workflow.js",
     "form.js",
     "approvals.js",
     "events.js",

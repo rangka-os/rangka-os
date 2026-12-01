@@ -19,7 +19,7 @@
 
   /* ================================================================ pure helpers */
 
-  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus" };
+  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", transitioned: "memindahkan tahap" };
 
   /** The verb of a version's op ("mengubah"). */
   function historyAction(op) { return ACTIONS[op] || "mengubah"; }
@@ -108,6 +108,18 @@
     return mm ? (mm.fields || []).filter(function (f) { return f.name === name; })[0] || null : null;
   }
 
+  /** A transition entry as "Ajukan: Draf → Diperiksa": the labels of the model's workflow in meta, else the ones the
+   *  kernel sent (a state or transition since removed keeps its name). "" when the version carries none. */
+  function transitionText(t, models, model) {
+    if (!t) return "";
+    var w = ((models || {})[model] || {}).workflow || {};
+    function pick(list, name, fallback) {
+      var x = (list || []).filter(function (y) { return y.name === name; })[0];
+      return (x && L(x.label)) || fallback || name;
+    }
+    return pick(w.transitions, t.name, t.label) + ": " + pick(w.states, t.from, t.from_label) + " → " + pick(w.states, t.to, t.to_label);
+  }
+
   /** A version as lines to show: {fields: [{label, from?, to, changed, truncated}], rows: [{title, values?, fields?}]}.
    *  from is absent on a created version (the value it started with). changed: the field changed, values not kept.
    *  Fields with hidden: true are left out, as on the form. */
@@ -156,7 +168,9 @@
         rows.push(row);
       });
     });
-    return { fields: fields, rows: rows };
+    var out2 = { fields: fields, rows: rows };
+    if (v.transition) out2.transition = transitionText(v.transition, models, model);
+    return out2;
   }
 
   /** What the tab shows for a loaded page: "list" (versions), "more" (none on this page but next: the server stopped
@@ -208,6 +222,7 @@
       h("div", { className: "ap-hist-head" },
         h("b", null, historyWho(v)), " ", historyAction(v.op),
         h("span", { className: "ap-hist-meta" }, " · ", h("time", { dateTime: v.at }, historyTime(v.at)), via.length ? " · " + via.join(" · ") : "")),
+      e.transition ? h("p", { className: "ap-hist-transition" }, e.transition) : null,
       e.fields.length ? h("ul", { className: "ap-hist-lines" }, e.fields.map(function (x, i) { return h(Line, { key: i, x: x }); })) : null,
       e.rows.map(function (r, i) {
         return h("div", { key: "r" + i, className: "ap-hist-row" },

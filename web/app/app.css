@@ -1641,3 +1641,9 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-tl-head { font-size: 15px; line-height: 22px; }
   .ap-tl-item { gap: 10px; }
 }
+
+/* workflow (contract 0107 §7): a field the current stage locks, and a transition line in Riwayat */
+.ap-lock-note { display: inline-flex; align-items: center; gap: 4px; }
+.ap-lock-note .rk-icon { width: 12px; height: 12px; }
+.ap-hist-transition { margin: 4px 0 0; font-weight: 600; }
+.ap-tdlg { display: grid; gap: 12px; }

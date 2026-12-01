@@ -324,6 +324,7 @@
   function FormBody(p) {
     var ctx = p.ctx, m = p.model, routeName = p.name, eng = ctx.eng, mm = ctx.meta.models[m], label = L(mm.label);
     var can = mm.can || {};
+    var wf = mm.workflow && mm.workflow.field && RA.lockedFields ? mm.workflow : null;
     function allowed(k) { return can[k] !== false; }
 
     var rs = useState(null), rec = rs[0], setRecState = rs[1];
@@ -345,6 +346,8 @@
     var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
+    var trs = useState([]), transitions = trs[0], setTransitions = trs[1]; // GET …/transitions: what the caller may run now
+    var tds = useState(null), tdlg = tds[0], setTdlg = tds[1]; // the dialog of a transition with fields: {t, values, errors}
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
 
     function put(n) { recRef.current = n; setRecState(n); }
@@ -365,7 +368,12 @@
     useEffect(function () {
       var dead = false;
       setLoadErr(null);
-      if (!routeName) { put(Object.assign(eng.blank(m), newValues(m, mm, p.prefill))); return undefined; }
+      if (!routeName) {
+        var nb = Object.assign(eng.blank(m), newValues(m, mm, p.prefill));
+        if (wf && !nb[wf.field] && wf.initial) nb[wf.field] = wf.initial;
+        put(nb);
+        return undefined;
+      }
       var ho = takeHandoff(m, routeName);
       if (ho) {
         accept(ho.rec);
@@ -376,6 +384,15 @@
       ctx.api.get(m, routeName).then(function (r) { if (!dead) accept(r); }, function (e) { if (!dead) setLoadErr(e); });
       return function () { dead = true; };
     }, [m, routeName, retry]);
+
+    // The transitions the caller may run now; asked again after every server answer (apRev) and every stage change.
+    var recName = rec && rec.name, recState = rec && wf ? rec[wf.field] : null;
+    useEffect(function () {
+      if (!wf || !recName || ctx.readOnly || !ctx.api.transitions) { setTransitions([]); return undefined; }
+      var dead = false;
+      ctx.api.transitions(m, recName).then(function (r) { if (!dead) setTransitions(r || []); }, function () { if (!dead) setTransitions([]); });
+      return function () { dead = true; };
+    }, [m, recName, recState, apRev]);
 
     // A load refused with 401 runs again once the user has signed in (the shell refreshes ctx.me).
     useEffect(function () { if (loadErr && loadErr.status === 401) setRetry(function (x) { return x + 1; }); }, [ctx.me]);
@@ -417,12 +434,16 @@
       setBusy(kind);
       setSrvErr(NO_ERRORS);
       function done() { busyRef.current = null; setBusy(null); }
-      Promise.resolve().then(fn).then(done, function (e) { done(); fail(e); });
+      Promise.resolve().then(fn).then(done, function (e) { done(); fail(e, kind); });
     }
 
-    function fail(e) {
+    function fail(e, kind) {
       if (!e) return;
       if (e.status === 401) return; // the shell shows the sign-in dialog; the draft stays, the user presses the button again
+      if (/^transition:/.test(kind || "") && RA.transitionFailure) {
+        var tf = RA.transitionFailure(e);
+        if (tf.kind === "reload") { setTdlg(null); reloadAfterMove(tf); return; }
+      }
       if (e.needsForce) { setWarn(e.warnings && e.warnings.length ? e.warnings : [{ message: e.message }]); return; }
       if (e.status === 422) {
         var mapped = mapServerErrors(mm, (e.body && e.body.errors) || []);
@@ -432,6 +453,16 @@
       }
       var msg = e.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : e.status === 403 ? "Kamu tidak punya akses untuk ini. " + e.message : e.message;
       setSrvErr({ fields: {}, rest: [msg] });
+    }
+
+    /** The stage moved under us (or the record is gone): say so, load the record again; on a 404 go back to the list. */
+    function reloadAfterMove(tf) {
+      ctx.toast("warn", tf.message);
+      setSrvErr({ fields: {}, rest: [tf.message] });
+      if (!routeName) return;
+      ctx.api.get(m, routeName).then(function (r) { accept(r); }, function (e) {
+        if (e && e.status === 404) ctx.navigate("#/r/" + m);
+      });
     }
 
     function persist() {
@@ -530,6 +561,44 @@
       });
     }
 
+    /** Run a transition; unsaved edits are saved first, as Ajukan does. values: what its dialog collected. */
+    function runTransition(t, values) {
+      run("transition:" + t.name, function () {
+        var cur = recRef.current;
+        var first = !cur.name || dirtyRef.current ? persist().then(function (res) { return res.rec; }) : Promise.resolve(cur);
+        return first.then(function (s) {
+          return ctx.api.transition(m, s.name, t.name, values || {});
+        }).then(function (res) {
+          setTdlg(null);
+          var r = res.record ? accept(res.record) : recRef.current;
+          if (res.approval) {
+            ctx.toast("info", "Menunggu persetujuan", L(t.label) + " " + (isDraftName(r.name) ? "ini" : r.name) + " menunggu persetujuan.");
+            settle(r, { approval: res.approval });
+            return;
+          }
+          ctx.toast("ok", L(t.label) + " berhasil", label + " " + (isDraftName(r.name) ? "ini" : r.name) + " sekarang di tahap " + RA.stateLabel(mm, r[wf.field]) + ".");
+          settle(r);
+        });
+      });
+    }
+
+    /** A transition button: with fields it opens the dialog, else it runs at once. */
+    function startTransition(t) {
+      if (busyRef.current) return;
+      var d = RA.transitionDialog(t);
+      if (!d.fields.length) { runTransition(t, {}); return; }
+      var vals = {};
+      d.fields.forEach(function (n) { if (recRef.current && recRef.current[n] != null) vals[n] = recRef.current[n]; });
+      setTdlg({ t: t, values: vals, errors: {} });
+    }
+
+    function sendTransitionDialog() {
+      if (busyRef.current || !tdlg) return;
+      var req = RA.transitionRequest(tdlg.t, tdlg.values);
+      if (req.errors) { setTdlg(Object.assign({}, tdlg, { errors: req.errors })); return; }
+      runTransition(tdlg.t, req.body.values);
+    }
+
     function runAction(a) {
       run("action:" + a.name, function () {
         var cur = recRef.current;
@@ -573,11 +642,23 @@
     var docstatus = Number(rec.docstatus || 0);
     var bannerOn = !isNew && typeof RA.ApprovalBanner === "function" && !!((ctx.features && ctx.features.approvals) || approval);
     var verbs = RA.waitingVerbs ? RA.waitingVerbs(mm, rec) : ["submit"];
+    // a transition held for approval waits under the verb "transition:<name>" (contract 0107 §5)
+    if (wf) verbs = verbs.concat(transitions.map(function (t) { return "transition:" + t.name; }));
     var own = approval && verbs.indexOf(approval.verb || "submit") >= 0 ? approval : null; // the 202 we just had, if it still applies
     var held = bannerOn && pend ? RA.pendingFor(pend, verbs) : own ? [own] : [];
     var heldVerbs = held.map(function (x) { return x.verb || "submit"; });
     var waiting = held.length > 0;
-    var locked = (sub && docstatus !== 0) || (!bannerOn && !!own);
+    // Workflow (contract 0107 §7): the fields the stage locks for this caller. A hint only: the server refuses what the
+    // state does not allow and its message shows. A new record locks just the state field.
+    var lockSet = null, wfState = null;
+    if (wf) {
+      wfState = RA.stateOf(mm, rec);
+      lockSet = isNew ? new Set([wf.field]) : RA.lockedFields(mm, rec, ctx.me && ctx.me.roles, ctx.me ? [ctx.me.email, ctx.me.id] : []);
+    }
+    // a submitted stage may leave fields open (editable): then the form is not read only as a whole
+    var wfEdit = !!lockSet && sub && docstatus === 1 && !isNew && allowed("write") && !ctx.readOnly && !(!bannerOn && !!own) &&
+      mm.fields.some(function (f) { return !lockSet.has(f.name) && !f.compute && !f.read_only; });
+    var locked = (sub && docstatus !== 0 && !wfEdit) || (!bannerOn && !!own);
     var ro = locked || !allowed(isNew ? "create" : "write") || !!ctx.readOnly;
     var lockText = own && !bannerOn ? "Menunggu persetujuan, isi tidak bisa diubah." : docstatus === 2 ? "Dibatalkan. Buat amandemen untuk mengoreksi." : "Sudah diajukan, baris tidak bisa diubah.";
 
@@ -633,7 +714,9 @@
     function fieldEl(n) {
       var f = eng.field(m, n);
       if (!f || !visible(f)) return null;
-      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: f, rec: rec, readOnly: ro, lockText: lockText,
+      var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
+      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: f, rec: rec, readOnly: ro || wfLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
+        lockNote: wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
     }
     /** One cell of the two-column grid: child tables and long text take the whole row. */
@@ -702,6 +785,7 @@
     if (appName) crumbs.push({ label: appName });
     crumbs.push({ label: label, onClick: back });
     var pills = [
+      wfState ? h(R.Lozenge, { key: "wf", tone: Number(wfState.docstatus) === 1 ? "ok" : Number(wfState.docstatus) === 2 ? "bad" : "info", title: "Tahap" }, L(wfState.label) || wfState.name) : null,
       waiting ? h(R.Lozenge, { key: "s", tone: "warn" }, "Menunggu persetujuan") : status ? h(R.StatusChip, { key: "s", status: status }) : null,
       dirty ? h("span", { key: "d", className: "pv-unsaved" }, "Belum disimpan") : null
     ];
@@ -711,6 +795,8 @@
     }
     // The one primary verb is a button; the other lifecycle steps and the model's actions sit in the ⋯ menu.
     var acts = [], more = [];
+    var shownTransitions = !wf || isNew || ctx.readOnly || (own && !bannerOn) || docstatus === 2 ? [] :
+      transitions.filter(function (t) { return heldVerbs.indexOf("transition:" + t.name) < 0; });
     if (ctx.readOnly) {
       // preview: nothing is written. Offline (a device copy, or no connection): say why there is nothing to press.
       if (ctx.offline && !isNew) acts.push(btn("offline", "Simpan saat online", { icon: "offline", onClick: function () {
@@ -722,10 +808,13 @@
       else if (docstatus === 0) {
         // While a request is pending, submitting the unchanged draft again would only ask again: Ajukan returns once it changes.
         var canSubmit = allowed("submit") && (heldVerbs.indexOf("submit") < 0 || dirty);
-        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan draf", { variant: canSubmit ? undefined : "primary", onClick: save }));
+        // a workflow moves the document on by its own transitions: no plain Ajukan
+        if (wf) canSubmit = false;
+        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan draf", { variant: canSubmit || (wf && shownTransitions.length) ? undefined : "primary", onClick: save }));
         if (canSubmit) acts.push(btn("submit", "Ajukan", { variant: "primary", icon: "check", onClick: function () { submit(false); } }));
       } else if (docstatus === 1) {
-        if (allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: "Batalkan", icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
+        if (wfEdit) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+        if (!wf && allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: "Batalkan", icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
       } else if (allowed("amend")) {
         acts.push(btn("amend", "Amandemen", { variant: "primary", icon: "amend", onClick: amend }));
       }
@@ -737,7 +826,17 @@
           more.push({ label: L(a.label), icon: a.icon, disabled: dirty, onSelect: function () { runAction(a); } });
         });
       }
-      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: "primary", icon: "check", onClick: save }));
+      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+    }
+    // the workflow's transitions, one button each: the primary one beside the save button, the rest in the ⋯ menu
+    if (shownTransitions.length) {
+      var tb = RA.transitionButtons(shownTransitions);
+      var tkey = function (t) { return "transition:" + t.name; };
+      acts.push(btn(tkey(tb.primary), L(tb.primary.label), { variant: "primary", title: tb.primary.held ? "Perlu persetujuan" : undefined,
+        onClick: function () { startTransition(tb.primary); } }));
+      tb.more.forEach(function (t) {
+        more.push({ label: L(t.label), disabled: !!busy, onSelect: function () { startTransition(t); } });
+      });
     }
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
@@ -836,6 +935,29 @@
         ubahDialog === "automation" ? h(RA.AddAutomationDialog, dlgProps) : null);
     }
 
+    /** The dialog of a transition with fields: `require` ones are required, the rest are optional. */
+    function transitionDialogEl() {
+      var t = tdlg.t, d = RA.transitionDialog(t);
+      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setTdlg(null); } }, "Batal");
+      var okB = h(R.Button, { key: "o", variant: "primary", disabled: !!busy, loading: busy === "transition:" + t.name, onClick: sendTransitionDialog }, L(t.label));
+      var dv = Object.assign({}, rec, tdlg.values);
+      return h(R.Dialog, { title: L(t.label) + " " + (isDraftName(rec.name) ? lower(label) + " ini" : rec.name) + "?", onClose: function () { if (!busyRef.current) setTdlg(null); }, footer: [cancelB, okB] },
+        h("div", { className: "ap-tdlg" },
+          summary.length ? h(R.Alert, { tone: "bad", title: summary[0] }) : null,
+          d.fields.map(function (n) {
+            var f = eng.field(m, n);
+            if (!f) return null;
+            var fd = d.require.indexOf(n) >= 0 ? Object.assign({}, f, { required: true }) : f;
+            return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: dv, readOnly: false, error: tdlg.errors[n] || srvErr.fields[n],
+              onChange: function (name, v) {
+                var vals = Object.assign({}, tdlg.values), errs = Object.assign({}, tdlg.errors);
+                vals[name] = v;
+                delete errs[name];
+                setTdlg(Object.assign({}, tdlg, { values: vals, errors: errs }));
+              } });
+          })));
+    }
+
     return h(React.Fragment, null,
       h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: acts, tabs: tabBar }),
       h("div", { className: "rk-shell-content" },
@@ -861,6 +983,7 @@
         onClose: closeWarn, onConfirm: function () { submit(true); } },
         h("ul", { className: "ap-errlist" }, warn.map(function (w, i) { return h("li", { key: i }, w.message); })),
         h("p", { className: "ap-muted" }, "Persetujuanmu dicatat di riwayat dokumen.")) : null,
+      tdlg ? transitionDialogEl() : null,
       confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: "Ya, batalkan", cancelLabel: "Kembali",
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
         "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null);

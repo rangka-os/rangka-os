@@ -84,6 +84,9 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 		if m.IsSubmittable && m.Field("status") == nil {
 			raw["status_field"] = true // records carry a derived status
 		}
+		if wf, ok := raw["workflow"].(map[string]any); ok {
+			raw["workflow"] = workflowServed(wf)
+		}
 		raw["prints"] = printsMeta(reg, m.Name)
 		if !m.IsChild { // contract 0101 §6: whether the model keeps a history (false for append_only too)
 			raw["track_changes"] = m.TrackChanges
@@ -591,3 +594,42 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request, c *caller) {
 
 // layerOf is the change-set layer of a metadata path (changeset.Layer).
 func layerOf(p string) int { return changeset.Layer(p) }
+
+// workflowServed copies a model's workflow: key for /meta without the CEL of its transitions (if, approve.when): clients
+// draw the machine, and the rules stay on the server (contract 0107 §6). The registry's own map is never changed.
+func workflowServed(wf map[string]any) map[string]any {
+	out := make(map[string]any, len(wf))
+	for k, v := range wf {
+		out[k] = v
+	}
+	trs, ok := wf["transitions"].([]any)
+	if !ok {
+		return out
+	}
+	kept := make([]any, 0, len(trs))
+	for _, x := range trs {
+		tm, ok := x.(map[string]any)
+		if !ok {
+			kept = append(kept, x)
+			continue
+		}
+		cp := make(map[string]any, len(tm))
+		for k, v := range tm {
+			if k != "if" {
+				cp[k] = v
+			}
+		}
+		if ap, ok := tm["approve"].(map[string]any); ok {
+			apc := make(map[string]any, len(ap))
+			for k, v := range ap {
+				if k != "when" {
+					apc[k] = v
+				}
+			}
+			cp["approve"] = apc
+		}
+		kept = append(kept, cp)
+	}
+	out["transitions"] = kept
+	return out
+}

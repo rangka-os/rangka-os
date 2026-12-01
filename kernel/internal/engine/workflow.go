@@ -30,9 +30,13 @@ type TransitionResult struct {
 // AvailableTransition is a transition the caller may run on a record now (§6 GET …/transitions): the state, the
 // caller and the transition's if: allow it. Held says it will wait for approval.
 type AvailableTransition struct {
-	Name, Label, To string
-	Fields, Require []string
-	Held, Primary   bool
+	Name    string   `json:"name"`
+	Label   string   `json:"label"`
+	To      string   `json:"to"`
+	Fields  []string `json:"fields"`
+	Require []string `json:"require"`
+	Held    bool     `json:"held"`
+	Primary bool     `json:"primary"`
 }
 
 // transitionNote is the transition the next history version of model/name records (o.version attaches it).

@@ -513,7 +513,7 @@ func trashKey(model, uid string) error {
 }
 
 func trashNotFound(model, uid string) error {
-	return &StatusError{404, "not_found", "Tidak ada di Sampah: " + model + " " + uid}
+	return &StatusError{Status: 404, Code: "not_found", Msg: "Tidak ada di Sampah: " + model + " " + uid}
 }
 
 // TrashGet is one entry of Sampah with its masked record and its files, for a who may see it (else 404, as the list
@@ -744,7 +744,7 @@ func (o *op) restoreEntry(m *meta.Model, entry *store.TrashEntry) (*Result, erro
 		}
 	}
 	if len(gone) > 0 {
-		return nil, &StatusError{409, "link_gone", "Tidak bisa dipulihkan karena record yang ditautkan sudah tidak ada: " + strings.Join(gone, "; ") +
+		return nil, &StatusError{Status: 409, Code: "link_gone", Msg: "Tidak bisa dipulihkan karena record yang ditautkan sudah tidak ada: " + strings.Join(gone, "; ") +
 			". Pulihkan dulu record itu dari Sampah, atau buat lagi lalu pulihkan record ini."}
 	}
 	if len(errs) > 0 {

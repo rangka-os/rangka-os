@@ -29,13 +29,13 @@ var (
 
 // filterTooCostly is the error of a client filter that went past its budget (budget: this request's).
 func filterTooCostly(budget int64) error {
-	return &StatusError{400, "filter_too_costly", "filter: expression does too much work (at most " + formatInt(FilterBudget) +
+	return &StatusError{Status: 400, Code: "filter_too_costly", Msg: "filter: expression does too much work (at most " + formatInt(FilterBudget) +
 		" evaluation steps a row and " + formatInt(budget) + " for this request; texts up to 1 MB, lists up to 100,000 items)"}
 }
 
 // requestCancelled is the error of a filter whose request context is done (the caller went away, or a deadline).
 func requestCancelled() error {
-	return &StatusError{503, "request_cancelled", "filter: the request was cancelled or ran past its deadline"}
+	return &StatusError{Status: 503, Code: "request_cancelled", Msg: "filter: the request was cancelled or ran past its deadline"}
 }
 
 // ListOpts are list query options (GET /r/{model}).

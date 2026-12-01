@@ -13,7 +13,7 @@ import (
 func planError(err error) error {
 	var pe *plan.Error
 	if errors.As(err, &pe) {
-		return &StatusError{http.StatusForbidden, pe.Code, pe.Msg}
+		return &StatusError{Status: http.StatusForbidden, Code: pe.Code, Msg: pe.Msg}
 	}
 	return err
 }

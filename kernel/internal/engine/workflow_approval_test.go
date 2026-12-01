@@ -248,3 +248,92 @@ func TestHookTransitionHeld(t *testing.T) {
 		t.Fatalf("record = %v", rec)
 	}
 }
+
+// A transition Go code or a flow runs (auto) and an approval holds re-runs as the system once approved: the person
+// whose request triggered it needs neither the transition's roles nor its grants (ruling on Task 5 concern 1). Flows
+// get a transition step in Task 6; a hook is the same bySystem path.
+func TestSystemTransitionHeldRerunsAsSystem(t *testing.T) {
+	f := setupWorkflowFiles(t, withDirektur(wfModel), nil, func(r *meta.Registry) {
+		r.Model("pembayaran").Workflow.Transition("setujui").Auto = true
+	})
+	name := f.diperiksa(t, 20000000)
+	var herr error
+	if err := f.hook(f.staff, func(h *HookCtx) error { // staff: no manager role, no submit grant
+		_, herr = h.Transition("pembayaran", name, "setujui", nil)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(herr, ErrTransitionHeld) {
+		t.Fatalf("err = %v, want ErrTransitionHeld", herr)
+	}
+	left, _, err := f.e.ListApprovals(f.ctx, Actor{Org: "wf", ID: "system", System: true}, store.ApprovalFilter{State: "pending", Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 || left[0].Args["system"] != true || left[0].RequestedBy != f.staff.ID {
+		t.Fatalf("pending = %+v", left)
+	}
+	d, err := f.e.Approve(f.ctx, direktur(), left[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Record["state"] != "disetujui" || toInt(d.Record["docstatus"]) != 1 {
+		t.Fatalf("approved record = %v", d.Record)
+	}
+	// a person's hold keeps {values} and re-runs as the person
+	other := f.diperiksa(t, 20000000)
+	held := f.heldSetujui(t, other, 1)
+	if _, ok := held[0].Args["system"]; ok {
+		t.Fatalf("person's hold args = %v", held[0].Args)
+	}
+}
+
+// The verb a held transition enters is checked before the request is made (ruling on Task 5 concern 3): a setujui
+// whose submit validation fails, or a batalkan whose cancel rule refuses, is 422 with no request.
+func TestTransitionHoldChecksVerbFirst(t *testing.T) {
+	model := strings.Replace(withDirektur(wfModel), "workflow:\n", `approvals:
+  - name: batal_direksi
+    on: cancel
+    approvers: [direktur]
+rules:
+  - name: plafon
+    on: submit
+    check: "total < 15000000"
+    message: {id: Melebihi plafon}
+  - name: tanpa_batal
+    on: cancel
+    check: "false"
+    message: {id: Tidak boleh dibatalkan}
+workflow:
+`, 1)
+	f := setupWorkflowModel(t, model)
+	sys := Actor{Org: "wf", ID: "system", System: true}
+	pending := func(name string) int {
+		t.Helper()
+		l, _, err := f.e.ListApprovals(f.ctx, sys, store.ApprovalFilter{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(l)
+	}
+	name := f.diperiksa(t, 20000000) // above setujui's threshold and above the submit rule's plafon
+	_, err := f.e.Transition(f.ctx, f.manager, "pembayaran", name, "setujui", nil)
+	var ve *ValidationError
+	if !errors.As(err, &ve) || len(ve.Errors) == 0 {
+		t.Fatalf("setujui: want 422 validation, got %v", err)
+	}
+	if n := pending(name); n != 0 {
+		t.Fatalf("requests after refused setujui = %d", n)
+	}
+	small := f.diperiksa(t, 100)
+	rec := f.transition(t, f.manager, small, "setujui", nil)
+	now := str(rec["name"])
+	_, err = f.e.Transition(f.ctx, f.manager, "pembayaran", now, "batalkan", nil)
+	if !errors.As(err, &ve) || len(ve.Errors) == 0 {
+		t.Fatalf("batalkan: want 422 validation, got %v", err)
+	}
+	if n := pending(now); n != 0 {
+		t.Fatalf("requests after refused batalkan = %d", n)
+	}
+}

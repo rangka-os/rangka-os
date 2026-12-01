@@ -739,7 +739,7 @@ func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) 
 		}
 		d.Record = res.Record
 	case strings.HasPrefix(ap.Verb, "transition:"):
-		// the transition again as the requester, steps 1-5 included (0107 §3 step 6): its hold finds this call's
+		// the transition again, steps 1-5 included (0107 §3 step 6): its hold finds this call's
 		// approved requests and marks them used, then it enters the state (and runs submit or cancel)
 		m, err := ro.model(ap.Model)
 		if err != nil {
@@ -749,7 +749,10 @@ func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) 
 		if err != nil {
 			return false, err
 		}
-		res, err := ro.transition(m, ap.Name, t, meta.AsMap(ap.Args["values"]), false)
+		// a hold Go code or a flow asked for re-runs as the system (an auto transition, now approved), else as the
+		// person who asked
+		system, _ := ap.Args["system"].(bool)
+		res, err := ro.transition(m, ap.Name, t, meta.AsMap(ap.Args["values"]), system)
 		if err != nil {
 			return false, err
 		}

@@ -489,12 +489,18 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		}
 		return map[string]any{"data": list}, nil
 	case "rangka_transition":
-		values, _ := args["values"].(map[string]any)
+		values, isObject := args["values"].(map[string]any)
+		if v, sent := args["values"]; sent && v != nil && !isObject { // as REST answers it
+			return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "values must be an object of field: value"}
+		}
 		res, err := e.Transition(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "transition"), values)
 		if err != nil {
 			return nil, err
 		}
 		out := map[string]any{"record": res.Record, "held": len(res.Held) > 0}
+		if len(res.Warnings) > 0 {
+			out["warnings"] = res.Warnings
+		}
 		if len(res.Held) > 0 {
 			items := make([]map[string]any, 0, len(res.Held))
 			for i := range res.Held {

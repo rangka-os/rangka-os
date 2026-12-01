@@ -1,13 +1,17 @@
-../modules/jual/models/wf_approval_overlap.rk:26:7  warn   workflow_approval_overlap  workflow/transitions/0  "ke_b" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)
+../modules/jual/models/wf_approval_overlap.rk:27:7  warn   workflow_approval_overlap  workflow/transitions/0  "ke_b" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)
+../modules/jual/models/wf_approval_overlap.rk:28:7  warn   workflow_approval_overlap  workflow/transitions/1  "ke_c" cancels the document and the model has an approval on cancel: both would hold it; use one or the other (contract 0107 §3)
 ../modules/jual/models/wf_approval_overlap.rk:7:51  warn   unknown_role  approvals/0/approvers/0  role "manager" has no file in roles/ (it must exist at install)
+../modules/jual/models/wf_approval_overlap.rk:8:50  warn   unknown_role  approvals/1/approvers/0  role "manager" has no file in roles/ (it must exist at install)
 ../modules/jual/models/wf_backward.rk:26:27  error  workflow_backward  workflow/transitions/2/from/0  "buka" goes from b (docstatus 1) back to a (docstatus 0); a submitted or cancelled document never goes back
 ../modules/jual/models/wf_backward.rk:27:33  error  workflow_backward  workflow/transitions/3/from/0  "buka_batal" goes from c (docstatus 2) back to a (docstatus 0); a submitted or cancelled document never goes back
 ../modules/jual/models/wf_backward.rk:28:28  error  workflow_backward  workflow/transitions/4/from/0  "hidup" goes from c (docstatus 2) back to b (docstatus 1); a submitted or cancelled document never goes back
+../modules/jual/models/wf_child.rk:15:3  error  workflow_child  workflow  a child model has no workflow: its rows are saved with their document; declare the workflow on the document model
 ../modules/jual/models/wf_draft_cancel.rk:26:28  error  workflow_draft_cancel  workflow/transitions/2/from/0  "buang" cancels the draft a; a draft is deleted, not cancelled
 ../modules/jual/models/wf_duplicate.rk:24:14  error  workflow_duplicate  workflow/states/3/name  state "b" is declared twice
 ../modules/jual/models/wf_duplicate.rk:28:14  error  workflow_duplicate  workflow/transitions/2/name  transition "ke_b" is declared twice
 ../modules/jual/models/wf_event_shadow.rk:6:12  warn   workflow_event_shadow  fields/0/name  field "to" is hidden in the transitioned event by event.to (the transition's); flows read the field as event.record.to (contract 0107 §5)
 ../modules/jual/models/wf_event_shadow.rk:8:12  warn   workflow_event_shadow  fields/2/name  field "transition" is hidden in the transitioned event by event.transition (the transition's); flows read the field as event.record.transition (contract 0107 §5)
+../modules/jual/models/wf_field_compute.rk:15:10  error  workflow_field_compute  workflow/field  "state" has a compute; the workflow field changes only through a transition
 ../modules/jual/models/wf_field_data.rk:11:10  error  workflow_field_not_select  workflow/field  "state" is a data field; the workflow field must be a select
 ../modules/jual/models/wf_field_default.rk:16:10  error  workflow_field_default  workflow/field  "state" has default 'b'; a new record starts in initial "a", so drop the default or make it 'a'
 ../modules/jual/models/wf_initial_submitted.rk:18:12  error  workflow_initial  workflow/initial  initial "b" has docstatus 1; a new record starts as a draft (docstatus 0)
@@ -22,10 +26,11 @@
 ../modules/jual/models/wf_not_submittable.rk:21:38  error  workflow_not_submittable  workflow/states/2/docstatus  state "c" has docstatus 2, which needs is_submittable: true on the model
 ../modules/jual/models/wf_options.rk:17:10  error  workflow_options_mismatch  workflow/field  the options of "state" must be exactly the state names; missing from the options: c; not a state: x
 ../modules/jual/models/wf_require_subset.rk:24:83  error  workflow_require_not_in_fields  workflow/transitions/0/require/0  "nilai" must also be in the fields of "ke_b": a transition can only require what it may set
-../modules/jual/models/wf_sensitive.rk:23:61  error  workflow_sensitive  workflow/states/1/editable/1  "total" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
-../modules/jual/models/wf_sensitive.rk:23:68  error  workflow_sensitive  workflow/states/1/editable/2  "baris" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
-../modules/jual/models/wf_sensitive.rk:23:75  error  workflow_sensitive  workflow/states/1/editable/3  "diskon" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
-../modules/jual/models/wf_sensitive.rk:27:75  error  workflow_sensitive  workflow/transitions/1/fields/1  "total" is a money or stock field; "ke_c" starts from submitted state "b" and may not set it (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:26:61  error  workflow_sensitive  workflow/states/1/editable/1  "total" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:26:68  error  workflow_sensitive  workflow/states/1/editable/2  "baris" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:26:75  error  workflow_sensitive  workflow/states/1/editable/3  "diskon" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:26:83  error  workflow_sensitive  workflow/states/1/editable/4  "potongan_pct" is a money or stock field; submitted state "b" may not leave it editable (contract 0107 §4)
+../modules/jual/models/wf_sensitive.rk:30:75  error  workflow_sensitive  workflow/transitions/1/fields/1  "total" is a money or stock field; "ke_c" starts from submitted state "b" and may not set it (contract 0107 §4)
 ../modules/jual/models/wf_unknown_field.rk:20:52  error  workflow_unknown_field  workflow/states/0/editable/0  "ghaib" is not a field of this model
 ../modules/jual/models/wf_unknown_field.rk:24:72  error  workflow_unknown_field  workflow/transitions/0/fields/1  "hantu" is not a field of this model
 ../modules/jual/models/wf_unknown_field.rk:24:99  error  workflow_unknown_field  workflow/transitions/0/require/1  "siluman" is not a field of this model
@@ -39,4 +44,4 @@
 ../modules/jual/flows/wf_step_bad.rk:9:61  error  workflow_step_unknown  steps/3/transition/to  no auto transition of wf_no_actor goes to "c"
 ../modules/jual/flows/wf_step_bad.rk:12:48  error  cel_syntax  steps/6/transition/name  unbalanced parentheses in `event.name)`
 
-36 error(s), 4 warning(s)
+39 error(s), 6 warning(s)

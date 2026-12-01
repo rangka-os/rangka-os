@@ -93,16 +93,27 @@ def workflow_sensitive(model, fields, visible=None):
         cm = (visible or {}).get(f.get("of"))
         if cm is None or any(sensitive_field(cf) for cf in cm[2].get("fields", []) if isinstance(cf, dict)):
             out.add(n)
+    # the reverse closure never adds the workflow field: a transition changes it (engine transitionNarrow)
+    wf = model.get("workflow")
+    wf_field = wf.get("field") if isinstance(wf, dict) and isinstance(wf.get("field"), str) else ""
     changed = True
     while changed:
         changed = False
         for n in sorted(fields):
             c = fields[n].get("compute")
-            if n in out or not isinstance(c, str):
+            if not isinstance(c, str):
                 continue
-            if any(kind == "ref" and head in out for kind, head, _ in idents(c)):
+            refs = idents(c)
+            if n not in out and any(kind == "ref" and head in out for kind, head, _ in refs):
                 out.add(n)
                 changed = True
+            if n not in out:
+                continue
+            # a field a money or stock compute reads moves the money when it changes
+            for kind, head, _ in refs:
+                if kind == "ref" and head in fields and head not in out and head != wf_field:
+                    out.add(head)
+                    changed = True
     return out
 
 
@@ -110,6 +121,9 @@ def check_workflow(rep, p, m, fields, visible=None):
     """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
     wf = m.get("workflow")
     if not isinstance(wf, dict):
+        return
+    if m.get("is_child") is True:
+        rep.add("error", p, "workflow", "workflow_child", "a child model has no workflow: its rows are saved with their document; declare the workflow on the document model")
         return
     submittable = m.get("is_submittable") is True
     sens = workflow_sensitive(m, fields, visible)
@@ -151,6 +165,8 @@ def check_workflow(rep, p, m, fields, visible=None):
             if extra:
                 msg += "; not a state: " + ", ".join(extra)
             rep.add("error", p, "workflow/field", "workflow_options_mismatch", msg)
+    if fn in fields and fields[fn].get("compute") is not None:
+        rep.add("error", p, "workflow/field", "workflow_field_compute", f'"{fn}" has a compute; the workflow field changes only through a transition')
 
     initial = pystr(wf.get("initial"))
     if initial not in by_name:
@@ -170,6 +186,7 @@ def check_workflow(rep, p, m, fields, visible=None):
             rep.add("warn", p, f"fields/{i}/name", "workflow_event_shadow", f'field "{n}" is hidden in the transitioned event by event.{n} (the transition\'s); flows read the field as event.record.{n} (contract 0107 §5)')
 
     has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
+    has_cancel_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "cancel" for a in m.get("approvals", []))
     seen = set()
     nxt = {}
     for i, tm in enumerate(wf.get("transitions", [])):
@@ -216,6 +233,8 @@ def check_workflow(rep, p, m, fields, visible=None):
             rep.add("error", p, tp, "workflow_no_actor", f'"{tn}" has neither roles nor auto: true, so nobody could run it')
         if has_submit_approval and to_ok and to_ds == 1 and from_draft:
             rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)')
+        if has_cancel_approval and to_ok and to_ds == 2 and submitted_from:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" cancels the document and the model has an approval on cancel: both would hold it; use one or the other (contract 0107 §3)')
 
     if initial in by_name:
         reached = {initial}

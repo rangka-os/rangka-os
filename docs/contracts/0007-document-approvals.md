@@ -55,8 +55,15 @@ workflow:
   then moves the record; if the state has moved on, the request ends `void`.
 - `editable_by` and `editable` narrow who may save, and which fields, in a state. On a `docstatus` 1 state `editable`
   may not name a money or stock field.
+- A workflow only narrows: it never grants what the model's `permissions:` do not. Its `roles` and `editable_by` pick
+  who among the granted may act, and the grants (with their `if:` and row scope) are checked on every transition and
+  again when an approved one re-runs.
+- `migrate:` maps the values a changed workflow no longer has to current states (`{old: new}`, or
+  `docstatus: {0: draft, 1: …, 2: …}` for rows from before the workflow existed). The change set moves those rows in
+  batches; a record left on an unknown value is locked to people until a mapping moves it.
 - The validator (Go and Python alike) refuses an unknown state or field, an unreachable state, a backward move across
-  `docstatus`, and a transition without `roles` or `auto`. Every issue code starts with `workflow_`.
+  `docstatus`, a transition without `roles` or `auto`, a computed workflow field and a workflow on a child model.
+  Every issue code starts with `workflow_`.
 
 ### 2. What a matching transition does
 When a person asks for a verb (`submit`, `cancel`, or an action) and one or more policies with that `on` match

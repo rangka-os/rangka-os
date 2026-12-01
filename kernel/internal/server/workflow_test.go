@@ -341,6 +341,12 @@ func TestMCPTransition(t *testing.T) {
 		t.Fatalf("refusal: %v", res)
 	}
 
+	// values of the wrong type are a 400 bad_json, as over REST (final review fix 10)
+	res = rpc(r, 10, "tools/call", map[string]any{"name": "rangka_transition", "arguments": map[string]any{"model": "izin", "name": draft, "transition": "tolak", "values": "alasan=x"}})
+	if res["isError"] != true || !strings.Contains(get(res, "content", 0, "text").(string), `"bad_json"`) {
+		t.Fatalf("values not an object: %v", res)
+	}
+
 	// the assistant lists them but cannot move a record
 	ai := assistantEnv(t, e, 10*time.Minute)
 	var names []string
@@ -354,5 +360,44 @@ func TestMCPTransition(t *testing.T) {
 	bad := rpcRaw(ai, "tools/call", map[string]any{"name": "rangka_transition", "arguments": map[string]any{"model": "izin", "name": draft, "transition": "batalkan"}})
 	if get(bad, "error", "data", "code") != "ai_forbidden" {
 		t.Fatalf("assistant transition: %v", bad)
+	}
+}
+
+// wfMemoModel has a 0 → 0 transition and a warn rule on save (final review fix 7).
+const wfMemoModel = `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: memo
+label: {id: Memo}
+fields:
+  - {name: perihal, type: data, label: {id: Perihal}}
+  - name: tahap
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: draft, label: {id: Draft}}
+      - {value: dicek, label: {id: Dicek}}
+rules:
+  - {name: perihal_kosong, on: save, check: "perihal != ''", level: warn, message: {id: Perihal sebaiknya diisi}}
+workflow:
+  field: tahap
+  initial: draft
+  states:
+    - {name: draft, label: Draft, docstatus: 0}
+    - {name: dicek, label: Dicek, docstatus: 0}
+  transitions:
+    - {name: cek, label: Cek, from: [draft], to: dicek, roles: [owner]}
+`
+
+// Final review fix 7: a transition's 200 carries the save's warnings as _warnings, as a save does.
+func TestRESTTransitionWarnings(t *testing.T) {
+	e := newEnv(t, false, func(apps, site string) {
+		if err := os.WriteFile(filepath.Join(apps, "crm", "models", "memo.rk"), []byte(wfMemoModel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.login()
+	draft := get(e.must(201, "POST", "/api/v1/r/memo", map[string]any{"perihal": ""}).JSON, "name").(string)
+	r := e.must(200, "POST", "/api/v1/r/memo/"+draft+"/transition", map[string]any{"transition": "cek"})
+	if get(r.JSON, "tahap") != "dicek" || get(r.JSON, "_warnings", 0, "rule") != "perihal_kosong" {
+		t.Fatalf("200 body: %s", r.Body)
 	}
 }

@@ -720,6 +720,12 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 		return nil, err
 	}
 	o.prepare(m, rec, false)
+	// a submitted workflow state's editable fields may not move money through a recompute (contract 0107 §4)
+	if m.Workflow != nil && m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
+		if err := o.sensitiveMoved(m, m.WorkflowState(str(cur[m.Workflow.Field])), cur, rec); err != nil {
+			return nil, err
+		}
+	}
 	if authorize { // write must also hold after the patch (no handing a record to someone else)
 		if err := o.authorize(m, "write", o.e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err

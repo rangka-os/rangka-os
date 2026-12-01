@@ -130,9 +130,11 @@ working until they move.
    the transition. The answer is `202` with the request, and nothing else changes.
    - When the request is approved, the kernel repeats steps 1–5 as the requester, as 0007 re-runs every held verb,
      and then continues with step 7. The approver's decision is recorded on the request.
-   - As in 0007, the requester's roles (and outlets) are the ones saved on the request. Their grants, the grants'
-     `if:` and their row scope are checked again on the re-run, so a requester whose grant or scope no longer holds
-     gets `403 permission_denied`, the approval rolls back and the record does not move.
+   - As in 0007, the requester's roles and outlets are the ones saved on the request. The grants, their `if:` and
+     the row-scope rules are evaluated again on the re-run against those saved roles and outlets and the current
+     model, so a grant or rule that no longer allows the move gives `403 permission_denied`, the approval rolls back
+     and the record does not move. Removing the requester from an outlet after the hold is not re-checked, as in
+     0007; a change to the record's own scope field voids the request through the snapshot.
    - Any edit to the record voids a pending request, as 0007 already does.
    - A request whose `from` no longer matches when approved ends `void` with `state_changed`.
 7. **Enter the state:**

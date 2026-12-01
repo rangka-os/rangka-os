@@ -79,7 +79,7 @@ cd web && python3 -m http.server 8000
 ```
 
 Against a kernel, serve the page from the kernel origin and open `canvas/index.html?process=lead_to_cash`. Pass
-`&base=<url>` only if the kernel allows that origin with credentials.
+`&base=<url>` only if the kernel allows the page's origin with credentials (`RANGKA_CORS_ORIGINS`).
 
 ## Test
 

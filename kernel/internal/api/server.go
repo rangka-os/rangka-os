@@ -70,6 +70,8 @@ type Server struct {
 	proxies  trustedProxies    // RANGKA_TRUSTED_PROXIES: whose X-Forwarded-For names the client (shape_verified.go)
 	pairs    pairTries         // device pairing tries per address (devices_api.go, contract 0058 §2)
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
+
+	corsOrigins corsOrigins // browser origins allowed credentialed CORS: auth.issuer's and RANGKA_CORS_ORIGINS (origins.go)
 }
 
 type ctxKey struct{}
@@ -410,7 +412,8 @@ func (s *Server) Handler() http.Handler {
 	if s.WebDir != "" {
 		mux.Handle("GET /", s.static())
 	}
-	return s.logRequests(cors(s.shape(mux)))
+	s.loadCORSOrigins()
+	return s.logRequests(s.cors(s.shape(mux)))
 }
 
 func (s *Server) static() http.Handler {
@@ -509,25 +512,6 @@ func indexPage(dir string) string {
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px;color:#172b4d}code{background:#f1f2f4;padding:0 4px;border-radius:3px}</style></head>
 <body><h1>Rangka OS kernel</h1><p>Web apps served from <code>rangka-os/web</code>:</p><ul>` + strings.Join(links, "") + `</ul>
 <p>API: <a href="/api/v1/meta">/api/v1/meta</a>, <a href="/api/v1/system/status">/api/v1/system/status</a>, <a href="/.well-known/openid-configuration">OIDC discovery</a>, MCP at <code>POST /mcp</code>.</p></body></html>`
-}
-
-// cors allows the Console and local tools on other origins to call the API with credentials.
-func cors(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if o := r.Header.Get("Origin"); o != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/")) {
-			w.Header().Set("Access-Control-Allow-Origin", o)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, Mcp-Session-Id, Mcp-Protocol-Version, Rangka-Edge-Sync")
-			w.Header().Set("Access-Control-Expose-Headers", "Idempotency-Replayed, Location, Retry-After")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Vary", "Origin")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		h.ServeHTTP(w, r)
-	})
 }
 
 type statusWriter struct {

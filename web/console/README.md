@@ -33,6 +33,9 @@ URL before `console.js` loads:
 <script>window.RANGKA_CONSOLE_CONFIG = { baseUrl: "http://localhost:8080" }</script>
 ```
 
+A Console on another origin needs that origin in the kernel's `RANGKA_CORS_ORIGINS` (for the example above,
+`RANGKA_CORS_ORIGINS=http://localhost:8000`); otherwise the kernel sends no CORS headers and refuses its writes.
+
 The adapter probes `GET /api/v1/system/status` (2.5 s). 200 + JSON → kernel mode; 401/403 → kernel mode with a sign-in
 form (`POST /auth/login`); network error, timeout, 404 or a non-JSON answer → demo mode. `?demo=1` forces demo.
 The sidebar footer shows **Mode demo** (purple) or **Terhubung** (green) and says why.

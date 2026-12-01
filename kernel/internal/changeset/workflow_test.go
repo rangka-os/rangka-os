@@ -58,36 +58,48 @@ func TestWorkflowChangeIsHighRisk(t *testing.T) {
 }
 
 // strandedStates follows the load step: a value rule first, then migrate.docstatus for an empty or unknown value, and
-// never a move that changes a record's docstatus.
+// never a move that changes a record's docstatus; only a docstatus the change edits is refused, and a removed state
+// the old transitions reach needs a mapping even when empty.
 func TestStrandedStates(t *testing.T) {
-	w := &meta.Workflow{Field: "tahap", States: []meta.WorkflowState{{Name: "draft"}, {Name: "disetujui", Docstatus: 1}},
+	old := &meta.Workflow{Field: "tahap", Initial: "draft",
+		States:      []meta.WorkflowState{{Name: "draft"}, {Name: "diperiksa"}, {Name: "disetujui", Docstatus: 1}},
+		Transitions: []meta.Transition{{Name: "ajukan", From: []string{"draft"}, To: "diperiksa"}, {Name: "setujui", From: []string{"diperiksa"}, To: "disetujui"}}}
+	w := &meta.Workflow{Field: "tahap", Initial: "draft", States: []meta.WorkflowState{{Name: "draft"}, {Name: "disetujui", Docstatus: 1}},
 		Migrate: map[string]string{"diperiksa": "draft"}}
-	reasons := func(added bool, counts map[string]map[int]int) string {
+	reasons := func(w0, w1 *meta.Workflow, counts map[string]map[int]int) string {
 		var out []string
-		for _, x := range strandedStates("tugas", w, added, counts) {
+		for _, x := range strandedStates("tugas", w0, w1, counts) {
 			out = append(out, fmt.Sprintf("%s/%d:%s", x.Value, x.Docstatus, x.Reason))
 		}
 		return strings.Join(out, ",")
 	}
+	unmapped := &meta.Workflow{Field: w.Field, Initial: w.Initial, States: w.States}
+	recheck := &meta.Workflow{Field: "tahap", Initial: "draft", States: []meta.WorkflowState{{Name: "draft"}, {Name: "diperiksa"}, {Name: "disetujui"}}}
 	cases := []struct {
-		added  bool
+		w0, w1 *meta.Workflow
 		counts map[string]map[int]int
 		want   string
 	}{
-		{false, map[string]map[int]int{"draft": {0: 3}, "disetujui": {1: 2}, "diperiksa": {0: 1}}, ""},
-		{false, map[string]map[int]int{"lama": {0: 1}}, "lama/0:removed"},
-		{false, map[string]map[int]int{"diperiksa": {1: 1}}, "diperiksa/1:migrate_docstatus"},
-		{false, map[string]map[int]int{"disetujui": {0: 1}}, "disetujui/0:docstatus"},
-		{false, map[string]map[int]int{"": {0: 4}}, ""},
-		{true, map[string]map[int]int{"": {0: 4}}, "/0:unmapped"},
+		{old, w, map[string]map[int]int{"draft": {0: 3}, "disetujui": {1: 2}, "diperiksa": {0: 1}}, ""},
+		{old, w, map[string]map[int]int{"lama": {0: 1}}, "lama/0:removed"},
+		{old, w, map[string]map[int]int{"diperiksa": {1: 1}}, "diperiksa/1:migrate_docstatus"},
+		{old, w, map[string]map[int]int{"disetujui": {0: 1}}, ""}, // out of step already: not this change's doing
+		{old, recheck, map[string]map[int]int{"disetujui": {1: 1}}, "disetujui/1:docstatus"},
+		{old, w, map[string]map[int]int{"": {0: 4}}, ""},
+		{nil, w, map[string]map[int]int{"": {0: 4}}, "/0:unmapped"},
+		{old, unmapped, map[string]map[int]int{}, "diperiksa/0:removed_unmapped"},
+		{old, unmapped, map[string]map[int]int{"diperiksa": {0: 2}}, "diperiksa/0:removed"},
 	}
 	for i, c := range cases {
-		if got := reasons(c.added, c.counts); got != c.want {
+		if got := reasons(c.w0, c.w1, c.counts); got != c.want {
 			t.Errorf("case %d: %q, want %q", i, got, c.want)
 		}
 	}
-	w.MigrateDocstatus = map[int]string{0: "draft", 1: "disetujui"}
-	if got := reasons(true, map[string]map[int]int{"": {0: 4, 1: 1}, "diperiksa": {1: 1}}); got != "" {
+	byDocstatus := &meta.Workflow{Field: w.Field, Initial: w.Initial, States: w.States, MigrateDocstatus: map[int]string{0: "draft", 1: "disetujui"}}
+	if got := reasons(nil, byDocstatus, map[string]map[int]int{"": {0: 4, 1: 1}, "diperiksa": {1: 1}}); got != "" {
 		t.Errorf("with migrate.docstatus: %q", got)
+	}
+	if got := reasons(old, byDocstatus, map[string]map[int]int{}); got != "" {
+		t.Errorf("a removed state migrate.docstatus covers: %q", got)
 	}
 }

@@ -1,11 +1,11 @@
 package engine
 
 import (
+	"testing"
 	"time"
 
-	"testing"
-
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 )
 
 // Contract 0107 §8: the load step moves records whose value is a migrate key, or (migrate.docstatus) whose value is
@@ -139,5 +139,63 @@ func TestMigrateResumes(t *testing.T) {
 		if got := f.get(t, n); got["state"] != "draft" {
 			t.Fatalf("%s: %v", n, got["state"])
 		}
+	}
+}
+
+// A row another transaction holds is skipped, the run is not done, and the next pass moves it once it is free.
+func TestMigrateLockedRowRetried(t *testing.T) {
+	f := migrateFixture(t)
+	a := f.create(t, f.staff, map[string]any{"total": 1})
+	b := f.create(t, f.staff, map[string]any{"total": 2})
+	f.force(t, a, "lama", 0)
+	f.force(t, b, "lama", 0)
+	lockCtx := pg.WithOrg(f.ctx, "wf")
+	tx, err := f.e.DB.Begin(lockCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(lockCtx) //nolint:errcheck // a no-op once released below
+	if _, err := tx.Exec(lockCtx, "select 1 from r_pembayaran where org_id = 'wf' and name = $1 for update", a); err != nil {
+		t.Fatal(err)
+	}
+	done, err := f.e.MigrateWorkflowsUntil(f.ctx, time.Now().Add(10*time.Second))
+	if err != nil || done {
+		t.Fatalf("with a held row: done %v err %v", done, err)
+	}
+	if got := f.get(t, b); got["state"] != "draft" {
+		t.Fatalf("the free row did not move: %v", got["state"])
+	}
+	if err := tx.Rollback(lockCtx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(t, a); got["state"] != "lama" {
+		t.Fatalf("the held row moved: %v", got["state"])
+	}
+	done, err = f.e.MigrateWorkflowsUntil(f.ctx, time.Now().Add(10*time.Second))
+	if err != nil || !done {
+		t.Fatalf("next pass: done %v err %v", done, err)
+	}
+	if got := f.get(t, a); got["state"] != "draft" {
+		t.Fatalf("the released row did not move on the next pass: %v", got["state"])
+	}
+}
+
+// A person may not save a record whose workflow value is no current state (fail closed); the kernel still may.
+func TestStrandedRecordLockedForPeople(t *testing.T) {
+	f := setupWorkflow(t)
+	name := f.create(t, f.staff, map[string]any{"total": 1})
+	f.force(t, name, "lama", 0)
+	_, err := f.e.Update(f.ctx, f.staff, "pembayaran", name, map[string]any{"catatan": "x"})
+	se := wantWfStatus(t, err, 403, "state_locked")
+	if se.Detail["state"] != "lama" {
+		t.Fatalf("detail = %v", se.Detail)
+	}
+	f.force(t, name, "", 0)
+	wantWfStatus(t, func() error {
+		_, err := f.e.Update(f.ctx, f.owner, "pembayaran", name, map[string]any{"catatan": "x"})
+		return err
+	}(), 403, "state_locked")
+	if _, err := f.e.Update(f.ctx, Actor{Org: "wf", ID: "system", System: true}, "pembayaran", name, map[string]any{"catatan": "y"}); err != nil {
+		t.Fatalf("system save: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -94,25 +95,29 @@ func stateMigrations(reg *meta.Registry) []store.StateMigration {
 	return out
 }
 
-// migrateWorkflows moves records batch rows per transaction until none is left, deadline has passed (zero: no
-// deadline) or maxBatches transactions ran (0: no limit), and reports how many moved and whether none is left.
+// migrateWorkflows makes one pass: per model and org it moves records batch rows per transaction, each batch reading
+// on from the last name of the one before, until the org is read through, deadline has passed (zero: no deadline) or
+// maxBatches transactions ran (0: no limit). Done is decided from the data afterwards: a pass that ran through and
+// left nothing to move (no row another transaction held) is done. It reports how many records moved.
 func (e *Engine) migrateWorkflows(ctx context.Context, deadline time.Time, batch, maxBatches int) (moved int, done bool, err error) {
 	reg := e.Reg()
 	batches := 0
 	stop := func() bool {
 		return ctx.Err() != nil || (!deadline.IsZero() && time.Now().After(deadline)) || (maxBatches > 0 && batches >= maxBatches)
 	}
-	for _, sm := range stateMigrations(reg) {
+	migrations := stateMigrations(reg)
+	for _, sm := range migrations {
 		orgs, err := store.StateMigrationOrgs(ctx, e.DB, sm)
 		if err != nil {
 			return moved, false, err
 		}
 		for _, org := range orgs {
+			after := ""
 			for {
 				if stop() {
 					return moved, false, ctx.Err()
 				}
-				n, err := e.moveStatesBatch(ctx, reg, org, sm, batch)
+				n, last, err := e.moveStatesBatch(ctx, reg, org, sm, after, batch)
 				batches++
 				moved += n
 				if err != nil {
@@ -121,24 +126,37 @@ func (e *Engine) migrateWorkflows(ctx context.Context, deadline time.Time, batch
 				if n < batch {
 					break
 				}
+				after = last
 			}
+		}
+	}
+	for _, sm := range migrations { // what the pass could not take: rows another transaction held
+		left, err := store.StateMigrationOrgs(ctx, e.DB, sm)
+		if err != nil {
+			return moved, false, err
+		}
+		if len(left) > 0 {
+			e.Log("workflow migration: %s: records held by other transactions in %s were skipped; the next pass moves them", sm.Model, strings.Join(left, ", "))
+			return moved, false, nil
 		}
 	}
 	return moved, true, nil
 }
 
-// moveStatesBatch moves up to batch records of org in one transaction, with their history entries.
-func (e *Engine) moveStatesBatch(ctx context.Context, reg *meta.Registry, org string, sm store.StateMigration, batch int) (int, error) {
+// moveStatesBatch moves up to batch records of org named after after in one transaction, with their history entries,
+// and returns how many moved and the last name the batch read.
+func (e *Engine) moveStatesBatch(ctx context.Context, reg *meta.Registry, org string, sm store.StateMigration, after string, batch int) (int, string, error) {
 	ctx = pg.WithOrg(ctx, org)
 	tx, err := e.DB.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return 0, after, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	rows, err := store.MoveStates(ctx, tx, org, sm, batch)
+	rows, err := store.MoveStates(ctx, tx, org, sm, after, batch)
 	if err != nil || len(rows) == 0 {
-		return 0, err
+		return 0, after, err
 	}
+	last := rows[len(rows)-1].Name
 	m := reg.Models[sm.Model]
 	if m.TrackChanges {
 		f := m.Field(sm.Field)
@@ -148,11 +166,11 @@ func (e *Engine) moveStatesBatch(ctx context.Context, reg *meta.Registry, org st
 				Changes: migrationChanges(reg, f, r)})
 		}
 		if err := store.WriteVersions(ctx, tx, org, vs); err != nil {
-			return 0, err
+			return 0, after, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, err
+		return 0, after, err
 	}
 	if e.Cache != nil {
 		e.bumpDashGen(org)
@@ -161,7 +179,7 @@ func (e *Engine) moveStatesBatch(ctx context.Context, reg *meta.Registry, org st
 	if e.OnWrite != nil {
 		e.OnWrite(org, m.Name)
 	}
-	return len(rows), nil
+	return len(rows), last, nil
 }
 
 // migrationChanges is a moved record's history entry: the field's change and the transition, marked as a migration.

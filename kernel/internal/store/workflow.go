@@ -161,22 +161,24 @@ func StateMigrationOrgs(ctx context.Context, q pg.Querier, m StateMigration) ([]
 	return out, nil
 }
 
-// MoveStates moves up to limit rows of org that m names, in q's transaction: rows another transaction holds are
-// skipped (a later batch or load takes them). The moved rows get a record uid when the backfill has not reached them.
-func MoveStates(ctx context.Context, q pg.Querier, org string, m StateMigration, limit int) ([]MovedState, error) {
+// MoveStates moves up to limit rows of org that m names whose name sorts after after ("" from the first), in q's
+// transaction, in name order: each batch of a pass reads on from the last name of the one before, so a pass reads the
+// org's rows once. Rows another transaction holds are skipped (StateMigrationOrgs still finds them afterwards). The
+// moved rows get a record uid when the backfill has not reached them.
+func MoveStates(ctx context.Context, q pg.Querier, org string, m StateMigration, after string, limit int) ([]MovedState, error) {
 	if m.empty() {
 		return nil, nil
 	}
 	m = m.sorted()
-	expr, args := m.target(3)
+	expr, args := m.target(4)
 	tn, f := pg.QuoteIdent(TableName(m.Model)), pg.QuoteIdent(m.Field)
 	sql := fmt.Sprintf(`with picked as (
 		select name, coalesce(%[2]s::text, '') as old, (%[3]s) as new from %[1]s
-		where org_id = $1 and (%[3]s) is not null order by name limit $2 for update skip locked)
+		where org_id = $1 and name > $3 and (%[3]s) is not null order by name limit $2 for update skip locked)
 	update %[1]s t set %[2]s = picked.new, modified_at = now(), %[4]s = coalesce(t.%[4]s, gen_random_uuid())
 	from picked where t.org_id = $1 and t.name = picked.name
 	returning t.name, t.%[4]s::text, picked.old, picked.new`, tn, f, expr, RIDColumn)
-	res, err := q.Query(ctx, sql, append([]any{org, limit}, args...)...)
+	res, err := q.Query(ctx, sql, append([]any{org, limit, after}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -184,5 +186,6 @@ func MoveStates(ctx context.Context, q pg.Querier, org string, m StateMigration,
 	for _, r := range res.Rows {
 		out = append(out, MovedState{Name: str(r[0]), RID: str(r[1]), From: str(r[2]), To: str(r[3])})
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }

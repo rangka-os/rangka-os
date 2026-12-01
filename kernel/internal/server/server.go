@@ -583,6 +583,11 @@ func (s *Server) historyLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.historyChores(pg.WithOrg(ctx, ""), s.Engine.Now(), time.Time{})
+			// contract 0107 §8: a workflow migration a load left unfinished (a run past its budget, rows another
+			// transaction held); once a registry's migration is done this is one pointer compare
+			if _, err := s.Engine.MigrateWorkflowsUntil(pg.WithOrg(ctx, ""), time.Now().Add(30*time.Second)); err != nil && ctx.Err() == nil {
+				s.Cfg.Logf("workflow migration: %v", err)
+			}
 		}
 	}
 }

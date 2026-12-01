@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a draft goes straight to cancelled
+name: wf_draft_cancel
+label: {id: wf_draft_cancel}
+is_submittable: true
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+      - {value: c, label: {id: C}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+    - {name: c, label: C, docstatus: 2}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [b], to: c, roles: [staff]}
+    - {name: buang, from: [a], to: c, roles: [staff]}

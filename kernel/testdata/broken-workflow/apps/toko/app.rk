@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Broken workflows (contract 0107 §1).
+name: toko
+version: 1.0.0
+title: {id: Toko}
+rangka: '>=0.5'
+summary: {id: App uji workflow yang rusak.}
+modules: {jual: ^1.0}

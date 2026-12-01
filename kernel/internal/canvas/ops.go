@@ -39,6 +39,12 @@ func Ops(reg *meta.Registry, g *Graph, edits []Edit) (string, []changeset.Op, er
 	for i := range g.Nodes {
 		byID[g.Nodes[i].ID] = &g.Nodes[i]
 	}
+	edgeByID := map[string]*Edge{}
+	for i := range g.Edges {
+		if g.Edges[i].ID != "" {
+			edgeByID[g.Edges[i].ID] = &g.Edges[i]
+		}
+	}
 	var files []string
 	perFile := map[string][]fileEdit{}
 	var first *Node
@@ -46,6 +52,11 @@ func Ops(reg *meta.Registry, g *Graph, edits []Edit) (string, []changeset.Op, er
 	changed := 0
 	for _, e := range edits {
 		n := byID[e.Node]
+		if n == nil && edgeByID[e.Node] != nil {
+			// a workflow transition is an edge: edit it through a node-shaped view of its id, source and keys
+			ed := edgeByID[e.Node]
+			n = &Node{ID: ed.ID, Label: ed.Label, Source: *ed.Source, Editable: ed.Editable}
+		}
 		if n == nil {
 			return "", nil, &EditError{"bad_edit", fmt.Sprintf("node %q is not on the canvas of %s", e.Node, g.Name)}
 		}

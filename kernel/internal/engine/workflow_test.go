@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -86,7 +87,13 @@ func TestTransitionHappyPath(t *testing.T) {
 func TestTransitionForbiddenRole(t *testing.T) {
 	f := setupWorkflow(t)
 	name := f.diperiksa(t, 100)
+	// the grants decide first: staff has no submit grant; the org owner has every grant but not the manager role
 	_, err := f.e.Transition(f.ctx, f.staff, "pembayaran", name, "setujui", nil)
+	var pe *PermissionError
+	if !errors.As(err, &pe) || pe.Action != "submit" {
+		t.Fatalf("staff: want permission_denied submit, got %v", err)
+	}
+	_, err = f.e.Transition(f.ctx, f.owner, "pembayaran", name, "setujui", nil)
 	wantWfStatus(t, err, 403, "transition_forbidden")
 	other := f.create(t, f.creator, map[string]any{"total": 1})
 	_, err = f.e.Transition(f.ctx, f.manager, "pembayaran", other, "ajukan", nil) // not the creator, not staff
@@ -475,5 +482,67 @@ func TestTransitionHistoryHiddenState(t *testing.T) {
 	}
 	if len(f.transitions(t, name)) != 1 {
 		t.Fatal("the owner view must keep the entry")
+	}
+}
+
+// Contract 0107 §3 step 3 (ruling): the model's grants decide first. A role a transition lists still needs write, and
+// submit or cancel for a transition entering docstatus 1 or 2 (403 permission_denied).
+func TestTransitionNeedsGrants(t *testing.T) {
+	model := strings.NewReplacer(
+		"{role: checker, read: true, create: true, write: true}", "{role: checker, read: true}",
+		"{role: manager, read: true, create: true, write: true, submit: true, cancel: true}", "{role: manager, read: true, create: true, write: true, submit: true}",
+		"{role: staff, read: true, create: true, write: true}", "{role: staff, read: true, create: true, write: true}\n  - {role: penyetuju, read: true, write: true}",
+	).Replace(wfModel)
+	model = strings.Replace(model, "roles: [manager]\n      if:", "roles: [manager, penyetuju]\n      if:", 1)
+	f := setupWorkflowModel(t, model)
+	wantDenied := func(err error, action string) {
+		t.Helper()
+		var pe *PermissionError
+		if !errors.As(err, &pe) || pe.Action != action {
+			t.Fatalf("want permission_denied %s, got %v", action, err)
+		}
+	}
+	name := f.diperiksa(t, 100)
+	_, err := f.e.Transition(f.ctx, f.checker, "pembayaran", name, "tolak", map[string]any{"alasan_tolak": "x"})
+	wantDenied(err, "write")
+
+	penyetuju := Actor{Org: "wf", ID: "setuju@wf.test", UserName: "setuju@wf.test", Roles: []string{"penyetuju"}, Human: true}
+	_, err = f.e.Transition(f.ctx, penyetuju, "pembayaran", name, "setujui", nil)
+	wantDenied(err, "submit")
+	if got := f.get(t, name); got["state"] != "diperiksa" || toInt(got["docstatus"]) != 0 {
+		t.Fatalf("stored = %v", got)
+	}
+
+	approved := str(f.transition(t, f.manager, name, "setujui", nil)["name"])
+	_, err = f.e.Transition(f.ctx, f.manager, "pembayaran", approved, "batalkan", nil) // manager has no cancel grant
+	wantDenied(err, "cancel")
+	// Go code is exempt: an auto transition from a hook needs no grant
+	if err := f.hook(f.checker, func(h *HookCtx) error {
+		_, err := h.Transition("pembayaran", approved, "lunas", nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Contract 0107 §2 (ruling): a plain submit or cancel of a workflow model is 409 transition_required, from the
+// engine verbs and from a hook alike; the transition itself still submits and cancels.
+func TestPlainVerbsNeedTransition(t *testing.T) {
+	f := setupWorkflow(t)
+	name := f.diperiksa(t, 100)
+	_, err := f.e.Submit(f.ctx, f.manager, "pembayaran", name, false)
+	wantWfStatus(t, err, 409, "transition_required")
+	_, err = f.e.CreateAndSubmit(f.ctx, f.manager, "pembayaran", map[string]any{"total": 1}, false)
+	wantWfStatus(t, err, 409, "transition_required")
+	approved := str(f.transition(t, f.manager, name, "setujui", nil)["name"])
+	_, err = f.e.Cancel(f.ctx, f.manager, "pembayaran", approved)
+	wantWfStatus(t, err, 409, "transition_required")
+	err = f.hook(Actor{Org: "wf", ID: "system", System: true}, func(h *HookCtx) error {
+		_, err := h.op.cancel("pembayaran", approved)
+		return err
+	})
+	wantWfStatus(t, err, 409, "transition_required")
+	if got := f.get(t, approved); got["state"] != "disetujui" || toInt(got["docstatus"]) != 1 {
+		t.Fatalf("stored = %v", got)
 	}
 }

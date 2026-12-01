@@ -113,14 +113,21 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	if !slices.Contains(t.From, from) {
 		return nil, o.stateChanged(m, from)
 	}
-	// 3. the caller
-	if err := o.transitionCaller(t, cur, bySystem); err != nil {
-		return nil, err
+	fromDS, toDS := int64(0), int64(0)
+	if m.IsSubmittable {
+		fromDS = toInt(cur["docstatus"])
+		if st := m.WorkflowState(t.To); st != nil {
+			toDS = int64(st.Docstatus)
+		}
 	}
+	// 3. the caller: the model's grants decide first (a workflow only narrows), then the transition's roles
 	if !bySystem {
-		if err := o.planReadOnly(m, "write", cur); err != nil {
+		if err := o.transitionGrants(m, cur, fromDS, toDS); err != nil {
 			return nil, err
 		}
+	}
+	if err := o.transitionCaller(t, cur, bySystem); err != nil {
+		return nil, err
 	}
 	// 4. the values: only the transition's fields, as the caller may write them
 	next, err := o.transitionValues(m, cur, t, values, bySystem)
@@ -147,13 +154,6 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	}
 	o.transitionNote = &transitionNote{model: m.Name, name: name, change: &transitionChange{Name: t.Name, From: from, To: t.To}}
 	defer func() { o.transitionNote, o.overlay, o.inTransition = nil, nil, false }()
-	fromDS, toDS := int64(0), int64(0)
-	if m.IsSubmittable {
-		fromDS = toInt(cur["docstatus"])
-		if st := m.WorkflowState(t.To); st != nil {
-			toDS = int64(st.Docstatus)
-		}
-	}
 	var rec store.Record
 	switch {
 	case fromDS == 0 && toDS == 0:
@@ -221,6 +221,33 @@ func (o *op) transitionReadable(m *meta.Model, cur store.Record) error {
 		return notFound(m.Name + " " + str(cur["name"]))
 	}
 	return err
+}
+
+// transitionGrants checks a person's grants for a transition (§3 step 3): write on the stored record for every
+// transition, submit for one entering a docstatus 1 state, cancel for one entering docstatus 2 (403
+// permission_denied). The plan read-only check of a write comes with them.
+func (o *op) transitionGrants(m *meta.Model, cur store.Record, fromDS, toDS int64) error {
+	out := o.e.Output(m, copyRecord(cur))
+	actions := []string{"write"}
+	switch {
+	case fromDS == 0 && toDS == 1:
+		actions = append(actions, "submit")
+	case fromDS == 1 && toDS == 2:
+		actions = append(actions, "cancel")
+	}
+	for _, a := range actions {
+		if err := o.authorize(m, a, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// transitionRequired is the 409 of a plain submit or cancel of a document whose model has a workflow (§2): it would
+// move docstatus without the state.
+func transitionRequired(m *meta.Model, verb string) error {
+	return &StatusError{Status: 409, Code: "transition_required", Msg: "Dokumen ini berpindah tahap lewat tombol tahap, bukan " + verb + " langsung",
+		Detail: map[string]any{"verb": verb}}
 }
 
 // stateChanged is the 409 of a transition whose from no longer holds; the state is named unless hidden from the

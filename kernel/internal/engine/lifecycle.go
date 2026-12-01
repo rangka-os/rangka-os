@@ -972,8 +972,11 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		return nil, err
 	}
 	// a workflow transition entering a submitted state (contract 0107 §3): its state and values are in the record
-	// submit checks, holds and writes; the transition's roles stand for the submit grant
+	// submit checks, holds and writes; the transition checked the submit grant and the row scope
 	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "submit")
+	}
 	if orig == nil {
 		if err := o.authorize(m, "submit", e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err
@@ -1162,6 +1165,9 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	}
 	// a workflow transition entering a cancelled state (contract 0107 §3), as in submit
 	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "cancel")
+	}
 	if orig == nil {
 		if err := o.authorize(m, "cancel", e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err

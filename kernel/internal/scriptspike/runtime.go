@@ -61,6 +61,7 @@ type Host struct {
 // only a few kernel limits (16, 32, 64 MB), so each gets its own.
 type Runtime struct {
 	cache   wazero.CompilationCache
+	noClose bool // spike: WithCloseOnContextDone(false)
 	mu      sync.Mutex
 	engines map[int]*engine
 }
@@ -74,7 +75,25 @@ type engine struct {
 const defaultMemoryMB = 16
 
 func NewRuntime(ctx context.Context) (*Runtime, error) {
-	r := &Runtime{cache: wazero.NewCompilationCache(), engines: map[int]*engine{}}
+	return NewRuntimeWithOptions(ctx, Options{})
+}
+
+// Options are spike knobs for the benchmarks. The zero value is the production shape.
+type Options struct {
+	DisableCloseOnContextDone bool   // CPU limit cannot be enforced when set
+	CacheDir                  string // file-backed wazero compilation cache; "" = in memory
+}
+
+func NewRuntimeWithOptions(ctx context.Context, o Options) (*Runtime, error) {
+	cache := wazero.NewCompilationCache()
+	if o.CacheDir != "" {
+		c, err := wazero.NewCompilationCacheWithDir(o.CacheDir)
+		if err != nil {
+			return nil, err
+		}
+		cache = c
+	}
+	r := &Runtime{cache: cache, noClose: o.DisableCloseOnContextDone, engines: map[int]*engine{}}
 	if _, err := r.engine(ctx, defaultMemoryMB); err != nil {
 		return nil, err
 	}
@@ -90,7 +109,7 @@ func (r *Runtime) engine(ctx context.Context, mb int) (*engine, error) {
 	pages := uint32(mb) * 16 // 64 KiB pages
 	cfg := wazero.NewRuntimeConfig().
 		WithCompilationCache(r.cache).
-		WithCloseOnContextDone(true).
+		WithCloseOnContextDone(!r.noClose).
 		WithMemoryLimitPages(pages)
 	wrt := wazero.NewRuntimeWithConfig(ctx, cfg)
 	compiled, err := wrt.CompileModule(ctx, qjsWasm)
@@ -280,6 +299,11 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 		val, err := callExport(ctx, m, "QJS_NewString", ctxp, p)
 		if err != nil {
 			panic(err)
+		}
+		// NewString fails with an exception when the page limit refuses the copy;
+		// the script then sees a thrown null, so flag it for run() to map.
+		if exc, _ := callExport(ctx, m, "QJS_IsException", val); exc != 0 {
+			stateOf(ctx).oom = true
 		}
 		s[0] = val
 	}
@@ -579,7 +603,10 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 		if cpuCtx.Err() != nil && parent.Err() == nil {
 			return ErrCPULimit
 		}
-		if st.oom || strings.Contains(se.Message, "out of memory") {
+		// quickjs-ng throws a bare null when it runs out of memory while already
+		// handling an out-of-memory (seen in JSON.parse of a large rk.find result).
+		nullAtLimit := se.Message == "null" && uint64(in.mod.Memory().Size()) >= e.limit/2
+		if st.oom || nullAtLimit || strings.Contains(se.Message, "out of memory") {
 			return ErrMemoryLimit
 		}
 		return se
@@ -630,4 +657,8 @@ var debugAfterCall func(memBytes, limitBytes uint64)
 func jsString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func newModCfg() wazero.ModuleConfig {
+	return wazero.NewModuleConfig().WithName("").WithStartFunctions()
 }

@@ -1,8 +1,9 @@
 # 0108 Sandboxed scripts: one JavaScript runtime for the server and the form
 
 Status: proposed (1 Dec 2026). Accepted only after the spike in §9 meets its targets. The spike ran on 1 Dec 2026
-and missed them (`0108-spike-report.md`); the amendment it supports is under "Amendment from the spike" and awaits a
-decision.
+and missed them (`0108-spike-report.md`). The owner decided on 1 Dec 2026: A1 (a custom quickjs-ng build) is accepted
+as a prerequisite for #364, and A6 takes the `rk.tz()` route. The contract becomes accepted when the custom build
+re-runs §9 and meets it.
 
 - **Owner of the change:** rangka-os (`.rk` validator and its Python twin, a script runtime package, engine hooks,
   REST, tick, web app form).
@@ -224,7 +225,15 @@ The spike is a throwaway branch with QuickJS-WASM under wazero, three host funct
 If QuickJS-WASM misses the targets, the spike reports by how much. The fallback is decided by amending this
 contract, not inside #364.
 
-## Amendment from the spike (proposed, awaiting decision)
+## Amendment from the spike
+
+**Decided by the owner (1 Dec 2026):**
+- **A1 accepted.** A custom quickjs-ng WASI build is a prerequisite for #364.
+- **A6: `rk.tz()`.** The engine stays on UTC and scripts get the org's zone from one host call.
+- **Not adopted for now:** `script_limit {kind: wall}`, the `reads:` manifest key, the form warm-up call, and a
+  16 MB memory maximum declared in the browser `.wasm`. They stay below as notes and may come back with #364 or #365.
+
+The rest of this section records the evidence and the reasoning; A2–A5 and A7 stand as written.
 
 Every item below is a **proposal for the owner to accept, change or reject**. None of it is decided. The evidence is
 in `0108-spike-report.md` (i5-6500, 4 cores, Go 1.27.4, wazero v1.12.0, Chromium 148, the prebuilt `qjs.wasm` from
@@ -349,7 +358,7 @@ covered in A3, A4 and A5.
 - **Finding.** The module gets no environment, so `new Date().getHours()`, `toString()`, `getTimezoneOffset()` and
   `toLocaleString()` give UTC on both sides, even when the server and the browser run in Asia/Jakarta. Server and
   form agree, but a script that reads hours or "today" gets a UTC answer.
-- **Proposal, not decided.** Keep the engine on UTC, which keeps server and form identical, and add one host call:
+- **Decided (1 Dec 2026).** Keep the engine on UTC, which keeps server and form identical, and add one host call:
   - `rk.tz()` returns `{name, offset_minutes}` for the org's zone (not the browser's), fixed at the start of the run
     so replays agree. Scripts that need a local date shift by `offset_minutes`;
   - date fields arrive as ISO strings (`"2026-12-01"`), so comparing two dates, like the §2 example, needs no zone at

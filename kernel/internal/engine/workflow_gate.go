@@ -8,8 +8,9 @@ import (
 // The save gates of a model with a workflow (contract 0107 §2, §4): the workflow field changes only through a
 // transition, and the record's current state narrows who may save it and which fields a save may change.
 
-// workflowOwner is the editable_by and roles entry that means the record's creator (created_by), not a member role.
-const workflowOwner = "owner"
+// workflowCreator is the editable_by and roles entry that means the record's creator (created_by). Every other
+// entry is a member role, owner included: a workflow narrows the organisation's owner like anyone it names.
+const workflowCreator = "creator"
 
 // stateFieldLocked is the 422 for a write of the workflow field outside a transition.
 func stateFieldLocked(m *meta.Model) error {
@@ -158,10 +159,10 @@ func (o *op) personSave() bool {
 	return !o.actor.System && o.hook == "" && !o.inFlow
 }
 
-// holdsStateRole reports whether the caller holds one of roles; owner means the record's creator.
+// holdsStateRole reports whether the caller holds one of roles; creator means the record's creator.
 func (o *op) holdsStateRole(roles []string, rec store.Record) bool {
 	for _, r := range roles {
-		if r == workflowOwner {
+		if r == workflowCreator {
 			if c := str(rec["created_by"]); c != "" && c == o.actor.ID {
 				return true
 			}

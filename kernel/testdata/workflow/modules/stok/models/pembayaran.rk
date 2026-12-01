@@ -20,13 +20,13 @@ workflow:
   field: state
   initial: draft
   states:
-    - {name: draft, label: Draft, docstatus: 0, editable_by: [owner, staff]}
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, staff]}
     - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [checker], editable: [catatan_periksa]}
     - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
     - {name: dibayar, label: Dibayar, docstatus: 1}
     - {name: batal, label: Batal, docstatus: 2}
   transitions:
-    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [owner, staff]}
+    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [creator, staff]}
     - {name: tolak, label: Tolak, from: [diperiksa], to: draft, roles: [checker], fields: [alasan_tolak], require: [alasan_tolak]}
     - name: setujui
       label: Setujui

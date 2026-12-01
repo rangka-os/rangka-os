@@ -43,13 +43,13 @@ workflow:
   field: state
   initial: draft
   states:
-    - {name: draft, label: Draft, docstatus: 0, editable_by: [owner, staff]}
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, staff]}
     - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [checker], editable: [catatan_periksa]}
     - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
     - {name: dibayar, label: Dibayar, docstatus: 1}
     - {name: batal, label: Batal, docstatus: 2}
   transitions:
-    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [owner, staff]}
+    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [creator, staff]}
     - {name: tolak, label: Tolak, from: [diperiksa], to: draft, roles: [checker], fields: [alasan_tolak], require: [alasan_tolak]}
     - name: setujui
       label: Setujui
@@ -67,13 +67,16 @@ type wfFixture struct {
 	ctx              context.Context
 	staff, checker   Actor
 	manager, creator Actor
+	owner            Actor // the organisation's owner role: unrestricted by grants, narrowed by a workflow
 }
 
-func setupWorkflow(t *testing.T) *wfFixture {
+func setupWorkflow(t *testing.T) *wfFixture { return setupWorkflowModel(t, wfModel) }
+
+func setupWorkflowModel(t *testing.T, model string) *wfFixture {
 	t.Helper()
 	dir := writeUnitApp(t, map[string]string{
 		"keu/app.rk":               unitHead + "app.json\nname: keu\nversion: 1.0.0\ntitle: {id: Keuangan}\n",
-		"keu/models/pembayaran.rk": wfModel,
+		"keu/models/pembayaran.rk": model,
 	})
 	reg, rep := meta.Validate(dir, "", nil, schema.Embedded())
 	if rep.Errors() > 0 {
@@ -95,7 +98,7 @@ func setupWorkflow(t *testing.T) *wfFixture {
 		return Actor{Org: "wf", ID: id, UserName: id, Roles: roles, Human: true}
 	}
 	return &wfFixture{e: e, ctx: ctx, staff: actor("staf@wf.test", "staff"), checker: actor("cek@wf.test", "checker"),
-		manager: actor("mgr@wf.test", "manager"), creator: actor("buat@wf.test", "manager")}
+		manager: actor("mgr@wf.test", "manager"), creator: actor("buat@wf.test", "manager"), owner: actor("pemilik@wf.test", "owner")}
 }
 
 // create makes a draft as a and returns its name.
@@ -198,7 +201,7 @@ func TestStateFieldLockedEverywhere(t *testing.T) {
 func TestStateLockedEditableBy(t *testing.T) {
 	f := setupWorkflow(t)
 	name := f.create(t, f.staff, map[string]any{"total": 100})
-	// draft: editable_by [owner, staff]; owner is the record's creator
+	// draft: editable_by [creator, staff]; creator is whoever created the record
 	if _, err := f.e.Update(f.ctx, f.staff, "pembayaran", name, map[string]any{"catatan": "a"}); err != nil {
 		t.Fatalf("staff in draft: %v", err)
 	}
@@ -206,7 +209,7 @@ func TestStateLockedEditableBy(t *testing.T) {
 	wantWfStatus(t, err, 403, "state_locked")
 	mine := f.create(t, f.creator, map[string]any{"total": 100})
 	if _, err := f.e.Update(f.ctx, f.creator, "pembayaran", mine, map[string]any{"catatan": "c"}); err != nil {
-		t.Fatalf("the creator (owner) in draft: %v", err)
+		t.Fatalf("the creator in draft: %v", err)
 	}
 	_, err = f.e.Update(f.ctx, f.manager, "pembayaran", mine, map[string]any{"catatan": "d"})
 	wantWfStatus(t, err, 403, "state_locked")
@@ -273,4 +276,37 @@ func TestSubmittedEditableRuntimeMoneyCheck(t *testing.T) {
 	f.e.Reg().Model("pembayaran").Field("tgl_rencana_bayar").Raw["money"] = true
 	_, err := f.e.Update(f.ctx, f.manager, "pembayaran", name, map[string]any{"tgl_rencana_bayar": "2026-12-20"})
 	wantWfStatus(t, err, 409, "immutable")
+}
+
+// creator is the workflow's pseudo-role for whoever created the record; owner is the organisation's owner role,
+// which a workflow narrows like any other (contract 0107 §1).
+func TestStateLockedOrgOwner(t *testing.T) {
+	f := setupWorkflow(t)
+	name := f.create(t, f.staff, map[string]any{"total": 100})
+	// draft lists [creator, staff]: an owner who did not create the record is refused
+	_, err := f.e.Update(f.ctx, f.owner, "pembayaran", name, map[string]any{"catatan": "a"})
+	wantWfStatus(t, err, 403, "state_locked")
+	// an owner who created it passes as creator
+	own := f.create(t, f.owner, map[string]any{"total": 100})
+	if _, err := f.e.Update(f.ctx, f.owner, "pembayaran", own, map[string]any{"catatan": "b"}); err != nil {
+		t.Fatalf("the owner as creator in draft: %v", err)
+	}
+	// diperiksa lists [checker]: the owner is refused, creator or not
+	f.force(t, own, "diperiksa", 0)
+	_, err = f.e.Update(f.ctx, f.owner, "pembayaran", own, map[string]any{"catatan_periksa": "c"})
+	se := wantWfStatus(t, err, 403, "state_locked")
+	if se.Detail["state"] != "diperiksa" {
+		t.Fatalf("detail = %v", se.Detail)
+	}
+
+	// a draft that lists owner lets the org owner save a record someone else created
+	g := setupWorkflowModel(t, strings.Replace(wfModel, "editable_by: [creator, staff]}", "editable_by: [owner, staff]}", 1))
+	other := g.create(t, g.staff, map[string]any{"total": 100})
+	if _, err := g.e.Update(g.ctx, g.owner, "pembayaran", other, map[string]any{"catatan": "d"}); err != nil {
+		t.Fatalf("owner listed in draft: %v", err)
+	}
+	// and owner no longer means the creator: a manager who created the record is refused there
+	mine := g.create(t, g.creator, map[string]any{"total": 100})
+	_, err = g.e.Update(g.ctx, g.creator, "pembayaran", mine, map[string]any{"catatan": "e"})
+	wantWfStatus(t, err, 403, "state_locked")
 }

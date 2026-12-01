@@ -181,7 +181,11 @@ type stateKey struct{}
 type callState struct {
 	host  Host
 	nowNs uint64
-	ctxp  uint64 // JSContext*
+	// oom is set when glue code (not QuickJS) could not malloc. A host-function
+	// panic reaches Call wrapped by wazero, so errors.Is(err, errOOM) cannot be
+	// relied on; the flag can.
+	oom  bool
+	ctxp uint64 // JSContext*
 }
 
 func stateOf(ctx context.Context) *callState { return ctx.Value(stateKey{}).(*callState) }
@@ -268,6 +272,9 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 		}
 		p, err := cString(ctx, m, string(b))
 		if err != nil {
+			if errors.Is(err, errOOM) {
+				stateOf(ctx).oom = true
+			}
 			panic(err)
 		}
 		val, err := callExport(ctx, m, "QJS_NewString", ctxp, p)
@@ -425,7 +432,12 @@ func (r *Runtime) Call(ctx context.Context, src, fn string, arg any, h Host, l L
 	if err != nil {
 		return nil, fmt.Errorf("instantiate: %w", err)
 	}
-	defer mod.Close(context.Background())
+	defer func() {
+		if debugAfterCall != nil {
+			debugAfterCall(uint64(mod.Memory().Size()), e.limit)
+		}
+		mod.Close(context.Background())
+	}()
 	in := &instance{mod: mod}
 
 	qrt, err := in.call(ctx, "New_QJS", 0, 0, 0, 0)
@@ -528,8 +540,9 @@ func (in *instance) exception(ctx context.Context, e *engine) *ScriptError {
 }
 
 func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, src, fn, argJSON string) (any, error) {
+	st := stateOf(parent)
 	fail := func(err error) error {
-		if errors.Is(err, errOOM) {
+		if errors.Is(err, errOOM) || st.oom {
 			return ErrMemoryLimit
 		}
 		var ee *sys.ExitError
@@ -566,7 +579,7 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 		if cpuCtx.Err() != nil && parent.Err() == nil {
 			return ErrCPULimit
 		}
-		if strings.Contains(se.Message, "out of memory") {
+		if st.oom || strings.Contains(se.Message, "out of memory") {
 			return ErrMemoryLimit
 		}
 		return se
@@ -582,7 +595,7 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 	driver := `(function () {
   const f = globalThis[` + strconv.Quote(fn) + `];
   if (typeof f !== "function") throw new TypeError(` + strconv.Quote(fn+" is not defined") + `);
-  const r = f(` + argJSON + `, {});
+  const r = f(JSON.parse(` + jsString(argJSON) + `), {});
   return r === undefined ? undefined : JSON.stringify(r);
 })()`
 	v, err = in.eval(cpuCtx, driver, "<driver>")
@@ -606,4 +619,15 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 		return nil, fmt.Errorf("result is not JSON: %w", err)
 	}
 	return out, nil
+}
+
+// debugAfterCall, when set (tests only), sees the instance's memory size and
+// limit just before the instance is closed.
+var debugAfterCall func(memBytes, limitBytes uint64)
+
+// jsString quotes s as a JS string literal. JSON string syntax is valid JS
+// (ES2019 allows U+2028/U+2029 in literals).
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

@@ -95,6 +95,13 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 		}
 	}
 
+	// the transitioned event puts from, to and transition on top of the record's fields (contract 0107 §5)
+	for i, fv := range asList(m.Raw["fields"]) {
+		if n := pyStr(asMap(fv)["name"]); n == "from" || n == "to" || n == "transition" {
+			add("warn", p, fmt.Sprintf("fields/%d/name", i), "workflow_event_shadow", fmt.Sprintf(`field "%s" is hidden in the transitioned event by event.%s (the transition's); flows read the field as event.record.%s (contract 0107 §5)`, n, n, n))
+		}
+	}
+
 	hasSubmitApproval := false
 	for _, av := range asList(m.Raw["approvals"]) {
 		if pyStr(asMap(av)["on"]) == "submit" {

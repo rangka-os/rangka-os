@@ -187,6 +187,12 @@ def check_workflow(rep, p, m, fields, visible=None):
         if d.strip("'\"") != initial:
             rep.add("error", p, "workflow/field", "workflow_field_default", f'"{fn}" has default {d}; a new record starts in initial "{initial}", so drop the default or make it \'{initial}\'')
 
+    # the transitioned event puts from, to and transition on top of the record's fields (contract 0107 §5)
+    for i, fd in enumerate(m.get("fields", [])):
+        n = pystr(fd.get("name")) if isinstance(fd, dict) else ""
+        if n in ("from", "to", "transition"):
+            rep.add("warn", p, f"fields/{i}/name", "workflow_event_shadow", f'field "{n}" is hidden in the transitioned event by event.{n} (the transition\'s); flows read the field as event.record.{n} (contract 0107 §5)')
+
     has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
     seen = set()
     nxt = {}

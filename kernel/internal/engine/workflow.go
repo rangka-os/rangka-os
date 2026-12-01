@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -113,13 +114,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	if !slices.Contains(t.From, from) {
 		return nil, o.stateChanged(m, from)
 	}
-	fromDS, toDS := int64(0), int64(0)
-	if m.IsSubmittable {
-		fromDS = toInt(cur["docstatus"])
-		if st := m.WorkflowState(t.To); st != nil {
-			toDS = int64(st.Docstatus)
-		}
-	}
+	fromDS, toDS := transitionDocstatus(m, cur, t)
 	// 3. the caller: the model's grants decide first (a workflow only narrows), then the transition's roles
 	if !bySystem {
 		if err := o.transitionGrants(m, cur, fromDS, toDS); err != nil {
@@ -137,6 +132,11 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	// 5. require and if, on the record with the values and the new state
 	probe := cloneRecord(next)
 	o.prepare(m, probe, false)
+	if !bySystem && len(values) > 0 {
+		if err := o.transitionWriteAfter(m, probe, from); err != nil {
+			return nil, err
+		}
+	}
 	if err := o.transitionCondition(m, probe, t); err != nil {
 		return nil, err
 	}
@@ -226,21 +226,41 @@ func (o *op) transitionReadable(m *meta.Model, cur store.Record) error {
 // transitionGrants checks a person's grants for a transition (§3 step 3): write on the stored record for every
 // transition, submit for one entering a docstatus 1 state, cancel for one entering docstatus 2 (403
 // permission_denied). The plan read-only check of a write comes with them.
+//
+// Each grant comes with its row scope check as the plain verb makes it (update, submit, cancel): every filled scope
+// field in the caller's scope (RowScope.Writable), not the read rule's any one.
 func (o *op) transitionGrants(m *meta.Model, cur store.Record, fromDS, toDS int64) error {
 	out := o.e.Output(m, copyRecord(cur))
-	actions := []string{"write"}
+	type check struct{ grant, guard string }
+	checks := []check{{"write", "update"}}
 	switch {
 	case fromDS == 0 && toDS == 1:
-		actions = append(actions, "submit")
+		checks = append(checks, check{"submit", "submit"})
 	case fromDS == 1 && toDS == 2:
-		actions = append(actions, "cancel")
+		checks = append(checks, check{"cancel", "cancel"})
 	}
-	for _, a := range actions {
-		if err := o.authorize(m, a, out); err != nil {
+	for _, c := range checks {
+		if err := o.authorize(m, c.grant, out); err != nil {
+			return err
+		}
+		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, c.guard); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// transitionWriteAfter checks a person's write grant and write row scope on the record with the transition's values
+// applied (rec, prepared), as a save checks the patched record: values may not hand the record outside them. The
+// workflow field is checked at the state the record leaves (from), so a grant such as if: state == 'draft' does not
+// refuse every transition out of draft.
+func (o *op) transitionWriteAfter(m *meta.Model, rec store.Record, from string) error {
+	chk := copyRecord(rec)
+	chk[m.Workflow.Field] = from
+	if err := o.authorize(m, "write", o.e.Output(m, copyRecord(chk))); err != nil {
+		return err
+	}
+	return o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, chk, "update")
 }
 
 // transitionRequired is the 409 of a plain submit or cancel of a document whose model has a workflow (§2): it would
@@ -358,6 +378,13 @@ func (o *op) transitionNarrow(m *meta.Model, cur, set store.Record) (store.Recor
 		changed[k] = true
 	}
 	o.recomputeDependents(m, rec, changed)
+	// a computed money or stock field that follows the state or a value may not move on a submitted document (§4)
+	st := m.WorkflowState(str(cur[m.Workflow.Field]))
+	for n := range meta.WorkflowSensitiveIn(m, o.registry().Model) {
+		if f := m.Field(n); f != nil && st != nil && f.Type != "table" && !bytes.Equal(encodeValue(f, cur[n]), encodeValue(f, rec[n])) {
+			return nil, o.immutableField(m, st, f)
+		}
+	}
 	name := str(cur["name"])
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
@@ -421,6 +448,11 @@ func (e *Engine) Transitions(ctx context.Context, a Actor, model, name string) (
 			if !slices.Contains(t.From, state) || o.transitionCaller(t, cur, bySystem) != nil || !o.transitionIf(m, cur, t) {
 				continue
 			}
+			if !bySystem {
+				if fromDS, toDS := transitionDocstatus(m, cur, t); o.transitionGrants(m, cur, fromDS, toDS) != nil {
+					continue
+				}
+			}
 			out = append(out, AvailableTransition{Name: t.Name, Label: transitionLabel(t), To: t.To,
 				Fields: nonNil(t.Fields), Require: nonNil(t.Require), Held: o.transitionWillHold(m, cur, t), Primary: t.Primary})
 		}
@@ -442,6 +474,18 @@ func (o *op) transitionWillHold(m *meta.Model, rec store.Record, t *meta.Transit
 	}
 	v, err := o.scope(m, rec).eval(t.Approve.When)
 	return err != nil || cel.Truthy(v)
+}
+
+// transitionDocstatus is the docstatus t leaves (the record's) and enters (its to state's); 0 and 0 on a model that
+// is not submittable.
+func transitionDocstatus(m *meta.Model, cur store.Record, t *meta.Transition) (from, to int64) {
+	if !m.IsSubmittable {
+		return 0, 0
+	}
+	if st := m.WorkflowState(t.To); st != nil {
+		to = int64(st.Docstatus)
+	}
+	return toInt(cur["docstatus"]), to
 }
 
 func transitionLabel(t *meta.Transition) string {

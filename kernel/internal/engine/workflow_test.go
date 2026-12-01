@@ -513,7 +513,13 @@ func TestTransitionNeedsGrants(t *testing.T) {
 		t.Fatalf("stored = %v", got)
 	}
 
+	if list, err := f.e.Transitions(f.ctx, penyetuju, "pembayaran", name); err != nil || len(list) != 0 {
+		t.Fatalf("Transitions without the submit grant: %+v %v", list, err)
+	}
 	approved := str(f.transition(t, f.manager, name, "setujui", nil)["name"])
+	if list, err := f.e.Transitions(f.ctx, f.manager, "pembayaran", approved); err != nil || len(list) != 0 {
+		t.Fatalf("Transitions without the cancel grant: %+v %v", list, err)
+	}
 	_, err = f.e.Transition(f.ctx, f.manager, "pembayaran", approved, "batalkan", nil) // manager has no cancel grant
 	wantDenied(err, "cancel")
 	// Go code is exempt: an auto transition from a hook needs no grant
@@ -544,5 +550,142 @@ func TestPlainVerbsNeedTransition(t *testing.T) {
 	wantWfStatus(t, err, 409, "transition_required")
 	if got := f.get(t, approved); got["state"] != "disetujui" || toInt(got["docstatus"]) != 1 {
 		t.Fatalf("stored = %v", got)
+	}
+}
+
+// Review fix 1: a transition needs the record in the caller's write row scope (every filled scope field), on the
+// stored record and with the values applied, like a save, a submit and a cancel. A Braga→Dago style record the caller
+// can read (one field in scope) cannot be moved by them.
+func TestTransitionWriteRowScope(t *testing.T) {
+	model := strings.NewReplacer(
+		"  - {name: outlet, type: data, label: {id: Outlet}}\n", "  - {name: outlet, type: data, label: {id: Outlet}}\n  - {name: tujuan, type: data, label: {id: Tujuan}}\n",
+		"  - {role: outlet_staff, read: true, create: true, write: true}\n", "  - {role: outlet_staff, read: true, create: true, write: true}\n  - {role: transfer_staff, read: true, write: true, submit: true, cancel: true}\n",
+	).Replace(wfModel)
+	f := setupWorkflowFiles(t, model, map[string]string{
+		"keu/roles/transfer_staff.rk": unitHead + "role.json\nname: transfer_staff\nlabel: {id: Staf transfer}\nscope: {field: [outlet, tujuan], from: user.outlets}\n",
+	}, func(r *meta.Registry) {
+		r.Models["pembayaran"].Workflow.Transition("tolak").Fields = []string{"alasan_tolak", "outlet"}
+	})
+	ts := Actor{Org: "wf", ID: "ts@wf.test", UserName: "ts@wf.test", Roles: []string{"transfer_staff", "staff", "checker", "manager"}, Outlets: []string{"A"}, Human: true}
+	wantDenied := func(err error) {
+		t.Helper()
+		var pe *PermissionError
+		if !errors.As(err, &pe) {
+			t.Fatalf("want permission_denied, got %v", err)
+		}
+	}
+	cross := f.create(t, f.staff, map[string]any{"total": 100, "outlet": "B", "tujuan": "A"})
+	if _, err := f.e.Get(f.ctx, ts, "pembayaran", cross); err != nil {
+		t.Fatalf("the caller must read the record: %v", err)
+	}
+	_, err := f.e.Transition(f.ctx, ts, "pembayaran", cross, "ajukan", nil)
+	wantDenied(err)
+	f.transition(t, f.staff, cross, "ajukan", nil)
+	_, err = f.e.Transition(f.ctx, ts, "pembayaran", cross, "setujui", nil)
+	wantDenied(err)
+	approved := str(f.transition(t, f.manager, cross, "setujui", nil)["name"])
+	_, err = f.e.Transition(f.ctx, ts, "pembayaran", approved, "batalkan", nil)
+	wantDenied(err)
+	if got := f.get(t, approved); got["state"] != "disetujui" {
+		t.Fatalf("state = %v", got["state"])
+	}
+
+	// inside the scope it runs; values that hand the record out of the scope are refused
+	own := f.create(t, f.staff, map[string]any{"total": 100, "outlet": "A", "tujuan": "A"})
+	f.transition(t, ts, own, "ajukan", nil)
+	_, err = f.e.Transition(f.ctx, ts, "pembayaran", own, "tolak", map[string]any{"alasan_tolak": "x", "outlet": "B"})
+	wantDenied(err)
+	if got := f.get(t, own); got["state"] != "diperiksa" || got["outlet"] != "A" {
+		t.Fatalf("stored = %v", got)
+	}
+}
+
+// Review fix 2: the write grant's if: holds on the record with the values applied too (the state kept at the one the
+// record leaves, so a grant on that state does not refuse every transition out of it).
+func TestTransitionWriteGrantIfAfterValues(t *testing.T) {
+	model := strings.Replace(wfModel, "{role: checker, read: true, create: true, write: true}",
+		`{role: checker, read: true, create: true, write: true, if: "state == 'diperiksa' && alasan_tolak != 'rahasia'"}`, 1)
+	f := setupWorkflowModel(t, model)
+	ok := f.diperiksa(t, 100)
+	if rec := f.transition(t, f.checker, ok, "tolak", map[string]any{"alasan_tolak": "kurang"}); rec["state"] != "draft" {
+		t.Fatalf("record = %v", rec)
+	}
+	refused := f.diperiksa(t, 100)
+	_, err := f.e.Transition(f.ctx, f.checker, "pembayaran", refused, "tolak", map[string]any{"alasan_tolak": "rahasia"})
+	var pe *PermissionError
+	if !errors.As(err, &pe) || pe.Action != "write" {
+		t.Fatalf("want permission_denied write, got %v", err)
+	}
+	if got := f.get(t, refused); got["state"] != "diperiksa" {
+		t.Fatalf("state = %v", got["state"])
+	}
+}
+
+// Review fix 3: the 1 → 1 write refuses a money field its recompute would change (a compute reading the state).
+func TestTransitionNarrowRecomputeMoney(t *testing.T) {
+	model := strings.Replace(wfModel, "  - {name: catatan, type: text, label: {id: Catatan}}\n",
+		"  - {name: catatan, type: text, label: {id: Catatan}}\n  - {name: sisa, type: currency, label: {id: Sisa}, compute: \"state == 'dibayar' ? 0.0 : total\"}\n", 1)
+	f := setupWorkflowModel(t, model)
+	name := str(f.transition(t, f.manager, f.diperiksa(t, 100), "setujui", nil)["name"])
+	err := f.hook(Actor{Org: "wf", ID: "system", System: true}, func(h *HookCtx) error {
+		_, err := h.Transition("pembayaran", name, "lunas", nil)
+		return err
+	})
+	wantWfStatus(t, err, 409, "immutable")
+	if got := f.get(t, name); got["state"] != "disetujui" || toInt(got["sisa"]) != 100 {
+		t.Fatalf("stored = %v", got)
+	}
+}
+
+// Review fix 6: two setujui at once submit once. The loser waits on the row lock, then finds the draft renamed (404)
+// or the state moved (409).
+func TestTransitionConcurrentSubmitOneWins(t *testing.T) {
+	f, seen := hookFixture(t)
+	name := f.diperiksa(t, 100)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = f.e.Transition(f.ctx, f.manager, "pembayaran", name, "setujui", nil)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		var se *StatusError
+		switch {
+		case err == nil:
+			ok++
+		case errors.As(err, &se) && (se.Code == "state_changed" || se.Code == "not_found"):
+		default:
+			t.Fatalf("loser: %v", err)
+		}
+	}
+	if ok != 1 || len(*seen) != 1 {
+		t.Fatalf("successes = %d, on_submit runs = %v (%v)", ok, *seen, errs)
+	}
+	list, _, err := f.e.List(f.ctx, Actor{Org: "wf", ID: "system", System: true}, "pembayaran", ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted := 0
+	var newName string
+	for _, r := range list {
+		if toInt(r["docstatus"]) == 1 {
+			submitted++
+			newName = str(r["name"])
+		}
+	}
+	if submitted != 1 || len(list) != 1 {
+		t.Fatalf("records = %v", list)
+	}
+	tr := f.transitions(t, newName)
+	if len(tr) != 2 || tr[1].Op != "submitted" {
+		t.Fatalf("history = %+v", tr)
 	}
 }

@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# fields named like the transitioned event's own keys
+name: wf_event_shadow
+label: {id: wf_event_shadow}
+fields:
+  - {name: to, type: data, label: {id: Kepada}}
+  - {name: catatan, type: data, label: {id: Catatan}}
+  - {name: transition, type: data, label: {id: Peralihan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 0}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}

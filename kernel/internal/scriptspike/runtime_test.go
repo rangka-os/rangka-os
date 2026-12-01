@@ -98,6 +98,10 @@ func TestNoEval(t *testing.T) {
 		var se *ScriptError
 		if !errors.As(err, &se) {
 			t.Errorf("%s: want a ScriptError (throw), got %v", expr, err)
+			continue
+		}
+		if !strings.Contains(se.Message, "is not defined") && !strings.Contains(se.Message, "code generation from strings is disabled") {
+			t.Errorf("%s: threw %q, want a ReferenceError or the code-generation refusal", expr, se.Message)
 		}
 	}
 }
@@ -183,10 +187,63 @@ func TestCPULimit(t *testing.T) {
 
 func TestMemoryLimit(t *testing.T) {
 	r := rt(t)
+	var memBytes, limitBytes uint64
+	debugAfterCall = func(mem, limit uint64) { memBytes, limitBytes = mem, limit }
+	defer func() { debugAfterCall = nil }()
+	start := time.Now()
 	_, err := r.Call(context.Background(), `function run() { let a=[]; for(;;) a.push("x".repeat(1e5)); }`, "run", nil, fixtureHost(),
 		Limits{CPU: 5 * time.Second, MemoryMB: 16})
+	t.Logf("err=%v elapsed=%v memory=%d/%d bytes", err, time.Since(start), memBytes, limitBytes)
 	if !errors.Is(err, ErrMemoryLimit) {
 		t.Fatalf("want ErrMemoryLimit, got %v", err)
+	}
+	// A real page-limit cut leaves the instance at the limit: the failing request
+	// is one ~100 KB string, so the grown memory must be within 1 MiB of it.
+	if limitBytes != 16<<20 || memBytes > limitBytes || memBytes < limitBytes-1<<20 {
+		t.Fatalf("memory %d bytes at the cut, want within 1 MiB below the %d-byte limit", memBytes, limitBytes)
+	}
+}
+
+// Math.random is seeded from the WASI clock, which reads Host.Now: the same Now
+// replays the same sequence, a different Now gives a different one.
+func TestRandomSeededByHostNow(t *testing.T) {
+	r := rt(t)
+	src := `function run() { return [Math.random(), Math.random()]; }`
+	call := func(now time.Time) []any {
+		h := fixtureHost()
+		h.Now = now
+		got, err := r.Call(context.Background(), src, "run", nil, h, defaultLimits)
+		if err != nil {
+			t.Fatalf("Call: %v", err)
+		}
+		return got.([]any)
+	}
+	t1 := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	a, b, c := call(t1), call(t1), call(t1.Add(time.Second))
+	t.Logf("same Now: %v %v; other Now: %v", a, b, c)
+	if fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("same Now gave %v then %v", a, b)
+	}
+	if fmt.Sprint(a) == fmt.Sprint(c) {
+		t.Fatalf("different Now gave the same %v", a)
+	}
+}
+
+// The arg reaches the script through JSON.parse, so a "__proto__" key is an own
+// data property, not a prototype assignment.
+func TestArgProtoKeyIsOwnProperty(t *testing.T) {
+	r := rt(t)
+	src := `function run(doc) {
+  return { own: Object.prototype.hasOwnProperty.call(doc, "__proto__"), polluted: doc.polluted === true };
+}`
+	arg := map[string]any{"__proto__": map[string]any{"polluted": true}}
+	got, err := r.Call(context.Background(), src, "run", arg, fixtureHost(), defaultLimits)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	m := got.(map[string]any)
+	if m["own"] != true || m["polluted"] != false {
+		t.Fatalf("got %v, want __proto__ as an own property and no inherited fields", m)
 	}
 }
 

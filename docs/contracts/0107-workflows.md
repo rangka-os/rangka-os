@@ -205,7 +205,7 @@ money field in.
 - MCP adds `rangka_transitions` (read) and `rangka_transition` (write), both with the same checks.
   `rangka_transition` is the first MCP record write, and it is left off the assistant's tool list: like approvals,
   moving a document on is a person's act.
-- A token acts with its member's grants, as for any record write. A scope-limited token (such as `secrets:host`)
+- A token acts with its member's grants, as for any record write. A token whose scopes exclude records (such as `members:write`)
   gets `403 scope_limited`.
 
 ### 7. Web app

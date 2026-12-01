@@ -1831,6 +1831,7 @@ def check_import(rep, V, allmodels, stem, p, d):
 
 def check_transition_step(rep, p, at, tr, allmodels):
     """Contract 0107 §5: a transition: step names a model with a workflow and an auto transition (validate_ext.go transitionStep)."""
+    parens(rep, p, f"{at}/name", tr.get("name"))
     mn = tr.get("model")
     if not isinstance(mn, str) or mn == "":
         return

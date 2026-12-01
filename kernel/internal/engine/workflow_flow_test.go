@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -113,8 +114,54 @@ func TestFlowTransitionToNeedsOne(t *testing.T) {
 		"keu/flows/settle.rk":         settleFlow("{model: pembayaran, name: event.record.against, to: dibayar}"),
 	}, nil)
 	name := f.diperiksa(t, 100) // diperiksa: no auto transition from here to dibayar
-	if err := f.pay(t, name); err == nil {
-		t.Fatal("flow ran without an auto transition from the state")
+	wantWfStatus(t, f.pay(t, name), 400, "bad_request")
+}
+
+func TestFlowTransitionToAmbiguous(t *testing.T) {
+	model := strings.Replace(wfModel, "    - {name: batalkan,",
+		"    - {name: lunas_lain, label: Lunas lain, from: [disetujui], to: dibayar, auto: true}\n    - {name: batalkan,", 1)
+	f := setupWorkflowFiles(t, model, map[string]string{
+		"keu/models/payment_entry.rk": payEntryModel,
+		"keu/flows/settle.rk":         settleFlow("{model: pembayaran, name: event.record.against, to: dibayar}"),
+	}, nil)
+	name := f.approved(t)
+	wantWfStatus(t, f.pay(t, name), 400, "bad_request")
+	if got := f.get(t, name); got["state"] != "disetujui" {
+		t.Fatalf("state = %v", got["state"])
+	}
+}
+
+func TestFlowTransitionHeld(t *testing.T) {
+	model := strings.Replace(wfModel, "to: dibayar, auto: true}", "to: dibayar, auto: true, approve: {when: \"total > 0\", approvers: [direktur]}}", 1)
+	f := setupWorkflowFiles(t, model, map[string]string{
+		"keu/models/payment_entry.rk": payEntryModel,
+		"keu/models/wf_log.rk":        wfLogModel,
+		"keu/flows/settle.rk": unitHead + `flow.json
+name: settle
+label: {id: Lunasi}
+on: payment_entry.submitted
+steps:
+  - transition: {model: pembayaran, name: event.record.against, to: dibayar}
+  - {create: wf_log, set: {ke: "'sesudah'"}}
+`,
+	}, nil)
+	name := f.approved(t)
+	if err := f.pay(t, name); err != nil {
+		t.Fatalf("the submit must succeed while the transition is held: %v", err)
+	}
+	if got := f.get(t, name); got["state"] != "disetujui" {
+		t.Fatalf("state = %v, want disetujui", got["state"])
+	}
+	sys := Actor{Org: "wf", ID: "system", System: true}
+	held, _, err := f.e.ListApprovals(f.ctx, sys, store.ApprovalFilter{State: "pending", Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0].Args["system"] != true {
+		t.Fatalf("pending = %+v, want one with system=true", held)
+	}
+	if n := len(f.logs(t)); n != 1 {
+		t.Fatalf("step after the transition ran %d times, want 1", n)
 	}
 }
 

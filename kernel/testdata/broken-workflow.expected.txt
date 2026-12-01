@@ -37,5 +37,6 @@
 ../modules/jual/flows/wf_step_bad.rk:7:72  error  workflow_step_unknown  steps/1/transition/transition  "tidak_ada" is not a transition of wf_flow_target
 ../modules/jual/flows/wf_step_bad.rk:8:64  error  workflow_step_unknown  steps/2/transition/to  no auto transition of wf_flow_target goes to "a"
 ../modules/jual/flows/wf_step_bad.rk:9:61  error  workflow_step_unknown  steps/3/transition/to  no auto transition of wf_no_actor goes to "c"
+../modules/jual/flows/wf_step_bad.rk:12:48  error  cel_syntax  steps/6/transition/name  unbalanced parentheses in `event.name)`
 
-35 error(s), 4 warning(s)
+36 error(s), 4 warning(s)

@@ -10,6 +10,7 @@ fields:
   - name: state
     type: select
     label: {id: Tahap}
+    default: "'draft'"
     options:
       - {value: draft, label: {id: Draft}}
       - {value: diperiksa, label: {id: Diperiksa}}

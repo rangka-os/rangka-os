@@ -62,7 +62,7 @@ func TestWorkflowBroken(t *testing.T) {
 	}
 	for _, code := range []string{"workflow_field_not_select", "workflow_options_mismatch", "workflow_initial", "workflow_unreachable",
 		"workflow_unknown_state", "workflow_unknown_field", "workflow_require_not_in_fields", "workflow_backward", "workflow_draft_cancel",
-		"workflow_not_submittable", "workflow_no_actor", "workflow_duplicate", "workflow_migrate", "workflow_approval_overlap", "workflow_sensitive"} {
+		"workflow_not_submittable", "workflow_no_actor", "workflow_duplicate", "workflow_migrate", "workflow_approval_overlap", "workflow_sensitive", "workflow_field_default"} {
 		if !seen[code] {
 			t.Errorf("%s never raised", code)
 		}

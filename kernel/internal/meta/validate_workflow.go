@@ -87,6 +87,13 @@ func validateWorkflow(add func(level, path, where, code, msg string), p string, 
 	} else if ds != 0 {
 		add("error", p, "workflow/initial", "workflow_initial", fmt.Sprintf(`initial "%s" has docstatus %d; a new record starts as a draft (docstatus 0)`, initial, ds))
 	}
+	// a new record starts in initial whatever a default says (the engine fills initial first): a default that names
+	// another state would only mislead
+	if f, ok := fields[fn]; ok && pyStr(f["type"]) == "select" && f["default"] != nil {
+		if d := pyStr(f["default"]); strings.Trim(d, `'"`) != initial {
+			add("error", p, "workflow/field", "workflow_field_default", fmt.Sprintf(`"%s" has default %s; a new record starts in initial "%s", so drop the default or make it '%s'`, fn, d, initial, initial))
+		}
+	}
 
 	hasSubmitApproval := false
 	for _, av := range asList(m.Raw["approvals"]) {

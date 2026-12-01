@@ -7,6 +7,7 @@
 ../modules/jual/models/wf_duplicate.rk:24:14  error  workflow_duplicate  workflow/states/3/name  state "b" is declared twice
 ../modules/jual/models/wf_duplicate.rk:28:14  error  workflow_duplicate  workflow/transitions/2/name  transition "ke_b" is declared twice
 ../modules/jual/models/wf_field_data.rk:11:10  error  workflow_field_not_select  workflow/field  "state" is a data field; the workflow field must be a select
+../modules/jual/models/wf_field_default.rk:16:10  error  workflow_field_default  workflow/field  "state" has default 'b'; a new record starts in initial "a", so drop the default or make it 'a'
 ../modules/jual/models/wf_initial_submitted.rk:18:12  error  workflow_initial  workflow/initial  initial "b" has docstatus 1; a new record starts as a draft (docstatus 0)
 ../modules/jual/models/wf_initial_submitted.rk:20:14  error  workflow_unreachable  workflow/states/0/name  state "a" cannot be reached from "b"
 ../modules/jual/models/wf_initial_unknown.rk:18:12  error  workflow_initial  workflow/initial  initial "z" is not a state
@@ -31,4 +32,4 @@
 ../modules/jual/models/wf_unknown_state.rk:26:29  error  workflow_unknown_state  workflow/transitions/2/from/0  "q" is not a state of this workflow
 ../modules/jual/models/wf_unreachable.rk:22:14  error  workflow_unreachable  workflow/states/2/name  state "c" cannot be reached from "a"
 
-30 error(s), 2 warning(s)
+31 error(s), 2 warning(s)

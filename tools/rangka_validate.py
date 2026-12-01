@@ -181,6 +181,11 @@ def check_workflow(rep, p, m, fields, visible=None):
         rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" is not a state')
     elif by_name[initial] != 0:
         rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" has docstatus {by_name[initial]}; a new record starts as a draft (docstatus 0)')
+    # a new record starts in initial whatever a default says (the engine fills initial first)
+    if fn in fields and pystr(fields[fn].get("type")) == "select" and fields[fn].get("default") is not None:
+        d = pystr(fields[fn].get("default"))
+        if d.strip("'\"") != initial:
+            rep.add("error", p, "workflow/field", "workflow_field_default", f'"{fn}" has default {d}; a new record starts in initial "{initial}", so drop the default or make it \'{initial}\'')
 
     has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
     seen = set()

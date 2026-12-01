@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -26,9 +27,12 @@ fields:
   - {name: catatan_internal, type: text, label: {id: Catatan internal}, hidden_for: [checker]}
   - {name: tgl_rencana_bayar, type: date, label: {id: Tanggal rencana bayar}}
   - {name: alasan_tolak, type: text, label: {id: Alasan tolak}}
+  - {name: outlet, type: data, label: {id: Outlet}}
+  - {name: terbayar, type: data, label: {id: Terbayar}, read_only: true}
   - name: state
     type: select
     label: {id: Tahap}
+    hidden_for: [auditor]
     options:
       - {value: draft, label: {id: Draft}}
       - {value: diperiksa, label: {id: Diperiksa}}
@@ -39,6 +43,9 @@ permissions:
   - {role: staff, read: true, create: true, write: true}
   - {role: checker, read: true, create: true, write: true}
   - {role: manager, read: true, create: true, write: true, submit: true, cancel: true}
+  - {role: viewer, read: true}
+  - {role: auditor, read: true, create: true, write: true}
+  - {role: outlet_staff, read: true, create: true, write: true}
 workflow:
   field: state
   initial: draft
@@ -75,8 +82,9 @@ func setupWorkflow(t *testing.T) *wfFixture { return setupWorkflowModel(t, wfMod
 func setupWorkflowModel(t *testing.T, model string) *wfFixture {
 	t.Helper()
 	dir := writeUnitApp(t, map[string]string{
-		"keu/app.rk":               unitHead + "app.json\nname: keu\nversion: 1.0.0\ntitle: {id: Keuangan}\n",
-		"keu/models/pembayaran.rk": model,
+		"keu/app.rk":                unitHead + "app.json\nname: keu\nversion: 1.0.0\ntitle: {id: Keuangan}\n",
+		"keu/models/pembayaran.rk":  model,
+		"keu/roles/outlet_staff.rk": unitHead + "role.json\nname: outlet_staff\nlabel: {id: Staf outlet}\nscope: {field: outlet, from: user.outlets}\n",
 	})
 	reg, rep := meta.Validate(dir, "", nil, schema.Embedded())
 	if rep.Errors() > 0 {
@@ -309,4 +317,86 @@ func TestStateLockedOrgOwner(t *testing.T) {
 	mine := g.create(t, g.creator, map[string]any{"total": 100})
 	_, err = g.e.Update(g.ctx, g.creator, "pembayaran", mine, map[string]any{"catatan": "e"})
 	wantWfStatus(t, err, 403, "state_locked")
+}
+
+// errShape is what a caller can tell an error by: its kind, status and code.
+func errShape(err error) string {
+	var se *StatusError
+	var pe *PermissionError
+	switch {
+	case errors.As(err, &pe):
+		return "permission " + pe.Model + " " + pe.Action
+	case errors.As(err, &se):
+		return fmt.Sprintf("%d %s", se.Status, se.Code)
+	case err == nil:
+		return "nil"
+	}
+	return "other " + err.Error()
+}
+
+// A caller who may not write the record, is outside its row scope or cannot see the workflow field learns nothing
+// of the stored state by guessing it: the right and the wrong guess get the same answer.
+func TestStateFieldNoProbe(t *testing.T) {
+	f := setupWorkflow(t)
+	name := f.create(t, f.staff, map[string]any{"total": 100})
+	probe := func(a Actor) (right, wrong string) {
+		_, err := f.e.Update(f.ctx, a, "pembayaran", name, map[string]any{"state": "draft"})
+		right = errShape(err)
+		_, err = f.e.Update(f.ctx, a, "pembayaran", name, map[string]any{"state": "diperiksa"})
+		return right, errShape(err)
+	}
+	viewer := Actor{Org: "wf", ID: "lihat@wf.test", UserName: "lihat@wf.test", Roles: []string{"viewer"}, Human: true}
+	if r, w := probe(viewer); r != w || r != "permission pembayaran write" {
+		t.Errorf("no write grant: right guess %q, wrong guess %q", r, w)
+	}
+	scoped := Actor{Org: "wf", ID: "out@wf.test", UserName: "out@wf.test", Roles: []string{"outlet_staff"}, Outlets: []string{"OUT-01"}, Human: true}
+	if r, w := probe(scoped); r != w || r != "permission pembayaran update" {
+		t.Errorf("outside row scope: right guess %q, wrong guess %q", r, w)
+	}
+	auditor := Actor{Org: "wf", ID: "audit@wf.test", UserName: "audit@wf.test", Roles: []string{"auditor"}, Human: true}
+	if r, w := probe(auditor); r != w || r != "422 state_field_locked" {
+		t.Errorf("field hidden: right guess %q, wrong guess %q", r, w)
+	}
+	// create: a caller without create is refused by the grant before the field lock
+	_, err := f.e.Create(f.ctx, viewer, "pembayaran", map[string]any{"state": "diperiksa"})
+	if got := errShape(err); got != "permission pembayaran create" {
+		t.Errorf("create without the grant: %q", got)
+	}
+}
+
+// SetSubmitted refuses the workflow field before it writes anything: the hook's record keeps every value.
+func TestSetSubmittedStateRefusedWhole(t *testing.T) {
+	f := setupWorkflow(t)
+	name := f.create(t, f.staff, map[string]any{"total": 100})
+	f.force(t, name, "disetujui", 1)
+	err := f.e.run(f.ctx, Actor{Org: "wf", ID: "system", System: true}, func(o *op) error {
+		m, _ := o.model("pembayaran")
+		rec, err := o.load(m, name)
+		if err != nil {
+			return err
+		}
+		h := &HookCtx{op: o, Model: m, Record: rec}
+		for i := 0; i < 20; i++ { // map order varies: the refusal must come before any field is applied
+			_, err := h.SetSubmitted("pembayaran", name, map[string]any{"terbayar": "ya", "state": "dibayar"})
+			wantWfStatus(t, err, 422, "state_field_locked")
+			if h.Record["terbayar"] != "" || h.Record["state"] != "disetujui" {
+				t.Fatalf("record changed on refusal: %v", h.Record)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// creator matches the record's creator without regard to case, as comment authorship does.
+func TestStateLockedCreatorCase(t *testing.T) {
+	f := setupWorkflow(t)
+	mine := f.create(t, f.creator, map[string]any{"total": 100})
+	shout := f.creator
+	shout.ID = "BUAT@WF.TEST"
+	if _, err := f.e.Update(f.ctx, shout, "pembayaran", mine, map[string]any{"catatan": "a"}); err != nil {
+		t.Fatalf("creator in another case: %v", err)
+	}
 }

@@ -50,8 +50,8 @@ func TestParityCorpus(t *testing.T) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Cases) != 20 {
-		t.Fatalf("corpus has %d cases, want 20", len(c.Cases))
+	if len(c.Cases) < 20 {
+		t.Fatalf("corpus has %d cases, want at least 20", len(c.Cases))
 	}
 	r := rt(t)
 	outs := []caseOut{}
@@ -175,5 +175,45 @@ func TestWorkerPreludeMatchesGo(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "const PRELUDE = `"+prelude+"`;") {
 		t.Fatal("web/spike/worker.js PRELUDE differs from prelude in runtime.go")
+	}
+}
+
+// Ambient authority guard: every name on the script realm's global object must be on the reviewed allow-list.
+func TestRealmAllowList(t *testing.T) {
+	raw, err := os.ReadFile("testdata/out_go.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outs []caseOut
+	if err := json.Unmarshal(raw, &outs); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, o := range outs {
+		if o.ID == "realm-names" && o.Result != nil {
+			_ = json.Unmarshal([]byte(*o.Result), &names)
+		}
+	}
+	al, err := os.ReadFile("testdata/realm_allowlist.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a struct {
+		Names []string `json:"names"`
+	}
+	if err := json.Unmarshal(al, &a); err != nil {
+		t.Fatal(err)
+	}
+	ok := map[string]bool{}
+	for _, n := range a.Names {
+		ok[n] = true
+	}
+	if len(names) == 0 {
+		t.Fatal("no realm-names output")
+	}
+	for _, n := range names {
+		if !ok[n] {
+			t.Errorf("unlisted global %q in the script realm", n)
+		}
 	}
 }

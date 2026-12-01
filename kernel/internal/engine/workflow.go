@@ -149,7 +149,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 		return nil, err
 	}
 	// 6. approval: the transition's approve: and the model's submit/cancel policies, as one request set
-	if held, err := o.transitionHold(m, cur, probe, t, values, fromDS, toDS); err != nil || len(held) > 0 {
+	if held, err := o.transitionHold(m, cur, probe, t, values, fromDS, toDS, bySystem); err != nil || len(held) > 0 {
 		if err != nil {
 			return nil, err
 		}
@@ -396,23 +396,68 @@ func transitionPolicies(m *meta.Model, t *meta.Transition, fromDS, toDS int64) [
 	return pols
 }
 
-// transitionHold is §3 step 6: the requests t needs, with verb transition:<name> and args {values}. A policy's when
+// transitionHold is §3 step 6: the requests t needs, with verb transition:<name> and args {values} ({values,
+// system: true} when Go code or a flow runs it, so the approved re-run is the system's again). A policy's when
 // reads probe, the record as the transition would write it; the requests are bound to cur, the stored record, so
-// any edit voids them and Approve finds them current. Inside Approve's re-run the approved requests satisfy their
-// policies and are marked used (0007 single use). It returns the call's requests when one is still pending.
-func (o *op) transitionHold(m *meta.Model, cur, probe store.Record, t *meta.Transition, values map[string]any, fromDS, toDS int64) ([]store.Approval, error) {
+// any edit voids them and Approve finds them current. Before asking, the verb the transition runs is checked as it
+// would be (transitionVerbChecks), so a document that cannot be submitted or cancelled is refused now, not after
+// approval. Inside Approve's re-run the approved requests satisfy their policies and are marked used (0007 single
+// use). It returns the call's requests when one is still pending.
+func (o *op) transitionHold(m *meta.Model, cur, probe store.Record, t *meta.Transition, values map[string]any, fromDS, toDS int64, bySystem bool) ([]store.Approval, error) {
 	pols := o.matchingPolicies(m, probe, transitionPolicies(m, t, fromDS, toDS))
 	if len(pols) == 0 {
 		return nil, nil
 	}
+	if err := o.transitionVerbChecks(m, cur, probe, fromDS, toDS); err != nil {
+		return nil, err
+	}
 	if values == nil { // stored as {}: the re-run's args read back equal
 		values = map[string]any{}
 	}
-	pending, all, err := o.holdWith(m, pols, cur, Snapshot(m, cur), transitionVerb(t), map[string]any{"values": values})
+	args := map[string]any{"values": values}
+	if bySystem {
+		args["system"] = true
+	}
+	pending, all, err := o.holdWith(m, pols, cur, Snapshot(m, cur), transitionVerb(t), args)
 	if err != nil || len(pending) == 0 {
 		return nil, err
 	}
 	return all, nil
+}
+
+// transitionVerbChecks runs the checks the verb a transition enters makes before 0007 holds it, on probe (the record
+// with the values and the new state, prepared): for 0 → 1 submit's one live amendment and its validation (check on:
+// submit, 422; a warning needs force, which a transition never sends); for 1 → 2 cancel's device check and its
+// on: cancel rules.
+func (o *op) transitionVerbChecks(m *meta.Model, cur, probe store.Record, fromDS, toDS int64) error {
+	switch {
+	case fromDS == 0 && toDS == 1:
+		if af := str(cur["amended_from"]); af != "" {
+			if err := o.oneLiveAmendment(m, af, str(cur["name"])); err != nil {
+				return err
+			}
+		}
+		errs, warns, err := o.check(m, probe, "submit")
+		if err != nil {
+			return err
+		}
+		if len(errs) > 0 {
+			return validation(errs, warns)
+		}
+		if len(warns) > 0 {
+			v := validation(nil, warns)
+			v.NeedsForce = true
+			return v
+		}
+	case fromDS == 1 && toDS == 2:
+		if err := o.cancelHere(m, str(cur["name"])); err != nil {
+			return err
+		}
+		if errs, warns := o.cancelRules(m, probe); len(errs) > 0 {
+			return validation(errs, warns)
+		}
+	}
+	return nil
 }
 
 // voidTransitionRequests voids the record's pending transition requests with reason state_changed (§3 step 6).

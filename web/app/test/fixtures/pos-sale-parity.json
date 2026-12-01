@@ -520,7 +520,7 @@
     },
     {
      "name": "rounding_unit",
-     "type": "select"
+     "type": "data"
     },
     {
      "name": "rounding_mode",
@@ -745,7 +745,7 @@
      "type": "float"
     },
     {
-     "compute": "int(outlet.rounding_unit)",
+     "compute": "outlet.rounding_unit.replace('.', '').matches('^[0-9]+$') ? int(outlet.rounding_unit.replace('.', '')) : 0",
      "name": "rounding_unit",
      "type": "int"
     },
@@ -898,7 +898,7 @@
      "type": "currency"
     },
     {
-     "compute": "rounding_unit \u003c= 0 ? 0 : (rounding_mode == 'down' ? int(raw_total / rounding_unit) * rounding_unit : round(raw_total * 1.0 / rounding_unit) * rounding_unit) - raw_total",
+     "compute": "rounding_unit \u003c= 0 ? 0 : (rounding_mode == 'down' ? int(raw_total / rounding_unit) * rounding_unit : (rounding_mode == 'up' ? (int(raw_total / rounding_unit) * rounding_unit \u003c raw_total ? int(raw_total / rounding_unit) * rounding_unit + rounding_unit : int(raw_total / rounding_unit) * rounding_unit) : round(raw_total * 1.0 / rounding_unit) * rounding_unit)) - raw_total",
      "name": "rounding",
      "type": "currency"
     },
@@ -1541,6 +1541,13 @@
     "name": "GANJIL",
     "rate": 100001,
     "stock_uom": "Porsi"
+   },
+   {
+    "category": "MAKANAN",
+    "item_name": "Paket keluarga",
+    "name": "MENU",
+    "rate": 120120,
+    "stock_uom": "Porsi"
    }
   ],
   "item_option": [
@@ -1628,6 +1635,33 @@
     "rounding_mode": "nearest",
     "rounding_unit": "0",
     "service_pct": 0
+   },
+   {
+    "code": "RUP",
+    "location_type": "store",
+    "name": "OUT-06",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "1000",
+    "service_pct": 0
+   },
+   {
+    "code": "RUC",
+    "location_type": "store",
+    "name": "OUT-07",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "2.500",
+    "service_pct": 0
+   },
+   {
+    "code": "RUS",
+    "location_type": "store",
+    "name": "OUT-08",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "100",
+    "service_pct": 0
    }
   ],
   "pos_shift": [
@@ -1659,6 +1693,24 @@
     "cashier": "kasir@contoh.id",
     "name": "SESI-RZ-K1-2611-0001",
     "outlet": "OUT-05",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUP-K1-2611-0001",
+    "outlet": "OUT-06",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUC-K1-2611-0001",
+    "outlet": "OUT-07",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUS-K1-2611-0001",
+    "outlet": "OUT-08",
     "state": "open"
    }
   ],
@@ -4500,6 +4552,576 @@
     "service_charge": 0,
     "service_pct": 0,
     "subtotal": 65333,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 1.000: 120.120 -\u003e 121.000 (owner default, 1 Dec 2026)",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 121000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 121000,
+    "cash_received": 121000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 121000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 121000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 121000,
+    "party_share": 121000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 545,
+    "ppn_in_sales": 11991,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 880,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 1.000 on an exact total: 100.000 stays",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "PAKET",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 100000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 100000,
+    "cash_received": 100000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 100000,
+    "gross_total": 100000,
+    "items": [
+     {
+      "amount": 100000,
+      "category": "MAKANAN",
+      "gross": 100000,
+      "option_delta": 0,
+      "packing_item": "PAKET",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 100000,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 100000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 100000,
+    "party_first_share": 100000,
+    "party_share": 100000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 450,
+    "ppn_in_sales": 9910,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 100000,
+    "rounding": 0,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 100000,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at a custom Rp 2.500 typed with a thousands dot: 120.120 -\u003e 122.500",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-07",
+    "shift": "SESI-RUC-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 122500,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 122500,
+    "cash_received": 122500,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 122500,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 122500,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 122500,
+    "party_share": 122500,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 552,
+    "ppn_in_sales": 12140,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 2380,
+    "rounding_mode": "up",
+    "rounding_unit": 2500,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 100: 120.120 -\u003e 120.200",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-08",
+    "shift": "SESI-RUS-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 120200,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 120200,
+    "cash_received": 120200,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 120200,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 120200,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 120200,
+    "party_share": 120200,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 541,
+    "ppn_in_sales": 11912,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 80,
+    "rounding_mode": "up",
+    "rounding_unit": 100,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 100 on a half rupiah: 1.666,5 -\u003e 1.700",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "AIR",
+      "qty": 0.5
+     }
+    ],
+    "outlet": "OUT-08",
+    "shift": "SESI-RUS-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 1700,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 1700,
+    "cash_received": 1700,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 1700,
+    "gross_total": 1667,
+    "items": [
+     {
+      "amount": 1667,
+      "category": "MINUMAN",
+      "gross": 1667,
+      "option_delta": 0,
+      "packing_item": "AIR",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 3333,
+      "stock_qty": 0.5,
+      "uom": "Botol",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 1700,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 1667,
+    "party_first_share": 1700,
+    "party_share": 1700,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 8,
+    "ppn_in_sales": 168,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 1667,
+    "rounding": 33,
+    "rounding_mode": "up",
+    "rounding_unit": 100,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 1667,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding nearest at Rp 1.000: 120.120 -\u003e 120.000",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-04",
+    "shift": "SESI-RK-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 120000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 120000,
+    "cash_received": 120000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 120000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 120000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 120000,
+    "party_share": 120000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 541,
+    "ppn_in_sales": 11892,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": -120,
+    "rounding_mode": "nearest",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "split bill in 2 at Rp 1.000 up, QRIS and cash: 121.000, change on the cash part",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "parties": 2,
+    "payments": [
+     {
+      "amount": 60500,
+      "method": "qris",
+      "party": 1
+     },
+     {
+      "amount": 70000,
+      "method": "cash",
+      "party": 2
+     }
+    ],
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 121000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 60500,
+    "cash_received": 70000,
+    "change_amount": 9500,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 121000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 121000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "split",
+    "net_before_charges": 120120,
+    "party_first_share": 60500,
+    "party_share": 60500,
+    "payments": [
+     {},
+     {}
+    ],
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 545,
+    "ppn_in_sales": 11991,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 60500,
+    "raw_total": 120120,
+    "rounding": 880,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
     "wa_number": ""
    }
   }

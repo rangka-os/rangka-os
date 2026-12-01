@@ -43,6 +43,129 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_child", "set_once is for fields of the document itself; a table row can be removed and added again")
     elif f.get("type") in SET_ONCE_EMPTY_IS_VALUE:
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
+def check_workflow(rep, p, m, fields):
+    """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
+    wf = m.get("workflow")
+    if not isinstance(wf, dict):
+        return
+    submittable = m.get("is_submittable") is True
+
+    def dstatus(d):
+        v = d.get("docstatus")
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    by_name = {}  # state name -> docstatus (the first state of that name)
+    for i, sm in enumerate(wf.get("states", [])):
+        if not isinstance(sm, dict):
+            continue
+        n, ds = pystr(sm.get("name")), dstatus(sm)
+        if n in by_name:
+            rep.add("error", p, f"workflow/states/{i}/name", "workflow_duplicate", f'state "{n}" is declared twice')
+        else:
+            by_name[n] = ds
+        if ds > 0 and not submittable:
+            rep.add("error", p, f"workflow/states/{i}/docstatus", "workflow_not_submittable", f'state "{n}" has docstatus {ds}, which needs is_submittable: true on the model')
+        for j, e in enumerate(sm.get("editable", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+
+    fn = pystr(wf.get("field"))
+    if fn not in fields:
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is not a field of this model; the workflow field must be a select')
+    elif pystr(fields[fn].get("type")) != "select":
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is a {pystr(fields[fn].get("type"))} field; the workflow field must be a select')
+    else:
+        opts = {pystr(o.get("value")) for o in fields[fn].get("options", []) if isinstance(o, dict)}
+        missing = sorted(n for n in by_name if n not in opts)
+        extra = sorted(o for o in opts if o not in by_name)
+        if missing or extra:
+            msg = f'the options of "{fn}" must be exactly the state names'
+            if missing:
+                msg += "; missing from the options: " + ", ".join(missing)
+            if extra:
+                msg += "; not a state: " + ", ".join(extra)
+            rep.add("error", p, "workflow/field", "workflow_options_mismatch", msg)
+
+    initial = pystr(wf.get("initial"))
+    if initial not in by_name:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" is not a state')
+    elif by_name[initial] != 0:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" has docstatus {by_name[initial]}; a new record starts as a draft (docstatus 0)')
+
+    has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
+    seen = set()
+    nxt = {}
+    for i, tm in enumerate(wf.get("transitions", [])):
+        if not isinstance(tm, dict):
+            continue
+        tp = f"workflow/transitions/{i}"
+        tn = pystr(tm.get("name"))
+        if tn in seen:
+            rep.add("error", p, tp + "/name", "workflow_duplicate", f'transition "{tn}" is declared twice')
+        seen.add(tn)
+        to = pystr(tm.get("to"))
+        to_ok = to in by_name
+        to_ds = by_name.get(to, 0)
+        if not to_ok:
+            rep.add("error", p, tp + "/to", "workflow_unknown_state", f'"{to}" is not a state of this workflow')
+        from_draft = False
+        for j, fv in enumerate(tm.get("from", [])):
+            frm = pystr(fv)
+            if frm not in by_name:
+                rep.add("error", p, f"{tp}/from/{j}", "workflow_unknown_state", f'"{frm}" is not a state of this workflow')
+                continue
+            from_ds = by_name[frm]
+            from_draft = from_draft or from_ds == 0
+            if to_ok:
+                nxt.setdefault(frm, []).append(to)
+                if (from_ds > 0 and to_ds == 0) or (from_ds == 2 and to_ds == 1):
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_backward", f'"{tn}" goes from {frm} (docstatus {from_ds}) back to {to} (docstatus {to_ds}); a submitted or cancelled document never goes back')
+                elif from_ds == 0 and to_ds == 2:
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_draft_cancel", f'"{tn}" cancels the draft {frm}; a draft is deleted, not cancelled')
+        fields_list = set()
+        for j, e in enumerate(tm.get("fields", [])):
+            fields_list.add(pystr(e))
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+        for j, e in enumerate(tm.get("require", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            if pystr(e) not in fields_list:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_require_not_in_fields", f'"{pystr(e)}" must also be in the fields of "{tn}": a transition can only require what it may set')
+        if not tm.get("roles") and tm.get("auto") is not True:
+            rep.add("error", p, tp, "workflow_no_actor", f'"{tn}" has neither roles nor auto: true, so nobody could run it')
+        if has_submit_approval and to_ok and to_ds == 1 and from_draft:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)')
+
+    if initial in by_name:
+        reached = {initial}
+        queue = [initial]
+        while queue:
+            cur = queue.pop(0)
+            for to in nxt.get(cur, []):
+                if to not in reached:
+                    reached.add(to)
+                    queue.append(to)
+        for i, sm in enumerate(wf.get("states", [])):
+            if isinstance(sm, dict) and pystr(sm.get("name")) not in reached:
+                rep.add("error", p, f"workflow/states/{i}/name", "workflow_unreachable", f'state "{pystr(sm.get("name"))}" cannot be reached from "{initial}"')
+
+    mm = wf.get("migrate")
+    if isinstance(mm, dict):
+        for k in sorted(mm, key=str):
+            if k == "docstatus":
+                continue
+            if k in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{k}" is a current state; migrate maps only values the workflow no longer has')
+            if pystr(mm[k]) not in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{pystr(mm[k])}" is not a state of this workflow')
+        dm = mm.get("docstatus")
+        if isinstance(dm, dict):
+            for k in sorted(dm, key=str):
+                if pystr(dm[k]) not in by_name:
+                    rep.add("error", p, f"workflow/migrate/docstatus/{k}", "workflow_migrate", f'"{pystr(dm[k])}" is not a state of this workflow')
+
+
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
 METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"]
 FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
@@ -563,6 +686,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     continue
                 if pr.get("role") not in roles:
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
+            check_workflow(rep, p, m, fields)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):

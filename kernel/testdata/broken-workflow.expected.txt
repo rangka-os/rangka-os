@@ -1,0 +1,30 @@
+../modules/jual/models/wf_approval_overlap.rk:26:7  warn   workflow_approval_overlap  workflow/transitions/0  "ke_b" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)
+../modules/jual/models/wf_approval_overlap.rk:7:51  warn   unknown_role  approvals/0/approvers/0  role "manager" has no file in roles/ (it must exist at install)
+../modules/jual/models/wf_backward.rk:26:27  error  workflow_backward  workflow/transitions/2/from/0  "buka" goes from b (docstatus 1) back to a (docstatus 0); a submitted or cancelled document never goes back
+../modules/jual/models/wf_backward.rk:27:33  error  workflow_backward  workflow/transitions/3/from/0  "buka_batal" goes from c (docstatus 2) back to a (docstatus 0); a submitted or cancelled document never goes back
+../modules/jual/models/wf_backward.rk:28:28  error  workflow_backward  workflow/transitions/4/from/0  "hidup" goes from c (docstatus 2) back to b (docstatus 1); a submitted or cancelled document never goes back
+../modules/jual/models/wf_draft_cancel.rk:26:28  error  workflow_draft_cancel  workflow/transitions/2/from/0  "buang" cancels the draft a; a draft is deleted, not cancelled
+../modules/jual/models/wf_duplicate.rk:24:14  error  workflow_duplicate  workflow/states/3/name  state "b" is declared twice
+../modules/jual/models/wf_duplicate.rk:28:14  error  workflow_duplicate  workflow/transitions/2/name  transition "ke_b" is declared twice
+../modules/jual/models/wf_field_data.rk:11:10  error  workflow_field_not_select  workflow/field  "state" is a data field; the workflow field must be a select
+../modules/jual/models/wf_initial_submitted.rk:18:12  error  workflow_initial  workflow/initial  initial "b" has docstatus 1; a new record starts as a draft (docstatus 0)
+../modules/jual/models/wf_initial_submitted.rk:20:14  error  workflow_unreachable  workflow/states/0/name  state "a" cannot be reached from "b"
+../modules/jual/models/wf_initial_unknown.rk:18:12  error  workflow_initial  workflow/initial  initial "z" is not a state
+../modules/jual/models/wf_migrate.rk:27:8  error  workflow_migrate  workflow/migrate/b  "b" is a current state; migrate maps only values the workflow no longer has
+../modules/jual/models/wf_migrate.rk:28:11  error  workflow_migrate  workflow/migrate/lama  "hilang" is not a state of this workflow
+../modules/jual/models/wf_migrate.rk:29:16  error  workflow_migrate  workflow/migrate/docstatus/1  "tidak_ada" is not a state of this workflow
+../modules/jual/models/wf_no_actor.rk:24:7  error  workflow_no_actor  workflow/transitions/0  "ke_b" has neither roles nor auto: true, so nobody could run it
+../modules/jual/models/wf_no_field.rk:10:10  error  workflow_field_not_select  workflow/field  "state" is not a field of this model; the workflow field must be a select
+../modules/jual/models/wf_not_submittable.rk:20:38  error  workflow_not_submittable  workflow/states/1/docstatus  state "b" has docstatus 1, which needs is_submittable: true on the model
+../modules/jual/models/wf_not_submittable.rk:21:38  error  workflow_not_submittable  workflow/states/2/docstatus  state "c" has docstatus 2, which needs is_submittable: true on the model
+../modules/jual/models/wf_options.rk:17:10  error  workflow_options_mismatch  workflow/field  the options of "state" must be exactly the state names; missing from the options: c; not a state: x
+../modules/jual/models/wf_require_subset.rk:24:83  error  workflow_require_not_in_fields  workflow/transitions/0/require/0  "nilai" must also be in the fields of "ke_b": a transition can only require what it may set
+../modules/jual/models/wf_unknown_field.rk:20:52  error  workflow_unknown_field  workflow/states/0/editable/0  "ghaib" is not a field of this model
+../modules/jual/models/wf_unknown_field.rk:24:72  error  workflow_unknown_field  workflow/transitions/0/fields/1  "hantu" is not a field of this model
+../modules/jual/models/wf_unknown_field.rk:24:99  error  workflow_unknown_field  workflow/transitions/0/require/1  "siluman" is not a field of this model
+../modules/jual/models/wf_unknown_field.rk:24:99  error  workflow_require_not_in_fields  workflow/transitions/0/require/1  "siluman" must also be in the fields of "ke_b": a transition can only require what it may set
+../modules/jual/models/wf_unknown_state.rk:26:37  error  workflow_unknown_state  workflow/transitions/2/to  "r" is not a state of this workflow
+../modules/jual/models/wf_unknown_state.rk:26:29  error  workflow_unknown_state  workflow/transitions/2/from/0  "q" is not a state of this workflow
+../modules/jual/models/wf_unreachable.rk:22:14  error  workflow_unreachable  workflow/states/2/name  state "c" cannot be reached from "a"
+
+26 error(s), 2 warning(s)

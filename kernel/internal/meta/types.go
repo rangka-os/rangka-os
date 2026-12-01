@@ -4,6 +4,7 @@ package meta
 import (
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
@@ -118,6 +119,7 @@ type Model struct {
 	Actions            []Action
 	Approvals          []Approval // app's own first, then the company overlay's
 	OnSubmit, OnCancel []string
+	Workflow           *Workflow      // contract 0107: the declared state machine; nil without a workflow: key
 	Raw                map[string]any // merged with the company overlay, when there is one
 	Doc                *rk.Doc        // the app's model file
 	Overlay            string         // custom/<model>.rk merged into Raw ("" without)
@@ -128,6 +130,128 @@ type Model struct {
 	// NamingOn is "device" when the name comes with the write from a paired device and the kernel checks it
 	// instead of making it (contract 0058 §3); "" = the kernel names.
 	NamingOn string
+}
+
+// Workflow is a model's declared state machine (contract 0107 §1).
+type Workflow struct {
+	Field            string
+	Initial          string
+	States           []WorkflowState
+	Transitions      []Transition
+	Migrate          map[string]string // old value → state
+	MigrateDocstatus map[int]string    // from `migrate: {docstatus: {...}}`: docstatus → state
+}
+
+// WorkflowState is one state of a workflow. EditableBy and Editable are nil when the state does not narrow.
+type WorkflowState struct {
+	Name, Label string
+	Docstatus   int
+	EditableBy  []string // nil = no narrowing
+	Editable    []string // nil = no narrowing
+}
+
+// Transition is one move between workflow states.
+type Transition struct {
+	Name, Label string
+	From        []string
+	To          string
+	Roles       []string
+	Auto        bool
+	If          string
+	Fields      []string
+	Require     []string
+	Primary     bool
+	Approve     *TransitionApproval
+}
+
+// TransitionApproval holds a transition behind a document approval (contract 0007).
+type TransitionApproval struct {
+	When      string
+	Approvers []string
+	Label     string
+}
+
+// WorkflowState returns the state called name, or nil.
+func (m *Model) WorkflowState(name string) *WorkflowState {
+	if m.Workflow == nil {
+		return nil
+	}
+	for i := range m.Workflow.States {
+		if m.Workflow.States[i].Name == name {
+			return &m.Workflow.States[i]
+		}
+	}
+	return nil
+}
+
+// Transition returns the transition called name, or nil.
+func (w *Workflow) Transition(name string) *Transition {
+	for i := range w.Transitions {
+		if w.Transitions[i].Name == name {
+			return &w.Transitions[i]
+		}
+	}
+	return nil
+}
+
+// optStrList is strList that keeps absent (nil) apart from an empty list.
+func optStrList(m map[string]any, k string) []string {
+	if _, ok := m[k]; !ok {
+		return nil
+	}
+	if l := strList(m[k]); l != nil {
+		return l
+	}
+	return []string{}
+}
+
+func parseWorkflow(raw map[string]any) *Workflow {
+	wm := asMap(raw["workflow"])
+	if wm == nil {
+		return nil
+	}
+	w := &Workflow{Field: str(wm, "field"), Initial: str(wm, "initial")}
+	for _, sv := range asList(wm["states"]) {
+		sm := asMap(sv)
+		if sm == nil {
+			continue
+		}
+		w.States = append(w.States, WorkflowState{Name: str(sm, "name"), Label: str(sm, "label"), Docstatus: integer(sm, "docstatus"),
+			EditableBy: optStrList(sm, "editable_by"), Editable: optStrList(sm, "editable")})
+	}
+	for _, tv := range asList(wm["transitions"]) {
+		tm := asMap(tv)
+		if tm == nil {
+			continue
+		}
+		t := Transition{Name: str(tm, "name"), Label: str(tm, "label"), From: strList(tm["from"]), To: str(tm, "to"), Roles: strList(tm["roles"]),
+			Auto: boolean(tm, "auto"), If: celText(tm["if"]), Fields: strList(tm["fields"]), Require: strList(tm["require"]), Primary: boolean(tm, "primary")}
+		if am := asMap(tm["approve"]); am != nil {
+			t.Approve = &TransitionApproval{When: celText(am["when"]), Approvers: strList(am["approvers"]), Label: str(am, "label")}
+		}
+		w.Transitions = append(w.Transitions, t)
+	}
+	if mm := asMap(wm["migrate"]); mm != nil {
+		w.Migrate = map[string]string{}
+		for k, v := range mm {
+			if k != "docstatus" {
+				if s, ok := v.(string); ok {
+					w.Migrate[k] = s
+				}
+			}
+		}
+		if dm := asMap(mm["docstatus"]); dm != nil {
+			w.MigrateDocstatus = map[int]string{}
+			for k, v := range dm {
+				if n, err := strconv.Atoi(k); err == nil {
+					if s, ok := v.(string); ok {
+						w.MigrateDocstatus[n] = s
+					}
+				}
+			}
+		}
+	}
+	return w
 }
 
 // ApprovalsFor returns the policies whose verb is verb, in declaration order.
@@ -398,6 +522,7 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		m.Approvals = append(m.Approvals, Approval{Name: str(am, "name"), On: str(am, "on"), When: celText(am["when"]),
 			Approvers: strList(am["approvers"]), Label: label(am["label"]), Raw: am})
 	}
+	m.Workflow = parseWorkflow(raw)
 	m.byName = indexFields(m.Fields)
 	return m
 }

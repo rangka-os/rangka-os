@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a state and a transition named twice
+name: wf_duplicate
+label: {id: wf_duplicate}
+is_submittable: true
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+      - {value: c, label: {id: C}}
+      - {value: b, label: {id: B}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+    - {name: c, label: C, docstatus: 2}
+    - {name: b, label: B, docstatus: 1}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [b], to: c, roles: [staff]}
+    - {name: ke_b, from: [a], to: b, roles: [staff]}

@@ -75,7 +75,8 @@
       url: settings.edgeUrl + "/v1/print",
       init: { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + settings.edgeToken },
         body: JSON.stringify({ job_id: job.job_id, model: job.model || "pos_sale", name: job.doc && job.doc.name, layout: job.layout || "receipt",
-          record: { doc: job.doc, header: job.header || {}, outlet_name: job.outlet_name || "", drawer: !!job.drawer }, copy: !!job.copy }) }
+          record: { doc: job.doc, header: job.header || {}, outlet_name: job.outlet_name || "", cashier: job.cashier || "", time: job.time || "",
+            table: job.table || "", drawer: !!job.drawer }, copy: !!job.copy }) }
     };
   }
 

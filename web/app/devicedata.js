@@ -71,12 +71,18 @@
     });
     var cut = prefix.indexOf("\u0000");
     if (cut < 0 || prefix.indexOf("\u0000", cut + 1) >= 0 || prefix.slice(cut + 1) !== "") throw new Error("Pola nomor " + pattern + " harus diakhiri satu penghitung {#...}");
-    return { prefix: prefix.slice(0, cut), digits: digits, period: period };
+    // the kernel's counter period of this name (store.DefaultReset + store.Period): "2026-11" monthly, "2026" yearly
+    var pat = String(pattern || ""), key = /\{MM\}/.test(pat) ? dp.YYYY + "-" + dp.MM : /\{YY(YY)?\}/.test(pat) ? dp.YYYY : "";
+    return { prefix: prefix.slice(0, cut), digits: digits, period: period, key: key };
   }
 
-  /** The next number of a counter state {key: last}: [name, newState]. */
-  function nextNumber(state, r) {
-    var key = r.prefix, n = ((state || {})[key] || 0) + 1, next = Object.assign({}, state || {});
+  /**
+   * The next number of a counter state {prefix: last}: [name, newState]. seen is the last number the kernel accepted
+   * from this device in the name's period (/edge/config numbers): a counter lost with the browser's storage continues
+   * after it instead of at 1, which the kernel would refuse as duplicate_name (F&B pilot G8).
+   */
+  function nextNumber(state, r, seen) {
+    var key = r.prefix, n = Math.max((state || {})[key] || 0, Number(seen) || 0) + 1, next = Object.assign({}, state || {});
     next[key] = n;
     return [r.prefix + pad(n, r.digits), next];
   }
@@ -183,7 +189,8 @@
         var r = renderDeviceName(pat, { deviceCode: cfg.device && cfg.device.code, outlet: cfg.outlet, timezone: cfg.outlet && cfg.outlet.timezone }, date || new Date());
         return lock("rangka-device-numbers", function () {
           return ob().getMeta("numbers").then(function (state) {
-            var out = nextNumber(state, r);
+            var seen = cfg.numbers && cfg.numbers[model] && cfg.numbers[model][r.key];
+            var out = nextNumber(state, r, seen);
             return ob().setMeta("numbers", out[1]).then(function () { return out[0]; });
           });
         });

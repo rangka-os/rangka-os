@@ -238,11 +238,18 @@ money field in.
 
   Change sets have no data step, so the mapping lives in the model file.
   - After the apply reloads the registry, the kernel moves every record whose value is a `migrate` key, org by org,
-    one transaction per org.
+    in bounded batches (one transaction per batch). A run cut short by its time budget or by locked rows resumes on
+    the next load or on the kernel's periodic pass.
   - Each moved record gets a history entry `{from, to, by: workflow migration}`. No event is emitted and no flow runs.
-  - The step is idempotent, so an interrupted run finishes on the next load. The mapping may stay in the file, and
-    removing it later is a medium change.
+  - The step is idempotent, so an interrupted run finishes on the next load. The mapping may stay in the file. Removing it later
+    is a change to `workflow:`, so it is high risk like any other.
   - The validator requires each key to be no current state and each value to be a current state.
+- **Removed states need a mapping even when empty.** Every removed state that the old workflow's transitions can
+  reach needs a `migrate` entry, even with zero records at check time, so records that arrive between the check and
+  every instance reloading are still moved. A revert runs the same check; a revert that would remove a reachable
+  state is refused, and the author ships a new change set with the mapping instead.
+- **A record whose value is not a state** (left behind before migration finishes) is locked for people:
+  `403 state_locked` until the load step moves it. System, hook and flow writes are unaffected.
 - **Changing the `docstatus`** of a state that records are in is refused: moving submitted records to draft would
   unlock posted ledgers.
 - **Adding a workflow** to a model that already has records needs a mapping from today's values to states, by

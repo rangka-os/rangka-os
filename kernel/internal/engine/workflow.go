@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -14,6 +15,10 @@ import (
 )
 
 // Running a workflow transition (contract 0107 §3): the one path that changes a model's workflow field.
+
+// ErrTransitionHeld is HookCtx.Transition's answer when an approval holds the transition: the record comes back
+// unchanged, and the hook tells it with errors.Is.
+var ErrTransitionHeld = errors.New("transition held for approval")
 
 // TransitionResult is a transition's answer: the record, or the approval requests that hold it (Held non-empty, the
 // record unchanged).
@@ -81,6 +86,9 @@ func (h *HookCtx) Transition(model, name, transition string, values map[string]a
 	if err != nil {
 		return nil, err
 	}
+	if len(res.Held) > 0 {
+		return res.Record, ErrTransitionHeld
+	}
 	return res.Record, nil
 }
 
@@ -140,14 +148,18 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 	if err := o.transitionCondition(m, probe, t); err != nil {
 		return nil, err
 	}
-	// 6. the transition's own approval (Task 5)
-	if held, err := o.transitionHold(m, cur, t, values); err != nil || len(held) > 0 {
+	// 6. approval: the transition's approve: and the model's submit/cancel policies, as one request set
+	if held, err := o.transitionHold(m, cur, probe, t, values, fromDS, toDS); err != nil || len(held) > 0 {
 		if err != nil {
 			return nil, err
 		}
 		return &TransitionResult{Record: o.e.Output(m, cur), Held: held}, nil
 	}
-	// 7. enter the state
+	// 7. enter the state. A pending transition request of this record was asked for in the state it leaves: its from
+	// no longer holds, so it ends void with state_changed (the record's other requests are voided as before).
+	if err := o.voidTransitionRequests(m, name); err != nil {
+		return nil, err
+	}
 	set := store.Record{w.Field: t.To}
 	for k := range values {
 		set[k] = next[k]
@@ -178,10 +190,7 @@ func (o *op) transition(m *meta.Model, name string, t *meta.Transition, values m
 		if err != nil {
 			return nil, err
 		}
-		if res.Held { // a model approvals: policy holds the verb: nothing was written
-			return &TransitionResult{Record: o.e.Output(m, cur), Held: res.Approvals}, nil
-		}
-		rec = res.Record
+		rec = res.Record // never held here: step 6 asked for the verb's policies (submit and cancel skip their hold)
 	case fromDS == 1 && toDS == 1:
 		if rec, err = o.transitionNarrow(m, cur, set); err != nil {
 			return nil, err
@@ -363,9 +372,75 @@ func (o *op) transitionIf(m *meta.Model, rec store.Record, t *meta.Transition) b
 	return cel.Truthy(v)
 }
 
-// transitionHold is §3 step 6, the transition's own approve: hold. Task 5 fills it; nothing holds yet.
-func (o *op) transitionHold(m *meta.Model, cur store.Record, t *meta.Transition, values map[string]any) ([]store.Approval, error) {
-	return nil, nil
+// transitionVerb is the verb of t's approval requests (0007's request verb, as submit or an action name).
+func transitionVerb(t *meta.Transition) string { return "transition:" + t.Name }
+
+// transitionPolicies are the approval policies that cover t (§3 step 6, Existing approvals): its own approve: as a
+// policy named transition:<name>, then the model's policies on the verb it runs (submit for 0 → 1, cancel for
+// 1 → 2). One hold asks for all of them, so approving them re-runs the transition, which then runs the verb.
+func transitionPolicies(m *meta.Model, t *meta.Transition, fromDS, toDS int64) []meta.Approval {
+	var pols []meta.Approval
+	if a := t.Approve; a != nil {
+		p := meta.Approval{Name: transitionVerb(t), On: transitionVerb(t), When: a.When, Approvers: a.Approvers}
+		if a.Label != "" {
+			p.Label = meta.Label{"id": a.Label}
+		}
+		pols = append(pols, p)
+	}
+	switch {
+	case fromDS == 0 && toDS == 1:
+		pols = append(pols, m.ApprovalsFor("submit")...)
+	case fromDS == 1 && toDS == 2:
+		pols = append(pols, m.ApprovalsFor("cancel")...)
+	}
+	return pols
+}
+
+// transitionHold is §3 step 6: the requests t needs, with verb transition:<name> and args {values}. A policy's when
+// reads probe, the record as the transition would write it; the requests are bound to cur, the stored record, so
+// any edit voids them and Approve finds them current. Inside Approve's re-run the approved requests satisfy their
+// policies and are marked used (0007 single use). It returns the call's requests when one is still pending.
+func (o *op) transitionHold(m *meta.Model, cur, probe store.Record, t *meta.Transition, values map[string]any, fromDS, toDS int64) ([]store.Approval, error) {
+	pols := o.matchingPolicies(m, probe, transitionPolicies(m, t, fromDS, toDS))
+	if len(pols) == 0 {
+		return nil, nil
+	}
+	if values == nil { // stored as {}: the re-run's args read back equal
+		values = map[string]any{}
+	}
+	pending, all, err := o.holdWith(m, pols, cur, Snapshot(m, cur), transitionVerb(t), map[string]any{"values": values})
+	if err != nil || len(pending) == 0 {
+		return nil, err
+	}
+	return all, nil
+}
+
+// voidTransitionRequests voids the record's pending transition requests with reason state_changed (§3 step 6).
+func (o *op) voidTransitionRequests(m *meta.Model, name string) error {
+	voided, err := store.VoidVerbPrefixApprovals(o.ctx, o.tx, o.actor.Org, m.Name, name, "transition:", "state_changed")
+	if err != nil {
+		return err
+	}
+	for i := range voided {
+		if err := o.approvalEvent(&voided[i], "approval.void", map[string]any{"reason": "state_changed"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// transitionOf is the transition an approval request of verb transition:<name> re-runs on m, or nil.
+func transitionOf(m *meta.Model, ap *store.Approval) *meta.Transition {
+	if m == nil || m.Workflow == nil || !strings.HasPrefix(ap.Verb, "transition:") {
+		return nil
+	}
+	return m.Workflow.Transition(strings.TrimPrefix(ap.Verb, "transition:"))
+}
+
+// transitionMoved reports whether rec has left every state the request's transition runs from.
+func transitionMoved(m *meta.Model, ap *store.Approval, rec store.Record) bool {
+	t := transitionOf(m, ap)
+	return t != nil && !slices.Contains(t.From, str(rec[m.Workflow.Field]))
 }
 
 // transitionNarrow is the 1 → 1 write (§3 step 7, §4): the workflow field and the transition's values, computed
@@ -464,16 +539,11 @@ func (e *Engine) Transitions(ctx context.Context, a Actor, model, name string) (
 	return out, nil
 }
 
-// transitionWillHold reports whether t's approve: would hold it on rec now (a when that cannot be evaluated holds).
+// transitionWillHold reports whether t's policies (its approve:, the model's on the verb it runs) would hold it on
+// rec now (a when that cannot be evaluated holds).
 func (o *op) transitionWillHold(m *meta.Model, rec store.Record, t *meta.Transition) bool {
-	if t.Approve == nil {
-		return false
-	}
-	if t.Approve.When == "" {
-		return true
-	}
-	v, err := o.scope(m, rec).eval(t.Approve.When)
-	return err != nil || cel.Truthy(v)
+	fromDS, toDS := transitionDocstatus(m, rec, t)
+	return len(o.matchingPolicies(m, rec, transitionPolicies(m, t, fromDS, toDS))) > 0
 }
 
 // transitionDocstatus is the docstatus t leaves (the record's) and enters (its to state's); 0 and 0 on a model that

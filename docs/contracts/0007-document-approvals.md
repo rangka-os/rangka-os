@@ -26,6 +26,38 @@ approvals:
 - Company overlays (`site/custom/<model>.rk`) may add `approvals:`; they are appended to the app's list, like `rules`.
   This is how a site sets its own thresholds without editing `apps/`.
 
+#### A model with several steps: `workflow:` (contract 0107)
+`approvals:` gates one verb. A process with several stages (different roles per step, edit rights per stage) is a
+`workflow:` on the model. Its transitions may hold for approval with `approve:` through this contract.
+
+```yaml
+workflow:
+  field: state              # a select on the model; its options are exactly the state names
+  initial: draft            # a state with docstatus 0
+  states:
+    - {name: draft,     label: Draft,     docstatus: 0, editable_by: [creator, staff]}
+    - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [checker], editable: [catatan_periksa]}
+    - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
+    - {name: dibayar,   label: Dibayar,   docstatus: 1}
+  transitions:
+    - {name: ajukan,  label: Ajukan,  from: [draft],     to: diperiksa, roles: [creator, staff]}
+    - {name: tolak,   label: Tolak,   from: [diperiksa], to: draft,     roles: [checker], fields: [alasan_tolak], require: [alasan_tolak]}
+    - {name: setujui, label: Setujui, from: [diperiksa], to: disetujui, roles: [manager], if: "total > 0",
+       approve: {when: "total > 10000000", approvers: [direktur], label: Persetujuan direktur}}
+    - {name: lunas,   label: Lunas,   from: [disetujui], to: dibayar,   auto: true}
+```
+- The state field changes only through a transition. A save, import, flow step or hook that writes it is
+  `422 state_field_locked`. On a model with `workflow:`, plain submit and cancel are `409 transition_required`.
+- A transition needs one of its `roles` (`creator` is the record's creator; `owner` gets no exemption) and the model's
+  grants (`write`, plus `submit` or `cancel` when it enters a `docstatus` 1 or 2 state). A flow or Go code may run only
+  `auto: true` transitions (flow step `transition: {model, name, to}`).
+- `approve:` holds the transition as a request with the verb `transition:<name>`. Approving repeats the checks and
+  then moves the record; if the state has moved on, the request ends `void`.
+- `editable_by` and `editable` narrow who may save, and which fields, in a state. On a `docstatus` 1 state `editable`
+  may not name a money or stock field.
+- The validator (Go and Python alike) refuses an unknown state or field, an unreachable state, a backward move across
+  `docstatus`, and a transition without `roles` or `auto`. Every issue code starts with `workflow_`.
+
 ### 2. What a matching transition does
 When a person asks for a verb (`submit`, `cancel`, or an action) and one or more policies with that `on` match
 (`when` true, evaluated on the stored record):

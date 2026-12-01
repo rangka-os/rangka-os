@@ -46,6 +46,7 @@ type Config struct {
 	AppsDir, SiteDir, ConnectorsDir string
 	ModulesDir                      string // default: modules next to AppsDir (contract 0001)
 	WebDir, TemplatesDir            string
+	BrandDir                        string // installable-app brand files over web/app (--brand-dir, $RANGKA_BRAND_DIR)
 	DatabaseURL                     string
 	Addr                            string
 	Org                             string
@@ -306,7 +307,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		site = filepath.Base(filepath.Clean(cfg.SiteDir))
 	}
 	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, Queue: s.Queue,
-		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
+		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, BrandDir: cfg.BrandDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
 		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI}
 	if cfg.InternalToken != "" {
 		budget := time.Duration(intCfg(reg, "queue.tick_budget_s", 40)) * time.Second

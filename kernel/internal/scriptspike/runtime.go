@@ -58,7 +58,12 @@ type Host struct {
 	// ctx is cancelled when the request deadline or the CPU limit ends, so a host
 	// call that selects on ctx.Done() lets the runtime tear the instance down at
 	// once. A host call that ignores ctx cannot be interrupted (Go cannot kill it).
-	GetCtx  func(ctx context.Context, model, name string) (map[string]any, error)
+	GetCtx func(ctx context.Context, model, name string) (map[string]any, error)
+	// GetRaw and FindRaw return ready-made JSON, which is copied into the script
+	// verbatim (key order kept). They win over every other form. The parity corpus
+	// uses them so the host does not reorder keys the way a Go map would.
+	GetRaw  func(model, name string) (json.RawMessage, error)
+	FindRaw func(model, filter string, limit int) (json.RawMessage, error)
 	FindCtx func(ctx context.Context, model, filter string, limit int) ([]map[string]any, error)
 }
 
@@ -365,6 +370,8 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 	switch op {
 	case "get":
 		switch {
+		case h.GetRaw != nil:
+			reply(h.GetRaw(str(0), str(1)))
 		case h.GetCtx != nil:
 			reply(h.GetCtx(ctx, str(0), str(1)))
 		case h.Get != nil:
@@ -373,7 +380,7 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 			reply(nil, errors.New("rk.get is not available"))
 		}
 	case "find":
-		if h.Find == nil && h.FindCtx == nil {
+		if h.Find == nil && h.FindCtx == nil && h.FindRaw == nil {
 			reply(nil, errors.New("rk.find is not available"))
 			return
 		}
@@ -383,7 +390,9 @@ func jsFunctionProxy(ctx context.Context, m api.Module, s []uint64) {
 				limit = int(f)
 			}
 		}
-		if h.FindCtx != nil {
+		if h.FindRaw != nil {
+			reply(h.FindRaw(str(0), str(1), limit))
+		} else if h.FindCtx != nil {
 			reply(h.FindCtx(ctx, str(0), str(1), limit))
 		} else {
 			reply(h.Find(str(0), str(1), limit))
@@ -451,6 +460,21 @@ var (
 
 // Call runs fn(arg, ctx) from src in a fresh instance and returns its JSON result.
 func (r *Runtime) Call(ctx context.Context, src, fn string, arg any, h Host, l Limits) (any, error) {
+	raw, err := r.CallRaw(ctx, src, fn, arg, h, l)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	var out any
+	if err := json.Unmarshal([]byte(*raw), &out); err != nil {
+		return nil, fmt.Errorf("result is not JSON: %w", err)
+	}
+	return out, nil
+}
+
+// CallRaw is Call without the final decode: it returns the exact JSON text the
+// script's JSON.stringify produced, or nil when the function returned undefined.
+// The browser parity check compares this text byte for byte.
+func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, l Limits) (*string, error) {
 	if !identRe.MatchString(fn) {
 		return nil, fmt.Errorf("bad function name %q", fn)
 	}
@@ -506,8 +530,7 @@ func (r *Runtime) Call(ctx context.Context, src, fn string, arg any, h Host, l L
 	// The CPU clock starts here: instantiation and the prelude are outside it.
 	cpuCtx, cancel := context.WithTimeout(ctx, l.CPU)
 	defer cancel()
-	res, err := r.run(cpuCtx, ctx, in, e, src, fn, string(argJSON))
-	return res, err
+	return r.run(cpuCtx, ctx, in, e, src, fn, string(argJSON))
 }
 
 func (in *instance) setup(ctx context.Context) error {
@@ -590,7 +613,7 @@ func (in *instance) exception(ctx context.Context, e *engine) *ScriptError {
 	return se
 }
 
-func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, src, fn, argJSON string) (any, error) {
+func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, src, fn, argJSON string) (*string, error) {
 	st := stateOf(parent)
 	fail := func(err error) error {
 		if errors.Is(err, errOOM) || st.oom {
@@ -671,11 +694,7 @@ func (r *Runtime) run(cpuCtx, parent context.Context, in *instance, e *engine, s
 	if err != nil {
 		return nil, fail(err)
 	}
-	var out any
-	if err := json.Unmarshal([]byte(s), &out); err != nil {
-		return nil, fmt.Errorf("result is not JSON: %w", err)
-	}
-	return out, nil
+	return &s, nil
 }
 
 // debugAfterCall, when set (tests only), sees the instance's memory size and

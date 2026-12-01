@@ -1,0 +1,394 @@
+{
+ "size": {
+  "raw": 1038767,
+  "gzip9": 347526
+ },
+ "rates": {
+  "worker@1x": {
+   "cold_wall_ms": {
+    "median": 79.57110399729572,
+    "min": 73.8852409995161,
+    "max": 209.00789099687245
+   },
+   "cold_fetch_ms_median": 12.5,
+   "cold_compile_ms_median": 5.5,
+   "cold_first_validate_ms_median": 28,
+   "warm_validate_total_ms": {
+    "p50": 1.7000000029802322,
+    "p95": 7.4000000059604645
+   },
+   "warm_instantiate_ms_p50": 1.3999999910593033,
+   "warm_script_ms_p50": 0.29999999701976776,
+   "calibration_ms": 177.5,
+   "page_errors": [],
+   "cold_samples": [
+    {
+     "wall_ms": 209.00789099687245,
+     "fetch_ms": 10.399999991059303,
+     "compile_ms": 4.100000008940697,
+     "first_total_ms": 27.5,
+     "first_inst_ms": 23.5,
+     "first_run_ms": 3.4000000059604645,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 73.8852409995161,
+     "fetch_ms": 14.5,
+     "compile_ms": 4.299999997019768,
+     "first_total_ms": 28,
+     "first_inst_ms": 22.700000002980232,
+     "first_run_ms": 3.4000000059604645,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 77.56893000623677,
+     "fetch_ms": 13.100000008940697,
+     "compile_ms": 5.699999988079071,
+     "first_total_ms": 28.399999991059303,
+     "first_inst_ms": 24.400000005960464,
+     "first_run_ms": 3.5999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 79.57110399729572,
+     "fetch_ms": 12.5,
+     "compile_ms": 5.5,
+     "first_total_ms": 28,
+     "first_inst_ms": 23.099999994039536,
+     "first_run_ms": 4.4000000059604645,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 87.3406800092198,
+     "fetch_ms": 12,
+     "compile_ms": 3.7999999970197678,
+     "first_total_ms": 40,
+     "first_inst_ms": 34.3999999910593,
+     "first_run_ms": 5.200000002980232,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 97.91131599922664,
+     "fetch_ms": 11.200000002980232,
+     "compile_ms": 7.0999999940395355,
+     "first_total_ms": 30.899999991059303,
+     "first_inst_ms": 26.900000005960464,
+     "first_run_ms": 3.5999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 77.88188999984413,
+     "fetch_ms": 13.5,
+     "compile_ms": 5.700000002980232,
+     "first_total_ms": 26.799999997019768,
+     "first_inst_ms": 22.900000005960464,
+     "first_run_ms": 3.3999999910593033,
+     "bytes": 1038767,
+     "errs": []
+    }
+   ]
+  },
+  "main@1x": {
+   "cold_wall_ms": {
+    "median": 78.03500900627114,
+    "min": 72.45529699139297,
+    "max": 117.09445199812762
+   },
+   "cold_fetch_ms_median": 14.700000002980232,
+   "cold_compile_ms_median": 5.5,
+   "cold_first_validate_ms_median": 29.899999991059303,
+   "warm_validate_total_ms": {
+    "p50": 1.8999999910593033,
+    "p95": 9.599999994039536
+   },
+   "warm_instantiate_ms_p50": 1.5999999940395355,
+   "warm_script_ms_p50": 0.29999999701976776,
+   "calibration_ms": 176.79999999701977,
+   "page_errors": [],
+   "cold_samples": [
+    {
+     "wall_ms": 109.19942399777938,
+     "fetch_ms": 15.399999991059303,
+     "compile_ms": 5.300000011920929,
+     "first_total_ms": 29.700000002980232,
+     "first_inst_ms": 25.600000008940697,
+     "first_run_ms": 3.5999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 82.622784000705,
+     "fetch_ms": 12.699999988079071,
+     "compile_ms": 4.300000011920929,
+     "first_total_ms": 41.30000001192093,
+     "first_inst_ms": 31.400000005960464,
+     "first_run_ms": 9.5,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 72.45529699139297,
+     "fetch_ms": 11.5,
+     "compile_ms": 5.5,
+     "first_total_ms": 34.5,
+     "first_inst_ms": 29.400000005960464,
+     "first_run_ms": 4.5999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 78.03500900627114,
+     "fetch_ms": 14.700000002980232,
+     "compile_ms": 5.5999999940395355,
+     "first_total_ms": 29.899999991059303,
+     "first_inst_ms": 26,
+     "first_run_ms": 3.2999999970197678,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 74.9728899972979,
+     "fetch_ms": 13.800000011920929,
+     "compile_ms": 5.299999997019768,
+     "first_total_ms": 28.69999998807907,
+     "first_inst_ms": 24.799999997019768,
+     "first_run_ms": 3.2999999970197678,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 117.09445199812762,
+     "fetch_ms": 19.599999994039536,
+     "compile_ms": 13.099999994039536,
+     "first_total_ms": 54.1000000089407,
+     "first_inst_ms": 42.29999999701977,
+     "first_run_ms": 11.100000008940697,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 74.1433309885906,
+     "fetch_ms": 15.5,
+     "compile_ms": 5.5,
+     "first_total_ms": 25.200000002980232,
+     "first_inst_ms": 21.799999997019768,
+     "first_run_ms": 3,
+     "bytes": 1038767,
+     "errs": []
+    }
+   ]
+  },
+  "main@4x": {
+   "cold_wall_ms": {
+    "median": 196.93602100596763,
+    "min": 185.64842900377698,
+    "max": 265.1982859970303
+   },
+   "cold_fetch_ms_median": 26.700000002980232,
+   "cold_compile_ms_median": 9.599999994039536,
+   "cold_first_validate_ms_median": 102.59999999403954,
+   "warm_validate_total_ms": {
+    "p50": 6.399999991059303,
+    "p95": 11
+   },
+   "warm_instantiate_ms_p50": 5.299999997019768,
+   "warm_script_ms_p50": 1.0999999940395355,
+   "calibration_ms": 648.2000000029802,
+   "page_errors": [],
+   "cold_samples": [
+    {
+     "wall_ms": 191.415801004041,
+     "fetch_ms": 29.099999994039536,
+     "compile_ms": 11.599999994039536,
+     "first_total_ms": 101.20000000298023,
+     "first_inst_ms": 77.90000000596046,
+     "first_run_ms": 22.799999997019768,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 196.93602100596763,
+     "fetch_ms": 26.700000002980232,
+     "compile_ms": 8.099999994039536,
+     "first_total_ms": 125.3999999910593,
+     "first_inst_ms": 94.59999999403954,
+     "first_run_ms": 29.5,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 265.1982859970303,
+     "fetch_ms": 25.399999991059303,
+     "compile_ms": 8.200000002980232,
+     "first_total_ms": 112.79999999701977,
+     "first_inst_ms": 92.6000000089407,
+     "first_run_ms": 17.299999997019768,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 205.805624005734,
+     "fetch_ms": 25.5,
+     "compile_ms": 10.400000005960464,
+     "first_total_ms": 95.09999999403954,
+     "first_inst_ms": 85.09999999403954,
+     "first_run_ms": 8.099999994039536,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 195.4780270025367,
+     "fetch_ms": 32.19999998807907,
+     "compile_ms": 9.5,
+     "first_total_ms": 102.59999999403954,
+     "first_inst_ms": 88.6000000089407,
+     "first_run_ms": 12.399999991059303,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 185.64842900377698,
+     "fetch_ms": 28.399999991059303,
+     "compile_ms": 11.299999997019768,
+     "first_total_ms": 77.20000000298023,
+     "first_inst_ms": 70.29999999701977,
+     "first_run_ms": 3.1000000089406967,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 227.04995899403002,
+     "fetch_ms": 26.299999997019768,
+     "compile_ms": 9.599999994039536,
+     "first_total_ms": 115.90000000596046,
+     "first_inst_ms": 90.5,
+     "first_run_ms": 23.599999994039536,
+     "bytes": 1038767,
+     "errs": []
+    }
+   ]
+  },
+  "worker@4x": {
+   "cold_wall_ms": {
+    "median": 105.24362600699533,
+    "min": 95.86825799487997,
+    "max": 266.3514000014402
+   },
+   "cold_fetch_ms_median": 12.400000005960464,
+   "cold_compile_ms_median": 5,
+   "cold_first_validate_ms_median": 30.799999997019768,
+   "warm_validate_total_ms": {
+    "p50": 1.6000000089406967,
+    "p95": 3.0999999940395355
+   },
+   "warm_instantiate_ms_p50": 1.4000000059604645,
+   "warm_script_ms_p50": 0.20000000298023224,
+   "calibration_ms": 176.20000000298023,
+   "page_errors": [],
+   "cold_samples": [
+    {
+     "wall_ms": 104.51764600293245,
+     "fetch_ms": 15.200000002980232,
+     "compile_ms": 5.299999997019768,
+     "first_total_ms": 28.399999991059303,
+     "first_inst_ms": 24,
+     "first_run_ms": 4,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 105.24362600699533,
+     "fetch_ms": 10.599999994039536,
+     "compile_ms": 3.800000011920929,
+     "first_total_ms": 32.400000005960464,
+     "first_inst_ms": 25.5,
+     "first_run_ms": 6.5,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 139.19924500805791,
+     "fetch_ms": 10.700000002980232,
+     "compile_ms": 10.700000002980232,
+     "first_total_ms": 43.099999994039536,
+     "first_inst_ms": 35.599999994039536,
+     "first_run_ms": 7.0999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 95.86825799487997,
+     "fetch_ms": 12.400000005960464,
+     "compile_ms": 4.9000000059604645,
+     "first_total_ms": 28.299999997019768,
+     "first_inst_ms": 24.399999991059303,
+     "first_run_ms": 3.5,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 134.7537740075495,
+     "fetch_ms": 12.5,
+     "compile_ms": 5,
+     "first_total_ms": 30.799999997019768,
+     "first_inst_ms": 27,
+     "first_run_ms": 3.2999999970197678,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 266.3514000014402,
+     "fetch_ms": 12.5,
+     "compile_ms": 6.0999999940395355,
+     "first_total_ms": 24.700000002980232,
+     "first_inst_ms": 21,
+     "first_run_ms": 3.0999999940395355,
+     "bytes": 1038767,
+     "errs": []
+    },
+    {
+     "wall_ms": 102.42305901192594,
+     "fetch_ms": 11.400000005960464,
+     "compile_ms": 3.8999999910593033,
+     "first_total_ms": 32.599999994039536,
+     "first_inst_ms": 21.5,
+     "first_run_ms": 10.700000002980232,
+     "bytes": 1038767,
+     "errs": []
+    }
+   ]
+  }
+ },
+ "chromium": "148.0.7778.96",
+ "runaway_loop": {
+  "page_ticks_in_300ms": 30,
+  "terminate_ms": 0
+ },
+ "parity": {
+  "cases": 20,
+  "identical": 20,
+  "diffs": []
+ },
+ "probe": {
+  "required_undefined": [
+   "fetch",
+   "self",
+   "postMessage",
+   "importScripts",
+   "indexedDB"
+  ],
+  "reachable": {},
+  "all_values": {
+   "SharedArrayBuffer": "function",
+   "queueMicrotask": "function",
+   "performance": "object",
+   "nowIsFrozen": true
+  }
+ }
+}

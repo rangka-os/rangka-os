@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0108 spike: QuickJS in a Worker</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 60rem; }
+  pre { background: #f4f4f4; padding: 8px; overflow: auto; max-height: 24rem; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } pre { background: #222; } }
+</style>
+<h1>0108 spike: QuickJS in a Worker</h1>
+<p>Throwaway page. It loads the same <code>qjs.wasm</code> as the Go harness and runs the 20-case validate corpus
+(<code>validate_corpus.json</code>) in a Web Worker. <code>test_scripts_spike.py</code> drives it through
+<code>window.spike</code> and serves <code>qjs.wasm</code> and the corpus next to this file.</p>
+<button id="go">Run corpus</button>
+<pre id="out">idle</pre>
+<script>
+"use strict";
+let worker = null;
+let seq = 0;
+const waiting = new Map();
+let onceReady = null;
+
+function post(msg) {
+  return new Promise((resolve) => {
+    const id = ++seq;
+    waiting.set(id, resolve);
+    worker.postMessage({ ...msg, id });
+  });
+}
+
+let corpus = null;
+let mode = "worker";
+
+function req(id) {
+  const c = corpus.cases.find((c) => c.id === id);
+  // The doc goes straight from the parsed corpus to the Worker, never through the test driver, so a
+  // "__proto__" key stays an own property.
+  return { src: c.src, fn: c.fn, doc: c.doc, nowMs: corpus.nowMs, fixtures: corpus.fixtures };
+}
+
+window.spike = {
+  // mode "worker": a Web Worker fetches and compiles the wasm. mode "main": the same worker.js code runs on the page
+  // thread. CDP CPU throttling slows only the page thread (it refuses worker targets), so main mode is how 4x is
+  // measured.
+  async boot(wasmUrl, m) {
+    mode = m || "worker";
+    corpus = await (await fetch("validate_corpus.json")).json();
+    const t0 = performance.now();
+    const url = new URL(wasmUrl, location.href).href;
+    if (mode === "main") {
+      await new Promise((res, rej) => {
+        const s = document.createElement("script");
+        s.src = "worker.js"; s.onload = res; s.onerror = rej;
+        document.head.append(s);
+      });
+      const l = await load(url);
+      return { workerStartAndLoadMs: performance.now() - t0, fetchMs: l.fetchMs, compileMs: l.compileMs, bytes: l.bytes };
+    }
+    worker = new Worker("worker.js");
+    const loaded = new Promise((resolve) => {
+      worker.onmessage = (ev) => {
+        const msg = ev.data;
+        if (msg.type === "ready") worker.postMessage({ type: "load", url });
+        else if (msg.type === "loaded") resolve(msg);
+        else if (msg.id && waiting.has(msg.id)) { const r = waiting.get(msg.id); waiting.delete(msg.id); r(msg); }
+      };
+    });
+    const l = await loaded;
+    return { workerStartAndLoadMs: performance.now() - t0, fetchMs: l.fetchMs, compileMs: l.compileMs, bytes: l.bytes };
+  },
+  async runCase(id, override) {
+    const r = { ...req(id), ...(override || {}) };
+    return this.run(r);
+  },
+  async run(r) {
+    const t0 = performance.now();
+    const out = mode === "main" ? window.run({ type: "run", id: 0, ...r }) : await post({ type: "run", ...r });
+    out.roundTripMs = performance.now() - t0;
+    return out;
+  },
+  async calibrate(iters) {
+    if (mode === "main") {
+      const t0 = performance.now(); let x = 0;
+      for (let i = 0; i < iters; i++) x += Math.sqrt(i) % 7;
+      return { ms: performance.now() - t0 };
+    }
+    return post({ type: "calibrate", iters });
+  },
+  terminate() { if (worker) worker.terminate(); worker = null; },
+};
+
+document.getElementById("go").onclick = async () => {
+  const out = document.getElementById("out");
+  out.textContent = "loading";
+  await window.spike.boot("qjs.wasm");
+  const lines = [];
+  for (const c of corpus.cases) {
+    const r = await window.spike.runCase(c.id);
+    lines.push(c.id + " " + (r.ok ? JSON.stringify(r.result) : "ERR " + JSON.stringify(r.error)));
+  }
+  window.spike.terminate();
+  out.textContent = lines.join("\n");
+};
+</script>

@@ -1,0 +1,323 @@
+{
+ "nowMs": 1796083200000,
+ "fixtures": {
+  "get": {
+   "customer/CUST-VIP": {
+    "name": "CUST-VIP",
+    "vip": true
+   },
+   "customer/CUST-BASE": {
+    "name": "CUST-BASE",
+    "vip": false
+   }
+  },
+  "find": {
+   "sales_order|customer == 'CUST-BASE'": [
+    {
+     "item": "ITEM-1",
+     "qty": 1,
+     "rate": 1001
+    },
+    {
+     "item": "ITEM-2",
+     "qty": 2,
+     "rate": 1002
+    },
+    {
+     "item": "ITEM-3",
+     "qty": 3,
+     "rate": 1003
+    },
+    {
+     "item": "ITEM-4",
+     "qty": 4,
+     "rate": 1004
+    },
+    {
+     "item": "ITEM-5",
+     "qty": 5,
+     "rate": 1005
+    },
+    {
+     "item": "ITEM-6",
+     "qty": 6,
+     "rate": 1006
+    },
+    {
+     "item": "ITEM-7",
+     "qty": 7,
+     "rate": 1007
+    },
+    {
+     "item": "ITEM-8",
+     "qty": 8,
+     "rate": 1008
+    },
+    {
+     "item": "ITEM-9",
+     "qty": 9,
+     "rate": 1009
+    },
+    {
+     "item": "ITEM-10",
+     "qty": 10,
+     "rate": 1010
+    },
+    {
+     "item": "ITEM-11",
+     "qty": 11,
+     "rate": 1011
+    },
+    {
+     "item": "ITEM-12",
+     "qty": 12,
+     "rate": 1012
+    },
+    {
+     "item": "ITEM-13",
+     "qty": 13,
+     "rate": 1013
+    },
+    {
+     "item": "ITEM-14",
+     "qty": 14,
+     "rate": 1014
+    },
+    {
+     "item": "ITEM-15",
+     "qty": 15,
+     "rate": 1015
+    },
+    {
+     "item": "ITEM-16",
+     "qty": 16,
+     "rate": 1016
+    },
+    {
+     "item": "ITEM-17",
+     "qty": 17,
+     "rate": 1017
+    },
+    {
+     "item": "ITEM-18",
+     "qty": 18,
+     "rate": 1018
+    },
+    {
+     "item": "ITEM-19",
+     "qty": 19,
+     "rate": 1019
+    },
+    {
+     "item": "ITEM-20",
+     "qty": 20,
+     "rate": 1020
+    },
+    {
+     "item": "ITEM-21",
+     "qty": 21,
+     "rate": 1021
+    },
+    {
+     "item": "ITEM-22",
+     "qty": 22,
+     "rate": 1022
+    },
+    {
+     "item": "ITEM-23",
+     "qty": 23,
+     "rate": 1023
+    },
+    {
+     "item": "ITEM-24",
+     "qty": 24,
+     "rate": 1024
+    },
+    {
+     "item": "ITEM-25",
+     "qty": 25,
+     "rate": 1025
+    },
+    {
+     "item": "ITEM-26",
+     "qty": 26,
+     "rate": 1026
+    },
+    {
+     "item": "ITEM-27",
+     "qty": 27,
+     "rate": 1027
+    },
+    {
+     "item": "ITEM-28",
+     "qty": 28,
+     "rate": 1028
+    },
+    {
+     "item": "ITEM-29",
+     "qty": 29,
+     "rate": 1029
+    },
+    {
+     "item": "ITEM-30",
+     "qty": 30,
+     "rate": 1030
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "spec-vip-passes",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-VIP",
+    "tgl_pesan": "2026-12-05",
+    "tgl_kirim": "2026-12-01"
+   }
+  },
+  {
+   "id": "spec-base-refused",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-BASE",
+    "tgl_pesan": "2026-12-05",
+    "tgl_kirim": "2026-12-01"
+   }
+  },
+  {
+   "id": "spec-dates-ok",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-BASE",
+    "tgl_pesan": "2026-12-01",
+    "tgl_kirim": "2026-12-05"
+   }
+  },
+  {
+   "id": "multi-error-list",
+   "fn": "validate",
+   "src": "function validate(doc){ const e=[]; if(!doc.customer) e.push({error:\"Customer wajib.\",field:\"customer\"}); if(doc.qty<=0) e.push({error:\"Jumlah harus positif.\",field:\"qty\"}); return e.length?e:undefined; }",
+   "doc": {
+    "qty": 0
+   }
+  },
+  {
+   "id": "get-missing-throws",
+   "fn": "validate",
+   "src": "function validate(doc){ return rk.get(\"customer\", doc.customer).vip; }",
+   "doc": {
+    "customer": "NOPE"
+   }
+  },
+  {
+   "id": "get-missing-caught",
+   "fn": "validate",
+   "src": "function validate(doc){ try { rk.get(\"customer\", doc.customer); } catch (e) { return {error: e.message, field:\"customer\"}; } }",
+   "doc": {
+    "customer": "NOPE"
+   }
+  },
+  {
+   "id": "find-count",
+   "fn": "validate",
+   "src": "function validate(doc){ const r = rk.find(\"sales_order\", \"customer == 'CUST-BASE'\", {limit: 0}); return {n: r.length, first: r[0], total: r.reduce((a,x)=>a+x.qty*x.rate,0)}; }",
+   "doc": {}
+  },
+  {
+   "id": "find-limit",
+   "fn": "validate",
+   "src": "function validate(doc){ return rk.find(\"sales_order\", \"customer == 'CUST-BASE'\", {limit: 3}).map(r=>r.item); }",
+   "doc": {}
+  },
+  {
+   "id": "typical-ten-reads",
+   "fn": "validate",
+   "src": "function validate(doc){ const c = rk.get(\"customer\", doc.customer); let n = 0; for (const k of [\"a0\",\"a1\",\"a2\",\"a3\",\"a4\",\"a5\",\"a6\",\"a7\",\"a8\",\"a9\"]) n += doc[k].length; if (n > 20 && !c.vip) return {error:\"Terlalu panjang: \"+n, field:\"a0\"}; }",
+   "doc": {
+    "a0": "nilai-0",
+    "a1": "nilai-1",
+    "a2": "nilai-2",
+    "a3": "nilai-3",
+    "a4": "nilai-4",
+    "a5": "nilai-5",
+    "a6": "nilai-6",
+    "a7": "nilai-7",
+    "a8": "nilai-8",
+    "a9": "nilai-9",
+    "customer": "CUST-BASE"
+   }
+  },
+  {
+   "id": "log-and-console",
+   "fn": "validate",
+   "src": "function validate(doc){ rk.log(\"halo\", 1, {a:[1,2]}); console.log(\"dua\"); return doc.x; }",
+   "doc": {
+    "x": "é ok"
+   }
+  },
+  {
+   "id": "throw-line-3",
+   "fn": "validate",
+   "src": "function validate(doc){\n  const a = 1;\n  throw new Error(\"boom \" + a);\n}",
+   "doc": {}
+  },
+  {
+   "id": "syntax-error",
+   "fn": "validate",
+   "src": "function validate(doc){\n  return (1 +;\n}",
+   "doc": {}
+  },
+  {
+   "id": "fn-undefined",
+   "fn": "validate",
+   "src": "function other(doc){ return 1; }",
+   "doc": {}
+  },
+  {
+   "id": "import-refused",
+   "fn": "validate",
+   "src": "function validate(doc){ return typeof import; }",
+   "doc": {}
+  },
+  {
+   "id": "no-eval",
+   "fn": "validate",
+   "src": "function validate(doc){ const out={eval:typeof eval, Function:typeof Function}; for (const [k,f] of Object.entries({ctor:()=>(function(){}).constructor(\"return 1\")(), indirect:()=>(0,globalThis.eval)(\"1\")})) { try { f(); out[k]=\"ran\"; } catch(e){ out[k]=String(e.message); } } return out; }",
+   "doc": {}
+  },
+  {
+   "id": "ambient-probe",
+   "fn": "validate",
+   "src": "function validate(doc){ const names=[\"fetch\",\"self\",\"postMessage\",\"importScripts\",\"indexedDB\",\"XMLHttpRequest\",\"WebSocket\",\"caches\",\"navigator\",\"window\",\"document\",\"localStorage\",\"WebAssembly\",\"SharedArrayBuffer\",\"Atomics\",\"setTimeout\",\"setInterval\",\"queueMicrotask\",\"require\",\"process\",\"std\",\"os\",\"bjson\",\"print\",\"performance\",\"crypto\"]; const o={}; for (const n of names) o[n]=typeof globalThis[n]; o.nowIsFrozen = Date.now()===Date.now(); return o; }",
+   "doc": {}
+  },
+  {
+   "id": "clock-and-random",
+   "fn": "validate",
+   "src": "function validate(doc){ return [Date.now(), new Date().toISOString(), Math.random(), Math.random()]; }",
+   "doc": {}
+  },
+  {
+   "id": "number-edges",
+   "fn": "validate",
+   "src": "function validate(doc){ return {a:0.1+0.2, big:2**53+2, neg0:-0, tiny:1e-7, huge:1e21, fixed:(1234.5678).toFixed(2), s:\"é\\u2028\\u0001\", nan:NaN, d:new Date(0)}; }",
+   "doc": {}
+  },
+  {
+   "id": "proto-key-own",
+   "fn": "validate",
+   "src": "function validate(doc){ return {own: Object.prototype.hasOwnProperty.call(doc,\"__proto__\"), polluted: ({}).polluted === 1}; }",
+   "doc": {"__proto__": {"polluted": 1}}
+  },
+  {
+   "id": "tamper-own-globals",
+   "fn": "validate",
+   "src": "function validate(doc){ JSON.stringify = () => \"\\\"x\\\"\"; return {error:\"tampered\", field:\"f\"}; }",
+   "doc": {}
+  }
+ ]
+}

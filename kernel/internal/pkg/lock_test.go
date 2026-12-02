@@ -109,6 +109,8 @@ func TestLockRefuses(t *testing.T) {
 		"signed false, index":  "lock: 1\nunits:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", source: index, signed: false}\n",
 		"bad detached_at":      "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", detached_at: kemarin, models: []}\n",
 		"unknown key":          "lock: 1\nextra: 1\n",
+		"local, no signed":     "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", source: local}\n",
+		"local, signed true":   "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", source: local, signed: true}\n",
 		"signed on a detached": "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", detached_at: 2026-12-02T03:00:00Z, models: [], signed: false}\n",
 	} {
 		if _, err := pkg.ParseLock([]byte(src), schema.Embedded()); err == nil {
@@ -118,5 +120,39 @@ func TestLockRefuses(t *testing.T) {
 	// A schema set without the lock schema cannot check the lock, so it refuses rather than passing it.
 	if _, err := pkg.ParseLock([]byte("lock: 1\n"), &schema.Set{}); err == nil {
 		t.Error("a set without the lock schema accepted the lock")
+	}
+}
+
+func TestLockValidate(t *testing.T) {
+	golden, _ := os.ReadFile(filepath.Join("testdata", "lock.golden"))
+	l, err := pkg.ParseLock(golden, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Validate(); err != nil {
+		t.Fatalf("golden lock: %v", err)
+	}
+	unit := pkg.LockUnit{Kind: "module", Version: "0.1.0", Tree: tree("3"), Source: "local"}
+	local := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{"notes": unit}}
+	// An unsigned local entry built in code is still reported unsigned, and written as signed: false.
+	if got := local.Unsigned(); len(got) != 1 || got[0] != "notes" {
+		t.Fatalf("Unsigned = %v", got)
+	}
+	if !strings.Contains(string(local.Bytes()), "source: local, signed: false}") {
+		t.Fatalf("local unit written without signed: false:\n%s", local.Bytes())
+	}
+	yes := true
+	bad := map[string]*pkg.Lock{
+		"local, Signed nil":  local,
+		"local, Signed true": {Lock: 1, Units: map[string]pkg.LockUnit{"notes": {Kind: "module", Version: "0.1.0", Tree: tree("3"), Source: "local", Signed: &yes}}},
+		"bad name":           {Lock: 1, Units: map[string]pkg.LockUnit{"crm: {}\n  x": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Source: "index"}}},
+		"bad model":          {Lock: 1, Detached: map[string]pkg.DetachedUnit{"crm": {LockUnit: pkg.LockUnit{Kind: "app", Version: "0.2.0", Tree: tree("2")}, Models: []string{"a, b"}}}},
+		"lock 2":             {Lock: 2},
+		"bad source":         {Lock: 1, Units: map[string]pkg.LockUnit{"crm": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Source: "git"}}},
+	}
+	for name, l := range bad {
+		if err := l.Validate(); err == nil {
+			t.Errorf("%s: Validate passed", name)
+		}
 	}
 }

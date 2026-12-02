@@ -52,6 +52,34 @@
         "signed": {
           "type": "boolean"
         }
+      },
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "signed"
+        ],
+        "properties": {
+          "signed": {
+            "const": false,
+            "description": "A local (dev mode) entry is always recorded as unsigned (0004 §8)."
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "signed": {
+            "const": true
+          }
+        }
       }
     },
     "detachedUnit": {

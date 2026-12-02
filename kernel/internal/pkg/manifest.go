@@ -101,6 +101,13 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		}
 		total += f.Size
 	}
+	// A path cannot be both a file and the folder of another file: it could not be extracted.
+	dirs := parentDirs(m.Files)
+	for _, f := range m.Files {
+		if dirs[f.Path] {
+			return nil, errf(CodeBadEntry, f.Path, "jalur ini berkas sekaligus folder berkas lain")
+		}
+	}
 	if total > MaxUnpacked || len(m.Files)+2 > MaxEntries {
 		return nil, errf(CodeBadEntry, at, "isi paket melebihi batas")
 	}

@@ -9,3 +9,10 @@ func ReadStats(r io.Reader, o ReadOpts) (*Package, int, int64, error) {
 }
 
 var CheckPath = checkPath
+
+// SetCreateHook makes Cache.Put call f before writing each file; the returned func restores the previous hook.
+func SetCreateHook(f func(rel string) error) func() {
+	old := createHook
+	createHook = f
+	return func() { createHook = old }
+}

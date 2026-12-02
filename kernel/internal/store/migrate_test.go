@@ -333,7 +333,7 @@ func TestPlanStepsRisk(t *testing.T) {
 	desired := []Table{
 		{Name: "r_t", Columns: []Column{{"org_id", "text", true, ""}, {"name", "text", true, ""}, {"a", "bigint", false, ""},
 			{"b", "bigint", false, ""}, {"c", "text", false, ""}, {"s", "integer", false, ""}, {"d", "date", false, ""}},
-			Indexes: []Index{{"r_t_d_idx", `create index if not exists "r_t_d_idx" on "r_t" (org_id, "d")`}}},
+			Indexes: []Index{{Name: "r_t_d_idx", Def: `create index if not exists "r_t_d_idx" on "r_t" (org_id, "d")`}}},
 		{Name: "r_u", Columns: []Column{{"org_id", "text", true, ""}, {"name", "text", true, ""}}},
 	}
 	type row struct {

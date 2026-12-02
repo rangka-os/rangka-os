@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -360,17 +362,129 @@ func TestDataStepRollback(t *testing.T) {
 
 func TestDataStepRiskMedium(t *testing.T) {
 	live := &Live{Columns: map[string]map[string]string{
-		"r_deal":     {"org_id": "text", "name": "text", "amount": "numeric", "stage": "text", "stage_name": "text"},
+		"r_deal":     {"org_id": "text", "name": "text", "amount": "numeric", "stage": "text"},
 		"r_activity": {"org_id": "text", "name": "text"},
 	}}
+	desired := Tables(pkgRegistry(t, pipelineV2, false, nil, nil))
 	for _, s := range pipelineSteps {
-		st, err := DataStepSQL(s, live)
+		st, err := DataStepSQL(s, live, desired)
 		if err != nil {
 			t.Fatalf("%s: %v", s.ID, err)
 		}
 		if st.SQL == "" || st.Risk != RiskMedium || st.Destructive || st.Reverse == "" {
 			t.Errorf("%s: %+v", s.ID, st)
 		}
+	}
+}
+
+func TestDataStepCopyRefusesExistingColumn(t *testing.T) {
+	desired := Tables(pkgRegistry(t, pipelineV2, false, nil, nil))
+	live := &Live{Columns: map[string]map[string]string{"r_deal": {"org_id": "text", "name": "text", "stage": "text", "stage_name": "text"}}}
+	if _, err := DataStepSQL(pipelineSteps[2], live, desired); err == nil || !strings.Contains(err.Error(), "already has a column stage_name") {
+		t.Errorf("a copy into an existing column: %v", err)
+	}
+	// in a migration: stage_name exists from an earlier version, so the copy is refused and nothing is applied
+	ctx, db := pkgDB(t)
+	v1 := maps.Clone(pipelineV1)
+	v1["models/deal.rk"] = strings.Replace(v1["models/deal.rk"], "  - {name: stage, ", "  - {name: stage_name, type: data, label: {id: Nama}}\n  - {name: stage, ", 1)
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, v1, false, nil, nil), MigrateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, ctx, db, "insert into r_deal (org_id, name, stage, stage_name) values ('o1', 'D-1', 'won', 'Menang')")
+	_, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV2, false, pipelineSteps[2:], nil), MigrateOpts{})
+	if err == nil || !strings.Contains(err.Error(), "already has a column") {
+		t.Fatalf("migrate: %v", err)
+	}
+	if v := scalar(t, ctx, db, "select stage_name from r_deal"); v != "Menang" {
+		t.Errorf("stage_name = %v", v)
+	}
+}
+
+func TestDataStepCopyRefusesIncompatibleTypes(t *testing.T) {
+	v2 := maps.Clone(pipelineV2)
+	v2["models/deal.rk"] = strings.Replace(v2["models/deal.rk"], "{name: stage_name, type: data,", "{name: stage_name, type: date,", 1)
+	desired := Tables(pkgRegistry(t, v2, false, nil, nil))
+	live := &Live{Columns: map[string]map[string]string{"r_deal": {"org_id": "text", "name": "text", "amount": "numeric"}}}
+	s := meta.DataStep{ID: "c", Since: "2.0.0", CopyField: &meta.FieldMove{Model: "deal", From: "amount", To: "stage_name"}}
+	if _, err := DataStepSQL(s, live, desired); err == nil || !strings.Contains(err.Error(), "does not cast") {
+		t.Errorf("numeric into date: %v", err)
+	}
+	for _, ok := range [][2]string{{"numeric", "bigint"}, {"bigint", "text"}, {"text", "numeric(20,4)"}, {"date", "timestamptz"}} {
+		if !castable(ok[0], ok[1]) {
+			t.Errorf("%s → %s refused", ok[0], ok[1])
+		}
+	}
+	if castable("boolean", "date") || castable("jsonb", "bigint") {
+		t.Error("castable allows an unrelated pair")
+	}
+}
+
+func TestDataStepCopyBeforeDestructive(t *testing.T) {
+	// stage leaves the model in the version that copies it: the copy runs before the column is soft-deleted
+	v2 := maps.Clone(pipelineV2)
+	v2["models/deal.rk"] = strings.Replace(v2["models/deal.rk"], "  - {name: stage, type: data, label: {id: Tahap}}\n", "", 1)
+	ctx, db := pkgDB(t)
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV1, false, nil, nil), MigrateOpts{Now: func() time.Time { return day0 }}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, ctx, db, "insert into r_deal (org_id, name, stage) values ('o1', 'D-1', 'won')")
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, v2, false, pipelineSteps[2:], nil), MigrateOpts{AllowDestructive: true, Now: func() time.Time { return day0 }}); err != nil {
+		t.Fatal(err)
+	}
+	if v := scalar(t, ctx, db, "select stage_name from r_deal"); v != "won" {
+		t.Errorf("stage_name = %v", v)
+	}
+	if !columnExists(t, ctx, db, "r_deal", "_del_20261103_stage") {
+		t.Error("stage was not soft-deleted after the copy")
+	}
+}
+
+func TestDataStepRenameModelKernelRows(t *testing.T) {
+	ctx, db := pkgDB(t)
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV1, false, nil, nil), MigrateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, ctx, db, "insert into r_activity (org_id, name, subject) values ('o1', 'A-1', 'Telepon')")
+	mustExec(t, ctx, db, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256)
+		values ('att1', 'o1', 'activity', 'A-1', 'a.pdf', 'application/pdf', 1, 'x'), ('att2', 'o1', 'deal', 'D-1', 'b.pdf', 'application/pdf', 1, 'y')`)
+	mustExec(t, ctx, db, `insert into rk_approvals (id, org_id, model, name, verb, policy, approvers, state, snapshot, requested_by, requester)
+		values ('apr1', 'o1', 'activity', 'A-1', 'submit', 'p', '{}', 'pending', 'x', 'u', '{}')`)
+	mustExec(t, ctx, db, `insert into rk_portal_links (id, org_id, page, model, record, token_hash, expires_at, created_by)
+		values ('pl1', 'o1', 'p', 'activity', 'A-1', 'h', now(), 'u')`)
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV2, false, pipelineSteps[1:2], nil), MigrateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kt := range []string{"rk_attachments", "rk_approvals", "rk_portal_links"} {
+		if n := scalar(t, ctx, db, "select count(*) from "+kt+" where model = 'activity'"); n.(int64) != 0 {
+			t.Errorf("%s keeps %v rows of activity", kt, n)
+		}
+		if n := scalar(t, ctx, db, "select count(*) from "+kt+" where model = 'task'"); n.(int64) != 1 {
+			t.Errorf("%s has %v rows of task", kt, n)
+		}
+	}
+	if v := scalar(t, ctx, db, "select model from rk_attachments where id = 'att2'"); v != "deal" {
+		t.Errorf("another model's attachment moved to %v", v)
+	}
+	if _, err := Rollback(ctx, db, RollbackOpts{N: 1, AllowDestructive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if v := scalar(t, ctx, db, "select model from rk_portal_links where id = 'pl1'"); v != "activity" {
+		t.Errorf("rollback left the portal link on %v", v)
+	}
+}
+
+func TestRollbackKeepsDetachedTables(t *testing.T) {
+	ctx, db := pkgDB(t)
+	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV1, false, nil, nil), MigrateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	keep := KeepTables(pkgRegistry(t, pipelineV1, true, nil, nil))
+	_, err := Rollback(ctx, db, RollbackOpts{N: 1, AllowDestructive: true, Keep: keep})
+	if err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Fatalf("rollback of the migration that made a detached table: %v", err)
+	}
+	if !tableExists(t, ctx, db, "r_lead") {
+		t.Error("r_lead was dropped")
 	}
 }
 
@@ -381,10 +495,12 @@ func TestDataStepRefusesBadNames(t *testing.T) {
 		{ID: "x", RenameField: &meta.FieldMove{Model: "deal", From: "amount", To: "org_id"}},
 		{ID: "x", RenameModel: &meta.ModelMove{From: "deal", To: "Deal"}},
 		{ID: "x"},
+		{ID: "Bad ID", RenameModel: &meta.ModelMove{From: "deal", To: "d"}},
+		{ID: "", RenameModel: &meta.ModelMove{From: "deal", To: "d"}},
 		{ID: "x", RenameModel: &meta.ModelMove{From: "deal", To: "d"}, CopyField: &meta.FieldMove{Model: "deal", From: "amount", To: "v"}},
 	}
 	for _, s := range bad {
-		if _, err := DataStepSQL(s, live); err == nil {
+		if _, err := DataStepSQL(s, live, nil); err == nil {
 			t.Errorf("accepted %+v", s)
 		}
 	}
@@ -406,7 +522,7 @@ func TestPurgeTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	dropped, err := PurgeTables(ctx, tx, []string{"lead"})
+	dropped, err := purgeTables(ctx, tx, []string{"lead"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +537,7 @@ func TestPurgeTables(t *testing.T) {
 			t.Errorf("%s was dropped", tb)
 		}
 	}
-	if _, err := PurgeTables(ctx, db, []string{`lead"; drop table r_deal; --`}); err == nil {
+	if _, err := purgeTables(ctx, db, []string{`lead"; drop table r_deal; --`}); err == nil {
 		t.Error("accepted a bad model name")
 	}
 }
@@ -478,5 +594,33 @@ func TestKeptTableShortenedTwin(t *testing.T) {
 	keep := map[string]bool{long: true}
 	if keptTable(twin, keep) != long || keptTable("_del_20261103_r_other", keep) != "" || keptTable("r_other", keep) != "" {
 		t.Error("keptTable does not match the shortened soft-deleted twin only")
+	}
+}
+
+func TestPurgeUnitRefusesSharedModel(t *testing.T) {
+	ctx, db := pkgDB(t)
+	// the validator refuses a second model named lead (duplicate_model); the guard holds even so. Here the installed
+	// site unit owns lead while the detached pipeline also lists it, so r_lead is an installed table
+	reg := pkgRegistry(t, pipelineV1, true, nil, map[string]string{
+		"models/x_visit.rk": "name: x_visit\nlabel: {id: Kunjungan}\nfields:\n  - {name: note, type: data, label: {id: Catatan}}\n",
+	})
+	if !reg.IsInstalled(meta.SiteUnit) {
+		t.Fatal("the site unit is not installed")
+	}
+	m := *reg.Models["lead"]
+	m.App = meta.SiteUnit
+	reg.Models["lead"] = &m
+	if _, err := MigrateWith(ctx, db, reg, MigrateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if KeepTables(reg)["r_lead"] {
+		t.Error("KeepTables lists r_lead, an installed model's table")
+	}
+	_, err := PurgeUnit(ctx, db, reg, "pipeline", "owner@x")
+	if !errors.Is(err, ErrPurgeRefused) || !strings.Contains(err.Error(), "lead") {
+		t.Fatalf("purge of a unit sharing lead: %v", err)
+	}
+	if !tableExists(t, ctx, db, "r_lead") {
+		t.Error("r_lead was dropped")
 	}
 }

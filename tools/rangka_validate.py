@@ -18,6 +18,8 @@ still read with a deprecation warning.
 
 Usage: rangka_validate.py <apps dir> [--site <dir>] [--connectors <dir>] [--modules <dir>] [app ...]
 Prints one line per problem: file:line:col  level  code  path  message. Exit 1 when any error is found.
+Reads directories only: package units pinned by <site>/rangka.lock (contract 0004) are not loaded, and a site with a lock
+gets one note on stderr saying so; `rangka validate` checks them.
 """
 import json, os, re, sys, difflib, ipaddress
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -4082,4 +4084,7 @@ if __name__ == "__main__":
         else:
             args.append(a)
     root = args[0] if args else "apps"
+    if opts["--site"] and os.path.isfile(os.path.join(opts["--site"], "rangka.lock")):
+        # contract 0004: package units live in the package cache, which this validator does not read
+        print("note: the site has a rangka.lock; package units are not checked here (models they provide may show as unknown); run `rangka validate` for the full check", file=sys.stderr)
     sys.exit(1 if validate(root, set(args[1:]) or None, opts["--site"], opts["--connectors"], opts["--modules"]).print() else 0)

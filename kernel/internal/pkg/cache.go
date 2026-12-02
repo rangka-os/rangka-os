@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,7 +25,8 @@ import (
 //
 // The cache lives outside Postgres; concurrent writers are kept apart with a file lock per unit name.
 type Cache struct {
-	Dir string
+	Dir  string
+	Keys []Key // system.rk packages.keys, trusted in addition to the compiled keys when Check re-verifies
 }
 
 const okMarker = ".ok"
@@ -71,12 +73,29 @@ func (c *Cache) archivePath(name, version, sum string) string {
 	return filepath.Join(c.Dir, "archives", name+"-"+version+"-"+sum[:12]+".rkpkg")
 }
 
-// checkKey refuses a name, version or tree that is not safe as a path element.
-func checkKey(name, version, tree string) error {
-	if !nameRe.MatchString(name) || !versionRe.MatchString(version) || !treeRe.MatchString(tree) {
-		return errf(CodeMismatch, name, "nama, versi atau tree paket tidak sah (%q %q %q)", name, version, tree)
+// checkKey refuses a name, kind, version or tree that is not valid (the last three are used as path elements).
+func checkKey(name string, u LockUnit) error {
+	if !nameRe.MatchString(name) || !versionRe.MatchString(u.Version) || !treeRe.MatchString(u.Tree) ||
+		(u.Kind != "module" && u.Kind != "app") {
+		return errf(CodeMismatch, name, "nama, jenis, versi atau tree paket tidak sah (%q %q %q %q)", name, u.Kind, u.Version, u.Tree)
 	}
 	return nil
+}
+
+// unsignedLocal reports whether u is a dev-mode entry (source local, signed: false), whose signature is not checked.
+func unsignedLocal(u LockUnit) bool {
+	return u.Source == SourceLocal && u.Signed != nil && !*u.Signed
+}
+
+// unitOf is the lock entry that describes p as it was read: an unsigned package is a local one.
+func unitOf(p *Package) LockUnit {
+	m := p.Manifest
+	u := LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Source: SourceIndex, Key: p.KeyID}
+	if !p.Signed {
+		no := false
+		u.Source, u.Key, u.Signed = SourceLocal, "", &no
+	}
+	return u
 }
 
 // Put stores a verified package: the unit is extracted into a temp folder beside its target, verified against
@@ -88,7 +107,8 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	if m == nil {
 		return "", errf(CodeMismatch, "", "paket tanpa manifes")
 	}
-	if err := checkKey(m.Name, m.Version, m.Tree); err != nil {
+	u := unitOf(p)
+	if err := checkKey(m.Name, u); err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(archive)
@@ -100,7 +120,7 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 		return "", err
 	}
 	dst := c.UnitDir(m.Name, m.Version, m.Tree)
-	if _, err := c.Check(m.Name, m.Version, m.Tree); err == nil {
+	if _, err := c.Check(m.Name, u); err == nil {
 		return dst, c.putArchive(m.Name, m.Version, p.SHA256, archive)
 	}
 
@@ -110,16 +130,18 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	}
 	defer unlock()
 	sweep(nameDir)
-	if _, err := c.Check(m.Name, m.Version, m.Tree); err != nil { // another Put may have finished meanwhile
-		if err := extractUnit(nameDir, dst, p); err != nil {
+	if _, err := c.Check(m.Name, u); err != nil { // another Put may have finished meanwhile
+		if err := extractUnit(nameDir, dst, p, err); err != nil {
 			return "", err
 		}
 	}
 	return dst, c.putArchive(m.Name, m.Version, p.SHA256, archive)
 }
 
-// extractUnit writes p into a fresh temp folder in nameDir and renames it to dst. The caller holds the name lock.
-func extractUnit(nameDir, dst string, p *Package) error {
+// extractUnit writes p into a fresh temp folder in nameDir and renames it to dst. The caller holds the name lock
+// and found dst failing Check with why. A dst that exists is quarantined as .tampered-<unix nanoseconds>, kept for
+// inspection, and the replacement is logged.
+func extractUnit(nameDir, dst string, p *Package, why error) error {
 	tmp, err := os.MkdirTemp(nameDir, tmpPrefix+p.Manifest.Version+"-")
 	if err != nil {
 		return err
@@ -131,18 +153,18 @@ func extractUnit(nameDir, dst string, p *Package) error {
 	if os.Rename(tmp, dst) == nil {
 		return nil
 	}
-	// dst exists and the caller found it broken: move it aside, put the verified copy in, drop the old one.
-	old := tmp + ".old"
-	if err := os.Rename(dst, old); err != nil {
+	// dst exists and the caller found it broken: quarantine it and put the verified copy in.
+	q := filepath.Join(nameDir, fmt.Sprintf(".tampered-%d", time.Now().UnixNano()))
+	if err := os.Rename(dst, q); err != nil {
 		removeTree(tmp)
 		return fmt.Errorf("unit lama di cache tidak bisa dipindahkan: %w", err)
 	}
-	err = os.Rename(tmp, dst)
-	removeTree(old)
-	if err != nil {
+	if err := os.Rename(tmp, dst); err != nil {
 		removeTree(tmp)
 		return fmt.Errorf("unit tidak bisa dipasang di cache: %w", err)
 	}
+	slog.Warn("package cache: unit replaced by a verified copy", "code", CodeOf(why), "unit", dst,
+		"quarantine", q, "reason", fmt.Sprint(why))
 	return nil
 }
 
@@ -257,13 +279,16 @@ func (c *Cache) putArchive(name, version, sum string, b []byte) error {
 	return nil
 }
 
-// Check re-verifies a cached unit, as every registry load does: the folder and its .ok marker exist, the stored
-// manifest names this unit and tree, and every file is Lstat'ed and hashed again (VerifyDir). A unit that is not
-// there, or never finished extracting, is package_missing; any other difference is package_tampered.
-func (c *Cache) Check(name, version, tree string) (*Manifest, error) {
-	if err := checkKey(name, version, tree); err != nil {
+// Check re-verifies the cached unit that lock entry u names, as every registry load does: the folder and its .ok
+// marker exist; the stored manifest's signature verifies under a trusted, unrevoked key (the lock's key when it
+// names one), unless u is an unsigned local entry; the manifest names this unit, kind, version and tree; and every
+// file is Lstat'ed and hashed again (VerifyDir). A unit that is not there, or never finished extracting, is
+// package_missing; a key revoked since is package_revoked_key; any other difference is package_tampered.
+func (c *Cache) Check(name string, u LockUnit) (*Manifest, error) {
+	if err := checkKey(name, u); err != nil {
 		return nil, err
 	}
+	version, tree := u.Version, u.Tree
 	dir := c.UnitDir(name, version, tree)
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -283,17 +308,56 @@ func (c *Cache) Check(name, version, tree string) (*Manifest, error) {
 	if err != nil {
 		return nil, errf(CodeTampered, manifestPath, "manifes di cache tidak terbaca: %v", err)
 	}
+	if !unsignedLocal(u) {
+		if err := c.checkSigs(dir, mb, u.Key); err != nil {
+			return nil, err
+		}
+	}
 	m, err := ParseManifest(mb)
 	if err != nil {
 		return nil, errf(CodeTampered, manifestPath, "manifes di cache rusak: %v", err)
 	}
-	if m.Name != name || m.Version != version || m.Tree != tree {
-		return nil, errf(CodeTampered, name, "manifes di cache berisi %s %s %s", m.Name, m.Version, m.Tree)
+	if m.Name != name || m.Kind != u.Kind || m.Version != version || m.Tree != tree {
+		return nil, errf(CodeTampered, name, "manifes di cache berisi %s %s %s %s", m.Name, m.Kind, m.Version, m.Tree)
 	}
 	if err := VerifyDir(dir, m); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// checkSigs verifies the stored manifest bytes against the stored signatures. When key is set, only that key's
+// signature counts, so a package re-signed under another key does not pass for the locked one.
+func (c *Cache) checkSigs(dir string, mb []byte, key string) error {
+	sb, err := readRegular(dir, signaturesPath, MaxManifest)
+	if err != nil {
+		return errf(CodeTampered, signaturesPath, "tanda tangan di cache tidak terbaca: %v", err)
+	}
+	var sigs []Signature
+	dec := json.NewDecoder(strings.NewReader(string(sb)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&sigs); err != nil {
+		return errf(CodeTampered, signaturesPath, "tanda tangan di cache rusak: %v", err)
+	}
+	if key != "" {
+		var only []Signature
+		for _, s := range sigs {
+			if s.KeyID == key {
+				only = append(only, s)
+			}
+		}
+		if len(only) == 0 {
+			return errf(CodeTampered, signaturesPath, "paket di cache tidak ditandatangani kunci %s dari lock", key)
+		}
+		sigs = only
+	}
+	if _, err := VerifySigs(PackagePrefix, mb, sigs, c.Keys); err != nil {
+		if CodeOf(err) == CodeRevokedKey {
+			return err
+		}
+		return errf(CodeTampered, manifestPath, "tanda tangan manifes di cache tidak sah: %v", err)
+	}
+	return nil
 }
 
 // readRegular reads root/rel, refusing a symlink at any element and anything larger than max.
@@ -325,10 +389,20 @@ func readRegular(root, rel string, max int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, max))
 }
 
+// GCOpts are GC's options.
+type GCOpts struct {
+	All bool // allow an empty keep set, which removes every unit and archive
+}
+
 // GC removes every unit folder and archive that no entry (unit or detached) of any lock in keep refers to, and
-// temp leftovers older than staleAfter. It returns the removed paths, relative to the cache and slash-separated,
-// sorted. The caller passes the current lock and the previous locks it must keep (contract 0004 §4).
-func (c *Cache) GC(keep []*Lock) ([]string, error) {
+// temp leftovers. Anything modified within staleAfter is left alone, so a unit or archive a concurrent Put has just
+// written survives. It returns the removed paths, relative to the cache and slash-separated, sorted.
+//
+// keep must cover every site that uses this cache (sibling sites, a Cloud region's tenants): the current lock and
+// the previous locks of the last 20 applied package change sets of each (contract 0004 §4). A keep set with no
+// unit and no detached entry is refused unless o.All is set. The cache folder, units/ and archives/ must be real
+// folders: a symlink is package_tampered, so GC never deletes outside the cache.
+func (c *Cache) GC(keep []*Lock, o GCOpts) ([]string, error) {
 	units := map[string]bool{}    // "<name>/<version>-<tree12>"
 	versions := map[string]bool{} // "<name>-<version>"
 	add := func(name string, u LockUnit) {
@@ -346,12 +420,25 @@ func (c *Cache) GC(keep []*Lock) ([]string, error) {
 			add(name, d.LockUnit)
 		}
 	}
+	if len(units) == 0 && !o.All {
+		return nil, fmt.Errorf("gc cache paket: daftar lock yang dipertahankan kosong; tanpa opsi semua, tidak ada yang dihapus")
+	}
+	for _, d := range []string{c.Dir, filepath.Join(c.Dir, "units"), filepath.Join(c.Dir, "archives")} {
+		fi, err := os.Lstat(d)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !fi.IsDir() {
+			return nil, errf(CodeTampered, d, "folder cache bukan folder biasa")
+		}
+	}
 	var removed []string
 	cutoff := time.Now().Add(-staleAfter)
-	stale := func(e fs.DirEntry) bool {
+	old := func(e fs.DirEntry) bool {
 		fi, err := e.Info()
-		return strings.HasPrefix(e.Name(), tmpPrefix) && err == nil && fi.ModTime().Before(cutoff)
+		return err == nil && fi.ModTime().Before(cutoff)
 	}
+	stale := func(e fs.DirEntry) bool { return strings.HasPrefix(e.Name(), tmpPrefix) && old(e) }
 
 	names, err := os.ReadDir(filepath.Join(c.Dir, "units"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -362,7 +449,7 @@ func (c *Cache) GC(keep []*Lock) ([]string, error) {
 			continue
 		}
 		nameDir := filepath.Join(c.Dir, "units", n.Name())
-		got, err := c.gcName(nameDir, n.Name(), units, stale)
+		got, err := c.gcName(nameDir, n.Name(), units, stale, old)
 		removed = append(removed, got...)
 		if err != nil {
 			return removed, err
@@ -383,7 +470,7 @@ func (c *Cache) GC(keep []*Lock) ([]string, error) {
 			continue
 		}
 		nv, ok := archiveKey(fn)
-		if !ok || !a.Type().IsRegular() || versions[nv] {
+		if !ok || !a.Type().IsRegular() || versions[nv] || !old(a) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(c.Dir, "archives", fn)); err != nil {
@@ -396,7 +483,7 @@ func (c *Cache) GC(keep []*Lock) ([]string, error) {
 }
 
 // gcName removes the unkept unit folders of one name under its lock, so a concurrent Put is not cut short.
-func (c *Cache) gcName(nameDir, name string, keep map[string]bool, stale func(fs.DirEntry) bool) ([]string, error) {
+func (c *Cache) gcName(nameDir, name string, keep map[string]bool, stale, old func(fs.DirEntry) bool) ([]string, error) {
 	unlock, err := lockFile(filepath.Join(nameDir, ".lock"))
 	if err != nil {
 		return nil, err
@@ -411,7 +498,7 @@ func (c *Cache) gcName(nameDir, name string, keep map[string]bool, stale func(fs
 		n := e.Name()
 		switch {
 		case stale(e):
-		case strings.HasPrefix(n, ".") || keep[name+"/"+n]:
+		case strings.HasPrefix(n, ".") || keep[name+"/"+n] || !old(e):
 			continue
 		}
 		if err := removeTree(filepath.Join(nameDir, n)); err != nil {

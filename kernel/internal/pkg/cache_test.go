@@ -51,6 +51,20 @@ func newCache(t *testing.T) *pkg.Cache {
 	return pkg.NewCache(dir)
 }
 
+// lockOf is the lock entry for a package read from the index.
+func lockOf(p *pkg.Package) pkg.LockUnit {
+	return pkg.LockUnit{Kind: p.Manifest.Kind, Version: p.Manifest.Version, Tree: p.Manifest.Tree, Source: "index", Key: p.KeyID}
+}
+
+// age sets fn's times an hour and a minute back, past the GC grace period.
+func age(t *testing.T, fn string) {
+	t.Helper()
+	old := time.Now().Add(-61 * time.Minute)
+	if err := os.Chtimes(fn, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func tree12(tree string) string { return strings.TrimPrefix(tree, "sha256:")[:12] }
 
 func TestCachePut(t *testing.T) {
@@ -114,7 +128,7 @@ func TestCachePut(t *testing.T) {
 	if b, _ := os.ReadFile(ar); !bytes.Equal(b, archive) {
 		t.Error("archive bytes differ")
 	}
-	m, err := c.Check("crm", "0.2.0", p.Manifest.Tree)
+	m, err := c.Check("crm", lockOf(p))
 	if err != nil || m.Tree != p.Manifest.Tree {
 		t.Fatalf("Check after Put: %v", err)
 	}
@@ -198,7 +212,7 @@ func TestCachePutNoPartialDir(t *testing.T) {
 		t.Fatalf("hook ran %d times", n)
 	}
 	assertNoUnitDirs(t, c)
-	if _, err := c.Check("crm", "0.2.0", p.Manifest.Tree); pkg.CodeOf(err) != pkg.CodeMissing {
+	if _, err := c.Check("crm", lockOf(p)); pkg.CodeOf(err) != pkg.CodeMissing {
 		t.Fatalf("Check = %v, want package_missing", err)
 	}
 }
@@ -241,19 +255,20 @@ func TestCachePutConcurrent(t *testing.T) {
 func TestCacheCheck(t *testing.T) {
 	s := pkgtest.Keys(t)
 	p, archive := crmPackage(t, s, "0.2.0")
-	tr := p.Manifest.Tree
 	c := newCache(t)
 	dir, err := c.Put(p, archive)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, err := c.Check("crm", "0.2.0", tr); err != nil || m.Name != "crm" {
+	if m, err := c.Check("crm", lockOf(p)); err != nil || m.Name != "crm" {
 		t.Fatalf("intact: %v", err)
 	}
-	if _, err := c.Check("crm", "0.3.0", tr); pkg.CodeOf(err) != pkg.CodeMissing {
+	other := lockOf(p)
+	other.Version = "0.3.0"
+	if _, err := c.Check("crm", other); pkg.CodeOf(err) != pkg.CodeMissing {
 		t.Fatalf("missing dir: %v", err)
 	}
-	if _, err := c.Check("../crm", "0.2.0", tr); err == nil {
+	if _, err := c.Check("../crm", lockOf(p)); err == nil {
 		t.Fatal("a bad name was accepted")
 	}
 
@@ -268,21 +283,29 @@ func TestCacheCheck(t *testing.T) {
 	if err := os.WriteFile(lead, []byte("name: lead\nfields: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(c.Check("crm", "0.2.0", tr)), pkg.CodeTampered)
+	wantCode(t, mustErr(c.Check("crm", lockOf(p))), pkg.CodeTampered)
 
 	// A file swapped for a symlink is package_tampered.
 	os.Remove(lead)
 	if err := os.Symlink("/etc/hostname", lead); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(c.Check("crm", "0.2.0", tr)), pkg.CodeTampered)
+	wantCode(t, mustErr(c.Check("crm", lockOf(p))), pkg.CodeTampered)
 
 	// Put repairs a tampered unit with a verified copy.
 	if _, err := c.Put(p, archive); err != nil {
 		t.Fatalf("repair Put: %v", err)
 	}
-	if _, err := c.Check("crm", "0.2.0", tr); err != nil {
+	if _, err := c.Check("crm", lockOf(p)); err != nil {
 		t.Fatalf("after repair: %v", err)
+	}
+	// The tampered copy is kept aside for inspection, not deleted.
+	q, _ := filepath.Glob(filepath.Join(c.Dir, "units", "crm", ".tampered-*"))
+	if len(q) != 1 {
+		t.Fatalf("quarantined copies: %v", q)
+	}
+	if fi, err := os.Lstat(filepath.Join(q[0], "unit", "models", "lead.rk")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("quarantine does not hold the tampered copy: %v", err)
 	}
 
 	// A unit without its .ok marker is package_missing (an extract that never finished).
@@ -292,7 +315,7 @@ func TestCacheCheck(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, ".ok")); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(c.Check("crm", "0.2.0", tr)), pkg.CodeMissing)
+	wantCode(t, mustErr(c.Check("crm", lockOf(p))), pkg.CodeMissing)
 }
 
 func mustErr(_ *pkg.Manifest, err error) error { return err }
@@ -332,7 +355,19 @@ func TestCacheGC(t *testing.T) {
 	detached := &pkg.Lock{Lock: 1, Detached: map[string]pkg.DetachedUnit{
 		"pipeline": {LockUnit: pkg.LockUnit{Kind: "module", Version: "1.1.0", Tree: pp.Manifest.Tree}, Models: []string{}},
 	}}
-	removed, err := c.GC([]*pkg.Lock{live, nil, detached})
+	// A unit just put (crm 0.3.0, perhaps by a plan still being built) is not collected yet.
+	p3, a3 := crmPackage(t, s, "0.3.0")
+	d3, err := c.Put(p3, a3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := c.GC([]*pkg.Lock{live, nil, detached}, pkg.GCOpts{})
+	if err != nil || len(removed) != 0 {
+		t.Fatalf("GC of fresh entries removed %v (%v)", removed, err)
+	}
+	age(t, d1)
+	age(t, filepath.Join(c.Dir, "archives", "crm-0.1.0-"+p1.SHA256[:12]+".rkpkg"))
+	removed, err = c.GC([]*pkg.Lock{live, nil, detached}, pkg.GCOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,12 +382,12 @@ func TestCacheGC(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(c.Dir, ar1)); !os.IsNotExist(err) {
 		t.Errorf("crm 0.1.0 archive still there: %v", err)
 	}
-	for _, d := range []string{d2, dp} {
+	for _, d := range []string{d2, dp, d3} {
 		if _, err := os.Lstat(d); err != nil {
 			t.Errorf("kept unit removed: %v", err)
 		}
 	}
-	if _, err := c.Check("crm", "0.2.0", p2.Manifest.Tree); err != nil {
+	if _, err := c.Check("crm", lockOf(p2)); err != nil {
 		t.Errorf("crm 0.2.0 after GC: %v", err)
 	}
 	ar2 := filepath.Join(c.Dir, "archives", "crm-0.2.0-"+strings.TrimPrefix(p2.SHA256, "sha256:")[:12]+".rkpkg")
@@ -360,7 +395,7 @@ func TestCacheGC(t *testing.T) {
 		t.Errorf("crm 0.2.0 archive removed: %v", err)
 	}
 	// Nothing left to collect.
-	if again, err := c.GC([]*pkg.Lock{live, detached}); err != nil || len(again) != 0 {
+	if again, err := c.GC([]*pkg.Lock{live, detached}, pkg.GCOpts{}); err != nil || len(again) != 0 {
 		t.Errorf("second GC = %v, %v", again, err)
 	}
 }
@@ -374,5 +409,113 @@ func TestDefaultDir(t *testing.T) {
 	t.Setenv("RANGKA_PACKAGES", "/srv/packages")
 	if got := pkg.DefaultDir(site); got != "/srv/packages" {
 		t.Fatalf("DefaultDir with RANGKA_PACKAGES = %s", got)
+	}
+}
+
+// Editing a manifest field outside the file list (hooks here) keeps the tree but breaks the signature.
+func TestCacheCheckManifestEdited(t *testing.T) {
+	s := pkgtest.Keys(t)
+	p, archive := crmPackage(t, s, "0.2.0")
+	c := newCache(t)
+	dir, err := c.Put(p, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lock's kind and key must match too.
+	u := lockOf(p)
+	u.Kind = "app"
+	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeTampered)
+	u = lockOf(p)
+	u.Key = "rk-other"
+	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeTampered)
+	// A lock entry with no key accepts any trusted signer.
+	u.Key = ""
+	if _, err := c.Check("crm", u); err != nil {
+		t.Fatalf("no key in lock: %v", err)
+	}
+
+	m := *p.Manifest
+	m.Hooks = []string{"stock.post_moves"}
+	mf := filepath.Join(dir, "rkpkg", "manifest.json")
+	os.Chmod(filepath.Dir(mf), 0o755)
+	os.Chmod(mf, 0o644)
+	if err := os.WriteFile(mf, m.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, mustErr(c.Check("crm", lockOf(p))), pkg.CodeTampered)
+}
+
+func TestCacheUnsignedLocal(t *testing.T) {
+	s := pkgtest.Keys(t)
+	dir := t.TempDir()
+	write(t, dir, "module.rk", "name: notes\nversion: 0.1.0\n")
+	f := buildFixture(t, s, dir)
+	f.sigs = nil
+	b := f.pack(t)
+	p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: "notes", Local: true}, AllowUnsigned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCache(t)
+	if _, err := c.Put(p, b); err != nil {
+		t.Fatalf("Put unsigned: %v", err)
+	}
+	no := false
+	local := pkg.LockUnit{Kind: "module", Version: "0.1.0", Tree: p.Manifest.Tree, Source: "local", Signed: &no}
+	if _, err := c.Check("notes", local); err != nil {
+		t.Fatalf("Check local unsigned: %v", err)
+	}
+	// The same unit locked as an index package must be signed.
+	index := local
+	index.Source, index.Signed = "index", nil
+	wantCode(t, mustErr(c.Check("notes", index)), pkg.CodeTampered)
+}
+
+func TestCacheGCRefusesSymlinks(t *testing.T) {
+	s := pkgtest.Keys(t)
+	p, archive := crmPackage(t, s, "0.1.0")
+	outside := newCache(t)
+	victim, err := outside.Put(p, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age(t, victim)
+	keep := []*pkg.Lock{{Lock: 1, Units: map[string]pkg.LockUnit{"other": {Kind: "app", Version: "1.0.0", Tree: tree("9"), Source: "index"}}}}
+	for _, sub := range []string{"units", "archives"} {
+		c := newCache(t)
+		if err := os.Symlink(filepath.Join(outside.Dir, sub), filepath.Join(c.Dir, sub)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.GC(keep, pkg.GCOpts{})
+		wantCode(t, err, pkg.CodeTampered)
+	}
+	root := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(outside.Dir, root); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pkg.NewCache(root).GC(keep, pkg.GCOpts{})
+	wantCode(t, err, pkg.CodeTampered)
+	if _, err := outside.Check("crm", lockOf(p)); err != nil {
+		t.Fatalf("GC reached outside the cache: %v", err)
+	}
+}
+
+func TestCacheGCEmptyKeep(t *testing.T) {
+	s := pkgtest.Keys(t)
+	p, archive := crmPackage(t, s, "0.1.0")
+	c := newCache(t)
+	d, err := c.Put(p, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age(t, d)
+	for _, keep := range [][]*pkg.Lock{nil, {nil}, {{Lock: 1}}} {
+		if removed, err := c.GC(keep, pkg.GCOpts{}); err == nil || len(removed) != 0 {
+			t.Fatalf("GC with an empty keep set = %v, %v", removed, err)
+		}
+	}
+	removed, err := c.GC(nil, pkg.GCOpts{All: true})
+	if err != nil || len(removed) != 1 {
+		t.Fatalf("GC All = %v, %v", removed, err)
 	}
 }

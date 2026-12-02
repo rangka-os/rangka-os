@@ -48,7 +48,7 @@ type LockUnit struct {
 	Kind, Version, Tree string
 	Source              string // bundled | index | local
 	Key                 string
-	Signed              *bool // nil = signed; false only for source local
+	Signed              *bool // nil = signed; false only for, and always for, source local
 }
 
 // DetachedUnit is an uninstalled unit whose tables are kept until purge (contract 0004 §7).
@@ -97,12 +97,11 @@ func ParseLock(b []byte, set *schema.Set) (*Lock, error) {
 		l.Units = make(map[string]LockUnit, len(us))
 		for name, v := range us {
 			u := lockUnit(v.(map[string]any))
-			if u.Signed != nil {
-				if *u.Signed {
-					u.Signed = nil // signed is the default; the lock only ever records false
-				} else if u.Source != SourceLocal {
-					return nil, fmt.Errorf("%s: units/%s/signed: false hanya untuk source local", LockFile, name)
-				}
+			if err := checkSigned(name, u); err != nil {
+				return nil, err
+			}
+			if u.Signed != nil && *u.Signed {
+				u.Signed = nil // signed is the default; the lock only ever records false
 			}
 			l.Units[name] = u
 		}
@@ -126,6 +125,54 @@ func ParseLock(b []byte, set *schema.Set) (*Lock, error) {
 		}
 	}
 	return l, nil
+}
+
+// checkSigned enforces that a local (dev mode) entry is recorded signed: false, and only a local one (§3, §8).
+// The schema says the same; this keeps a lock built in code honest too.
+func checkSigned(name string, u LockUnit) error {
+	unsigned := u.Signed != nil && !*u.Signed
+	if u.Source == SourceLocal && !unsigned {
+		return fmt.Errorf("%s: units/%s/signed: entri source local wajib signed: false", LockFile, name)
+	}
+	if u.Source != SourceLocal && unsigned {
+		return fmt.Errorf("%s: units/%s/signed: false hanya untuk source local", LockFile, name)
+	}
+	return nil
+}
+
+// Validate checks the lock as ParseLock would read it back, for writers to call before writing: every name is a
+// unit name, local entries are signed: false, and Bytes parses under the embedded lock schema to the same bytes.
+func (l *Lock) Validate() error {
+	if l.Lock != 1 {
+		return fmt.Errorf("%s: lock %d tidak didukung", LockFile, l.Lock)
+	}
+	for name, u := range l.Units {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("%s: units/%s: nama unit tidak sah", LockFile, name)
+		}
+		if err := checkSigned(name, u); err != nil {
+			return err
+		}
+	}
+	for name, d := range l.Detached {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("%s: detached/%s: nama unit tidak sah", LockFile, name)
+		}
+		for _, m := range d.Models {
+			if !nameRe.MatchString(m) {
+				return fmt.Errorf("%s: detached/%s/models: nama model %q tidak sah", LockFile, name, m)
+			}
+		}
+	}
+	b := l.Bytes()
+	back, err := ParseLock(b, nil)
+	if err != nil {
+		return err
+	}
+	if string(back.Bytes()) != string(b) {
+		return fmt.Errorf("%s: isi lock tidak terbaca kembali sama", LockFile)
+	}
+	return nil
 }
 
 // lockUnit reads the fields the schema has already checked.
@@ -158,7 +205,7 @@ func (l *Lock) Bytes() []byte {
 		for _, name := range sortedKeys(l.Units) {
 			u := l.Units[name]
 			fmt.Fprintf(&sb, "  %s: {%s", name, unitFields(u))
-			if u.Signed != nil && !*u.Signed {
+			if u.Source == SourceLocal || (u.Signed != nil && !*u.Signed) {
 				sb.WriteString(", signed: false")
 			}
 			sb.WriteString("}\n")
@@ -232,11 +279,11 @@ func (u LockUnit) clone() LockUnit {
 	return u
 }
 
-// Unsigned returns the names of locked units recorded as signed: false, sorted.
+// Unsigned returns the names of locked units that are unsigned: source local, or recorded signed: false. Sorted.
 func (l *Lock) Unsigned() []string {
 	var out []string
 	for _, name := range sortedKeys(l.Units) {
-		if s := l.Units[name].Signed; s != nil && !*s {
+		if u := l.Units[name]; u.Source == SourceLocal || (u.Signed != nil && !*u.Signed) {
 			out = append(out, name)
 		}
 	}

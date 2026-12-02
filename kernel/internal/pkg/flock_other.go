@@ -2,6 +2,8 @@
 
 package pkg
 
+// Windows hosts are dev-only (desktop and local development); production caches run on unix with flock.
+
 // oNoFollow is 0 where the OS has no O_NOFOLLOW; the cache still Lstats every path it trusts.
 const oNoFollow = 0
 

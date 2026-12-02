@@ -119,11 +119,16 @@ The manifest and signatures come first, so the kernel checks the signature befor
   Each version's archive is an asset of a release tagged `<name>-v<version>`.
 - **Where the index comes from.** `RANGKA_PACKAGE_INDEX`, else `system.rk packages.index`, else the official URL above.
   - Downloads are https only, with a 30 s timeout and the size caps of §8 enforced while reading.
-  - The kernel keeps the highest `serial` it has accepted in `.rangka/packages/index/serial` and refuses a lower one
-    as `package_tampered`, so an old index cannot be replayed to freeze updates. The floor is the highest of that file,
-    the cached index and the bundled index, so a fresh install cannot be pushed below the binary's own index, and the
-    kernel uses whichever of the cached and bundled index has the higher serial. A cached index that fails
-    verification is logged and the bundled one is used.
+  - The kernel keeps the highest `serial` it has accepted in `.rangka/packages/index/<sha12(url)>/serial` and refuses a lower one
+    as `package_tampered`, so an old index cannot be replayed to freeze updates. Serial state is kept per index URL. For the
+    official index the floor is the highest of that file, the cached index and the bundled index, so a fresh install
+    cannot be pushed below the binary's own index, and the kernel uses whichever of the cached and bundled index has
+    the higher serial. A private catalogue (`packages.index`) has its own serials and never meets the bundled floor. A
+    cached index that fails verification is logged and skipped (the bundled one is used for the official URL).
+  - A version entry whose range the kernel cannot read is skipped with a log line, not the whole index, so a newer
+    range form never freezes older kernels. Ranges inside a package's own manifest stay strict.
+  - A pre-release kernel (`0.5.0-alpha.1`) is judged as its release (`0.5.0`) against a package's `rangka` range, and
+    a development build (`dev`) satisfies every range. Build metadata (`+b1`) is ignored when matching.
   - An index that cannot be reached answers 502 `package_fetch_unavailable`. A plan then falls back to the cache and
     the bundle; a version found in neither is `package_missing`.
   - Trust is in the signatures, not the host: moving to `rangka-registry` later is a URL change.
@@ -174,7 +179,7 @@ The cache is `RANGKA_PACKAGES`, by default `<parent of the site>/.rangka/package
 ```
 archives/<name>-<version>-<sha12>.rkpkg              0444
 units/<name>/<version>-<tree12>/{rkpkg/…, unit/…}    directories 0555, files 0444, marker .ok
-index/current.json (index body and signature in one file, replaced in one rename), serial
+index/<sha12(url)>/{current.json, serial}   per index URL; current.json holds body, signature and URL, replaced in one rename
 ```
 
 - **Extraction** follows `bundle.extractFrom`: a temp directory beside the target, verify, make read-only, atomic

@@ -221,7 +221,13 @@ patch when the selection changes. Its risk is always high, so only the owner app
   (`hook_unavailable`); every `rangka` range covers this kernel (`kernel_too_old`). Then it runs the existing write and
   `Reload`.
 - **Revert validates the restored state.** An overlay added after the upgrade may not fit the old version; the revert
-  is then refused with the conflict list (the same items as §6.1).
+  is then refused with `422 revert_conflicts` and the conflict list (the same items as §6.1).
+- **Revert keeps data.** It restores the previous lock and config, and reverses only the upgrade's rename steps (in
+  reverse order, through the recorded reverse statements). Columns the upgrade added stay, with their data;
+  `copy_field` steps are not undone and stay recorded, so a later upgrade does not copy again. Revert never drops a
+  table or a column.
+- **A failed apply puts the data steps back.** If the reload after writing a lock change fails, the kernel reverses
+  that change's data steps before restoring the old files and reloading, so the old models find their columns.
 - **One service.** CLI, REST and Console all go through `packages.Planner`, which builds the ops and calls
   `changeset.Service.ProposeFrom`, `Validate` and `Preview`.
 - **REST** (`/api/v1`):
@@ -316,12 +322,18 @@ no raw SQL; anything else needs an operator.
 - **Purge is separate, explicit, and backed up.**
   1. The owner proposes "Hapus data <unit>" (`POST /packages/purge {name, confirm: name}`, or
      `rangka purge <unit> --confirm <unit>`). The change set drops the `detached` entry and deletes the dormant
-     overlays. High risk, owner only.
+     overlays. High risk; an owner approves it in the Console.
+  1a. **Only an operator applies it.** Purge drops tables for every organisation on the installation, so it is not
+     applied from the Console or REST: those answer 409 `purge_needs_operator` in every mode. The operator runs
+     `rangka purge --changeset <id>` on the host (shell access is installation control); on Rangka Cloud the
+     operations team runs it.
   2. Apply refuses unless the unit is detached and no installed model links to one of its models.
   3. Apply runs `backup.Write` of the whole installation into `BackupDir` (`RANGKA_BACKUP_DIR`, else
      `<site>/backups`) and reads the archive back. If the backup fails, nothing is dropped.
-  4. In one transaction it drops `r_<model>` and its `_del_*` twins for each of the unit's models and writes an audit
-     row; then it writes the files.
+  4. In one transaction, outside any organisation scope, it drops `r_<model>` and its `_del_*` twins for each of the
+     unit's models, deletes the `rk_attachments`, `rk_approvals` and `rk_portal_links` rows of those models, and writes
+     an audit row naming the backup; then it writes the files. Attachment files on disk stay; the pre-purge backup
+     holds them.
   5. The change set is marked `reversible: false`. `Revert` answers 409 `purge_irreversible`, naming the backup.
 
 ### 8. Security
@@ -388,7 +400,7 @@ no raw SQL; anything else needs an operator.
 | list; plan (propose, validate, preview) | yes | yes, from the cache or the bundle only, never the network (409 `package_not_cached`) | yes, through the tenant kernel's REST |
 | refresh the index; fetch | yes | 409 `package_fetch_unavailable` | Cloud's release job runs `rangka packages fetch --all` into the shared store |
 | apply install, upgrade, uninstall, reinstall, rollback | yes | yes, like any change set (tables and columns only); other instances see it through 0040 §6 `rk_meta_version` | yes, approved in the web app or the Console |
-| purge | yes (owner, typed confirmation, backup) | 409 `purge_needs_operator` | Cloud runs `rangka purge --changeset <id>` as a one-off |
+| purge | approve in Console; apply by operator CLI only (Console/REST apply: 409 `purge_needs_operator`) | 409 `purge_needs_operator` | Cloud runs `rangka purge --changeset <id>` as a one-off |
 | unsigned dev packages | CLI only, with the flag, on deploy target dev or desktop | never | never |
 
 - Until `rk_meta_version` (0040 §6) is built, another request-only instance sees an applied package change only after
@@ -412,7 +424,11 @@ no raw SQL; anything else needs an operator.
 | `package_yanked` | 422 on install or upgrade; warning on an existing lock | the version is yanked in the index |
 | `hook_unavailable` | validator error; 409 on apply | a manifest hook is not registered in this kernel |
 | `kernel_too_old` | validator error; 409 on apply | the package's `rangka` range does not cover this kernel |
-| `purge_needs_operator` | 409 | request-only: purge apply asked for |
+| `purge_needs_operator` | 409 | purge apply asked for from the Console or REST (any mode); only `rangka purge --changeset` applies it |
+| `purge_refused` | 409 | purge refused: the unit is not detached, or an installed model links to it (`links` lists them) |
+| `backup_failed` | 500 | the pre-purge backup could not be written or read back; nothing was dropped |
+| `revert_conflicts` | 422 | the restored state of a revert breaks an overlay or other site file (conflict list) |
+| `bad_lock` | 422 | a lock op that cannot be applied, e.g. it removes an installed unit without detaching it |
 | `purge_irreversible` | 409 | revert of an applied purge; the message names the backup |
 | `detached_model` | validator warning | an overlay, layout entry or `numbering` key names a detached model |
 | `overlay_field_changed` | plan warning | an overlay names a field whose definition changed and still validates |
@@ -438,9 +454,9 @@ no raw SQL; anything else needs an operator.
      removes `amount` and retypes `stage` from select to data) gives `invalid`, with conflicts
      `custom/deal.rk labels/amount unknown_field` and `options/stage not_select`. The lock on disk and the `/meta`
      version do not change, and apply answers 409 `not_approved`.
-  2. A label overlay on `value`, which 1.1.0 widens from `data` to `currency`, gives `overlay_field_changed` as a
-     warning. Approved and applied, the overlay label and an `x_` field's value survive, and the DDL step is medium,
-     not destructive.
+  2. A label overlay on `stage`, which 1.1.0 changes from `data` to `select` (no column change), gives
+     `overlay_field_changed` as a warning. Approved and applied, the overlay label and an `x_` field's value survive.
+     (A `data` to `currency` retype is destructive, so a package changes the type with a new field plus `copy_field`.)
   3. Revert restores the 1.0.0 lock; the added column stays, and the registry reports 1.0.0.
 - **Uninstall, then reinstall, keeps the records** (`internal/server/packages_reattach_test.go`): install pipeline,
   create `LEAD-0001` with an `x_` field value, uninstall and apply. `r_lead` still exists with the same row count,

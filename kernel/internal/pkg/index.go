@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -188,9 +189,11 @@ func SiteIndexURL(siteDir string) (string, error) {
 }
 
 // NormalizeIndexURL gives an index URL one spelling, so the official index cannot be named in a way that escapes its
-// serial floor or gets a second state folder: surrounding space trimmed, scheme and host lower-cased, the default port
-// dropped. A query, a fragment (even an empty one), user info, a missing host or a scheme other than https or http is
-// refused: an index is a plain file URL, and Refresh downloads https only.
+// serial floor or gets a second state folder: surrounding space trimmed, scheme and host lower-cased, a trailing dot
+// dropped from the host, the default port dropped, and the path cleaned (path.Clean: repeated and trailing slashes).
+// A query, a fragment (even an empty one), user info, a missing host, a scheme other than https or http, any
+// percent-escape and any "." or ".." path segment is refused: an index is a plain file URL with one spelling, and
+// Refresh downloads https only.
 func NormalizeIndexURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -209,8 +212,18 @@ func NormalizeIndexURL(raw string) (string, error) {
 		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat #fragmen: %q", raw)
 	case u.User != nil:
 		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat nama pengguna atau sandi")
+	case strings.Contains(raw, "%"):
+		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat %%-escape: %q", raw)
 	}
-	host, port := strings.ToLower(u.Hostname()), u.Port()
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "", fmt.Errorf("alamat indeks paket tidak boleh memuat segmen . atau ..: %q", raw)
+		}
+	}
+	host, port := strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), u.Port()
+	if host == "" {
+		return "", fmt.Errorf("alamat indeks paket tanpa host: %q", raw)
+	}
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}
@@ -220,7 +233,11 @@ func NormalizeIndexURL(raw string) (string, error) {
 	if port != "" {
 		host += ":" + port
 	}
-	out := url.URL{Scheme: scheme, Host: host, Path: u.Path, RawPath: u.RawPath}
+	p := ""
+	if u.Path != "" {
+		p = path.Clean(u.Path)
+	}
+	out := url.URL{Scheme: scheme, Host: host, Path: p}
 	return out.String(), nil
 }
 

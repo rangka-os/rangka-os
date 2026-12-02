@@ -208,9 +208,7 @@ func (p *Planner) Status(ctx context.Context) (*Status, error) {
 	if idx != nil {
 		st.Index.Serial = idx.Serial
 	}
-	if fi, err := os.Stat(filepath.Join(src.IndexDir(), "current.json")); err == nil {
-		st.Index.RefreshedAt = fi.ModTime().UTC().Truncate(time.Second)
-	}
+	st.Index.RefreshedAt = p.RefreshedAt()
 	reg := p.reg()
 	for _, name := range sortedKeys(l.Units) {
 		u := l.Units[name]
@@ -362,6 +360,17 @@ func (p *Planner) Plan(ctx context.Context, a changeset.Actor, r Request) (*chan
 	if len(r.Install)+len(r.Uninstall) == 0 && r.Upgrade == nil {
 		return nil, refuse(422, "bad_request", "Pilih paket yang mau dipasang, diperbarui atau dilepas")
 	}
+	if len(r.Install) > 0 && len(r.Uninstall) > 0 {
+		// what an uninstall detaches is computed from the live registry, which does not know this plan's installs
+		return nil, refuse(422, "bad_request", "Pasang dan lepas paket dalam dua rencana terpisah")
+	}
+	if err := checkOverlap(r); err != nil {
+		return nil, err
+	}
+	// the cheap refusals first: nothing is fetched or extracted for a caller who cannot propose
+	if err := p.canPropose(ctx, a); err != nil {
+		return nil, err
+	}
 	src, err := p.sources()
 	if err != nil {
 		return nil, err
@@ -381,15 +390,16 @@ func (p *Planner) Plan(ctx context.Context, a changeset.Actor, r Request) (*chan
 	if err != nil {
 		return nil, p.fail(err)
 	}
+	cfgText, hasCfg := configText(reg)
+	if !hasCfg && (len(r.Install)+len(r.Uninstall) > 0 || r.To != "") {
+		return nil, refuse(422, "catalogue_no_config", "Situs ini tidak punya config.rk")
+	}
 	pl := &plan{p: p, ctx: ctx, src: src, cache: cacheOf(src), reg: reg, idx: idx, cur: cur, next: cur.Clone(), cfg: newConfigEdit(reg)}
 	if pl.next.Units == nil {
 		pl.next.Units = map[string]pkg.LockUnit{}
 	}
 	if pl.next.Detached == nil {
 		pl.next.Detached = map[string]pkg.DetachedUnit{}
-	}
-	if err := checkOverlap(r); err != nil {
-		return nil, err
 	}
 	if err := pl.install(r.Install); err != nil {
 		return nil, err
@@ -412,7 +422,7 @@ func (p *Planner) Plan(ctx context.Context, a changeset.Actor, r Request) (*chan
 	}
 	ops := []any{lockOp(pl.next, base)}
 	if patch := pl.cfg.patch(); len(patch) > 0 {
-		ops = append(ops, map[string]any{"op": "patch", "path": "config.rk", "patch": patch})
+		ops = append(ops, configOp(patch, cfgText))
 	}
 	return p.propose(ctx, a, strings.Join(pl.titles, "; "), "Dari halaman Paket", ops)
 }
@@ -429,6 +439,31 @@ func checkOverlap(r Request) error {
 		}
 	}
 	return nil
+}
+
+// configText is the live config.rk text, which a config.rk patch is pinned to (base), so a selection change made
+// between the plan and its apply answers stale_base instead of being lost.
+func configText(reg *meta.Registry) (string, bool) {
+	if reg == nil || reg.Site == nil || reg.Site.Docs["config.rk"] == nil {
+		return "", false
+	}
+	d := reg.Site.Docs["config.rk"]
+	if b, err := os.ReadFile(d.Path); err == nil {
+		return string(b), true
+	}
+	return d.Text, true
+}
+
+func configOp(patch []any, text string) map[string]any {
+	return map[string]any{"op": "patch", "path": "config.rk", "patch": patch, "base": store.FileHash(text)}
+}
+
+// canPropose runs the change-set service's cheap refusals (a sandbox org, a read-only person) before any fetch.
+func (p *Planner) canPropose(ctx context.Context, a changeset.Actor) error {
+	if p.Changes == nil {
+		return errors.New("packages: planner without a change-set service")
+	}
+	return p.Changes.CanPropose(ctx, a)
 }
 
 func lockOp(l *pkg.Lock, base string) map[string]any {
@@ -454,7 +489,14 @@ func (p *Planner) propose(ctx context.Context, a changeset.Actor, title, reason 
 			return inv, nil
 		}
 	}
-	return got, err
+	if err != nil {
+		// a preview that broke (not an invalid plan) leaves nothing behind for the owner to clear up
+		if derr := p.Changes.Discard(ctx, a, cs.ID); derr != nil {
+			return nil, fmt.Errorf("%w (and the proposed change set %s could not be removed: %v)", err, cs.ID, derr)
+		}
+		return nil, err
+	}
+	return got, nil
 }
 
 // title is a unit's Indonesian title: from the live registry, else the cached unit file, else its name.
@@ -724,11 +766,19 @@ func neededBy(reg *meta.Registry, n string) []string {
 
 // ---------- Purge
 
-// Purge proposes "Hapus data <unit>": the lock without the detached entry, and the unit's dormant overlays
-// (custom/<model>.rk) deleted. Only an operator applies it (changeset.Service.ApplyPurge, contract 0004 §7 1a).
+// Purge proposes "Hapus data <unit>": the lock without the detached entry, with every reference the purge would
+// break removed in the same change set: the dormant overlays of its models (custom/<model>.rk, by file stem or by
+// their model key), its app overlay (custom/app.<unit>.rk) and its config.rk numbering keys. Layout entries that
+// point at its models are not rewritten (a JSON Patch remove shifts list indexes and a menu may hold more than the
+// entry), and an overlay in a legacy extension cannot be deleted by a change set (changeset.json paths are .rk);
+// either refuses the plan with 422 purge_refused listing them, so the owner clears them first. Only an operator
+// applies a purge (changeset.Service.ApplyPurge, contract 0004 §7 1a).
 func (p *Planner) Purge(ctx context.Context, a changeset.Actor, name, confirm string) (*changeset.ChangeSet, error) {
 	if name == "" || confirm != name {
 		return nil, refuse(422, "bad_request", "Ketik nama paket persis (%s) untuk menghapus datanya", name)
+	}
+	if err := p.canPropose(ctx, a); err != nil {
+		return nil, err
 	}
 	cur, base, err := p.liveLock()
 	if err != nil {
@@ -741,20 +791,128 @@ func (p *Planner) Purge(ctx context.Context, a changeset.Actor, name, confirm st
 		}
 		return nil, refuse(409, "purge_refused", "%s bukan paket yang dilepas", name)
 	}
+	reg := p.reg()
+	if reg == nil {
+		return nil, errors.New("packages: no registry")
+	}
+	models := map[string]bool{}
+	for _, m := range d.Models {
+		models[m] = true
+	}
+	// overlays to delete: a change set deletes only .rk files (changeset.json paths), so an overlay in a legacy
+	// extension (.json, .rk.yaml) is left to the owner, like a layout entry
+	del, manual := map[string]bool{}, layoutRefs(reg, models)
+	overlay := func(doc *rk.Doc) {
+		if rel := p.siteRel(doc.Path); strings.HasSuffix(rel, ".rk") {
+			del[rel] = true
+		} else if rel != "" {
+			manual = append(manual, rel)
+		}
+	}
+	for _, stem := range sortedKeys(reg.Overlays) {
+		doc := reg.Overlays[stem]
+		mn, _ := meta.AsMap(doc.Data)["model"].(string)
+		if models[stem] || models[mn] {
+			overlay(doc)
+		}
+	}
+	if doc := reg.AppOverlays[name]; doc != nil {
+		overlay(doc)
+	}
+	if len(manual) > 0 {
+		msg := fmt.Sprintf("Masih ada yang menunjuk model %s dan tidak bisa dihapus lewat change set; hapus atau ubah dulu, lalu rencanakan lagi: %s", name, strings.Join(manual, "; "))
+		// a 422 Detail map is the whole body (api.csFail): the same {error: {code, message}} shape plus the list
+		return nil, &changeset.Error{Status: 422, Code: "purge_refused", Msg: msg,
+			Detail: map[string]any{"error": map[string]any{"code": "purge_refused", "message": msg, "references": manual}}}
+	}
 	next := cur.Clone()
 	delete(next.Detached, name)
 	ops := []any{lockOp(next, base)}
-	for _, m := range d.Models {
-		rel := "custom/" + m + ".rk"
-		if _, err := os.Stat(filepath.Join(p.SiteDir, filepath.FromSlash(rel))); err == nil {
-			ops = append(ops, map[string]any{"op": "delete", "path": rel})
+	for _, rel := range sortedKeys(del) {
+		ops = append(ops, map[string]any{"op": "delete", "path": rel})
+	}
+	if text, ok := configText(reg); ok {
+		numbering := meta.AsMap(reg.Site.Config["numbering"])
+		var patch []any
+		for _, m := range sortedKeys(numbering) {
+			if models[m] {
+				patch = append(patch, map[string]any{"op": "remove", "path": "/numbering/" + m})
+			}
+		}
+		if len(patch) > 0 {
+			ops = append(ops, configOp(patch, text))
 		}
 	}
 	title := name
-	if reg := p.reg(); reg != nil && reg.App[name] != nil && reg.App[name].Title.Text() != "" {
+	if reg.App[name] != nil && reg.App[name].Title.Text() != "" {
 		title = reg.App[name].Title.Text()
 	}
 	return p.propose(ctx, a, "Hapus data "+title, "Dari halaman Paket: hapus permanen tabel paket yang dilepas", ops)
+}
+
+// siteRel is a site file's change-set path ("" when it is outside the site).
+func (p *Planner) siteRel(fn string) string {
+	rel, err := filepath.Rel(p.SiteDir, fn)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+// layoutRefs lists "layouts/<file> <path>" for every layout value "model:<m>" naming one of models.
+func layoutRefs(reg *meta.Registry, models map[string]bool) []string {
+	if reg.Site == nil {
+		return nil
+	}
+	var out []string
+	var walk func(file, at string, v any)
+	walk = func(file, at string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for _, k := range sortedKeys(x) {
+				walk(file, at+"/"+k, x[k])
+			}
+		case []any:
+			for i, e := range x {
+				walk(file, fmt.Sprintf("%s/%d", at, i), e)
+			}
+		case string:
+			if m, ok := strings.CutPrefix(x, "model:"); ok {
+				if j := strings.IndexAny(m, "/?#"); j >= 0 {
+					m = m[:j]
+				}
+				if models[m] {
+					out = append(out, file+" "+strings.TrimPrefix(at, "/"))
+				}
+			}
+		}
+	}
+	for _, ln := range sortedKeys(reg.Site.Layouts) {
+		doc := reg.Site.Layouts[ln]
+		file := "layouts/" + filepath.Base(doc.Path)
+		walk(file, "", doc.Data)
+		// nav.create names models bare
+		for i, x := range meta.AsList(meta.AsMap(meta.AsMap(doc.Data)["nav"])["create"]) {
+			if m, ok := x.(string); ok && models[m] {
+				out = append(out, fmt.Sprintf("%s nav/create/%d", file, i))
+			}
+		}
+	}
+	return out
+}
+
+// RefreshedAt is when this site's index was last accepted: the mtime of its cached current.json (zero when none),
+// the same source Status reports.
+func (p *Planner) RefreshedAt() time.Time {
+	src, err := p.sources()
+	if err != nil {
+		return time.Time{}
+	}
+	fi, err := os.Stat(filepath.Join(src.IndexDir(), "current.json"))
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime().UTC().Truncate(time.Second)
 }
 
 // ---------- detached rows

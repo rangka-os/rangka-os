@@ -1430,6 +1430,22 @@ func (s *Service) revertWorkflowInUse(ctx context.Context, cs *ChangeSet) error 
 
 // notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site
 // and is shared with the real org, so a change made "in the sandbox" would change the real business.
+// CanPropose runs the refusals ProposeFrom makes before it looks at the body: a sandbox org (sandbox_readonly_meta)
+// and a person the plan made read-only (plan_read_only). The package planner calls it before it fetches anything.
+func (s *Service) CanPropose(ctx context.Context, a Actor) error {
+	if err := s.notInSandbox(ctx, a); err != nil {
+		return err
+	}
+	return s.planReadOnly(a)
+}
+
+// Discard deletes a change set of a's org that is still proposed: one whose preview broke right after the kernel
+// itself proposed it (contract 0004 §5), so no orphan is left. Any other status is kept.
+func (s *Service) Discard(ctx context.Context, a Actor, id string) error {
+	_, err := s.DB.Exec(ctx, "delete from rk_changesets where id = $1 and org_id = $2 and status = 'proposed'", id, a.Org)
+	return err
+}
+
 func (s *Service) notInSandbox(ctx context.Context, a Actor) error {
 	sb, err := store.IsSandbox(ctx, s.DB, a.Org)
 	if err != nil {

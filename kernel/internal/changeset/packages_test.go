@@ -1083,3 +1083,28 @@ func TestPurgedUnits(t *testing.T) {
 		t.Fatalf("no lock before: %v", got)
 	}
 }
+
+// Discard removes a change set only while it is proposed (the package planner's clean-up after a broken preview).
+func TestDiscardOnlyProposed(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	cs := e.upgrade("1.1.0", "")
+	kept := e.mustPreview(e.upgrade("1.1.0", ""))
+	if err := e.svc.Discard(e.ctx, owner, kept.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Discard(e.ctx, Actor{ID: "x", Org: "o2"}, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Get(e.ctx, owner.Org, cs.ID); err != nil {
+		t.Fatalf("another org discarded it: %v", err)
+	}
+	if err := e.svc.Discard(e.ctx, owner, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Get(e.ctx, owner.Org, cs.ID); err == nil {
+		t.Fatal("a proposed change set survived Discard")
+	}
+	if _, err := e.svc.Get(e.ctx, owner.Org, kept.ID); err != nil {
+		t.Fatalf("a previewed change set was discarded: %v", err)
+	}
+}

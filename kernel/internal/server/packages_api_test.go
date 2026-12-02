@@ -178,7 +178,7 @@ func TestRESTPlanAssistantForbidden(t *testing.T) {
 // uninstallArsip writes three arsip_catatan rows, then plans, approves and applies the uninstall of arsip.
 func uninstallArsip(t *testing.T, e *env) {
 	t.Helper()
-	for _, j := range []string{"satu", "dua", "tiga"} {
+	for _, j := range []string{"satu", "dua", "=tiga"} {
 		e.must(201, "POST", "/api/v1/r/arsip_catatan", map[string]any{"judul": j})
 	}
 	cs := e.must(201, "POST", "/api/v1/packages/plan", map[string]any{"uninstall": []string{"arsip"}}).JSON
@@ -232,7 +232,7 @@ func TestRESTDetachedRows(t *testing.T) {
 		t.Fatalf("a detached model is still served: %d", r.Status)
 	}
 	r := e.must(200, "GET", "/api/v1/packages/detached/arsip_catatan?limit=2", nil)
-	if r.Header.Get("X-Total-Count") != "3" || len(r.JSON["data"].([]any)) != 2 || get(r.JSON, "data", 0, "judul") != "tiga" {
+	if r.Header.Get("X-Total-Count") != "3" || len(r.JSON["data"].([]any)) != 2 || get(r.JSON, "data", 0, "judul") != "=tiga" {
 		t.Fatalf("page 1: %s %s", r.Header.Get("X-Total-Count"), r.Body)
 	}
 	if r := e.must(200, "GET", "/api/v1/packages/detached/arsip_catatan?limit=2&offset=2", nil); len(r.JSON["data"].([]any)) != 1 {
@@ -245,6 +245,9 @@ func TestRESTDetachedRows(t *testing.T) {
 	recs, err := csv.NewReader(strings.NewReader(string(c.Body))).ReadAll()
 	if err != nil || len(recs) != 4 || recs[0][0] != "name" || !strings.Contains(strings.Join(recs[0], ","), "judul") {
 		t.Fatalf("csv: %v %q", err, c.Body)
+	}
+	if !strings.Contains(string(c.Body), ",'=tiga") { // a formula-looking cell is neutralised (CSV injection)
+		t.Fatalf("csv cell not escaped: %q", c.Body)
 	}
 	if r := e.do("GET", "/api/v1/packages/detached/pipa_tahap", nil); r.Status != 404 {
 		t.Fatalf("an installed model: %d %s", r.Status, r.Body)

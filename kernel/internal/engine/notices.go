@@ -196,10 +196,11 @@ func (m noticeMember) actor(org string) Actor {
 	return Actor{Org: org, ID: m.email, UserName: m.record, Roles: []string{m.role}, Outlets: m.outlets, Human: true}
 }
 
-// noticeMembers lists the organisation's members.
+// noticeMembers lists the organisation's members: people only, never the service member of an integration key
+// (contract 0106 §2), which has no inbox and an address that takes no mail.
 func (o *op) noticeMembers() ([]noticeMember, error) {
 	res, err := o.tx.Query(o.ctx, `select m.user_id, u.email, m.role, coalesce(m.record, ''), m.outlets from rk_members m
-		join rk_users u on u.id = m.user_id where m.org_id = $1 order by m.user_id`, o.actor.Org)
+		join rk_users u on u.id = m.user_id where m.org_id = $1 and not u.service order by m.user_id`, o.actor.Org)
 	if err != nil {
 		return nil, err
 	}
@@ -773,7 +774,8 @@ func (e *Engine) NoticeChangesetProposed(ctx context.Context, org string, c Chan
 
 // exceptionWords names an exception kind for the head-office notice (contract 0058 §10).
 var exceptionWords = map[string]string{"edge_price_drift": "harga kasir beda", "negative_stock": "stok minus",
-	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati"}
+	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati",
+	"device_offline": "perangkat kasir tidak terhubung"}
 
 // NoticeExceptionDigest raises the hourly kernel.exceptions.new (contract 0066 as built): the exceptions raised and
 // still open and not yet told (rk_exceptions.notified_at, at most a day back), as one notice to the owner and head

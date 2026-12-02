@@ -1452,7 +1452,7 @@
         if ((k === "mode:ubah") !== ubah) toggleUbah(k === "mode:ubah");
       }
       else if (k === "app:update") RA.pwa.applyUpdate();
-      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", "Rangka terpasang", "Buka dari layar utama HP-mu."); });
+      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", RA.pwa.name() + " terpasang", "Buka dari layar utama HP-mu."); });
       else if (k === "app:push") RA.pwa.push.enable().then(function (r) {
         if (r === "on") toast("ok", "Notifikasi menyala", "Kabar penting sampai ke HP-mu, walau aplikasi ditutup.");
         else if (r === "blocked") toast("info", "Notifikasi diblokir", "Izinkan notifikasi untuk situs ini di pengaturan browser, lalu coba lagi.");
@@ -1809,6 +1809,13 @@
     // no connection at start (the installed app opened from the home screen without signal): try again by itself
     // as soon as the phone is back online
     var noNet = phase === "error" && err && err.status === 0;
+    var nameS = useState(RA.pwa ? RA.pwa.name() : "Rangka"), appName = nameS[0], setAppName = nameS[1];
+    useEffect(function () { // the brand name read from the manifest after this screen first drew (pwa.js)
+      function onName() { if (RA.pwa) setAppName(RA.pwa.name()); }
+      global.addEventListener("rangka:appname", onName);
+      onName();
+      return function () { global.removeEventListener("rangka:appname", onName); };
+    }, []);
     useEffect(function () {
       if (!noNet) return undefined;
       global.addEventListener("online", start);
@@ -1819,7 +1826,7 @@
     if (phase === "signin") return h(SignInScreen, { onDone: start });
     if (phase === "error" && noNet) {
       return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: "Belum ada koneksi" },
-        "Rangka terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
+        appName + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
     }
     if (phase === "error") return h(BootError, { err: err, onRetry: start });
     if (phase !== "ready") return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Memuat" }), h("span", null, "Memuat…"));

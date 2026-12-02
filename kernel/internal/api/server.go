@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ type Server struct {
 	Changes      *changeset.Service
 	Imports      *imports.Service
 	WebDir       string              // rangka-os/web, served at /
+	BrandDir     string              // installable-app brand files over web/app (RANGKA_BRAND_DIR); "" = the bundled Rangka ones
 	TemplatesDir string              // rangka-os/templates (theme and layout templates)
 	Org          string              // default organisation
 	Site         string              // site name
@@ -119,6 +121,13 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 	}
 	if p != nil && p.Via == "dev" && p.User.Org == "" {
 		p.User.Org = s.Org
+	}
+	// an integration key reaches the routes its scopes name and nothing else (contract 0106 §4)
+	if p != nil && p.IsIntegrationKey() {
+		if err := keyGuard(p, r); err != nil {
+			return nil, err
+		}
+		s.verified.noteKey(credential(r))
 	}
 	// a members:write token reaches the member API and nothing else (contract 0043 §1)
 	if p != nil && p.Via == "token" && p.HasScope(auth.ScopeMembersWrite) && !memberRoute(r) {
@@ -307,6 +316,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/files/meta", a(s.listFiles)) // v0 aliases
 	mux.HandleFunc("GET /api/v1/files/meta/{path...}", a(s.getFile))
 	mux.HandleFunc("POST /api/v1/tokens", a(s.createToken))
+	// integration keys (contract 0106 §2) and the Open API document (§6)
+	mux.HandleFunc("POST /api/v1/integration-keys", a(s.createIntegrationKey))
+	mux.HandleFunc("GET /api/v1/integration-keys", a(s.listIntegrationKeys))
+	mux.HandleFunc("DELETE /api/v1/integration-keys/{id}", a(s.deleteIntegrationKey))
+	mux.HandleFunc("GET /api/v1/openapi.json", a(s.openAPI))
 	// paired devices (contract 0058 §2): codes, list and revoke for owner and head office; pairing is not signed in
 	mux.HandleFunc("POST /api/v1/devices/codes", a(s.createPairingCode))
 	mux.HandleFunc("GET /api/v1/devices", a(s.listDevices))
@@ -324,6 +338,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/edge/events", s.withEdge(s.edgeEvents)) // contract 0058 §4: the device or its PIN session
 	mux.HandleFunc("GET /api/v1/edge/config", s.withEdge(s.edgeConfig))  // contract 0058 §7
 	mux.HandleFunc("GET /api/v1/edge/data/{set}", s.withEdge(s.edgeData))
+	mux.HandleFunc("POST /api/v1/edge/heartbeat", s.withEdge(s.edgeHeartbeat)) // contract 0058 §11
 	// embedded assistant (contract 0020): relayed to the rangka-ai sidecar; a() refuses assistant tokens
 	mux.HandleFunc("POST /api/v1/ai/chat", a(s.aiChat))
 	// portal pages (contract 0073): member link routes and the customer routes under /p/
@@ -351,7 +366,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/jwks", s.Auth.JWKS)
 	// MCP
 	mcpHandler := &mcp.Handler{
-		Version: s.Version,
+		Version:   s.Version,
+		Forbidden: func(err error) bool { return errors.Is(err, errKeyLimited) }, // an integration key: 403, not 401 (contract 0106 §4)
 		Resolve: func(r *http.Request) (*mcp.Caller, error) {
 			p, err := s.principal(r)
 			// a cashier's PIN session (contract 0058 §2) does not reach MCP: it answers like no credential
@@ -417,6 +433,10 @@ func (s *Server) static() http.Handler {
 			}
 		}
 		staticHeaders(w.Header(), r.URL.Path)
+		if full := s.brandFile(r.URL.Path); full != "" {
+			http.ServeFile(w, r, full)
+			return
+		}
 		if appPage(r.URL.Path) {
 			w.Header().Set("Content-Security-Policy", s.appCSP())
 		}
@@ -439,6 +459,27 @@ func staticHeaders(h http.Header, p string) {
 	case strings.HasSuffix(p, "/") || strings.HasSuffix(p, ".html"):
 		h.Set("Cache-Control", "no-cache")
 	}
+}
+
+// brandFile is the file in BrandDir that replaces path, or "": the installable app's manifest and icons
+// (/app/manifest.webmanifest, /app/icons/*) can come from the deployment, so a hosting provider installs the app on
+// phones under its own name and icon while the bundled files stay Rangka's. Only those paths, only plain files.
+func (s *Server) brandFile(p string) string {
+	if s.BrandDir == "" || strings.Contains(p, "\\") {
+		return ""
+	}
+	rel, ok := strings.CutPrefix(p, "/app/")
+	if !ok || path.Clean("/"+rel) != "/"+rel {
+		return ""
+	}
+	if rel != "manifest.webmanifest" && (!strings.HasPrefix(rel, "icons/") || strings.Count(rel, "/") != 1 || strings.HasPrefix(rel, "icons/.") || rel == "icons/") {
+		return "" // dotfiles in icons/ are never served (an editor's or the OS's leftovers)
+	}
+	full := filepath.Join(s.BrandDir, filepath.FromSlash(rel))
+	if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return full
 }
 
 // appPage is a page of the end-user app (/app/ and its .html files), which carries the app's CSP.

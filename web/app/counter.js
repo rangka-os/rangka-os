@@ -558,6 +558,12 @@
     useEffect(function () { loadSession(); loadCatalogue(); }, [s.name]);
     useEffect(function () { loadBalances(); }, [s.name, session && typeof session === "object" ? session.name : String(session)]);
     useEffect(function () { if (session && typeof session === "object") RA.outbox.cache.put("session:" + scope + ":" + s.name, session); }, [session]);
+    // the heartbeat's shift_open (contract 0058 §11): this cashier's open shift on this paired device, cleared when the
+    // counter finds none (closed here or by head office)
+    useEffect(function () {
+      if (!dev || !dev.actor || !RA.deviceOutbox || !RA.deviceOutbox.markShift || session === "loading" || session === "none") return;
+      RA.deviceOutbox.markShift(dev.actor, session && typeof session === "object" ? session.name : null);
+    }, [dev && dev.actor, session && typeof session === "object" ? session.name : String(session)]);
 
     var estimate = cartTotal(cart);
     var shiftName = session && typeof session === "object" ? session.name : null;
@@ -930,16 +936,23 @@
         }
         var dt = doc.total, dc = doc.change;
         setDone({ name: name, total: dt && rec[dt] != null ? Number(rec[dt]) : total, change: dc && rec[dc] != null ? Number(rec[dc]) : null,
-          estimate: false, queued: !ev || ev.state === "queued", approval: false, doc: rec });
+          estimate: false, queued: !ev || ev.state === "queued", approval: false, doc: rec,
+          // the sale's clock in the outlet's zone, as its date and number (audit 2026-12-01 F2)
+          at: RA.deviceDataPure.clockIn(at, dev.data && dev.data.config && dev.data.config.outlet && dev.data.config.outlet.timezone).replace(":", "."),
+          table: (bill && bill.title) || "" });
         loadBalances();
         setCart([]); setCustomer(""); setCheckout({}); setCheckoutOpen(false); setPay(null);
         if (!ev || ev.state === "queued") ctx.toast("info", "Tersimpan di perangkat", name + " dikirim saat koneksi kembali.");
       }).then(null, fail);
     }
-    /* the receipt of a sale made on this device, printed from the device's own record (contract 0058 §8) */
-    function printLocal(rec) {
-      var cfg = (dev && dev.data && dev.data.config) || {};
-      RA.printer.print({ doc: rec, model: doc.model, outlet_name: (cfg.outlet && cfg.outlet.name) || "" }, { actor: dev && dev.actor && dev.actor.user })
+    /* the receipt of a sale made on this device, printed from the device's own record (contract 0058 §8): the org's
+       letterhead from the pulled config, the unlocked cashier, the sale's local time and its table's name */
+    function printLocal(rec, d) {
+      var cfg = (dev && dev.data && dev.data.config) || {}, lh = cfg.receipt_header || {};
+      RA.printer.print({ doc: rec, model: doc.model, outlet_name: (cfg.outlet && cfg.outlet.name) || "",
+        header: { name: lh.legal_name || "", address: lh.address || "", phone: lh.phone || "", npwp: lh.npwp || "" },
+        cashier: (dev && dev.actor && dev.actor.name) || "", time: (d && d.at) || "", table: (d && d.table) || "" },
+        { actor: dev && dev.actor && dev.actor.user })
         .then(null, function (e) { ctx.toast("bad", "Struk belum tercetak", (e && e.message) || ""); });
     }
     function newSale() { setDone(null); setSheet(false); if (tbl) { backToMap(); return; } if (searchRef.current) searchRef.current.focus(); }
@@ -1237,7 +1250,7 @@
       h("p", null, done.doc ? done.name + " · " + rp(done.total) + (done.queued ? " · dikirim saat koneksi kembali" : "")
         : done.queued ? "Akan dikirim saat koneksi kembali; struk bisa dicetak setelah terkirim." : (done.name || "") + " · " + rp(done.total) + (done.approval ? " · menunggu persetujuan" : "")),
       h("div", { className: "ap-counter-row" },
-        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc); } }, "Cetak struk")
+        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc, done); } }, "Cetak struk")
           : c.print && done.name && !done.queued ? h(R.Button, { icon: "print", onClick: function () { printRecord(ctx.api, doc.model, done.name, c.print); } }, "Cetak struk") : null,
         h(R.Button, { variant: "primary", onClick: newSale }, "Pesanan baru"))) : null;
 

@@ -177,6 +177,7 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_APPS`, `RANGKA_SITE`, `RANGKA_MODULES`, `RANGKA_CONNECTORS`, `RANGKA_FIXTURES` | `--apps`, `--site`, `--modules`, `--connectors`, `--fixtures` (validate too) |
 | `RANGKA_ORG` | `--org` (seed, serve, user) |
 | `RANGKA_ORG_NAME` | `--org-name` (serve): the organisation's display name, set on every start (Rangka Cloud passes the business title). Unset: a new organisation is named after its id (`mogu-s61i` → "Mogu S61i") and an existing name stays |
+| `RANGKA_BRAND_DIR` | `--brand-dir` (serve): a directory whose `manifest.webmanifest` and `icons/*` replace the installable app's (`/app/`), so a hosting provider's tenants install it under the provider's name and icon. Only those paths; dotfiles are skipped. Unset: the bundled Rangka manifest and icons |
 | `RANGKA_DEPLOY_TARGET` | `--deploy-target` (shown in `/system/status`) |
 | `RANGKA_FILES_DIR` | `--files-dir` (serve, migrate, backup), `--files` (restore) |
 | `RANGKA_ENV` | `production` turns on the backup before migrations |

@@ -12,21 +12,34 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
 
-// Expect checks the manifest against the request and the index entry (package_mismatch), and against the unit file
-// it carries: unit/<kind>.rk must exist, the other kind's file must not, and its name and version must equal the
-// manifest's. name is always compared; kind, version and tree are compared when not empty.
-func (p *Package) Expect(name, kind, version, tree string) error {
+// Expect is what a caller asked for: the request, the index entry and the lock. Read requires it.
+//
+// Normally every field must be set and equal the manifest. Local is the reduced check for a CLI dev install of a
+// local file or folder (§8), which has no index entry or lock: only Name is required, and Kind, Version and Tree
+// are compared when set.
+type Expect struct {
+	Name, Kind, Version, Tree string
+	Local                     bool
+}
+
+// Expect checks the manifest against e (package_mismatch) and against the unit file the package carries:
+// unit/<kind>.rk must exist, the other kind's file must not, and its name and version must equal the manifest's.
+func (p *Package) Expect(e Expect) error {
 	m := p.Manifest
-	switch {
-	case m.Name != name:
-		return errf(CodeMismatch, name, "paket berisi %q, bukan %q", m.Name, name)
-	case kind != "" && m.Kind != kind:
-		return errf(CodeMismatch, name, "paket berjenis %s, bukan %s", m.Kind, kind)
-	case version != "" && m.Version != version:
-		return errf(CodeMismatch, name, "paket berversi %s, bukan %s", m.Version, version)
-	case tree != "" && m.Tree != tree:
-		return errf(CodeMismatch, name, "tree paket %s, bukan %s", m.Tree, tree)
+	if e.Name == "" || (!e.Local && (e.Kind == "" || e.Version == "" || e.Tree == "")) {
+		return errf(CodeMismatch, e.Name, "permintaan paket tidak lengkap (nama, jenis, versi dan tree wajib)")
 	}
+	switch {
+	case m.Name != e.Name:
+		return errf(CodeMismatch, e.Name, "paket berisi %q, bukan %q", m.Name, e.Name)
+	case e.Kind != "" && m.Kind != e.Kind:
+		return errf(CodeMismatch, e.Name, "paket berjenis %s, bukan %s", m.Kind, e.Kind)
+	case e.Version != "" && m.Version != e.Version:
+		return errf(CodeMismatch, e.Name, "paket berversi %s, bukan %s", m.Version, e.Version)
+	case e.Tree != "" && m.Tree != e.Tree:
+		return errf(CodeMismatch, e.Name, "tree paket %s, bukan %s", m.Tree, e.Tree)
+	}
+	name := e.Name
 	var unitFile, other string
 	switch m.Kind {
 	case meta.KindModule:
@@ -65,6 +78,7 @@ func VerifyDir(dir string, m *Manifest) error {
 	if fi, err := os.Lstat(filepath.Join(dir, "unit")); err != nil || !fi.IsDir() {
 		return errf(CodeTampered, "unit", "folder unit tidak ada atau bukan folder")
 	}
+	dirs := parentDirs(m.Files)
 	got := make([]File, 0, len(m.Files))
 	err := filepath.WalkDir(filepath.Join(dir, "unit"), func(fn string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -76,6 +90,9 @@ func VerifyDir(dir string, m *Manifest) error {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
+			if !dirs[rel] {
+				return errf(CodeTampered, rel, "folder tidak memuat berkas manifes mana pun")
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {

@@ -41,14 +41,15 @@ func (s *Signer) BuildFile(t testing.TB, srcDir, outDir string) (path string, m 
 		t.Fatalf("build %s: %v", srcDir, err)
 	}
 	m.Built.Tag = m.Name + "-v" + m.Version
-	sig := pkg.Sign(pkg.PackagePrefix, m.Bytes(), s.KeyID, s.Priv)
+	mb := m.Bytes()
+	sig := pkg.Sign(pkg.PackagePrefix, mb, s.KeyID, s.Priv)
 	path = filepath.Join(outDir, m.Name+"-"+m.Version+".rkpkg")
 	fh, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fh.Close()
-	if err := pkg.Pack(fh, m, []pkg.Signature{sig}, files); err != nil {
+	if err := pkg.Pack(fh, mb, []pkg.Signature{sig}, files); err != nil {
 		t.Fatalf("pack %s: %v", path, err)
 	}
 	return path, m

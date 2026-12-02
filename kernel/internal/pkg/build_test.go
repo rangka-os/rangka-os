@@ -38,7 +38,11 @@ func TestBuildPackRead(t *testing.T) {
 	s := pkgtest.Keys(t)
 	dir := srcUnit(t)
 	f := buildFixture(t, s, dir)
-	p, err := read(t, f.pack(t))
+	var packed bytes.Buffer
+	if err := pkg.Pack(&packed, f.mb, f.sigs, f.files); err != nil {
+		t.Fatalf("pack: %v", err)
+	}
+	p, err := f.read(t, packed.Bytes())
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -92,8 +96,39 @@ func TestBuildPackRead(t *testing.T) {
 	if err != nil || !bytes.Equal(back.Bytes(), m.Bytes()) {
 		t.Fatalf("parse round trip: %v", err)
 	}
-	if err := p.Expect("pipeline", "module", "1.0.0", m.Tree); err != nil {
+	if err := p.Expect(pkg.Expect{Name: "pipeline", Kind: "module", Version: "1.0.0", Tree: m.Tree}); err != nil {
 		t.Fatalf("expect: %v", err)
+	}
+}
+
+func TestPackChecksFiles(t *testing.T) {
+	f := newFixture(t)
+	cases := map[string]func(files map[string][]byte){
+		"extra":   func(files map[string][]byte) { files["unit/models/extra.rk"] = []byte("x") },
+		"missing": func(files map[string][]byte) { delete(files, "unit/flows/notify.rk") },
+		"changed": func(files map[string][]byte) { files["unit/flows/notify.rk"] = []byte("name: other\n") },
+	}
+	for name, mut := range cases {
+		files := map[string][]byte{}
+		for k, v := range f.files {
+			files[k] = v
+		}
+		mut(files)
+		if err := pkg.Pack(&bytes.Buffer{}, f.mb, f.sigs, files); err == nil {
+			t.Errorf("%s: packed", name)
+		}
+	}
+	if err := pkg.Pack(&bytes.Buffer{}, []byte("{}"), f.sigs, f.files); err == nil {
+		t.Error("packed a bad manifest")
+	}
+	// Pack writes the signed bytes as given, not a re-serialisation.
+	var b bytes.Buffer
+	if err := pkg.Pack(&b, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.read(t, b.Bytes())
+	if err != nil || !bytes.Equal(p.ManifestBytes, f.mb) {
+		t.Fatalf("manifest bytes: %v", err)
 	}
 }
 
@@ -138,7 +173,7 @@ func TestBuildRefuses(t *testing.T) {
 	dir := srcUnit(t)
 	write(t, dir, "scripts/a.rk", "x")
 	_, _, err := pkg.Build(dir, built)
-	if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != "unit/scripts/a.rk" && e.Path != "unit/scripts/" {
+	if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != "unit/scripts/a.rk" && e.Path != "unit/scripts" {
 		t.Fatalf("Path = %q", e.Path)
 	}
 }
@@ -151,7 +186,7 @@ func TestPkgtestBuildFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fh.Close()
-	p, err := pkg.Read(fh, pkg.ReadOpts{})
+	p, err := pkg.Read(fh, pkg.ReadOpts{Expect: pkg.Expect{Name: m.Name, Kind: m.Kind, Version: m.Version, Tree: m.Tree}})
 	if err != nil || p.Manifest.Tree != m.Tree || p.KeyID != s.KeyID {
 		t.Fatalf("BuildFile package: %v", err)
 	}

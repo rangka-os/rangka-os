@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -48,12 +49,12 @@ func Build(srcDir string, b Built) (*Manifest, map[string][]byte, error) {
 		}
 		ap := "unit/" + filepath.ToSlash(rel)
 		if d.IsDir() {
-			return checkPath(ap+"/", seen)
+			return checkPath(ap, true, seen)
 		}
 		if !d.Type().IsRegular() {
 			return errf(CodeBadEntry, ap, "jenis entri ditolak; hanya berkas biasa dan folder")
 		}
-		if err := checkPath(ap, seen); err != nil {
+		if err := checkPath(ap, false, seen); err != nil {
 			return err
 		}
 		body, rerr := readCapped(fn)
@@ -222,9 +223,31 @@ func dataSteps(srcDir string) ([]meta.DataStep, error) {
 	return steps, nil
 }
 
-// Pack writes a .rkpkg: rkpkg/manifest.json (m.Bytes()), rkpkg/signatures.json, then files sorted by path. The
-// output is deterministic: fixed modes and owners, built.at as every mtime, no gzip name or time.
-func Pack(w io.Writer, m *Manifest, sigs []Signature, files map[string][]byte) error {
+// Pack writes a .rkpkg: rkpkg/manifest.json (mb, the signed bytes, written as given), rkpkg/signatures.json, then
+// the files in manifest order. mb must parse, and files must hold exactly the manifest's files with their sizes and
+// hashes. The output is deterministic: fixed modes and owners, built.at as every mtime, no gzip name or time.
+func Pack(w io.Writer, mb []byte, sigs []Signature, files map[string][]byte) error {
+	m, err := ParseManifest(mb)
+	if err != nil {
+		return err
+	}
+	if len(files) != len(m.Files) {
+		for name := range files {
+			if !slices.ContainsFunc(m.Files, func(f File) bool { return f.Path == name }) {
+				return errf(CodeTampered, name, "berkas tidak tercantum di manifes")
+			}
+		}
+	}
+	for _, f := range m.Files {
+		body, ok := files[f.Path]
+		if !ok {
+			return errf(CodeTampered, f.Path, "berkas di manifes tidak ada")
+		}
+		sum := sha256.Sum256(body)
+		if int64(len(body)) != f.Size || hex.EncodeToString(sum[:]) != f.SHA256 {
+			return errf(CodeTampered, f.Path, "isi berkas tidak cocok dengan manifes")
+		}
+	}
 	if sigs == nil {
 		sigs = []Signature{}
 	}
@@ -243,19 +266,14 @@ func Pack(w io.Writer, m *Manifest, sigs []Signature, files map[string][]byte) e
 		_, err := tw.Write(body)
 		return err
 	}
-	if err := put(manifestPath, m.Bytes()); err != nil {
+	if err := put(manifestPath, mb); err != nil {
 		return err
 	}
 	if err := put(signaturesPath, sb); err != nil {
 		return err
 	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if err := put(n, files[n]); err != nil {
+	for _, f := range m.Files {
+		if err := put(f.Path, files[f.Path]); err != nil {
 			return err
 		}
 	}

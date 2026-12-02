@@ -93,7 +93,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		if i > 0 && m.Files[i-1].Path >= f.Path {
 			return nil, errf(CodeBadEntry, f.Path, "daftar berkas manifes tidak urut atau ganda")
 		}
-		if err := checkPath(f.Path, seen); err != nil {
+		if err := checkPath(f.Path, false, seen); err != nil {
 			return nil, err
 		}
 		if f.Size > MaxFile {

@@ -63,6 +63,14 @@ removed on sign-out. Never in demo mode.
   `PUT …/layout`; a 403 keeps the local state quietly. Demo mode lists `lead_to_cash` and `quote_to_cash` from
   `../canvas/testdata/` and answers an edit with a fake change set `cs_demo`. Adapter: `api.processes / process /
   processOps / saveProcessLayout`.
+- **Paket** (`#/packages`; Lapis 5, next to Katalog; contract 0004 §9): tables Terpasang (source, signing key, check),
+  Pembaruan (changelog, "major" when a range change is needed) and Dilepas (rows kept per model, read-only rows and CSV for
+  the owner), plus the index line and Muat ulang indeks. Pasang lagi, Perbarui, Lepas and Hapus data each open a change
+  set. Hapus data is owner only: the owner types the unit name, a backup is taken first, and an operator applies it on the
+  host (`rangka purge --changeset <id>`; apply from the Console answers 409 `purge_needs_operator`). On a request-only
+  kernel Muat ulang indeks and Hapus data are disabled with the reason. The change-set page shows **Rencana paket**
+  (`preview.packages`). Katalog gains a source column and "Versi baru tersedia". Demo mode: `?demo=1&request_only=1` shows
+  the request-only gates.
 - **Change set** (`#/changesets`, `#/changesets/<id>`): filterable list; detail with lifecycle Steps, ops (readable
   JSON Patch before preview, line diff of the `.rk` text after), validation findings, preview SQL + affected counts,
   risk and layers, history timeline. Buttons Validasi / Pratinjau / Tolak / Setujui / Terapkan / Kembalikan follow

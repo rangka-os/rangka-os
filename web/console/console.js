@@ -214,6 +214,7 @@
     { id: "apps", label: "App & model", icon: "apps", group: "Lapis 5 · Aplikasi" },
     { id: "processes", label: "Proses", icon: "time", group: "Lapis 5 · Aplikasi" },
     { id: "catalogue", label: "Katalog", icon: "store", group: "Lapis 5 · Aplikasi" },
+    { id: "packages", label: "Paket", icon: "store", group: "Lapis 5 · Aplikasi" },
     { id: "appearance", label: "Tampilan", icon: "palette", group: "Lapis 6 · Presentasi" },
     { id: "changesets", label: "Change set", icon: "amend", group: "Tata kelola" },
     { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" }
@@ -609,7 +610,7 @@
     return h(React.Fragment, null,
       h(R.PageHeader, { title: "Change set", breadcrumb: ["Rangka Console", "Tata kelola", "Change set"], onNavigate: function () {},
         subtitle: "Satu-satunya jalan mengubah instalasi yang berjalan: validasi, pratinjau di salinan, persetujuan, terapkan, kembalikan",
-        extra: [h(R.Button, { key: "n", variant: "primary", icon: "add", onClick: ctx.openPropose }, "Usulkan perubahan")] }),
+        extra: [h(R.Button, { key: "n", variant: "primary", icon: "add", onClick: function () { ctx.openPropose(); } }, "Usulkan perubahan")] }),
       h("div", { className: "rk-shell-content" },
         h(R.Table, { key: "cs" + rows.length + JSON.stringify(f) + ctx.csRev, card: false, filters: filters, searchPlaceholder: "Cari change set…", emptyText: "Tidak ada change set dengan filter ini",
           rows: rows, onOpen: function (r) { ctx.nav("/changesets/" + r.id); },
@@ -642,6 +643,8 @@
     if (cs.error) return h("div", { className: "rk-shell-content" }, h(ErrorBox, { error: cs.error, onRetry: cs.reload }), h(R.Button, { onClick: function () { ctx.nav("/changesets"); } }, "Kembali ke daftar"));
     if (!cs.data) return h(React.Fragment, null, h(R.PageHeader, { title: h(R.Skeleton, { lines: 1 }), breadcrumb: ["Change set", id] }), h("div", { className: "rk-shell-content" }, h(Loading, { lines: 8 })));
     var c = cs.data, st = c.status, T = API.TRANSITIONS;
+    var pkgUnits = ((c.preview && c.preview.packages && c.preview.packages.units) || []);
+    var hasInstall = pkgUnits.some(function (u) { return u.change === "install" || u.change === "reattach"; }), isPurge = pkgUnits.some(function (u) { return u.change === "purge"; });
     var roles = me.roles || [], isOwner = roles.indexOf("owner") >= 0, approvers = approversOf(ctx.meta);
     var isApprover = isOwner || roles.some(function (r) { return approvers.indexOf(r) >= 0; });
     var roleName = roles.map(function (r) { return ROLE_LABEL[r] || r; }).join(", ") || "tanpa peran";
@@ -655,6 +658,8 @@
         ctx.csChanged(); if (action === "apply" || action === "revert") ctx.reloadMeta();
       }, function (e) {
         setBusy(null);
+        if (e.code === "purge_needs_operator") { ctx.toast("warn", "Penghapusan data dijalankan operator", "Console tidak menerapkannya. Operator menjalankan rangka purge --changeset " + c.id + " di host."); cs.reload(); return; }
+        if (e.code === "revert_conflicts") { ctx.toast("bad", "Tidak bisa dikembalikan", e.message + (hasInstall ? " Memasang paket tidak dikembalikan lewat Kembalikan: lepas lewat Lepas di layar Paket." : "")); cs.reload(); return; }
         ctx.toast("bad", e.code === "owner_required" ? "Hanya pemilik yang bisa menyetujui" : e.code === "not_approver" ? "Kamu bukan penyetuju" : e.status === 409 ? "Status sudah berubah" : "Gagal " + action,
           e.message + (e.status ? " (HTTP " + e.status + ")" : ""));
         cs.reload();
@@ -699,9 +704,12 @@
         approveBlock && can("approve") ? h(R.Alert, { tone: "warn", title: "Kamu tidak bisa menyetujui change set ini" }, approveBlock, api.mode === "demo" ? " Di mode demo, ganti peran di panel samping." : "") : null,
         st === "invalid" ? h(R.Alert, { tone: "bad", title: "Validasi gagal" }, "Perbaiki galat di bawah lalu usulkan ulang, atau tolak change set ini.") : null,
         st === "applied" ? h(R.Alert, { tone: "ok", title: "Sudah diterapkan " + rel((c.history || []).slice(-1)[0].at) }, "Instalasi memakai versi baru. Kembalikan untuk memakai versi sebelumnya.") : null,
+        isPurge ? h(R.Alert, { tone: "warn", title: "Penghapusan data diterapkan operator" }, "Pemilik menyetujui di sini, tetapi Console tidak menjalankannya. Operator menjalankan ", mono("rangka purge --changeset " + c.id), " di host; cadangan diambil dulu dan tidak bisa dikembalikan setelahnya.") : null,
+        hasInstall && st === "applied" ? h(R.Alert, { tone: "info", title: "Pemasangan paket tidak dikembalikan lewat Kembalikan" }, "Untuk melepasnya, lepas lewat Lepas di layar Paket. Tabel dan datanya disimpan.") : null,
         h("div", { className: "cn-detail" },
           h("div", { className: "cn-detail-main" },
             c.reason ? h(R.Card, { title: "Alasan" }, h("p", { className: "cn-reason" }, c.reason)) : null,
+            h(PackagePlanPanel, { plan: pv && pv.packages, onOpenUbah: function (path) { ctx.openPropose(path); } }),
             h(R.Card, { title: "Perubahan (" + (c.ops || []).length + " op)" }, h("div", { className: "cn-stackv" }, opsCards)),
             h(R.Card, { title: "Validasi", extra: v ? h(R.Lozenge, { tone: v.errors.length ? "bad" : v.warnings.length ? "warn" : "ok" }, v.errors.length + " galat · " + v.warnings.length + " peringatan") : h(R.Lozenge, null, "Belum") },
               v ? h(Findings, { v: v }) : h("p", { className: "cn-empty-line" }, "Belum divalidasi. Validasi menjalankan pemeriksaan sintaksis, skema dan makna (rangka_validate) di salinan.")),
@@ -745,10 +753,10 @@
     /* company layer: a new overlay for any model that has none yet (decision 2) */
     var newOverlays = Object.keys(ctx.meta.models || {}).filter(function (m) { return !have["custom/" + m + ".rk"]; }).map(function (m) { return { path: "custom/" + m + ".rk", layer: 4, create: true, model: m }; });
     var options = existing.concat(newOverlays);
-    var ps = useState(""), path = ps[0], setPath = ps[1], ts = useState(""), text = ts[0], setText = ts[1], tt = useState(""), title = tt[0], setTitle = tt[1], rs = useState(""), reason = rs[0], setReason = rs[1];
+    var ps = useState(ctx.initialPath || ""), path = ps[0], setPath = ps[1], ts = useState(""), text = ts[0], setText = ts[1], tt = useState(""), title = tt[0], setTitle = tt[1], rs = useState(""), reason = rs[0], setReason = rs[1];
     var es = useState(null), err = es[0], setErr = es[1], bs = useState(false), busy = bs[0], setBusy = bs[1], orig = useRef("");
     var cur = options.filter(function (o) { return o.path === path; })[0] || {};
-    useEffect(function () { if (!path && options.length) setPath((options.filter(function (f) { return /^themes\//.test(f.path); })[0] || options[0]).path); }, [options.length]);
+    useEffect(function () { if (!path && options.length) setPath((ctx.initialPath && options.filter(function (f) { return f.path === ctx.initialPath; })[0]) || (options.filter(function (f) { return /^themes\//.test(f.path); })[0] || options[0]).path); }, [options.length]);
     useEffect(function () {
       if (!path) return;
       if (cur.create) { var t = "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json\nmodel: " + cur.model + "\nfields:\n  - name: x_\n    type: data\n    label: {id: }\n"; orig.current = ""; setText(t); return; }
@@ -784,10 +792,13 @@
   function unitPath(u) { return u.kind === "module" ? "modules/" + u.name + "/module.rk" : "apps/" + u.name + "/app.rk"; }
   function CatalogueScreen(ctx) {
     var cat = useLoad(function () { return api.catalogue(); }, [ctx.csRev]);
+    // "Versi baru tersedia" comes from the package status (contract 0004 §9); a 403 or an older kernel just shows none
+    var pk = useLoad(function () { return api.packages().catch(function () { return null; }); }, [ctx.csRev]);
+    var newer = {}; ((pk.data && pk.data.updates) || []).forEach(function (u) { newer[u.name] = u; });
     var ds = useState(null), open = ds[0], setOpen = ds[1];
     var d = cat.data || {}, units = (d.modules || []).concat(d.apps || []);
     var rows = units.map(function (u) {
-      return { id: u.kind + ":" + u.name, u: u, title: L(u.title) || u.name, kind: u.kind, version: u.version, category: CAT_LABEL[u.category] || u.category,
+      return { id: u.kind + ":" + u.name, u: u, title: L(u.title) || u.name, kind: u.kind, version: u.version, category: CAT_LABEL[u.category] || u.category, source: u.source || "directory",
         state: u.installed ? 0 : u.in_plan === false ? 2 : 1, by: (u.installed_by || []).join(", "), requires: (u.requires || []).length, required_by: (u.required_by || []).length };
     });
     var cur = open && units.filter(function (u) { return u.kind + ":" + u.name === open; })[0];
@@ -819,7 +830,8 @@
             { key: "kind", label: "Jenis", render: function (v) { return h(R.Lozenge, { tone: v === "module" ? "info" : "default" }, v === "module" ? "Modul" : "App"); } },
             { key: "category", label: "Kategori" },
             { key: "version", label: "Versi", render: function (v) { return mono(v || "—"); } },
-            { key: "state", label: "Status", render: function (v, r) { return catalogueStatus(r.u); } },
+            { key: "source", label: "Sumber", render: function (v) { return srcCell(v); } },
+            { key: "state", label: "Status", render: function (v, r) { return h("span", { className: "cn-chips" }, catalogueStatus(r.u), newer[r.u.name] ? h(R.Lozenge, { tone: "info", title: r.u.version + " \u2192 " + newer[r.u.name].to }, "Versi baru tersedia") : null); } },
             { key: "by", label: "Dipasang oleh", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "—"); } },
             { key: "requires", label: "Butuh", numeric: true }, { key: "required_by", label: "Dibutuhkan", numeric: true }] })
         : h(R.EmptyState, { title: "Katalog kosong" }, "Tidak ada modul atau app di folder kernel.")),
@@ -834,7 +846,188 @@
           ["Butuh", (cur.requires || []).length ? h("span", { className: "cn-chips" }, cur.requires.map(function (x) { return h("span", { key: x, className: "cn-chip" }, x); })) : "—"],
           ["Dibutuhkan oleh", (cur.required_by || []).length ? h("span", { className: "cn-chips" }, cur.required_by.map(function (x) { return h("span", { key: x, className: "cn-chip" }, x); })) : "—"]] })),
         h(R.DrawerSection, { title: "Model yang ditambah" }, miniTable(["Model", "Nama"], (cur.models || []).map(function (m) { return [L(m.label) || m.name, mono(m.name)]; }), "Tanpa model")),
-        h(R.DrawerSection, { title: "Sumber " + unitPath(cur) }, h(SourcePanel, { path: unitPath(cur), maxHeight: "360px" }))) : null);
+        (cur.source || "directory") === "directory" ? h(R.DrawerSection, { title: "Sumber " + unitPath(cur) }, h(SourcePanel, { path: unitPath(cur), maxHeight: "360px" }))
+          : h(R.DrawerSection, { title: "Paket" }, h("p", { className: "cn-note cn-note-top" }, "Dibaca dari paket (" + cur.source + "), hanya baca. Kelola di layar Paket."),
+            h(R.Button, { onClick: function () { setOpen(null); ctx.nav("/packages"); } }, "Buka Paket")))
+        : null);
+  }
+
+  /* ================================================================ Packages (contract 0004 §9) */
+  var PKG_CHANGE = { install: ["ok", "Pasang"], upgrade: ["info", "Perbarui"], uninstall: ["warn", "Lepas"], reattach: ["ok", "Pasang lagi"], purge: ["bad", "Hapus data"] };
+  var PKG_SOURCE = { bundled: "Dibawa kernel", index: "Dari indeks", local: "Lokal, tanpa tanda tangan", directory: "Folder kernel" };
+  function srcCell(v) { return v ? h("span", { title: PKG_SOURCE[v] || undefined }, mono(v)) : h("span", { className: "cn-faint" }, "—"); }
+  function newLine(u) { return u ? L(u.changelog) : ""; }
+  /** Rencana paket: preview.packages of a change set that writes rangka.lock (changeset.PackagesDiff). Nothing when there is no plan.
+   *  Every string comes from the kernel and is rendered as text. */
+  function PackageConflictGroup(p) {
+    var os = useState(false), open = os[0], setOpen = os[1];
+    return h("div", { className: "cn-pkg-group", "data-file": p.file },
+      h("div", { className: "cn-op-head" }, h(R.Lozenge, { tone: p.tone }, p.label), mono(p.file),
+        p.onOpenUbah ? h(R.Button, { size: "sm", onClick: function () { p.onOpenUbah(p.file); } }, "Buka di Ubah") : null,
+        p.file.indexOf("/") > 0 ? h(R.Button, { size: "sm", variant: "quiet", "aria-expanded": open, onClick: function () { setOpen(!open); } }, open ? "Tutup sumber" : "Lihat sumber overlay") : null),
+      h("ul", { className: "cn-findings" }, p.items.map(function (x, i) {
+        return h("li", { key: i }, h("div", null, h("b", null, x.message), h("small", null, mono(x.code), x.pos ? h("span", null, " · ", mono(x.file + ":" + x.pos)) : null, x.path && x.path !== "-" ? h("span", null, " · ", mono(x.path)) : null,
+          x.unit ? h("span", null, " · dari ", mono(x.unit + (x.change ? " " + x.change : ""))) : null)));
+      })),
+      open ? h(SourcePanel, { path: p.file, maxHeight: "280px" }) : null);
+  }
+  function groupByFile(items) {
+    var order = [], by = {};
+    (items || []).forEach(function (x) { var f = x.file || "(umum)"; if (!by[f]) { by[f] = []; order.push(f); } by[f].push(x); });
+    return order.map(function (f) { return { file: f, items: by[f] }; });
+  }
+  function dataStepText(s) {
+    if (s.rename_field) return "ganti nama field " + s.rename_field.model + "." + s.rename_field.from + " → " + s.rename_field.model + "." + s.rename_field.to;
+    if (s.copy_field) return "salin field " + s.copy_field.model + "." + s.copy_field.from + " → " + s.copy_field.model + "." + s.copy_field.to;
+    if (s.rename_model) return "ganti nama model " + s.rename_model.from + " → " + s.rename_model.to;
+    return "langkah data";
+  }
+  function PackagePlanPanel(p) {
+    var d = p.plan;
+    if (!d) return null;
+    var units = d.units || [], steps = d.steps || [], dsteps = d.data_steps || [], rows = d.rows || {}, rowKeys = Object.keys(rows).sort();
+    var purge = units.some(function (u) { return u.change === "purge"; });
+    return h(R.Card, { title: "Rencana paket", className: "cn-pkgplan", extra: d.conflicts && d.conflicts.length ? h(R.Lozenge, { tone: "bad" }, d.conflicts.length + " konflik") : h(R.Lozenge, { tone: "ok" }, "Tanpa konflik") },
+      h("div", { className: "cn-stackv" },
+        h("div", null, h("h3", { className: "cn-h3" }, "Paket"),
+          units.length ? h("ul", { className: "cn-pkg-units" }, units.map(function (u) {
+            var c = PKG_CHANGE[u.change] || ["default", u.change];
+            return h("li", { key: u.name + u.change, "data-unit": u.name },
+              h("div", { className: "cn-op-head" }, h(R.Lozenge, { tone: c[0] }, c[1]), h("b", null, u.name), u.kind ? h("span", { className: "cn-muted" }, u.kind) : null,
+                mono((u.from || "") + (u.from && u.to ? " → " : "") + (u.to || "")), u.source ? srcCell(u.source) : null, u.key ? h("span", { className: "cn-muted cn-hide-sm" }, "kunci ", mono(u.key)) : null),
+              newLine(u) ? h("p", { className: "cn-note cn-pkg-log" }, newLine(u)) : null);
+          })) : h("p", { className: "cn-empty-line" }, "Tidak ada paket yang berubah.")),
+        h("div", null, h("h3", { className: "cn-h3" }, "Langkah database (" + steps.length + ")"),
+          steps.length ? h("ul", { className: "cn-patch" }, steps.map(function (s, i) {
+            var r = RISK[s.risk] || ["default", s.risk];
+            return h("li", { key: i }, h(R.Lozenge, { tone: r[0] }, r[1].replace("Risiko ", "")), s.destructive ? h(R.Lozenge, { tone: "bad" }, "Menghapus") : null, h(CodeView, { text: s.sql, label: "SQL langkah " + (i + 1) }));
+          })) : h("p", { className: "cn-empty-line" }, "Tanpa perubahan tabel.")),
+        dsteps.length ? h("div", null, h("h3", { className: "cn-h3" }, "Langkah data (" + dsteps.length + ")"),
+          h("ul", { className: "cn-patch" }, dsteps.map(function (s) { return h("li", { key: s.id }, mono(s.id), h("span", { className: "cn-muted" }, "sejak " + s.since + ": " + dataStepText(s))); }))) : null,
+        (d.conflicts || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Konflik dengan berkas perusahaan"),
+          h("p", { className: "cn-note cn-note-top" }, "Galat yang baru muncul setelah perubahan ini. Selama ada, change set tidak bisa disetujui. Perbaiki overlay lewat change set terpisah."),
+          groupByFile(d.conflicts).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "bad", label: "Konflik", onOpenUbah: p.onOpenUbah }); })) : null,
+        (d.changed || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Field overlay yang berubah"),
+          groupByFile(d.changed).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "warn", label: "Peringatan", onOpenUbah: p.onOpenUbah }); })) : null,
+        (d.dormant || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Overlay tidak aktif"),
+          groupByFile(d.dormant).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "default", label: "Disimpan" }); })) : null,
+        rowKeys.length ? h("div", null, h("h3", { className: "cn-h3" }, purge ? "Baris yang dihapus (semua organisasi)" : "Baris yang disimpan (semua organisasi)"),
+          miniTable(["Model", "Baris"], rowKeys.map(function (m) { return [mono(m), num(rows[m])]; }), "")) : null,
+        (d.risks || []).length ? h("ul", { className: "cn-notes" }, d.risks.map(function (r) { return h("li", { key: r }, r); })) : null,
+        d.backup ? h("p", { className: "cn-note" }, "Cadangan: ", mono(d.backup)) : null));
+  }
+
+  function PackagesScreen(ctx) {
+    var st = useLoad(function () { return api.packages(); }, [ctx.csRev]);
+    var bs = useState(null), busy = bs[0], setBusy = bs[1], ps = useState(null), purge = ps[0], setPurge = ps[1], rs = useState(null), rowsOf = rs[0], setRowsOf = rs[1];
+    var d = st.data || {}, ix = d.index || {}, ro = !!ix.request_only, roles = (ctx.me && ctx.me.roles) || [], isOwner = roles.indexOf("owner") >= 0;
+    var installed = d.installed || [], detached = d.detached || [], updates = d.updates || [];
+    var ROWHINT = "Kernel ini request-only: tidak mengambil dari jaringan dan tidak menghapus data dari Console.";
+    function updOf(n) { return updates.filter(function (u) { return u.name === n; })[0] || null; }
+    function plan(key, body) {
+      if (busy) return;
+      setBusy(key);
+      api.packagesPlan(body).then(function (c) {
+        setBusy(null); ctx.toast(c.status === "invalid" ? "warn" : "ok", c.status === "invalid" ? "Rencana punya konflik" : "Change set diusulkan", c.title);
+        ctx.csChanged(); ctx.nav("/changesets/" + c.id);
+      }, function (e) { setBusy(null); ctx.toast("bad", "Tidak bisa diusulkan", (e && e.message) || String(e)); });
+    }
+    function upgrade(u) { var body = { upgrade: [u.name] }; if (u.major) body.to = "^" + u.to.split(".").slice(0, 2).join("."); plan("up:" + u.name, body); }
+    function refresh() {
+      setBusy("refresh");
+      api.packagesRefresh().then(function () { setBusy(null); ctx.toast("ok", "Indeks dimuat ulang", "Daftar pembaruan sudah diperbarui"); st.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Indeks tidak bisa dimuat ulang", (e && e.message) || String(e)); });
+    }
+    function btn(key, label, onClick, o) {
+      o = o || {};
+      return h(R.Button, { key: key, size: "sm", variant: o.variant, loading: busy === key, disabled: !!busy || !!o.disabled, title: o.title, onClick: onClick }, label);
+    }
+    var instRows = installed.map(function (u) { return { id: u.name, u: u, name: u.name, kind: u.kind, version: u.version, source: u.source, key: u.key || "", check: u.check, by: u.installed_by || "" }; });
+    var updRows = updates.map(function (u) { return { id: u.name, u: u, name: u.name, from: u.from, to: u.to, major: u.major }; });
+    var detRows = detached.map(function (u) { return { id: u.name, u: u, name: u.name, version: u.version, at: u.detached_at, total: Object.keys(u.rows || {}).reduce(function (a, k) { return a + u.rows[k]; }, 0) }; });
+    var allUpd = updates.filter(function (u) { return !u.major; });
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Paket", breadcrumb: ["Rangka Console", "Lapis 5", "Paket"], onNavigate: function () {},
+        subtitle: st.data ? installed.length + " paket terpasang · " + updates.length + " pembaruan · " + detached.length + " dilepas" : "Paket aplikasi dari indeks, bundel kernel dan folder lokal",
+        extra: allUpd.length > 1 ? [h(R.Button, { key: "all", variant: "primary", icon: "send", loading: busy === "up:all", disabled: !!busy, onClick: function () { plan("up:all", { upgrade: [] }); } }, "Perbarui semua")] : null }),
+      h("div", { className: "rk-shell-content" },
+        st.error ? (st.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, "Paket hanya untuk yang boleh mengusulkan perubahan.") : h(ErrorBox, { error: st.error, onRetry: st.reload }))
+        : !st.data ? h(Loading)
+        : h("div", { className: "cn-stackv" },
+          ro ? h(R.Alert, { tone: "warn", title: "Kernel request-only" }, ROWHINT + " Pasang dan perbarui hanya dari cache atau bundel. Muat ulang indeks dan Hapus data dimatikan.") : null,
+          h("div", { className: "cn-pkg-index", "data-testid": "pkg-index" },
+            h("span", null, h("b", null, "Indeks"), " ", mono(ix.url || "—"), " · serial ", mono(String(ix.serial == null ? "—" : ix.serial)), " · diperbarui ", ix.refreshed_at ? rel(ix.refreshed_at) : "belum pernah", " · ",
+              ro ? h(R.Lozenge, { tone: "warn" }, "request-only") : ix.offline ? h(R.Lozenge, { tone: "warn" }, "offline") : h(R.Lozenge, { tone: "ok" }, "online")),
+            h(R.Button, { size: "sm", icon: "refresh", loading: busy === "refresh", disabled: ro || !!busy, title: ro ? ROWHINT : undefined, onClick: refresh }, "Muat ulang indeks")),
+          h(R.Card, { title: "Terpasang", extra: h("span", { className: "rk-card-sub" }, installed.length + " paket") },
+            instRows.length ? h(R.Table, { card: false, rows: instRows,
+              columns: [{ key: "name", label: "Nama", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, r.u.kind === "app" ? "App" : "Modul")); } },
+                { key: "version", label: "Versi", render: function (v) { return mono(v); } },
+                { key: "source", label: "Sumber", render: function (v) { return srcCell(v); } },
+                { key: "key", label: "Kunci", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "tanpa tanda tangan"); } },
+                { key: "check", label: "Pemeriksaan", render: function (v) { return v === "ok" ? h(R.Lozenge, { tone: "ok" }, "OK") : h(R.Lozenge, { tone: "bad", bold: true }, v); } },
+                { key: "by", label: "Dipasang oleh", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "—"); } },
+                { key: "act", label: "Tindakan", render: function (v, r) {
+                  var u = updOf(r.name);
+                  return h("span", { className: "cn-chips" }, u ? btn("up:" + r.name, "Perbarui", function () { upgrade(u); }, { variant: "primary" }) : null,
+                    btn("rm:" + r.name, "Lepas", function () { plan("rm:" + r.name, { uninstall: [r.name] }); }, { disabled: r.by !== "config", title: r.by !== "config" ? "Dipasang karena dibutuhkan " + (r.by || "paket lain") + "; lepas itu dulu" : undefined }));
+                } }] }) : h(R.EmptyState, { title: "Belum ada paket terpasang" }, "Semua unit masih dibaca dari folder kernel.")),
+          h(R.Card, { title: "Pembaruan", extra: allUpd.length ? h("span", { className: "rk-card-sub" }, updates.length + " tersedia") : null },
+            updRows.length ? h(R.Table, { card: false, rows: updRows,
+              columns: [{ key: "name", label: "Nama", render: function (v) { return h("b", null, v); } },
+                { key: "from", label: "Saat ini", render: function (v) { return mono(v); } },
+                { key: "to", label: "Baru", render: function (v, r) { return h("span", { className: "cn-chips" }, mono(v), r.major ? h(R.Lozenge, { tone: "warn", title: "Di luar rentang versi di config.rk: perlu mengubah rentang" }, "major") : null); } },
+                { key: "log", label: "Perubahan", render: function (v, r) { return h("span", { className: "cn-pkg-log" }, newLine(r.u) || "—"); } },
+                { key: "act", label: "Tindakan", render: function (v, r) { return btn("upd:" + r.name, "Perbarui", function () { upgrade(r.u); }, { variant: "primary" }); } }] })
+            : h("p", { className: "cn-empty-line" }, "Semua paket sudah memakai versi terbaru di indeks.")),
+          h(R.Card, { title: "Dilepas", extra: h("span", { className: "rk-card-sub" }, "Tabel dan datanya disimpan sampai dihapus") },
+            detRows.length ? h(R.Table, { card: false, rows: detRows,
+              columns: [{ key: "name", label: "Nama", render: function (v) { return h("b", null, v); } },
+                { key: "version", label: "Versi", render: function (v) { return mono(v); } },
+                { key: "total", label: "Baris disimpan", render: function (v, r) {
+                  return h("span", { className: "cn-chips" }, Object.keys(r.u.rows || {}).sort().map(function (m) {
+                    return isOwner ? h("button", { key: m, type: "button", className: "cn-chip cn-chip-btn", title: "Lihat baris, hanya baca", onClick: function () { setRowsOf(m); } }, m + " · " + num(r.u.rows[m]))
+                      : h("span", { key: m, className: "cn-chip" }, m + " · " + num(r.u.rows[m])); }));
+                } },
+                { key: "at", label: "Dilepas sejak", render: function (v) { return v ? dt(v) : "—"; } },
+                { key: "act", label: "Tindakan", render: function (v, r) {
+                  var why = ro ? ROWHINT : !isOwner ? "Hanya pemilik yang bisa menghapus data paket" : undefined;
+                  return h("span", { className: "cn-chips" }, btn("re:" + r.name, "Pasang lagi", function () { plan("re:" + r.name, { install: [r.name] }); }),
+                    btn("purge:" + r.name, "Hapus data", function () { setPurge(r.name); }, { variant: "danger", disabled: ro || !isOwner, title: why }));
+                } }] })
+            : h("p", { className: "cn-empty-line" }, "Tidak ada paket yang dilepas.")),
+          h("p", { className: "cn-note cn-note-top" }, "Pasang, perbarui, lepas dan hapus data selalu lewat change set: divalidasi, dipratinjau, lalu disetujui. Memasang paket tidak dikembalikan lewat Kembalikan; lepas lewat Lepas."))),
+      purge ? h(PurgeDialog, { unit: detached.filter(function (u) { return u.name === purge; })[0] || { name: purge, rows: {} }, onClose: function () { setPurge(null); },
+        onDone: function (c) { setPurge(null); ctx.toast("ok", "Penghapusan diusulkan", c.title); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } }) : null,
+      rowsOf ? h(DetachedRowsDrawer, { model: rowsOf, onClose: function () { setRowsOf(null); } }) : null);
+  }
+  function PurgeDialog(p) {
+    var ts = useState(""), typed = ts[0], setTyped = ts[1], bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
+    var u = p.unit, models = Object.keys(u.rows || {}).sort(), ok = typed === u.name;
+    function go() {
+      if (!ok || busy) return;
+      setBusy(true); setErr(null);
+      api.packagesPurge(u.name, typed).then(function (c) { setBusy(false); p.onDone(c); }, function (e) { setBusy(false); setErr((e && e.message) || String(e)); });
+    }
+    return h(R.Dialog, { title: "Hapus data " + u.name, onClose: p.onClose,
+      footer: [h(R.Button, { key: "c", variant: "quiet", onClick: p.onClose }, "Batal"), h(R.Button, { key: "o", variant: "danger", loading: busy, disabled: !ok, onClick: go }, "Usulkan penghapusan")] },
+      h("div", { className: "cn-stackv" },
+        err ? h(R.Alert, { tone: "bad", title: "Tidak bisa diusulkan" }, err) : null,
+        h("p", null, "Tabel ", models.length ? mono(models.join(", ")) : "paket ini", " dan semua barisnya dihapus permanen dari semua organisasi. Tidak bisa dikembalikan."),
+        h("p", null, h("b", null, "Cadangan diambil dulu."), " Seluruh instalasi dicadangkan dan dibaca ulang sebelum apa pun dihapus; kalau cadangan gagal, tidak ada yang dihapus."),
+        h("p", null, "Console hanya mengusulkan, lalu pemilik menyetujui. Operator yang menerapkannya di host dengan ", mono("rangka purge --changeset <id>"), "."),
+        h(R.Field, { label: "Ketik nama paket untuk mengonfirmasi", hint: u.name, value: typed, autoFocus: true, onChange: function (e) { setTyped(e.target.value); } })));
+  }
+  function DetachedRowsDrawer(p) {
+    var f = useLoad(function () { return api.packagesDetached(p.model, { limit: 50, offset: 0 }); }, [p.model]);
+    var rows = (f.data && f.data.data) || [], cols = [];
+    rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0 && cols.length < 6 && (r[k] == null || typeof r[k] !== "object")) cols.push(k); }); });
+    var csv = api.packagesDetachedCsvUrl(p.model);
+    return h(R.Drawer, { title: p.model, subtitle: "Baris yang disimpan · hanya baca", icon: "store", wide: true, onClose: p.onClose,
+      headerActions: csv ? h("a", { className: "rk-btn rk-btn-sm", href: csv, download: p.model + ".csv" }, "Unduh CSV") : null },
+      f.error ? h(ErrorBox, { error: f.error, onRetry: f.reload }) : !f.data ? h(Loading)
+      : h(R.DrawerSection, { title: num(f.data.total) + " baris" + (f.data.total > rows.length ? " (" + rows.length + " pertama)" : "") },
+        miniTable(cols, rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? "—" : String(r[c]); }); }), "Tidak ada baris di organisasi ini.")));
   }
 
   /* ================================================================ Connectors */
@@ -1190,7 +1383,7 @@
     var isDark = theme === "dark" || (theme === "system" && sysDark);
     var ctx = { route: route, meta: meta, status: status, me: me, csList: csList, csRev: csRev, live: live, nav: nav, toast: toast, isDark: isDark,
       reloadAll: function () { loadMeta(); loadStatus(); loadCs(); setCsRev(csRev + 1); toast("info", "Dimuat ulang", demo ? "Data demo" : "Dari kernel"); },
-      reloadMeta: loadMeta, csChanged: function () { loadCs(); setCsRev(function (x) { return x + 1; }); loadStatus(); }, openPropose: function () { setPropose(true); } };
+      reloadMeta: loadMeta, csChanged: function () { loadCs(); setCsRev(function (x) { return x + 1; }); loadStatus(); }, openPropose: function (path) { setPropose(typeof path === "string" ? path : true); } };
     var screen = route.screen, body;
     if (screen === "system") body = h(SystemScreen, ctx);
     else if (screen === "connectors") body = h(ConnectorsScreen, ctx);
@@ -1198,6 +1391,7 @@
     else if (screen === "apps") body = h(AppsScreen, ctx);
     else if (screen === "processes") body = h(ProcessesScreen, ctx);
     else if (screen === "catalogue") body = h(CatalogueScreen, ctx);
+    else if (screen === "packages") body = h(PackagesScreen, ctx);
     else if (screen === "appearance") body = h(AppearanceScreen, ctx);
     else if (screen === "changesets") body = h(ChangesetList, ctx);
     else if (screen === "audit") body = h(AuditScreen, ctx);
@@ -1278,7 +1472,7 @@
       aiOn ? h(window.RangkaApp.AssistantRoot, { key: aiKey, api: aiApi, storageKey: aiKey, getContext: aiPage, navigate: function (hash) { location.hash = hash; },
         onPreview: function (id) { nav("/changesets/" + encodeURIComponent(id)); }, onOpenUbah: function (id) { nav("/changesets/" + encodeURIComponent(id)); },
         blocked: function () { return false; }, control: aiRef }) : null,
-      propose ? h(ProposeDialog, Object.assign({}, ctx, { onClose: function () { setPropose(false); } })) : null,
+      propose ? h(ProposeDialog, Object.assign({}, ctx, { initialPath: typeof propose === "string" ? propose : "", onClose: function () { setPropose(false); } })) : null,
       h(R.Toaster, { float: true }, toasts.map(function (t) { return h(R.Toast, { key: t.id, tone: t.tone, title: t.title, onClose: function () { setToasts(function (x) { return x.filter(function (y) { return y.id !== t.id; }); }); } }, t.body); })));
   }
 

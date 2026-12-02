@@ -41,7 +41,7 @@
     if (path === "system.rk") return 2;
     if (/^connectors\//.test(path)) return 3;
     if (/^(features|config)\.rk$/.test(path) || /^custom\//.test(path)) return 4;
-    if (/^apps\//.test(path)) return 5;
+    if (/^(apps|modules)\//.test(path) || path === "rangka.lock") return 5;
     return 6;
   }
 
@@ -189,7 +189,7 @@
     if (!seed) throw ApiError(0, "no_demo_data", "demo-data.js belum dimuat. Jalankan python3 build_demo.py.");
     var db = clone(seed), shift = Date.now() - Date.parse(seed.now), started = Date.now(), listeners = [], timer = null, tick = 0, seq = 0;
     var latency = opts && opts.latency != null ? opts.latency : 140;
-    ["status", "jobs", "audit", "changesets", "orgs", "members"].forEach(function (k) { rebase(db[k], shift); });
+    ["status", "jobs", "audit", "changesets", "orgs", "members", "packages"].forEach(function (k) { rebase(db[k], shift); });
     db.role = "owner";
 
     var SECRETS_FORBIDDEN = "Kunci penghubung hanya bisa diatur oleh pemilik atau peran yang diberi izin connector_auth";
@@ -278,6 +278,24 @@
       return { migrations: [], affected: {}, reversible: true, notes: ["Mode demo: migrasi dan jumlah data dihitung kernel saat pratinjau"], files: files };
     }
 
+    function requestOnly() { return !!(global.location && /[?&]request_only=(1|true)\b/.test(global.location.search || "")); }
+    /** A package change set built in memory: a replace of rangka.lock, validated and previewed (an overlay conflict leaves it invalid). */
+    function packageCs(title, d, valid, source) {
+      var at = nowIso(), id = "cs_" + Math.random().toString(36).slice(2, 10), who = me().user.email;
+      var after = "lock: 1\nunits:\n" + d.units.map(function (u) { return "  " + u.name + ": {version: " + (u.to || u.from) + ", source: " + (u.source || "index") + "}\n"; }).join("");
+      var before = "lock: 1\nunits:\n" + d.units.map(function (u) { return u.from ? "  " + u.name + ": {version: " + u.from + ", source: " + (u.source || "index") + "}\n" : ""; }).join("");
+      var errors = d.conflicts.map(function (x) { return clone(x); });
+      var cs = { id: id, title: title, reason: source === "package-purge" ? "Menghapus permanen data paket yang sudah dilepas" : "Dari layar Paket", author: { kind: "user", id: who }, org: null,
+        ops: [{ op: "replace", path: "rangka.lock", content: after }], layers: [5], risk: "high", status: valid ? "previewed" : "invalid", created_at: at, updated_at: at, source: source,
+        validation: { errors: errors, warnings: d.changed.concat(d.dormant) },
+        preview: { migrations: d.steps.map(function (x) { return x.sql; }), affected: d.rows, reversible: source !== "package-purge", notes: [], files: [{ path: "rangka.lock", before: before, after: after, parsed_before: null, parsed_after: null }], packages: d },
+        history: [{ status: "proposed", at: at, by: who }, { status: valid ? "validated" : "invalid", at: at, by: "kernel" }].concat(valid ? [{ status: "previewed", at: at, by: "kernel" }] : []) };
+      db.changesets.unshift(cs);
+      audit(who, "changeset.proposed", cs.id, cs.title + " · proposed", cs.org);
+      emit("changeset", { id: cs.id, status: cs.status });
+      return reply(publicCs(cs));
+    }
+
     function transition(id, action, body) {
       var cs = findCs(id);
       if (!cs) return fail(404, "not_found", "Change set " + id + " tidak ada");
@@ -298,6 +316,7 @@
         cs.preview = cs._sim && cs._sim.preview ? clone(cs._sim.preview) : quickPreview(cs);
         by = "kernel"; note = (cs.preview.migrations.length ? cs.preview.migrations.length + " migrasi" : "Tanpa migrasi") + " · dry run di salinan";
       }
+      if (action === "apply" && cs.source === "package-purge") return fail(409, "purge_needs_operator", "Penghapusan data dijalankan operator di host: rangka purge --changeset " + cs.id);
       if (action === "apply") (cs.preview && cs.preview.files || quickPreview(cs).files).forEach(function (f) { writeFile(f.path, f.after, f.parsed_after || (db.files[f.path] || {}).parsed); });
       if (action === "revert") ((cs.preview && cs.preview.files) || []).forEach(function (f) { writeFile(f.path, f.before, f.parsed_before); });
       cs.status = to; cs.updated_at = nowIso();
@@ -423,6 +442,69 @@
           return transition(cs.id, "validate");
         }).then(function (v) { return v.status === "validated" ? transition(v.id, "preview") : v; });
       },
+      /** GET /api/v1/packages in demo mode: installed, detached, updates and the index line (contract 0004 §5). ?request_only=1 shows the gates. */
+      packages: function () {
+        var st = clone((db.packages || {}).status || { installed: [], detached: [], updates: [], index: {} });
+        st.index.request_only = requestOnly(); st.index.offline = st.index.offline || requestOnly();
+        return reply(st);
+      },
+      packagesRefresh: function () {
+        if (requestOnly()) return fail(409, "package_fetch_unavailable", "Kernel ini hanya menerima usulan (request-only): indeks paket tidak diambil dari jaringan");
+        var ix = db.packages.status.index; ix.serial += 1; ix.refreshed_at = nowIso();
+        return reply({ serial: ix.serial, refreshed_at: ix.refreshed_at });
+      },
+      packagesDetached: function (model, q) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Baris paket yang dilepas hanya untuk pemilik");
+        var rows = ((db.packages || {}).rows || {})[model];
+        if (!rows) return fail(404, "not_found", model + " bukan model paket yang dilepas");
+        var off = (q && q.offset) || 0, lim = (q && q.limit) || 50;
+        return reply({ data: clone(rows.slice(off, off + lim)), total: rows.length });
+      },
+      /** POST /api/v1/packages/plan and /purge in demo mode: one canned story (pipeline 1.0.0 to 2.0.0 breaks custom/deal.rk), the other
+       *  operations are generic. The change sets carry preview.packages (changeset.PackagesDiff). */
+      packagesPlan: function (body) {
+        body = body || {};
+        var ins = body.install || [], up = body.upgrade, un = body.uninstall || [], st = db.packages.status;
+        var kinds = (ins.length ? 1 : 0) + (up ? 1 : 0) + (un.length ? 1 : 0);
+        if (kinds > 1) return fail(422, "bad_request", "Pasang dan lepas tidak bisa dalam satu change set; usulkan satu per satu");
+        if (!kinds) return fail(422, "bad_request", "Pilih paket yang mau dipasang, diperbarui atau dilepas");
+        var d = { units: [], steps: [], data_steps: [], conflicts: [], changed: [], dormant: [], rows: {}, risks: ["high: changes installed packages"] }, title, valid = true;
+        function inst(n) { return st.installed.filter(function (u) { return u.name === n; })[0]; }
+        function upd(n) { return st.updates.filter(function (u) { return u.name === n; })[0]; }
+        if (up) {
+          var names = up.length ? up : st.updates.map(function (u) { return u.name; }), parts = [];
+          for (var i = 0; i < names.length; i++) {
+            var u = upd(names[i]), cur = inst(names[i]);
+            if (!cur) return fail(422, "bad_request", names[i] + " belum terpasang");
+            if (!u) return fail(422, "bad_request", "Tidak ada versi baru untuk " + names[i]);
+            if (u.major && !body.to) return fail(422, "bad_request", names[i] + " " + u.to + " di luar rentang versi di config.rk; sebutkan rentang baru (to)");
+            if (names[i] === "pipeline") { d = clone(db.packages.upgrade); valid = false; }
+            else d.units.push({ name: u.name, kind: cur.kind, from: u.from, to: u.to, change: "upgrade", source: cur.source, key: cur.key, changelog: u.changelog });
+            parts.push(u.name + " " + u.from + " \u2192 " + u.to);
+          }
+          title = "Perbarui " + parts.join(", ");
+        } else if (ins.length) {
+          d.units = ins.map(function (n) { return { name: n, kind: "module", to: "1.0.0", change: inst(n) ? "reattach" : "install", source: "index", key: "rangka-2026-a" }; });
+          title = "Pasang " + ins.join(", ");
+        } else {
+          for (var j = 0; j < un.length; j++) {
+            var c = inst(un[j]);
+            if (!c) return fail(422, "bad_request", un[j] + " belum terpasang");
+            d.units.push({ name: c.name, kind: c.kind, from: c.version, change: "uninstall", source: c.source, key: c.key });
+          }
+          title = "Lepas " + un.join(", ");
+        }
+        return packageCs(title, d, valid, "package");
+      },
+      packagesPurge: function (name, confirm) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Hapus data hanya bisa diusulkan pemilik");
+        var u = db.packages.status.detached.filter(function (x) { return x.name === name; })[0];
+        if (confirm !== name) return fail(422, "bad_request", "Ketik nama paket (" + name + ") untuk mengonfirmasi");
+        if (!u) return fail(409, "purge_refused", name + " belum dilepas; lepas dulu");
+        var d = { units: [{ name: u.name, kind: u.kind, from: u.version, change: "purge" }], steps: [], data_steps: [], conflicts: [], changed: [], dormant: [], rows: clone(u.rows),
+          risks: ["high: menghapus permanen tabel " + u.name + " (" + Object.keys(u.rows).join(", ") + ") setelah cadangan seluruh instalasi; tidak bisa dikembalikan"] };
+        return packageCs("Hapus data " + u.name, d, true, "package-purge");
+      },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
       file: function (path) { var f = db.files[path]; return f ? reply({ path: f.path, kind: f.kind, layer: f.layer, text: f.text, parsed: f.parsed, sha: f.sha, source: f.source }) : fail(404, "not_found", "no metadata file " + path); },
@@ -524,6 +606,20 @@
       catalogue: pick(function () { return get("/api/v1/catalogue"); }, function () { return demo.catalogue(); }),
       /** POST /api/v1/catalogue/propose {add, remove} → the change set, validated and previewed (contract 0036 §4). */
       catalogueChange: pick(function (body) { return post("/api/v1/catalogue/propose", body); }, function (body) { return demo.catalogueChange(body); }),
+      /** GET /api/v1/packages → {installed, detached, updates, index} (contract 0004 §5). Needs the right to propose changes. */
+      packages: pick(function () { return get("/api/v1/packages"); }, function () { return demo.packages(); }),
+      /** POST /api/v1/packages/plan {install|upgrade|uninstall: [names], to?} → the change set, validated and previewed with preview.packages.
+       *  Install mixed with uninstall is 422. */
+      packagesPlan: pick(function (body) { return post("/api/v1/packages/plan", body); }, function (body) { return demo.packagesPlan(body); }),
+      /** POST /api/v1/packages/refresh → {serial, refreshed_at}. 409 package_fetch_unavailable on a request-only kernel. */
+      packagesRefresh: pick(function () { return post("/api/v1/packages/refresh"); }, function () { return demo.packagesRefresh(); }),
+      /** POST /api/v1/packages/purge {name, confirm} → the purge change set (owner only). Apply stays with the operator: 409 purge_needs_operator. */
+      packagesPurge: pick(function (name, confirm) { return post("/api/v1/packages/purge", { name: name, confirm: confirm }); }, function (name, confirm) { return demo.packagesPurge(name, confirm); }),
+      /** GET /api/v1/packages/detached/{model}?limit=&offset= → {data, total}: the owner's read-only rows of a detached model. */
+      packagesDetached: pick(function (model, q) { return get("/api/v1/packages/detached/" + encodeURIComponent(model) + qs({ limit: q && q.limit, offset: q && q.offset })); },
+        function (model, q) { return demo.packagesDetached(model, q); }),
+      /** The same rows as a CSV file; null in demo mode. */
+      packagesDetachedCsvUrl: function (model) { return mode === "demo" ? null : base + "/api/v1/packages/detached/" + encodeURIComponent(model) + "?format=csv"; },
       /** GET /api/v1/connectors/{c}/auth → {driver, writable, fields: [{field, label, secret, required, set, hint, version, set_by, set_at}]}.
        *  Write-only API (contract 0017 §3): no answer ever carries a secret value. */
       connectorAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/auth"); }, function (name) { return demo.connectorAuth(name); }),

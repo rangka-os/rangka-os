@@ -104,6 +104,15 @@
   .cn-src-bar .rk-seg { flex-shrink: 0; }
   .cn-op { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .cn-op + .cn-op { border-top: 1px solid var(--line); padding-top: 16px; }
+  .cn-pkg-index { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--ink-2); min-width: 0; }
+  .cn-pkg-index > span { min-width: 0; overflow-wrap: anywhere; }
+  .cn-pkg-units { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .cn-pkg-log { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .cn-pkg-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .cn-pkg-group + .cn-pkg-group { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .cn-chip-btn { border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+  .cn-chip-btn:hover { background: var(--line); }
+  .cn-chip-btn:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 1px; }
   .cn-op-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cn-patch { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
   .cn-patch li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
@@ -240,6 +249,7 @@
   .cn-login-form { display: flex; flex-direction: column; gap: 16px; }
 
   @media (max-width: 1279px) {
+    .cn-chip-btn { min-height: 44px; padding: 0 12px; }
     .cn-detail { grid-template-columns: minmax(0, 1fr); }
     .cn-layer { grid-template-columns: minmax(0, 1fr); }
   }

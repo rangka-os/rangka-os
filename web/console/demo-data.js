@@ -7672,7 +7672,58 @@ window.RANGKA_CONSOLE_DEMO = {
   }
  ],
  "catalogue": {
-  "modules": [],
+  "modules": [
+   {
+    "name": "pipeline",
+    "kind": "module",
+    "title": {
+     "id": "Pipeline penjualan"
+    },
+    "summary": {
+     "id": "Tahap deal, target dan prakiraan"
+    },
+    "category": "sales",
+    "icon": "store",
+    "version": "1.0.0",
+    "installed": true,
+    "installed_by": [
+     "config"
+    ],
+    "requires": [
+     "parties"
+    ],
+    "required_by": [],
+    "models": [],
+    "in_plan": true,
+    "plan": "",
+    "source": "index"
+   },
+   {
+    "name": "parties",
+    "kind": "module",
+    "title": {
+     "id": "Pelanggan dan pemasok"
+    },
+    "summary": {
+     "id": "Data mitra bisnis"
+    },
+    "category": "sales",
+    "icon": "building",
+    "version": "1.2.0",
+    "installed": true,
+    "installed_by": [
+     "pipeline"
+    ],
+    "requires": [],
+    "required_by": [
+     "pipeline"
+    ],
+    "models": [],
+    "in_plan": true,
+    "plan": "",
+    "source": "bundled"
+   }
+  ],
   "apps": [
    {
     "name": "core",
@@ -8062,6 +8113,261 @@ window.RANGKA_CONSOLE_DEMO = {
     "last_event_at": null
    }
   ]
+ },
+ "packages": {
+  "status": {
+   "installed": [
+    {
+     "name": "pipeline",
+     "kind": "module",
+     "version": "1.0.0",
+     "source": "index",
+     "key": "rangka-2026-a",
+     "check": "ok",
+     "installed_by": "config"
+    },
+    {
+     "name": "parties",
+     "kind": "module",
+     "version": "1.2.0",
+     "source": "bundled",
+     "key": "rangka-2026-a",
+     "check": "ok",
+     "installed_by": "pipeline"
+    },
+    {
+     "name": "reports",
+     "kind": "module",
+     "version": "0.4.0",
+     "source": "local",
+     "key": "",
+     "check": "ok",
+     "installed_by": "config"
+    }
+   ],
+   "detached": [
+    {
+     "name": "campaigns",
+     "kind": "module",
+     "version": "0.9.0",
+     "detached_at": "2026-10-21T02:12:00Z",
+     "rows": {
+      "campaign": 128,
+      "campaign_member": 940
+     }
+    }
+   ],
+   "updates": [
+    {
+     "name": "pipeline",
+     "from": "1.0.0",
+     "to": "2.0.0",
+     "major": false,
+     "changelog": {
+      "id": "Tahap deal bisa diatur per tim. Field value diganti nama menjadi amount."
+     }
+    },
+    {
+     "name": "parties",
+     "from": "1.2.0",
+     "to": "2.0.0",
+     "major": true,
+     "changelog": {
+      "id": "Pelanggan dan pemasok dipisah. Perlu mengubah rentang versi di config.rk."
+     }
+    }
+   ],
+   "index": {
+    "url": "https://packages.rangka.dev/index",
+    "serial": 412,
+    "refreshed_at": "2026-10-29T21:12:00Z",
+    "offline": false,
+    "request_only": false
+   }
+  },
+  "upgrade": {
+   "units": [
+    {
+     "name": "pipeline",
+     "kind": "module",
+     "from": "1.0.0",
+     "to": "2.0.0",
+     "change": "upgrade",
+     "source": "index",
+     "key": "rangka-2026-a",
+     "changelog": {
+      "id": "Tahap deal bisa diatur per tim. Field value diganti nama menjadi amount."
+     }
+    }
+   ],
+   "steps": [
+    {
+     "sql": "ALTER TABLE r_deal ADD COLUMN team text",
+     "reverse": "ALTER TABLE r_deal DROP COLUMN team",
+     "risk": "medium",
+     "destructive": false
+    },
+    {
+     "sql": "CREATE INDEX r_deal_team_idx ON r_deal (org, team)",
+     "reverse": "DROP INDEX r_deal_team_idx",
+     "risk": "low",
+     "destructive": false
+    }
+   ],
+   "data_steps": [
+    {
+     "id": "deal-value-to-amount",
+     "since": "2.0.0",
+     "rename_field": {
+      "model": "deal",
+      "from": "value",
+      "to": "amount"
+     }
+    }
+   ],
+   "conflicts": [
+    {
+     "level": "error",
+     "file": "custom/deal.rk",
+     "pos": "14:9",
+     "path": "/rules/0/check",
+     "code": "unknown_field",
+     "message": "rule margin_minimal: field \"value\" tidak ada di model deal",
+     "unit": "pipeline",
+     "change": "1.0.0→2.0.0"
+    },
+    {
+     "level": "error",
+     "file": "custom/deal.rk",
+     "pos": "22:7",
+     "path": "/views/list/add/0",
+     "code": "unknown_field",
+     "message": "view list: field \"value\" tidak ada di model deal",
+     "unit": "pipeline",
+     "change": "1.0.0→2.0.0"
+    }
+   ],
+   "changed": [
+    {
+     "level": "warn",
+     "file": "custom/deal.rk",
+     "pos": "5:5",
+     "path": "/fields/x_margin",
+     "code": "overlay_field_changed",
+     "message": "x_margin memakai tipe currency, sedangkan deal.amount memakai desimal 2 digit",
+     "unit": "pipeline",
+     "change": "1.0.0→2.0.0"
+    }
+   ],
+   "dormant": [
+    {
+     "level": "warn",
+     "file": "custom/campaign.rk",
+     "pos": "1:8",
+     "path": "model",
+     "code": "detached_model",
+     "message": "campaign dilepas bersama paket campaigns; overlay ini disimpan dan tidak dimuat"
+    }
+   ],
+   "rows": {},
+   "risks": [
+    "high: changes installed packages"
+   ]
+  },
+  "rows": {
+   "campaign": [
+    {
+     "name": "CMP-00001",
+     "title": "Promo Lebaran 1",
+     "status": "selesai",
+     "budget": 1525000
+    },
+    {
+     "name": "CMP-00002",
+     "title": "Promo Lebaran 2",
+     "status": "selesai",
+     "budget": 1550000
+    },
+    {
+     "name": "CMP-00003",
+     "title": "Promo Lebaran 3",
+     "status": "selesai",
+     "budget": 1575000
+    },
+    {
+     "name": "CMP-00004",
+     "title": "Promo Lebaran 4",
+     "status": "selesai",
+     "budget": 1600000
+    },
+    {
+     "name": "CMP-00005",
+     "title": "Promo Lebaran 5",
+     "status": "selesai",
+     "budget": 1625000
+    },
+    {
+     "name": "CMP-00006",
+     "title": "Promo Lebaran 6",
+     "status": "selesai",
+     "budget": 1650000
+    },
+    {
+     "name": "CMP-00007",
+     "title": "Promo Lebaran 7",
+     "status": "selesai",
+     "budget": 1675000
+    },
+    {
+     "name": "CMP-00008",
+     "title": "Promo Lebaran 8",
+     "status": "selesai",
+     "budget": 1700000
+    }
+   ],
+   "campaign_member": [
+    {
+     "name": "CMM-00001",
+     "campaign": "CMP-00001",
+     "email": "pelanggan1@contoh.id"
+    },
+    {
+     "name": "CMM-00002",
+     "campaign": "CMP-00001",
+     "email": "pelanggan2@contoh.id"
+    },
+    {
+     "name": "CMM-00003",
+     "campaign": "CMP-00001",
+     "email": "pelanggan3@contoh.id"
+    },
+    {
+     "name": "CMM-00004",
+     "campaign": "CMP-00001",
+     "email": "pelanggan4@contoh.id"
+    },
+    {
+     "name": "CMM-00005",
+     "campaign": "CMP-00001",
+     "email": "pelanggan5@contoh.id"
+    },
+    {
+     "name": "CMM-00006",
+     "campaign": "CMP-00001",
+     "email": "pelanggan6@contoh.id"
+    },
+    {
+     "name": "CMM-00007",
+     "campaign": "CMP-00001",
+     "email": "pelanggan7@contoh.id"
+    },
+    {
+     "name": "CMM-00008",
+     "campaign": "CMP-00001",
+     "email": "pelanggan8@contoh.id"
+    }
+   ]
+  }
  },
  "base_tokens": {
   "light": {

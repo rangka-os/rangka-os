@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -77,13 +78,30 @@ func (f *fixture) resign() {
 	f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, f.s.KeyID, f.s.Priv)}
 }
 
+// pack writes f.mb, f.sigs and every file in f.files (sorted) with no consistency checks, so a test can pack a
+// package that pkg.Pack would refuse.
 func (f *fixture) pack(t testing.TB) []byte {
 	t.Helper()
-	var b bytes.Buffer
-	if err := pkg.Pack(&b, f.m, f.sigs, f.files); err != nil {
-		t.Fatalf("pack: %v", err)
+	entries := f.head(t)
+	names := make([]string, 0, len(f.files))
+	for n := range f.files {
+		names = append(names, n)
 	}
-	return b.Bytes()
+	sort.Strings(names)
+	for _, n := range names {
+		entries = append(entries, reg(n, f.files[n]))
+	}
+	return gzTar(t, entries)
+}
+
+// opts expects exactly the fixture's current manifest.
+func (f *fixture) opts() pkg.ReadOpts {
+	return pkg.ReadOpts{Expect: pkg.Expect{Name: f.m.Name, Kind: f.m.Kind, Version: f.m.Version, Tree: f.m.Tree}}
+}
+
+func (f *fixture) read(t testing.TB, b []byte) (*pkg.Package, error) {
+	t.Helper()
+	return pkg.Read(bytes.NewReader(b), f.opts())
 }
 
 // head returns the two leading entries (manifest, signatures) as raw entries.

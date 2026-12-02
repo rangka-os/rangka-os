@@ -40,10 +40,11 @@ type Package struct {
 	SHA256        string            // of the archive bytes
 }
 
-// ReadOpts are the reader's options.
+// ReadOpts are the reader's options. Expect is required: Read refuses a package that does not match it.
 type ReadOpts struct {
-	Extra         []Key // system.rk packages.keys
-	AllowUnsigned bool  // CLI dev mode only (§8)
+	Expect        Expect // what the caller asked for (request, index entry, lock)
+	Extra         []Key  // system.rk packages.keys
+	AllowUnsigned bool   // CLI dev mode only (§8)
 }
 
 type stats struct {
@@ -52,7 +53,8 @@ type stats struct {
 }
 
 // Read reads and verifies a .rkpkg archive. The signature over the manifest is checked before any unit entry is
-// opened; then every unit file is hashed while it streams and compared with the manifest. Nothing is written to disk.
+// opened; then every unit file is hashed while it streams and compared with the manifest, and finally the package
+// is checked against o.Expect (package_mismatch). Nothing is written to disk.
 func Read(r io.Reader, o ReadOpts) (*Package, error) {
 	p, _, err := read(r, o)
 	return p, err
@@ -184,6 +186,7 @@ func read(r io.Reader, o ReadOpts) (p *Package, st stats, err error) {
 	for _, f := range m.Files {
 		want[f.Path] = f
 	}
+	dirs := parentDirs(m.Files)
 	files := make(map[string][]byte, len(m.Files))
 	seen := map[string]string{}
 	for {
@@ -196,22 +199,23 @@ func read(r io.Reader, o ReadOpts) (p *Package, st stats, err error) {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			name := h.Name
-			if !strings.HasSuffix(name, "/") {
-				name += "/"
-			}
-			if err := checkPath(name, seen); err != nil {
+			name := strings.TrimSuffix(h.Name, "/")
+			if err := checkPath(name, true, seen); err != nil {
+				err.(*Error).Path = h.Name
 				return nil, st, err
 			}
 			if h.Size != 0 {
 				return nil, st, errf(CodeBadEntry, h.Name, "entri folder tidak boleh berisi data")
+			}
+			if !dirs[name] {
+				return nil, st, errf(CodeTampered, h.Name, "folder tidak memuat berkas manifes mana pun")
 			}
 			continue
 		case tar.TypeReg:
 		default:
 			return nil, st, errf(CodeBadEntry, h.Name, "jenis entri ditolak; hanya berkas biasa dan folder")
 		}
-		if err := checkPath(h.Name, seen); err != nil {
+		if err := checkPath(h.Name, false, seen); err != nil {
 			return nil, st, err
 		}
 		mf, ok := want[h.Name]
@@ -250,10 +254,25 @@ func read(r io.Reader, o ReadOpts) (p *Package, st stats, err error) {
 	if _, err := io.Copy(io.Discard, io.TeeReader(raw, sum)); err != nil {
 		return nil, st, err
 	}
-	return &Package{
+	p = &Package{
 		Manifest: m, ManifestBytes: mb, Signatures: sigs, KeyID: keyID, Signed: keyID != "", Files: files,
 		SHA256: hex.EncodeToString(sum.Sum(nil)),
-	}, st, nil
+	}
+	if err := p.Expect(o.Expect); err != nil {
+		return nil, st, err
+	}
+	return p, st, nil
+}
+
+// parentDirs returns every folder that holds a manifest file, "unit" included.
+func parentDirs(files []File) map[string]bool {
+	dirs := map[string]bool{}
+	for _, f := range files {
+		for d := path.Dir(f.Path); d != "." && d != "/" && !dirs[d]; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	return dirs
 }
 
 var elemRe = regexp.MustCompile(`^[a-z0-9_.-]+$`)
@@ -268,16 +287,12 @@ var unitFolders = map[string]bool{"models": true, "flows": true, "dashboards": t
 // exts are the only file extensions allowed (contract 0004 §8).
 var exts = map[string]bool{".rk": true, ".html": true, ".md": true, ".json": true, ".xml": true, ".txt": true}
 
-// checkPath enforces contract 0004 §8 on one unit entry path; a trailing "/" marks a folder. seen maps
+// checkPath enforces contract 0004 §8 on one unit entry path. isDir says whether the entry is a folder (from the
+// tar type, never from the path); a trailing "/" is refused either way, so a file cannot pass as a folder. seen maps
 // strings.ToLower(path) to the path already accepted, so duplicates and case collisions are refused. Every refusal
-// is package_bad_entry naming p.
-func checkPath(p string, seen map[string]string) error {
-	name := p
-	dir := strings.HasSuffix(p, "/")
-	if dir {
-		p = strings.TrimSuffix(p, "/")
-	}
-	bad := func(why string, a ...any) error { return errf(CodeBadEntry, name, why, a...) }
+// is a *Error with package_bad_entry naming p.
+func checkPath(p string, isDir bool, seen map[string]string) error {
+	bad := func(why string, a ...any) error { return errf(CodeBadEntry, p, why, a...) }
 	if p == "" || strings.ContainsAny(p, "\\:\x00") || strings.Contains(p, "..") || strings.HasPrefix(p, "/") || path.Clean(p) != p {
 		return bad("jalur berkas tidak aman")
 	}
@@ -288,7 +303,7 @@ func checkPath(p string, seen map[string]string) error {
 	if parts[0] != "unit" {
 		return bad("entri harus berada di dalam unit/")
 	}
-	top := len(parts) == 2 && !dir
+	top := len(parts) == 2 && !isDir
 	for _, e := range parts {
 		if !elemRe.MatchString(e) && !(top && unitFiles[e]) {
 			return bad("nama hanya boleh huruf kecil, angka, _ . -")
@@ -299,7 +314,7 @@ func checkPath(p string, seen map[string]string) error {
 	}
 	switch {
 	case len(parts) == 1:
-		if !dir {
+		if !isDir {
 			return bad("unit harus folder")
 		}
 	case top:
@@ -311,7 +326,7 @@ func checkPath(p string, seen map[string]string) error {
 			return bad("folder unit/%s tidak diizinkan", parts[1])
 		}
 	}
-	if !dir && !exts[path.Ext(p)] {
+	if !isDir && !exts[path.Ext(p)] {
 		return bad("ekstensi berkas tidak diizinkan")
 	}
 	key := strings.ToLower(p)

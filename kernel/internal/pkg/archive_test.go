@@ -26,16 +26,11 @@ func (f *fixture) add(path string, body []byte) {
 	f.resign()
 }
 
-func read(t testing.TB, b []byte) (*pkg.Package, error) {
-	t.Helper()
-	return pkg.Read(bytes.NewReader(b), pkg.ReadOpts{})
-}
-
 func TestReadSignatureBeforeFiles(t *testing.T) {
 	f := newFixture(t)
 	f.sigs[0].Sig = f.sigs[0].Sig[:10] + "AAAA" + f.sigs[0].Sig[14:]
 	entries := append(f.head(t), f.fileEntries()[0], typed("unit/models/evil.rk", tar.TypeSymlink))
-	p, n, _, err := pkg.ReadStats(bytes.NewReader(gzTar(t, entries)), pkg.ReadOpts{})
+	p, n, _, err := pkg.ReadStats(bytes.NewReader(gzTar(t, entries)), f.opts())
 	wantCode(t, err, pkg.CodeBadSignature)
 	if p != nil {
 		t.Fatal("package returned with a bad signature")
@@ -49,7 +44,7 @@ func TestReadUnknownKey(t *testing.T) {
 	f := newFixture(t)
 	k, priv := newKey(t, "rk-stranger")
 	f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, k.ID, priv)}
-	_, err := read(t, f.pack(t))
+	_, err := f.read(t, f.pack(t))
 	wantCode(t, err, pkg.CodeUnsigned)
 }
 
@@ -61,23 +56,42 @@ func TestReadRevokedKey(t *testing.T) {
 	defer restore()
 
 	f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, bad.ID, badPriv)}
-	_, err := read(t, f.pack(t))
+	_, err := f.read(t, f.pack(t))
 	wantCode(t, err, pkg.CodeRevokedKey)
 
 	f.sigs = append(f.sigs, pkg.Sign(pkg.PackagePrefix, f.mb, good.ID, goodPriv))
-	p, err := read(t, f.pack(t))
+	p, err := f.read(t, f.pack(t))
 	if err != nil {
 		t.Fatalf("revoked + trusted: %v", err)
 	}
 	if p.KeyID != "rk-good" {
 		t.Fatalf("KeyID = %q, want rk-good", p.KeyID)
 	}
+
+	t.Run("re-listed under another id", func(t *testing.T) {
+		// A site lists the revoked public key under a new id: still revoked, by fingerprint.
+		o := f.opts()
+		o.Extra = []pkg.Key{{ID: "rk-site-1", Pub: bad.Pub}}
+		f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, "rk-site-1", badPriv)}
+		_, err := pkg.Read(bytes.NewReader(f.pack(t)), o)
+		wantCode(t, err, pkg.CodeRevokedKey)
+	})
+	t.Run("revoked by fingerprint", func(t *testing.T) {
+		site, sitePriv := newKey(t, "rk-site-2")
+		restore := pkg.SetKeysForTest([]pkg.Key{good}, []string{pkg.Fingerprint(site.Pub)})
+		defer restore()
+		o := f.opts()
+		o.Extra = []pkg.Key{site}
+		f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, site.ID, sitePriv)}
+		_, err := pkg.Read(bytes.NewReader(f.pack(t)), o)
+		wantCode(t, err, pkg.CodeRevokedKey)
+	})
 }
 
 func TestReadIndexSignatureNotAPackageSignature(t *testing.T) {
 	f := newFixture(t)
 	f.sigs = []pkg.Signature{pkg.Sign(pkg.IndexPrefix, f.mb, f.s.KeyID, f.s.Priv)}
-	_, err := read(t, f.pack(t))
+	_, err := f.read(t, f.pack(t))
 	wantCode(t, err, pkg.CodeBadSignature)
 }
 
@@ -86,14 +100,17 @@ func TestReadExtraKeys(t *testing.T) {
 	site, priv := newKey(t, "rk-site-1")
 	f.sigs = []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, site.ID, priv)}
 	b := f.pack(t)
-	_, err := read(t, b)
+	_, err := f.read(t, b)
 	wantCode(t, err, pkg.CodeUnsigned)
-	p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Extra: []pkg.Key{site}})
+	o := f.opts()
+	o.Extra = []pkg.Key{site}
+	p, err := pkg.Read(bytes.NewReader(b), o)
 	if err != nil || p.KeyID != "rk-site-1" {
 		t.Fatalf("extra key: %v %v", p, err)
 	}
 	// A malformed extra key is skipped, not a panic.
-	_, err = pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Extra: []pkg.Key{{ID: "rk-site-1", Pub: []byte{1, 2, 3}}}})
+	o.Extra = []pkg.Key{{ID: "rk-site-1", Pub: []byte{1, 2, 3}}}
+	_, err = pkg.Read(bytes.NewReader(b), o)
 	wantCode(t, err, pkg.CodeUnsigned)
 }
 
@@ -104,7 +121,7 @@ func TestReadTampered(t *testing.T) {
 		b := append([]byte(nil), f.files[p]...)
 		b[0] ^= 1
 		f.files[p] = b
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		if e := wantCode(t, err, pkg.CodeTampered); e.Path != p {
 			t.Fatalf("Path = %q, want %q", e.Path, p)
 		}
@@ -113,7 +130,7 @@ func TestReadTampered(t *testing.T) {
 		f := newFixture(t)
 		p := "unit/models/lead.rk"
 		f.files[p] = append(append([]byte(nil), f.files[p]...), '\n')
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		if e := wantCode(t, err, pkg.CodeTampered); e.Path != p {
 			t.Fatalf("Path = %q, want %q", e.Path, p)
 		}
@@ -122,13 +139,13 @@ func TestReadTampered(t *testing.T) {
 		f := newFixture(t)
 		f.m.Version = "1.0.1"
 		f.mb = f.m.Bytes()
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		wantCode(t, err, pkg.CodeBadSignature)
 	})
 	t.Run("extra file", func(t *testing.T) {
 		f := newFixture(t)
 		f.files["unit/models/extra.rk"] = []byte("name: extra\n")
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		if e := wantCode(t, err, pkg.CodeTampered); e.Path != "unit/models/extra.rk" {
 			t.Fatalf("Path = %q", e.Path)
 		}
@@ -136,7 +153,7 @@ func TestReadTampered(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		f := newFixture(t)
 		delete(f.files, "unit/flows/notify.rk")
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		if e := wantCode(t, err, pkg.CodeTampered); e.Path != "unit/flows/notify.rk" {
 			t.Fatalf("Path = %q", e.Path)
 		}
@@ -170,6 +187,7 @@ func TestReadRefusesEntries(t *testing.T) {
 		{"unknown folder", []entry{reg("unit/x/a.rk", []byte("x"))}, "unit/x/a.rk"},
 		{"outside unit", []entry{reg("rkpkg/extra.json", []byte("x"))}, "rkpkg/extra.json"},
 		{"dot path", []entry{reg("unit/./models/a.rk", []byte("x"))}, "unit/./models/a.rk"},
+		{"unit as a file, no slash", []entry{reg("unit", []byte("x"))}, "unit"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -179,7 +197,7 @@ func TestReadRefusesEntries(t *testing.T) {
 			}
 			entries := append(f.head(t), c.entries...)
 			entries = append(entries, f.fileEntries()...)
-			_, err := read(t, gzTar(t, entries))
+			_, err := f.read(t, gzTar(t, entries))
 			e := wantCode(t, err, pkg.CodeBadEntry)
 			want := c.path
 			if c.name == "case collision" {
@@ -202,7 +220,7 @@ func TestReadRefusesSparse(t *testing.T) {
 	f := newFixture(t)
 	// Write a GNU-format regular entry, then turn it into a GNU sparse entry ('S') and fix the checksum.
 	one := gzTarRaw(t, append(f.head(t), entry{hdr: tar.Header{Name: "unit/models/s.rk", Typeflag: tar.TypeReg, Mode: 0o644, Format: tar.FormatGNU}}), "unit/models/s.rk")
-	_, err := read(t, one)
+	_, err := f.read(t, one)
 	if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != "unit/models/s.rk" {
 		t.Fatalf("refused for another reason: %v", e)
 	}
@@ -210,6 +228,13 @@ func TestReadRefusesSparse(t *testing.T) {
 
 // gzTarRaw is gzTar with the header of entry name rewritten to type 'S' (GNU sparse).
 func gzTarRaw(t testing.TB, entries []entry, name string) []byte {
+	t.Helper()
+	return gzTarPatched(t, entries, name, func(blk []byte) { blk[156] = tar.TypeGNUSparse })
+}
+
+// gzTarPatched writes entries as a plain tar, applies patch to the header block of entry name, fixes its checksum
+// and gzips the result: it emits headers that tar.Writer refuses to write.
+func gzTarPatched(t testing.TB, entries []entry, name string, patch func(blk []byte)) []byte {
 	t.Helper()
 	var raw bytes.Buffer
 	tw := tar.NewWriter(&raw)
@@ -222,12 +247,14 @@ func gzTarRaw(t testing.TB, entries []entry, name string) []byte {
 	}
 	tw.Close()
 	b := raw.Bytes()
+	found := false
 	for off := 0; off+512 <= len(b); off += 512 {
 		if string(bytes.TrimRight(b[off:off+100], "\x00")) != name {
 			continue
 		}
+		found = true
 		blk := b[off : off+512]
-		blk[156] = tar.TypeGNUSparse
+		patch(blk)
 		copy(blk[148:156], "        ")
 		sum := 0
 		for _, c := range blk {
@@ -235,7 +262,18 @@ func gzTarRaw(t testing.TB, entries []entry, name string) []byte {
 		}
 		copy(blk[148:156], fmt.Sprintf("%06o\x00 ", sum))
 	}
+	if !found {
+		t.Fatalf("no header named %q", name)
+	}
 	return gzipBytes(t, b)
+}
+
+// renamed returns a regular entry written as stand-in and renamed to name in the raw header (same length).
+func renamed(t testing.TB, f *fixture, stand, name string, rest []entry) []byte {
+	t.Helper()
+	entries := append(f.head(t), reg(stand, []byte("x")))
+	entries = append(entries, rest...)
+	return gzTarPatched(t, entries, stand, func(blk []byte) { copy(blk[0:100], name) })
 }
 
 func gzipBytes(t testing.TB, b []byte) []byte {
@@ -259,13 +297,13 @@ func TestReadCaps(t *testing.T) {
 		if len(b) <= pkg.MaxArchive {
 			t.Fatalf("fixture is only %d bytes", len(b))
 		}
-		_, err := read(t, b)
+		_, err := f.read(t, b)
 		wantCode(t, err, pkg.CodeBadEntry)
 	})
 	t.Run("file", func(t *testing.T) {
 		f := newFixture(t)
 		f.add("unit/print/big.txt", make([]byte, pkg.MaxFile+1))
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		wantCode(t, err, pkg.CodeBadEntry)
 	})
 	t.Run("file hidden by a small header", func(t *testing.T) {
@@ -279,18 +317,33 @@ func TestReadCaps(t *testing.T) {
 		}
 		f.m.Tree = pkg.TreeHash(f.m.Files)
 		f.resign()
-		_, err := read(t, f.pack(t))
+		_, err := f.read(t, f.pack(t))
 		if err == nil {
 			t.Fatal("accepted")
 		}
 	})
 	t.Run("entries", func(t *testing.T) {
+		// 1000 files, each in its own folder with a folder entry: the manifest is within the entry cap, the
+		// archive is not, so the streaming count must stop it.
 		f := newFixture(t)
-		entries := f.head(t)
-		for i := 0; len(entries) < pkg.MaxEntries+1; i++ {
-			entries = append(entries, entry{hdr: tar.Header{Name: fmt.Sprintf("unit/models/d%04d/", i), Typeflag: tar.TypeDir, Mode: 0o755}})
+		var extra []entry
+		for i := 0; i < 1000; i++ {
+			dir := fmt.Sprintf("unit/models/d%04d/", i)
+			body := []byte("name: a\n")
+			sum := sha256.Sum256(body)
+			f.files[dir+"a.rk"] = body
+			f.m.Files = append(f.m.Files, pkg.File{Path: dir + "a.rk", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
+			extra = append(extra, entry{hdr: tar.Header{Name: dir, Typeflag: tar.TypeDir, Mode: 0o755}}, reg(dir+"a.rk", body))
 		}
-		_, n, _, err := pkg.ReadStats(bytes.NewReader(gzTar(t, entries)), pkg.ReadOpts{})
+		sort.Slice(f.m.Files, func(i, j int) bool { return f.m.Files[i].Path < f.m.Files[j].Path })
+		f.m.Tree = pkg.TreeHash(f.m.Files)
+		f.resign()
+		entries := append(f.head(t), f.fileEntries()...)
+		entries = append(entries, extra...)
+		if len(entries) <= pkg.MaxEntries {
+			t.Fatalf("only %d entries", len(entries))
+		}
+		_, n, _, err := pkg.ReadStats(bytes.NewReader(gzTar(t, entries)), f.opts())
 		wantCode(t, err, pkg.CodeBadEntry)
 		if n > pkg.MaxEntries+1 {
 			t.Fatalf("opened %d entries", n)
@@ -300,7 +353,7 @@ func TestReadCaps(t *testing.T) {
 		f := newFixture(t)
 		entries := f.head(t)
 		entries[0] = reg("rkpkg/manifest.json", bytes.Repeat([]byte(" "), pkg.MaxManifest+1))
-		_, err := read(t, gzTar(t, entries))
+		_, err := f.read(t, gzTar(t, entries))
 		if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != "rkpkg/manifest.json" {
 			t.Fatalf("Path = %q", e.Path)
 		}
@@ -308,12 +361,12 @@ func TestReadCaps(t *testing.T) {
 }
 
 func TestReadGzipBomb(t *testing.T) {
-	check := func(t *testing.T, b []byte) {
+	check := func(t *testing.T, f *fixture, b []byte) {
 		t.Helper()
 		if len(b) > 100<<10 {
 			t.Fatalf("bomb is %d bytes, want at most 100 KiB", len(b))
 		}
-		_, _, unpacked, err := pkg.ReadStats(bytes.NewReader(b), pkg.ReadOpts{})
+		_, _, unpacked, err := pkg.ReadStats(bytes.NewReader(b), f.opts())
 		wantCode(t, err, pkg.CodeBadEntry)
 		if unpacked > pkg.MaxUnpacked+1 {
 			t.Fatalf("read %d decompressed bytes, cap is %d", unpacked, pkg.MaxUnpacked)
@@ -324,7 +377,7 @@ func TestReadGzipBomb(t *testing.T) {
 		for i := 0; i < 17; i++ {
 			f.add(fmt.Sprintf("unit/print/z%02d.txt", i), make([]byte, pkg.MaxFile))
 		}
-		check(t, f.pack(t))
+		check(t, f, f.pack(t))
 	})
 	t.Run("stream", func(t *testing.T) {
 		// A valid signed package whose gzip stream goes on past the tar end with 40 MiB of zeros: only the
@@ -342,10 +395,10 @@ func TestReadGzipBomb(t *testing.T) {
 		zw.Write(make([]byte, 40<<20))
 		zw.Close()
 		b := raw.Bytes()
-		if _, _, unpacked, err := pkg.ReadStats(bytes.NewReader(b), pkg.ReadOpts{}); err == nil || unpacked != pkg.MaxUnpacked+1 {
+		if _, _, unpacked, err := pkg.ReadStats(bytes.NewReader(b), f.opts()); err == nil || unpacked != pkg.MaxUnpacked+1 {
 			t.Fatalf("stream bomb: unpacked %d, err %v", unpacked, err)
 		}
-		check(t, b)
+		check(t, f, b)
 	})
 }
 
@@ -364,12 +417,12 @@ func TestReadOrder(t *testing.T) {
 	}
 	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := read(t, gzTar(t, entries))
+			_, err := f.read(t, gzTar(t, entries))
 			wantCode(t, err, pkg.CodeBadEntry)
 		})
 	}
 	t.Run("not gzip", func(t *testing.T) {
-		_, err := read(t, []byte("not a package"))
+		_, err := f.read(t, []byte("not a package"))
 		wantCode(t, err, pkg.CodeBadEntry)
 	})
 }
@@ -378,9 +431,11 @@ func TestReadUnsigned(t *testing.T) {
 	f := newFixture(t)
 	f.sigs = nil
 	b := f.pack(t)
-	_, err := read(t, b)
+	_, err := f.read(t, b)
 	wantCode(t, err, pkg.CodeUnsigned)
-	p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{AllowUnsigned: true})
+	o := f.opts()
+	o.AllowUnsigned = true
+	p, err := pkg.Read(bytes.NewReader(b), o)
 	if err != nil {
 		t.Fatalf("allow unsigned: %v", err)
 	}
@@ -390,25 +445,106 @@ func TestReadUnsigned(t *testing.T) {
 	// AllowUnsigned does not excuse a bad signature.
 	f.resign()
 	f.sigs[0].Sig = "AAAA" + f.sigs[0].Sig[4:]
-	_, err = pkg.Read(bytes.NewReader(f.pack(t)), pkg.ReadOpts{AllowUnsigned: true})
+	_, err = pkg.Read(bytes.NewReader(f.pack(t)), o)
 	wantCode(t, err, pkg.CodeBadSignature)
+}
+
+func TestReadRefusesFileAsFolder(t *testing.T) {
+	// tar.Writer will not write a regular file named with a trailing slash, so the header is patched.
+	for stand, name := range map[string]string{"unit/models/x.shX": "unit/models/x.sh/", "unitX": "unit/"} {
+		f := newFixture(t)
+		_, err := f.read(t, renamed(t, f, stand, name, f.fileEntries()))
+		if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != name {
+			t.Errorf("%s: Path = %q", name, e.Path)
+		}
+	}
+	// The same file named in a signed manifest is refused too.
+	f := newFixture(t)
+	f.add("unit/models/x.sh/", []byte("x"))
+	_, err := f.read(t, renamed(t, f, "unit/models/x.shX", "unit/models/x.sh/", f.fileEntries()[:0]))
+	wantCode(t, err, pkg.CodeBadEntry)
+}
+
+func TestReadRefusesGhostFolder(t *testing.T) {
+	f := newFixture(t)
+	ghost := entry{hdr: tar.Header{Name: "unit/models/ghost.rk/", Typeflag: tar.TypeDir, Mode: 0o755}}
+	entries := append(f.head(t), ghost)
+	_, err := f.read(t, gzTar(t, append(entries, f.fileEntries()...)))
+	if e := wantCode(t, err, pkg.CodeTampered); e.Path != "unit/models/ghost.rk/" {
+		t.Fatalf("Path = %q", e.Path)
+	}
+	// Folder entries that are parents of manifest files are fine.
+	entries = append(f.head(t), entry{hdr: tar.Header{Name: "unit/", Typeflag: tar.TypeDir, Mode: 0o755}},
+		entry{hdr: tar.Header{Name: "unit/models/", Typeflag: tar.TypeDir, Mode: 0o755}})
+	if _, err := f.read(t, gzTar(t, append(entries, f.fileEntries()...))); err != nil {
+		t.Fatalf("parent folders: %v", err)
+	}
+}
+
+func TestParseManifestRefusesFolderPaths(t *testing.T) {
+	for _, p := range []string{"unit/models/x.sh/", "unit/", "unit"} {
+		f := newFixture(t)
+		f.add(p, []byte("x"))
+		_, err := pkg.ParseManifest(f.m.Bytes())
+		if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != p {
+			t.Errorf("%q: Path = %q", p, e.Path)
+		}
+	}
+}
+
+func TestReadExpectRequired(t *testing.T) {
+	f := newFixture(t)
+	b := f.pack(t)
+	full := f.opts().Expect
+	for name, e := range map[string]pkg.Expect{
+		"none":                 {},
+		"no kind":              {Name: full.Name, Version: full.Version, Tree: full.Tree},
+		"no version":           {Name: full.Name, Kind: full.Kind, Tree: full.Tree},
+		"no tree":              {Name: full.Name, Kind: full.Kind, Version: full.Version},
+		"other name":           {Name: "crm", Kind: full.Kind, Version: full.Version, Tree: full.Tree},
+		"local, no name":       {Local: true},
+		"local, other version": {Name: full.Name, Version: "9.9.9", Local: true},
+	} {
+		_, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: e})
+		if pkg.CodeOf(err) != pkg.CodeMismatch {
+			t.Errorf("%s: want package_mismatch, got %v", name, err)
+		}
+	}
+	if _, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: "pipeline", Local: true}}); err != nil {
+		t.Fatalf("local dev check: %v", err)
+	}
 }
 
 func TestCheckPathCaseCollision(t *testing.T) {
 	seen := map[string]string{}
-	if err := pkg.CheckPath("unit/README.md", seen); err != nil {
+	if err := pkg.CheckPath("unit/README.md", false, seen); err != nil {
 		t.Fatalf("README.md: %v", err)
 	}
-	if err := pkg.CheckPath("unit/readme.md", seen); err == nil {
+	if err := pkg.CheckPath("unit/readme.md", false, seen); err == nil {
 		t.Fatal("readme.md after README.md accepted")
 	}
-	for _, p := range []string{"unit/models/a\x00.rk", "unit/models/", "unit/", "unit", "unit/models/a/b/c/d.rk"} {
-		err := pkg.CheckPath(p, map[string]string{})
-		if ok := p != "unit/models/a\x00.rk" && p != "unit"; (err == nil) != ok {
-			t.Errorf("%q: err %v", p, err)
+	for _, c := range []struct {
+		p     string
+		isDir bool
+		ok    bool
+	}{
+		{"unit/models/a\x00.rk", false, false},
+		{"unit/models", true, true},
+		{"unit/models/", true, false},
+		{"unit", true, true},
+		{"unit", false, false},
+		{"unit/", false, false},
+		{"unit/models/x.sh/", false, false},
+		{"unit/models/x.sh", true, true}, // a folder name has no extension rule; a ghost folder is refused by Read
+		{"unit/models/a/b/c/d.rk", false, true},
+		{"unit/module.rk", true, false},
+	} {
+		err := pkg.CheckPath(c.p, c.isDir, map[string]string{})
+		if (err == nil) != c.ok {
+			t.Errorf("%q dir=%v: err %v", c.p, c.isDir, err)
 		}
 	}
 	seen = map[string]string{"unit/models/lead.rk": "unit/models/LEAD.rk"}
-	err := pkg.CheckPath("unit/models/lead.rk", seen)
+	err := pkg.CheckPath("unit/models/lead.rk", false, seen)
 	wantCode(t, err, pkg.CodeBadEntry)
 }

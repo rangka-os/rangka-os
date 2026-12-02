@@ -707,10 +707,11 @@ func (s *Service) checkRevert(ctx context.Context, previous, current map[string]
 }
 
 // undoDataSteps is a failed apply's way back for the database: after the files are restored, the renames the new
-// lock's versions ran are reversed with the change set's after-registry (which knows them).
-func (s *Service) undoDataSteps(ctx context.Context, ops []Op, after *meta.Registry, files, prev map[string]*string) {
+// lock's versions ran are reversed with the change set's after-registry (which knows them). Its error goes into the
+// change set's note: the files are back, but the database may still have the new names.
+func (s *Service) undoDataSteps(ctx context.Context, ops []Op, after *meta.Registry, files, prev map[string]*string) error {
 	if !touchesLock(ops) {
-		return
+		return nil
 	}
-	s.reverseDataSteps(ctx, after, textBytes(files[LockPath]), textBytes(prev[LockPath]))
+	return s.reverseDataSteps(ctx, after, textBytes(files[LockPath]), textBytes(prev[LockPath]))
 }

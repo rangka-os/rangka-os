@@ -988,6 +988,37 @@ func TestFailedApplyUndoesDataSteps(t *testing.T) {
 	}
 }
 
+// A failed apply whose data steps cannot be put back says so in the change set's note, instead of dropping the error.
+func TestFailedApplyUndoFailureInNote(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	fail := true
+	e.svc.Reload = func(ctx context.Context) error {
+		err := e.reload(ctx)
+		if err == nil && fail {
+			fail = false
+			// a column named like the rename's source makes the reverse rename (total back to amount) fail
+			e.exec("alter table r_deal add column amount numeric")
+			return errors.New("seeding failed")
+		}
+		return err
+	}
+	cs := e.upgrade("2.0.0", "^2.0")
+	e.approve(cs)
+	_, err := e.svc.Apply(e.ctx, owner, cs.ID)
+	ce := wantCode(t, err, 500, "apply_failed")
+	if !strings.Contains(ce.Msg, "undoing the data steps failed") || !strings.Contains(ce.Msg, "Langkah data pipeline tidak bisa dibalik") {
+		t.Fatalf("message: %s", ce.Msg)
+	}
+	got, gerr := e.svc.Get(e.ctx, "o1", cs.ID)
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	last := got.History[len(got.History)-1]
+	if got.Status != "failed" || !strings.Contains(last.Note, "undoing the data steps failed") {
+		t.Fatalf("status %s, last note %q", got.Status, last.Note)
+	}
+}
+
 // Review fix 3: a revert whose file write fails restores the files and reloads, which runs the undone steps again.
 func TestRevertWriteFailsRestores(t *testing.T) {
 	e := newPkgEnv(t, false, nil)

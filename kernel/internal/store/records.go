@@ -424,6 +424,25 @@ func All(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *m
 	return out, nil
 }
 
+// Page reads one page of a model's records for an org, newest first, without children: the owner's read-only view
+// of a detached model (contract 0004 §7), read through the cached model definition.
+func Page(ctx context.Context, q pg.Querier, m *meta.Model, org string, limit, offset int) ([]Record, error) {
+	res, err := q.Query(ctx, fmt.Sprintf("select %s from %s where org_id = $1 order by created_at desc, name desc limit $2 offset $3",
+		selectList(m), pg.QuoteIdent(TableName(m.Name))), org, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Record, 0, len(res.Rows))
+	for _, row := range res.Maps() {
+		r, err := fromRow(m, row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // Count counts records of a model for an org.
 func Count(ctx context.Context, q pg.Querier, org, model string) (int64, error) {
 	res, err := q.Query(ctx, fmt.Sprintf("select count(*) from %s where org_id = $1", pg.QuoteIdent(TableName(model))), org)

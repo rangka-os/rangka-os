@@ -20,6 +20,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/maps"
 	"github.com/rangka-os/rangka-os/kernel/internal/mcp"
+	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
@@ -61,6 +62,9 @@ type Server struct {
 	// PackageWarnings reports the locked units that are unsigned (signed: false) and those whose pinned version is
 	// yanked (contract 0004 §2, §8), for /system/status; nil reports none.
 	PackageWarnings func() (unsigned, yanked []string)
+
+	// Packages plans package change sets and lists packages (contract 0004 §5); nil = the routes answer 501.
+	Packages *packages.Planner
 
 	previewMu sync.Mutex // guards previews (preview.go)
 	previews  []*previewEntry
@@ -291,6 +295,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/system/audit", a(s.listAudit))
 	mux.HandleFunc("GET /api/v1/catalogue", a(s.getCatalogue))              // modules, apps and connectors to install (contract 0036)
 	mux.HandleFunc("POST /api/v1/catalogue/propose", a(s.proposeCatalogue)) // Pasang / Lepas (contract 0036 §4)
+	// app packages (contract 0004 §5): list, plan, refresh the index, propose a purge, read a detached model
+	mux.HandleFunc("GET /api/v1/packages", a(s.getPackages))
+	mux.HandleFunc("POST /api/v1/packages/plan", a(s.planPackages))
+	mux.HandleFunc("POST /api/v1/packages/refresh", a(s.refreshPackages))
+	mux.HandleFunc("POST /api/v1/packages/purge", a(s.purgePackage))
+	mux.HandleFunc("GET /api/v1/packages/detached/{model}", a(s.detachedRows))
 	// connector secrets, write-only (contract 0017 §3): no answer ever carries a value
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/auth", a(s.getConnectorAuth))
 	mux.HandleFunc("PUT /api/v1/connectors/{connector}/auth/{field}", a(s.putConnectorAuth))
@@ -386,6 +396,7 @@ func (s *Server) Handler() http.Handler {
 		File:      func(ctx context.Context, p string) (any, error) { return s.File(p) },
 		Status:    func(ctx context.Context, org string) any { return s.Status(ctx, org) },
 		Catalogue: func() any { return s.Engine.Reg().Catalogue() },
+		Packages:  s.mcpPackages,
 		Skills:    s.skillLibrary,
 		Onboarding: func(ctx context.Context, a engine.Actor) (any, error) {
 			return s.Onboarding(pg.WithOrg(ctx, a.Org), a)

@@ -290,6 +290,7 @@ func TestEnsureOrder(t *testing.T) {
 	cat.add(p2, a2)
 	cat.add(p3, a3)
 	cat.publish()
+	t.Cleanup(pkg.SetOfficialIndexURL(cat.srv.URL + "/index.json")) // the bundle belongs to this (official) catalogue
 
 	// The bundle carries 0.1.0 and an index listing only it.
 	bidx := pkg.Index{Serial: 400, Units: map[string]pkg.IndexUnit{"crm": {Kind: "module",
@@ -418,14 +419,14 @@ func TestEnsureArchiveShaMismatch(t *testing.T) {
 
 func TestIndexURLFor(t *testing.T) {
 	t.Setenv("RANGKA_PACKAGE_INDEX", "")
-	if got := pkg.IndexURLFor(""); got != pkg.DefaultIndexURL {
+	if got, _ := pkg.IndexURLFor(""); got != pkg.DefaultIndexURL {
 		t.Fatalf("default = %s", got)
 	}
-	if got := pkg.IndexURLFor("https://site.test/index.json"); got != "https://site.test/index.json" {
+	if got, _ := pkg.IndexURLFor("https://site.test/index.json"); got != "https://site.test/index.json" {
 		t.Fatalf("system.rk = %s", got)
 	}
 	t.Setenv("RANGKA_PACKAGE_INDEX", "https://env.test/index.json")
-	if got := pkg.IndexURLFor("https://site.test/index.json"); got != "https://env.test/index.json" {
+	if got, _ := pkg.IndexURLFor("https://site.test/index.json"); got != "https://env.test/index.json" {
 		t.Fatalf("env = %s", got)
 	}
 }

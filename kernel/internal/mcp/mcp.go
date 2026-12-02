@@ -50,7 +50,10 @@ type Handler struct {
 	Status    func(ctx context.Context, org string) any
 	// Catalogue and Skills serve contract 0035: what exists for this site, and the skills agents load.
 	Catalogue func() any
-	Skills    func() *skills.Library
+	// Packages serves rangka_packages (contract 0004 §5): GET /api/v1/packages for the caller, read only. human is
+	// whether the caller counts as a person for meta.changesets.propose (a person, or the assistant acting for one).
+	Packages func(ctx context.Context, a engine.Actor, human bool) (any, error)
+	Skills   func() *skills.Library
 	// Onboarding serves rangka_onboarding (contract 0053 §6): GET /api/v1/onboarding for the caller.
 	Onboarding func(ctx context.Context, a engine.Actor) (any, error)
 	// Notices serves rangka_notices (contract 0066 §4.1): the caller's own inbox, newest 50.
@@ -274,7 +277,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_packages": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -317,6 +320,7 @@ func tools() []any {
 		map[string]any{"name": "rangka_notices", "title": "My notices", "description": "The caller's own inbox of kernel notices (contract 0066): newest 50 with kind, severity, title, text, link and read, plus the unread count. Read only; no tool can create a notice.",
 			"inputSchema": obj(map[string]any{"unread": map[string]any{"type": "boolean", "description": "only unread notices"}}), "annotations": ro},
 		map[string]any{"name": "rangka_catalogue", "title": "Catalogue", "description": "Every app, module and connector this site can use, with state (installed, available, not_in_plan); per app the installed modules it shares and the modules it adds. Read it before naming an app (contract 0035).", "inputSchema": obj(map[string]any{}), "annotations": ro},
+		map[string]any{"name": "rangka_packages", "title": "App packages", "description": "Installed and detached app packages (version, source, signing key, cache check, rows kept), the updates the index offers (major when the config range must move) and the index line (GET /api/v1/packages, contract 0004). Read only: no tool plans, refreshes or purges packages; the owner does that in the Console.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_onboarding", "title": "Mulai di sini", "description": "The owner's first steps (contract 0053): the business process stages with state done, open or locked, what each locked one needs, the current step and the locked menus (GET /api/v1/onboarding). Read only: suggest the current step and prepare a draft or an import preview; saving stays the owner's action.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_skills", "title": "List skills", "description": "Rangka skills (Agent Skills): name, description and source of each. Load one with rangka_skill before working in its area.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_skill", "title": "Load a skill", "description": "One skill's SKILL.md instructions and the list of its other files.", "inputSchema": obj(map[string]any{"name": strp("skill name, e.g. rangka-compose")}, "name"), "annotations": ro},
@@ -382,6 +386,11 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			return nil, errors.New("no catalogue on this server")
 		}
 		return h.Catalogue(), nil
+	case "rangka_packages":
+		if h.Packages == nil {
+			return nil, errors.New("no packages on this server")
+		}
+		return h.Packages(ctx, c.Actor, c.Change.Human || c.Change.Assistant)
 	case "rangka_onboarding":
 		if h.Onboarding == nil {
 			return nil, errors.New("no onboarding on this server")

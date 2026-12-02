@@ -416,6 +416,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Changes.KernelVersion = cfg.Version
 	s.Changes.Hooks = func(name string) bool { _, ok := e.Hooks[name]; return ok }
 	s.Changes.Backup = PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg()) }, BackupDir(cfg.SiteDir))
+	s.API.Packages = cfg.packagePlanner(s.Changes, e.Reg)
 	if len(hostConns) > 0 {
 		for _, n := range s.API.HostConnectorList() {
 			if c := reg.Connectors[n]; c == nil || meta.ProvidedBy(meta.AsMap(c.Data)) != "host" {

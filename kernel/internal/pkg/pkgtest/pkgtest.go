@@ -5,9 +5,13 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,4 +138,103 @@ func put(t testing.TB, c *pkg.Cache, fn string, o pkg.ReadOpts) (string, pkg.Loc
 		u.Source, u.Key, u.Signed = pkg.SourceLocal, "", &no
 	}
 	return m.Name, u
+}
+
+// Catalog is a signed index and its archives served over TLS, counting requests, for tests of code that plans
+// against an index (contract 0004 §2).
+type Catalog struct {
+	t     testing.TB
+	s     *Signer
+	Srv   *httptest.Server
+	mu    sync.Mutex
+	files map[string][]byte
+	hits  int
+	Index pkg.Index
+}
+
+// NewCatalog starts an empty catalogue at serial 1.
+func (s *Signer) NewCatalog(t testing.TB) *Catalog {
+	t.Helper()
+	c := &Catalog{t: t, s: s, files: map[string][]byte{}, Index: pkg.Index{Serial: 1, GeneratedAt: BuiltAt, Units: map[string]pkg.IndexUnit{}}}
+	c.Srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.hits++
+		b, ok := c.files[r.URL.Path]
+		c.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(b)
+	}))
+	t.Cleanup(c.Srv.Close)
+	return c
+}
+
+// URL is the catalogue's index.json URL.
+func (c *Catalog) URL() string { return c.Srv.URL + "/index.json" }
+
+// Requests is how many requests the catalogue has answered.
+func (c *Catalog) Requests() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hits
+}
+
+// Add builds srcDir (edit may change the manifest before signing), serves the archive and lists it in the index.
+func (c *Catalog) Add(srcDir string, edit func(*pkg.Manifest)) *pkg.Manifest {
+	c.t.Helper()
+	fn, m := c.s.buildFile(c.t, srcDir, c.t.TempDir(), edit)
+	b, err := os.ReadFile(fn)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: m.Name, Kind: m.Kind, Version: m.Version, Tree: m.Tree}})
+	if err != nil {
+		c.t.Fatalf("read %s: %v", fn, err)
+	}
+	path := "/" + m.Name + "-" + m.Version + ".rkpkg"
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.files[path] = b
+	u := c.Index.Units[m.Name]
+	u.Kind = m.Kind
+	u.Versions = append(u.Versions, pkg.IndexVersion{Version: m.Version, URL: c.Srv.URL + path, SHA256: p.SHA256,
+		Size: int64(len(b)), Tree: m.Tree, Rangka: p.Manifest.Rangka, Requires: p.Manifest.Requires, Signatures: p.Signatures})
+	c.Index.Units[m.Name] = u
+	return p.Manifest
+}
+
+// Yank marks name@version yanked in the index (Publish to serve it).
+func (c *Catalog) Yank(name, version string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.Index.Units[name]
+	for i := range u.Versions {
+		if u.Versions[i].Version == version {
+			u.Versions[i].Yanked = true
+		}
+	}
+	c.Index.Units[name] = u
+}
+
+// Publish signs and serves the current index.
+func (c *Catalog) Publish() {
+	c.t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	body, err := json.Marshal(c.Index)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	sig, err := json.Marshal([]pkg.Signature{pkg.Sign(pkg.IndexPrefix, body, c.s.KeyID, c.s.Priv)})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.files["/index.json"], c.files["/index.sig"] = body, sig
+}
+
+// Sources reads this catalogue into cache, trusting its TLS certificate.
+func (c *Catalog) Sources(cache *pkg.Cache) *pkg.Sources {
+	return &pkg.Sources{Cache: cache, IndexURL: c.URL(), Client: c.Srv.Client()}
 }

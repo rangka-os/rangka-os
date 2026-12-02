@@ -719,6 +719,11 @@
      "type": "data"
     },
     {
+     "name": "staff",
+     "to": "user",
+     "type": "link"
+    },
+    {
      "default": "table != '' ? 'dine_in' : 'takeaway'",
      "name": "order_type",
      "options": [
@@ -1126,6 +1131,11 @@
     {
      "name": "note",
      "type": "data"
+    },
+    {
+     "name": "staff",
+     "to": "user",
+     "type": "link"
     },
     {
      "name": "kitchen_hold",

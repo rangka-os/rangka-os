@@ -79,11 +79,13 @@
     }).sort(function (a, b) { return natural(a.area, b.area) || natural(a.title, b.title); });
   }
 
-  /** The counter's cart for a loaded bill: one cart line per bill line, keyed by the bill's own line key. */
+  /** The counter's cart for a loaded bill: one cart line per bill line, keyed by the bill's own line key; a line keeps its
+   *  staff (line.assignee) so saving the bill again does not drop it. */
   function cartFromBill(doc, rec) {
     return ((rec && rec[doc.lines]) || []).map(function (l, i) {
       return { key: l.line_key || ("L" + i + "#" + Date.now()), item: l[doc.line.item], title: String(l.description || l[doc.line.item]),
-        price: Number(l[doc.line.price || "rate"]) || 0, qty: Number(l[doc.line.qty]) || 0, note: (doc.line.note && l[doc.line.note]) || "", hold: !!(doc.line.hold && l[doc.line.hold]), saved: true };
+        price: Number(l[doc.line.price || "rate"]) || 0, qty: Number(l[doc.line.qty]) || 0, note: (doc.line.note && l[doc.line.note]) || "", hold: !!(doc.line.hold && l[doc.line.hold]),
+        assignee: (doc.line.assignee && l[doc.line.assignee]) || "", saved: true };
     });
   }
 

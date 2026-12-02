@@ -3,18 +3,18 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/notices"
 	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
-	"github.com/rangka-os/rangka-os/kernel/internal/plan"
-	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // Tools is the change-set service and package planner of a kernel that serves no HTTP: what the rangka CLI's
@@ -28,8 +28,9 @@ type Tools struct {
 	Changes *changeset.Service
 	// Planner is nil without a site.
 	Planner *packages.Planner
-	reg     atomic.Pointer[meta.Registry]
-	reload  sync.Mutex
+	// Engine runs no flows here: it holds the registry, the hook names and the notices a proposal raises.
+	Engine *engine.Engine
+	reload sync.Mutex
 }
 
 // NewTools loads the registry (every locked unit is re-verified in the cache) and connects to the database.
@@ -52,43 +53,49 @@ func NewTools(ctx context.Context, cfg Config) (*Tools, error) {
 		return nil, fmt.Errorf("database: %w", err)
 	}
 	t := &Tools{Cfg: cfg, DB: db}
-	t.reg.Store(reg)
-	hooks := engine.New(db, reg).Hooks // registered by name; the CLI runs none
+	e := engine.New(db, reg)
+	e.Log = cfg.Logf
+	issuer := strCfg(reg, "auth.issuer", "")
+	if issuer == "" {
+		issuer = "http://localhost:8080"
+	}
+	e.Notices.BaseURL = issuer
+	// notices are mailed or posted to the host as serve does: the jobs land in rk_jobs and serve's workers run them
+	// (this queue is never started)
+	e.Queue = jobs.New(db, 1, intCfg(reg, "queue.retries", 3))
+	if h, err := notices.HostFromEnv(os.Getenv); err == nil && h != nil {
+		e.Notices.Host = true
+	}
+	if m, err := notices.SMTPFromConfig(meta.AsMap(reg.SystemConfig("notify.email")), os.Getenv); err == nil {
+		e.Notices.Mail = m != nil && !e.Notices.Host
+	}
+	t.Engine = e
 	t.Changes = &changeset.Service{DB: db, AppsDir: cfg.AppsDir, SiteDir: cfg.SiteDir, ConnectorsDir: cfg.ConnectorsDir, ModulesDir: cfg.ModulesDir,
-		Schemas: cfg.Schemas, Reg: t.reg.Load, Reload: t.Reload, Now: cfg.Now,
+		Schemas: cfg.Schemas, Reg: e.Reg, Reload: t.Reload, Now: cfg.Now,
 		Packages: cfg.sitePackages, RequestOnly: cfg.RequestOnly, KernelVersion: cfg.Version,
-		Hooks:  func(name string) bool { _, ok := hooks[name]; return ok },
-		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(t.reg.Load()) }, BackupDir(cfg.SiteDir))}
-	t.Planner = cfg.packagePlanner(t.Changes, t.reg.Load)
+		Hooks:  func(name string) bool { _, ok := e.Hooks[name]; return ok },
+		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg()) }, BackupDir(cfg.SiteDir))}
+	// as serve: a proposed change set tells the owner and its approvers (never its author), contract 0066 as built
+	t.Changes.OnProposed = func(ctx context.Context, cs *changeset.ChangeSet, a changeset.Actor) {
+		e.NoticeChangesetProposed(ctx, cs.Org, engine.ChangesetNotice{ID: cs.ID, Title: cs.Title, Risk: cs.Risk, Source: cs.Source,
+			Author: noticeAuthor(cs, a), Approvers: t.Changes.ApprovableBy(cs)})
+	}
+	t.Planner = cfg.packagePlanner(t.Changes, e.Reg)
 	return t, nil
 }
 
 // Reg is the current registry.
-func (t *Tools) Reg() *meta.Registry { return t.reg.Load() }
+func (t *Tools) Reg() *meta.Registry { return t.Engine.Reg() }
 
-// Reload is Server.Reload without the engine: re-read the directories, migrate (installation-wide, with the
-// production pre-migrate backup), sync orgs, seed module defaults and the plan, then swap the registry.
+// Reload is Server.Reload without the scheduler: the shared reloadRegistry steps, then the registry swap.
 func (t *Tools) Reload(ctx context.Context) error {
 	t.reload.Lock()
 	defer t.reload.Unlock()
-	ctx = pg.WithOrg(ctx, "")
-	reg, err := LoadRegistry(t.Cfg)
+	reg, err := t.Cfg.reloadRegistry(ctx, t.DB)
 	if err != nil {
 		return err
 	}
-	if _, err := store.MigrateWith(ctx, t.DB, reg, store.MigrateOpts{Source: "changeset", Before: t.Cfg.preBackup(t.DB, reg)}); err != nil {
-		return err
-	}
-	if err := SyncOrgs(ctx, t.DB, reg); err != nil {
-		return err
-	}
-	if err := SeedDefaultsAll(ctx, t.DB, reg, t.Cfg.Logf); err != nil {
-		return err
-	}
-	if err := plan.Sync(ctx, t.DB, reg); err != nil {
-		return err
-	}
-	t.reg.Store(reg)
+	t.Engine.SetRegistry(reg)
 	return nil
 }
 

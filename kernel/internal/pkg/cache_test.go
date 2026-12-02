@@ -695,3 +695,28 @@ func TestCacheResign(t *testing.T) {
 		t.Fatalf("resign of a tampered unit: %v", err)
 	}
 }
+
+// TestPutNeverDowngradesSigned: an unsigned package (dev mode) with the same manifest as a cached signed unit, its
+// signatures stripped, is refused; the cached unit keeps its signatures and still verifies.
+func TestPutNeverDowngradesSigned(t *testing.T) {
+	s := pkgtest.Keys(t)
+	c := newCache(t)
+	p, b := crmPackage(t, s, "1.0.0")
+	if _, err := c.Put(p, b); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := pkg.Pack(&buf, p.ManifestBytes, nil, p.Files); err != nil {
+		t.Fatal(err)
+	}
+	up, err := pkg.Read(bytes.NewReader(buf.Bytes()), pkg.ReadOpts{Expect: pkg.Expect{Name: "crm", Local: true}, AllowUnsigned: true})
+	if err != nil || up.Signed {
+		t.Fatalf("stripped package: %v", err)
+	}
+	if _, err := c.Put(up, buf.Bytes()); pkg.CodeOf(err) != pkg.CodeMismatch {
+		t.Fatalf("unsigned put over a signed unit: %v", err)
+	}
+	if _, key, err := c.Check("crm", lockOf(p)); err != nil || key != s.KeyID {
+		t.Fatalf("signed unit after the refusal: key %q err %v", key, err)
+	}
+}

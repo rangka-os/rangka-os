@@ -861,23 +861,8 @@ func (s *Server) Wait() {
 func (s *Server) Reload(ctx context.Context) error {
 	s.reload.Lock()
 	defer s.reload.Unlock()
-	// migrate and its pre-migrate backup are installation-wide: not limited by the caller's org (RLS)
-	ctx = pg.WithOrg(ctx, "")
-	reg, err := LoadRegistry(s.Cfg)
+	reg, err := s.Cfg.reloadRegistry(ctx, s.DB)
 	if err != nil {
-		return err
-	}
-	if _, err := store.MigrateWith(ctx, s.DB, reg, store.MigrateOpts{Source: "changeset", Before: s.Cfg.preBackup(s.DB, reg)}); err != nil {
-		return err
-	}
-	if err := SyncOrgs(ctx, s.DB, reg); err != nil {
-		return err
-	}
-	// contract 0076: a module installed by this change set brings its defaults into empty tables
-	if err := SeedDefaultsAll(ctx, s.DB, reg, s.Cfg.Logf); err != nil {
-		return err
-	}
-	if err := plan.Sync(ctx, s.DB, reg); err != nil {
 		return err
 	}
 	s.Engine.SetRegistry(reg)
@@ -892,6 +877,32 @@ func (s *Server) Reload(ctx context.Context) error {
 	s.Sched.SetPolls(s.Cfg.Org, pollSpecs(reg))
 	s.Cfg.Logf("metadata reloaded: %d models, %d dashboards", len(reg.Models), len(reg.Dashboards))
 	return nil
+}
+
+// reloadRegistry is the database side of a reload after a change set, shared by Server.Reload and Tools.Reload:
+// re-read the directories, migrate (with the production pre-migrate backup), sync orgs, seed module defaults and
+// the plan. The caller swaps the registry it returns.
+func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool) (*meta.Registry, error) {
+	// migrate and its pre-migrate backup are installation-wide: not limited by the caller's org (RLS)
+	ctx = pg.WithOrg(ctx, "")
+	reg, err := LoadRegistry(c)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "changeset", Before: c.preBackup(db, reg)}); err != nil {
+		return nil, err
+	}
+	if err := SyncOrgs(ctx, db, reg); err != nil {
+		return nil, err
+	}
+	// contract 0076: a module installed by this change set brings its defaults into empty tables
+	if err := SeedDefaultsAll(ctx, db, reg, c.Logf); err != nil {
+		return nil, err
+	}
+	if err := plan.Sync(ctx, db, reg); err != nil {
+		return nil, err
+	}
+	return reg, nil
 }
 
 // warnIfBypassRLS logs when the database role skips row-level security (superuser or BYPASSRLS).

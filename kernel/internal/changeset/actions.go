@@ -3,6 +3,7 @@ package changeset
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -408,7 +409,10 @@ func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func
 	}
 	v.Errors = append(v.Errors, splitConnectorFlows(files)...)
 	v.Errors = append(v.Errors, s.hostUnavailable(reg)...)
-	v.Errors = append(v.Errors, s.packageItems(units)...)
+	if touchesLock(cs.Ops) { // kernel-dependent checks judge only the change set that picks the versions
+		v.Errors = append(v.Errors, s.packageItems(units)...)
+		v.Errors = append(v.Errors, s.lockItems(r.site)...)
+	}
 	return v, reg, r, cleanup, units, nil
 }
 
@@ -477,10 +481,14 @@ func (s *Service) blockDestructive(ctx context.Context, v *Validation, reg *meta
 	}
 	// planned as the reload would run it: after the pending package data steps (contract 0004 §6.4)
 	steps, _, err := s.plannedSteps(ctx, reg, live)
-	if err != nil {
+	var stepErr *store.DataStepError
+	if errors.As(err, &stepErr) {
 		v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",
 			Message: "a package data step needs an operator: " + err.Error()})
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	for _, st := range steps {
 		if st.Destructive {
@@ -540,7 +548,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	if len(v.Errors) > 0 {
 		cs.Preview = nil
 		// a package change set shows its plan even when invalid: the conflicts are what the owner fixes (0004 §6.1)
-		if touchesLock(cs.Ops) && s.DB != nil {
+		if touchesLock(cs.Ops) && s.DB != nil && r.site != "" {
 			live, err := store.Introspect(ctx, s.DB)
 			if err != nil {
 				return nil, false, err
@@ -622,7 +630,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	if s.Requires != nil && s.Reg != nil {
 		p.Requires = s.Requires(ctx, cs.Org, s.Reg(), reg)
 	}
-	if touchesLock(cs.Ops) {
+	if touchesLock(cs.Ops) && r.site != "" {
 		if p.Packages, err = s.packagesDiff(ctx, cs, r, reg, units, v, live, p); err != nil {
 			return nil, false, err
 		}
@@ -842,9 +850,6 @@ func (s *Service) Approve(ctx context.Context, a Actor, id, note string) (*Chang
 	if cs.Risk == "high" && !hasRole(a, "owner") {
 		return nil, &Error{403, "owner_required", "a high-risk change set needs the owner's approval", nil}
 	}
-	if len(s.purgedBy(cs.Ops)) > 0 && !s.siteOwner(a) { // a purge drops tables of every org (contract 0004 §7)
-		return nil, &Error{403, "site_owner_required", "Hapus data paket menghapus tabel untuk seluruh instalasi; hanya pemilik instalasi yang bisa menyetujuinya.", nil}
-	}
 	return cs, s.transition(ctx, cs, a, "approved", note, false)
 }
 
@@ -868,6 +873,21 @@ func (s *Service) Reject(ctx context.Context, a Actor, id, note string) (*Change
 // Apply writes the files, migrates and reloads metadata. It needs approval, or config.ai.auto_apply:
 // low_risk for a low-risk validated change set.
 func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, error) {
+	return s.apply(ctx, a, id, false)
+}
+
+// ApplyPurge applies an approved purge change set for an operator (contract 0004 §7, owner decision 2 Dec 2026): an
+// org owner approves the purge in the Console; the apply, which drops tables of every org, runs only from the CLI
+// (`rangka purge --changeset <id>`) by someone with shell access. a must be an operator actor (Kind "operator"). No
+// REST route calls it: Apply refuses every purge with purge_needs_operator.
+func (s *Service) ApplyPurge(ctx context.Context, a Actor, id string) (*ChangeSet, error) {
+	if a.Kind != "operator" || a.Assistant || a.Pin {
+		return nil, &Error{403, "purge_needs_operator", "Hapus data paket hanya diterapkan operator lewat `rangka purge --changeset <id>`.", nil}
+	}
+	return s.apply(ctx, a, id, true)
+}
+
+func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) (*ChangeSet, error) {
 	if err := s.notInSandbox(ctx, a); err != nil {
 		return nil, err
 	}
@@ -879,19 +899,34 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cs, err := s.Get(ctx, a.Org, id)
+	var cs *ChangeSet
+	var err error
+	if operator { // the operator is in no org: the purge change set is the org owner's
+		cs, err = s.getByID(ctx, id)
+	} else {
+		cs, err = s.Get(ctx, a.Org, id)
+	}
 	if err != nil {
 		return nil, err
+	}
+	// a purge (contract 0004 §7) is applied by an operator only, and refused before anything is checked, backed up
+	// or dropped
+	purged := s.purgedBy(cs.Ops)
+	switch {
+	case len(purged) > 0 && !operator:
+		return nil, errPurgeNeedsOperator
+	case len(purged) == 0 && operator:
+		return nil, &Error{409, "bad_status", "change set " + cs.ID + " does not purge a package; apply it in the Console", nil}
 	}
 	// config.ai.auto_apply: low_risk lets the kernel apply a low-risk change set as the system right after its
 	// preview (contract 0020 §4), and an approver apply one without a separate approval; anyone else needs an
 	// approved change set (audit C3-1 F4)
-	autoApply := s.autoApplyLowRisk() && cs.Risk == "low" && in(cs.Status, "validated", "previewed") &&
+	autoApply := !operator && s.autoApplyLowRisk() && cs.Risk == "low" && in(cs.Status, "validated", "previewed") &&
 		(a.Kind == "system" || s.isApprover(a))
 	if cs.Status != "approved" && !autoApply {
 		return nil, &Error{409, "not_approved", "apply needs an approved change set (it is " + cs.Status + ")", nil}
 	}
-	if cs.Status == "approved" && !s.isApprover(a) {
+	if cs.Status == "approved" && !operator && !s.isApprover(a) {
 		return nil, &Error{403, "not_approver", "only an approver applies an approved change set", nil}
 	}
 	if err := s.planReadOnly(a); err != nil {
@@ -901,10 +936,8 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	if err := s.operatorPlan(ctx, cs.Ops); err != nil {
 		return nil, err
 	}
-	// a purge (contract 0004 §7) is refused before anything is checked, backed up or dropped
-	purged := s.purgedBy(cs.Ops)
 	if len(purged) > 0 {
-		if err := s.purgeGate(a, purged); err != nil {
+		if err := s.purgeGate(purged); err != nil {
 			return nil, err
 		}
 	}
@@ -1017,9 +1050,12 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	}
 	if err := s.Reload(ctx); err != nil {
 		s.write(live, prev)
+		// the reload may have run the new versions' data steps before it failed: undo them, or the old models would
+		// find renamed columns
+		s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 		rerr := s.Reload(ctx)
 		cs.previous = prev
-		note := "apply failed and was rolled back: " + err.Error()
+		note := "apply failed and was rolled back: " + err.Error() + backupNote
 		if rerr != nil {
 			note += "; reload after rollback: " + rerr.Error()
 		}
@@ -1045,6 +1081,7 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 		// one process s.mu keeps every step out while Apply runs)
 		if e, ok := err.(*Error); ok && e.Code == "stale_status" {
 			s.write(live, prev)
+			s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 			msg := "Change set ini diubah langkah lain saat sedang diterapkan; berkasnya dikembalikan. Tabel atau kolom yang sudah ditambahkan tetap ada."
 			if rerr := s.Reload(ctx); rerr != nil {
 				msg += " Memuat ulang metadata gagal: " + rerr.Error()
@@ -1344,7 +1381,13 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		}
 	}
 	if err := s.write(live, cs.previous); err != nil {
-		return nil, err
+		// part of the files may be written: put the current ones back and reload, which also runs again the data steps
+		// checkRevert undid
+		s.write(live, current)
+		if rerr := s.Reload(ctx); rerr != nil {
+			return nil, &Error{500, "revert_failed", "revert failed: " + err.Error() + "; reload after restoring the files: " + rerr.Error(), nil}
+		}
+		return nil, &Error{500, "revert_failed", "revert failed and was undone: " + err.Error(), nil}
 	}
 	if err := s.Reload(ctx); err != nil {
 		s.write(live, current)

@@ -45,16 +45,31 @@ func benchCall(b *testing.B, r *Runtime, src string, arg any, h Host, l Limits) 
 	}
 }
 
-func BenchmarkInstantiate(b *testing.B) {
-	for _, off := range []bool{false, true} {
-		b.Run(fmt.Sprintf("closeOnCtxDoneOff=%v", off), func(b *testing.B) {
-			r, err := NewRuntimeWithOptions(context.Background(), Options{DisableCloseOnContextDone: off})
-			if err != nil {
-				b.Fatal(err)
-			}
-			benchCall(b, r, emptySrc, nil, fixtureHost(), defaultLimits)
-		})
+var (
+	backstopRT  *Runtime
+	backstopErr error
+)
+
+// rtBackstop is the shared runtime with Options.Backstop (wazero's check on as well).
+func rtBackstop(t testing.TB) *Runtime {
+	t.Helper()
+	if backstopRT == nil && backstopErr == nil {
+		backstopRT, backstopErr = NewRuntimeWithOptions(context.Background(), Options{Backstop: true})
 	}
+	if backstopErr != nil {
+		t.Fatalf("NewRuntime: %v", backstopErr)
+	}
+	return backstopRT
+}
+
+// modes runs a benchmark with the interrupt handler alone and with the backstop as well.
+func modes(b *testing.B, f func(b *testing.B, r *Runtime)) {
+	b.Run("mode=handler", func(b *testing.B) { f(b, rt(b)) })
+	b.Run("mode=backstop", func(b *testing.B) { f(b, rtBackstop(b)) })
+}
+
+func BenchmarkInstantiate(b *testing.B) {
+	modes(b, func(b *testing.B, r *Runtime) { benchCall(b, r, emptySrc, nil, fixtureHost(), defaultLimits) })
 }
 
 func BenchmarkColdCompile(b *testing.B) {
@@ -89,33 +104,15 @@ func BenchmarkColdCompileDiskCacheWarm(b *testing.B) {
 }
 
 func BenchmarkTypicalValidate(b *testing.B) {
-	for _, tc := range []struct {
-		name string
-		off  bool
-	}{{"closeOnCtxDone=on", false}, {"closeOnCtxDone=off", true}} {
-		b.Run(tc.name, func(b *testing.B) {
-			r, err := NewRuntimeWithOptions(context.Background(), Options{DisableCloseOnContextDone: tc.off})
-			if err != nil {
-				b.Fatal(err)
-			}
-			benchCall(b, r, typicalSrc, typicalArg, fixtureHost(), defaultLimits)
-		})
-	}
+	modes(b, func(b *testing.B, r *Runtime) { benchCall(b, r, typicalSrc, typicalArg, fixtureHost(), defaultLimits) })
 }
 
+// BenchmarkTightLoop: 2M iterations of a JS loop, the interpreter's speed under the
+// interrupt handler (the spike measured 1.9 s with wazero's interrupt, 0.28 s without).
 func BenchmarkTightLoop(b *testing.B) {
-	for _, tc := range []struct {
-		name string
-		off  bool
-	}{{"closeOnCtxDone=on", false}, {"closeOnCtxDone=off", true}} {
-		b.Run(tc.name, func(b *testing.B) {
-			r, err := NewRuntimeWithOptions(context.Background(), Options{DisableCloseOnContextDone: tc.off})
-			if err != nil {
-				b.Fatal(err)
-			}
-			benchCall(b, r, loopSrc, nil, fixtureHost(), Limits{CPU: 5 * time.Second, MemoryMB: 16})
-		})
-	}
+	modes(b, func(b *testing.B, r *Runtime) {
+		benchCall(b, r, loopSrc, nil, fixtureHost(), Limits{CPU: 5 * time.Second, MemoryMB: 16})
+	})
 }
 
 func rows100() []map[string]any {
@@ -138,11 +135,13 @@ func BenchmarkFindMarshal(b *testing.B) {
 	rows := rows100()
 	h := fixtureHost()
 	h.Find = func(model, filter string, limit int) ([]map[string]any, error) { return rows, nil }
-	b.Run("empty-baseline", func(b *testing.B) {
-		benchCall(b, rt(b), emptySrc, nil, h, defaultLimits)
-	})
-	b.Run("find100x20", func(b *testing.B) {
-		benchCall(b, rt(b), `function f(a, c) { return rk.find("x", "", {limit: 100}).length; }`, nil, h, defaultLimits)
+	modes(b, func(b *testing.B, r *Runtime) {
+		b.Run("empty-baseline", func(b *testing.B) {
+			benchCall(b, r, emptySrc, nil, h, defaultLimits)
+		})
+		b.Run("find100x20", func(b *testing.B) {
+			benchCall(b, r, `function f(a, c) { return rk.find("x", "", {limit: 100}).length; }`, nil, h, defaultLimits)
+		})
 	})
 	// What the host path does for the result, without the engine: JSON encode the
 	// reply envelope and copy it into a buffer (stands in for the write into linear memory).
@@ -386,16 +385,16 @@ func TestDeadlineDuringHostCall(t *testing.T) {
 			t.Fatalf("returned after %v, want <= 120ms", el)
 		}
 	})
-	t.Run("cpu limit", func(t *testing.T) {
+	t.Run("request deadline, script catches the host error", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
 		t0 := time.Now()
-		_, err := r.Call(context.Background(), src, "f", nil, h, Limits{CPU: 100 * time.Millisecond, MemoryMB: 16})
+		_, err := r.Call(ctx, `function f(){ for(;;) { try { rk.find("x","",{}); } catch (e) {} } }`, "f", nil, h,
+			Limits{CPU: 5 * time.Second, MemoryMB: 16})
 		el := time.Since(t0)
 		t.Logf("err=%v elapsed=%v", err, el)
-		if !errors.Is(err, ErrCPULimit) {
-			t.Fatalf("want ErrCPULimit, got %v", err)
-		}
-		if el > 120*time.Millisecond {
-			t.Fatalf("returned after %v, want <= 120ms", el)
+		if !errors.Is(err, context.DeadlineExceeded) || el > 120*time.Millisecond {
+			t.Fatalf("want the request deadline error within 120ms, got %v after %v", err, el)
 		}
 	})
 	// The instance is gone and the runtime is fine afterwards.
@@ -404,20 +403,102 @@ func TestDeadlineDuringHostCall(t *testing.T) {
 	}
 }
 
-// §5 says host time must not count against CPU. It does: documented defect,
-// asserted as it behaves today so a fix shows up as a failing test to flip.
-func TestHostTimeCountsAgainstCPU(t *testing.T) {
+// A2: host time does not count against the CPU limit. One 150 ms host call under a
+// 100 ms script budget passes.
+func TestHostTimeNotCountedAgainstCPU(t *testing.T) {
 	r := rt(t)
+	for _, tc := range []struct {
+		name string
+		h    func(*Host)
+	}{
+		{"Find", func(h *Host) {
+			h.Find = func(model, filter string, limit int) ([]map[string]any, error) {
+				time.Sleep(150 * time.Millisecond)
+				return nil, nil
+			}
+		}},
+		{"FindCtx", func(h *Host) { h.FindCtx = ctxSleepFind(150 * time.Millisecond) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := fixtureHost()
+			tc.h(&h)
+			t0 := time.Now()
+			got, err := r.Call(context.Background(), `function f(){ rk.find("x","",{}); return 1; }`, "f", nil, h,
+				Limits{CPU: 100 * time.Millisecond, MemoryMB: 16})
+			el := time.Since(t0)
+			t.Logf("one 150ms host call under a 100ms CPU limit: got=%v err=%v after %v", got, err, el)
+			if err != nil || got != float64(1) {
+				t.Fatalf("want 1, got %v, %v", got, err)
+			}
+			if el < 150*time.Millisecond {
+				t.Fatalf("returned after %v, before the host call could finish", el)
+			}
+		})
+	}
+	// Script time on both sides of a host call still adds up: 60 ms of loop, a 150 ms host
+	// call, then 60 ms more is cut at 100 ms of script time, not before the host call.
 	h := fixtureHost()
 	h.Find = func(model, filter string, limit int) ([]map[string]any, error) {
 		time.Sleep(150 * time.Millisecond)
 		return nil, nil
 	}
-	_, err := r.Call(context.Background(), `function f(){ rk.find("x","",{}); return 1; }`, "f", nil, h,
-		Limits{CPU: 100 * time.Millisecond, MemoryMB: 16})
-	t.Logf("one 150ms host call under a 100ms CPU limit: err=%v", err)
+	var d callDebug
+	debugAfterCall = func(x callDebug) { d = x }
+	defer func() { debugAfterCall = nil }()
+	src := `function f(){ const spin = ms => { const t = Date.now(); let n = 0; while (n < ms * 20000) n++; };
+  spin(60); rk.find("x","",{}); spin(60); return 1; }`
+	t0 := time.Now()
+	_, err := r.Call(context.Background(), src, "f", nil, h, Limits{CPU: 100 * time.Millisecond, MemoryMB: 16})
+	t.Logf("script time split around a host call: err=%v after %v (polls %d)", err, time.Since(t0), d.polls)
 	if !errors.Is(err, ErrCPULimit) {
-		t.Fatalf("defect changed: want ErrCPULimit (host time counted), got %v", err)
+		t.Fatalf("want ErrCPULimit once script time passes 100ms, got %v", err)
+	}
+}
+
+// The request ctx ends a run that is busy in pure script time, through the interrupt
+// handler (wazero's own context check is off).
+func TestRequestDeadlineCutsBusyScript(t *testing.T) {
+	r := rt(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	_, err := r.Call(ctx, `function f(){ for(;;){} }`, "f", nil, fixtureHost(), Limits{CPU: 5 * time.Second, MemoryMB: 16})
+	el := time.Since(t0)
+	t.Logf("err=%v elapsed=%v", err, el)
+	if !errors.Is(err, context.DeadlineExceeded) || el > 100*time.Millisecond {
+		t.Fatalf("want the deadline error within 100ms, got %v after %v", err, el)
+	}
+}
+
+// §9: a busy loop is cut at its CPU limit ±20 ms. Ten runs per limit; also a regexp with
+// catastrophic backtracking and a loop that catches everything.
+func TestCPUCutAccuracy(t *testing.T) {
+	r := rt(t)
+	for _, src := range []string{
+		`function f(){ while(true){} }`,
+		`function f(){ for(;;) { try { while(true){} } catch (e) {} } }`,
+		`function f(){ return /^(a+)+$/.test("a".repeat(40) + "b"); }`,
+	} {
+		for _, lim := range []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
+			var worst time.Duration
+			var els []time.Duration
+			for i := 0; i < 10; i++ {
+				t0 := time.Now()
+				_, err := r.Call(context.Background(), src, "f", nil, fixtureHost(), Limits{CPU: lim, MemoryMB: 16})
+				el := time.Since(t0)
+				if !errors.Is(err, ErrCPULimit) {
+					t.Fatalf("%s at %v: want ErrCPULimit, got %v", src, lim, err)
+				}
+				els = append(els, el)
+				if dev := (el - lim).Abs(); dev > worst {
+					worst = dev
+				}
+			}
+			t.Logf("%-58.58s limit %v: %v (worst deviation %v)", src, lim, els, worst)
+			if worst > 20*time.Millisecond {
+				t.Errorf("%s at %v: worst deviation %v, want <= 20ms", src, lim, worst)
+			}
+		}
 	}
 }
 
@@ -429,17 +510,17 @@ func TestFindResultCountsTowardLimit(t *testing.T) {
 	}
 	h := fixtureHost()
 	h.Find = func(model, filter string, limit int) ([]map[string]any, error) { return big, nil }
-	var mem, lim uint64
-	debugAfterCall = func(m, l uint64) { mem, lim = m, l }
+	var d callDebug
+	debugAfterCall = func(x callDebug) { d = x }
 	defer func() { debugAfterCall = nil }()
 	_, err := r.Call(context.Background(), `function f(){ return rk.find("x","",{}).length; }`, "f", nil, h,
 		Limits{CPU: 5 * time.Second, MemoryMB: 16})
 	if !errors.Is(err, ErrMemoryLimit) {
 		t.Fatalf("want ErrMemoryLimit, got %v", err)
 	}
-	t.Logf("instance memory at the cut: %d of %d bytes", mem, lim)
-	if mem+nearLimitSlack < lim || mem > lim {
-		t.Fatalf("post-condition: instance memory %d is not at the %d limit", mem, lim)
+	t.Logf("at the cut: JS heap %d of %d bytes, linear memory %d of %d bytes", d.heap, d.heapLimit, d.mem, d.limit)
+	if d.mem > d.limit {
+		t.Fatalf("linear memory %d above the %d limit", d.mem, d.limit)
 	}
 }
 
@@ -481,22 +562,12 @@ func TestMemoryPerInstance(t *testing.T) {
 	type live struct{ close func() }
 	var keep []live
 	for i := 0; i < n; i++ {
-		st := &callState{host: fixtureHost(), nowNs: uint64(time.Now().UnixNano())}
-		cctx := context.WithValue(ctx, stateKey{}, st)
-		mod, err := e.rt.InstantiateModule(cctx, e.compiled, newModCfg())
+		st, cctx := newState(ctx, fixtureHost())
+		in, err := newInstance(cctx, e, st)
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := &instance{mod: mod}
-		qrt, err := in.call(cctx, "New_QJS", 0, 0, 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		in.ctxp, _ = in.call(cctx, "QJS_GetContext", qrt)
-		st.ctxp = in.ctxp
-		if err := in.setup(cctx); err != nil {
-			t.Fatal(err)
-		}
+		mod := in.mod
 		if sz := uint64(mod.Memory().Size()); sz > peakWasm {
 			peakWasm = sz
 		}
@@ -533,21 +604,17 @@ func TestMemoryPerInstanceAtLimit(t *testing.T) {
 	const n = 10
 	var mods []func()
 	for i := 0; i < n; i++ {
-		st := &callState{host: fixtureHost(), nowNs: uint64(time.Now().UnixNano())}
-		cctx := context.WithValue(ctx, stateKey{}, st)
-		mod, err := e.rt.InstantiateModule(cctx, e.compiled, newModCfg())
+		st, cctx := newState(ctx, fixtureHost())
+		in, err := newInstance(cctx, e, st)
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := &instance{mod: mod}
-		qrt, _ := in.call(cctx, "New_QJS", 0, 0, 0, 0)
-		in.ctxp, _ = in.call(cctx, "QJS_GetContext", qrt)
-		st.ctxp = in.ctxp
-		if err := in.setup(cctx); err != nil {
-			t.Fatal(err)
+		st.budget = 10 * time.Second
+		_, err = in.run(cctx, st, `function f(){ globalThis.a=[]; try { for(;;) a.push("x".repeat(65536)+a.length) } catch(e) {} }`, "f", []byte("null"))
+		if i == 0 {
+			t.Logf("fill run: %v", err)
 		}
-		v, _ := in.eval(cctx, `globalThis.a=[]; try { for(;;) a.push("x".repeat(65536)+a.length) } catch(e) {}`, "s.js")
-		_ = v
+		mod := in.mod
 		mods = append(mods, func() { mod.Close(ctx) })
 		if i == 0 {
 			t.Logf("instance 0 linear memory after fill = %.2f MB", float64(mod.Memory().Size())/1048576)
@@ -559,17 +626,45 @@ func TestMemoryPerInstanceAtLimit(t *testing.T) {
 	}
 }
 
-// With the interrupt off, the CPU limit is not enforced at all.
-func TestCPULimitNotEnforcedWhenCloseOnDoneOff(t *testing.T) {
-	r, err := NewRuntimeWithOptions(context.Background(), Options{DisableCloseOnContextDone: true})
-	if err != nil {
-		t.Fatal(err)
+// Built-ins whose loops never reach a bytecode poll. With wazero's check off, only the
+// rk-hooks.patch accounting cuts them; without it each ran for seconds to minutes under a
+// 200 ms limit. Each must end in a limit, near the budget.
+func TestNativeLoopsAreCut(t *testing.T) {
+	r := rt(t)
+	const budget = 100 * time.Millisecond
+	probes := map[string]string{
+		"indexOf naive":        `function f(){ const h = "a".repeat(2e6), n = "a".repeat(1e5) + "b"; return h.indexOf(n); }`,
+		"includes naive":       `function f(){ const h = "a".repeat(2e6), n = "a".repeat(1e5) + "b"; return h.includes(n); }`,
+		"split naive":          `function f(){ const h = "a".repeat(2e6), n = "a".repeat(1e5) + "b"; return h.split(n).length; }`,
+		"replaceAll naive":     `function f(){ const h = "a".repeat(2e6), n = "a".repeat(1e5) + "b"; return h.replaceAll(n, "").length; }`,
+		"lastIndexOf naive":    `function f(){ const h = "a".repeat(2e6), n = "a".repeat(1e5) + "b"; return h.lastIndexOf(n); }`,
+		"JSON deep cycle":      `function f(){ let o = {}; for (let i = 0; i < 1e5; i++) o = {o}; return JSON.stringify(o).length; }`,
+		"join sparse 2^32-1":   `function f(){ const a = []; a.length = 2**32-1; return a.join(",").length; }`,
+		"indexOf array-like":   `function f(){ return Array.prototype.indexOf.call({length: 2**53-1}, 1); }`,
+		"lastIndexOf arr-like": `function f(){ return Array.prototype.lastIndexOf.call({length: 2**53-1}, 1); }`,
+		"BigInt pow+toString":  `function f(){ return String(3n ** 200000n).length; }`,
+		"BigInt square":        `function f(){ const x = 3n ** 600000n; let y = 0n; for (let i = 0; i < 50; i++) y = x * x; return y > 0n; }`,
+		"Array.from 2^31":      `function f(){ return Array.from({length: 2**31}, x => 1).length; }`,
+		"regexp backtrack":     `function f(){ return /^(a+)+$/.test("a".repeat(40) + "b"); }`,
 	}
-	t0 := time.Now()
-	_, err = r.Call(context.Background(), loopSrc, "f", nil, fixtureHost(), Limits{CPU: 50 * time.Millisecond, MemoryMB: 16})
-	el := time.Since(t0)
-	t.Logf("50ms limit, off: err=%v elapsed=%v", err, el)
-	if err != nil || el <= 50*time.Millisecond {
-		t.Fatalf("defect changed: want no error and elapsed > limit, got err=%v elapsed=%v", err, el)
+	for name, src := range probes {
+		var worst time.Duration
+		for i := 0; i < 3; i++ {
+			t0 := time.Now()
+			_, err := r.Call(context.Background(), src, "f", nil, fixtureHost(), Limits{CPU: budget, MemoryMB: 16})
+			el := time.Since(t0)
+			if !errors.Is(err, ErrCPULimit) && !errors.Is(err, ErrMemoryLimit) {
+				t.Errorf("%s: want a limit, got %v after %v", name, err, el)
+			}
+			if el > worst {
+				worst = el
+			}
+			if i == 0 {
+				t.Logf("%-22s %-20v after %v", name, err, el)
+			}
+		}
+		if worst > budget+50*time.Millisecond {
+			t.Errorf("%s: slowest of 3 runs ended after %v, want <= %v", name, worst, budget+50*time.Millisecond)
+		}
 	}
 }

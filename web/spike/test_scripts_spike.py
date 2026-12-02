@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""0108 spike, task 3: run the Go harness's qjs.wasm in a Chromium Web Worker and measure it.
+"""0108 custom build: run the Go harness's rkqjs.wasm (rangka's quickjs-ng build) in a Chromium Web Worker and measure it.
 
     python3 web/spike/test_scripts_spike.py [--cold-runs 7] [--warm-runs 60] [--results FILE]
 
-Serves web/spike/ plus qjs.wasm (gzip -9, as a CDN would) and the shared corpus from a throwaway local server
+Serves web/spike/ plus rkqjs.wasm (gzip -9, as a CDN would) and the shared corpus from a throwaway local server
 started here and stopped at the end. For CPU throttling 1x and 4x (CDP Emulation.setCPUThrottlingRate; Chromium refuses it on worker targets, so 4x runs
 the same code on the throttled page thread, and a calibration loop shows what it did) it measures:
   - first run: new browser context, new Worker, fetch + compile + first validate;
@@ -17,7 +17,7 @@ import argparse, functools, gzip, http.server, json, os, statistics, subprocess,
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 PKG = os.path.join(ROOT, "kernel", "internal", "scriptspike")
-WASM = os.path.join(PKG, "qjs.wasm")
+WASM = os.path.join(PKG, "rkqjs.wasm")
 CORPUS = os.path.join(PKG, "testdata", "validate_corpus.json")
 TZ = "Asia/Jakarta"  # pinned on both sides; neither engine should see it (the wasm gets no environment)
 
@@ -53,7 +53,7 @@ def start_server():
         "/scripts.html": (rd(os.path.join(HERE, "scripts.html")), "text/html; charset=utf-8", None),
         "/worker.js": (rd(os.path.join(HERE, "worker.js")), "text/javascript", None),
         "/validate_corpus.json": (rd(CORPUS), "application/json", None),
-        "/qjs.wasm": (gzip.compress(rd(WASM), 9), "application/wasm", "gzip"),
+        "/rkqjs.wasm": (gzip.compress(rd(WASM), 9), "application/wasm", "gzip"),
     }
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -121,7 +121,7 @@ def main():
                 for _ in range(args.cold_runs):
                     ctx, page, errs = new_page(br, base, rate)
                     t0 = time.perf_counter()
-                    boot = page.evaluate("(m) => spike.boot('qjs.wasm', m)", mode)
+                    boot = page.evaluate("(m) => spike.boot('rkqjs.wasm', m)", mode)
                     first = page.evaluate("spike.runCase('typical-ten-reads')")
                     wall = (time.perf_counter() - t0) * 1000
                     assert first["ok"], first
@@ -136,7 +136,7 @@ def main():
                     ctx.close()
                 # Warm: one worker, a fresh wasm instance per run.
                 ctx, page, errs = new_page(br, base, rate)
-                page.evaluate("(m) => spike.boot('qjs.wasm', m)", mode)
+                page.evaluate("(m) => spike.boot('rkqjs.wasm', m)", mode)
                 for i in range(args.warm_runs + 5):
                     x = page.evaluate("spike.runCase('typical-ten-reads')")
                     if i >= 5:  # drop 5 warm-up runs (JIT tier-up)
@@ -155,10 +155,27 @@ def main():
                         json.dump(outs, f, indent=1, ensure_ascii=False)
                         f.write("\n")
                     results["worker_realm_typeofs"] = page.evaluate("spike.probeWorker()")["typeofs"]
-                    # A script that never returns: the page stays live and terminate() ends the Worker.
-                    results["runaway_loop"] = page.evaluate("""async () => {
+                    # Limit cuts inside the Worker, through the interrupt handler and JS_SetMemoryLimit (no terminate()).
+                    cuts = {}
+                    for name, src, cpu in (
+                        ("busy_loop_100ms", "function validate(){ for(;;){} }", 100),
+                        ("busy_loop_50ms", "function validate(){ for(;;){} }", 50),
+                        ("catch_all_loop_100ms", "function validate(){ for(;;){ try { for(;;){} } catch(e){} } }", 100),
+                        ("naive_indexOf_100ms", "function validate(){ const h='a'.repeat(2e6), n='a'.repeat(1e5)+'b'; return h.indexOf(n); }", 100),
+                        ("alloc_loop", "function validate(){ let a=[]; for(;;) a.push('x'.repeat(1e5)); }", 5000),
+                        ("deep_recursion", "function validate(){ function f(n){ return f(n+1)+1; } try { f(0); } catch(e) { return e.name + ': ' + e.message; } }", 1000),
+                    ):
+                        runs = []
+                        for _ in range(5):
+                            x = page.evaluate("(a) => spike.runCase('spec-vip-passes', {src: a[0], cpuMs: a[1]})", [src, cpu])
+                            runs.append({"ok": x["ok"], "result": x["result"], "error": x["error"], "total_ms": x["totalMs"],
+                                         "run_ms": (x.get("timings") or {}).get("runMs"), "mem_bytes": (x.get("timings") or {}).get("memBytes")})
+                        cuts[name] = runs
+                    results["cuts"] = cuts
+                    # The page watchdog (A5) stays as the backstop: a Worker can still be terminated while busy.
+                    results["watchdog"] = page.evaluate("""async () => {
                         let ticks = 0; const iv = setInterval(() => ticks++, 10);
-                        spike.runCase('spec-vip-passes', {src: 'function validate(){ for(;;){} }'});  // never resolves
+                        spike.runCase('spec-vip-passes', {src: 'function validate(){ for(;;){} }', cpuMs: 1e9});  // never returns
                         await new Promise(r => setTimeout(r, 300));
                         const t0 = performance.now(); spike.terminate(); const term = performance.now() - t0;
                         clearInterval(iv);
@@ -216,6 +233,15 @@ def main():
         failed.append("probe: positive control failed, Worker realm typeofs %s" % ctl)
     if reach:
         failed.append("probe: reachable %s" % reach)
+    for name, runs in results.get("cuts", {}).items():
+        for x in runs:
+            err = x["error"] or {}
+            if name.startswith(("busy", "catch", "naive")) and err.get("message") != "cpu":
+                failed.append("cut %s: %s" % (name, x))
+            if name == "alloc_loop" and err.get("message") != "memory":
+                failed.append("cut %s: %s" % (name, x))
+            if name == "deep_recursion" and not (x["ok"] and "RangeError" in (x["result"] or "")):
+                failed.append("cut %s: %s" % (name, x))
     if failed:
         print("FAIL:", "; ".join(failed))
         return 1

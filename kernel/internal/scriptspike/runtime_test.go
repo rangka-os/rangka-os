@@ -100,23 +100,48 @@ func TestNoEval(t *testing.T) {
 			t.Errorf("%s: want a ScriptError (throw), got %v", expr, err)
 			continue
 		}
-		if !strings.Contains(se.Message, "is not defined") && !strings.Contains(se.Message, "code generation from strings is disabled") {
-			t.Errorf("%s: threw %q, want a ReferenceError or the code-generation refusal", expr, se.Message)
+		// The realm has no eval hook (no JS_AddIntrinsicEval): the names are gone and the
+		// constructors that would compile a string throw from inside the engine.
+		if !strings.Contains(se.Message, "is not defined") && !strings.Contains(se.Message, "eval is not supported") {
+			t.Errorf("%s: threw %q, want a ReferenceError or \"eval is not supported\"", expr, se.Message)
 		}
 	}
 }
 
-// import() would reach the qjs:std / qjs:os / qjs:bjson native modules that the
-// build links in (std.evalScript and bjson.read are eval by another name).
-// The escaped spellings are refused by the parser, not by the source scan.
-func TestNoDynamicImport(t *testing.T) {
+// The build links no qjs:std, qjs:os or qjs:bjson module and sets no module loader, so
+// import() has nothing to load: every specifier rejects, and nothing in the realm can
+// evaluate a string. There is no source scan any more; the word import is fine in
+// strings and comments. Static import is a SyntaxError in a script.
+func TestDynamicImportReachesNothing(t *testing.T) {
 	r := rt(t)
+	src := `// a comment that says import("qjs:std")
+function run() {
+  const out = { word: "import" };
+  for (const spec of ["qjs:std", "qjs:os", "qjs:bjson", "std", "./x.js", "data:text/javascript,1", ""]) {
+    import(spec).then(m => { out[spec] = "loaded " + Object.keys(m); },
+                      e => { out[spec] = e.name + ": " + e.message; });
+  }
+  return out;
+}`
+	got, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), defaultLimits)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	m := got.(map[string]any)
+	t.Logf("%v", m)
+	if m["word"] != "import" {
+		t.Errorf("the word import in a string: %v", m["word"])
+	}
+	for _, spec := range []string{"qjs:std", "qjs:os", "qjs:bjson", "std", "./x.js", "data:text/javascript,1", ""} {
+		v, _ := m[spec].(string)
+		if !strings.Contains(v, "could not load module") {
+			t.Errorf("import(%q) settled as %q, want a rejection", spec, v)
+		}
+	}
 	for _, src := range []string{
-		`function run() { return import("qjs:std"); }`,
+		`import * as std from "qjs:std"; function run() { return 1; }`,
 		`function run() { return \u0069mport("qjs:std"); }`,
-		`function run() { return import ("qjs:bjson"); }`,
 		`function run() { return im\u0070ort("qjs:std"); }`,
-		`function run() { return i\u{6D}port("qjs:std"); }`,
 	} {
 		_, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), defaultLimits)
 		var se *ScriptError
@@ -187,20 +212,21 @@ func TestCPULimit(t *testing.T) {
 
 func TestMemoryLimit(t *testing.T) {
 	r := rt(t)
-	var memBytes, limitBytes uint64
-	debugAfterCall = func(mem, limit uint64) { memBytes, limitBytes = mem, limit }
+	var d callDebug
+	debugAfterCall = func(x callDebug) { d = x }
 	defer func() { debugAfterCall = nil }()
 	start := time.Now()
 	_, err := r.Call(context.Background(), `function run() { let a=[]; for(;;) a.push("x".repeat(1e5)); }`, "run", nil, fixtureHost(),
 		Limits{CPU: 5 * time.Second, MemoryMB: 16})
-	t.Logf("err=%v elapsed=%v memory=%d/%d bytes", err, time.Since(start), memBytes, limitBytes)
+	t.Logf("err=%v elapsed=%v linear memory=%d/%d bytes, JS heap at the out-of-memory=%d/%d bytes", err, time.Since(start), d.mem, d.limit, d.oomHeap, d.heapLimit)
 	if !errors.Is(err, ErrMemoryLimit) {
 		t.Fatalf("want ErrMemoryLimit, got %v", err)
 	}
-	// A real page-limit cut leaves the instance at the limit: the failing request
-	// is one ~100 KB string, so the grown memory must be within 1 MiB of it.
-	if limitBytes != 16<<20 || memBytes > limitBytes || memBytes < limitBytes-1<<20 {
-		t.Fatalf("memory %d bytes at the cut, want within 1 MiB below the %d-byte limit", memBytes, limitBytes)
+	// Either limit may cut first: JS_SetMemoryLimit (heap near its limit) or the page limit
+	// (malloc fails while the heap is below its limit, from fragmentation). Linear memory
+	// never passes the page limit.
+	if d.limit != 16<<20 || d.mem > d.limit || d.oomHeap == 0 || d.oomHeap > d.heapLimit {
+		t.Fatalf("at the cut: JS heap %d of %d, linear memory %d of %d", d.oomHeap, d.heapLimit, d.mem, d.limit)
 	}
 }
 
@@ -260,19 +286,61 @@ func TestScriptErrorLine(t *testing.T) {
 	}
 }
 
-// Not in the brief: the quickjs-ng stack check is off under WASI, so runaway
-// recursion traps the instance instead of throwing RangeError. It must still end
-// as a script error, and the next call must be unaffected.
-func TestStackOverflowContained(t *testing.T) {
+// A1: a working stack limit. Runaway recursion throws a catchable RangeError with a
+// line, and the next call is unaffected.
+func TestDeepRecursionThrowsRangeError(t *testing.T) {
 	r := rt(t)
-	_, err := r.Call(context.Background(), `function run() { function f(n) { return f(n + 1) + 1; } return f(0); }`, "run", nil, fixtureHost(), defaultLimits)
-	var se *ScriptError
-	if !errors.As(err, &se) {
-		t.Fatalf("want ScriptError, got %v", err)
+	got, err := r.Call(context.Background(), `function run() {
+  let depth = 0;
+  function f(n) { depth = n; return f(n + 1) + 1; }
+  try { f(0); } catch (e) { return { name: e.name, msg: e.message, range: e instanceof RangeError, depth: depth }; }
+  return "no throw";
+}`, "run", nil, fixtureHost(), defaultLimits)
+	if err != nil {
+		t.Fatalf("caught case: %v", err)
 	}
-	t.Logf("recursion: %v", err)
-	got, err := r.Call(context.Background(), `function run() { return 1 + 1; }`, "run", nil, fixtureHost(), defaultLimits)
+	m, _ := got.(map[string]any)
+	t.Logf("caught: %v", m)
+	if m["range"] != true || m["name"] != "RangeError" {
+		t.Fatalf("want a caught RangeError, got %v", got)
+	}
+	// The JS stack limit is sized for a browser Worker's native stack (rk_glue.c).
+	if d, _ := m["depth"].(float64); d < 600 {
+		t.Errorf("recursion depth %v before the RangeError, want at least 600", d)
+	}
+
+	_, err = r.Call(context.Background(), "function run() {\n  function f(n) { return f(n + 1) + 1; }\n  return f(0);\n}", "run", nil, fixtureHost(), defaultLimits)
+	var se *ScriptError
+	if !errors.As(err, &se) || !strings.Contains(se.Message, "call stack") || se.Line != 2 {
+		t.Fatalf("uncaught: want ScriptError about the call stack at line 2, got %v", err)
+	}
+	t.Logf("uncaught: %v", err)
+
+	// Recursion through native frames (JSON.stringify of a deep object, a toString loop).
+	for _, src := range []string{
+		`function run() { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; try { String(a); } catch (e) { return e.name; } return "ok"; }`,
+		`function run() { const o = { toString() { return String(this); } }; try { String(o); } catch (e) { return e.name; } return "ok"; }`,
+		`function run() { const p = new Proxy({}, { get(t, k, r) { return r[k]; } }); try { p.x; } catch (e) { return e.name; } return "ok"; }`,
+	} {
+		got, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), defaultLimits)
+		t.Logf("%.60s... -> %v %v", src, got, err)
+		if err != nil || (got != "RangeError" && got != "ok") {
+			t.Errorf("%s: got %v, %v", src, got, err)
+		}
+	}
+	got, err = r.Call(context.Background(), `function run() { return 1 + 1; }`, "run", nil, fixtureHost(), defaultLimits)
 	if err != nil || got != float64(2) {
 		t.Fatalf("next call: got %v, %v", got, err)
+	}
+}
+
+// quickjs-ng makes every InternalError uncatchable. A script that throws one must still
+// be reported as its own error, not as a limit.
+func TestScriptInternalErrorIsNotALimit(t *testing.T) {
+	r := rt(t)
+	_, err := r.Call(context.Background(), `function run() { throw new InternalError("mine"); }`, "run", nil, fixtureHost(), defaultLimits)
+	var se *ScriptError
+	if !errors.As(err, &se) || se.Message != "mine" {
+		t.Fatalf("want ScriptError mine, got %v", err)
 	}
 }

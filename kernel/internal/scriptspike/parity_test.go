@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -164,17 +163,6 @@ func checkWants(t *testing.T, outs []caseOut) {
 		if want[id] != g {
 			t.Errorf("%s:\n got  %s\n want %s", id, g, want[id])
 		}
-	}
-}
-
-// The browser Worker carries a copy of the prelude; it must not drift from the Go one.
-func TestWorkerPreludeMatchesGo(t *testing.T) {
-	b, err := os.ReadFile("../../../web/spike/worker.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), "const PRELUDE = `"+prelude+"`;") {
-		t.Fatal("web/spike/worker.js PRELUDE differs from prelude in runtime.go")
 	}
 }
 

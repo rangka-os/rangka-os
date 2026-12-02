@@ -1,0 +1,152 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -45,6 +45,15 @@
+ #include "cutils.h"
+ #include "list.h"
+ #include "quickjs.h"
++
++/* rangka (rk_glue.c). rk_work(n) charges n units of native work, polls the host now and
++   then, and returns 1 once the run is interrupted. rk_alloc_denied(n) is the same for the
++   allocator, except while the engine builds the uncatchable "interrupted" error.
++   rk_on_oom() records that the run hit its memory limit. */
++int rk_work(size_t n);
++int rk_alloc_denied(size_t n);
++void rk_on_oom(void);
++extern int rk_in_throw;
+ #include "libregexp.h"
+ #include "dtoa.h"
+ 
+@@ -1989,6 +1998,8 @@
+         if (unlikely(count != (count * size) / size))
+             return NULL;
+ 
++    if (unlikely(rk_alloc_denied(count * size)))
++        return NULL;
+     s = &rt->malloc_state;
+     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
+     if (unlikely(s->malloc_size + (count * size) > s->malloc_limit - 1))
+@@ -2012,6 +2023,8 @@
+     if (unlikely(size == 0))
+         return NULL;
+ 
++    if (unlikely(rk_alloc_denied(size)))
++        return NULL;
+     s = &rt->malloc_state;
+     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
+     if (unlikely(s->malloc_size + size > s->malloc_limit - 1))
+@@ -2058,6 +2071,8 @@
+         js_free_rt(rt, ptr);
+         return NULL;
+     }
++    if (unlikely(rk_alloc_denied(size)))
++        return NULL;
+     old_size = js_arena_usable_size(rt, ptr);
+     s = &rt->malloc_state;
+     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
+@@ -8565,6 +8580,7 @@
+ JSValue JS_ThrowOutOfMemory(JSContext *ctx)
+ {
+     JSRuntime *rt = ctx->rt;
++    rk_on_oom();
+     if (!rt->in_out_of_memory) {
+         rt->in_out_of_memory = true;
+         JS_ThrowInternalError(ctx, "out of memory");
+@@ -8652,8 +8668,10 @@
+ 
+ static void JS_ThrowInterrupted(JSContext *ctx)
+ {
++    rk_in_throw++;
+     JS_ThrowInternalError(ctx, "interrupted");
+     JS_SetUncatchableError(ctx, ctx->rt->current_exception);
++    rk_in_throw--;
+ }
+ 
+ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
+@@ -10100,6 +10118,11 @@
+     }
+     val = JS_EXCEPTION;
+     present = -1;
++    if (unlikely(rk_work(16))) {
++        JS_ThrowInterrupted(ctx);
++        *pval = val;
++        return present;
++    }
+     prop = JS_NewAtomInt64(ctx, idx);
+     if (likely(prop != JS_ATOM_NULL)) {
+         present = JS_HasProperty(ctx, obj, prop);
+@@ -10128,6 +10151,10 @@
+         if (js_get_fast_array_element(ctx, p, idx, &val))
+             return val;
+     }
++    if (unlikely(rk_work(16))) {
++        JS_ThrowInterrupted(ctx);
++        return JS_EXCEPTION;
++    }
+     prop = JS_NewAtomInt64(ctx, idx);
+     if (prop == JS_ATOM_NULL)
+         return JS_EXCEPTION;
+@@ -12430,6 +12457,8 @@
+ {
+     js_limb_t i;
+     js_dlimb_t t;
++    if (unlikely(rk_work(n)))
++        return 0; /* the run is over; the result is discarded */
+ 
+     for(i = 0; i < n; i++) {
+         t = (js_dlimb_t)taba[i] * (js_dlimb_t)b + l;
+@@ -12444,6 +12473,8 @@
+ {
+     js_slimb_t i;
+     js_dlimb_t a1;
++    if (unlikely(rk_work(n)))
++        return 0; /* the run is over; the result is discarded */
+     for(i = n - 1; i >= 0; i--) {
+         a1 = ((js_dlimb_t)r << JS_LIMB_BITS) | taba[i];
+         tabr[i] = a1 / b;
+@@ -12458,6 +12489,8 @@
+ {
+     js_limb_t i, l;
+     js_dlimb_t t;
++    if (unlikely(rk_work(n)))
++        return 0; /* the run is over; the result is discarded */
+ 
+     l = 0;
+     for(i = 0; i < n; i++) {
+@@ -12490,6 +12523,8 @@
+ {
+     js_limb_t i, l;
+     js_dlimb_t t;
++    if (unlikely(rk_work(n)))
++        return 0; /* the run is over; the result is discarded */
+ 
+     l = 0;
+     for(i = 0; i < n; i++) {
+@@ -47321,6 +47356,8 @@
+ static int string_cmp(JSString *p1, JSString *p2, int x1, int x2, int len)
+ {
+     int i, c1, c2;
++    if (unlikely(rk_work(len)))
++        return 1; /* the run is over: report a mismatch, the caller stops soon */
+     for (i = 0; i < len; i++) {
+         if ((c1 = string_get(p1, x1 + i)) != (c2 = string_get(p2, x2 + i)))
+             return c1 - c2;
+@@ -47332,6 +47369,8 @@
+ {
+     /* assuming 0 <= from <= p->len */
+     int i, len = p->len;
++    if (unlikely(rk_work(len - from)))
++        return -1;
+     if (p->is_wide_char) {
+         for (i = from; i < len; i++) {
+             if (str16(p)[i] == c)
+@@ -51647,6 +51686,10 @@
+             val = val1;
+             goto concat_value;
+         }
++        if (unlikely(rk_work(JS_VALUE_GET_OBJ(jsc->stack)->u.array.count + 1))) {
++            JS_ThrowInterrupted(ctx);
++            goto exception;
++        }
+         v = js_array_includes(ctx, jsc->stack, 1, vc(&val));
+         if (JS_IsException(v))
+             goto exception;

@@ -8,9 +8,9 @@
   @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } pre { background: #222; } }
 </style>
 <h1>0108 spike: QuickJS in a Worker</h1>
-<p>Throwaway page. It loads the same <code>qjs.wasm</code> as the Go harness and runs the 20-case validate corpus
+<p>Throwaway page. It loads the same <code>rkqjs.wasm</code> as the Go harness and runs the 20-case validate corpus
 (<code>validate_corpus.json</code>) in a Web Worker. <code>test_scripts_spike.py</code> drives it through
-<code>window.spike</code> and serves <code>qjs.wasm</code> and the corpus next to this file.</p>
+<code>window.spike</code> and serves <code>rkqjs.wasm</code> and the corpus next to this file.</p>
 <button id="go">Run corpus</button>
 <pre id="out">idle</pre>
 <script>
@@ -93,7 +93,7 @@ window.spike = {
 document.getElementById("go").onclick = async () => {
   const out = document.getElementById("out");
   out.textContent = "loading";
-  await window.spike.boot("qjs.wasm");
+  await window.spike.boot("rkqjs.wasm");
   const lines = [];
   for (const c of corpus.cases) {
     const r = await window.spike.runCase(c.id);

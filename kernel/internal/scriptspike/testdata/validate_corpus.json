@@ -311,7 +311,11 @@
    "id": "proto-key-own",
    "fn": "validate",
    "src": "function validate(doc){ return {own: Object.prototype.hasOwnProperty.call(doc,\"__proto__\"), polluted: ({}).polluted === 1}; }",
-   "doc": {"__proto__": {"polluted": 1}}
+   "doc": {
+    "__proto__": {
+     "polluted": 1
+    }
+   }
   },
   {
    "id": "bad-fn-name",
@@ -367,7 +371,13 @@
    "id": "doc-numbers",
    "fn": "validate",
    "src": "function validate(doc){ return {big: doc.big, one: doc.one, huge: doc.huge, negz: doc.negz, e: doc.e, text: JSON.stringify(doc), isInt: Number.isInteger(doc.one)}; }",
-   "doc": {"big": 12345678901234567890, "one": 1.0, "huge": 1e21, "negz": -0.0, "e": 1E2}
+   "doc": {
+    "big": 12345678901234567890,
+    "one": 1.0,
+    "huge": 1e+21,
+    "negz": -0.0,
+    "e": 100.0
+   }
   },
   {
    "id": "realm-names",
@@ -379,6 +389,18 @@
    "id": "tamper-own-globals",
    "fn": "validate",
    "src": "function validate(doc){ JSON.stringify = () => \"\\\"x\\\"\"; return {error:\"tampered\", field:\"f\"}; }",
+   "doc": {}
+  },
+  {
+   "id": "deep-recursion-caught",
+   "fn": "validate",
+   "src": "function validate(doc){ function f(n){ return n === 0 ? 0 : f(n - 1) + 1; } let deep; try { f(1e6); } catch (e) { deep = e.name + \": \" + e.message; } return {ok600: f(600), deep: deep}; }",
+   "doc": {}
+  },
+  {
+   "id": "script-internal-error",
+   "fn": "validate",
+   "src": "function validate(){ throw new InternalError(\"mine\"); }",
    "doc": {}
   }
  ]

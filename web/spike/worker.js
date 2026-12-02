@@ -1,45 +1,17 @@
-// Spike for contract 0108: the Go harness's QuickJS .wasm, run in a Web Worker.
-// A port of kernel/internal/scriptspike/runtime.go (same stubs, same prelude, same driver).
-// Classic worker. Messages in: {type:"load", url} and {type:"run", id, src, fn, doc, nowMs, fixtures}.
+// Spike for contract 0108: rangka's quickjs-ng build (rkqjs.wasm, the same bytes as the Go harness) in a Web Worker.
+// A port of kernel/internal/scriptspike/runtime.go: same WASI stubs, same rk_init/rk_run calls, same host imports.
+// Classic worker. Messages in: {type:"load", url} and {type:"run", id, src, fn, doc, nowMs, fixtures, cpuMs?}.
 "use strict";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-// Same text as `prelude` in runtime.go (parity_test.go checks this file contains it verbatim).
-const PRELUDE = `(function () {
-  "use strict";
-  const host = globalThis.__rk_host;
-  const parse = JSON.parse, stringify = JSON.stringify;
-  const Err = Error, TypeErr = TypeError, freeze = Object.freeze, defProp = Object.defineProperty;
-  function hc(op, args) {
-    const r = parse(host(op, stringify(args)));
-    if (r.e !== undefined) throw new Err(r.e);
-    return r.v;
-  }
-  const log = (...a) => { hc("log", [a.map(x => typeof x === "string" ? x : stringify(x)).join(" ")]); };
-  const rk = freeze({
-    get: (model, name) => hc("get", [model, name]),
-    find: (model, filter, opts) => hc("find", [model, filter, (opts && opts.limit) || 0]),
-    log: log,
-  });
-  const thrower = function () { throw new TypeErr("code generation from strings is disabled"); };
-  for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) {
-    defProp(Object.getPrototypeOf(f), "constructor", { value: thrower, writable: false, configurable: false });
-  }
-  for (const k of ["eval", "Function", "std", "os", "bjson", "setTimeout", "setInterval", "clearTimeout",
-                   "clearInterval", "print", "scriptArgs", "console", "navigator", "gc", "QJS_PROXY_VALUE",
-                   "__rk_host"]) {
-    delete globalThis[k];
-  }
-  defProp(globalThis, "rk", { value: rk, writable: false, configurable: false });
-  defProp(globalThis, "console", { value: freeze({ log: log }), writable: false, configurable: false });
-})();`;
-
-// Same rule as importRe in runtime.go: import() reaches the qjs:std/os/bjson modules linked into this build.
-const IMPORT_RE = /\bimport\b/;
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const LINE_RE = /script\.js:(\d+)/;
+const MEMORY_BYTES = 16 * 1024 * 1024; // the form's memory limit (0108 §5); rk_init turns it into JS_SetMemoryLimit
+const DEFAULT_CPU_MS = 100;            // the form's CPU limit per event (0108 §5)
+const RK_OK = 0, RK_UNDEFINED = 1, RK_THREW = 2, RK_INTERRUPTED = 3, RK_OOM = 4;
+const OP_GET = 1, OP_FIND = 2, OP_LOG = 3;
 
 const WASI_ESUCCESS = 0, WASI_EBADF = 8, WASI_ENOSYS = 52;
 
@@ -89,7 +61,10 @@ function wasiStub(name, st) {
 }
 
 function runOnce(req) {
-  const st = { nowNs: BigInt(req.nowMs) * 1000000n, mem: null, logs: [], fixtures: req.fixtures, ex: null, oom: false };
+  const st = {
+    nowNs: BigInt(req.nowMs) * 1000000n, mem: null, logs: [], fixtures: req.fixtures, ex: null,
+    reply: null, start: 0, hostMs: 0, budgetMs: req.cpuMs || DEFAULT_CPU_MS, cut: null, polls: 0,
+  };
   const wasi = {};
   for (const i of WebAssembly.Module.imports(compiled)) {
     if (i.module === "wasi_snapshot_preview1" && i.kind === "function") wasi[i.name] = wasiStub(i.name, st);
@@ -97,127 +72,104 @@ function runOnce(req) {
   const tInst0 = performance.now();
   const inst = new WebAssembly.Instance(compiled, {
     wasi_snapshot_preview1: wasi,
-    env: { jsFunctionProxy: (ctxp, thisv, argc, argv) => proxy(st, ctxp, argc, argv) },
+    env: {
+      // quickjs-ng's interrupt handler: script time = wall time minus time inside host calls (0108 A2).
+      rk_interrupt: () => {
+        st.polls++;
+        if (!st.start) return 0;
+        if (performance.now() - st.start - st.hostMs > st.budgetMs) { st.cut = "cpu"; return 1; }
+        return 0;
+      },
+      rk_host_call: (op, p, n) => hostCall(st, op, p, n),
+      rk_host_take: (dst) => {
+        if (dst) new Uint8Array(st.mem.buffer).set(st.reply, dst >>> 0);
+        st.reply = null;
+      },
+    },
   });
   const ex = inst.exports;
   st.ex = ex;
   st.mem = ex.memory;
-  const u32 = (n) => n >>> 0;
+  ex._initialize();
+  const outp = ex.rk_init(MEMORY_BYTES, st.nowNs) >>> 0;
+  if (outp === 0) throw new Error("rk_init failed");
+  const timings = { instantiateMs: performance.now() - tInst0 };
 
-  const timings = {};
-  let result;
-  try { result = (() => {
-    const qrt = u32(ex.New_QJS(0, 0, 0, 0));
-    const ctxp = u32(ex.QJS_GetContext(qrt));
-    st.ctxp = ctxp;
-    const proxyFn = ex.QJS_CreateFunctionProxy(ctxp, 0n, 0n, 0n);
-    const global = ex.JS_GetGlobalObject(ctxp);
-    ex.JS_SetPropertyStr(ctxp, global, cString(st, "__rk_host"), proxyFn);
-    const pv = evalJS(st, PRELUDE, "<prelude>");
-    if (ex.QJS_IsException(pv)) throw new Error("prelude threw: " + readException(st).message);
-    timings.instantiateMs = performance.now() - tInst0;
-
-    const tRun0 = performance.now();
-    try {
-      let v = evalJS(st, req.src, "script.js");
-      checkExc(st, v);
-      const argJSON = JSON.stringify(req.doc);
-      const driver = "(function () {\n  const f = globalThis[" + JSON.stringify(req.fn) + "];\n" +
-        "  if (typeof f !== \"function\") throw new TypeError(" + JSON.stringify(req.fn + " is not defined") + ");\n" +
-        "  const r = f(JSON.parse(" + JSON.stringify(argJSON) + "), {});\n" +
-        "  return r === undefined ? undefined : JSON.stringify(r);\n})()";
-      v = evalJS(st, driver, "<driver>");
-      checkExc(st, v);
-      if (ex.QJS_IsUndefined(v)) return null;
-      return goString(st, v);
-    } finally {
-      timings.runMs = performance.now() - tRun0;
-    }
-  })(); } catch (e) { e.logs = st.logs; throw e; }
-  timings.memBytes = st.mem.buffer.byteLength;
-  return { result, logs: st.logs, timings };
-}
-
-function evalJS(st, code, file) {
-  const ex = st.ex;
-  const cp = cString(st, code), fp = cString(st, file);
-  const opts = ex.QJS_CreateEvalOption(cp, 0, 0, fp, 0 | (1 << 3)); // global eval, strict
-  if (opts === 0) throw new Error("out of memory");
-  return ex.QJS_Eval(st.ctxp, opts);
-}
-
-function checkExc(st, v) {
-  if (!st.ex.QJS_IsException(v)) return;
-  const se = readException(st);
-  throw new ScriptError(se.message, se.line);
-}
-
-function readException(st) {
-  const ex = st.ex;
-  const exc = ex.JS_GetException(st.ctxp);
-  const prop = (name) => {
-    const v = ex.JS_GetPropertyStr(st.ctxp, exc, cString(st, name));
-    if (ex.QJS_IsUndefined(v)) return "";
-    return goString(st, v);
-  };
-  let msg = prop("message");
-  if (msg === "") msg = goString(st, exc);
-  let line = 0;
-  const m = LINE_RE.exec(prop("stack"));
-  if (m) line = parseInt(m[1], 10);
-  else if (prop("lineNumber") !== "") line = parseInt(prop("lineNumber"), 10);
-  return { message: msg, line };
-}
-
-function cString(st, s) {
-  const bytes = enc.encode(s);
-  const p = st.ex.malloc(bytes.length + 1) >>> 0;
-  if (p === 0) throw new Error("out of memory");
+  const src = enc.encode(req.src), fn = enc.encode(req.fn), arg = enc.encode(JSON.stringify(req.doc));
+  const n = src.length + fn.length + arg.length + 3;
+  const p = ex.malloc(n) >>> 0;
+  if (p === 0) return { limit: "memory", logs: st.logs, timings };
   const mem = new Uint8Array(st.mem.buffer);
-  mem.set(bytes, p);
-  mem[p + bytes.length] = 0;
-  return p;
-}
+  mem.set(src, p); mem[p + src.length] = 0;
+  mem.set(fn, p + src.length + 1); mem[p + src.length + 1 + fn.length] = 0;
+  mem.set(arg, p + src.length + fn.length + 2); mem[p + n - 1] = 0;
 
-function goString(st, val) {
-  const p = st.ex.QJS_ToCString(st.ctxp, val) >>> 0;
-  if (p === 0) throw new Error("ToCString failed");
-  const packed = new DataView(st.mem.buffer).getBigUint64(p, true);
-  const addr = Number(packed >> 32n), len = Number(packed & 0xffffffffn);
-  return dec.decode(new Uint8Array(st.mem.buffer, addr, len));
-}
-
-// env.jsFunctionProxy: the only real import. argv = [fnId, ctxId, isAsync, promise, op, payload] (JSValues).
-function proxy(st, ctxp, argc, argv) {
-  const reply = (v, e) => {
-    const s = e !== undefined ? JSON.stringify({ e: e }) : JSON.stringify({ v: v === undefined ? null : v });
-    return st.ex.QJS_NewString(ctxp, cString(st, s));
+  const tRun0 = performance.now();
+  st.start = tRun0;
+  let status;
+  try {
+    status = ex.rk_run(p, src.length, fn.length, arg.length);
+  } catch (e) {
+    e.logs = st.logs;
+    throw e; // a trap; not expected from script code
+  } finally {
+    timings.runMs = performance.now() - tRun0;
+    timings.polls = st.polls;
+  }
+  timings.memBytes = st.mem.buffer.byteLength;
+  const out = (i) => {
+    const dv = new DataView(st.mem.buffer);
+    const a = dv.getUint32(outp + 8 * i, true), len = dv.getUint32(outp + 8 * i + 4, true);
+    return len ? dec.decode(new Uint8Array(st.mem.buffer, a, len)) : "";
   };
-  if (argc < 6) return reply(null, "bad host call");
-  const arg = (i) => goString(st, new DataView(st.mem.buffer).getBigUint64(argv + 8 * i, true));
-  const op = arg(4);
-  let args;
-  try { args = JSON.parse(arg(5)); } catch (e) { return reply(null, "bad host call payload: " + e.message); }
-  const str = (i) => (i < args.length && typeof args[i] === "string" ? args[i] : "");
-  switch (op) {
-    case "get": {
-      const key = str(0) + "/" + str(1);
-      if (Object.prototype.hasOwnProperty.call(st.fixtures.get, key)) return reply(st.fixtures.get[key]);
-      return reply(null, str(0) + " \"" + str(1) + "\" not found");
+  switch (status) {
+    case RK_OK: return { result: out(0), logs: st.logs, timings };
+    case RK_UNDEFINED: return { result: null, logs: st.logs, timings };
+    case RK_INTERRUPTED: return { limit: st.cut || "interrupted", logs: st.logs, timings };
+    case RK_OOM: return { limit: "memory", logs: st.logs, timings };
+    case RK_THREW: {
+      const m = LINE_RE.exec(out(1));
+      const line = m ? parseInt(m[1], 10) : new DataView(st.mem.buffer).getInt32(outp + 16, true);
+      const e = new ScriptError(out(0), line);
+      e.logs = st.logs;
+      throw e;
     }
-    case "find": {
-      const key = str(0) + "|" + str(1);
-      if (!Object.prototype.hasOwnProperty.call(st.fixtures.find, key)) return reply(null, "no fixture for find " + str(0) + " \"" + str(1) + "\"");
-      let rows = st.fixtures.find[key];
-      const limit = typeof args[2] === "number" ? args[2] : 0;
-      if (limit > 0 && limit < rows.length) rows = rows.slice(0, limit);
-      return reply(rows);
+    default: throw new Error("rk_run: internal status " + status);
+  }
+}
+
+// env.rk_host_call: payload is the JSON array of the call's arguments. The reply waits in st.reply until the glue has
+// allocated room and calls rk_host_take. Returns n >= 0 for a JSON reply of n bytes, -n for an error message.
+function hostCall(st, op, p, n) {
+  const t0 = performance.now();
+  try {
+    const reply = (v) => { st.reply = enc.encode(JSON.stringify(v === undefined ? null : v)); return st.reply.length; };
+    const fail = (msg) => { st.reply = enc.encode(msg); return -st.reply.length; };
+    let args;
+    try { args = JSON.parse(dec.decode(new Uint8Array(st.mem.buffer, p >>> 0, n >>> 0))); } catch (e) { return fail("bad host call payload: " + e.message); }
+    const str = (i) => (i < args.length && typeof args[i] === "string" ? args[i] : "");
+    switch (op) {
+      case OP_GET: {
+        const key = str(0) + "/" + str(1);
+        if (Object.prototype.hasOwnProperty.call(st.fixtures.get, key)) return reply(st.fixtures.get[key]);
+        return fail(str(0) + " \"" + str(1) + "\" not found");
+      }
+      case OP_FIND: {
+        const key = str(0) + "|" + str(1);
+        if (!Object.prototype.hasOwnProperty.call(st.fixtures.find, key)) return fail("no fixture for find " + str(0) + " \"" + str(1) + "\"");
+        let rows = st.fixtures.find[key];
+        const limit = typeof args[2] === "number" ? args[2] : 0;
+        if (limit > 0 && limit < rows.length) rows = rows.slice(0, limit);
+        return reply(rows);
+      }
+      case OP_LOG:
+        st.logs.push(str(0));
+        return reply(null);
+      default:
+        return fail("unknown host call " + op);
     }
-    case "log":
-      st.logs.push(str(0));
-      return reply(null);
-    default:
-      return reply(null, "unknown host call \"" + op + "\"");
+  } finally {
+    st.hostMs += performance.now() - t0;
   }
 }
 
@@ -227,10 +179,10 @@ function run(req) {
   try {
     if (!IDENT_RE.test(req.fn)) throw new Error("bad function name " + JSON.stringify(req.fn));
     if (req.src.indexOf("\0") >= 0) throw new ScriptError("source contains a NUL byte");
-    const im = IMPORT_RE.exec(req.src);
-    if (im) throw new ScriptError("import is not allowed in scripts", 1 + (req.src.slice(0, im.index).split("\n").length - 1));
     const r = runOnce(req);
-    out.ok = true; out.result = r.result; out.logs = r.logs; out.timings = r.timings;
+    out.logs = r.logs; out.timings = r.timings;
+    if (r.limit) out.error = { kind: "limit", message: r.limit, line: 0 };
+    else { out.ok = true; out.result = r.result; }
   } catch (e) {
     out.error = e instanceof ScriptError
       ? { kind: "script", message: e.message, line: e.line }

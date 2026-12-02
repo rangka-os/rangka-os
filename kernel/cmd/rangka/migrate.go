@@ -94,8 +94,11 @@ func migrateRollback(ctx context.Context, c *common, filesDir string, o store.Ro
 		return fail(err)
 	}
 	defer db.Close()
+	reg, rerr := c.registry()
+	if reg != nil && o.Keep == nil {
+		o.Keep = store.KeepTables(reg) // the detached units' tables are never dropped (contract 0004 §7)
+	}
 	if o.Before == nil {
-		reg, rerr := c.registry()
 		if rerr != nil && server.Production() {
 			fmt.Fprintln(os.Stderr, "rangka: warning: metadata did not load, the backup uses the default files dir:", rerr)
 		}

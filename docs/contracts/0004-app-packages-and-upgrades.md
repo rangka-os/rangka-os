@@ -206,6 +206,13 @@ patch when the selection changes. Its risk is always high, so only the owner app
   `high, "changes installed packages"` for any op on `rangka.lock`.
 - **Package files are read-only.** `roots.file` refuses `apps/<u>/…` and `modules/<u>/…` when `<u>` is a package unit:
   422 `package_read_only`, "Berkas paket hanya-baca; ubah model lewat custom/<model>.rk".
+  - The guard uses the units the **live** lock pins, at propose and at apply, so a change set can never drop or detach
+    a package unit and write a directory copy of it in the same step (no fork swap; tested).
+  - The validation sandbox narrows it only for a unit the change set removes from the lock *and* whose files it only
+    deletes (adopt, §10). Revert writes back the exact previous bytes under `stale_base`, so restoring a directory copy
+    an adopt removed is allowed.
+  - Dropping a unit from the lock is `bad_lock` unless it is detached, or a directory copy of it comes back in the same
+    change set (the revert of an adopt).
 
 | Command | `rangka.lock` | `config.rk` |
 | --- | --- | --- |
@@ -389,6 +396,11 @@ no raw SQL; anything else needs an operator.
   version (the same name, the highest version whose `tree` shares the most file hashes), so the owner can move the
   edits into `custom/` overlays first and adopt again.
 - The adopt change set is high risk like any package change set; the CLI stops at `previewed` (§5).
+- Only `.rk` files can be change-set ops, so the copy's other files (README, print templates, `data_steps.rk`) stay,
+  inert, until the operator runs `rangka install --adopt --clean` after the change set is applied. It removes only
+  files byte-equal to the package's own files, inside the unit folder, and keeps everything else. A later rollback of
+  the adopt does not restore what `--clean` removed; the files remain in the package cache's `unit/` folder.
+- Online, the nearest-version search scores cached and bundled versions first and fetches at most the 5 newest others.
 - Rangka Cloud switches a tenant to the shared store once its adopt change set validates clean and is applied.
 
 ### 11. Pooling and request-only mode

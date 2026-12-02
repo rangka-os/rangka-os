@@ -20,6 +20,9 @@ func TestNormalizeIndexURL(t *testing.T) {
 		{"https://github.com:443/rangka-os/rangka-apps/releases/download/index/index.json", pkg.DefaultIndexURL},
 		{"https://Toko.Test:8443/Katalog/index.json", "https://toko.test:8443/Katalog/index.json"},
 		{"http://toko.test:80/index.json", "http://toko.test/index.json"},
+		{"https://github.com./rangka-os/rangka-apps/releases/download/index/index.json", pkg.DefaultIndexURL},
+		{"https://github.com/rangka-os//rangka-apps/releases/download/index/index.json", pkg.DefaultIndexURL},
+		{"https://toko.test/katalog/", "https://toko.test/katalog"},
 	} {
 		got, err := pkg.NormalizeIndexURL(c.in)
 		if err != nil || got != c.want {
@@ -36,6 +39,11 @@ func TestNormalizeIndexURL(t *testing.T) {
 		"https://user:pw@toko.test/index.json",
 		"toko.test/index.json",
 		"",
+		"https://github.com/rangka-os/rangka-apps/releases/download/index/%69ndex.json",
+		"https://github.com/rangka-os/x/../rangka-apps/releases/download/index/index.json",
+		"https://github.com/./rangka-os/rangka-apps/releases/download/index/index.json",
+		"https://toko.test/katalog/..",
+		"https://./index.json",
 	} {
 		if got, err := pkg.NormalizeIndexURL(bad); err == nil {
 			t.Errorf("%q accepted as %q", bad, got)

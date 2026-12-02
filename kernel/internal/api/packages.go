@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"fmt"
@@ -74,12 +75,16 @@ func (s *Server) refreshPackages(w http.ResponseWriter, r *http.Request, c *call
 	if !s.packagesGuard(w, c, true) {
 		return
 	}
+	if err := s.Changes.CanPropose(r.Context(), ChangeActor(c.p)); err != nil { // the ruang coba changes nothing here
+		csFail(w, err)
+		return
+	}
 	idx, err := s.Packages.Refresh(r.Context())
 	if err != nil {
 		csFail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"serial": idx.Serial, "refreshed_at": time.Now().UTC().Format(time.RFC3339)})
+	writeJSON(w, 200, map[string]any{"serial": idx.Serial, "refreshed_at": s.Packages.RefreshedAt().Format(time.RFC3339)})
 }
 
 // POST /api/v1/packages/purge {name, confirm} → 201, the previewed purge change set (owner only).
@@ -136,7 +141,8 @@ func (s *Server) detachedRows(w http.ResponseWriter, r *http.Request, c *caller)
 		writeJSON(w, 200, map[string]any{"data": rows, "total": total})
 		return
 	}
-	// CSV: every row, read a page at a time
+	// CSV: every row, read a page at a time into memory first, so a page that fails is an error answer, never a
+	// truncated 200
 	m := s.Engine.Reg().Models[model]
 	cols := []string{"name"}
 	for _, f := range m.Fields {
@@ -144,16 +150,15 @@ func (s *Server) detachedRows(w http.ResponseWriter, r *http.Request, c *caller)
 			cols = append(cols, f.Name)
 		}
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.csv"`, model))
-	cw := csv.NewWriter(w)
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
 	cw.Write(cols)
 	for {
 		for _, rec := range rows {
 			line := make([]string, len(cols))
 			for i, col := range cols {
 				if v := rec[col]; v != nil {
-					line[i] = fmt.Sprint(v)
+					line[i] = csvSafe(fmt.Sprint(v))
 				}
 			}
 			cw.Write(line)
@@ -163,10 +168,19 @@ func (s *Server) detachedRows(w http.ResponseWriter, r *http.Request, c *caller)
 			break
 		}
 		if rows, _, err = s.Packages.DetachedRows(r.Context(), c.actor, model, limit, offset); err != nil {
-			break
+			csFail(w, err)
+			return
 		}
 	}
 	cw.Flush()
+	if err := cw.Error(); err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.csv"`, model))
+	w.WriteHeader(200)
+	w.Write(buf.Bytes())
 }
 
 // mcpPackages serves MCP rangka_packages: the same answer as GET /api/v1/packages, under the same rule.

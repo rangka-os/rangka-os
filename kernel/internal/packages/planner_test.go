@@ -205,6 +205,14 @@ func (e *env) reload(ctx context.Context) error {
 	return nil
 }
 
+// lenientReload reloads after a test edited site files and fails on errors only.
+func (e *env) lenientReload() {
+	e.t.Helper()
+	if err := e.reload(e.ctx); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) plan(r packages.Request) *changeset.ChangeSet {
 	e.t.Helper()
 	cs, err := e.planner.Plan(e.ctx, owner, r)
@@ -465,6 +473,7 @@ func TestPlanPurge(t *testing.T) {
 	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, map[string]string{"pipeline": "1.0.0", "notes": "1.0.0"},
 		map[string]string{"contacts": "^1.0"})
 	write(t, filepath.Join(e.site, "custom/lead.rk"), "model: lead\nlabels: {title: {id: Nama prospek}}\n")
+	e.lenientReload()
 	_, err := e.planner.Purge(e.ctx, owner, "pipeline", "pipelin")
 	wantRefusal(t, err, 422, "bad_request")
 	_, err = e.planner.Purge(e.ctx, owner, "contacts", "contacts")
@@ -516,5 +525,116 @@ func TestStatus(t *testing.T) {
 	}
 	if st.Index.URL != e.cat.URL() || st.Index.Serial != 1 || st.Index.RefreshedAt.IsZero() || st.Index.RequestOnly {
 		t.Fatalf("index: %+v", st.Index)
+	}
+}
+
+// ---------- fix round 1
+
+// The config.rk patch is pinned to the config.rk it was planned against: a selection change made between plan and
+// apply answers stale_base rather than being merged away.
+func TestPlanConfigStaleBase(t *testing.T) {
+	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, nil, map[string]string{"contacts": "^1.0"})
+	cs := e.plan(packages.Request{Install: []string{"pipeline"}})
+	var cfgOp changeset.Op
+	for _, op := range cs.Ops {
+		if op.Path == "config.rk" {
+			cfgOp = op
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(e.site, "config.rk"))
+	if cfgOp.Base != store.FileHash(string(b)) {
+		t.Fatalf("config.rk op base %q", cfgOp.Base)
+	}
+	write(t, filepath.Join(e.site, "config.rk"), string(b)+"numbering: {contact: 'K-{#####}'}\n")
+	_, err := e.svc.Approve(e.ctx, owner, cs.ID, "")
+	if err == nil {
+		_, err = e.svc.Apply(e.ctx, owner, cs.ID)
+	}
+	var ce *changeset.Error
+	if !errors.As(err, &ce) || ce.Code != "stale_base" {
+		t.Fatalf("want stale_base, got %v", err)
+	}
+}
+
+func TestPlanMixedInstallUninstall(t *testing.T) {
+	e := upgradeEnv(t)
+	_, err := e.planner.Plan(e.ctx, owner, packages.Request{Install: []string{"yanky"}, Uninstall: []string{"pipeline"}})
+	wantRefusal(t, err, 422, "bad_request")
+}
+
+func TestPlanNoConfig(t *testing.T) {
+	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, nil, nil)
+	os.Remove(filepath.Join(e.site, "config.rk"))
+	if err := e.reload(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.planner.Plan(e.ctx, owner, packages.Request{Install: []string{"pipeline"}})
+	wantRefusal(t, err, 422, "catalogue_no_config")
+}
+
+// A purge removes what would turn into errors once the unit is gone: overlays of its models, its app overlay and its
+// numbering keys, so the change set is previewed and approvable. A layout entry that points at its models, or an
+// overlay in a legacy extension (which a change set cannot delete), refuses the plan with the entries to clear.
+func TestPlanPurgeReferences(t *testing.T) {
+	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, map[string]string{"pipeline": "1.0.0", "notes": "1.0.0"},
+		map[string]string{"contacts": "^1.0"})
+	write(t, filepath.Join(e.site, "custom/lead.json"), `{"model": "lead", "labels": {"title": {"id": "Nama prospek"}}}`)
+	write(t, filepath.Join(e.site, "custom/deal.rk"), "model: deal\nlabels: {title: {id: Nama peluang}}\n")
+	write(t, filepath.Join(e.site, "custom/app.pipeline.rk"), "app: pipeline\nmenu_labels:\n  Pipeline: {id: Pipa kami}\n")
+	b, _ := os.ReadFile(filepath.Join(e.site, "config.rk"))
+	write(t, filepath.Join(e.site, "config.rk"), string(b)+"numbering: {lead: 'P-{#####}', contact: 'K-{#####}'}\n")
+	write(t, filepath.Join(e.site, "layouts/utama.rk"), "name: utama\nlabel: {id: Utama}\nshell: top-nav\nnav:\n  top:\n    - {to: 'model:contact', label: {id: Kontak}}\n    - {to: 'model:deal', label: {id: Peluang}}\n  create: [contact, lead]\n")
+	e.lenientReload()
+
+	_, err := e.planner.Purge(e.ctx, owner, "pipeline", "pipeline")
+	var ce *changeset.Error
+	if !errors.As(err, &ce) || ce.Status != 422 || ce.Code != "purge_refused" ||
+		!strings.Contains(ce.Msg, "layouts/utama.rk nav/top/1/to") || !strings.Contains(ce.Msg, "layouts/utama.rk nav/create/1") ||
+		!strings.Contains(ce.Msg, "custom/lead.json") {
+		t.Fatalf("references to clear first: %v", err)
+	}
+	if n, _ := e.svc.List(e.ctx, owner.Org, "", 50); len(n) != 0 {
+		t.Fatalf("a refused purge proposed %d change set(s)", len(n))
+	}
+	write(t, filepath.Join(e.site, "layouts/utama.rk"), "name: utama\nlabel: {id: Utama}\nshell: top-nav\nnav:\n  top:\n    - {to: 'model:contact', label: {id: Kontak}}\n  create: [contact]\n")
+	os.Remove(filepath.Join(e.site, "custom/lead.json"))
+	write(t, filepath.Join(e.site, "custom/lead.rk"), "model: lead\nlabels: {title: {id: Nama prospek}}\n")
+	e.lenientReload()
+
+	cs, err := e.planner.Purge(e.ctx, owner, "pipeline", "pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, op := range cs.Ops {
+		paths = append(paths, op.Op+" "+op.Path)
+		if op.Path == "config.rk" && (len(op.Patch) != 1 || op.Patch[0]["path"] != "/numbering/lead" || op.Base == "") {
+			t.Fatalf("config op: %+v", op)
+		}
+	}
+	want := "replace rangka.lock,delete custom/app.pipeline.rk,delete custom/deal.rk,delete custom/lead.rk,patch config.rk"
+	if strings.Join(paths, ",") != want {
+		t.Fatalf("ops:\n%s\nwant\n%s", strings.Join(paths, ","), want)
+	}
+	if cs.Status != "previewed" {
+		t.Fatalf("status %s: %+v", cs.Status, cs.Validation)
+	}
+	if _, err := e.svc.Approve(e.ctx, owner, cs.ID, ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+}
+
+// The service's cheap refusals come before any fetch: a read-only person's plan of an uncached version makes no
+// request and leaves nothing in the cache.
+func TestPlanRefusedBeforeFetch(t *testing.T) {
+	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, nil, map[string]string{"contacts": "^1.0"})
+	e.svc.ReadOnly = func(string) string { return "Melewati batas orang di paket" }
+	before := e.cat.Requests()
+	_, err := e.planner.Plan(e.ctx, owner, packages.Request{Install: []string{"pipeline"}})
+	wantRefusal(t, err, 403, "plan_read_only")
+	_, err = e.planner.Purge(e.ctx, owner, "x", "x")
+	wantRefusal(t, err, 403, "plan_read_only")
+	if n := e.cat.Requests() - before; n != 0 {
+		t.Fatalf("a refused plan made %d request(s)", n)
 	}
 }

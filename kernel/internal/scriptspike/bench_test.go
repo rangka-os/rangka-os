@@ -194,7 +194,21 @@ func BenchmarkConcurrent50(b *testing.B) {
 
 const conc = 50
 
-func concurrent50(b *testing.B, cpu time.Duration) {
+// BenchmarkConcurrent50Bounded is BenchmarkConcurrent50 with the 0108 A4 proposal: at
+// most GOMAXPROCS runs in flight, a run waits for a slot before its CPU clock starts, and
+// latency is measured from the call, so it includes the wait.
+func BenchmarkConcurrent50Bounded(b *testing.B) {
+	for _, lim := range []time.Duration{200 * time.Millisecond, 5 * time.Second} {
+		b.Run("cpuLimit="+lim.String(), func(b *testing.B) {
+			sem := make(chan struct{}, runtime.GOMAXPROCS(0))
+			concurrent50With(b, lim, sem)
+		})
+	}
+}
+
+func concurrent50(b *testing.B, cpu time.Duration) { concurrent50With(b, cpu, nil) }
+
+func concurrent50With(b *testing.B, cpu time.Duration, sem chan struct{}) {
 	r := rt(b)
 	ctx := context.Background()
 	h := fixtureHost()
@@ -216,7 +230,14 @@ func concurrent50(b *testing.B, cpu time.Duration) {
 			e := 0
 			for i := 0; i < n; i++ {
 				t0 := time.Now()
-				if _, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, Limits{CPU: cpu, MemoryMB: 16}); err != nil {
+				if sem != nil {
+					sem <- struct{}{}
+				}
+				_, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, Limits{CPU: cpu, MemoryMB: 16})
+				if sem != nil {
+					<-sem
+				}
+				if err != nil {
 					e++
 					continue
 				}
@@ -237,8 +258,20 @@ func concurrent50(b *testing.B, cpu time.Duration) {
 // ones finished, and measures latency from the scheduled arrival time (no
 // coordinated omission). Concurrency is whatever the rate and service time make it.
 func BenchmarkOpenLoop(b *testing.B) {
-	for _, rate := range []int{200, 400, 700} {
-		b.Run(fmt.Sprintf("rate=%d/s", rate), func(b *testing.B) {
+	for _, tc := range []struct {
+		rate    int
+		bounded bool
+	}{{200, false}, {400, false}, {700, false}, {200, true}, {400, true}, {700, true}, {1000, true}} {
+		rate := tc.rate
+		name := fmt.Sprintf("rate=%d/s", rate)
+		if tc.bounded {
+			name += "/bounded"
+		}
+		b.Run(name, func(b *testing.B) {
+			var sem chan struct{}
+			if tc.bounded {
+				sem = make(chan struct{}, runtime.GOMAXPROCS(0))
+			}
 			r := rt(b)
 			ctx := context.Background()
 			h := fixtureHost()
@@ -261,6 +294,10 @@ func BenchmarkOpenLoop(b *testing.B) {
 				mu.Unlock()
 				go func() {
 					defer wg.Done()
+					if sem != nil {
+						sem <- struct{}{}
+						defer func() { <-sem }()
+					}
 					_, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, Limits{CPU: 5 * time.Second, MemoryMB: 16})
 					d := time.Since(at)
 					mu.Lock()

@@ -21,6 +21,7 @@ WASI_SDK_TAG=wasi-sdk-34                               # released 2026-08-25, Ap
 WASI_SDK_ASSET=wasi-sdk-34.0-x86_64-linux.tar.gz
 WASI_SDK_SHA256=b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
 STACK_SIZE=393216                                      # must match RK_STACK_SIZE in rk_glue.c; JS limit = this - 128 KiB
+INITIAL_MEMORY=1048576                                 # covers rk_init and a typical run, so wazero never grows (and copies) memory for one
 # -----------------------------------------------------------------------------------------
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,7 +78,7 @@ cp "$HERE/rk_glue.c" "$SRC/rk_glue.c"
   -I "$SRC" \
   "$SRC/rk_glue.c" "$SRC/libregexp.c" "$SRC/libunicode.c" "$SRC/dtoa.c" \
   -mexec-model=reactor \
-  -Wl,--stack-first -Wl,-z,stack-size="$STACK_SIZE" \
+  -Wl,--stack-first -Wl,-z,stack-size="$STACK_SIZE" -Wl,--initial-memory="$INITIAL_MEMORY" \
   -Wl,--export=malloc -Wl,--export=free \
   -Wl,--strip-all \
   -lwasi-emulated-process-clocks -lwasi-emulated-signal \

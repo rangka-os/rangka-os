@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/bundle"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
 
 // DefaultIndexURL is the official index: a rolling GitHub Release named "index" in rangka-os/rangka-apps (§2).
@@ -155,15 +157,71 @@ func (idx *Index) Find(name, version string) (kind string, v *IndexVersion) {
 }
 
 // IndexURLFor is where the index comes from: RANGKA_PACKAGE_INDEX, else system.rk packages.index, else
-// DefaultIndexURL.
-func IndexURLFor(systemIndex string) string {
-	if u := os.Getenv("RANGKA_PACKAGE_INDEX"); u != "" {
-		return u
+// DefaultIndexURL, normalised (NormalizeIndexURL). A URL that does not normalise is an error naming its source.
+func IndexURLFor(systemIndex string) (string, error) {
+	raw, from := DefaultIndexURL, ""
+	if u := strings.TrimSpace(os.Getenv("RANGKA_PACKAGE_INDEX")); u != "" {
+		raw, from = u, "RANGKA_PACKAGE_INDEX"
+	} else if u := strings.TrimSpace(systemIndex); u != "" {
+		raw, from = u, "system.rk packages.index"
 	}
-	if systemIndex != "" {
-		return systemIndex
+	n, err := NormalizeIndexURL(raw)
+	if err != nil {
+		return "", errf(CodeFetch, from, "%v", err)
 	}
-	return DefaultIndexURL
+	return n, nil
+}
+
+// SiteIndexURL is IndexURLFor with system.rk packages.index read from siteDir.
+func SiteIndexURL(siteDir string) (string, error) {
+	sys := ""
+	if siteDir != "" {
+		if fn := rk.Find(siteDir, "system"); fn != "" {
+			d, err := rk.Load(fn)
+			if err != nil {
+				return "", fmt.Errorf("system.rk tidak terbaca: %w", err)
+			}
+			sys = meta.Str(meta.AsMap(meta.AsMap(d.Data)["packages"]), "index")
+		}
+	}
+	return IndexURLFor(sys)
+}
+
+// NormalizeIndexURL gives an index URL one spelling, so the official index cannot be named in a way that escapes its
+// serial floor or gets a second state folder: surrounding space trimmed, scheme and host lower-cased, the default port
+// dropped. A query, a fragment (even an empty one), user info, a missing host or a scheme other than https or http is
+// refused: an index is a plain file URL, and Refresh downloads https only.
+func NormalizeIndexURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || raw == "" {
+		return "", fmt.Errorf("alamat indeks paket tidak sah: %q", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch {
+	case scheme != "https" && scheme != "http":
+		return "", fmt.Errorf("alamat indeks paket harus https: %q", raw)
+	case u.Host == "" || u.Opaque != "":
+		return "", fmt.Errorf("alamat indeks paket tanpa host: %q", raw)
+	case u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "?"):
+		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat ?query: %q", raw)
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat #fragmen: %q", raw)
+	case u.User != nil:
+		return "", fmt.Errorf("alamat indeks paket tidak boleh memuat nama pengguna atau sandi")
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") { // IPv6 literal
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	out := url.URL{Scheme: scheme, Host: host, Path: u.Path, RawPath: u.RawPath}
+	return out.String(), nil
 }
 
 // bundled returns the bundled .rkpkg files, index.json and index.sig; tests replace it.
@@ -194,16 +252,24 @@ func (s *Sources) cache() *Cache {
 
 func (s *Sources) offline() bool { return s.Offline || s.RequestOnly }
 
-// url is the effective index URL: IndexURL, else DefaultIndexURL.
+// url is the effective index URL: IndexURL, else DefaultIndexURL, normalised. A URL that does not normalise is
+// returned as given (it is never the official one); Refresh refuses it.
 func (s *Sources) url() string {
-	if s.IndexURL != "" {
-		return s.IndexURL
+	raw := s.IndexURL
+	if raw == "" {
+		raw = DefaultIndexURL
 	}
-	return DefaultIndexURL
+	if n, err := NormalizeIndexURL(raw); err == nil {
+		return n
+	}
+	return raw
 }
 
 // official reports whether the effective URL is the official index, the only one the bundled index belongs to.
-func (s *Sources) official() bool { return s.url() == officialIndexURL }
+func (s *Sources) official() bool {
+	off, err := NormalizeIndexURL(officialIndexURL)
+	return err == nil && s.url() == off
+}
 
 // IndexDir is <cache>/index/<sha12 of the index URL>: each index URL keeps its own cached index and serial, so a
 // private catalogue (system.rk packages.index) and the official index never share a floor.
@@ -307,7 +373,14 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	if s.Cache == nil {
 		return nil, errors.New("pkg: Sources tanpa cache")
 	}
-	iu := s.url()
+	iu := s.IndexURL
+	if iu == "" {
+		iu = DefaultIndexURL
+	}
+	iu, err := NormalizeIndexURL(iu)
+	if err != nil {
+		return nil, errf(CodeFetch, "", "%v", err)
+	}
 	body, err := s.get(ctx, iu, MaxIndex)
 	if err != nil {
 		return nil, err
@@ -452,28 +525,36 @@ func (s *Sources) Ensure(ctx context.Context, name, version string) (*Manifest, 
 	if err != nil {
 		return nil, LockUnit{}, err
 	}
+	kind, entry := idx.Find(name, version)
 	bfiles, _, _ := bundled()
 	barchive, inBundle := bfiles[name+"-"+version+".rkpkg"]
+	// The bundle's entry: the bundled index (which describes the bundled archives), else the current one.
+	bkind, bentry := kind, entry
+	if inBundle {
+		if bidx, err := s.bundledIndex(); err == nil {
+			if k, e := bidx.Find(name, version); e != nil {
+				bkind, bentry = k, e
+			}
+		}
+	}
+	// The bundle carries official builds. Under a private catalogue a bundled name@version stands in only when its tree
+	// is the private entry's tree; otherwise the private catalogue's own archive is the one meant.
+	if inBundle && !s.official() && (entry == nil || bentry == nil || bentry.Tree != entry.Tree) {
+		inBundle = false
+	}
 	source := SourceIndex
 	if inBundle {
 		source = SourceBundled
 	}
 
 	// 1. The cache.
-	kind, entry := idx.Find(name, version)
 	m, key, cacheErr := s.fromCache(name, version, kind, entry)
 	if cacheErr == nil {
 		return m, LockUnit{Kind: m.Kind, Version: version, Tree: m.Tree, Manifest: m.Digest, Source: source, Key: key}, nil
 	}
 
-	// 2. The bundle, checked against the bundled index (which describes the bundled archives) or the current one.
+	// 2. The bundle.
 	if inBundle {
-		bkind, bentry := kind, entry
-		if bidx, err := s.bundledIndex(); err == nil {
-			if k, e := bidx.Find(name, version); e != nil {
-				bkind, bentry = k, e
-			}
-		}
 		if bentry != nil {
 			m, u, err := s.put(name, bkind, bentry, barchive, SourceBundled)
 			if err == nil {

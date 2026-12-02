@@ -5,9 +5,10 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
-	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
 
 // packageWarnings reads <site>/rangka.lock for /system/status (contract 0004 §2, §8): the units recorded
@@ -31,7 +32,12 @@ func (c Config) packageWarnings() (unsigned, yanked []string) {
 	if err != nil {
 		return
 	}
-	src := &pkg.Sources{Cache: pkg.NewCache(dir), IndexURL: pkg.IndexURLFor(systemIndex(c.SiteDir)), Offline: true, Extra: keys}
+	iu, err := pkg.SiteIndexURL(c.SiteDir)
+	if err != nil {
+		slog.Warn("package index URL refused for /system/status", "reason", err.Error())
+		return
+	}
+	src := &pkg.Sources{Cache: pkg.NewCache(dir), IndexURL: iu, Offline: true, Extra: keys}
 	idx, err := src.Index()
 	if err != nil {
 		slog.Warn("package index unreadable for /system/status", "reason", err.Error())
@@ -57,15 +63,18 @@ func unsignedUnits(l *pkg.Lock) []string {
 	return out
 }
 
-// systemIndex is system.rk packages.index, or "".
-func systemIndex(site string) string {
-	fn := rk.Find(site, "system")
-	if fn == "" {
-		return ""
+// packagePlanner is the one Planner REST, MCP and the Console go through (contract 0004 §5). Request-only plans
+// from the cache and the bundle only, and refuses refresh and fetch (§11). The index URL is read on every call
+// (RANGKA_PACKAGE_INDEX, else system.rk packages.index, else the official index, normalised), so a change set that
+// edits system.rk takes effect without a restart. Nil without a site.
+func (c Config) packagePlanner(changes *changeset.Service, reg func() *meta.Registry) *packages.Planner {
+	dir := c.PackagesDir
+	if dir == "" && c.SiteDir != "" {
+		dir = pkg.DefaultDir(c.SiteDir)
 	}
-	d, err := rk.Load(fn)
-	if err != nil {
-		return ""
+	if dir == "" || c.SiteDir == "" {
+		return nil
 	}
-	return meta.Str(meta.AsMap(meta.AsMap(d.Data)["packages"]), "index")
+	return &packages.Planner{Changes: changes, Sources: &pkg.Sources{Cache: pkg.NewCache(dir), Offline: c.RequestOnly, RequestOnly: c.RequestOnly},
+		Schemas: c.Schemas, SiteDir: c.SiteDir, Kernel: c.Version, RequestOnly: c.RequestOnly, Reg: reg}
 }

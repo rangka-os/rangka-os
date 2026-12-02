@@ -63,7 +63,7 @@ func unitFor(c *Cache, name string, u LockUnit, o UnitsOpts) (meta.PackageUnit, 
 		Name: name, Kind: m.Kind, Version: m.Version, Tree: m.Tree,
 		Dir:    filepath.Join(c.UnitDir(name, u.Version, u.Tree), "unit"),
 		Source: u.Source, Key: key,
-		DataSteps: m.DataSteps, Hooks: m.Hooks, Rangka: m.Rangka,
+		DataSteps: m.DataSteps, Hooks: m.Hooks, Rangka: m.Rangka, Changelog: m.Changelog,
 	}, nil
 }
 

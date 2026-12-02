@@ -70,6 +70,8 @@ type Preview struct {
 	// LockedFlows lists installed company flows that write a field this change newly locks for some roles
 	// (read_only_for/hidden_for; audit flow-locked F4). The change is at least medium.
 	LockedFlows []LockedFlowWrite `json:"locked_flows,omitempty"`
+	// Packages is the upgrade plan of a change set that writes rangka.lock (contract 0004 §6); nil otherwise.
+	Packages *PackagesDiff `json:"packages,omitempty"`
 }
 
 // Requirement is one auth field a newly installed connector still needs.
@@ -181,7 +183,25 @@ type Service struct {
 	// OnProposed runs after a change set is saved as proposed (contract 0066 as built: kernel.changeset.proposed). It
 	// cannot fail the proposal. Nil = nothing.
 	OnProposed func(ctx context.Context, cs *ChangeSet, a Actor)
-	mu         sync.Mutex
+	// Packages loads a site's rangka.lock and returns the loader's units from the read-only package cache, trusting the
+	// site's system.rk packages.keys (pkg.SitePackages; contract 0004 §3, §4). check calls it on the sandbox's site, so
+	// a change set is validated with the lock and keys it writes. Nil = no packages.
+	Packages PackageUnits
+	// Backup writes a verified archive of the whole installation and returns its path; a purge takes one before it
+	// drops anything (contract 0004 §7). Nil = purge is refused.
+	Backup func(ctx context.Context) (string, error)
+	// RequestOnly is a kernel run with --request-only (contract 0040): purge apply needs an operator.
+	RequestOnly bool
+	// KernelVersion is this kernel's version, checked against each package's rangka range (kernel_too_old); "" or
+	// "dev" meets every range.
+	KernelVersion string
+	// Hooks reports whether this kernel registers a hook (engine.Hooks), checked against each package's manifest
+	// hooks (hook_unavailable). Nil = no check.
+	Hooks func(name string) bool
+	// SiteOwner reports whether the actor owns the whole installation, not only an org: a purge drops tables of every
+	// org (contract 0004 §7). Nil = the owner role decides, as for every other site-level file (contract 0010).
+	SiteOwner func(a Actor) bool
+	mu        sync.Mutex
 }
 
 func (s *Service) now() string {
@@ -204,9 +224,33 @@ func newID() string {
 
 // ---------- paths and files
 
-type roots struct{ apps, site, connectors, modules string }
+type roots struct {
+	apps, site, connectors, modules string
+	// pkgs are the units the live registry loads from the package cache: their files are read-only (contract 0004 §5)
+	pkgs map[string]bool
+}
 
-func (s *Service) live() roots { return roots{s.AppsDir, s.SiteDir, s.ConnectorsDir, s.modulesDir()} }
+func (s *Service) live() roots {
+	return roots{apps: s.AppsDir, site: s.SiteDir, connectors: s.ConnectorsDir, modules: s.modulesDir(), pkgs: s.packageNames()}
+}
+
+// packageNames are the units the live registry loaded from the package cache, installed or detached.
+func (s *Service) packageNames() map[string]bool {
+	if s.Reg == nil || s.Reg() == nil {
+		return nil
+	}
+	reg := s.Reg()
+	var out map[string]bool
+	for _, a := range reg.Apps {
+		if reg.IsPackage(a.Name) {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[a.Name] = true
+		}
+	}
+	return out
+}
 
 // modulesDir is ModulesDir, else the modules directory next to the apps directory (created by the first
 // change set that adds a module).
@@ -217,8 +261,12 @@ func (s *Service) modulesDir() string {
 	return filepath.Join(filepath.Dir(filepath.Clean(s.AppsDir)), "modules")
 }
 
-// file maps a change-set path to a file under the roots.
+// file maps a change-set path to a file under the roots. A file of a package unit is refused (package_read_only):
+// it lives in the read-only cache, and the company changes its models through custom/<model>.rk.
 func (r roots) file(p string) (string, error) {
+	if err := r.readOnly(p); err != nil {
+		return "", err
+	}
 	switch {
 	case strings.HasPrefix(p, "apps/"):
 		return filepath.Join(r.apps, filepath.FromSlash(strings.TrimPrefix(p, "apps/"))), nil
@@ -247,6 +295,23 @@ func (r roots) file(p string) (string, error) {
 		return "", fmt.Errorf("no site directory configured for %s", p)
 	}
 	return filepath.Join(r.site, filepath.FromSlash(p)), nil
+}
+
+// readOnly refuses a path under apps/<u>/ or modules/<u>/ when <u> is a package unit.
+func (r roots) readOnly(p string) error {
+	if !unitPath(p) || len(r.pkgs) == 0 {
+		return nil
+	}
+	parts := strings.SplitN(p, "/", 3)
+	if len(parts) < 2 || !r.pkgs[parts[1]] {
+		return nil
+	}
+	model := "<model>"
+	if len(parts) == 3 && strings.HasPrefix(parts[2], "models/") {
+		model = strings.TrimSuffix(pathBase(parts[2]), ".rk")
+	}
+	return &Error{422, "package_read_only", "Berkas paket hanya-baca; ubah model lewat custom/" + model + ".rk (" + p + " milik paket " + parts[1] + ").",
+		map[string]any{"path": p, "unit": parts[1]}}
 }
 
 func fileExists(p string) bool {
@@ -363,6 +428,9 @@ func (r roots) result(ops []Op) (map[string]*string, error) {
 		}
 		switch op.Op {
 		case "create":
+			if cur != nil && op.Path == LockPath { // another package change set wrote the lock first
+				return nil, staleBase(op.Path)
+			}
 			if cur != nil {
 				return nil, fmt.Errorf("op %d: %s already exists; use replace or patch", i, op.Path)
 			}
@@ -428,7 +496,9 @@ func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
 		return roots{}, nil, nil, err
 	}
 	cleanup := func() { os.RemoveAll(dir) }
-	r := roots{apps: filepath.Join(dir, "apps")}
+	// the package cache is not copied: the sandbox's lock names units in the read-only cache, and a sandbox op can no
+	// more write into a package unit than a live one
+	r := roots{apps: filepath.Join(dir, "apps"), pkgs: s.packageNames()}
 	if err := copyDir(s.AppsDir, r.apps); err != nil {
 		cleanup()
 		return roots{}, nil, nil, err

@@ -524,13 +524,23 @@ func purgeTables(ctx context.Context, tx pg.Querier, models []string) (dropped [
 	return dropped, nil
 }
 
-// PurgeUnit drops the tables of a detached unit's models (contract 0004 §7, step 4) and writes the audit row
-// package.purged, in one transaction. It refuses (ErrPurgeRefused) unless the unit is detached and no installed model
-// links to one of its models. The backup before it is the caller's (Task 7's apply); this is the primitive.
-func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor string) ([]string, error) {
+// PurgeRefusal is why a unit cannot be purged; errors.Is(err, ErrPurgeRefused) holds. Links lists the installed
+// fields that point at the unit's models (model.field → target), sorted; empty when the refusal is another one.
+type PurgeRefusal struct {
+	Unit, Reason string
+	Links        []string
+}
+
+func (e *PurgeRefusal) Error() string { return e.Reason + ": " + ErrPurgeRefused.Error() }
+
+func (e *PurgeRefusal) Unwrap() error { return ErrPurgeRefused }
+
+// PurgeCheck refuses (*PurgeRefusal) a purge of unit unless it is detached in reg, none of its models is also an
+// installed model or table, and no installed model links to one of them. PurgeUnit runs it again before it drops.
+func PurgeCheck(reg *meta.Registry, unit string) ([]string, error) {
 	a := reg.App[unit]
 	if a == nil || !a.Detached {
-		return nil, fmt.Errorf("%s is not a detached unit: %w", unit, ErrPurgeRefused)
+		return nil, &PurgeRefusal{Unit: unit, Reason: unit + " is not a detached unit"}
 	}
 	models := slices.Clone(a.Models)
 	sort.Strings(models)
@@ -548,7 +558,7 @@ func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor
 		}
 	}
 	if len(shared) > 0 {
-		return nil, fmt.Errorf("%s shares model(s) %s with the installed site, whose tables a purge would drop: %w", unit, strings.Join(shared, ", "), ErrPurgeRefused)
+		return nil, &PurgeRefusal{Unit: unit, Reason: fmt.Sprintf("%s shares model(s) %s with the installed site, whose tables a purge would drop", unit, strings.Join(shared, ", "))}
 	}
 	var links []string
 	for _, m := range reg.InstalledModels() {
@@ -563,8 +573,22 @@ func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor
 	}
 	if len(links) > 0 {
 		sort.Strings(links)
-		return nil, fmt.Errorf("installed models link to %s: %s: %w", unit, strings.Join(links, ", "), ErrPurgeRefused)
+		return nil, &PurgeRefusal{Unit: unit, Reason: fmt.Sprintf("installed models link to %s: %s", unit, strings.Join(links, ", ")), Links: links}
 	}
+	return models, nil
+}
+
+// PurgeUnit drops the tables of a detached unit's models (contract 0004 §7, step 4), deletes the kernel rows keyed by
+// those models (attachments, approvals, portal links: modelKeyed) and writes the audit row package.purged, in one
+// transaction. It refuses (PurgeCheck) unless the unit is detached and no installed model links to one of its models.
+// The backup before it is the caller's (the change-set apply); this is the primitive. Attachment blobs stay in the
+// files dir: rows of other models may share a blob, and the backup holds them.
+func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor string) ([]string, error) {
+	models, err := PurgeCheck(reg, unit)
+	if err != nil {
+		return nil, err
+	}
+	a := reg.App[unit]
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -574,9 +598,84 @@ func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor
 	if err != nil {
 		return nil, err
 	}
+	rows := map[string]int64{}
+	for _, t := range modelKeyed {
+		r, err := tx.Exec(ctx, "delete from "+pg.QuoteIdent(t)+" where model = any($1)", pg.Array(models))
+		if err != nil {
+			return nil, fmt.Errorf("purge %s rows: %w", t, err)
+		}
+		rows[t] = r.RowsAffected()
+	}
 	if err := Audit(ctx, tx, "", actor, "package.purged", unit, fmt.Sprintf("dropped %d table(s) of detached unit %s", len(dropped), unit),
-		map[string]any{"unit": unit, "version": a.Version, "models": models, "tables": dropped}); err != nil {
+		map[string]any{"unit": unit, "version": a.Version, "models": models, "tables": dropped, "kernel_rows": rows}); err != nil {
 		return nil, err
 	}
 	return dropped, tx.Commit(ctx)
+}
+
+// ReverseDataSteps undoes the recorded data steps of unit that a version above version introduced (since > version),
+// newest first, and forgets them in rk_package_steps, in one transaction, so a later upgrade runs them again
+// (contract 0004 §5: a package revert). reg is the registry that still has the newer version, whose manifest says
+// when each step came. A reverse that would drop a kept table (keep, KeepTables) is refused. It returns the reversed
+// step ids.
+func ReverseDataSteps(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, version string, keep map[string]bool) ([]string, error) {
+	a := reg.App[unit]
+	if a == nil || len(a.DataSteps) == 0 {
+		return nil, nil
+	}
+	newer := map[string]meta.DataStep{}
+	var ids []string
+	for _, s := range a.DataSteps {
+		if version == "" || meta.CompareVersions(s.Since, version) > 0 {
+			newer[s.ID] = s
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	r, err := tx.Query(ctx, "select step_id, reverse_sql from rk_package_steps where unit = $1 and step_id = any($2) for update", unit, pg.Array(ids))
+	if err != nil {
+		return nil, fmt.Errorf("package steps: %w", err)
+	}
+	type rec struct {
+		step    meta.DataStep
+		reverse string
+	}
+	var recs []rec
+	for _, row := range r.Rows {
+		recs = append(recs, rec{newer[row[0].(string)], row[1].(string)})
+	}
+	// migrate runs renames (by since, then id), then copies: undo copies first, then renames, each newest first
+	sort.SliceStable(recs, func(i, j int) bool {
+		a, b := recs[i].step, recs[j].step
+		if (a.CopyField != nil) != (b.CopyField != nil) {
+			return a.CopyField != nil
+		}
+		if c := meta.CompareVersions(a.Since, b.Since); c != 0 {
+			return c > 0
+		}
+		return a.ID > b.ID
+	})
+	var done []string
+	for _, x := range recs {
+		if t := dropsKept(x.reverse, keep); t != "" {
+			return nil, fmt.Errorf("reverse of %s/%s would drop %s, which belongs to a detached unit and is kept", unit, x.step.ID, t)
+		}
+		if strings.TrimSpace(x.reverse) != "" {
+			if _, err := tx.Exec(ctx, x.reverse); err != nil {
+				return nil, fmt.Errorf("reverse of %s/%s: %w", unit, x.step.ID, err)
+			}
+		}
+		if _, err := tx.Exec(ctx, "delete from rk_package_steps where unit = $1 and step_id = $2", unit, x.step.ID); err != nil {
+			return nil, err
+		}
+		done = append(done, x.step.ID)
+	}
+	return done, tx.Commit(ctx)
 }

@@ -40,7 +40,7 @@ func TestUbahAddTableIsValidMedium(t *testing.T) {
 			t.Fatalf("%s: changeset.json refuses the ops: %s %s", app, errs[0].PathString(), errs[0].Message)
 		}
 		s := &Service{AppsDir: filepath.Join(canvas, "apps"), SiteDir: filepath.Join(canvas, "site"), ModulesDir: filepath.Join(canvas, "modules"), Schemas: schema.Embedded()}
-		v, _, _, cleanup, err := s.check(&cs)
+		v, _, _, cleanup, _, err := s.check(&cs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,7 @@ func TestUbahAddTableIsValidMedium(t *testing.T) {
 					bad.Ops[i] = op
 				}
 			}
-			v, _, _, cleanup, err = s.check(&bad)
+			v, _, _, cleanup, _, err = s.check(&bad)
 			if err != nil {
 				t.Fatal(err)
 			}

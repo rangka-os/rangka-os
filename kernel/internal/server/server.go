@@ -112,6 +112,18 @@ type Server struct {
 	wg         sync.WaitGroup
 }
 
+// sitePackages loads the units a site's rangka.lock names from this server's package cache, trusting that site's
+// system.rk packages.keys, exactly as LoadRegistry does. The cache is resolved against the configured site, so a
+// change-set sandbox (a copy of the site elsewhere) reads the same read-only cache.
+func (cfg Config) sitePackages(site string) ([]meta.PackageUnit, error) {
+	cache := cfg.PackagesDir
+	if cache == "" && cfg.SiteDir != "" {
+		cache = pkg.DefaultDir(cfg.SiteDir)
+	}
+	units, _, err := pkg.SitePackages(site, cache, cfg.Schemas, pkg.UnitsOpts{AllowUnsigned: cfg.allowUnsigned()})
+	return units, err
+}
+
 // LoadRegistry validates the metadata directories and refuses to continue on errors.
 // Every locked unit is re-verified in the package cache first; a tampered or missing one refuses the start or reload
 // (contract 0004 §4).
@@ -487,6 +499,13 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	e.CallTarget = callTarget
 	s.Changes.Requires = s.API.Secrets.Requires(api.InstalledConnectors)
 	s.Changes.HostUnavailable = s.API.HostUnavailable
+	// contract 0004: package change sets load the sandbox's lock from this cache, re-check hooks and the kernel range
+	// on apply, and back up before a purge
+	s.Changes.Packages = cfg.sitePackages
+	s.Changes.RequestOnly = cfg.RequestOnly
+	s.Changes.KernelVersion = cfg.Version
+	s.Changes.Hooks = func(name string) bool { _, ok := e.Hooks[name]; return ok }
+	s.Changes.Backup = PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg()) }, BackupDir(cfg.SiteDir))
 	if len(hostConns) > 0 {
 		for _, n := range s.API.HostConnectorList() {
 			if c := reg.Connectors[n]; c == nil || meta.ProvidedBy(meta.AsMap(c.Data)) != "host" {

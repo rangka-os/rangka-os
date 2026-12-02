@@ -19,6 +19,10 @@ type Item struct {
 	Where   string `json:"path"`  // path inside the document, or (syntax)/(root)
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Unit and Change name the package change an upgrade conflict comes from (contract 0004 §6.1): the unit and
+	// "<from>→<to>". The validators never set them.
+	Unit   string `json:"unit,omitempty"`
+	Change string `json:"change,omitempty"`
 }
 
 // Report collects problems. Items reproduce rangka_validate.py; Extra holds the kernel's additional checks
@@ -69,7 +73,7 @@ func (r *Report) rel(path string) string {
 }
 
 func (r *Report) addAt(level, path string, line, col int, where, code, msg string, extra bool) {
-	it := Item{level, r.rel(path), fmt.Sprintf("%d:%d", line, col), where, code, msg}
+	it := Item{Level: level, File: r.rel(path), Pos: fmt.Sprintf("%d:%d", line, col), Where: where, Code: code, Message: msg}
 	if extra {
 		r.Extra = append(r.Extra, it)
 	} else {
@@ -99,7 +103,7 @@ func (r *Report) addTo(level, path, where, code, msg string, extra bool) {
 		}
 		pos = d.Where(parts...)
 	}
-	it := Item{level, r.rel(path), pos, where, code, msg}
+	it := Item{Level: level, File: r.rel(path), Pos: pos, Where: where, Code: code, Message: msg}
 	if extra {
 		r.Extra = append(r.Extra, it)
 	} else {

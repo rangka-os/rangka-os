@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -379,20 +378,26 @@ func relItems(items []meta.Item, r roots) []meta.Item {
 	return out
 }
 
-// check validates the change set's result on a sandbox copy.
-func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func(), error) {
+// check validates the change set's result on a sandbox copy. The sandbox's packages are loaded the way the server's
+// LoadRegistry loads them (Service.Packages: the sandbox's lock and system.rk keys, the read-only cache); a lock that
+// does not load is the only error. It also returns those units.
+func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func(), []meta.PackageUnit, error) {
 	r, cleanup, files, err := s.sandbox(cs.Ops)
 	if err != nil {
 		if e, ok := err.(*Error); ok && e.Code == "stale_base" {
-			return nil, nil, roots{}, nil, e
+			return nil, nil, roots{}, nil, nil, e
 		}
 		if e, ok := err.(*Error); ok {
 			v := &Validation{Errors: []meta.Item{{Level: "error", File: "", Pos: "1:1", Where: "ops", Code: e.Code, Message: e.Msg}}, Warnings: []meta.Item{}}
-			return v, nil, roots{}, func() {}, nil
+			return v, nil, roots{}, func() {}, nil, nil
 		}
-		return nil, nil, roots{}, nil, err
+		return nil, nil, roots{}, nil, nil, err
 	}
-	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: r.apps, SiteDir: r.site, ModulesDir: r.modules, ConnectorsDir: r.connectors}, nil, s.Schemas)
+	units, bad := s.loadPackages(r.site)
+	if bad != nil {
+		return &Validation{Errors: []meta.Item{*bad}, Warnings: []meta.Item{}}, nil, r, cleanup, nil, nil
+	}
+	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: r.apps, SiteDir: r.site, ModulesDir: r.modules, ConnectorsDir: r.connectors, Packages: units}, nil, s.Schemas)
 	v := &Validation{Errors: []meta.Item{}, Warnings: []meta.Item{}}
 	for _, it := range relItems(rep.All(), r) {
 		if it.Level == "error" {
@@ -403,7 +408,8 @@ func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func
 	}
 	v.Errors = append(v.Errors, splitConnectorFlows(files)...)
 	v.Errors = append(v.Errors, s.hostUnavailable(reg)...)
-	return v, reg, r, cleanup, nil
+	v.Errors = append(v.Errors, s.packageItems(units)...)
+	return v, reg, r, cleanup, units, nil
 }
 
 // hostUnavailable reports (connector_host_unavailable) each host connector the change installs that this kernel
@@ -435,7 +441,7 @@ func (s *Service) Validate(ctx context.Context, a Actor, id string) (*ChangeSet,
 	if !in(cs.Status, "proposed", "validated", "invalid", "previewed") {
 		return nil, &Error{409, "bad_status", "a change set that is " + cs.Status + " cannot be validated again", nil}
 	}
-	v, reg, _, cleanup, err := s.check(cs)
+	v, reg, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +475,13 @@ func (s *Service) blockDestructive(ctx context.Context, v *Validation, reg *meta
 	if err != nil {
 		return err
 	}
-	steps, _ := store.PlanSteps(store.Tables(reg), live, time.Now(), false, store.KeepTables(reg))
+	// planned as the reload would run it: after the pending package data steps (contract 0004 §6.4)
+	steps, _, err := s.plannedSteps(ctx, reg, live)
+	if err != nil {
+		v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",
+			Message: "a package data step needs an operator: " + err.Error()})
+		return nil
+	}
 	for _, st := range steps {
 		if st.Destructive {
 			v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",
@@ -514,7 +526,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	if !in(cs.Status, "proposed", "validated", "previewed") {
 		return nil, false, &Error{409, "bad_status", "a change set that is " + cs.Status + " cannot be previewed", nil}
 	}
-	v, reg, _, cleanup, err := s.check(cs)
+	v, reg, r, cleanup, units, err := s.check(cs)
 	if err != nil {
 		return nil, false, err
 	}
@@ -527,6 +539,18 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	after, _ := live0.result(cs.Ops)
 	if len(v.Errors) > 0 {
 		cs.Preview = nil
+		// a package change set shows its plan even when invalid: the conflicts are what the owner fixes (0004 §6.1)
+		if touchesLock(cs.Ops) && s.DB != nil {
+			live, err := store.Introspect(ctx, s.DB)
+			if err != nil {
+				return nil, false, err
+			}
+			p := &Preview{Files: []FileDiff{}, Migrations: []string{}, Affected: map[string]int64{}, Reversible: true}
+			if p.Packages, err = s.packagesDiff(ctx, cs, r, reg, units, v, live, p); err != nil {
+				return nil, false, err
+			}
+			cs.Preview = p
+		}
 		if err := s.transition(ctx, cs, a, "invalid", fmt.Sprintf("%d error(s)", len(v.Errors)), false); err != nil {
 			return nil, false, err
 		}
@@ -540,7 +564,14 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	if err != nil {
 		return nil, false, err
 	}
-	stmts, notes := store.Plan(store.Tables(reg), live)
+	planned, notes, err := s.plannedSteps(ctx, reg, live)
+	if err != nil {
+		return nil, false, err
+	}
+	var stmts []string
+	for _, st := range planned {
+		stmts = append(stmts, st.SQL)
+	}
 	p := &Preview{Migrations: stmts, Affected: map[string]int64{}, Reversible: true, Notes: notes, Files: []FileDiff{}}
 	var paths []string
 	for path := range after {
@@ -590,6 +621,11 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	}
 	if s.Requires != nil && s.Reg != nil {
 		p.Requires = s.Requires(ctx, cs.Org, s.Reg(), reg)
+	}
+	if touchesLock(cs.Ops) {
+		if p.Packages, err = s.packagesDiff(ctx, cs, r, reg, units, v, live, p); err != nil {
+			return nil, false, err
+		}
 	}
 	cs.Preview = p
 	if err := s.transition(ctx, cs, a, "previewed", fmt.Sprintf("%d statement(s)", len(stmts)), false); err != nil {
@@ -763,7 +799,9 @@ func (s *Service) operatorPlan(ctx context.Context, ops []Op) error {
 // (audit cloud-package-plan 9). result then answers stale_base for a features.rk changed since.
 func pinPlans(r roots, ops []Op) {
 	for i, op := range ops {
-		if op.Path != "features.rk" || op.Base != "" {
+		// rangka.lock is pinned the same way: two package plans built from one lock, the second apply answers
+		// stale_base (contract 0004 §3)
+		if (op.Path != "features.rk" && op.Path != LockPath) || op.Base != "" {
 			continue
 		}
 		f, err := r.file(op.Path)
@@ -803,6 +841,9 @@ func (s *Service) Approve(ctx context.Context, a Actor, id, note string) (*Chang
 	}
 	if cs.Risk == "high" && !hasRole(a, "owner") {
 		return nil, &Error{403, "owner_required", "a high-risk change set needs the owner's approval", nil}
+	}
+	if len(s.purgedBy(cs.Ops)) > 0 && !s.siteOwner(a) { // a purge drops tables of every org (contract 0004 §7)
+		return nil, &Error{403, "site_owner_required", "Hapus data paket menghapus tabel untuk seluruh instalasi; hanya pemilik instalasi yang bisa menyetujuinya.", nil}
 	}
 	return cs, s.transition(ctx, cs, a, "approved", note, false)
 }
@@ -860,9 +901,21 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	if err := s.operatorPlan(ctx, cs.Ops); err != nil {
 		return nil, err
 	}
-	v, after, _, cleanup, err := s.check(cs)
+	// a purge (contract 0004 §7) is refused before anything is checked, backed up or dropped
+	purged := s.purgedBy(cs.Ops)
+	if len(purged) > 0 {
+		if err := s.purgeGate(a, purged); err != nil {
+			return nil, err
+		}
+	}
+	v, after, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, err
+	}
+	// apply re-checks the packages it is about to load (contract 0004 §5): the cache, the hooks, the kernel
+	if e := applyRefusal(v); e != nil {
+		cleanup()
+		return nil, e
 	}
 	// the rows of the units the change set removes are counted again now: rows written since the preview, or a
 	// preview from before the kernel kept that risk, would otherwise not raise it (audit changeset-followups 2)
@@ -943,6 +996,21 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 		}
 		prev[p] = c
 	}
+	backupNote := ""
+	if len(purged) > 0 {
+		path, err := s.purge(ctx, cs, a, purged)
+		if err != nil {
+			return nil, err
+		}
+		if cs.Preview == nil {
+			cs.Preview = &Preview{Files: []FileDiff{}, Migrations: []string{}, Affected: map[string]int64{}}
+		}
+		if cs.Preview.Packages == nil {
+			cs.Preview.Packages = &PackagesDiff{}
+		}
+		cs.Preview.Reversible, cs.Preview.Packages.Backup = false, path
+		backupNote = "; data " + strings.Join(purged, ", ") + " dihapus, cadangan: " + path
+	}
 	if err := s.write(live, files); err != nil {
 		s.write(live, prev)
 		return nil, err
@@ -970,6 +1038,7 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	if autoApply && cs.Status != "approved" {
 		note = "applied automatically (config.ai.auto_apply: low_risk)"
 	}
+	note += backupNote
 	if err := s.transition(ctx, cs, a, "applied", note, false); err != nil {
 		// another kernel process moved the change set on (rejected it) while its files were written: the files go
 		// back, so the live metadata matches the row, which does not say applied (audit changeset followup 1; within
@@ -1184,6 +1253,17 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		c, _ := readFile(f)
 		current[p] = c
 	}
+	// a purge dropped tables: only the backup it took brings them back (contract 0004 §7)
+	if prev, ok := cs.previous[LockPath]; ok {
+		if units := purgedUnits(textBytes(prev), textBytes(current[LockPath])); len(units) > 0 {
+			backup := ""
+			if cs.Preview != nil && cs.Preview.Packages != nil {
+				backup = cs.Preview.Packages.Backup
+			}
+			return nil, &Error{409, "purge_irreversible", "Data " + strings.Join(units, ", ") + " sudah dihapus permanen dan tidak bisa dikembalikan lewat change set. " +
+				"Cadangan sebelum penghapusan: " + backup + " (pulihkan dengan rangka restore).", map[string]any{"units": units, "backup": backup}}
+		}
+	}
 	// a file changed since the apply (another change set, the operator's plans): restoring the older text would undo
 	// that change unseen (a lost update), so revert refuses; a change set applied before the hashes were kept is not checked
 	if cs.applied != nil {
@@ -1229,7 +1309,7 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	// apply does, so a unit that holds rows is the owner's to remove (apply-rows audit note 3)
 	if prev, ok := cs.previous["config.rk"]; ok && prev != nil && riskRank[risk] < riskRank["high"] {
 		back := &ChangeSet{Ops: []Op{{Op: "replace", Path: "config.rk", Content: *prev}}, Org: cs.Org, Risk: "low"}
-		v, after, _, cleanup, err := s.check(back)
+		v, after, _, cleanup, _, err := s.check(back)
 		if err != nil {
 			return nil, err
 		}
@@ -1257,6 +1337,11 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	// that records have entered, a docstatus edit taken back under records in that state
 	if err := s.revertWorkflowInUse(ctx, cs); err != nil {
 		return nil, err
+	}
+	if _, ok := cs.previous[LockPath]; ok {
+		if err := s.checkRevert(ctx, cs.previous, current); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.write(live, cs.previous); err != nil {
 		return nil, err
@@ -1289,7 +1374,7 @@ func (s *Service) revertWorkflowInUse(ctx context.Context, cs *ChangeSet) error 
 		}
 	}
 	sort.Slice(back.Ops, func(i, j int) bool { return back.Ops[i].Path < back.Ops[j].Path })
-	v, after, _, cleanup, err := s.check(back)
+	v, after, _, cleanup, _, err := s.check(back)
 	if err != nil {
 		return err
 	}

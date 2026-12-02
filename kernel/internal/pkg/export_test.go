@@ -23,3 +23,14 @@ func SetBundled(f func() (files map[string][]byte, index, sig []byte)) func() {
 	bundled = f
 	return func() { bundled = old }
 }
+
+// Floor is the serial floor Refresh applies for s's index URL.
+func Floor(s *Sources) (int64, error) { return s.floor() }
+
+// SetOfficialIndexURL makes u count as the official index (bundled floor and preference); the returned func restores
+// DefaultIndexURL.
+func SetOfficialIndexURL(u string) func() {
+	old := officialIndexURL
+	officialIndexURL = u
+	return func() { officialIndexURL = old }
+}

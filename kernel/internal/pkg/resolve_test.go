@@ -203,3 +203,22 @@ func TestResolveStrictRanges(t *testing.T) {
 	}
 	picked(t, r2, "contacts", "1.1.0")
 }
+
+// Build metadata is not a pre-release: 1.0.0+b1 is 1.0.0 for ranges and ordering.
+func TestResolveBuildMetadata(t *testing.T) {
+	for _, c := range []struct {
+		v, r string
+		ok   bool
+	}{{"1.0.0+b1", "^1.0", true}, {"1.0.0+b1", ">=1.0.0", true}, {"1.0.0+b1", "1.0.0", true},
+		{"1.0.0-beta+b1", "^1.0", false}, {"1.0.0-beta+b1", "1.0.0-beta+b1", true}} {
+		if got, err := pkg.MatchRange(c.v, c.r); err != nil || got != c.ok {
+			t.Errorf("MatchRange(%s, %s) = %v, %v", c.v, c.r, got, err)
+		}
+	}
+	idx := testIndex(map[string][]ver{"contacts": {{v: "1.0.0"}, {v: "1.1.0+b7"}}})
+	r, err := pkg.Resolve(idx, nil, []pkg.Want{{Name: "contacts", Range: "^1.0"}}, "0.5.0+build.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked(t, r, "contacts", "1.1.0+b7")
+}

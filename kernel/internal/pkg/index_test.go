@@ -147,13 +147,23 @@ func TestParseIndexSignature(t *testing.T) {
 	_, psig := signIndex(t, s, idx, pkg.PackagePrefix)
 	_, err = pkg.ParseIndex(body, psig, nil)
 	wantCode(t, err, pkg.CodeBadSignature)
-	// A range the kernel cannot read, in a signed index, is tampered.
+	// A version whose range the kernel cannot read is skipped (logged); the rest of the index stays usable.
 	bad := *idx
 	bad.Units = map[string]pkg.IndexUnit{"crm": {Kind: "app", Versions: []pkg.IndexVersion{idx.Units["crm"].Versions[0]}}}
 	bad.Units["crm"].Versions[0].Requires = map[string]string{"contacts": "~1.3"}
+	good := idx.Units["crm"].Versions[0]
+	good.Version = "0.3.0"
+	u := bad.Units["crm"]
+	u.Versions = append(u.Versions, good)
+	bad.Units["crm"] = u
 	bb, bs := signIndex(t, s, &bad, pkg.IndexPrefix)
-	_, err = pkg.ParseIndex(bb, bs, nil)
-	wantCode(t, err, pkg.CodeTampered)
+	parsed, err := pkg.ParseIndex(bb, bs, nil)
+	if err != nil {
+		t.Fatalf("an unsupported range must skip its version, not refuse the index: %v", err)
+	}
+	if vs := parsed.Units["crm"].Versions; len(vs) != 1 || vs[0].Version != "0.3.0" {
+		t.Fatalf("versions after skipping: %+v", vs)
+	}
 	// A private catalogue key from system.rk verifies too.
 	k, priv := newKey(t, "site-1")
 	_, err = pkg.ParseIndex(body, sigBy(t, body, "site-1", priv), []pkg.Key{k})
@@ -181,9 +191,13 @@ func TestRefreshSerialReplay(t *testing.T) {
 	if err != nil || idx.Serial != 412 {
 		t.Fatalf("Refresh 412: %v", err)
 	}
-	serial := filepath.Join(src.Cache.Dir, "index", "serial")
+	stateDir := src.IndexDir()
+	if filepath.Dir(stateDir) != filepath.Join(src.Cache.Dir, "index") || len(filepath.Base(stateDir)) != 12 {
+		t.Fatalf("index state dir %s", stateDir)
+	}
+	serial := filepath.Join(stateDir, "serial")
 	// The body and its signature are one file, replaced in one rename.
-	names := dirNames(t, filepath.Join(src.Cache.Dir, "index"))
+	names := dirNames(t, stateDir)
 	if strings.Join(names, ",") != ".lock,current.json,serial" {
 		t.Fatalf("index folder holds %v", names)
 	}
@@ -233,7 +247,7 @@ func TestRefreshSizeCap(t *testing.T) {
 	if !strings.Contains(pe.Msg, "lebih dari") {
 		t.Fatalf("message %q", pe.Msg)
 	}
-	if _, err := os.Stat(filepath.Join(src.Cache.Dir, "index", "serial")); err == nil {
+	if _, err := os.Stat(filepath.Join(src.IndexDir(), "serial")); err == nil {
 		t.Fatal("serial stored for a refused index")
 	}
 }
@@ -441,7 +455,8 @@ func TestRefreshBundledFloor(t *testing.T) {
 	s := pkgtest.Keys(t)
 	noBundle(t)
 	cat := newCatalog(t, s)
-	cat.publish() // serial 412
+	t.Cleanup(pkg.SetOfficialIndexURL(cat.srv.URL + "/index.json")) // the bundled index is this catalogue's
+	cat.publish()                                                   // serial 412
 	src := cat.sources(newCache(t))
 	if _, err := src.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
@@ -464,13 +479,14 @@ func TestIndexCorruptFallsBack(t *testing.T) {
 	p1, a1 := crmPackage(t, s, "0.1.0")
 	noBundle(t)
 	cat := newCatalog(t, s)
+	t.Cleanup(pkg.SetOfficialIndexURL(cat.srv.URL + "/index.json")) // the bundled index is this catalogue's
 	cat.publish()
 	cache := newCache(t)
 	src := cat.sources(cache)
 	if _, err := src.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	cur := filepath.Join(cache.Dir, "index", "current.json")
+	cur := filepath.Join(src.IndexDir(), "current.json")
 	os.Chmod(cur, 0o644)
 	if err := os.WriteFile(cur, []byte(`{"sig": [], "body": "dG9ybg`), 0o644); err != nil {
 		t.Fatal(err)
@@ -570,4 +586,115 @@ func TestEnsureRefreshesOnArchiveChange(t *testing.T) {
 	if cat.hit("/index.json") != 1 || cat.hit("/crm-0.2.0.rkpkg") != 2 {
 		t.Fatalf("hits: index %d, archive %d", cat.hit("/index.json"), cat.hit("/crm-0.2.0.rkpkg"))
 	}
+}
+
+// Serial state is per index URL: a private catalogue is not held to the official bundled serial, and switching
+// back to the official index still is.
+func TestRefreshPrivateCatalogue(t *testing.T) {
+	s := pkgtest.Keys(t)
+	bundleIndex(t, s, pkg.Index{Serial: 500, Units: map[string]pkg.IndexUnit{}}, nil)
+	cat := newCatalog(t, s)
+	cat.idx.Serial = 3
+	cat.publish()
+	cache := newCache(t)
+	priv := cat.sources(cache)
+	if idx, err := priv.Refresh(context.Background()); err != nil || idx.Serial != 3 {
+		t.Fatalf("private catalogue at 3: %v", err)
+	}
+	if idx, err := priv.Index(); err != nil || idx.Serial != 3 {
+		t.Fatalf("Index() of the private catalogue = %v, %v; want its own 3", idx, err)
+	}
+
+	// Switch to the official index (served here by a second catalogue): the bundled 500 is the floor and is
+	// preferred, and the private catalogue's cached index is not used.
+	off := newCatalog(t, s)
+	off.idx.Serial = 412
+	off.publish()
+	t.Cleanup(pkg.SetOfficialIndexURL(off.srv.URL + "/index.json"))
+	official := off.sources(cache)
+	if official.IndexDir() == priv.IndexDir() {
+		t.Fatal("official and private index share state")
+	}
+	if idx, err := official.Index(); err != nil || idx.Serial != 500 {
+		t.Fatalf("Index() of the official URL = %v, %v; want the bundled 500", idx, err)
+	}
+	_, err := official.Refresh(context.Background())
+	wantCode(t, err, pkg.CodeTampered)
+	off.idx.Serial = 501
+	off.publish()
+	if idx, err := official.Refresh(context.Background()); err != nil || idx.Serial != 501 {
+		t.Fatalf("official 501: %v", err)
+	}
+	// The private catalogue still has its own state.
+	if idx, err := priv.Index(); err != nil || idx.Serial != 3 {
+		t.Fatalf("private Index() after official refresh = %v, %v", idx, err)
+	}
+}
+
+// The official floor applies when the effective URL is the official one (tested through the floor helper, since
+// tests never reach github.com).
+func TestOfficialFloor(t *testing.T) {
+	s := pkgtest.Keys(t)
+	bundleIndex(t, s, pkg.Index{Serial: 500, Units: map[string]pkg.IndexUnit{}}, nil)
+	src := &pkg.Sources{Cache: newCache(t), IndexURL: pkg.DefaultIndexURL}
+	if n, err := pkg.Floor(src); err != nil || n != 500 {
+		t.Fatalf("official floor = %d, %v; want 500", n, err)
+	}
+	src.IndexURL = "https://private.test/index.json"
+	if n, err := pkg.Floor(src); err != nil || n != 0 {
+		t.Fatalf("private floor = %d, %v; want 0", n, err)
+	}
+	src.IndexURL = "" // empty means the official URL
+	if n, err := pkg.Floor(src); err != nil || n != 500 {
+		t.Fatalf("empty URL floor = %d, %v; want 500", n, err)
+	}
+}
+
+// A refresh that fails during the retry keeps the original refusal.
+func TestEnsureRetryRefreshFails(t *testing.T) {
+	s := pkgtest.Keys(t)
+	noBundle(t)
+	p, a := crmPackage(t, s, "0.2.0")
+	_, other := crmPackage(t, s, "0.1.0")
+	cat := newCatalog(t, s)
+	cat.add(p, a)
+	cat.publish()
+	src := cat.sources(newCache(t))
+	if _, err := src.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cat.serve("/crm-0.2.0.rkpkg", other)
+	cat.mu.Lock()
+	delete(cat.files, "/index.json")
+	cat.mu.Unlock()
+	_, _, err := src.Ensure(context.Background(), "crm", "0.2.0")
+	wantCode(t, err, pkg.CodeTampered)
+}
+
+// Ranges inside a downloaded package's manifest stay strict.
+func TestEnsureManifestRangeStrict(t *testing.T) {
+	s := pkgtest.Keys(t)
+	noBundle(t)
+	dir := t.TempDir()
+	write(t, dir, "module.rk", "name: crm\nversion: 0.2.0\nrequires: {contacts: ~1.0}\n")
+	f := buildFixture(t, s, dir)
+	if f.m.Requires["contacts"] != "~1.0" {
+		t.Fatalf("requires %v", f.m.Requires)
+	}
+	var b bytes.Buffer
+	if err := pkg.Pack(&b, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.read(t, b.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := newCatalog(t, s)
+	cat.add(p, b.Bytes())
+	u := cat.idx.Units["crm"]
+	u.Versions[0].Requires = map[string]string{"contacts": "^1.0"}
+	cat.idx.Units["crm"] = u
+	cat.publish()
+	_, _, err = cat.sources(newCache(t)).Ensure(context.Background(), "crm", "0.2.0")
+	wantCode(t, err, pkg.CodeTampered)
 }

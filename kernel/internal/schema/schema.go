@@ -128,7 +128,8 @@ func (s *Set) add(name string, b []byte) error {
 	return nil
 }
 
-// Kinds lists the kinds that have a schema.
+// Kinds lists the kinds that have a schema. It also lists data schemas that no .rk file carries: lock
+// (rangka.lock) and rkpkg-manifest (a package's manifest.json), contract 0004.
 func (s *Set) Kinds() []string { return s.kinds }
 
 // Has reports whether kind has a schema.

@@ -384,7 +384,7 @@ func relItems(items []meta.Item, r roots) []meta.Item {
 // LoadRegistry loads them (Service.Packages: the sandbox's lock and system.rk keys, the read-only cache); a lock that
 // does not load is the only error. It also returns those units.
 func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func(), []meta.PackageUnit, error) {
-	r, cleanup, files, err := s.sandbox(cs.Ops)
+	r, cleanup, files, err := s.sandbox(cs.Ops, cs.restore)
 	if err != nil {
 		if e, ok := err.(*Error); ok && e.Code == "stale_base" {
 			return nil, nil, roots{}, nil, nil, e
@@ -1262,8 +1262,9 @@ func (s *Service) write(r roots, files map[string]*string) error {
 }
 
 // pruneUnitDirs removes the folders a deleted unit file leaves empty, up to the unit's own folder (apps/<u> or
-// modules/<u>) and never the apps or modules directory: deleting every file of a unit (adopt, contract 0004 §10)
-// leaves no empty folder behind. A revert writes the files back and recreates the folders.
+// modules/<u>) and never the apps or modules directory. It runs for every delete under apps/ or modules/, not only an
+// adopt (contract 0004 §10): deleting a unit's last flow removes its empty flows/ folder, and deleting every file of a
+// unit removes the unit's folder. A revert writes the files back and recreates the folders.
 func pruneUnitDirs(f string, r roots) {
 	for _, root := range []string{r.apps, r.modules} {
 		if root == "" {

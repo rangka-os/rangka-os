@@ -133,6 +133,8 @@ type ChangeSet struct {
 	// loaded is the status as read from the database: a step saves only while the row still has it, so a step that
 	// loaded the change set before another one moved it on does not write its status back (apply-rows audit note 2)
 	loaded string
+	// restore marks the change set checkRevert validates: the ops put back a revert's files (sandbox restore)
+	restore bool
 }
 
 // Actor is who acts on a change set.
@@ -228,6 +230,10 @@ type roots struct {
 	pkgs map[string]bool
 }
 
+// live are the roots apply, propose and revert write through. Their pkgs are the live registry's package units, never
+// narrowed with pinnedAfter: whatever lock a change set writes, the files of a unit the live site loads from the cache
+// stay read-only here (contract 0004 §5), which is what refuses a change set that swaps a package for a fork of it.
+// Only Revert narrows them, with pinnedBy and the lock it restores.
 func (s *Service) live() roots {
 	return roots{apps: s.AppsDir, site: s.SiteDir, connectors: s.ConnectorsDir, modules: s.modulesDir(), pkgs: s.packageNames()}
 }
@@ -250,16 +256,9 @@ func (s *Service) packageNames() map[string]bool {
 	return out
 }
 
-// pinnedAfter narrows pkgs to the units still pinned by the lock the ops leave (the last create or replace of
-// rangka.lock; a delete pins nothing): package_read_only guards a unit the lock pins before and after the change. A
-// change set that moves a unit into the lock may delete its directory copy (adopt, contract 0004 §10), and its revert
-// may restore the copy the restored lock no longer pins. Writing a pinned unit's files stays refused.
-func pinnedAfter(pkgs map[string]bool, ops []Op) map[string]bool {
-	if len(pkgs) == 0 {
-		return pkgs
-	}
-	var text *string
-	found := false
+// lockAfter is the text of rangka.lock the ops leave: the last create or replace (nil after a delete); found is false
+// when no op touches the lock.
+func lockAfter(ops []Op) (text *string, found bool) {
 	for _, op := range ops {
 		if op.Path != LockPath {
 			continue
@@ -272,10 +271,36 @@ func pinnedAfter(pkgs map[string]bool, ops []Op) map[string]bool {
 			text, found = nil, true
 		}
 	}
+	return text, found
+}
+
+// pinnedAfter narrows the sandbox's pkgs to the units the lock the ops leave still pins, for a unit no op writes:
+// package_read_only guards a unit the lock pins before and after the change, so a change set that moves a unit into
+// the lock may delete its directory copy (adopt, contract 0004 §10). A unit any op creates, replaces or patches a file
+// of stays guarded, so the sandbox may only delete: a change set cannot drop a package and write a fork of it in its
+// place. (The live roots already refuse that, because they are never narrowed; this is a second guard.) A revert,
+// which restores the copy the restored lock no longer pins, narrows with pinnedBy instead (sandbox, restore).
+func pinnedAfter(pkgs map[string]bool, ops []Op) map[string]bool {
+	if len(pkgs) == 0 {
+		return pkgs
+	}
+	text, found := lockAfter(ops)
 	if !found {
 		return pkgs
 	}
-	return pinnedBy(pkgs, text)
+	out := pinnedBy(pkgs, text)
+	for n := range pkgs {
+		if out[n] {
+			continue
+		}
+		for _, op := range ops {
+			if op.Op != "delete" && unitPath(op.Path) && strings.SplitN(op.Path, "/", 3)[1] == n {
+				out[n] = true
+				break
+			}
+		}
+	}
+	return out
 }
 
 // pinnedBy keeps the names of pkgs the lock text pins, installed or detached; an unreadable lock keeps them all.
@@ -532,8 +557,9 @@ func headerURL(kind string, data any) string {
 	return schema.Base + kind + ".json"
 }
 
-// sandbox copies the installation into a temp dir and applies the ops there.
-func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
+// sandbox copies the installation into a temp dir and applies the ops there. restore is a revert's restore: its
+// read-only units are the ones the restored lock still pins (pinnedBy), as in Revert's live roots.
+func (s *Service) sandbox(ops []Op, restore bool) (roots, func(), map[string]*string, error) {
 	dir, err := os.MkdirTemp("", "rangka-cs-*")
 	if err != nil {
 		return roots{}, nil, nil, err
@@ -542,6 +568,9 @@ func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
 	// the package cache is not copied: the sandbox's lock names units in the read-only cache, and a sandbox op can no
 	// more write into a package unit than a live one
 	r := roots{apps: filepath.Join(dir, "apps"), pkgs: pinnedAfter(s.packageNames(), ops)}
+	if text, found := lockAfter(ops); restore && found {
+		r.pkgs = pinnedBy(s.packageNames(), text)
+	}
 	if err := copyDir(s.AppsDir, r.apps); err != nil {
 		cleanup()
 		return roots{}, nil, nil, err

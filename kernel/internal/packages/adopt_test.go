@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -404,5 +405,82 @@ func TestAdoptReadOnlyStillGuards(t *testing.T) {
 	var ce *changeset.Error
 	if !errors.As(err, &ce) || ce.Code != "package_read_only" {
 		t.Fatalf("want package_read_only, got %v", err)
+	}
+}
+
+// A change set may not drop a package and write a fork of it in its place: the live roots are never narrowed.
+func TestAdoptForkSwapRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		detach bool
+	}{{"dropped", false}, {"detached", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"notes": "1.0.0", "contacts": "1.0.0"}, nil, nil)
+			l, _ := pkg.ReadLock(e.site, nil)
+			if tc.detach {
+				if l.Detached == nil {
+					l.Detached = map[string]pkg.DetachedUnit{}
+				}
+				l.Detached["contacts"] = pkg.DetachedUnit{LockUnit: l.Units["contacts"], DetachedAt: time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC), Models: []string{"contact"}}
+			}
+			delete(l.Units, "contacts")
+			files := unitFiles("contacts", "1.0.0")
+			_, err := e.svc.ProposeFrom(e.ctx, owner, map[string]any{"title": "Ganti contacts dengan salinan", "reason": "uji", "ops": []any{
+				map[string]any{"op": "replace", "path": pkg.LockFile, "content": string(l.Bytes()), "base": e.liveHash()},
+				map[string]any{"op": "create", "path": "modules/contacts/module.rk", "content": files["module.rk"]},
+				map[string]any{"op": "create", "path": "modules/contacts/models/contact.rk", "content": files["models/contact.rk"]}}}, "package")
+			wantRefusal(t, err, 422, "package_read_only")
+		})
+	}
+}
+
+// Deleting a company overlay leaves the model, and its rows, in place: the change set stays reversible.
+func TestDeleteOverlayStaysReversible(t *testing.T) {
+	e := newEnv(t, map[string]string{"contacts": "1.0.0"}, nil, nil)
+	write(t, filepath.Join(e.site, "custom", "contact.rk"), "model: contact\nlabels: {title: {id: Nama}}\n")
+	e.selectModules(map[string]string{"contacts": "^1.0"})
+	reg := e.cur.Load()
+	if err := store.Insert(pg.WithOrg(e.ctx, owner.Org), e.db, reg, owner.Org, reg.Models["contact"], store.Record{"name": "C-1", "title": "Bu Sari"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(e.site, "custom", "contact.rk"))
+	cs, err := e.svc.ProposeFrom(e.ctx, owner, map[string]any{"title": "Hapus overlay", "reason": "uji", "ops": []any{
+		map[string]any{"op": "delete", "path": "custom/contact.rk", "base": store.FileHash(string(b))}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.Preview(e.ctx, owner, cs.ID); err != nil || !got.Preview.Reversible || got.Preview.Affected["contact"] != 1 {
+		t.Fatalf("preview %+v err %v", got, err)
+	}
+}
+
+// The nearest-version search scores what the cache holds, then downloads at most 5 of the newest others.
+func TestAdoptNearestSearchCapped(t *testing.T) {
+	e := newEnv(t, nil, nil, nil)
+	mod := func(v string) string {
+		return "name: arsip\nversion: " + v + "\ntitle: {id: Arsip}\nrequires: {rangka: '>=0.4'}\n"
+	}
+	model := "name: arsip_item\nlabel: {id: Arsip}\nfields:\n  - {name: title, type: data, label: {id: Judul}}\n"
+	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"} {
+		src := t.TempDir()
+		write(t, filepath.Join(src, "module.rk"), mod(v))
+		write(t, filepath.Join(src, "models", "arsip_item.rk"), model+"  - {name: v"+strings.ReplaceAll(v, ".", "")+", type: data, label: {id: x}}\n")
+		e.cat.Add(src, nil)
+	}
+	e.cat.Index.Serial++
+	e.cat.Publish()
+	if _, err := e.cat.Sources(e.cache).Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.ensure("arsip", "1.0.0") // cached: scored without a download
+	e.copyUnit(e.modules, "arsip", map[string]string{"module.rk": mod("1.0.0"), "models/arsip_item.rk": model})
+	e.selectModules(map[string]string{"arsip": "^1.0"})
+	before := e.cat.Requests()
+	rep, cs := e.adopt()
+	if cs != nil || len(rep.Edited) != 1 || rep.Edited[0].Nearest != "1.0.0" || !strings.Contains(rep.Edited[0].Note, "Pencarian dibatasi") {
+		t.Fatalf("report %+v", rep)
+	}
+	if n := e.cat.Requests() - before; n != 5 {
+		t.Fatalf("downloads: %d, want 5", n)
 	}
 }

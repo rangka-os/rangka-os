@@ -30,12 +30,15 @@ import (
 
 // Server holds what the handlers need. The server package fills it.
 type Server struct {
-	Version string
-	Started time.Time
-	Engine  *engine.Engine
-	DB      *pg.Pool
-	Auth    *auth.Service
-	Hub     *realtime.Hub
+	// YankedPackages lists locked units whose pinned version is yanked (contract 0004 §2), for /system/status; nil
+	// reports none.
+	YankedPackages func() []string
+	Version        string
+	Started        time.Time
+	Engine         *engine.Engine
+	DB             *pg.Pool
+	Auth           *auth.Service
+	Hub            *realtime.Hub
 	// RealtimePoll is set in request-only mode (contract 0040 §4): no hub listener runs, so GET /events answers 409
 	// realtime_poll instead of a stream that never carries an event
 	RealtimePoll bool

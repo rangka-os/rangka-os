@@ -10,10 +10,12 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 )
 
 type common struct {
 	apps, site, db, schemas, connectors, modules string
+	packages                                     string // package cache (contract 0004 §4); "" = pkg.DefaultDir(site)
 }
 
 func (c *common) flags(fs *flag.FlagSet) {
@@ -23,6 +25,15 @@ func (c *common) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.schemas, "schemas", "", "schema directory (default: built in)")
 	fs.StringVar(&c.modules, "modules", os.Getenv("RANGKA_MODULES"), "modules directory (default: modules next to the apps directory)")
 	fs.StringVar(&c.connectors, "connectors", os.Getenv("RANGKA_CONNECTORS"), "connectors directory (default: rangka-connectors next to rangka-apps)")
+	fs.StringVar(&c.packages, "packages", "", "package cache (default $RANGKA_PACKAGES, else .rangka/packages next to the site)")
+}
+
+// packagesDir is --packages, else pkg.DefaultDir(site): $RANGKA_PACKAGES, else <parent of the site>/.rangka/packages.
+func (c *common) packagesDir() string {
+	if c.packages != "" || c.site == "" {
+		return c.packages
+	}
+	return pkg.DefaultDir(c.site)
 }
 
 func envOr(k, def string) string {
@@ -38,7 +49,12 @@ func (c *common) registry() (*meta.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: c.apps, SiteDir: c.site, ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules}, nil, set)
+	// every locked unit is re-verified in the cache; unsigned dev packages load only under serve's flag
+	units, _, err := pkg.SitePackages(c.site, c.packagesDir(), set, pkg.UnitsOpts{})
+	if err != nil {
+		return nil, fmt.Errorf("packages: %w", err)
+	}
+	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: c.apps, SiteDir: c.site, ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, Packages: units}, nil, set)
 	if rep.Errors() > 0 {
 		rep.Print(os.Stderr)
 		return nil, fmt.Errorf("metadata has errors; fix them first (rangka validate)")

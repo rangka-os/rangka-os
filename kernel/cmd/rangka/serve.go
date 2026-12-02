@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"log/slog"
 	"net"
@@ -20,6 +21,64 @@ import (
 )
 
 func cmdServe(args []string) int {
+	cfg, logFormat, err := parseServe(args)
+	if err != nil {
+		return fail(err)
+	}
+	format, err := logx.ResolveFormat(logFormat, os.Stdout)
+	if err != nil {
+		return fail(err)
+	}
+	logf := log.Printf
+	if format == logx.FormatJSON {
+		registerLogSecrets(cfg.DatabaseURL)
+		cfg.Logger = logx.NewJSON(os.Stdout, slog.LevelInfo)
+		// log.Printf anywhere in the process now writes JSON lines through the same redacting handler
+		slog.SetDefault(cfg.Logger.With(slog.String("component", logx.CompKernel)))
+		logf = logx.Logf(cfg.Logger, logx.CompKernel)
+	}
+	if cfg.AllowUnsignedPackages {
+		logf("WARNING: --allow-unsigned-packages: unsigned local packages in rangka.lock are loaded (deploy target %s)", cfg.DeployTarget)
+	}
+	addr, devOpen, requestOnly := cfg.Addr, cfg.DevOpen, cfg.RequestOnly
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s, err := server.New(ctx, cfg)
+	if err != nil {
+		return fail(err)
+	}
+	defer s.Close()
+	if requestOnly {
+		logf("request-only: no background loops; the scheduler and queue run on POST /_rangka/tick (internal endpoints %s)",
+			map[bool]string{true: "on", false: "off: RANGKA_INTERNAL_TOKEN is not set"}[cfg.InternalToken != ""])
+	} else {
+		s.Start(ctx)
+	}
+	logf("rangka %s serving site %q (org %s) on %s; web %s; dev-open=%v", Version, cfg.SiteDir, s.Cfg.Org, addr, cfg.WebDir, devOpen)
+	if devOpen {
+		logf("WARNING: --dev-open: every request acts as the owner of %s; never use this on a network", s.Cfg.Org)
+	}
+	if cfg.AI != nil {
+		logf("AI assistant: sidecar %s, MCP callback %s/mcp", cfg.AI.URL, cfg.AI.CallbackURL)
+	}
+	if err := s.ListenAndServe(ctx); err != nil && err.Error() != "http: Server closed" {
+		return fail(err)
+	}
+	stop()
+	s.Wait()
+	return 0
+}
+
+// serveConfig is the kernel Config serve would start with (tests).
+func serveConfig(args []string) (server.Config, error) {
+	cfg, _, err := parseServe(args)
+	return cfg, err
+}
+
+// parseServe reads serve's flags into the kernel's Config and the log format. It refuses
+// --allow-unsigned-packages on a deploy target other than dev or desktop, and with --request-only (contract 0004
+// §11): unsigned dev packages are for a developer's own machine.
+func parseServe(args []string) (server.Config, string, error) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	var c common
 	c.flags(fs)
@@ -36,26 +95,17 @@ func cmdServe(args []string) int {
 	requestOnly := fs.Bool("request-only", envBool("RANGKA_REQUEST_ONLY"), "for platforms that freeze the process between requests (Lambda, Cloud Run): no migrate at start, no background loops; drive the scheduler with POST /_rangka/tick (contract 0040)")
 	brandDir := fs.String("brand-dir", os.Getenv("RANGKA_BRAND_DIR"), "directory whose manifest.webmanifest and icons/ replace the installable app's (default $RANGKA_BRAND_DIR; unset: the bundled Rangka ones)")
 	logFormat := fs.String("log-format", envOr("RANGKA_LOG_FORMAT", logx.FormatAuto), "auto, json or text: auto is json when stdout is not a terminal, text on a terminal (docs/logging.md)")
+	allowUnsigned := fs.Bool("allow-unsigned-packages", false, "load unsigned local packages named in rangka.lock (deploy target dev or desktop only; never with --request-only)")
 	fs.Parse(args)
-	format, err := logx.ResolveFormat(*logFormat, os.Stdout)
-	if err != nil {
-		return fail(err)
-	}
-	var logger *slog.Logger
-	logf := log.Printf
-	if format == logx.FormatJSON {
-		registerLogSecrets(c.db)
-		logger = logx.NewJSON(os.Stdout, slog.LevelInfo)
-		// log.Printf anywhere in the process now writes JSON lines through the same redacting handler
-		slog.SetDefault(logger.With(slog.String("component", logx.CompKernel)))
-		logf = logx.Logf(logger, logx.CompKernel)
+	if *allowUnsigned && (*requestOnly || (*deploy != "dev" && *deploy != "desktop")) {
+		return server.Config{}, "", fmt.Errorf("--allow-unsigned-packages hanya untuk --deploy-target dev atau desktop, tanpa --request-only (sekarang %s)", *deploy)
 	}
 	set, err := loadSchemas(c.schemas)
 	if err != nil {
-		return fail(err)
+		return server.Config{}, "", err
 	}
 	if c.db == "" {
-		return fail(errNoDB)
+		return server.Config{}, "", errNoDB
 	}
 	appsParent := filepath.Dir(filepath.Clean(c.apps))
 	cfg := server.Config{
@@ -63,37 +113,13 @@ func cmdServe(args []string) int {
 		WebDir:        server.FindDir(*web, "web", "../web", filepath.Join(appsParent, "..", "rangka-os", "web"), bundle.Dir("web")),
 		TemplatesDir:  server.FindDir(*templates, "templates", "../templates", filepath.Join(appsParent, "..", "rangka-os", "templates"), bundle.Dir("templates")),
 		ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, BrandDir: *brandDir, DeployTarget: *deploy, FilesDir: *filesDir,
-		RequestOnly: *requestOnly, InternalToken: os.Getenv("RANGKA_INTERNAL_TOKEN"), Logger: logger,
+		RequestOnly: *requestOnly, InternalToken: os.Getenv("RANGKA_INTERNAL_TOKEN"),
+		PackagesDir: c.packagesDir(), AllowUnsignedPackages: *allowUnsigned,
 	}
 	if *aiURL != "" {
 		cfg.AI = &api.AIConfig{URL: *aiURL, CallbackURL: aiCallbackURL(*aiCallback, *addr), Secret: os.Getenv("RANGKA_AI_SECRET")}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	s, err := server.New(ctx, cfg)
-	if err != nil {
-		return fail(err)
-	}
-	defer s.Close()
-	if *requestOnly {
-		logf("request-only: no background loops; the scheduler and queue run on POST /_rangka/tick (internal endpoints %s)",
-			map[bool]string{true: "on", false: "off: RANGKA_INTERNAL_TOKEN is not set"}[cfg.InternalToken != ""])
-	} else {
-		s.Start(ctx)
-	}
-	logf("rangka %s serving site %q (org %s) on %s; web %s; dev-open=%v", Version, c.site, s.Cfg.Org, *addr, cfg.WebDir, *devOpen)
-	if *devOpen {
-		logf("WARNING: --dev-open: every request acts as the owner of %s; never use this on a network", s.Cfg.Org)
-	}
-	if cfg.AI != nil {
-		logf("AI assistant: sidecar %s, MCP callback %s/mcp", cfg.AI.URL, cfg.AI.CallbackURL)
-	}
-	if err := s.ListenAndServe(ctx); err != nil && err.Error() != "http: Server closed" {
-		return fail(err)
-	}
-	stop()
-	s.Wait()
-	return 0
+	return cfg, *logFormat, nil
 }
 
 // logSecretEnv names the environment variables whose values never appear in a JSON log line.

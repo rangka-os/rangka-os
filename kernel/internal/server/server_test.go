@@ -69,6 +69,12 @@ func newEnvFrom(t *testing.T, layout func(dir string) (apps, site string)) *env 
 
 func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site string)) *env {
 	t.Helper()
+	return newEnvCfg(t, devOpen, layout, nil)
+}
+
+// newEnvCfg is newEnvWith with a last change to the kernel's Config (package cache, deploy target).
+func newEnvCfg(t *testing.T, devOpen bool, layout func(dir string) (apps, site string), mutate func(*Config)) *env {
+	t.Helper()
 	url := testdb.New(t)
 	auth.BcryptCost = 4 // bcrypt.MinCost
 	dir := t.TempDir()
@@ -80,6 +86,9 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 	cfg := Config{AppsDir: apps, SiteDir: site, ConnectorsDir: conns, DeployTarget: "docker", DatabaseURL: url, Addr: ":0", DevOpen: devOpen, Schemas: schema.Embedded(), Version: "test",
 		WebDir: filepath.Join(testdb.RepoRoot(), "web"), TemplatesDir: filepath.Join(testdb.RepoRoot(), "templates"), Now: fixedNow,
 		Logf: func(string, ...any) {}, FilesDir: t.TempDir()}
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	reg, err := LoadRegistry(cfg)
 	if err != nil {

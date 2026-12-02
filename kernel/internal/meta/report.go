@@ -28,6 +28,21 @@ type Report struct {
 	Items []Item
 	Extra []Item
 	docs  map[string]*rk.Doc
+	// prefixes maps a package unit's cache directory (absolute) to its docs prefix, modules/<m> or apps/<a>, so an
+	// item on a cached file reads like one on a directory unit (contract 0004 §3). The loader fills it.
+	prefixes map[string]string
+}
+
+// prefix records that the files under dir are reported as the unit with docs prefix p.
+func (r *Report) prefix(dir, p string) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	if r.prefixes == nil {
+		r.prefixes = map[string]string{}
+	}
+	r.prefixes[abs] = p
 }
 
 // NewReport makes a report whose file names are relative to root (the apps dir).
@@ -36,6 +51,17 @@ func NewReport(root string) *Report { return &Report{Root: root, docs: map[strin
 func (r *Report) rel(path string) string {
 	root, _ := filepath.Abs(r.Root)
 	abs, _ := filepath.Abs(path)
+	// a package file is reported where the directory unit would sit: modules beside the apps dir (the root), apps in it
+	for dir, p := range r.prefixes {
+		if rest, ok := strings.CutPrefix(abs, dir+string(filepath.Separator)); ok {
+			if m, ok := strings.CutPrefix(p, "modules/"); ok {
+				abs = filepath.Join(filepath.Dir(root), "modules", m, rest)
+			} else {
+				abs = filepath.Join(root, strings.TrimPrefix(p, "apps/"), rest)
+			}
+			break
+		}
+	}
 	if rel, err := filepath.Rel(root, abs); err == nil {
 		return rel
 	}

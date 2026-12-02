@@ -131,6 +131,16 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	if res, err := s.DB.Query(ctx, "select (select count(*) from rk_orgs), (select count(*) from rk_members)"); err == nil {
 		orgs, members = res.Rows[0][0].(int64), res.Rows[0][1].(int64)
 	}
+	unsigned := []string{}
+	for _, a := range reg.Apps {
+		if a.Source == meta.SourceLocal {
+			unsigned = append(unsigned, a.Name)
+		}
+	}
+	yanked := []string{}
+	if s.YankedPackages != nil {
+		yanked = s.YankedPackages()
+	}
 	target := s.DeployTarget
 	if target == "" {
 		target = "dev"
@@ -138,7 +148,9 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	return map[string]any{"version": s.Version, "uptime_s": int64(time.Since(s.Started).Seconds()), "site": s.Site, "capabilities": caps,
 		"apps": apps, "orgs": orgs, "members": members, "schema_version": "0.4",
 		"deploy":     map[string]any{"target": target, "started_at": s.Started.UTC().Format(time.RFC3339)},
-		"connectors": s.connectorHealth(ctx)}
+		"connectors": s.connectorHealth(ctx),
+		// contract 0004 §2, §8: unsigned dev packages and yanked pinned versions, which the Console warns about
+		"packages": map[string]any{"unsigned": unsigned, "yanked": yanked}}
 }
 
 // connectorHealth counts connector activity in the last 24 hours from the audit log

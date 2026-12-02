@@ -674,7 +674,7 @@ func restoreOps(previous, current map[string]*string) []Op {
 // upgrade may name a field the older version lacks: 422 revert_conflicts with the items). The data steps the newer
 // versions applied are then undone, so the restored models find their columns.
 func (s *Service) checkRevert(ctx context.Context, previous, current map[string]*string) error {
-	v, _, _, cleanup, _, err := s.check(&ChangeSet{Ops: restoreOps(previous, current)})
+	v, _, _, cleanup, _, err := s.check(&ChangeSet{Ops: restoreOps(previous, current), restore: true})
 	if err != nil {
 		return err
 	}

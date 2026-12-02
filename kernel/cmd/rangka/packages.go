@@ -516,11 +516,14 @@ func adoptClean(p *packages.Planner, out io.Writer) (int, error) {
 		fmt.Fprintln(out, "Tidak ada sisa salinan unit paket.")
 		return 0, nil
 	}
+	fmt.Fprintln(out, "Perhatian: mengembalikan (rollback) change set adopsi nanti tidak memulihkan berkas yang dihapus di sini;")
+	fmt.Fprintln(out, "salinannya tetap ada di folder unit/ paket itu di cache (disebut di bawah).")
 	for _, l := range left {
 		if err := packages.RemoveLeftovers(l); err != nil {
 			return 1, err
 		}
 		fmt.Fprintf(out, "%s: %d berkas dihapus (%s)\n", l.Dir, len(l.Remove), strings.Join(l.Remove, ", "))
+		fmt.Fprintf(out, "  salinan berkas paket: %s\n", l.Cache)
 		if len(l.Keep) > 0 {
 			fmt.Fprintf(out, "  disimpan, tidak sama dengan berkas paket: %s\n", strings.Join(l.Keep, ", "))
 		}

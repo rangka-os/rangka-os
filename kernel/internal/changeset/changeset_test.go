@@ -286,7 +286,7 @@ func TestSandboxFollowsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{AppsDir: apps, ConnectorsDir: link}
-	r, cleanup, _, err := s.sandbox(nil)
+	r, cleanup, _, err := s.sandbox(nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

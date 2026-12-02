@@ -65,6 +65,10 @@ type FileDiff struct {
 
 const manualSuggest = "perlu change set manual"
 
+// maxNearestFetch caps the versions an edited copy's nearest-version search downloads (after the cached and bundled
+// ones); the report's Note says when the cap cut the search short.
+const maxNearestFetch = 5
+
 // TreeOfDir is the tree a package built from dir would pin, with its files: the same path, type and size rules,
 // archive paths (unit/…) and TreeHash as pkg.Build.
 func TreeOfDir(dir string) (string, []pkg.File, error) {
@@ -143,26 +147,16 @@ func (p *Planner) Adopt(ctx context.Context, a changeset.Actor) (*AdoptReport, *
 				Note: fmt.Sprintf("Folder %s tidak bisa dibandingkan dengan paket resmi: %v", ap.Prefix, terr)})
 			continue
 		}
-		var match *pkg.IndexVersion
-		for i := range versions {
-			if versions[i].Tree == tree {
-				match = &versions[i]
-				break
-			}
+		m, lu, stepsDiff, err := p.matchTree(ctx, src, ap, tree, versions)
+		if err != nil {
+			return nil, nil, err
 		}
-		if match == nil {
+		if m == nil {
 			rep.Edited = append(rep.Edited, p.edited(ctx, src, ap, files, versions))
 			continue
 		}
-		m, lu, err := src.Ensure(ctx, ap.Name, match.Version)
-		if err != nil {
-			return nil, nil, p.fail(err)
-		}
-		if m.Tree != tree {
-			return nil, nil, refuse(422, pkg.CodeMismatch, "%s %s: tree paket %s, salinan %s", ap.Name, match.Version, m.Tree, tree)
-		}
-		if d := dataStepsDiff(ap.Dir, m); d != nil {
-			rep.Edited = append(rep.Edited, EditedUnit{Name: ap.Name, Nearest: m.Version, Files: []FileDiff{*d}})
+		if stepsDiff != nil {
+			rep.Edited = append(rep.Edited, EditedUnit{Name: ap.Name, Nearest: m.Version, Files: []FileDiff{*stepsDiff}})
 			continue
 		}
 		ops, left, err := copyDeletes(ap, deletable)
@@ -193,6 +187,49 @@ func (p *Planner) Adopt(ctx context.Context, a changeset.Actor) (*AdoptReport, *
 		return nil, nil, err
 	}
 	return rep, cs, nil
+}
+
+// matchTree picks the official version a copy with this tree becomes: among the versions whose tree is the copy's,
+// the newest whose data steps match the copy's data_steps.rk and whose rangka range fits this kernel; else the newest
+// whose data steps match (the preview then reports kernel_too_old); else, with stepsDiff set, the newest, so the copy
+// is reported as edited. m is nil when no version has the tree.
+func (p *Planner) matchTree(ctx context.Context, src *pkg.Sources, ap *meta.App, tree string, versions []pkg.IndexVersion) (m *pkg.Manifest, lu pkg.LockUnit, stepsDiff *FileDiff, err error) {
+	type cand struct {
+		m  *pkg.Manifest
+		lu pkg.LockUnit
+	}
+	var stepsOK []cand
+	var first *cand
+	for _, v := range versions { // newest first
+		if v.Tree != tree {
+			continue
+		}
+		vm, vlu, err := src.Ensure(ctx, ap.Name, v.Version)
+		if err != nil {
+			return nil, pkg.LockUnit{}, nil, p.fail(err)
+		}
+		if vm.Tree != tree {
+			return nil, pkg.LockUnit{}, nil, refuse(422, pkg.CodeMismatch, "%s %s: tree paket %s, salinan %s", ap.Name, v.Version, vm.Tree, tree)
+		}
+		c := cand{vm, vlu}
+		if first == nil {
+			first = &c
+		}
+		if dataStepsDiff(ap.Dir, vm) != nil {
+			continue
+		}
+		if fits, ferr := pkg.KernelFits(p.Kernel, vm.Rangka); ferr == nil && fits {
+			return vm, vlu, nil, nil
+		}
+		stepsOK = append(stepsOK, c)
+	}
+	switch {
+	case len(stepsOK) > 0:
+		return stepsOK[0].m, stepsOK[0].lu, nil, nil
+	case first != nil:
+		return first.m, first.lu, dataStepsDiff(ap.Dir, first.m), nil
+	}
+	return nil, pkg.LockUnit{}, nil, nil
 }
 
 // opPathRule is the change-set op path pattern (schema changeset.json, ops[].path): which files of a copy a change
@@ -281,34 +318,58 @@ func dataStepsDiff(dir string, m *pkg.Manifest) *FileDiff {
 	return &FileDiff{Path: "data_steps.rk", Change: "changed", Suggest: manualSuggest + ": langkah data salinan berbeda dari paket resmi"}
 }
 
-// edited compares a copy with each official version it can read (Ensure: the cache, the bundle, then the network
-// unless offline or request-only; a version it cannot read is skipped) and reports the files that differ from the
-// nearest one.
+// edited compares a copy with the official versions it can read and reports the files that differ from the nearest
+// one. Every version the cache or the bundle holds is scored; then, unless offline or request-only, at most
+// maxNearestFetch of the newest others are downloaded (Note says when that cap cut the search short). A version it
+// cannot read is skipped.
 func (p *Planner) edited(ctx context.Context, src *pkg.Sources, ap *meta.App, files []pkg.File, versions []pkg.IndexVersion) EditedUnit {
 	local := map[string]string{}
 	for _, f := range files {
 		local[f.Path] = f.SHA256
 	}
+	// what the cache and the bundle hold first; then at most maxNearestFetch of the newest others from the network
+	// (never offline or request-only)
+	offline := *src
+	offline.Offline = true
+	var read []*pkg.Manifest
+	var pending []pkg.IndexVersion
+	for _, v := range versions { // newest first
+		if m, _, err := offline.Ensure(ctx, ap.Name, v.Version); err == nil {
+			read = append(read, m)
+		} else {
+			pending = append(pending, v)
+		}
+	}
+	capped := false
+	if !src.Offline && !src.RequestOnly {
+		if len(pending) > maxNearestFetch {
+			pending, capped = pending[:maxNearestFetch], true
+		}
+		for _, v := range pending {
+			if m, _, err := src.Ensure(ctx, ap.Name, v.Version); err == nil {
+				read = append(read, m)
+			}
+		}
+	}
 	var best *pkg.Manifest
 	bestShared := -1
-	for _, v := range versions { // newest first: a later version wins only with strictly more shared files
-		m, _, err := src.Ensure(ctx, ap.Name, v.Version)
-		if err != nil {
-			continue
-		}
+	for _, m := range read {
 		shared := 0
 		for _, f := range m.Files {
 			if local[f.Path] == f.SHA256 {
 				shared++
 			}
 		}
-		if shared > bestShared {
+		if shared > bestShared || shared == bestShared && meta.CompareVersions(m.Version, best.Version) > 0 {
 			best, bestShared = m, shared
 		}
 	}
 	eu := EditedUnit{Name: ap.Name, Files: []FileDiff{}}
+	if capped {
+		eu.Note = fmt.Sprintf("Pencarian dibatasi: selain yang ada di cache dan bundel, hanya %d versi terbaru yang diunduh untuk dibandingkan", maxNearestFetch)
+	}
 	if best == nil {
-		eu.Note = fmt.Sprintf("Tidak ada versi resmi %s yang bisa dibaca (cache, bundel atau indeks) untuk dibandingkan", ap.Name)
+		eu.Note = strings.TrimSpace(eu.Note + " " + fmt.Sprintf("Tidak ada versi resmi %s yang bisa dibaca (cache, bundel atau indeks) untuk dibandingkan", ap.Name))
 		return eu
 	}
 	eu.Nearest = best.Version
@@ -518,6 +579,7 @@ func unionKeys(a, b map[string]any) map[string]bool {
 type Leftover struct {
 	Unit   string   `json:"unit"`
 	Dir    string   `json:"dir"`
+	Cache  string   `json:"cache"` // the locked package's unit/ folder in the cache, where Remove can be copied back from
 	Remove []string `json:"remove"`
 	Keep   []string `json:"keep"`
 }
@@ -567,6 +629,7 @@ func (p *Planner) Leftovers() ([]Leftover, error) {
 			if err != nil {
 				return nil, err
 			}
+			l.Cache = filepath.Join(cache.UnitDir(n, units[n].Version, units[n].Tree), "unit")
 			out = append(out, l)
 		}
 	}

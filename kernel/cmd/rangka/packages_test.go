@@ -756,7 +756,8 @@ func TestCLIInstallAdopt(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 || ents[0].Name() != "data_steps.rk" {
 		t.Fatalf("after apply the copy holds %v", ents)
 	}
-	if code := e.run(cmdInstall, "--adopt", "--clean"); code != 0 || !strings.Contains(e.stdout.String(), "1 berkas dihapus (data_steps.rk)") {
+	if code := e.run(cmdInstall, "--adopt", "--clean"); code != 0 || !strings.Contains(e.stdout.String(), "1 berkas dihapus (data_steps.rk)") ||
+		!strings.Contains(e.stdout.String(), "rollback") || !strings.Contains(e.stdout.String(), "salinan berkas paket: "+e.cache.Dir) {
 		t.Fatalf("clean exited %d: %s %s", code, e.stdout.String(), e.stderr.String())
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

@@ -6,7 +6,8 @@ project_name: rangka
 
 before:
   hooks:
-    - sh kernel/scripts/bundle-assets.sh   # carry web/ and templates/ inside the binary
+    # carry web/, templates/ and the official packages pinned in kernel/packages.pin inside the binary
+    - sh kernel/scripts/bundle-assets.sh --packages
 
 builds:
   - id: rangka

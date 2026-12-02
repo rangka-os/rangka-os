@@ -128,7 +128,7 @@ func TestCachePut(t *testing.T) {
 	if b, _ := os.ReadFile(ar); !bytes.Equal(b, archive) {
 		t.Error("archive bytes differ")
 	}
-	m, err := c.Check("crm", lockOf(p))
+	m, _, err := c.Check("crm", lockOf(p))
 	if err != nil || m.Tree != p.Manifest.Tree {
 		t.Fatalf("Check after Put: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestCachePutNoPartialDir(t *testing.T) {
 		t.Fatalf("hook ran %d times", n)
 	}
 	assertNoUnitDirs(t, c)
-	if _, err := c.Check("crm", lockOf(p)); pkg.CodeOf(err) != pkg.CodeMissing {
+	if _, _, err := c.Check("crm", lockOf(p)); pkg.CodeOf(err) != pkg.CodeMissing {
 		t.Fatalf("Check = %v, want package_missing", err)
 	}
 }
@@ -260,15 +260,15 @@ func TestCacheCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, err := c.Check("crm", lockOf(p)); err != nil || m.Name != "crm" {
+	if m, _, err := c.Check("crm", lockOf(p)); err != nil || m.Name != "crm" {
 		t.Fatalf("intact: %v", err)
 	}
 	other := lockOf(p)
 	other.Version = "0.3.0"
-	if _, err := c.Check("crm", other); pkg.CodeOf(err) != pkg.CodeMissing {
+	if _, _, err := c.Check("crm", other); pkg.CodeOf(err) != pkg.CodeMissing {
 		t.Fatalf("missing dir: %v", err)
 	}
-	if _, err := c.Check("../crm", lockOf(p)); err == nil {
+	if _, _, err := c.Check("../crm", lockOf(p)); err == nil {
 		t.Fatal("a bad name was accepted")
 	}
 
@@ -296,7 +296,7 @@ func TestCacheCheck(t *testing.T) {
 	if _, err := c.Put(p, archive); err != nil {
 		t.Fatalf("repair Put: %v", err)
 	}
-	if _, err := c.Check("crm", lockOf(p)); err != nil {
+	if _, _, err := c.Check("crm", lockOf(p)); err != nil {
 		t.Fatalf("after repair: %v", err)
 	}
 	// The tampered copy is kept aside for inspection, not deleted.
@@ -318,7 +318,7 @@ func TestCacheCheck(t *testing.T) {
 	wantCode(t, mustErr(c.Check("crm", lockOf(p))), pkg.CodeMissing)
 }
 
-func mustErr(_ *pkg.Manifest, err error) error { return err }
+func mustErr(_ *pkg.Manifest, _ string, err error) error { return err }
 
 func TestCacheGC(t *testing.T) {
 	s := pkgtest.Keys(t)
@@ -387,7 +387,7 @@ func TestCacheGC(t *testing.T) {
 			t.Errorf("kept unit removed: %v", err)
 		}
 	}
-	if _, err := c.Check("crm", lockOf(p2)); err != nil {
+	if _, _, err := c.Check("crm", lockOf(p2)); err != nil {
 		t.Errorf("crm 0.2.0 after GC: %v", err)
 	}
 	ar2 := filepath.Join(c.Dir, "archives", "crm-0.2.0-"+strings.TrimPrefix(p2.SHA256, "sha256:")[:12]+".rkpkg")
@@ -425,13 +425,16 @@ func TestCacheCheckManifestEdited(t *testing.T) {
 	u := lockOf(p)
 	u.Kind = "app"
 	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeTampered)
+	// A lock naming a key that did not sign passes on another trusted signer, which Check reports.
 	u = lockOf(p)
 	u.Key = "rk-other"
-	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeTampered)
+	if _, key, err := c.Check("crm", u); err != nil || key != s.KeyID {
+		t.Fatalf("lock key not among signers: key %q, %v", key, err)
+	}
 	// A lock entry with no key accepts any trusted signer.
 	u.Key = ""
-	if _, err := c.Check("crm", u); err != nil {
-		t.Fatalf("no key in lock: %v", err)
+	if _, key, err := c.Check("crm", u); err != nil || key != s.KeyID {
+		t.Fatalf("no key in lock: key %q, %v", key, err)
 	}
 
 	m := *p.Manifest
@@ -462,7 +465,7 @@ func TestCacheUnsignedLocal(t *testing.T) {
 	}
 	no := false
 	local := pkg.LockUnit{Kind: "module", Version: "0.1.0", Tree: p.Manifest.Tree, Source: "local", Signed: &no}
-	if _, err := c.Check("notes", local); err != nil {
+	if _, _, err := c.Check("notes", local); err != nil {
 		t.Fatalf("Check local unsigned: %v", err)
 	}
 	// The same unit locked as an index package must be signed.
@@ -495,7 +498,7 @@ func TestCacheGCRefusesSymlinks(t *testing.T) {
 	}
 	_, err = pkg.NewCache(root).GC(keep, pkg.GCOpts{})
 	wantCode(t, err, pkg.CodeTampered)
-	if _, err := outside.Check("crm", lockOf(p)); err != nil {
+	if _, _, err := outside.Check("crm", lockOf(p)); err != nil {
 		t.Fatalf("GC reached outside the cache: %v", err)
 	}
 }
@@ -517,5 +520,74 @@ func TestCacheGCEmptyKeep(t *testing.T) {
 	removed, err := c.GC(nil, pkg.GCOpts{All: true})
 	if err != nil || len(removed) != 1 {
 		t.Fatalf("GC All = %v, %v", removed, err)
+	}
+}
+
+// Key rotation (§1, §2): A is revoked and the package re-signed by B only. Re-signing changes the archive, not the
+// tree, so Put refreshes the cached signatures without quarantining the unit, and a lock still naming A passes,
+// with B reported so the caller can rewrite the lock's key.
+func TestCacheKeyRotation(t *testing.T) {
+	ka, privA := newKey(t, "rk-a")
+	kb, privB := newKey(t, "rk-b")
+	t.Cleanup(pkg.SetKeysForTest([]pkg.Key{ka, kb}, nil))
+	s := &pkgtest.Signer{KeyID: "rk-a", Priv: privA}
+	dir := t.TempDir()
+	write(t, dir, "module.rk", "name: crm\nversion: 0.2.0\n")
+	write(t, dir, "models/lead.rk", "name: lead\nfields:\n  title: {type: data}\n")
+	f := buildFixture(t, s, dir)
+	var a bytes.Buffer
+	if err := pkg.Pack(&a, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	pa, err := f.read(t, a.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCache(t)
+	unit, err := c.Put(pa, a.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockA := lockOf(pa)
+	if lockA.Key != "rk-a" {
+		t.Fatalf("signed by %q", lockA.Key)
+	}
+
+	t.Cleanup(pkg.SetKeysForTest([]pkg.Key{ka, kb}, []string{"rk-a"}))
+	wantCode(t, mustErr(c.Check("crm", lockA)), pkg.CodeRevokedKey)
+
+	sigsB := []pkg.Signature{pkg.Sign(pkg.PackagePrefix, f.mb, "rk-b", privB)}
+	var b bytes.Buffer
+	if err := pkg.Pack(&b, f.mb, sigsB, f.files); err != nil {
+		t.Fatal(err)
+	}
+	pb, err := f.read(t, b.Bytes())
+	if err != nil {
+		t.Fatalf("read re-signed: %v", err)
+	}
+	if pb.Manifest.Tree != pa.Manifest.Tree || pb.SHA256 == pa.SHA256 {
+		t.Fatal("re-signing must keep the tree and change the archive")
+	}
+	if got, err := c.Put(pb, b.Bytes()); err != nil || got != unit {
+		t.Fatalf("Put re-signed: %s, %v", got, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(c.Dir, "units", "crm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tampered-") {
+			t.Fatalf("healthy unit quarantined: %s", e.Name())
+		}
+	}
+	m, key, err := c.Check("crm", lockA)
+	if err != nil || key != "rk-b" || m.Tree != pa.Manifest.Tree {
+		t.Fatalf("Check with lock key rk-a after re-sign: key %q, %v", key, err)
+	}
+	if fi, err := os.Lstat(filepath.Join(unit, "rkpkg", "signatures.json")); err != nil || fi.Mode().Perm() != 0o444 {
+		t.Fatalf("signatures.json after refresh: %v", err)
+	}
+	if fi, err := os.Lstat(filepath.Join(unit, "rkpkg")); err != nil || fi.Mode().Perm() != 0o555 {
+		t.Fatalf("rkpkg folder after refresh: %v", err)
 	}
 }

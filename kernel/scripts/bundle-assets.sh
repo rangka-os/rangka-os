@@ -29,14 +29,32 @@ if [ "$1" = "--packages" ]; then
     [ -n "$sha" ] && [ -z "$rest" ] || { echo "packages.pin: bad line: $name $version $sha $rest" >&2; exit 1; }
     mkdir -p "$P"
     f="$P/$name-$version.rkpkg"
-    curl -fsSL --proto '=https' --max-time 60 -o "$f" "$REL/$name-v$version/$name-$version.rkpkg"
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 -o "$f" "$REL/$name-v$version/$name-$version.rkpkg"
     got=$(sum "$f")
     [ "$got" = "$sha" ] || { echo "$name $version: sha256 $got, pinned $sha" >&2; rm -f "$f"; exit 1; }
     n=$((n + 1))
   done < packages.pin
   if [ "$n" -gt 0 ]; then
-    curl -fsSL --proto '=https' --max-time 60 -o "$P/index.json" "$REL/index/index.json"
-    curl -fsSL --proto '=https' --max-time 60 -o "$P/index.sig" "$REL/index/index.sig"
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 -o "$P/index.json" "$REL/index/index.json"
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 -o "$P/index.sig" "$REL/index/index.sig"
+    # The bundled index must list every pinned version with the pinned archive sha256, or the binary would carry
+    # archives its own index does not describe.
+    python3 - "$P/index.json" packages.pin <<'PY'
+import json, sys
+idx = json.load(open(sys.argv[1]))
+units = idx.get("units", {})
+bad = []
+for line in open(sys.argv[2]):
+    f = line.split()
+    if not f or f[0].startswith("#"):
+        continue
+    name, version, sha = f
+    vs = [v for v in units.get(name, {}).get("versions", []) if v.get("version") == version]
+    if not vs or vs[0].get("sha256") != sha:
+        bad.append(f"{name} {version}")
+if bad:
+    sys.exit("index.json does not list the pinned sha256 for: " + ", ".join(bad))
+PY
   fi
   echo "bundled $n pinned packages"
 fi

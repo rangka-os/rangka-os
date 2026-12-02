@@ -19,6 +19,7 @@
         "kind",
         "version",
         "tree",
+        "manifest",
         "source"
       ],
       "additionalProperties": false,
@@ -36,6 +37,11 @@
         "tree": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "sha256 of the package's rkpkg/manifest.json bytes, so manifest metadata (requires, hooks, models, data steps) is pinned with the tree (0004 §3)"
         },
         "source": {
           "enum": [
@@ -88,6 +94,7 @@
         "kind",
         "version",
         "tree",
+        "manifest",
         "detached_at",
         "models"
       ],
@@ -107,6 +114,11 @@
         "tree": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "sha256 of the package's rkpkg/manifest.json bytes, so manifest metadata (requires, hooks, models, data steps) is pinned with the tree (0004 §3)"
         },
         "source": {
           "enum": [

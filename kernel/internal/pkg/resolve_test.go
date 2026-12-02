@@ -159,3 +159,47 @@ func TestResolveKernelRange(t *testing.T) {
 		t.Fatalf("message %q", pe.Msg)
 	}
 }
+
+// Only exact, =x.y.z, ^x.y[.z] and >=x.y[.z] are understood; anything else is refused, never read as "any".
+func TestResolveStrictRanges(t *testing.T) {
+	idx := testIndex(map[string][]ver{"contacts": {{v: "1.0.0"}, {v: "3.0.0"}}})
+	for _, r := range []string{"1.2", "~1.2", "<1.0", "1.x", "^2.0 || ^1.0", "^1", "*"} {
+		_, err := pkg.Resolve(idx, nil, []pkg.Want{{Name: "contacts", Range: r}}, "0.5.0")
+		wantCode(t, err, pkg.CodeMissing)
+	}
+	for r, want := range map[string]string{"1.0.0": "1.0.0", "=1.0.0": "1.0.0", "^1.0": "1.0.0", ">=1.0.0": "3.0.0", "^3.0.0": "3.0.0"} {
+		r2, err := pkg.Resolve(idx, nil, []pkg.Want{{Name: "contacts", Range: r}}, "0.5.0")
+		if err != nil {
+			t.Fatalf("%s: %v", r, err)
+		}
+		picked(t, r2, "contacts", want)
+	}
+	// A pre-release never satisfies a range; pinned exactly, it is picked.
+	pre := testIndex(map[string][]ver{"contacts": {{v: "2.0.0-beta"}}})
+	_, err := pkg.Resolve(pre, nil, []pkg.Want{{Name: "contacts", Range: "^2.0"}}, "0.5.0")
+	wantCode(t, err, pkg.CodeMissing)
+	r2, err := pkg.Resolve(pre, nil, []pkg.Want{{Name: "contacts", Range: "2.0.0-beta"}}, "0.5.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked(t, r2, "contacts", "2.0.0-beta")
+	// A range the signed index carries that this kernel cannot read is tampered.
+	bad := testIndex(map[string][]ver{"crm": {{v: "0.2.0", requires: map[string]string{"contacts": "~1.2"}}}, "contacts": {{v: "1.2.0"}}})
+	_, err = pkg.Resolve(bad, nil, []pkg.Want{{Name: "crm"}}, "0.5.0")
+	wantCode(t, err, pkg.CodeTampered)
+	bad = testIndex(map[string][]ver{"contacts": {{v: "1.2.0", rangka: "0.5.x"}}})
+	_, err = pkg.Resolve(bad, nil, []pkg.Want{{Name: "contacts"}}, "0.5.0")
+	wantCode(t, err, pkg.CodeTampered)
+	// Kernel dev satisfies every rangka range; a pre-release kernel is judged by its release version.
+	k := testIndex(map[string][]ver{"contacts": {{v: "1.2.0", rangka: ">=9.0"}, {v: "1.1.0", rangka: "^0.5"}}})
+	r2, err = pkg.Resolve(k, nil, []pkg.Want{{Name: "contacts"}}, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked(t, r2, "contacts", "1.2.0")
+	r2, err = pkg.Resolve(k, nil, []pkg.Want{{Name: "contacts"}}, "0.5.0-alpha.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked(t, r2, "contacts", "1.1.0")
+}

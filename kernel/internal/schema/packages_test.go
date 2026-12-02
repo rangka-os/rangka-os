@@ -13,10 +13,10 @@ const lockExample = `# rangka.lock — written by rangka; do not edit
 lock: 1
 index: {url: https://github.com/rangka-os/rangka-apps/releases/download/index/index.json, serial: 412}
 units:
-  contacts: {kind: module, version: 1.3.0, tree: "` + tree + `", source: bundled, key: rk-2026-1}
-  crm:      {kind: app,    version: 0.2.0, tree: "` + tree + `", source: index,   key: rk-2026-1}
+  contacts: {kind: module, version: 1.3.0, tree: "` + tree + `", manifest: "` + tree + `", source: bundled, key: rk-2026-1}
+  crm:      {kind: app,    version: 0.2.0, tree: "` + tree + `", manifest: "` + tree + `", source: index,   key: rk-2026-1}
 detached:
-  pipeline: {kind: module, version: 1.1.0, tree: "` + tree + `", detached_at: "2026-12-02T03:00:00Z", models: [activity, deal, lead]}
+  pipeline: {kind: module, version: 1.1.0, tree: "` + tree + `", manifest: "` + tree + `", detached_at: "2026-12-02T03:00:00Z", models: [activity, deal, lead]}
 `
 
 func loadRK(t *testing.T, name, text string) *Inst {
@@ -46,7 +46,10 @@ func TestLockSchemaRefuses(t *testing.T) {
 	cases := []struct{ name, from, to, path string }{
 		{"lock 2", "lock: 1", "lock: 2", "lock"},
 		{"source git", "source: bundled", "source: git", "units/contacts/source"},
-		{"tree without prefix", `tree: "` + tree + `", source: index`, `tree: "abc", source: index`, "units/crm/tree"},
+		{"tree without prefix", `tree: "` + tree + `", manifest: "` + tree + `", source: index`, `tree: "abc", manifest: "` + tree + `", source: index`, "units/crm/tree"},
+		{"unit without manifest", `manifest: "` + tree + `", source: index`, `source: index`, "units/crm"},
+		{"manifest without prefix", `manifest: "` + tree + `", source: bundled`, `manifest: "abc", source: bundled`, "units/contacts/manifest"},
+		{"detached without manifest", `manifest: "` + tree + `", detached_at`, `detached_at`, "detached/pipeline"},
 		{"unknown key", "source: bundled, key", "source: bundled, extra: 1, key", "units/contacts"},
 		{"detached without models", ", models: [activity, deal, lead]", "", "detached/pipeline"},
 	}

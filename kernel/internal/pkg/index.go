@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -102,6 +103,14 @@ func (idx *Index) check() error {
 				return errf(CodeTampered, "index.json", "versi indeks tidak sah: %s %q", name, v.Version)
 			}
 			seen[v.Version] = true
+			if v.Rangka != "" && CheckRange(v.Rangka) != nil {
+				return errf(CodeTampered, "index.json", "rentang rangka %q pada %s %s tidak didukung", v.Rangka, name, v.Version)
+			}
+			for dep, r := range v.Requires {
+				if !nameRe.MatchString(dep) || CheckRange(r) != nil {
+					return errf(CodeTampered, "index.json", "kebutuhan %s %q pada %s %s tidak didukung", dep, r, name, v.Version)
+				}
+			}
 		}
 	}
 	return nil
@@ -235,9 +244,19 @@ func sigURL(indexURL string) string {
 	return u.String()
 }
 
-// Refresh downloads index.json and index.sig, verifies them, refuses a serial lower than the highest accepted
-// (package_tampered: an old index replayed to freeze updates) and stores both with the serial in
-// <cache>/index/. An index that cannot be reached is package_fetch_unavailable.
+// currentFile holds the accepted index and its signature as one file, so a reader never sees a body from one
+// refresh with the signature of another: {"sig": <index.sig as served>, "body": <index.json bytes, base64>}.
+const currentFile = "current.json"
+
+type storedIndex struct {
+	Sig  json.RawMessage `json:"sig"`
+	Body []byte          `json:"body"`
+}
+
+// Refresh downloads index.json and index.sig, verifies them, refuses a serial lower than the floor (package_tampered:
+// an old index replayed to freeze updates) and stores the index, with its signature, in <cache>/index/current.json
+// and the serial in <cache>/index/serial, each in one rename. The floor is the highest of the serial file, the
+// cached index and the bundled index. An index that cannot be reached is package_fetch_unavailable.
 func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	if s.RequestOnly {
 		return nil, errf(CodeFetch, "", "mode request-only tidak mengunduh indeks paket")
@@ -264,6 +283,10 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
+	stored, err := json.Marshal(storedIndex{Sig: json.RawMessage(sig), Body: body})
+	if err != nil {
+		return nil, errf(CodeBadSignature, "index.sig", "tanda tangan indeks tidak bisa disimpan: %v", err)
+	}
 	dir := s.indexDir()
 	if err := mkdirReal(s.Cache.Dir, dir); err != nil {
 		return nil, err
@@ -273,22 +296,36 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 		return nil, err
 	}
 	defer unlock()
-	last, err := s.serial()
+	floor, err := s.floor()
 	if err != nil {
 		return nil, err
 	}
-	if idx.Serial < last {
-		return nil, errf(CodeTampered, "index.json", "serial indeks %d lebih rendah dari yang pernah diterima (%d)", idx.Serial, last)
+	if idx.Serial < floor {
+		return nil, errf(CodeTampered, "index.json", "serial indeks %d lebih rendah dari yang pernah diterima (%d)", idx.Serial, floor)
 	}
-	for _, f := range []struct {
-		name string
-		b    []byte
-	}{{"index.json", body}, {"index.sig", sig}, {"serial", []byte(strconv.FormatInt(idx.Serial, 10) + "\n")}} {
-		if err := replaceFile(dir, f.name, f.b); err != nil {
-			return nil, err
-		}
+	if err := replaceFile(dir, currentFile, stored); err != nil {
+		return nil, err
+	}
+	if err := replaceFile(dir, "serial", []byte(strconv.FormatInt(idx.Serial, 10)+"\n")); err != nil {
+		return nil, err
 	}
 	return idx, nil
+}
+
+// floor is the lowest serial Refresh accepts: the highest of the serial file, the cached index and the bundled
+// index (each counted only when it verifies).
+func (s *Sources) floor() (int64, error) {
+	n, err := s.serial()
+	if err != nil {
+		return 0, err
+	}
+	if c, err := s.cachedIndex(); err == nil && c != nil && c.Serial > n {
+		n = c.Serial
+	}
+	if b, err := s.bundledIndex(); err == nil && b != nil && b.Serial > n {
+		n = b.Serial
+	}
+	return n, nil
 }
 
 // serial is the highest index serial accepted, 0 when none.
@@ -307,22 +344,43 @@ func (s *Sources) serial() (int64, error) {
 	return n, nil
 }
 
-// Index returns the cached index (verified again), else the bundled one; nil when neither exists.
-func (s *Sources) Index() (*Index, error) {
-	if s.Cache != nil {
-		body, err := readRegular(s.indexDir(), "index.json", MaxIndex)
-		if err == nil {
-			sig, serr := readRegular(s.indexDir(), "index.sig", MaxIndexSig)
-			if serr != nil {
-				return nil, errf(CodeTampered, "index/index.sig", "tanda tangan indeks di cache tidak terbaca: %v", serr)
-			}
-			return ParseIndex(body, sig, s.Extra)
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, errf(CodeTampered, "index/index.json", "indeks di cache tidak terbaca: %v", err)
-		}
+// cachedIndex reads and verifies <cache>/index/current.json; nil, nil when there is none.
+func (s *Sources) cachedIndex() (*Index, error) {
+	if s.Cache == nil {
+		return nil, nil
 	}
-	return s.bundledIndex()
+	b, err := readRegular(s.indexDir(), currentFile, 2*MaxIndex+MaxIndexSig)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errf(CodeTampered, "index/"+currentFile, "indeks di cache tidak terbaca: %v", err)
+	}
+	var st storedIndex
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, errf(CodeTampered, "index/"+currentFile, "indeks di cache rusak: %v", err)
+	}
+	return ParseIndex(st.Body, st.Sig, s.Extra)
+}
+
+// Index returns the newer (higher serial) of the cached and the bundled index; nil when neither exists. A cached
+// index that does not verify (corrupt, or edited) is logged and skipped, so the bundle still serves; the serial
+// floor is unaffected, because the serial file is kept apart.
+func (s *Sources) Index() (*Index, error) {
+	c, err := s.cachedIndex()
+	if err != nil {
+		slog.Warn("package index: cached index skipped", "code", CodeOf(err), "reason", fmt.Sprint(err))
+		c = nil
+	}
+	b, err := s.bundledIndex()
+	if err != nil {
+		slog.Warn("package index: bundled index skipped", "code", CodeOf(err), "reason", fmt.Sprint(err))
+		b = nil
+	}
+	if c == nil || (b != nil && b.Serial > c.Serial) {
+		return b, nil
+	}
+	return c, nil
 }
 
 func (s *Sources) bundledIndex() (*Index, error) {
@@ -358,7 +416,7 @@ func (s *Sources) Ensure(ctx context.Context, name, version string) (*Manifest, 
 	kind, entry := idx.Find(name, version)
 	m, key, cacheErr := s.fromCache(name, version, kind, entry)
 	if cacheErr == nil {
-		return m, LockUnit{Kind: m.Kind, Version: version, Tree: m.Tree, Source: source, Key: key}, nil
+		return m, LockUnit{Kind: m.Kind, Version: version, Tree: m.Tree, Manifest: m.Digest, Source: source, Key: key}, nil
 	}
 
 	// 2. The bundle, checked against the bundled index (which describes the bundled archives) or the current one.
@@ -387,19 +445,46 @@ func (s *Sources) Ensure(ctx context.Context, name, version string) (*Manifest, 
 		}
 		return nil, LockUnit{}, errf(CodeNotCached, name, "paket %s %s tidak ada di cache atau bundel, dan unduhan tidak diizinkan", name, version)
 	}
+	refreshed := false
 	if entry == nil {
 		if idx, err = s.Refresh(ctx); err != nil {
 			return nil, LockUnit{}, err
 		}
+		refreshed = true
 		if kind, entry = idx.Find(name, version); entry == nil {
 			return nil, LockUnit{}, errf(CodeMissing, name, "paket %s %s tidak ada di cache, bundel, maupun indeks", name, version)
 		}
 	}
-	archive, err := s.get(ctx, entry.URL, MaxArchive)
-	if err != nil {
-		return nil, LockUnit{}, err
+	for {
+		archive, err := s.get(ctx, entry.URL, MaxArchive)
+		if err != nil {
+			return nil, LockUnit{}, err
+		}
+		derr := checkArchive(name, entry, archive)
+		if derr == nil {
+			return s.put(name, kind, entry, archive, SourceIndex)
+		}
+		if refreshed {
+			return nil, LockUnit{}, derr
+		}
+		// The archive changed since this index (re-signed or re-packed): refresh once and try what it lists now.
+		if idx, err = s.Refresh(ctx); err != nil {
+			return nil, LockUnit{}, err
+		}
+		refreshed = true
+		if kind, entry = idx.Find(name, version); entry == nil {
+			return nil, LockUnit{}, errf(CodeMissing, name, "paket %s %s tidak ada lagi di indeks", name, version)
+		}
 	}
-	return s.put(name, kind, entry, archive, SourceIndex)
+}
+
+// checkArchive compares archive bytes with the index entry's sha256 and size (package_tampered).
+func checkArchive(name string, entry *IndexVersion, archive []byte) error {
+	sum := sha256.Sum256(archive)
+	if hex.EncodeToString(sum[:]) != entry.SHA256 || (entry.Size > 0 && int64(len(archive)) != entry.Size) {
+		return errf(CodeTampered, name, "arsip %s %s tidak cocok dengan sha256 atau ukuran di indeks", name, entry.Version)
+	}
+	return nil
 }
 
 // fromCache checks the cached unit. With an index entry the entry's tree is the anchor; without one (no index at
@@ -437,9 +522,8 @@ func (s *Sources) fromCache(name, version, kind string, entry *IndexVersion) (*M
 // put checks archive against its index entry (size and sha256 for a download; the bundle's own index for a bundled
 // one), reads and verifies it against the entry's kind, version and tree, and stores it in the cache.
 func (s *Sources) put(name, kind string, entry *IndexVersion, archive []byte, source string) (*Manifest, LockUnit, error) {
-	sum := sha256.Sum256(archive)
-	if hex.EncodeToString(sum[:]) != entry.SHA256 || (entry.Size > 0 && int64(len(archive)) != entry.Size) {
-		return nil, LockUnit{}, errf(CodeTampered, name, "arsip %s %s tidak cocok dengan sha256 atau ukuran di indeks", name, entry.Version)
+	if err := checkArchive(name, entry, archive); err != nil {
+		return nil, LockUnit{}, err
 	}
 	p, err := Read(bytes.NewReader(archive), ReadOpts{
 		Expect: Expect{Name: name, Kind: kind, Version: entry.Version, Tree: entry.Tree},
@@ -452,5 +536,6 @@ func (s *Sources) put(name, kind string, entry *IndexVersion, archive []byte, so
 		return nil, LockUnit{}, fmt.Errorf("paket %s %s tidak bisa disimpan di cache: %w", name, entry.Version, err)
 	}
 	m := p.Manifest
-	return m, LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Source: source, Key: p.KeyID}, nil
+	return m, LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Manifest: ManifestDigest(p.ManifestBytes),
+		Source: source, Key: p.KeyID}, nil
 }

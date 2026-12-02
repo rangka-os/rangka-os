@@ -46,6 +46,7 @@ type LockIndex struct {
 // LockUnit is one locked package.
 type LockUnit struct {
 	Kind, Version, Tree string
+	Manifest            string // ManifestDigest of rkpkg/manifest.json: pins the metadata the tree does not cover
 	Source              string // bundled | index | local
 	Key                 string
 	Signed              *bool // nil = signed; false only for, and always for, source local
@@ -181,6 +182,7 @@ func lockUnit(m map[string]any) LockUnit {
 	u.Kind, _ = m["kind"].(string)
 	u.Version, _ = m["version"].(string)
 	u.Tree, _ = m["tree"].(string)
+	u.Manifest, _ = m["manifest"].(string)
 	u.Source, _ = m["source"].(string)
 	u.Key, _ = m["key"].(string)
 	if s, ok := m["signed"].(bool); ok {
@@ -226,12 +228,13 @@ func (l *Lock) Bytes() []byte {
 	return []byte(sb.String())
 }
 
-// unitFields writes kind, version, tree, then source and key when set.
+// unitFields writes kind, version, tree, manifest, then source and key when set.
 func unitFields(u LockUnit) string {
 	parts := []string{
 		"kind: " + rk.Scalar(u.Kind, true),
 		"version: " + rk.Scalar(u.Version, true),
 		"tree: " + rk.Scalar(u.Tree, true),
+		"manifest: " + rk.Scalar(u.Manifest, true),
 	}
 	if u.Source != "" {
 		parts = append(parts, "source: "+rk.Scalar(u.Source, true))

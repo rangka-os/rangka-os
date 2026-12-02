@@ -2,7 +2,9 @@ package pkg
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -34,27 +36,44 @@ type need struct {
 }
 
 // Resolve picks versions for wants plus their requires closure (from the index's per-version requires, so no
-// package is unpacked), keeping each locked version that still fits every range and the kernel. A fresh pick is the
-// highest version that fits every requirer, covers kernel with its rangka range, and is not yanked. A fresh pick of
-// a yanked version is package_yanked; a range no version meets is package_missing ("butuh kernel" when only the
-// kernel range rules versions out).
+// package is unpacked).
 //
-// The result holds only the closure of wants: the caller merges it into its lock. To upgrade a locked unit, the
-// caller leaves it out of cur (or asks for a range the locked version does not meet). Picked entries carry
-// source index and no key; Sources.Ensure fills in the real source and signer.
+//   - Locked versions are kept: a unit in cur keeps its locked version as long as it fits every range and the
+//     kernel, wanted units included. This is the upgrade contract: to upgrade a locked unit, the caller drops it from
+//     cur (or asks for a range the locked version does not meet).
+//   - A fresh pick is the highest version that fits every requirer, covers kernel with its rangka range, and is not
+//     yanked. A fresh pick of a yanked version is package_yanked; a range no version meets is package_missing
+//     ("butuh kernel" when only the kernel range rules versions out).
+//   - Ranges are strict (MatchRange): an unsupported range in a want is package_missing, and in the signed index
+//     (requires, rangka) package_tampered. Kernel "dev" satisfies every rangka range.
+//   - There is no backtracking: each round re-picks every unit under the ranges the previous round's picks require,
+//     until nothing changes. A choice that a later requirement rules out is re-picked, but an earlier pick is never
+//     revisited to make room; such a conflict ends as package_missing.
+//
+// The result holds only the closure of wants: the caller merges it into its lock. Picked entries carry source
+// index and no key or manifest; Sources.Ensure fills in the real source, signer and manifest digest.
 func Resolve(idx *Index, cur *Lock, wants []Want, kernel string) (*Resolution, error) {
 	picks := map[string]pick{}
 	for round := 0; round < maxRounds; round++ {
 		needs := map[string][]need{}
 		var order []string
+		var bad error
 		add := func(name, rng, by string) {
 			if _, ok := needs[name]; !ok {
 				order = append(order, name)
 				needs[name] = nil
 			}
-			if rng != "" {
-				needs[name] = append(needs[name], need{rng, by})
+			if rng == "" {
+				return
 			}
+			if err := CheckRange(rng); err != nil && bad == nil {
+				if by == "" {
+					bad = errf(CodeMissing, name, "rentang versi %q tidak didukung (pakai x.y.z, =x.y.z, ^x.y atau >=x.y)", rng)
+				} else {
+					bad = errf(CodeTampered, by, "indeks: %s meminta %s dengan rentang %q yang tidak didukung", by, name, rng)
+				}
+			}
+			needs[name] = append(needs[name], need{rng, by})
 		}
 		for _, w := range wants {
 			add(w.Name, w.Range, "")
@@ -69,6 +88,9 @@ func Resolve(idx *Index, cur *Lock, wants []Want, kernel string) (*Resolution, e
 					add(dep, p.requires[dep], order[i])
 				}
 			}
+		}
+		if bad != nil {
+			return nil, bad
 		}
 		next := make(map[string]pick, len(order))
 		changed := len(order) != len(picks)
@@ -120,7 +142,9 @@ func choose(idx *Index, cur *Lock, name string, needs []need, kernel string) (pi
 			}
 			if _, e := idx.Find(name, lu.Version); e == nil {
 				return pick{u: lu}, nil
-			} else if meta.Satisfies(kernel, orAny(e.Rangka)) {
+			} else if ok, err := KernelFits(kernel, e.Rangka); err != nil {
+				return pick{}, errf(CodeTampered, name, "indeks: rangka %q pada %s %s tidak didukung", e.Rangka, name, e.Version)
+			} else if ok {
 				return pick{u: lu, requires: e.Requires, yanked: e.Yanked}, nil
 			}
 		}
@@ -136,7 +160,11 @@ func choose(idx *Index, cur *Lock, name string, needs []need, kernel string) (pi
 			continue
 		}
 		anyRange = true
-		if !meta.Satisfies(kernel, orAny(v.Rangka)) {
+		ok, err := KernelFits(kernel, v.Rangka)
+		if err != nil {
+			return pick{}, errf(CodeTampered, name, "indeks: rangka %q pada %s %s tidak didukung", v.Rangka, name, v.Version)
+		}
+		if !ok {
 			continue
 		}
 		anyKernel = true
@@ -159,20 +187,90 @@ func choose(idx *Index, cur *Lock, name string, needs []need, kernel string) (pi
 	return pick{}, errf(CodeYanked, name, "versi %s yang memenuhi %s sudah ditarik (yanked)", name, describe(needs))
 }
 
-// fits is meta.Satisfies, except that a bare version (1.2.0, or =1.2.0) must be equal.
+// fits reports whether version meets rng; ranges are checked (CheckRange) before choose runs.
 func fits(version, rng string) bool {
-	r := strings.TrimPrefix(strings.TrimSpace(rng), "=")
-	if r != "" && versionRe.MatchString(r) {
-		return meta.CompareVersions(version, r) == 0
-	}
-	return meta.Satisfies(version, rng)
+	ok, _ := MatchRange(version, rng)
+	return ok
 }
 
-func orAny(r string) string {
-	if r == "" {
-		return ">=0"
+var (
+	plainVersionRe = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+	rangeBaseRe    = regexp.MustCompile(`^([0-9]+)\.([0-9]+)(?:\.([0-9]+))?$`)
+)
+
+// CheckRange refuses a range MatchRange does not understand.
+func CheckRange(rng string) error {
+	_, err := MatchRange("0.0.0", rng)
+	return err
+}
+
+// MatchRange reports whether version meets rng. Only these forms are understood; anything else (1.2, ~1.2, <1.0,
+// 1.x, a || b, *) is an error, never read as "any version":
+//
+//   - x.y.z (a pre-release such as 1.0.0-beta allowed) or =x.y.z: exactly that version;
+//   - ^x.y[.z]: the same major, at least x.y.z (major 0 is not special, as in meta.Satisfies);
+//   - >=x.y[.z]: at least x.y.z.
+//
+// A pre-release or unreadable version never meets ^ or >=; it is only picked when pinned exactly.
+func MatchRange(version, rng string) (bool, error) {
+	r := strings.TrimSpace(rng)
+	if exact := strings.TrimPrefix(r, "="); versionRe.MatchString(exact) && !strings.HasPrefix(exact, "=") {
+		return version == exact, nil
 	}
-	return r
+	var op string
+	switch {
+	case strings.HasPrefix(r, "^"):
+		op, r = "^", r[1:]
+	case strings.HasPrefix(r, ">="):
+		op, r = ">=", r[2:]
+	default:
+		return false, fmt.Errorf("rentang versi %q tidak didukung", rng)
+	}
+	bm := rangeBaseRe.FindStringSubmatch(r)
+	if bm == nil {
+		return false, fmt.Errorf("rentang versi %q tidak didukung", rng)
+	}
+	vm := plainVersionRe.FindStringSubmatch(version)
+	if vm == nil {
+		return false, nil
+	}
+	var v, b [3]int
+	for i := 0; i < 3; i++ {
+		v[i], _ = strconv.Atoi(vm[i+1])
+		b[i], _ = strconv.Atoi(bm[i+1]) // a missing patch is "" → 0
+	}
+	if op == "^" && v[0] != b[0] {
+		return false, nil
+	}
+	for i := 0; i < 3; i++ {
+		if v[i] != b[i] {
+			return v[i] > b[i], nil
+		}
+	}
+	return true, nil
+}
+
+// KernelFits reports whether the kernel version meets a unit's rangka range ("" = any). Kernel "dev" (and "", a
+// build without a version) satisfies every range. A pre-release kernel (0.5.0-alpha.1) is judged by its release
+// version (0.5.0), so pre-release kernels can install the packages built for that release.
+func KernelFits(kernel, rangka string) (bool, error) {
+	if strings.TrimSpace(rangka) == "" {
+		return true, nil
+	}
+	if err := CheckRange(rangka); err != nil {
+		return false, err
+	}
+	if kernel == "" || kernel == "dev" {
+		return true, nil
+	}
+	core := strings.TrimPrefix(kernel, "v")
+	if i := strings.IndexAny(core, "-+"); i >= 0 {
+		core = core[:i]
+	}
+	if !plainVersionRe.MatchString(core) && rangeBaseRe.MatchString(core) {
+		core += ".0"
+	}
+	return MatchRange(core, rangka)
 }
 
 func describe(needs []need) string {

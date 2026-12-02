@@ -16,3 +16,10 @@ func SetCreateHook(f func(rel string) error) func() {
 	createHook = f
 	return func() { createHook = old }
 }
+
+// SetBundled replaces bundle.Packages (and the bundled index signature) for Sources; the returned func restores it.
+func SetBundled(f func() (files map[string][]byte, index, sig []byte)) func() {
+	old := bundled
+	bundled = f
+	return func() { bundled = old }
+}

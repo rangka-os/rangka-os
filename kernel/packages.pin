@@ -1,0 +1,5 @@
+# Official packages bundled into release binaries (contract 0004 §2), one per line: name version sha256
+# sha256 is the .rkpkg archive's, as listed in the index. scripts/bundle-assets.sh --packages downloads each
+# from https://github.com/rangka-os/rangka-apps/releases/download/<name>-v<version>/<name>-<version>.rkpkg,
+# checks it, and copies it with the index into internal/bundle/files/packages/. No official package is published
+# yet, so nothing is bundled and the binary falls back to the index.

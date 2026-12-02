@@ -15,3 +15,16 @@ func TestSatisfies(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{{"1.10.0", "1.9.0", 1}, {"2.0.0", "1.99.9", 1}, {"1.9.0", "1.10.0", -1}, {"1.3.0", "1.3.0", 0},
+		{"1.3", "1.3.0", 0}, {"x", "0.0.1", -1}, {"0.0.1", "1.0.0-beta", 1}, {"a", "a", 0}}
+	for _, c := range cases {
+		if got := CompareVersions(c.a, c.b); got != c.want {
+			t.Errorf("CompareVersions(%s, %s) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}

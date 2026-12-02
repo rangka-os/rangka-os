@@ -55,3 +55,24 @@ func Satisfies(version, rng any) bool {
 	}
 	return true
 }
+
+// CompareVersions orders two versions: -1 when a < b, 0 when equal, 1 when a > b. Missing parts count as 0
+// (1.3 == 1.3.0). A version parseVersion cannot read (a pre-release such as 1.0.0-beta, or junk) sorts before every
+// readable one; two unreadable versions compare as strings, so the order is total.
+func CompareVersions(a, b string) int {
+	va, okA := parseVersion(a)
+	vb, okB := parseVersion(b)
+	switch {
+	case !okA && !okB:
+		return strings.Compare(a, b)
+	case !okA:
+		return -1
+	case !okB:
+		return 1
+	case lessVersion(va, vb):
+		return -1
+	case lessVersion(vb, va):
+		return 1
+	}
+	return 0
+}

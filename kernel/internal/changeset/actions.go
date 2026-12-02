@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -411,7 +412,7 @@ func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func
 	v.Errors = append(v.Errors, s.hostUnavailable(reg)...)
 	if touchesLock(cs.Ops) { // kernel-dependent checks judge only the change set that picks the versions
 		v.Errors = append(v.Errors, s.packageItems(units)...)
-		v.Errors = append(v.Errors, s.lockItems(r.site)...)
+		v.Errors = append(v.Errors, s.lockItems(r.site, reg)...)
 	}
 	return v, reg, r, cleanup, units, nil
 }
@@ -604,7 +605,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 			return nil, false, err
 		}
 		p.Affected[model] = n
-		if op.Op == "delete" && n > 0 {
+		if op.Op == "delete" && n > 0 && (reg == nil || reg.Models[model] == nil) { // a model a package now defines keeps its rows
 			p.Reversible = false
 			p.Notes = append(p.Notes, fmt.Sprintf("deleting %s hides %d record(s); the table is kept", model, n))
 		}
@@ -1241,8 +1242,32 @@ func (s *Service) write(r roots, files map[string]*string) error {
 		if err := writeFile(f, c); err != nil {
 			return err
 		}
+		if c == nil && unitPath(p) {
+			pruneUnitDirs(f, r)
+		}
 	}
 	return nil
+}
+
+// pruneUnitDirs removes the folders a deleted unit file leaves empty, up to the unit's own folder (apps/<u> or
+// modules/<u>) and never the apps or modules directory: deleting every file of a unit (adopt, contract 0004 §10)
+// leaves no empty folder behind. A revert writes the files back and recreates the folders.
+func pruneUnitDirs(f string, r roots) {
+	for _, root := range []string{r.apps, r.modules} {
+		if root == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, f)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		for d := filepath.Dir(f); d != filepath.Clean(root) && strings.HasPrefix(d, filepath.Clean(root)+string(filepath.Separator)); d = filepath.Dir(d) {
+			if ents, err := os.ReadDir(d); err != nil || len(ents) > 0 || os.Remove(d) != nil {
+				return
+			}
+		}
+		return
+	}
 }
 
 // Revert restores the file versions from before an applied change set and reloads.
@@ -1272,6 +1297,9 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		return nil, err
 	}
 	live := s.live()
+	if prev, ok := cs.previous[LockPath]; ok {
+		live.pkgs = pinnedBy(live.pkgs, prev)
+	}
 	current := map[string]*string{}
 	for p := range cs.previous {
 		f, _ := live.file(p)

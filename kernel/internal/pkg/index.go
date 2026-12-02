@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -687,4 +688,41 @@ func (s *Sources) put(name, kind string, entry *IndexVersion, archive []byte, so
 	m := p.Manifest
 	return m, LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Manifest: ManifestDigest(p.ManifestBytes),
 		Source: source, Key: p.KeyID}, nil
+}
+
+// Versions lists name's published versions, newest first: the current index's (Index), plus, under the official
+// index, the bundled index's versions the current one does not list, so a version the binary carries can be matched
+// even when a cached index has dropped it. It never uses the network. kind is "" when no index lists name.
+func (s *Sources) Versions(name string) (kind string, vs []IndexVersion, err error) {
+	idx, err := s.Index()
+	if err != nil {
+		return "", nil, err
+	}
+	seen := map[string]bool{}
+	add := func(x *Index) {
+		if x == nil {
+			return
+		}
+		u, ok := x.Units[name]
+		if !ok {
+			return
+		}
+		if kind == "" {
+			kind = u.Kind
+		}
+		for _, v := range u.Versions {
+			if !seen[v.Version] && u.Kind == kind {
+				seen[v.Version] = true
+				vs = append(vs, v)
+			}
+		}
+	}
+	add(idx)
+	if s.official() {
+		if b, berr := s.bundledIndex(); berr == nil {
+			add(b)
+		}
+	}
+	sort.SliceStable(vs, func(i, j int) bool { return compareVersions(vs[i].Version, vs[j].Version) > 0 })
+	return kind, vs, nil
 }

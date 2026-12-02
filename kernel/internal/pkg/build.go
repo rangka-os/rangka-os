@@ -32,51 +32,10 @@ func Build(srcDir string, b Built) (*Manifest, map[string][]byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	files := map[string][]byte{}
-	var list []File
-	var total int64
-	seen := map[string]string{}
-	err = filepath.WalkDir(srcDir, func(fn string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, rerr := filepath.Rel(srcDir, fn)
-		if rerr != nil {
-			return rerr
-		}
-		if rel == "." || rel == dataStepsFile {
-			return nil
-		}
-		ap := "unit/" + filepath.ToSlash(rel)
-		if d.IsDir() {
-			return checkPath(ap, true, seen)
-		}
-		if !d.Type().IsRegular() {
-			return errf(CodeBadEntry, ap, "jenis entri ditolak; hanya berkas biasa dan folder")
-		}
-		if err := checkPath(ap, false, seen); err != nil {
-			return err
-		}
-		body, rerr := readCapped(fn)
-		if rerr != nil {
-			return rerr
-		}
-		if len(body) > MaxFile {
-			return errf(CodeBadEntry, ap, "berkas lebih dari %d byte", MaxFile)
-		}
-		total += int64(len(body))
-		sum := sha256.Sum256(body)
-		files[ap] = body
-		list = append(list, File{Path: ap, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
-		return nil
-	})
+	list, files, err := UnitFiles(srcDir)
 	if err != nil {
 		return nil, nil, err
 	}
-	if total > MaxUnpacked || len(seen)+2 > MaxEntries {
-		return nil, nil, errf(CodeBadEntry, "", "isi unit melebihi batas paket")
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
 
 	raw, err := loadMap(filepath.Join(srcDir, unitFile))
 	if err != nil {
@@ -118,6 +77,58 @@ func Build(srcDir string, b Built) (*Manifest, map[string][]byte, error) {
 		return nil, nil, err
 	}
 	return parsed, files, nil
+}
+
+// UnitFiles reads the files of a unit source directory as Build packs them: archive paths prefixed unit/, the
+// reader's path, type and size rules, data_steps.rk left out (it goes into the manifest), sorted by path. TreeHash of
+// the list is the tree a package built from srcDir pins, so a directory copy can be matched against official builds.
+func UnitFiles(srcDir string) ([]File, map[string][]byte, error) {
+	files := map[string][]byte{}
+	var list []File
+	var total int64
+	seen := map[string]string{}
+	err := filepath.WalkDir(srcDir, func(fn string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, rerr := filepath.Rel(srcDir, fn)
+		if rerr != nil {
+			return rerr
+		}
+		if rel == "." || rel == dataStepsFile {
+			return nil
+		}
+		ap := "unit/" + filepath.ToSlash(rel)
+		if d.IsDir() {
+			return checkPath(ap, true, seen)
+		}
+		if !d.Type().IsRegular() {
+			return errf(CodeBadEntry, ap, "jenis entri ditolak; hanya berkas biasa dan folder")
+		}
+		if err := checkPath(ap, false, seen); err != nil {
+			return err
+		}
+		body, rerr := readCapped(fn)
+		if rerr != nil {
+			return rerr
+		}
+		if len(body) > MaxFile {
+			return errf(CodeBadEntry, ap, "berkas lebih dari %d byte", MaxFile)
+		}
+		total += int64(len(body))
+		sum := sha256.Sum256(body)
+		files[ap] = body
+		list = append(list, File{Path: ap, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if total > MaxUnpacked || len(seen)+2 > MaxEntries {
+		return nil, nil, errf(CodeBadEntry, "", "isi unit melebihi batas paket")
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+	return list, files, nil
 }
 
 func unitKind(srcDir string) (kind, file string, err error) {

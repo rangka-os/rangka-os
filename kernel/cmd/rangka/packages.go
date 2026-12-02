@@ -54,6 +54,8 @@ func errw() io.Writer {
 
 const packagesUsage = `usage: rangka install <name ...> [--offline]
        rangka install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
+       rangka install --adopt [--offline]
+       rangka install --adopt --clean
        rangka upgrade [name ...] [--to <range>] [--offline]
        rangka uninstall <name ...>
        rangka rollback
@@ -68,7 +70,9 @@ const packagesUsage = `usage: rangka install <name ...> [--offline]
 Flag situs: --site <dir> --apps <dir> [--modules <dir>] [--packages <dir>] --db <url> [--org <id>]
 install, upgrade, uninstall dan purge <nama> mengusulkan change set lalu berhenti di previewed: pemilik
 menyetujuinya di Console (risiko tinggi). Tidak ada --yes. purge --changeset menerapkan hapus data yang sudah
-disetujui pemilik, sebagai operator, setelah cadangan seluruh instalasi terverifikasi. Paket lokal tanpa tanda
+disetujui pemilik, sebagai operator, setelah cadangan seluruh instalasi terverifikasi. install --adopt memindahkan
+folder unit yang sama persis dengan paket resmi ke rangka.lock lewat change set; --adopt --clean menghapus sisanya
+setelah change set itu diterapkan. Paket lokal tanpa tanda
 tangan hanya untuk deploy target dev dan desktop. gc hanya mengenal lock situs ini: jangan bagi cache dengan situs
 lain.`
 
@@ -372,14 +376,34 @@ func describeStep(s meta.DataStep) string {
 // ---------- install, upgrade, uninstall
 
 func cmdInstall(args []string) int {
-	var offline bool
+	var offline, adopt, clean bool
 	var local string
 	pa, err := parsePkg("install", args, func(fs *flag.FlagSet) {
 		fs.BoolVar(&offline, "offline", false, "never use the network: the cache and the bundle only")
 		fs.StringVar(&local, "allow-unsigned", "", "dev mode: install an unsigned local unit from a folder or a .rkpkg file")
+		fs.BoolVar(&adopt, "adopt", false, "move directory units that equal an official version into rangka.lock (contract 0004 §10)")
+		fs.BoolVar(&clean, "clean", false, "with --adopt, after the adopt change set is applied: remove what is left of the copies")
 	})
 	if err != nil {
 		return finish("install", 0, err)
+	}
+	if clean && !adopt {
+		return finish("install", 0, usageError{"--clean hanya bersama --adopt"})
+	}
+	if adopt {
+		if len(pa.pos) > 0 || local != "" {
+			return finish("install", 0, usageError{"--adopt memeriksa semua folder unit; jangan sebut nama paket atau --allow-unsigned"})
+		}
+		code, err := pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
+			if clean {
+				return adoptClean(tl.Planner, out())
+			}
+			if offline {
+				tl.Planner.Sources.Offline = true
+			}
+			return adoptAndPrint(ctx, tl.Planner, cliActor(tl.Cfg.Org), out()), nil
+		})
+		return finish("install", code, err)
 	}
 	if local != "" {
 		if len(pa.pos) > 0 {
@@ -426,6 +450,82 @@ func cmdUninstall(args []string) int {
 		return planAndPrint(ctx, tl.Planner, cliActor(tl.Cfg.Org), packages.Request{Uninstall: pa.pos}, out()), nil
 	})
 	return finish("uninstall", code, err)
+}
+
+// adoptAndPrint runs Planner.Adopt as the CLI actor and prints what it found: the copies that move into the lock
+// (with the change set, which stops at previewed, and its Console link) and the edited copies, file by file, with the
+// overlay that would carry each edit. An invalid change set exits 1; nothing to adopt exits 0.
+func adoptAndPrint(ctx context.Context, p *packages.Planner, a changeset.Actor, out io.Writer) int {
+	rep, cs, err := p.Adopt(ctx, a)
+	if err != nil {
+		printErr(err)
+		return 1
+	}
+	leftovers := false
+	if len(rep.Adopted) > 0 {
+		fmt.Fprintln(out, "Salinan yang sama persis dengan paket resmi (pindah ke rangka.lock, foldernya dihapus):")
+		for _, u := range rep.Adopted {
+			fmt.Fprintf(out, "  %s %s (%s, %s)\n", u.Name, u.Version, u.Kind, u.Tree)
+			if len(u.Leftovers) > 0 {
+				leftovers = true
+				fmt.Fprintf(out, "    berkas yang tidak bisa dihapus change set: %s\n", strings.Join(u.Leftovers, ", "))
+			}
+		}
+	}
+	if len(rep.Edited) > 0 {
+		fmt.Fprintln(out, "Salinan yang sudah diubah (tetap folder unit; pindahkan perubahannya ke custom/ lalu jalankan --adopt lagi):")
+		for _, u := range rep.Edited {
+			if u.Nearest != "" {
+				fmt.Fprintf(out, "  %s, versi resmi terdekat %s:\n", u.Name, u.Nearest)
+			} else {
+				fmt.Fprintf(out, "  %s:\n", u.Name)
+			}
+			if u.Note != "" {
+				fmt.Fprintf(out, "    %s\n", u.Note)
+			}
+			for _, f := range u.Files {
+				fmt.Fprintf(out, "    %s %s: %s\n", map[string]string{"added": "tambah", "removed": "hapus", "changed": "ubah"}[f.Change], f.Path, f.Suggest)
+				if f.Diff != "" {
+					fmt.Fprintln(out, "      "+strings.ReplaceAll(strings.TrimRight(f.Diff, "\n"), "\n", "\n      "))
+				}
+			}
+		}
+	}
+	if cs == nil {
+		if len(rep.Adopted)+len(rep.Edited) == 0 {
+			fmt.Fprintln(out, "Tidak ada folder unit yang berasal dari paket resmi; tidak ada yang dipindahkan.")
+		}
+		return 0
+	}
+	code := printPlan(out, cs, p.Reg())
+	if code == 0 && leftovers {
+		fmt.Fprintln(out, "Setelah pemilik menerapkannya, hapus sisa salinan di host: rangka install --adopt --clean")
+	}
+	return code
+}
+
+// adoptClean is the operator step after an adopt change set is applied: the files a change set cannot delete
+// (README.md, print templates, imports, data_steps.rk) are removed when they are byte-equal to the locked package's
+// own files; any other file is the company's and is kept and named.
+func adoptClean(p *packages.Planner, out io.Writer) (int, error) {
+	left, err := p.Leftovers()
+	if err != nil {
+		return 1, err
+	}
+	if len(left) == 0 {
+		fmt.Fprintln(out, "Tidak ada sisa salinan unit paket.")
+		return 0, nil
+	}
+	for _, l := range left {
+		if err := packages.RemoveLeftovers(l); err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(out, "%s: %d berkas dihapus (%s)\n", l.Dir, len(l.Remove), strings.Join(l.Remove, ", "))
+		if len(l.Keep) > 0 {
+			fmt.Fprintf(out, "  disimpan, tidak sama dengan berkas paket: %s\n", strings.Join(l.Keep, ", "))
+		}
+	}
+	return 0, nil
 }
 
 // installLocal is dev mode (contract 0004 §8): an unsigned unit from a folder (built here) or a .rkpkg file is read,

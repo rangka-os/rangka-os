@@ -931,3 +931,36 @@ func copyDir(src, dst string) error {
 		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
 	})
 }
+
+// TestCLIAllowUnsignedUninstall: a dev site uninstalls an unsigned local unit; the detached entry still loads under
+// the dev flag (its source local alone marks it unsigned) and counts as unsigned.
+func TestCLIAllowUnsignedUninstall(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	e.ownerUnsigned = true
+	if code := e.run(cmdInstall, "--allow-unsigned", cliUnit(t, "catatan", "0.1.0")); code != 0 {
+		t.Fatalf("install: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID)
+	if code := e.run(cmdUninstall, "catatan", "--allow-unsigned-packages"); code != 0 || e.lastID == "" {
+		t.Fatalf("uninstall: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID)
+	l, err := pkg.ReadLock(e.site, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := l.Detached["catatan"]
+	if !ok || d.Source != pkg.SourceLocal {
+		t.Fatalf("detached entry %+v (ok %v)\n%s", d, ok, e.lockText())
+	}
+	if got := l.Unsigned(); len(got) != 1 || got[0] != "catatan" {
+		t.Errorf("Unsigned() = %v, want [catatan]", got)
+	}
+	if _, _, err := pkg.SitePackages(e.site, e.cache.Dir, nil, pkg.UnitsOpts{}); pkg.CodeOf(err) != pkg.CodeUnsigned {
+		t.Errorf("without the dev flag: %v, want package_unsigned", err)
+	}
+	units, _, err := pkg.SitePackages(e.site, e.cache.Dir, nil, pkg.UnitsOpts{AllowUnsigned: true})
+	if err != nil || len(units) != 1 || !units[0].Detached {
+		t.Fatalf("detached local unit: %+v %v", units, err)
+	}
+}

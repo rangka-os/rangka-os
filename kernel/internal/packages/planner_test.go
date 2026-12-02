@@ -2,10 +2,12 @@ package packages_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -514,6 +516,20 @@ func TestStatus(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "contacts@1.0.0:ok,notes@1.0.0:ok,pipeline@1.0.0:ok" {
 		t.Fatalf("installed: %v", names)
+	}
+	// installed_by is the registry's list (config, then the installed apps that bring the unit), always a list
+	by := map[string][]string{}
+	for _, u := range st.Installed {
+		if u.InstalledBy == nil {
+			t.Errorf("%s: installed_by is nil, want a list", u.Name)
+		}
+		by[u.Name] = u.InstalledBy
+	}
+	if !slices.Equal(by["contacts"], []string{"config"}) || !slices.Equal(by["pipeline"], []string{"config"}) || len(by["notes"]) != 0 {
+		t.Fatalf("installed_by: %v", by)
+	}
+	if b, _ := json.Marshal(st.Installed[1]); !strings.Contains(string(b), `"installed_by":[]`) {
+		t.Errorf("notes JSON: %s", b)
 	}
 	var ups []string
 	for _, u := range st.Updates {

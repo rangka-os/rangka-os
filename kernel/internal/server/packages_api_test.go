@@ -340,3 +340,20 @@ func sameJSON(t *testing.T, a, b any) bool {
 	}
 	return string(ja) == string(jb)
 }
+
+// TestRESTDetachedRowsMissingTable: a detached model whose table is gone (dropped by an operator, or never made) is
+// 404, for the page and the CSV, never 500 or an empty 200.
+func TestRESTDetachedRowsMissingTable(t *testing.T) {
+	f := newPkgServer(t, false)
+	e := f.e
+	e.login()
+	uninstallArsip(t, e)
+	if _, err := e.s.DB.Exec(context.Background(), "drop table r_arsip_catatan"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "?format=csv"} {
+		if r := e.do("GET", "/api/v1/packages/detached/arsip_catatan"+q, nil); r.Status != 404 || get(r.JSON, "error", "code") != "not_found" {
+			t.Errorf("missing table%s: %d %s", q, r.Status, r.Body)
+		}
+	}
+}

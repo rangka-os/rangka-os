@@ -1037,11 +1037,22 @@ func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) 
 		cs.Preview.Reversible, cs.Preview.Packages.Backup = false, path
 		backupNote = "; data " + strings.Join(purged, ", ") + " dihapus, cadangan: " + path
 	}
+	adopted := s.adoptedSteps(after) // read from the live registry before the reload replaces it
 	if err := s.write(live, files); err != nil {
 		s.write(live, prev)
 		return nil, err
 	}
+	var recorded map[string][]string
+	if len(adopted) > 0 {
+		var err error
+		if recorded, err = store.RecordStepsDone(ctx, s.DB, after, adopted); err != nil {
+			store.ForgetSteps(ctx, s.DB, recorded)
+			s.write(live, prev)
+			return nil, err
+		}
+	}
 	if err := s.Reload(ctx); err != nil {
+		store.ForgetSteps(ctx, s.DB, recorded)
 		s.write(live, prev)
 		// the reload may have run the new versions' data steps before it failed: undo them, or the old models would
 		// find renamed columns
@@ -1076,6 +1087,7 @@ func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) 
 		// back, so the live metadata matches the row, which does not say applied (audit changeset followup 1; within
 		// one process s.mu keeps every step out while Apply runs)
 		if e, ok := err.(*Error); ok && e.Code == "stale_status" {
+			store.ForgetSteps(ctx, s.DB, recorded)
 			s.write(live, prev)
 			uerr := s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 			msg := "Change set ini diubah langkah lain saat sedang diterapkan; berkasnya dikembalikan. Tabel atau kolom yang sudah ditambahkan tetap ada."
@@ -1409,8 +1421,6 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	return cs, s.transition(ctx, cs, a, "reverted", "previous file versions restored (added columns stay; their data is kept)", false)
 }
 
-// notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site
-// and is shared with the real org, so a change made "in the sandbox" would change the real business.
 // CanPropose runs the refusals ProposeFrom makes before it looks at the body: a sandbox org (sandbox_readonly_meta)
 // and a person the plan made read-only (plan_read_only). The package planner calls it before it fetches anything.
 func (s *Service) CanPropose(ctx context.Context, a Actor) error {
@@ -1427,6 +1437,8 @@ func (s *Service) Discard(ctx context.Context, a Actor, id string) error {
 	return err
 }
 
+// notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site
+// and is shared with the real org, so a change made "in the sandbox" would change the real business.
 func (s *Service) notInSandbox(ctx context.Context, a Actor) error {
 	sb, err := store.IsSandbox(ctx, s.DB, a.Org)
 	if err != nil {

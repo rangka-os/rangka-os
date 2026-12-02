@@ -38,6 +38,7 @@ func cmdSandbox(args []string) int {
 	fs.SetOutput(io.Discard)
 	var c common
 	c.flags(fs)
+	c.unsignedFlag(fs)
 	org := fs.String("org", os.Getenv("RANGKA_ORG"), "the real organisation (default $RANGKA_ORG, else the site directory name)")
 	fixtures := fs.String("fixtures", os.Getenv("RANGKA_FIXTURES"), "demo fixtures directory (`rangka seed` format)")
 	email := fs.String("email", os.Getenv("RANGKA_OWNER_EMAIL"), "the owner who may enter the sandbox (an owner of --org)")

@@ -59,13 +59,15 @@ type Status struct {
 
 // InstalledUnit is a locked unit. Check is "ok" or the package error code its cached copy fails with.
 type InstalledUnit struct {
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	Version     string `json:"version"`
-	Source      string `json:"source"`
-	Key         string `json:"key"`
-	Check       string `json:"check"`
-	InstalledBy string `json:"installed_by,omitempty"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Version string `json:"version"`
+	Source  string `json:"source"`
+	Key     string `json:"key"`
+	Check   string `json:"check"`
+	// InstalledBy names what brings the unit in (meta.Registry.InstalledBy): "config" and/or installed apps; a unit
+	// only required by others has an empty list. Uninstall is offered only when it holds "config".
+	InstalledBy []string `json:"installed_by"`
 }
 
 // DetachedUnit is an uninstalled unit whose tables are kept, with the rows each model holds in the caller's org.
@@ -218,7 +220,11 @@ func (p *Planner) Status(ctx context.Context) (*Status, error) {
 				check = "error"
 			}
 		}
-		st.Installed = append(st.Installed, InstalledUnit{Name: name, Kind: u.Kind, Version: u.Version, Source: u.Source, Key: u.Key, Check: check})
+		by := []string{}
+		if reg != nil {
+			by = append(by, reg.InstalledBy(name)...)
+		}
+		st.Installed = append(st.Installed, InstalledUnit{Name: name, Kind: u.Kind, Version: u.Version, Source: u.Source, Key: u.Key, Check: check, InstalledBy: by})
 		st.Updates = append(st.Updates, p.updates(cache, idx, reg, name, u)...)
 	}
 	org := pg.OrgFrom(ctx)
@@ -992,11 +998,25 @@ func (p *Planner) DetachedRows(ctx context.Context, a engine.Actor, model string
 	if offset < 0 {
 		offset = 0
 	}
+	gone := refuse(404, "not_found", "tabel %s tidak ada lagi", store.TableName(model))
+	res, err := p.Changes.DB.Query(ctx, "select to_regclass($1) is not null", store.TableName(model))
+	if err != nil {
+		return nil, 0, err
+	}
+	if ok, _ := res.Rows[0][0].(bool); !ok {
+		return nil, 0, gone
+	}
 	n, err := p.rows(ctx, a.Org, model)
+	if pg.IsCode(err, "42P01") { // dropped since the check
+		return nil, 0, gone
+	}
 	if err != nil || n == 0 {
 		return []store.Record{}, n, err
 	}
 	rows, err := store.Page(ctx, p.Changes.DB, m, a.Org, limit, offset)
+	if pg.IsCode(err, "42P01") {
+		return nil, 0, gone
+	}
 	return rows, n, err
 }
 

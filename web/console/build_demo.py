@@ -709,11 +709,11 @@ catalogue = build_catalogue()
 def build_packages():
     """The kernel's packages.Status plus a canned upgrade plan with an overlay conflict (changeset.PackagesDiff). The demo
     site has no rangka.lock, so this is a fixed story: pipeline 1.0.0 -> 2.0.0 renames deal.value and breaks custom/deal.rk."""
-    def unit(name, kind, version, source, key, installed_by=""):
-        return {"name": name, "kind": kind, "version": version, "source": source, "key": key, "check": "ok", **({"installed_by": installed_by} if installed_by else {})}
+    def unit(name, kind, version, source, key, installed_by=()):
+        return {"name": name, "kind": kind, "version": version, "source": source, "key": key, "check": "ok", "installed_by": list(installed_by)}
     status_ = {
-        "installed": [unit("pipeline", "module", "1.0.0", "index", "rangka-2026-a", "config"), unit("parties", "module", "1.2.0", "bundled", "rangka-2026-a", "pipeline"),
-                      unit("reports", "module", "0.4.0", "local", "", "config")],
+        "installed": [unit("pipeline", "module", "1.0.0", "index", "rangka-2026-a", ["config"]), unit("parties", "module", "1.2.0", "bundled", "rangka-2026-a", ["pipeline"]),
+                      unit("reports", "module", "0.4.0", "local", "", ["config"])],
         "detached": [{"name": "campaigns", "kind": "module", "version": "0.9.0", "detached_at": iso(NOW - dt.timedelta(days=9)),
                       "rows": {"campaign": 128, "campaign_member": 940}}],
         "updates": [{"name": "pipeline", "from": "1.0.0", "to": "2.0.0", "major": False,

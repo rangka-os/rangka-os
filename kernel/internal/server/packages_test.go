@@ -163,3 +163,25 @@ func TestStatusUnsignedPackages(t *testing.T) {
 		t.Errorf("yanked: %v", st["packages"])
 	}
 }
+
+// TestCatalogueProposeRefusesPackageUnit: Katalog "Lepas" never edits config.rk for a package unit, which would drop
+// it from the selection without detaching it; it points to Paket (uninstall) instead.
+func TestCatalogueProposeRefusesPackageUnit(t *testing.T) {
+	s := pkgtest.Keys(t)
+	c := pkgtest.NewCache(t)
+	name, u := s.Put(t, c, pipaUnit(t))
+	e := newEnvCfg(t, false, func(dir string) (string, string) {
+		apps, site := copyCatalogue(t, dir)
+		writeLock(t, site, &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{name: u}})
+		return apps, site
+	}, func(cfg *Config) { cfg.PackagesDir = c.Dir })
+	e.login()
+	r := e.do("POST", "/api/v1/catalogue/propose", map[string]any{"remove": []string{"pipa"}})
+	if r.Status != 422 || get(r.JSON, "error", "code") != "catalogue_package_unit" ||
+		!strings.Contains(string(r.Body), "Paket") || !strings.Contains(string(r.Body), "rangka uninstall pipa") {
+		t.Fatalf("remove pipa: %d %s", r.Status, r.Body)
+	}
+	if n := len(e.must(200, "GET", "/api/v1/changesets", nil).JSON["data"].([]any)); n != 0 {
+		t.Errorf("the refusal proposed %d change set(s)", n)
+	}
+}

@@ -83,9 +83,11 @@ func checkKey(name string, u LockUnit) error {
 	return nil
 }
 
-// unsignedLocal reports whether u is a dev-mode entry (source local, signed: false), whose signature is not checked.
+// unsignedLocal reports whether u is a dev-mode entry, whose signature is not checked. Source local alone decides:
+// a units entry with source local is always recorded signed: false (checkSigned), and a detached entry carries no
+// signed field at all.
 func unsignedLocal(u LockUnit) bool {
-	return u.Source == SourceLocal && u.Signed != nil && !*u.Signed
+	return u.Source == SourceLocal
 }
 
 // unitOf is the lock entry that describes p as it was read: an unsigned package is a local one.

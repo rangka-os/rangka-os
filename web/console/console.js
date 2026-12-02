@@ -942,7 +942,7 @@
       o = o || {};
       return h(R.Button, { key: key, size: "sm", variant: o.variant, loading: busy === key, disabled: !!busy || !!o.disabled, title: o.title, onClick: onClick }, label);
     }
-    var instRows = installed.map(function (u) { return { id: u.name, u: u, name: u.name, kind: u.kind, version: u.version, source: u.source, key: u.key || "", check: u.check, by: u.installed_by || "" }; });
+    var instRows = installed.map(function (u) { return { id: u.name, u: u, name: u.name, kind: u.kind, version: u.version, source: u.source, key: u.key || "", check: u.check, by: (u.installed_by || []).join(", "), byConfig: (u.installed_by || []).indexOf("config") >= 0 }; });
     var updRows = updates.map(function (u) { return { id: u.name, u: u, name: u.name, from: u.from, to: u.to, major: u.major }; });
     var detRows = detached.map(function (u) { return { id: u.name, u: u, name: u.name, version: u.version, at: u.detached_at, total: Object.keys(u.rows || {}).reduce(function (a, k) { return a + u.rows[k]; }, 0) }; });
     var allUpd = updates.filter(function (u) { return !u.major; });
@@ -970,7 +970,7 @@
                 { key: "act", label: "Tindakan", render: function (v, r) {
                   var u = updOf(r.name);
                   return h("span", { className: "cn-chips" }, u ? btn("up:" + r.name, "Perbarui", function () { upgrade(u); }, { variant: "primary" }) : null,
-                    btn("rm:" + r.name, "Lepas", function () { plan("rm:" + r.name, { uninstall: [r.name] }); }, { disabled: r.by !== "config", title: r.by !== "config" ? "Dipasang karena dibutuhkan " + (r.by || "paket lain") + "; lepas itu dulu" : undefined }));
+                    btn("rm:" + r.name, "Lepas", function () { plan("rm:" + r.name, { uninstall: [r.name] }); }, { disabled: !r.byConfig, title: !r.byConfig ? "Dipasang karena dibutuhkan " + (r.by || "paket lain") + "; lepas itu dulu" : undefined }));
                 } }] }) : h(R.EmptyState, { title: "Belum ada paket terpasang" }, "Semua unit masih dibaca dari folder kernel.")),
           h(R.Card, { title: "Pembaruan", extra: allUpd.length ? h("span", { className: "rk-card-sub" }, updates.length + " tersedia") : null },
             updRows.length ? h(R.Table, { card: false, rows: updRows,

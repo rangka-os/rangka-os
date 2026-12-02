@@ -508,7 +508,7 @@ func (s *Service) packagesDiff(ctx context.Context, cs *ChangeSet, r roots, afte
 		}
 	}
 	if after != nil && len(v.Errors) == 0 {
-		pending, err := store.PendingDataSteps(ctx, s.DB, after)
+		pending, err := store.PendingDataStepsExcept(ctx, s.DB, after, s.adoptedSteps(after))
 		if err != nil {
 			return nil, err
 		}
@@ -524,11 +524,38 @@ func (s *Service) packagesDiff(ctx context.Context, cs *ChangeSet, r roots, afte
 	return d, nil
 }
 
+// adoptedSteps are the units an adopt moves into the lock (contract 0004 §10): installed package units of after that
+// the live registry runs as installed directory units. Such a copy already has its version's schema, so its data
+// steps up to that version are recorded as applied at apply instead of run (store.StepsDone). Nil without any.
+func (s *Service) adoptedSteps(after *meta.Registry) store.StepsDone {
+	if after == nil || s.Reg == nil {
+		return nil
+	}
+	before := s.Reg()
+	if before == nil {
+		return nil
+	}
+	var done store.StepsDone
+	for _, a := range after.Apps {
+		if len(a.DataSteps) == 0 || a.Detached || !after.IsPackage(a.Name) || !after.IsInstalled(a.Name) {
+			continue
+		}
+		if b := before.App[a.Name]; b == nil || b.Source != meta.SourceDirectory || !before.IsInstalled(a.Name) {
+			continue
+		}
+		if done == nil {
+			done = store.StepsDone{}
+		}
+		done[a.Name] = a.Version
+	}
+	return done
+}
+
 // plannedSteps are the steps a reload would run for reg, as MigrateWith plans them: the pending data steps (renames,
 // copies) compiled against live, then the model diff against the schema after the renames, keeping detached tables.
 // A data step that needs an operator is an error.
 func (s *Service) plannedSteps(ctx context.Context, reg *meta.Registry, live *store.Live) ([]store.Step, []string, error) {
-	data, afterLive, err := store.PreviewDataSteps(ctx, s.DB, reg, live)
+	data, afterLive, err := store.PreviewDataStepsExcept(ctx, s.DB, reg, live, s.adoptedSteps(reg))
 	if err != nil {
 		return nil, nil, err
 	}

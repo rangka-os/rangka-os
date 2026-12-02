@@ -30,9 +30,59 @@ type PendingStep struct {
 	Step meta.DataStep
 }
 
+// StepsDone maps a package unit to a version: its data steps with since at or below that version count as applied
+// though rk_package_steps does not list them yet. An adopted copy (contract 0004 §10) already runs that version's
+// schema, so its steps are recorded at apply (RecordStepsDone) rather than run.
+type StepsDone map[string]string
+
+func (d StepsDone) covers(unit string, s meta.DataStep) bool {
+	v, ok := d[unit]
+	return ok && meta.CompareVersions(s.Since, v) <= 0
+}
+
 // PendingDataSteps lists the installed package units' data steps not yet in rk_package_steps, in version then id
 // order (then unit, for steps of two units with the same version and id).
 func PendingDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry) ([]PendingStep, error) {
+	return PendingDataStepsExcept(ctx, q, reg, nil)
+}
+
+// RecordStepsDone records the steps done covers as applied, with no reverse, in q, and returns the step ids it
+// inserted per unit (a row already there is left alone), so a failed apply can forget them (ForgetSteps).
+func RecordStepsDone(ctx context.Context, q pg.Querier, reg *meta.Registry, done StepsDone) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, unit := range slices.Sorted(maps.Keys(done)) {
+		a := reg.App[unit]
+		if a == nil {
+			continue
+		}
+		for _, st := range a.DataSteps {
+			if !done.covers(unit, st) {
+				continue
+			}
+			r, err := q.Query(ctx, "insert into rk_package_steps (unit, step_id, reverse_sql) values ($1, $2, '') on conflict do nothing returning step_id", unit, st.ID)
+			if err != nil {
+				return out, fmt.Errorf("package steps: %w", err)
+			}
+			if len(r.Rows) > 0 {
+				out[unit] = append(out[unit], st.ID)
+			}
+		}
+	}
+	return out, nil
+}
+
+// ForgetSteps deletes the rk_package_steps rows RecordStepsDone inserted.
+func ForgetSteps(ctx context.Context, q pg.Querier, ids map[string][]string) error {
+	for unit, steps := range ids {
+		if _, err := q.Exec(ctx, "delete from rk_package_steps where unit = $1 and step_id = any($2)", unit, pg.Array(steps)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PendingDataStepsExcept is PendingDataSteps without the steps done covers.
+func PendingDataStepsExcept(ctx context.Context, q pg.Querier, reg *meta.Registry, skip StepsDone) ([]PendingStep, error) {
 	var units []string
 	for _, a := range reg.Apps {
 		if len(a.DataSteps) > 0 && !a.Detached && reg.IsPackage(a.Name) && reg.IsInstalled(a.Name) {
@@ -53,7 +103,7 @@ func PendingDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry) ([]
 	var out []PendingStep
 	for _, u := range units {
 		for _, s := range reg.App[u].DataSteps {
-			if !done[[2]string{u, s.ID}] {
+			if !done[[2]string{u, s.ID}] && !skip.covers(u, s) {
 				out = append(out, PendingStep{Unit: u, Step: s})
 			}
 		}
@@ -443,8 +493,8 @@ func (e *DataStepError) Unwrap() error { return e.Err }
 // planDataSteps compiles the pending steps of reg against live: renames first (applied to live, so the model diff
 // sees their result), then copies, checked against live after the renames (their target must be a column this
 // migration adds) and desired. It returns the renames and the copies.
-func planDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *Live, desired []Table) (renames, copies []plannedDataStep, err error) {
-	pending, err := PendingDataSteps(ctx, q, reg)
+func planDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *Live, desired []Table, skip StepsDone) (renames, copies []plannedDataStep, err error) {
+	pending, err := PendingDataStepsExcept(ctx, q, reg, skip)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -479,8 +529,13 @@ func planDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *
 // migration records each one with a reverse that also forgets it ran), and the schema after the renames, which is
 // what PlanSteps should diff against (contract 0004 §6, for the upgrade plan and change-set checks).
 func PreviewDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *Live) (steps []Step, after *Live, err error) {
+	return PreviewDataStepsExcept(ctx, q, reg, live, nil)
+}
+
+// PreviewDataStepsExcept is PreviewDataSteps without the steps skip covers (an adopt's, recorded at apply).
+func PreviewDataStepsExcept(ctx context.Context, q pg.Querier, reg *meta.Registry, live *Live, skip StepsDone) (steps []Step, after *Live, err error) {
 	after = cloneLive(live)
-	renames, copies, err := planDataSteps(ctx, q, reg, after, Tables(reg))
+	renames, copies, err := planDataSteps(ctx, q, reg, after, Tables(reg), skip)
 	if err != nil {
 		return nil, nil, err
 	}

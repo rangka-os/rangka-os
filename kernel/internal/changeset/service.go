@@ -418,7 +418,14 @@ func writeFile(p string, content *string) error {
 	return os.Rename(tmp, p)
 }
 
-func copyDir(src, dst string) error {
+func copyDir(src, dst string) error { return copyDirSkip(src, dst, nil) }
+
+// siteSkip are the site's top-level folders a sandbox never copies, as backup.Write leaves them out of an archive:
+// uploads and backup archives are not metadata and can be large.
+var siteSkip = map[string]bool{"data": true, "backups": true}
+
+// copyDirSkip is copyDir without the top-level entries named in skip.
+func copyDirSkip(src, dst string, skip map[string]bool) error {
 	if src == "" {
 		return nil
 	}
@@ -426,12 +433,13 @@ func copyDir(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return copyTree(root, dst, map[string]bool{})
+	return copyTree(root, dst, map[string]bool{}, skip)
 }
 
 // copyTree copies the directory dir into dst, following symlinks to files and directories. active holds the
 // resolved directories on the current path, so a link back to an ancestor is skipped instead of looping.
-func copyTree(dir, dst string, active map[string]bool) error {
+// skip names entries of dir itself (not of its subfolders) to leave out.
+func copyTree(dir, dst string, active map[string]bool, skip map[string]bool) error {
 	if active[dir] {
 		return nil
 	}
@@ -445,6 +453,9 @@ func copyTree(dir, dst string, active map[string]bool) error {
 		return err
 	}
 	for _, e := range entries {
+		if skip[e.Name()] {
+			continue
+		}
 		p := filepath.Join(dir, e.Name())
 		target := filepath.Join(dst, e.Name())
 		st, err := os.Stat(p) // follows a symlink
@@ -459,7 +470,7 @@ func copyTree(dir, dst string, active map[string]bool) error {
 			if err != nil {
 				return err
 			}
-			if err := copyTree(real, target, active); err != nil {
+			if err := copyTree(real, target, active, nil); err != nil {
 				return err
 			}
 			continue
@@ -584,7 +595,7 @@ func (s *Service) sandbox(ops []Op, restore bool) (roots, func(), map[string]*st
 	}
 	if s.SiteDir != "" {
 		r.site = filepath.Join(dir, "site", filepath.Base(s.SiteDir))
-		if err := copyDir(s.SiteDir, r.site); err != nil {
+		if err := copyDirSkip(s.SiteDir, r.site, siteSkip); err != nil {
 			cleanup()
 			return roots{}, nil, nil, err
 		}

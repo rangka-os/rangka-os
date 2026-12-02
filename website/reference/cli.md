@@ -98,10 +98,15 @@ and a Console link, then exits; there is no `--yes`. The owner approves and appl
   those folders that equal the package's own files.
 - **`install --allow-unsigned <dir|file.rkpkg>`** is dev mode on deploy target `dev` or `desktop`: it installs an
   unsigned local unit, recorded as `source: local, signed: false`. `rangka serve` loads such a lock only with
-  `--allow-unsigned-packages` on `dev` or `desktop`. Request-only kernels never load it.
+  `--allow-unsigned-packages` on `dev` or `desktop`. Request-only kernels never load it. `validate`, `sandbox`,
+  `numbering`, `user` and `plan` take the same `--allow-unsigned-packages`; `migrate` never loads an unsigned lock.
 - **`packages`**: `list` shows the cache. `verify` re-checks every cached package, and `--refresh-signatures` adopts
   the index's newer signatures after a key rotation. `fetch` downloads versions, or with `--all` every version the
   index lists, for a shared store. `gc` removes what neither the lock nor the last 20 package change sets need.
+  It keeps only what this site needs: it reads this site's `rangka.lock` and the change sets in this site's
+  database, nothing else. On a cache several sites share (one `RANGKA_PACKAGES` store), `gc` from one site deletes
+  units the other sites still lock, and their next start fails with `package_missing`. Run `gc` only on a cache one
+  site uses, or bring missing units back with `rangka packages fetch` on each other site.
 - **`package build` / `package sign`** are for package authors. `build` writes an unsigned `.rkpkg`, and `sign` signs
   it with an ed25519 key file only its owner can read.
 
@@ -109,6 +114,11 @@ Packages come from the cache, then the packages bundled in the binary, then the 
 `system.rk packages.index`, else the official index). `--offline` never uses the network. `tools/rangka_validate.py`
 reads folders only: on a site with a `rangka.lock` it prints a note on stderr. Use `rangka validate` to check the
 package units.
+
+A backup carries the lock, not the packages. `rangka restore` reads the cache of the live configuration
+(`--packages`, else `RANGKA_PACKAGES`, else beside `--site`). A locked unit missing from it does not stop the restore:
+its tables and rows come back from the archive, and the command lists each missing `name@version` with the
+`rangka packages fetch` line that brings it back.
 
 ## Migrations
 

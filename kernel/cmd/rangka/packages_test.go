@@ -5,8 +5,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +21,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg/pkgtest"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
@@ -788,4 +794,140 @@ func TestCLIInstallAdoptEdited(t *testing.T) {
 	if e.lastID != "" {
 		t.Fatalf("an edited copy proposed change set %s", e.lastID)
 	}
+}
+
+// TestCLIEndToEnd (contract 0004 Tests): over the fixtures in kernel/testdata/packages, `rangka install pipeline`
+// prints the Console link and stops at previewed; the owner approves and applies through the REST API of a running
+// kernel, and the lock then pins pipeline 1.0.0 with its dependency contacts 1.0.0.
+func TestCLIEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	fixture := func(rel string) string {
+		return filepath.Join(testdb.RepoRoot(), "kernel", "testdata", "packages", filepath.FromSlash(rel))
+	}
+	s := pkgtest.Keys(t)
+	cache := pkgtest.NewCache(t)
+	cat := s.NewCatalog(t)
+	cat.Add(fixture("src/contacts-1.0.0"), nil)
+	cat.Add(fixture("src/pipeline-1.0.0"), nil)
+	cat.Publish()
+	if _, err := cat.Sources(cache).Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	apps, modules, site := filepath.Join(root, "apps"), filepath.Join(root, "modules"), filepath.Join(root, "sites", "kopi-senja")
+	for _, env := range [][2]string{{"RANGKA_PACKAGE_INDEX", cat.URL()}, {"RANGKA_PACKAGES", ""}, {"RANGKA_BACKUP_DIR", filepath.Join(root, "backups")},
+		{"RANGKA_ENV", ""}, {"RANGKA_REQUEST_ONLY", ""}, {"RANGKA_DEPLOY_TARGET", ""}, {"RANGKA_ORG", ""}, {"RANGKA_FILES_DIR", filepath.Join(root, "files")}} {
+		t.Setenv(env[0], env[1])
+	}
+	pkgHTTPClient = cat.Srv.Client()
+	t.Cleanup(func() { pkgHTTPClient = nil })
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyDir(testdb.Catalogue("apps/core"), filepath.Join(apps, "core")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := os.ReadFile(fixture("site/config.rk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a fresh site: the fixture's config without the pipeline selection, and no overlays yet
+	writeCLI(t, filepath.Join(site, "config.rk"), strings.Replace(string(cfg), "modules: {pipeline: '^1.0'}\n", "", 1))
+	writeCLI(t, filepath.Join(root, "fixtures", "team.rk"), "user:\n  - {name: USR-001, full_name: Dede Kurniawan, role: Pemilik}\n")
+
+	url := testdb.New(t)
+	auth.BcryptCost = 4
+	scfg := server.Config{AppsDir: apps, ModulesDir: modules, SiteDir: site, DatabaseURL: url, Addr: ":0", Schemas: schema.Embedded(),
+		Version: "dev", PackagesDir: cache.Dir, DeployTarget: "docker", FilesDir: filepath.Join(root, "files"), Logf: func(string, ...any) {}}
+	reg, err := server.LoadRegistry(scfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pg.NewPool(ctx, url, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Seed(ctx, pool, reg, server.SeedOptions{Org: "kopi-senja", FixturesDir: filepath.Join(root, "fixtures"),
+		Email: "ceo@saga.co.id", Password: "rangka-demo", UserRecord: "USR-001"}); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	sctx, cancel := context.WithCancel(ctx)
+	srv, err := server.New(sctx, scfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start(sctx)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() { ts.Close(); cancel(); srv.Wait(); srv.Close() })
+
+	var stdout, stderr bytes.Buffer
+	cmdOut, cmdErr = &stdout, &stderr
+	code := cmdInstall([]string{"pipeline", "--db", url, "--apps", apps, "--modules", modules, "--site", site, "--packages", cache.Dir})
+	cmdOut, cmdErr = nil, nil
+	if code != 0 {
+		t.Fatalf("install exited %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
+	m := linkRe.FindStringSubmatch(stdout.String())
+	if m == nil || !strings.Contains(stdout.String(), "Setujui di Console:") {
+		t.Fatalf("no Console link in:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(site, pkg.LockFile)); err == nil {
+		t.Fatal("the CLI wrote the lock before approval")
+	}
+
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	call := func(method, path string, body any, want int) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		out, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, res.StatusCode, want, out)
+		}
+		var v map[string]any
+		json.Unmarshal(out, &v)
+		return v
+	}
+	call("POST", "/auth/login", map[string]any{"email": "ceo@saga.co.id", "password": "rangka-demo"}, 200)
+	call("POST", "/api/v1/changesets/"+m[1]+"/approve", map[string]any{"note": "ok"}, 200)
+	if ap := call("POST", "/api/v1/changesets/"+m[1]+"/apply", nil, 200); ap["status"] != "applied" {
+		t.Fatalf("apply: %v", ap)
+	}
+	b, err := os.ReadFile(filepath.Join(site, pkg.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := pkg.ParseLock(b, schema.Embedded())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Units["pipeline"].Version != "1.0.0" || l.Units["contacts"].Version != "1.0.0" || l.Units["pipeline"].Key != "rk-test" {
+		t.Fatalf("lock:\n%s", b)
+	}
+}
+
+// copyDir copies the folder src to dst.
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+	})
 }

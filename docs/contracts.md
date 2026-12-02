@@ -77,6 +77,11 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 | GET | `/changesets/{id}` | full change set incl. history |
 | | Ubah mode, `meta.changesets` and the read-only live preview (`/preview…`) | see contract 0015 (`docs/contracts/0015-ubah-mode-and-live-preview.md`) |
 | POST | `/changesets/{id}/{validate,preview,approve,reject,apply,revert}` | validate → `validated`/`invalid`; preview → dry run on a copy, `preview:{migrations,affected,reversible}`; approve needs a human session with an approver role (config.ai.approvers or owner); apply only after approve (or `auto_apply: low_risk` and risk low); revert re-applies the previous file versions |
+| GET | `/packages` | installed and detached packages, updates, index state `{installed, detached, updates, index}` (contract 0004 §5); needs `meta.changesets.propose`; the assistant reads it through MCP `rangka_packages` |
+| POST | `/packages/plan` | `{install?, upgrade?, uninstall?, to?}` → 201, the package change set, `previewed` or `invalid` with `preview.packages.conflicts`; `upgrade: []` means every unit; the assistant gets 403 `ai_forbidden` |
+| POST | `/packages/refresh` | fetch and verify the index → `{serial, refreshed_at}`; 409 `package_fetch_unavailable` when request-only |
+| POST | `/packages/purge` | `{name, confirm: name}` → 201, the purge change set of a detached package (owner only); only an operator applies it (`rangka purge --changeset <id>`), so apply answers 409 `purge_needs_operator` |
+| GET | `/packages/detached/{model}` | owner only: read-only paged rows of a detached model (`X-Total-Count`; `?format=csv`) |
 | GET | `/processes` · `/processes/{name}` | process canvas graph (contract 0014 §4); only stages the caller may read; unknown or fully hidden → 404 |
 | POST | `/processes/{name}/ops` | `{edits:[{node,key,value}]}` → `{title,ops}`, compute only (400 `bad_edit`); the client proposes the ops as a change set |
 | PUT | `/processes/{name}/layout` | `{groups,nodes}` → stored in `site/canvas/<name>.json`; owner only, 400 `bad_layout` |

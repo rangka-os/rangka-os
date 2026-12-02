@@ -1,0 +1,7 @@
+name: lead
+label: {id: Prospek, en: Lead}
+naming: LEAD-{####}
+title_field: lead_name
+fields:
+  - {name: lead_name, type: data, label: {id: Nama}, required: true}
+  - {name: contact, type: link, to: contact, label: {id: Kontak}}

@@ -1,0 +1,15 @@
+name: deal
+label: {id: Peluang, en: Deal}
+naming: DEAL-{####}
+title_field: title
+fields:
+  - {name: title, type: data, label: {id: Judul}, required: true}
+  - {name: amount, type: currency, label: {id: Jumlah}}
+  - {name: value, type: data, label: {id: Nilai}}
+  - name: stage
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: baru, label: {id: Baru}}
+      - {value: menang, label: {id: Menang}}
+  - {name: source, type: data, label: {id: Sumber}}

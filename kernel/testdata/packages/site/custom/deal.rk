@@ -1,0 +1,7 @@
+model: deal
+labels: {amount: {id: Nilai kontrak}}
+options:
+  stage:
+    - {value: survei, label: {id: Survei}}
+fields:
+  - {name: x_region, type: data, label: {id: Wilayah}}

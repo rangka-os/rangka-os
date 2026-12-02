@@ -26,6 +26,14 @@ rangka plan show|set <plan>|clear [--by <who>] [--note "..."] [--json] [--apps <
 rangka scheduler pause --until <RFC3339> [--reason <text>] [--by <who>] [--db <url>]
 rangka scheduler resume [--by <who>] [--db <url>]
 rangka scheduler status [--json] [--db <url>]
+rangka install <name ...> [--offline] | install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
+rangka install --adopt [--offline] | install --adopt --clean
+rangka upgrade [name ...] [--to <range>] [--offline]
+rangka uninstall <name ...>
+rangka rollback
+rangka purge <name> --confirm <name> | purge --changeset <id>
+rangka packages list [--json] | verify [--refresh-signatures] | fetch [--all] [name@version ...] | gc [--all]
+rangka package build <srcdir> [--out <dir>] | package sign <file.rkpkg> --key-file <file> --key-id <id>
 rangka catalogue [--json] [--apps <dir>] [--site <dir>] [--modules <dir>] [--connectors <dir>]
 rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [--apps <dir>] [dir ...]
 rangka keygen
@@ -48,10 +56,59 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `user remove` | Ends a membership. Exits 1 with `<email> is not a member of <org>` when it is not one. |
 | `plan show` / `plan set` / `plan clear` | The tenant's plan ([contract 0028](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0028-plan-limits.md)). `show` prints the plan, usage against its limits (`ok`, `near` from 80%, `full`, `over`) and what is read-only. `set <plan>` is an operator's upgrade or downgrade to a plan of `features.rk` (kept in `rk_plan_changes` with `--by` and `--note`); a downgrade deletes nothing, the newest outlets and people past a lower limit become read-only. `clear` goes back to `config.rk` `plan`. A running kernel picks the change up within 10 seconds. `user add` refuses a new person past the `users` limit. |
 | `scheduler pause` / `resume` / `status` | Pauses the installation's scheduled jobs: cron flows (`schedule:`) and connector polls ([contract 0070](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0070-scheduler-pause.md)). `pause` needs `--until` (RFC 3339, in the future, at most 30 days ahead; a missing or bad value exits 2); pausing again moves `--until` and the reason. While paused, every slot that comes due is skipped and logged and is never caught up, also not by an instance that starts later; jobs already queued still run, and so does `POST /_rangka/tick`, which answers `"paused": true`. At `--until` the scheduler resumes by itself. `resume` ends a pause at once (no error when none is set). `status --json` prints `{"paused", "until", "reason", "since", "by"}` (`until` and `since` RFC 3339 or `null`; `since` is when the pause started, or when the last one ended). Each pause and resume is in the audit log (`scheduler.paused`, `scheduler.resumed`, by `--by` or `system`). A running kernel sees the change at its next tick (every 5 seconds under `rangka serve`). |
+| `install` / `upgrade` / `uninstall` / `rollback` / `purge` | Package change sets. Each one stops at `previewed`, prints the plan and the Console link, and changes nothing until the owner approves there. See [Packages](#packages). |
+| `packages` / `package` | The package cache (`list`, `verify`, `fetch`, `gc`), and `build` and `sign` for package authors. See [Packages](#packages). |
 | `catalogue` | Every app, module and connector with its state for the site (`installed`, `available`, `not_in_plan`); for each app the installed modules it `shares` and the ones it `adds`; whether connectors run. Without `--site` nothing counts as installed. `--json` is what agents read ([contract 0035](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0035-raka-skills.md)). |
 | `keygen` / `secrets rewrap` | `keygen` prints a new key-encryption key (base64 of 32 bytes) for `RANGKA_MASTER_KEY`, which the `db` secrets driver needs ([contract 0017](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0017-connector-secrets.md)). Keep it out of the database and out of backups. `secrets rewrap` re-wraps every org's data key under a new key without touching the values: the key in `--new-key-file`, or the Vault transit key named by `--new-vault-key` (the key stays in Vault; needs `VAULT_ADDR` and `VAULT_TOKEN`). The current key comes from `RANGKA_MASTER_KEY`, `RANGKA_MASTER_KEY_VAULT` or `RANGKA_MASTER_KEY_FILE`. Start the kernel with the new key afterwards (`RANGKA_MASTER_KEY_VAULT=<name>` for a transit key). |
 | `skills list` / `install` / `pack` / `check` | The [skills for AI agents](/skills/). `list` shows them; `install` copies them into `.claude/skills/` (or `--harness agents`, or `--to <dir>`); `pack --out` writes the release zip and refuses a failing skill; `check [dir ...]` lints skill folders. |
 | `numbering set` | Once at go-live, makes `<next>` the number a series issues next for an org, so Rangka continues the client's own numbering. It applies to the current period in the site timezone, or to `--period` (`2026` for a yearly series, `2026-11` for a monthly one). It exits 1 instead of lowering a counter, reissuing an existing number or going below the series `start`, and prints the next number. Missing arguments exit 2. See [Number series](/concepts/models#number-series). |
+
+## Packages
+
+Official modules and apps arrive as signed packages
+([contract 0004](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0004-app-packages-and-upgrades.md)).
+`<site>/rangka.lock` pins each unit's version and content hash. The files themselves live, read-only, in the package
+cache (`RANGKA_PACKAGES`, default `<parent of the site>/.rangka/packages`). A company changes a package model through
+`custom/<model>.rk` overlays, never by editing the package's files.
+
+Every command that changes packages proposes a change set (`source: package`, always high risk). It prints the plan
+and a Console link, then exits; there is no `--yes`. The owner approves and applies it in the Console.
+
+- **`install <name>`** adds the unit and everything it needs to the lock and selects it in `config.rk`. Installing a
+  detached unit again reattaches it. Its tables are still there, so the rows, the numbering counters and the `x_`
+  values come back.
+- **`upgrade [name ...]`** moves each unit, or every unit, to the newest version its `config.rk` range allows.
+  `--to <range>` (one name) also moves the range, for a new major version. The plan lists the DDL, the data steps,
+  `overlay_field_changed` warnings and conflicts. A conflict is an overlay line that breaks only under the new version.
+  It makes the change set invalid, and the CLI exits 1.
+- **`uninstall <name>`** detaches the unit and the units nothing else needs. Its models leave the app, REST and MCP,
+  but its tables, rows and overlays stay. No migrate drops them, `--allow-destructive` included. The owner can read the
+  rows under Paket in the Console.
+- **`rollback`** prints the last applied package change set and its Console link, where the owner presses Kembalikan.
+  The previous lock and config come back. Only the upgrade's renames are reversed, and added columns keep their data.
+  An install is not rolled back: `rollback` tells you to run `rangka uninstall <name>` instead.
+- **`purge <name> --confirm <name>`** proposes dropping a detached unit's data for every organisation. The owner
+  approves it in the Console, but only an operator applies it: `rangka purge --changeset <id>` on the host. It first
+  writes and verifies a whole-installation backup to `RANGKA_BACKUP_DIR`. A purge cannot be reverted. Applying it
+  through REST or the Console answers 409 `purge_needs_operator`.
+- **`install --adopt`** is for projects that copied modules and apps into their own folders. Each copy that equals an
+  official version moves into the lock, and its folder files are deleted in the same change set. An edited copy stays
+  a folder unit, and the command prints its difference from the nearest official version, so you can move the edits
+  into `custom/` first. After the adopt change set is applied, `install --adopt --clean` removes the files left in
+  those folders that equal the package's own files.
+- **`install --allow-unsigned <dir|file.rkpkg>`** is dev mode on deploy target `dev` or `desktop`: it installs an
+  unsigned local unit, recorded as `source: local, signed: false`. `rangka serve` loads such a lock only with
+  `--allow-unsigned-packages` on `dev` or `desktop`. Request-only kernels never load it.
+- **`packages`**: `list` shows the cache. `verify` re-checks every cached package, and `--refresh-signatures` adopts
+  the index's newer signatures after a key rotation. `fetch` downloads versions, or with `--all` every version the
+  index lists, for a shared store. `gc` removes what neither the lock nor the last 20 package change sets need.
+- **`package build` / `package sign`** are for package authors. `build` writes an unsigned `.rkpkg`, and `sign` signs
+  it with an ed25519 key file only its owner can read.
+
+Packages come from the cache, then the packages bundled in the binary, then the index (`RANGKA_PACKAGE_INDEX`, else
+`system.rk packages.index`, else the official index). `--offline` never uses the network. `tools/rangka_validate.py`
+reads folders only: on a site with a `rangka.lock` it prints a note on stderr. Use `rangka validate` to check the
+package units.
 
 ## Migrations
 
@@ -181,7 +238,9 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_DEPLOY_TARGET` | `--deploy-target` (shown in `/system/status`) |
 | `RANGKA_FILES_DIR` | `--files-dir` (serve, migrate, backup), `--files` (restore) |
 | `RANGKA_ENV` | `production` turns on the backup before migrations |
-| `RANGKA_BACKUP_DIR` | where those backups go (default `<site>/backups`) |
+| `RANGKA_BACKUP_DIR` | where those backups go (default `<site>/backups`), and the pre-purge backups |
+| `RANGKA_PACKAGES` | `--packages`: the package cache (default `<parent of the site>/.rangka/packages`) |
+| `RANGKA_PACKAGE_INDEX` | none: the package index URL (else `system.rk packages.index`, else the official index) |
 | `RANGKA_ADDR` | `--addr` |
 | `RANGKA_OWNER_EMAIL`, `RANGKA_OWNER_PASSWORD` | `--email`, `--password` (seed) |
 | `RANGKA_USER_PASSWORD` | the password for `user add` (new accounts or `--reset-password`); `--password` also works but lands in shell history |

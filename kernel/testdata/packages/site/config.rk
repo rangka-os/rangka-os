@@ -1,0 +1,5 @@
+locale: id-ID
+currency: IDR
+timezone: Asia/Jakarta
+apps: [core]
+modules: {pipeline: '^1.0'}

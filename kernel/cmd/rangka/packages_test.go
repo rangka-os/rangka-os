@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg/pkgtest"
@@ -83,6 +85,7 @@ type cliEnv struct {
 	ownerTools                *server.Tools
 	stdout, stderr            bytes.Buffer
 	lastID                    string
+	ownerUnsigned             bool // the owner's kernel runs with --allow-unsigned-packages on dev
 }
 
 // newCLIEnv publishes pipeline 1.0.0, 1.1.0 and 2.0.0 in a catalogue, reads its index into a fresh cache, lays out
@@ -182,7 +185,8 @@ func (e *cliEnv) owner() *server.Tools {
 		return e.ownerTools
 	}
 	tl, err := server.NewTools(e.ctx, server.Config{AppsDir: e.apps, ModulesDir: e.modules, SiteDir: e.site, DatabaseURL: e.url,
-		Schemas: schema.Embedded(), Version: Version, PackagesDir: e.cache.Dir, Org: "toko"})
+		Schemas: schema.Embedded(), Version: Version, PackagesDir: e.cache.Dir, Org: "toko",
+		DeployTarget: "dev", AllowUnsignedPackages: e.ownerUnsigned})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -531,4 +535,169 @@ func (e *cliEnv) ensureTree(v string) pkg.LockUnit {
 	}
 	e.t.Fatalf("no pipeline %s", v)
 	return pkg.LockUnit{}
+}
+
+// ageCache sets every cache entry's times two hours back, past GC's grace period.
+func (e *cliEnv) ageCache() {
+	old := time.Now().Add(-2 * time.Hour)
+	filepath.WalkDir(e.cache.Dir, func(fn string, d fs.DirEntry, err error) error {
+		if err == nil {
+			os.Chtimes(fn, old, old)
+		}
+		return nil
+	})
+}
+
+func (e *cliEnv) cached(v string) bool {
+	_, err := os.Stat(e.cache.UnitDir("pipeline", v, e.ensureTree(v).Tree))
+	return err == nil
+}
+
+// TestCLIAllowUnsignedDesktop: dev mode also works on deploy target desktop.
+func TestCLIAllowUnsignedDesktop(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	if code := e.run(cmdInstall, "--allow-unsigned", cliUnit(t, "catatan", "0.1.0"), "--deploy-target", "desktop"); code != 0 || e.lastID == "" {
+		t.Fatalf("on desktop: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+}
+
+// TestCLIAllowUnsignedKeepsPinnedUnit: a local unit the live lock pins is never re-extracted. An unchanged folder
+// builds to the same bytes; a .rkpkg of the same tree built at another time (another manifest) is refused as already
+// installed, and the cached unit still verifies.
+func TestCLIAllowUnsignedKeepsPinnedUnit(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	e.ownerUnsigned = true
+	src := cliUnit(t, "catatan", "0.1.0")
+	a, err := localArchive(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := localArchive(src); !bytes.Equal(a, b) {
+		t.Fatalf("two builds of an unchanged folder differ")
+	}
+	if m, err := peekManifest(a); err != nil || !m.Built.At.Equal(localBuiltAt) {
+		t.Fatalf("built.at of a local build: %v (%v), want the fixed time", m, err)
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", src); code != 0 {
+		t.Fatalf("install: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID)
+	if code := e.run(cmdInstall, "--allow-unsigned", src); code != 1 || e.lastID != "" || !strings.Contains(e.stderr.String(), "sudah terpasang") {
+		t.Fatalf("the same folder again: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	out := t.TempDir()
+	if code := e.run(cmdPackage, "build", src, "--out", out); code != 0 {
+		t.Fatalf("build: %d %s", code, e.stderr.String())
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", filepath.Join(out, "catatan-0.1.0.rkpkg")); code != 1 || e.lastID != "" ||
+		!strings.Contains(e.stderr.String(), "sudah terpasang") {
+		t.Fatalf("another manifest of the same tree: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	if code := e.run(cmdPackages, "verify"); code != 0 {
+		t.Fatalf("verify after the refused installs: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+}
+
+// TestCLIAllowUnsignedNeverDowngradesSigned: a signed archive with its signatures stripped is refused, whether the
+// lock pins the signed unit or it is only cached; the signed unit keeps its signatures.
+func TestCLIAllowUnsignedNeverDowngradesSigned(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	u2 := e.ensure("pipeline", "2.0.0") // cached, signed, not locked
+	strip := func(v string) string {
+		t.Helper()
+		m, _ := filepath.Glob(filepath.Join(e.cache.Dir, "archives", "pipeline-"+v+"-*.rkpkg"))
+		if len(m) != 1 {
+			t.Fatalf("archives of %s: %v", v, m)
+		}
+		b, _ := os.ReadFile(m[0])
+		p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: "pipeline", Local: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := pkg.Pack(&buf, p.ManifestBytes, nil, p.Files); err != nil {
+			t.Fatal(err)
+		}
+		fn := filepath.Join(t.TempDir(), "pipeline-"+v+".rkpkg")
+		os.WriteFile(fn, buf.Bytes(), 0o644)
+		return fn
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", strip("1.0.0")); code != 1 || e.lastID != "" || !strings.Contains(e.stderr.String(), "sudah terpasang") {
+		t.Fatalf("stripped copy of the pinned unit: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", strip("2.0.0")); code != 1 || e.lastID != "" || !strings.Contains(e.stderr.String(), "package_mismatch") {
+		t.Fatalf("stripped copy of a cached unit: exit %d, change set %q\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	for _, u := range []pkg.LockUnit{e.units["pipeline@1.0.0"], u2} {
+		if _, key, err := e.cache.Check("pipeline", u); err != nil || key != e.signer.KeyID {
+			t.Errorf("pipeline %s after the refusal: key %q err %v", u.Version, key, err)
+		}
+	}
+}
+
+// TestCLIProposalNotifiesOwner: a change set the CLI proposes tells the owner, as one proposed in serve does.
+func TestCLIProposalNotifiesOwner(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	db := e.owner().DB
+	if err := auth.EnsureOrg(e.ctx, db, "toko", "Toko"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.EnsureUser(e.ctx, db, "pemilik@toko.id", "Pemilik", "rahasia-123", "toko", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.run(cmdInstall, "pipeline"); code != 0 {
+		t.Fatalf("install: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	res, err := db.Query(e.ctx, "select event_id from rk_notices where kind = 'kernel.changeset.proposed'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) == 0 || !strings.Contains(fmt.Sprint(res.Rows[0][0]), e.lastID) {
+		t.Fatalf("notices %v, want one for %s", res.Rows, e.lastID)
+	}
+}
+
+// TestCLIPackagesGCEmptyKeep: with nothing locked and no package change set, gc refuses to empty the cache unless
+// --all is given.
+func TestCLIPackagesGCEmptyKeep(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	e.ensure("pipeline", "1.0.0")
+	e.ageCache()
+	if code := e.run(cmdPackages, "gc"); code != 1 || !e.cached("1.0.0") {
+		t.Fatalf("gc with an empty keep set: exit %d, cached %v\n%s%s", code, e.cached("1.0.0"), e.stdout.String(), e.stderr.String())
+	}
+	if code := e.run(cmdPackages, "gc", "--all"); code != 0 || e.cached("1.0.0") {
+		t.Fatalf("gc --all: exit %d, cached %v\n%s%s", code, e.cached("1.0.0"), e.stdout.String(), e.stderr.String())
+	}
+}
+
+// TestCLIPackagesGCKeepsPending: the lock a previewed package change set would write is kept.
+func TestCLIPackagesGCKeepsPending(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	e.ensure("pipeline", "1.1.0")
+	if code := e.run(cmdUpgrade, "pipeline", "--to", "^2.0"); code != 0 {
+		t.Fatalf("upgrade: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.ageCache()
+	if code := e.run(cmdPackages, "gc"); code != 0 {
+		t.Fatalf("gc: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	if !e.cached("1.0.0") || !e.cached("2.0.0") || e.cached("1.1.0") {
+		t.Errorf("cached 1.0.0 %v, 2.0.0 %v (pending), 1.1.0 %v (unreferenced)\n%s", e.cached("1.0.0"), e.cached("2.0.0"), e.cached("1.1.0"), e.stdout.String())
+	}
+}
+
+// TestCLIRollbackOfInstall: an install is undone by uninstalling it, so rollback says so instead of Kembalikan.
+func TestCLIRollbackOfInstall(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	if code := e.run(cmdInstall, "pipeline"); code != 0 {
+		t.Fatalf("install: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID)
+	if code := e.run(cmdRollback); code != 0 {
+		t.Fatalf("rollback: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	if out := e.stdout.String(); !strings.Contains(out, "rangka uninstall pipeline") || strings.Contains(out, "Kembalikan di Console") {
+		t.Errorf("rollback of an install:\n%s", out)
+	}
 }

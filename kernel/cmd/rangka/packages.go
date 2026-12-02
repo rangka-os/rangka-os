@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,10 +65,12 @@ const packagesUsage = `usage: rangka install <name ...> [--offline]
        rangka packages gc [--all]
        rangka package build <srcdir> [--out <dir>] [--repo r] [--tag t] [--commit c]
        rangka package sign <file.rkpkg> --key-file <file> --key-id <id>
-Site flags: --site <dir> --apps <dir> [--modules <dir>] [--packages <dir>] --db <url> [--org <id>]
-install, upgrade, uninstall and purge <name> propose a change set and stop at previewed: the owner approves it in
-the Console (high risk). There is no --yes. purge --changeset applies an owner-approved purge as the operator, after
-a verified backup of the whole installation. Unsigned local packages are for deploy targets dev and desktop only.`
+Flag situs: --site <dir> --apps <dir> [--modules <dir>] [--packages <dir>] --db <url> [--org <id>]
+install, upgrade, uninstall dan purge <nama> mengusulkan change set lalu berhenti di previewed: pemilik
+menyetujuinya di Console (risiko tinggi). Tidak ada --yes. purge --changeset menerapkan hapus data yang sudah
+disetujui pemilik, sebagai operator, setelah cadangan seluruh instalasi terverifikasi. Paket lokal tanpa tanda
+tangan hanya untuk deploy target dev dan desktop. gc hanya mengenal lock situs ini: jangan bagi cache dengan situs
+lain.`
 
 // pkgArgs are the flags every package command shares, plus the positional arguments.
 type pkgArgs struct {
@@ -116,7 +119,7 @@ func (pa *pkgArgs) config() (server.Config, error) {
 		return server.Config{}, err
 	}
 	if pa.c.db == "" {
-		return server.Config{}, errNoDB
+		return server.Config{}, errPkgNoDB
 	}
 	if pa.c.site == "" {
 		return server.Config{}, errNoSite
@@ -129,7 +132,11 @@ func (pa *pkgArgs) config() (server.Config, error) {
 		RequestOnly: pa.requestOnly, PackagesDir: pa.c.packagesDir(), AllowUnsignedPackages: pa.allowUnsigned}, nil
 }
 
-var errNoSite = errors.New("no site: pass --site or set RANGKA_SITE (rangka.lock lives in the site)")
+// The package commands speak Indonesian to the operator (constraints: copy).
+var (
+	errNoSite  = errors.New("tidak ada situs: pakai --site atau atur RANGKA_SITE (rangka.lock ada di situs)")
+	errPkgNoDB = errors.New("tidak ada basis data: pakai --db atau atur DATABASE_URL")
+)
 
 // withTools builds serve's change-set service and planner, without HTTP, and runs f.
 func (pa *pkgArgs) withTools(f func(ctx context.Context, tl *server.Tools) (int, error)) (int, error) {
@@ -376,13 +383,13 @@ func cmdInstall(args []string) int {
 	}
 	if local != "" {
 		if len(pa.pos) > 0 {
-			return finish("install", 0, usageError{"--allow-unsigned takes the unit from its path; give no names"})
+			return finish("install", 0, usageError{"--allow-unsigned mengambil unit dari path-nya; jangan sebut nama paket"})
 		}
 		code, err := installLocal(pa, local)
 		return finish("install", code, err)
 	}
 	if len(pa.pos) == 0 {
-		return finish("install", 0, usageError{"name the packages to install"})
+		return finish("install", 0, usageError{"sebut paket yang mau dipasang"})
 	}
 	code, err := pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
 		return planAndPrint(ctx, tl.Planner, cliActor(tl.Cfg.Org), packages.Request{Install: pa.pos, Offline: offline}, out()), nil
@@ -413,7 +420,7 @@ func cmdUninstall(args []string) int {
 		return finish("uninstall", 0, err)
 	}
 	if len(pa.pos) == 0 {
-		return finish("uninstall", 0, usageError{"name the packages to uninstall"})
+		return finish("uninstall", 0, usageError{"sebut paket yang mau dilepas"})
 	}
 	code, err := pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
 		return planAndPrint(ctx, tl.Planner, cliActor(tl.Cfg.Org), packages.Request{Uninstall: pa.pos}, out()), nil
@@ -445,16 +452,21 @@ func installLocal(pa *pkgArgs, path string) (int, error) {
 	}
 	pa.allowUnsigned = true // the sandbox validates the lock this change writes
 	return pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
-		dir := tl.Cfg.PackagesDir
-		if dir == "" {
-			dir = pkg.DefaultDir(tl.Cfg.SiteDir)
-		}
-		if _, err := pkg.NewCache(dir).Put(p, archive); err != nil {
-			return 1, err
-		}
 		no := false
 		u := pkg.LockUnit{Kind: p.Manifest.Kind, Version: p.Manifest.Version, Tree: p.Manifest.Tree,
 			Manifest: pkg.ManifestDigest(p.ManifestBytes), Source: pkg.SourceLocal, Signed: &no}
+		// the cached folder of a unit the live lock pins is never touched: a different manifest or other signatures
+		// would quarantine it, and the next start would refuse with package_tampered
+		if err := pinnedRefusal(tl.Cfg, p.Manifest.Name, u); err != nil {
+			return 1, err
+		}
+		c := pkg.NewCache(pa.c.packagesDir())
+		if c.Keys, err = pkg.SiteKeys(tl.Cfg.SiteDir); err != nil {
+			return 1, err
+		}
+		if _, err := c.Put(p, archive); err != nil {
+			return 1, err
+		}
 		cs, err := tl.Planner.PlanLocal(ctx, cliActor(tl.Cfg.Org), p.Manifest.Name, u)
 		if err != nil {
 			return 1, err
@@ -465,6 +477,32 @@ func installLocal(pa *pkgArgs, path string) (int, error) {
 	})
 }
 
+// pinnedRefusal refuses a local unit whose cache folder (same name, version and tree) the live lock pins, installed
+// or detached: that unit is already there, and re-extracting another manifest or signatures over it would break it.
+func pinnedRefusal(cfg server.Config, name string, u pkg.LockUnit) error {
+	l, err := pkg.ReadLock(cfg.SiteDir, cfg.Schemas)
+	if err != nil {
+		return err
+	}
+	pinned, ok := l.Units[name]
+	if !ok {
+		d, det := l.Detached[name]
+		pinned, ok = d.LockUnit, det
+	}
+	if !ok || pinned.Version != u.Version || pinned.Tree != u.Tree {
+		return nil
+	}
+	local := pinned.Source == pkg.SourceLocal && pinned.Signed != nil && !*pinned.Signed
+	if local && pinned.Manifest == u.Manifest {
+		return &pkg.Error{Code: "bad_request", Path: name, Msg: fmt.Sprintf("%s %s yang sama sudah terpasang; tidak ada yang berubah", name, u.Version)}
+	}
+	return &pkg.Error{Code: pkg.CodeMismatch, Path: name, Msg: fmt.Sprintf("%s %s sudah terpasang (source %s) dengan manifes atau tanda tangan lain untuk isi yang sama; naikkan versinya, atau lepas lalu hapus datanya dulu", name, u.Version, pinned.Source)}
+}
+
+// localBuiltAt is built.at of every folder built by install --allow-unsigned: a fixed time, so an unchanged folder
+// always builds to the same manifest bytes.
+var localBuiltAt = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // localArchive is a .rkpkg file's bytes, or a folder built into an unsigned archive.
 func localArchive(path string) ([]byte, error) {
 	fi, err := os.Stat(path)
@@ -472,7 +510,7 @@ func localArchive(path string) ([]byte, error) {
 		return nil, err
 	}
 	if fi.IsDir() {
-		_, b, err := buildArchive(path, pkg.Built{Repo: "local", At: time.Now()})
+		_, b, err := buildArchive(path, pkg.Built{Repo: "local", At: localBuiltAt})
 		return b, err
 	}
 	f, err := os.Open(path)
@@ -529,30 +567,26 @@ func peekManifest(archive []byte) (*pkg.Manifest, error) {
 func cmdRollback(args []string) int {
 	pa, err := parsePkg("rollback", args, nil)
 	if err == nil && len(pa.pos) > 0 {
-		err = usageError{"rollback takes no arguments"}
+		err = usageError{"rollback tidak menerima argumen"}
 	}
 	if err != nil {
 		return finish("rollback", 0, err)
 	}
 	code, err := pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
-		list, err := tl.Changes.List(ctx, tl.Cfg.Org, "applied", 200)
+		res, err := tl.DB.Query(ctx, `select id from rk_changesets where source = 'package' and status = 'applied'
+			and (org_id = $1 or org_id = '') order by updated_at desc limit 1`, tl.Cfg.Org)
 		if err != nil {
 			return 1, err
 		}
-		var last *changeset.ChangeSet
-		lastAt := ""
-		for _, cs := range list {
-			if cs.Source != "package" {
-				continue
-			}
-			if at := appliedAt(cs); last == nil || at > lastAt {
-				last, lastAt = cs, at
-			}
-		}
-		if last == nil {
+		if len(res.Rows) == 0 {
 			fmt.Fprintf(out(), "Belum ada perubahan paket yang diterapkan di %s.\n", tl.Cfg.Org)
 			return 1, nil
 		}
+		last, err := tl.Changes.Get(ctx, tl.Cfg.Org, fmt.Sprint(res.Rows[0][0]))
+		if err != nil {
+			return 1, err
+		}
+		lastAt := appliedAt(last)
 		fmt.Fprintf(out(), "Perubahan paket terakhir yang diterapkan: %s: %s (diterapkan %s)\n", last.ID, last.Title, lastAt)
 		link := consoleLink(tl.Reg(), last.ID)
 		if last.Preview != nil && !last.Preview.Reversible {
@@ -564,11 +598,50 @@ func cmdRollback(args []string) int {
 			fmt.Fprintf(out(), "Lihat di Console: %s\n", link)
 			return 1, nil
 		}
+		if installed := installedBy(last, tl.Reg()); len(installed) > 0 {
+			// reverting an install is refused (contract 0004 §5): it would drop units without detaching them
+			fmt.Fprintln(out(), "Pemasangan tidak dikembalikan dengan Kembalikan; lepas paketnya, tabelnya tetap disimpan:")
+			fmt.Fprintf(out(), "  rangka uninstall %s\n", strings.Join(installed, " "))
+			fmt.Fprintf(out(), "Lihat di Console: %s\n", link)
+			return 0, nil
+		}
 		fmt.Fprintln(out(), "Mengembalikan perlu orang yang masuk ke Console: pemilik menekan Kembalikan di halaman ini.")
 		fmt.Fprintf(out(), "Kembalikan di Console: %s\n", link)
 		return 0, nil
 	})
 	return finish("rollback", code, err)
+}
+
+// installedBy are the units a package change set installed fresh (change install) that config.rk still selects,
+// sorted; the dependencies it brought along are detached with them. With none selected, every installed unit.
+func installedBy(cs *changeset.ChangeSet, reg *meta.Registry) []string {
+	if cs.Preview == nil || cs.Preview.Packages == nil {
+		return nil
+	}
+	selected := map[string]bool{}
+	if reg != nil && reg.Site != nil {
+		for _, a := range meta.StrList(reg.Site.Config["apps"]) {
+			selected[a] = true
+		}
+		for m := range meta.AsMap(reg.Site.Config["modules"]) {
+			selected[m] = true
+		}
+	}
+	var all, roots []string
+	for _, u := range cs.Preview.Packages.Units {
+		if u.Change != "install" {
+			continue
+		}
+		all = append(all, u.Name)
+		if selected[u.Name] {
+			roots = append(roots, u.Name)
+		}
+	}
+	if len(roots) == 0 {
+		roots = all
+	}
+	sort.Strings(roots)
+	return roots
 }
 
 func appliedAt(cs *changeset.ChangeSet) string {
@@ -596,16 +669,16 @@ func cmdPurge(args []string) int {
 	}
 	if id != "" {
 		if len(pa.pos) > 0 || confirm != "" {
-			return finish("purge", 0, usageError{"--changeset takes no name and no --confirm"})
+			return finish("purge", 0, usageError{"--changeset tidak memakai nama paket atau --confirm"})
 		}
 		code, err := applyPurge(pa, id)
 		return finish("purge", code, err)
 	}
 	switch {
 	case len(pa.pos) != 1:
-		return finish("purge", 0, usageError{"name one detached package, or pass --changeset <id>"})
+		return finish("purge", 0, usageError{"sebut satu paket yang sudah dilepas, atau pakai --changeset <id>"})
 	case confirm != pa.pos[0]:
-		return finish("purge", 0, usageError{fmt.Sprintf("type the package name again: --confirm %s", pa.pos[0])})
+		return finish("purge", 0, usageError{fmt.Sprintf("ketik nama paket sekali lagi: --confirm %s", pa.pos[0])})
 	}
 	code, err := pa.withTools(func(ctx context.Context, tl *server.Tools) (int, error) {
 		cs, err := tl.Planner.Purge(ctx, cliActor(tl.Cfg.Org), pa.pos[0], confirm)
@@ -644,7 +717,7 @@ func applyPurge(pa *pkgArgs, id string) (int, error) {
 
 func cmdPackages(args []string) int {
 	if len(args) == 0 {
-		return finish("packages", 0, usageError{"want list, verify, fetch or gc"})
+		return finish("packages", 0, usageError{"pilih list, verify, fetch atau gc"})
 	}
 	sub, rest := args[0], args[1:]
 	var code int
@@ -659,7 +732,7 @@ func cmdPackages(args []string) int {
 	case "gc":
 		code, err = packagesGC(rest)
 	default:
-		err = usageError{fmt.Sprintf("unknown subcommand %q (want list, verify, fetch or gc)", sub)}
+		err = usageError{fmt.Sprintf("subperintah %q tidak dikenal (pilih list, verify, fetch atau gc)", sub)}
 	}
 	return finish("packages "+sub, code, err)
 }
@@ -771,7 +844,7 @@ func packagesVerify(args []string) (int, error) {
 		return 0, err
 	}
 	if len(pa.pos) > 0 {
-		return 0, usageError{"verify takes no arguments"}
+		return 0, usageError{"verify tidak menerima argumen"}
 	}
 	c, l, keys, err := pa.siteCache()
 	if err != nil {
@@ -872,7 +945,7 @@ func packagesFetch(args []string) (int, error) {
 		return 0, err
 	}
 	if all && len(pa.pos) > 0 {
-		return 0, usageError{"--all takes no name@version"}
+		return 0, usageError{"--all tidak memakai nama@versi"}
 	}
 	if pa.requestOnly {
 		return 1, &pkg.Error{Code: pkg.CodeFetch, Msg: "mode request-only tidak mengunduh paket atau indeks"}
@@ -910,7 +983,7 @@ func packagesFetch(args []string) (int, error) {
 		for _, nv := range pa.pos {
 			n, v, ok := strings.Cut(nv, "@")
 			if !ok || n == "" || v == "" {
-				return 0, usageError{fmt.Sprintf("%q is not name@version", nv)}
+				return 0, usageError{fmt.Sprintf("%q bukan nama@versi", nv)}
 			}
 			wants = append(wants, want{name: n, version: v})
 		}
@@ -968,11 +1041,14 @@ func packagesGC(args []string) (int, error) {
 		return 0, err
 	}
 	if len(pa.pos) > 0 {
-		return 0, usageError{"gc takes no arguments"}
+		return 0, usageError{"gc tidak menerima argumen"}
 	}
 	c, l, _, err := pa.siteCache()
 	if err != nil {
 		return 1, err
+	}
+	if pa.c.db == "" {
+		return 1, errPkgNoDB
 	}
 	ctx := context.Background()
 	db, err := pa.c.pool(ctx)
@@ -1001,38 +1077,62 @@ func packagesGC(args []string) (int, error) {
 	return 0, nil
 }
 
-// historyLocks are the locks before and after each of the last gcHistory applied package change sets, from their
-// previews (every org: the cache is the installation's).
+// historyLocks are the locks GC keeps besides the current one: before and after each of the last gcHistory applied
+// package change sets, and the lock every pending (previewed or approved) package change set would write, so an
+// apply after the GC still finds its units. Every org: the cache is the installation's.
 func historyLocks(ctx context.Context, db *pg.Pool) ([]*pkg.Lock, error) {
-	res, err := db.Query(pg.WithOrg(ctx, ""), `select id, preview from rk_changesets where source = 'package' and status = 'applied'
-		order by updated_at desc limit $1`, gcHistory)
-	if err != nil {
-		return nil, err
-	}
+	ctx = pg.WithOrg(ctx, "")
 	var out []*pkg.Lock
-	for _, row := range res.Maps() {
-		var p changeset.Preview
-		b, err := json.Marshal(row["preview"])
+	for _, q := range []struct {
+		sql    string
+		before bool
+	}{
+		{`select id, preview from rk_changesets where source = 'package' and status = 'applied' order by updated_at desc limit $1`, true},
+		{`select id, preview from rk_changesets where source = 'package' and status in ('previewed', 'approved') and $1::int > 0`, false},
+	} {
+		res, err := db.Query(ctx, q.sql, gcHistory)
 		if err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(b, &p); err != nil {
-			return nil, fmt.Errorf("change set %v: preview: %w", row["id"], err)
+		for _, row := range res.Maps() {
+			locks, err := previewLocks(row["id"], row["preview"], q.before)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, locks...)
 		}
-		for _, f := range p.Files {
-			if f.Path != pkg.LockFile {
+	}
+	return out, nil
+}
+
+// previewLocks parses the rangka.lock texts a change set's preview shows: after, and before when asked.
+func previewLocks(id, preview any, before bool) ([]*pkg.Lock, error) {
+	var p changeset.Preview
+	b, err := json.Marshal(preview)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("change set %v: preview: %w", id, err)
+	}
+	var out []*pkg.Lock
+	for _, f := range p.Files {
+		if f.Path != pkg.LockFile {
+			continue
+		}
+		texts := []*string{f.After}
+		if before {
+			texts = append(texts, f.Before)
+		}
+		for _, t := range texts {
+			if t == nil || strings.TrimSpace(*t) == "" {
 				continue
 			}
-			for _, t := range []*string{f.Before, f.After} {
-				if t == nil || strings.TrimSpace(*t) == "" {
-					continue
-				}
-				l, err := pkg.ParseLock([]byte(*t), nil)
-				if err != nil {
-					return nil, fmt.Errorf("change set %v: %s: %w", row["id"], pkg.LockFile, err)
-				}
-				out = append(out, l)
+			l, err := pkg.ParseLock([]byte(*t), nil)
+			if err != nil {
+				return nil, fmt.Errorf("change set %v: %s: %w", id, pkg.LockFile, err)
 			}
+			out = append(out, l)
 		}
 	}
 	return out, nil
@@ -1042,7 +1142,7 @@ func historyLocks(ctx context.Context, db *pg.Pool) ([]*pkg.Lock, error) {
 
 func cmdPackage(args []string) int {
 	if len(args) == 0 {
-		return finish("package", 0, usageError{"want build or sign"})
+		return finish("package", 0, usageError{"pilih build atau sign"})
 	}
 	var code int
 	var err error
@@ -1052,7 +1152,7 @@ func cmdPackage(args []string) int {
 	case "sign":
 		code, err = packageSign(args[1:])
 	default:
-		err = usageError{fmt.Sprintf("unknown subcommand %q (want build or sign)", args[0])}
+		err = usageError{fmt.Sprintf("subperintah %q tidak dikenal (pilih build atau sign)", args[0])}
 	}
 	return finish("package "+args[0], code, err)
 }
@@ -1070,7 +1170,7 @@ func packageBuild(args []string) (int, error) {
 		return 0, err
 	}
 	if len(pa.pos) != 1 {
-		return 0, usageError{"package build takes one unit folder"}
+		return 0, usageError{"package build menerima satu folder unit"}
 	}
 	m, files, err := pkg.Build(pa.pos[0], pkg.Built{Repo: repo, Tag: tag, Commit: commit, At: time.Now()})
 	if err != nil {
@@ -1111,7 +1211,7 @@ func packageSign(args []string) (int, error) {
 		return 0, err
 	}
 	if len(pa.pos) != 1 || keyFile == "" || keyID == "" || strings.ContainsAny(keyID, " \t\r\n") {
-		return 0, usageError{"package sign <file.rkpkg> --key-file <file> --key-id <id>"}
+		return 0, usageError{"pakai: package sign <berkas.rkpkg> --key-file <berkas> --key-id <id>"}
 	}
 	priv, err := readPrivateKey(keyFile)
 	if err != nil {

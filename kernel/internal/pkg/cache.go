@@ -143,6 +143,11 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	_, _, why := c.Check(m.Name, u) // another Put may have finished meanwhile
 	stored, serr := readRegular(dst, manifestPath, MaxManifest)
 	sameManifest := serr == nil && bytes.Equal(stored, p.ManifestBytes)
+	if !p.Signed && hasSignatures(dst) {
+		// An unsigned package (dev mode) never replaces a signed unit, nor strips its signatures: a lock may pin
+		// it, and a signed unit downgraded to unsigned would no longer load (§8).
+		return "", errf(CodeMismatch, m.Name, "cache sudah memuat %s %s yang bertanda tangan; paket tanpa tanda tangan tidak menggantikannya", m.Name, m.Version)
+	}
 	switch {
 	case why == nil && sameRkpkg(dst, p):
 	case sameManifest && intact(dst, p.Manifest):
@@ -213,6 +218,28 @@ func (c *Cache) Resign(name string, u LockUnit, sigs []Signature) (key string, c
 		return "", false, err
 	}
 	return key, true, nil
+}
+
+// hasSignatures reports whether dst holds a signatures.json naming at least one signature, valid or not. An
+// unreadable one counts as signed, so in doubt nothing is downgraded.
+func hasSignatures(dst string) bool {
+	for _, fn := range []string{dst, filepath.Join(dst, "rkpkg"), filepath.Join(dst, filepath.FromSlash(signaturesPath))} {
+		if _, err := os.Lstat(fn); errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	sb, err := readRegular(dst, signaturesPath, MaxManifest)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	var sigs []Signature
+	if json.Unmarshal(sb, &sigs) != nil {
+		return true
+	}
+	return len(sigs) > 0
 }
 
 // signed reports whether dst's stored signatures verify mb under a trusted, unrevoked key.

@@ -1053,10 +1053,13 @@ func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) 
 		s.write(live, prev)
 		// the reload may have run the new versions' data steps before it failed: undo them, or the old models would
 		// find renamed columns
-		s.undoDataSteps(ctx, cs.Ops, after, files, prev)
+		uerr := s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 		rerr := s.Reload(ctx)
 		cs.previous = prev
 		note := "apply failed and was rolled back: " + err.Error() + backupNote
+		if uerr != nil {
+			note += "; undoing the data steps failed: " + uerr.Error()
+		}
 		if rerr != nil {
 			note += "; reload after rollback: " + rerr.Error()
 		}
@@ -1082,8 +1085,11 @@ func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) 
 		// one process s.mu keeps every step out while Apply runs)
 		if e, ok := err.(*Error); ok && e.Code == "stale_status" {
 			s.write(live, prev)
-			s.undoDataSteps(ctx, cs.Ops, after, files, prev)
+			uerr := s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 			msg := "Change set ini diubah langkah lain saat sedang diterapkan; berkasnya dikembalikan. Tabel atau kolom yang sudah ditambahkan tetap ada."
+			if uerr != nil {
+				msg += " " + uerr.Error()
+			}
 			if rerr := s.Reload(ctx); rerr != nil {
 				msg += " Memuat ulang metadata gagal: " + rerr.Error()
 			}

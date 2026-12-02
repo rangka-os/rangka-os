@@ -883,7 +883,7 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 // REST route calls it: Apply refuses every purge with purge_needs_operator.
 func (s *Service) ApplyPurge(ctx context.Context, a Actor, id string) (*ChangeSet, error) {
 	if a.Kind != "operator" || a.Assistant || a.Pin {
-		return nil, &Error{403, "purge_needs_operator", "Hapus data paket hanya diterapkan operator lewat `rangka purge --changeset <id>`.", nil}
+		return nil, &Error{409, "purge_needs_operator", "Hapus data paket hanya diterapkan operator lewat `rangka purge --changeset <id>`.", nil}
 	}
 	return s.apply(ctx, a, id, true)
 }

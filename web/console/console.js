@@ -1000,7 +1000,7 @@
           h("p", { className: "cn-note cn-note-top" }, "Pasang, perbarui, lepas dan hapus data selalu lewat change set: divalidasi, dipratinjau, lalu disetujui. Memasang paket tidak dikembalikan lewat Kembalikan; lepas lewat Lepas."))),
       purge ? h(PurgeDialog, { unit: detached.filter(function (u) { return u.name === purge; })[0] || { name: purge, rows: {} }, onClose: function () { setPurge(null); },
         onDone: function (c) { setPurge(null); ctx.toast("ok", "Penghapusan diusulkan", c.title); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } }) : null,
-      rowsOf ? h(DetachedRowsDrawer, { model: rowsOf, onClose: function () { setRowsOf(null); } }) : null);
+      rowsOf ? h(DetachedRowsDrawer, { model: rowsOf, onError: function (e) { ctx.toast("bad", "CSV tidak bisa diunduh", (e && e.message) || String(e)); }, onClose: function () { setRowsOf(null); } }) : null);
   }
   function PurgeDialog(p) {
     var ts = useState(""), typed = ts[0], setTyped = ts[1], bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
@@ -1023,9 +1023,10 @@
     var f = useLoad(function () { return api.packagesDetached(p.model, { limit: 50, offset: 0 }); }, [p.model]);
     var rows = (f.data && f.data.data) || [], cols = [];
     rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0 && cols.length < 6 && (r[k] == null || typeof r[k] !== "object")) cols.push(k); }); });
-    var csv = api.packagesDetachedCsvUrl(p.model);
+    var cs = useState(false), saving = cs[0], setSaving = cs[1];
+    function csv() { setSaving(true); api.packagesDetachedCsv(p.model).then(function () { setSaving(false); }, function (e) { setSaving(false); p.onError && p.onError(e); }); }
     return h(R.Drawer, { title: p.model, subtitle: "Baris yang disimpan · hanya baca", icon: "store", wide: true, onClose: p.onClose,
-      headerActions: csv ? h("a", { className: "rk-btn rk-btn-sm", href: csv, download: p.model + ".csv" }, "Unduh CSV") : null },
+      headerActions: api.mode === "demo" ? null : h(R.Button, { size: "sm", loading: saving, onClick: csv }, "Unduh CSV") },
       f.error ? h(ErrorBox, { error: f.error, onRetry: f.reload }) : !f.data ? h(Loading)
       : h(R.DrawerSection, { title: num(f.data.total) + " baris" + (f.data.total > rows.length ? " (" + rows.length + " pertama)" : "") },
         miniTable(cols, rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? "—" : String(r[c]); }); }), "Tidak ada baris di organisasi ini.")));

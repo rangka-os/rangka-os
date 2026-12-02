@@ -282,13 +282,15 @@ with sync_playwright() as pw:
             fail(f"{width} packages purge change set: no operator command shown")
         page.locator("[data-action=apply]").click()
         page.locator(".rk-dialog .rk-btn-primary, .rk-dialog .rk-btn-danger-solid").last.click()
-        page.wait_for_function("document.body.innerText.includes('rangka purge --changeset')", timeout=5000)
-        if "diterapkan" in page.locator(".rk-pagehead .rk-chip").first.inner_text().lower() and "tidak" not in page.locator(".rk-pagehead .rk-chip").first.inner_text().lower():
-            fail(f"{width} packages purge: Console applied a purge")
+        page.wait_for_function("[...document.querySelectorAll('.rk-toast')].some(function (t) { return t.innerText.includes('Console tidak menerapkannya'); })", timeout=5000)
+        if page.locator(".rk-pagehead .rk-chip").first.inner_text().strip().lower() != "disetujui":
+            fail(f"{width} packages purge: status after apply is {page.locator('.rk-pagehead .rk-chip').first.inner_text()!r}, want Disetujui")
         # request-only: refresh and purge are disabled and the reason is shown
         page.goto(BASE + "?demo=1&request_only=1#/packages")
         page.wait_for_selector(".rk-table tbody tr", timeout=15000)
         page.wait_for_function("document.querySelector('.cn-main').innerText.includes('request-only')", timeout=5000)
+        if "tidak mengambil dari jaringan" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} packages request-only: reason not shown")
         if not page.get_by_role("button", name="Muat ulang indeks", exact=True).is_disabled():
             fail(f"{width} packages request-only: Muat ulang indeks is enabled")
         if not page.locator("tr", has_text="campaigns").get_by_role("button", name="Hapus data", exact=True).is_disabled():

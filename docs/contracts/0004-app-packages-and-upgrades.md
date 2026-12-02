@@ -222,6 +222,9 @@ patch when the selection changes. Its risk is always high, so only the owner app
   `Reload`.
 - **Revert validates the restored state.** An overlay added after the upgrade may not fit the old version; the revert
   is then refused with `422 revert_conflicts` and the conflict list (the same items as §6.1).
+- **An install is undone by uninstalling it.** Reverting an install change set would drop the unit from the lock
+  without detaching it, so it is refused (`422 revert_conflicts` with the `bad_lock` item); the owner uninstalls
+  instead, which keeps the tables.
 - **Revert keeps data.** It restores the previous lock and config, and reverses only the upgrade's rename steps (in
   reverse order, through the recorded reverse statements). Columns the upgrade added stay, with their data;
   `copy_field` steps are not undone and stay recorded, so a later upgrade does not copy again. Revert never drops a

@@ -135,6 +135,19 @@ func TestChangesetSourcePackage(t *testing.T) {
 	}
 }
 
+func TestChangesetOpPathLock(t *testing.T) {
+	for path, ok := range map[string]bool{"rangka.lock": true, "rangka.lockx": false, "foo.json": false, "dir/rangka.lock": false, "config.rk": true} {
+		cs := map[string]any{
+			"id": "cs_abc123", "title": "Pasang crm", "author": map[string]any{"kind": "cli", "id": "x"},
+			"ops": []any{map[string]any{"op": "replace", "path": path}}, "status": "draft",
+		}
+		errs := Embedded().Validate("changeset", FromData(cs))
+		if ok != (len(errs) == 0) {
+			t.Errorf("path %q: want ok=%v, got %s", path, ok, errPaths(errs))
+		}
+	}
+}
+
 func TestPackageSchemasEmbedded(t *testing.T) {
 	s := Embedded()
 	if !s.Has("lock") || !s.Has("rkpkg-manifest") {

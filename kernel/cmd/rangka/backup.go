@@ -11,6 +11,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 )
 
 // cmdBackup writes one verified archive: rangka backup [--out file] [--org id] [--files dir].
@@ -117,12 +118,21 @@ func cmdRestore(args []string) int {
 		return fail(err)
 	}
 	defer db.Close()
+	// the package cache belongs to the live configuration (--packages, $RANGKA_PACKAGES, else beside --site): resolved
+	// before the site is rebased to <into>/site, where no cache lives (contract 0004 §4)
+	cacheDir := c.packagesDir()
+	var missing []string
 	m, err := backup.Restore(ctx, db, archive, backup.RestoreOptions{Version: Version, Into: *into, FilesDir: *files,
 		Registry: func(d backup.Dirs) (*meta.Registry, error) {
 			// only what the archive holds: never the host's modules or connectors next to --apps
 			rc := c
 			rc.apps, rc.site, rc.modules, rc.connectors = d.Apps, d.Site, d.Modules, d.Connectors
-			return rc.registry()
+			if cacheDir != "" {
+				rc.packages = cacheDir
+			}
+			reg, miss, err := rc.restoreRegistry()
+			missing = miss
+			return reg, err
 		}})
 	if err != nil {
 		return fail(err)
@@ -135,10 +145,20 @@ func cmdRestore(args []string) int {
 	if org == "" {
 		org = "all orgs"
 	}
-	fmt.Printf("restored %s (%s, %s, rangka %s): %d table(s), %d row(s), %d file(s) into %s; verified\n",
+	w := out()
+	fmt.Fprintf(w, "restored %s (%s, %s, rangka %s): %d table(s), %d row(s), %d file(s) into %s; verified\n",
 		archive, org, m.CreatedAt.Format(time.RFC3339), m.Version, len(m.Tables), rows, len(m.Files), *into)
 	if len(m.KEKIDs) > 0 {
-		fmt.Printf("connector secrets need RANGKA_MASTER_KEY with id %s (rangka serve refuses to read them with another key)\n", strings.Join(m.KEKIDs, ", "))
+		fmt.Fprintf(w, "connector secrets need RANGKA_MASTER_KEY with id %s (rangka serve refuses to read them with another key)\n", strings.Join(m.KEKIDs, ", "))
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(w, "Paket di rangka.lock yang tidak ada di cache: %s\n", strings.Join(missing, ", "))
+		site := filepath.Join(*into, "site")
+		cache := cacheDir
+		if cache == "" {
+			cache = pkg.DefaultDir(site)
+		}
+		fmt.Fprintf(w, "Ambil lagi dengan: rangka packages fetch --site %s --packages %s (lalu rangka migrate)\n", site, cache)
 	}
 	return 0
 }

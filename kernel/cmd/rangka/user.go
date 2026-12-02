@@ -57,6 +57,8 @@ type userArgs struct {
 	IP            string // unlock: also clear this address's lock
 	// metadata for the employee record sync (contract 0056 §2); no apps directory = no sync here
 	Apps, Site, Modules, Connectors string
+	Packages                        string // package cache; "" = pkg.DefaultDir(site)
+	AllowUnsigned                   bool   // --allow-unsigned-packages
 }
 
 // parseUserArgs reads the arguments after `rangka user`: the sub command, the email (positional, anywhere among
@@ -74,6 +76,8 @@ func parseUserArgs(args []string) (*userArgs, error) {
 	fs.StringVar(&ua.Site, "site", os.Getenv("RANGKA_SITE"), "site directory (default $RANGKA_SITE)")
 	fs.StringVar(&ua.Modules, "modules", os.Getenv("RANGKA_MODULES"), "modules directory (default: modules next to the apps directory)")
 	fs.StringVar(&ua.Connectors, "connectors", os.Getenv("RANGKA_CONNECTORS"), "connectors directory")
+	fs.StringVar(&ua.Packages, "packages", "", "package cache (default $RANGKA_PACKAGES, else .rangka/packages next to the site)")
+	fs.BoolVar(&ua.AllowUnsigned, "allow-unsigned-packages", false, "load unsigned local packages named in rangka.lock (deploy target dev or desktop only, never request-only)")
 	var email, outlets string
 	fs.StringVar(&email, "email", "", "email address (or give it as the first argument)")
 	if ua.Sub == "unlock" {
@@ -283,7 +287,7 @@ func runUser(args []string) error {
 	// under users, which refuses too early rather than too late, and the CLI says so (audit 261a F5)
 	var staffRoles map[string]bool
 	if strings.TrimSpace(ua.Apps) != "" {
-		c := common{apps: ua.Apps, site: ua.Site, modules: ua.Modules, connectors: ua.Connectors}
+		c := ua.common()
 		if reg, err := c.registry(); err == nil {
 			staffRoles = plan.StaffRoles(reg)
 		} else {
@@ -448,6 +452,11 @@ func checkOutlets(ctx context.Context, pool *pg.Pool, org string, outlets []stri
 	return nil
 }
 
+// common is the metadata configuration --apps, --site, --modules, --connectors and --packages name.
+func (ua *userArgs) common() common {
+	return common{apps: ua.Apps, site: ua.Site, modules: ua.Modules, connectors: ua.Connectors, packages: ua.Packages, allowUnsigned: ua.AllowUnsigned}
+}
+
 // syncUserRecord keeps the member's employee record in step (contract 0056 §2) when --apps names the metadata.
 // The membership is already written: a failure here is reported, not returned, and the server's repair catches up.
 func syncUserRecord(ctx context.Context, pool *pg.Pool, ua *userArgs, userID int64) {
@@ -455,7 +464,7 @@ func syncUserRecord(ctx context.Context, pool *pg.Pool, ua *userArgs, userID int
 		fmt.Fprintf(userOut, "employee record: not synced here (no --apps); the server syncs it within 10 minutes\n")
 		return
 	}
-	c := common{apps: ua.Apps, site: ua.Site, modules: ua.Modules, connectors: ua.Connectors}
+	c := ua.common()
 	reg, err := c.registry()
 	if err == nil {
 		var name string

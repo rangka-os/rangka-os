@@ -13,6 +13,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -107,8 +108,16 @@ func migrateRollback(ctx context.Context, c *common, filesDir string, o store.Ro
 	}
 	defer db.Close()
 	reg, rerr := c.registry()
-	if reg != nil && o.Keep == nil {
-		o.Keep = store.KeepTables(reg) // the detached units' tables are never dropped (contract 0004 §7)
+	if o.Keep == nil {
+		if reg != nil {
+			o.Keep = store.KeepTables(reg) // the detached units' tables are never dropped (contract 0004 §7)
+		} else {
+			keep, err := lockKeep(c)
+			if err != nil {
+				return fail(fmt.Errorf("rollback refused: %w", err))
+			}
+			o.Keep = keep
+		}
 	}
 	if o.Before == nil {
 		if rerr != nil && server.Production() {
@@ -130,6 +139,49 @@ func migrateRollback(ctx context.Context, c *common, filesDir string, o store.Ro
 		return fail(err)
 	}
 	return 0
+}
+
+// lockKeep is the keep set of a rollback whose metadata did not load: the tables of every unit rangka.lock names,
+// installed or detached, since without a registry nothing says which locked units are still installed (fail closed).
+// Each unit's models come from its cached manifest, else, for a detached entry, from the lock's own models. A lock
+// that cannot be read, or a locked unit whose models cannot be known, refuses the rollback.
+func lockKeep(c *common) (map[string]bool, error) {
+	keep := map[string]bool{}
+	if c.site == "" {
+		return keep, nil
+	}
+	set, err := loadSchemas(c.schemas)
+	if err != nil {
+		return nil, err
+	}
+	l, err := pkg.ReadLock(c.site, set)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Units) == 0 && len(l.Detached) == 0 {
+		return keep, nil
+	}
+	cache := pkg.NewCache(c.packagesDir())
+	cache.Keys, _ = pkg.SiteKeys(c.site) // a key that does not read only means a manifest falls back below
+	add := func(models []string) {
+		for _, m := range models {
+			keep[store.TableName(m)] = true
+		}
+	}
+	for name, u := range l.Units {
+		m, _, err := cache.Check(name, u)
+		if err != nil {
+			return nil, fmt.Errorf("%s: models of %s %s unknown (%v)", pkg.LockFile, name, u.Version, err)
+		}
+		add(m.Models)
+	}
+	for name, d := range l.Detached {
+		if m, _, err := cache.Check(name, d.LockUnit); err == nil {
+			add(m.Models)
+		}
+		add(d.Models)
+	}
+	return keep, nil
 }
 
 func cmdSeed(args []string) int {

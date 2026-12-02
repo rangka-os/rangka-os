@@ -484,3 +484,43 @@ func TestAdoptNearestSearchCapped(t *testing.T) {
 		t.Fatalf("downloads: %d, want 5", n)
 	}
 }
+
+// TestAdoptRecordsDataSteps: a copy already running the new version's schema keeps a stale column its directory
+// migrate never dropped, so the declared rename (since <= the adopted version) cannot run. Adopt records such steps
+// as applied instead of leaving them pending and refused (contract 0004 §6.4, §10).
+func TestAdoptRecordsDataSteps(t *testing.T) {
+	e := newEnv(t, nil, nil, nil)
+	files := map[string]string{
+		"module.rk":            "name: arsip\nversion: 2.0.0\ntitle: {id: Arsip}\nrequires: {rangka: '>=0.4'}\n",
+		"models/arsip_item.rk": "name: arsip_item\nlabel: {id: Arsip}\nfields:\n  - {name: title, type: data, label: {id: Judul}}\n  - {name: value, type: data, label: {id: Nilai}}\n",
+		"data_steps.rk":        "data_steps:\n  - {id: item-amount-value, since: 2.0.0, rename_field: {model: arsip_item, from: amount, to: value}}\n",
+	}
+	e.publish(files)
+	e.copyUnit(e.modules, "arsip", files)
+	e.selectModules(map[string]string{"arsip": "^2.0"})
+	if _, err := e.db.Exec(e.ctx, "alter table r_arsip_item add column amount text"); err != nil {
+		t.Fatal(err)
+	}
+	rep, cs := e.adopt()
+	if len(rep.Adopted) != 1 || cs == nil {
+		t.Fatalf("report %+v cs %+v", rep, cs)
+	}
+	if cs.Status != "previewed" {
+		t.Fatalf("adopt change set %s: %+v", cs.Status, cs.Validation)
+	}
+	if cs.Preview.Packages != nil && len(cs.Preview.Packages.DataSteps) != 0 {
+		t.Errorf("data steps still pending in the preview: %+v", cs.Preview.Packages.DataSteps)
+	}
+	e.approveApply(cs.ID)
+	if a := e.cur.Load().App["arsip"]; a == nil || a.Source != pkg.SourceIndex {
+		t.Fatalf("arsip after adopt: %+v", a)
+	}
+	r, err := e.db.Query(e.ctx, "select count(*) from rk_package_steps where unit = 'arsip' and step_id = 'item-amount-value'")
+	if err != nil || r.Rows[0][0].(int64) != 1 {
+		t.Fatalf("step not recorded: %v %v", r, err)
+	}
+	pending, err := store.PendingDataSteps(e.ctx, e.db, e.cur.Load())
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after adopt: %+v %v", pending, err)
+	}
+}

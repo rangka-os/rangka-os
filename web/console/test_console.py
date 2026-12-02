@@ -239,6 +239,12 @@ with sync_playwright() as pw:
                 fail(f"{width} packages: missing {want!r}")
         if page.locator(".cn-nav, .rk-sidebar").first.count() and width >= 1280 and "Paket" not in page.locator(".rk-sidebar, nav").first.inner_text():
             fail(f"{width} packages: no Paket entry in the sidebar")
+        # Lepas follows installed_by membership (a list): enabled when it holds "config", disabled when only required
+        lepas = lambda name: page.locator("tr", has_text=name).filter(has=page.get_by_role("button", name="Lepas", exact=True)).first.get_by_role("button", name="Lepas", exact=True)
+        if lepas("pipeline").is_disabled():
+            fail(f"{width} packages: Lepas disabled for pipeline (installed_by [config])")
+        if not lepas("parties").is_disabled():
+            fail(f"{width} packages: Lepas enabled for parties (installed_by [pipeline])")
         page.locator("tr", has_text="pipeline").filter(has=page.get_by_role("button", name="Perbarui", exact=True)).first.get_by_role("button", name="Perbarui", exact=True).click()
         page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
         page.wait_for_selector(".cn-pkgplan", timeout=5000)

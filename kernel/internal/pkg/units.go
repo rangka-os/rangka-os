@@ -16,6 +16,9 @@ type UnitsOpts struct {
 	// AllowUnsigned loads source local, signed: false entries (§8 dev mode). The server sets it only with
 	// --allow-unsigned-packages on deploy target dev or desktop, and never request-only (§11).
 	AllowUnsigned bool
+	// Missing, when set, tolerates package_missing (restore, §4): a unit not in the cache is left out of the result
+	// and "name@version" is appended here. Every other failure still refuses the load.
+	Missing *[]string
 }
 
 // Units checks every locked and detached unit in the cache (Cache.Check: signature, manifest pin, tree) and returns
@@ -35,6 +38,9 @@ func Units(l *Lock, c *Cache, o UnitsOpts) ([]meta.PackageUnit, error) {
 			return nil, errf(CodeMismatch, name, "%s menyebut %s di units dan di detached sekaligus", LockFile, name)
 		}
 		pu, err := unitFor(c, name, l.Units[name], o)
+		if o.skipMissing(name, l.Units[name], err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -42,6 +48,9 @@ func Units(l *Lock, c *Cache, o UnitsOpts) ([]meta.PackageUnit, error) {
 	}
 	for _, name := range sortedKeys(l.Detached) {
 		pu, err := unitFor(c, name, l.Detached[name].LockUnit, o)
+		if o.skipMissing(name, l.Detached[name].LockUnit, err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -49,6 +58,15 @@ func Units(l *Lock, c *Cache, o UnitsOpts) ([]meta.PackageUnit, error) {
 		out = append(out, pu)
 	}
 	return out, nil
+}
+
+// skipMissing reports whether err is package_missing and o tolerates it, recording the unit.
+func (o UnitsOpts) skipMissing(name string, u LockUnit, err error) bool {
+	if o.Missing == nil || err == nil || CodeOf(err) != CodeMissing {
+		return false
+	}
+	*o.Missing = append(*o.Missing, name+"@"+u.Version)
+	return true
 }
 
 func unitFor(c *Cache, name string, u LockUnit, o UnitsOpts) (meta.PackageUnit, error) {

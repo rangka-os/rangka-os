@@ -282,11 +282,18 @@ func (u LockUnit) clone() LockUnit {
 	return u
 }
 
-// Unsigned returns the names of locked units that are unsigned: source local, or recorded signed: false. Sorted.
+// Unsigned returns the names of locked units, installed or detached, that are unsigned: source local, or recorded
+// signed: false. Installed first, each sorted.
 func (l *Lock) Unsigned() []string {
 	var out []string
+	unsigned := func(u LockUnit) bool { return u.Source == SourceLocal || (u.Signed != nil && !*u.Signed) }
 	for _, name := range sortedKeys(l.Units) {
-		if u := l.Units[name]; u.Source == SourceLocal || (u.Signed != nil && !*u.Signed) {
+		if unsigned(l.Units[name]) {
+			out = append(out, name)
+		}
+	}
+	for _, name := range sortedKeys(l.Detached) {
+		if _, dup := l.Units[name]; !dup && unsigned(l.Detached[name].LockUnit) {
 			out = append(out, name)
 		}
 	}

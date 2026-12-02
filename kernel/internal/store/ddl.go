@@ -507,8 +507,9 @@ func keptTable(table string, keep map[string]bool) string {
 	return ""
 }
 
-// KeepTables is the set of r_<model> tables of the registry's detached models (contract 0004 §7), without any table
-// an installed model also has.
+// KeepTables is the set of r_<model> tables never renamed or dropped (contract 0004 §7): the models of the detached
+// units and of every package unit the lock still names that is not installed (dropped from config.rk without an
+// uninstall), without any table an installed model also has.
 func KeepTables(reg *meta.Registry) map[string]bool {
 	installed := map[string]bool{}
 	for _, t := range Tables(reg) {
@@ -518,6 +519,16 @@ func KeepTables(reg *meta.Registry) map[string]bool {
 	for m := range reg.DetachedModels() {
 		if t := TableName(m); !installed[t] {
 			out[t] = true
+		}
+	}
+	for _, a := range reg.Apps {
+		if a.Detached || !reg.IsPackage(a.Name) || reg.IsInstalled(a.Name) {
+			continue
+		}
+		for _, m := range a.Models {
+			if t := TableName(m); !installed[t] {
+				out[t] = true
+			}
 		}
 	}
 	return out
@@ -624,7 +635,7 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	for t := range o.Keep {
 		keep[t] = true
 	}
-	renames, copies, err := planDataSteps(ctx, q, reg, live, desired)
+	renames, copies, err := planDataSteps(ctx, q, reg, live, desired, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -943,17 +954,23 @@ type RollbackResult struct {
 	Refused    []Step   `json:"refused,omitempty"` // destructive reverse steps not allowed; nothing was applied
 }
 
-// dropsKept returns the kept table (or soft-deleted twin of one) a statement of sql drops, or "".
+// dropsKept returns the kept table (or soft-deleted twin of one) a statement of sql drops, or drops a column of, or "".
 func dropsKept(sql string, keep map[string]bool) string {
 	if len(keep) == 0 {
 		return ""
 	}
 	for _, stmt := range strings.Split(sql, ";\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(stmt), "drop table ")
-		if !ok {
+		stmt = strings.TrimSpace(stmt)
+		var rest string
+		if r, ok := strings.CutPrefix(stmt, "drop table "); ok {
+			rest = r
+		} else if r, ok := strings.CutPrefix(stmt, "alter table "); ok && strings.Contains(r, " drop column ") {
+			rest = strings.TrimPrefix(r, "only ")
+		} else {
 			continue
 		}
 		rest = strings.TrimPrefix(rest, "if exists ")
+		rest = strings.TrimPrefix(rest, "only ")
 		name := strings.ReplaceAll(strings.Trim(strings.Fields(rest + " ")[0], `"`), `""`, `"`)
 		if keptTable(name, keep) != "" {
 			return name
@@ -1048,7 +1065,7 @@ func planRollback(ctx context.Context, q pg.Querier, o RollbackOpts, lock bool) 
 				return nil, fmt.Errorf("migration %d: %s has no reverse: %w", id, firstLine(s.SQL), ErrIrreversible)
 			}
 			if t := dropsKept(s.Reverse, o.Keep); t != "" {
-				return nil, fmt.Errorf("rollback: migration %d would drop %s, which belongs to a detached unit and is kept", id, t)
+				return nil, fmt.Errorf("rollback: migration %d would drop %s, which belongs to a detached or locked package unit and is kept", id, t)
 			}
 			rs := Step{SQL: s.Reverse, Reverse: s.SQL, Risk: s.Risk, Destructive: s.Destructive || dropsData(s.Reverse)}
 			if rs.Destructive {

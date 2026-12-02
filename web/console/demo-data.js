@@ -8124,7 +8124,9 @@ window.RANGKA_CONSOLE_DEMO = {
      "source": "index",
      "key": "rangka-2026-a",
      "check": "ok",
-     "installed_by": "config"
+     "installed_by": [
+      "config"
+     ]
     },
     {
      "name": "parties",
@@ -8133,7 +8135,9 @@ window.RANGKA_CONSOLE_DEMO = {
      "source": "bundled",
      "key": "rangka-2026-a",
      "check": "ok",
-     "installed_by": "pipeline"
+     "installed_by": [
+      "pipeline"
+     ]
     },
     {
      "name": "reports",
@@ -8142,7 +8146,9 @@ window.RANGKA_CONSOLE_DEMO = {
      "source": "local",
      "key": "",
      "check": "ok",
-     "installed_by": "config"
+     "installed_by": [
+      "config"
+     ]
     }
    ],
    "detached": [

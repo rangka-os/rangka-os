@@ -54,6 +54,7 @@ func parsePlanArgs(args []string) (*planArgs, error) {
 	fs := flag.NewFlagSet("plan "+pa.Sub, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	pa.c.flags(fs)
+	pa.c.unsignedFlag(fs)
 	fs.StringVar(&pa.By, "by", envOr("USER", "operator"), "who changes the plan (kept in rk_plan_changes)")
 	fs.StringVar(&pa.Note, "note", "", "why (an invoice number, for example)")
 	fs.BoolVar(&pa.JSON, "json", false, "show: print JSON")

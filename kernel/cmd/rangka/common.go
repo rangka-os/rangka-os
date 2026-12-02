@@ -16,6 +16,23 @@ import (
 type common struct {
 	apps, site, db, schemas, connectors, modules string
 	packages                                     string // package cache (contract 0004 §4); "" = pkg.DefaultDir(site)
+	// allowUnsigned loads the lock's unsigned local units (contract 0004 §8 dev mode), as validate's flag does. Only
+	// the commands that call unsignedFlag have it; migrate, seed, backup and restore stay strict.
+	allowUnsigned bool
+}
+
+// unsignedFlag adds --allow-unsigned-packages (sandbox, numbering, user, plan).
+func (c *common) unsignedFlag(fs *flag.FlagSet) {
+	fs.BoolVar(&c.allowUnsigned, "allow-unsigned-packages", false, "load unsigned local packages named in rangka.lock (deploy target dev or desktop only, never request-only)")
+}
+
+// unsignedOK refuses --allow-unsigned-packages outside dev mode: $RANGKA_REQUEST_ONLY, or $RANGKA_DEPLOY_TARGET other
+// than dev or desktop (contract 0004 §8, §11).
+func unsignedOK() error {
+	if t := envOr("RANGKA_DEPLOY_TARGET", "dev"); envBool("RANGKA_REQUEST_ONLY") || !devTarget(t) {
+		return fmt.Errorf("--allow-unsigned-packages hanya untuk deploy dev atau desktop, tanpa request-only (sekarang %s)", t)
+	}
+	return nil
 }
 
 func (c *common) flags(fs *flag.FlagSet) {
@@ -45,21 +62,48 @@ func envOr(k, def string) string {
 
 // registry validates the metadata and refuses to continue on errors.
 func (c *common) registry() (*meta.Registry, error) {
+	reg, _, err := c.loadRegistry(false)
+	return reg, err
+}
+
+// restoreRegistry loads an archived site for rangka restore (contract 0004 §4): a backup carries the lock, not the
+// packages, so a locked unit missing from the cache is left out and returned as "name@version" instead of failing.
+// When one is missing, the validation errors its absence causes (config.modules naming it, models linking to its
+// models) are printed as warnings: the archived tables are restored from the manifest either way, and rangka migrate
+// after rangka packages fetch validates the whole site again. A tampered or unsigned unit still refuses the load.
+func (c *common) restoreRegistry() (*meta.Registry, []string, error) {
+	return c.loadRegistry(true)
+}
+
+func (c *common) loadRegistry(tolerateMissing bool) (*meta.Registry, []string, error) {
 	set, err := loadSchemas(c.schemas)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// every locked unit is re-verified in the cache; unsigned dev packages load only under serve's flag
-	units, _, err := pkg.SitePackages(c.site, c.packagesDir(), set, pkg.UnitsOpts{})
+	// every locked unit is re-verified in the cache; unsigned dev packages load only under --allow-unsigned-packages
+	opts := pkg.UnitsOpts{AllowUnsigned: c.allowUnsigned}
+	if c.allowUnsigned {
+		if err := unsignedOK(); err != nil {
+			return nil, nil, err
+		}
+	}
+	var missing []string
+	if tolerateMissing {
+		opts.Missing = &missing
+	}
+	units, _, err := pkg.SitePackages(c.site, c.packagesDir(), set, opts)
 	if err != nil {
-		return nil, fmt.Errorf("packages: %w", err)
+		return nil, nil, fmt.Errorf("packages: %w", err)
 	}
 	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: c.apps, SiteDir: c.site, ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, Packages: units}, nil, set)
 	if rep.Errors() > 0 {
 		rep.Print(os.Stderr)
-		return nil, fmt.Errorf("metadata has errors; fix them first (rangka validate)")
+		if len(missing) == 0 || reg == nil {
+			return nil, nil, fmt.Errorf("metadata has errors; fix them first (rangka validate)")
+		}
+		fmt.Fprintf(os.Stderr, "rangka: warning: the errors above come with %d package(s) missing from the cache; restoring anyway\n", len(missing))
 	}
-	return reg, nil
+	return reg, missing, nil
 }
 
 func (c *common) pool(ctx context.Context) (*pg.Pool, error) {

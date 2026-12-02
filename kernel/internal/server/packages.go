@@ -2,8 +2,6 @@ package server
 
 import (
 	"log/slog"
-	"maps"
-	"slices"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -46,21 +44,10 @@ func (c Config) packageWarnings() (unsigned, yanked []string) {
 	return unsigned, pkg.Yanked(l, idx)
 }
 
-// unsignedUnits are the lock's units, installed or detached, recorded signed: false; sorted, installed first.
+// unsignedUnits are the lock's unsigned units, installed or detached (source local, or recorded signed: false);
+// sorted, installed first.
 func unsignedUnits(l *pkg.Lock) []string {
-	out := []string{}
-	add := func(name string, u pkg.LockUnit) {
-		if u.Signed != nil && !*u.Signed {
-			out = append(out, name)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(l.Units)) {
-		add(name, l.Units[name])
-	}
-	for _, name := range slices.Sorted(maps.Keys(l.Detached)) {
-		add(name, l.Detached[name].LockUnit)
-	}
-	return out
+	return append([]string{}, l.Unsigned()...)
 }
 
 // packagePlanner is the one Planner REST, MCP and the Console go through (contract 0004 §5). Request-only plans

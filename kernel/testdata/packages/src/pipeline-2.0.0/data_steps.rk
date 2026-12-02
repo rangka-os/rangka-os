@@ -1,0 +1,2 @@
+data_steps:
+  - {id: deal-source-origin, since: 2.0.0, rename_field: {model: deal, from: source, to: origin}}

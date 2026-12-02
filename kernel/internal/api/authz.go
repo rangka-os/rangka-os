@@ -251,6 +251,14 @@ func csFail(w http.ResponseWriter, err error) {
 	if errors.As(err, &ce) {
 		if ce.Status == 422 {
 			if d, ok := ce.Detail.(map[string]any); ok {
+				if _, list := d["errors"]; !list {
+					// a detail without the validation list (revert_conflicts' conflicts) still names its code
+					body := map[string]any{"error": map[string]any{"code": ce.Code, "message": ce.Msg}}
+					for k, v := range d {
+						body[k] = v
+					}
+					d = body
+				}
 				writeJSON(w, 422, d)
 				return
 			}

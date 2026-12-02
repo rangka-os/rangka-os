@@ -1,6 +1,6 @@
 # 0004: App packages and upgrades
 
-Status: proposed (2 Dec 2026; accepted in principle 1 Nov 2026) · Owner of the change: rangka-os (kernel, schema,
+Status: implemented in rangka-os (3 Dec 2026; proposed 2 Dec 2026, accepted in principle 1 Nov 2026) · Owner of the change: rangka-os (kernel, schema,
 Console) · Affects: rangka-apps (release workflow: build, sign and publish `.rkpkg` per tag), rangka-cloud (one shared
 read-only package store per region), `npm create` (writes `rangka.lock` instead of copying units) · Builds on: 0001
 (modules and apps), 0005 §2 (backup contents, `rangka.lock` included) and §3 (safe migrations), 0014 §5 (change-set
@@ -463,14 +463,17 @@ no raw SQL; anything else needs an operator.
 ## Tests
 
 - **Fixtures.** `kernel/testdata/packages/src/pipeline-1.0.0`, `-1.1.0`, `-2.0.0` and `contacts-1.0.0`, built and
-  signed at test time with a test key.
+  signed at test time with a test key, and `kernel/testdata/packages/site` (`config.rk`, `custom/deal.rk`,
+  `custom/lead.rk`). 1.1.0 turns `deal.value` into a select and adds `deal.probability`; 2.0.0 removes `deal.amount`,
+  makes `deal.stage` data and renames `deal.source` to `origin` (`rename_field`).
 - **Upgrade with an overlay on a changed field** (`internal/server/packages_upgrade_test.go`):
   1. `custom/deal.rk` has `labels: {amount: …}` and `options: {stage: [...]}`. Upgrading pipeline to 2.0.0 (which
      removes `amount` and retypes `stage` from select to data) gives `invalid`, with conflicts
      `custom/deal.rk labels/amount unknown_field` and `options/stage not_select`. The lock on disk and the `/meta`
      version do not change, and apply answers 409 `not_approved`.
-  2. A label overlay on `stage`, which 1.1.0 changes from `data` to `select` (no column change), gives
-     `overlay_field_changed` as a warning. Approved and applied, the overlay label and an `x_` field's value survive.
+  2. A label overlay on `value`, which 1.1.0 changes from `data` to `select` (no column change), gives
+     `overlay_field_changed` as a warning. (`stage` cannot serve here: it must be a select before 2.0.0 for step 1's
+     `not_select` to be new.) Approved and applied, the overlay label and an `x_` field's value survive.
      (A `data` to `currency` retype is destructive, so a package changes the type with a new field plus `copy_field`.)
   3. Revert restores the 1.0.0 lock; the added column stays, and the registry reports 1.0.0.
 - **Uninstall, then reinstall, keeps the records** (`internal/server/packages_reattach_test.go`): install pipeline,

@@ -1,0 +1,4 @@
+name: pipeline
+version: 1.0.0
+title: {id: Pipa penjualan, en: Sales pipeline}
+requires: {rangka: '>=0.4', contacts: '^1.0'}

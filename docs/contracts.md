@@ -81,6 +81,11 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 | GET/POST | `/r/{model}/{name}/transitions` · `/r/{model}/{name}/transition` | workflow (contract 0107): GET lists the transitions the caller may run now; POST `{transition, values?}` → 200 record, 202 held for approval, 403 `transition_forbidden`/`state_locked`, 404, 409 `state_changed`, 422 `transition_condition`/`field_not_allowed`/`unknown_transition` |
 | GET/POST/PATCH/DELETE | `/r/{model}/{name}/comments[/{id}]`, `/r/{model}/{name}/comments/mentionable` | comments and @mentions on a record; read permission on the record decides (contract 0103) |
 | GET/POST/PATCH/DELETE | `/views/{model}[/{id}]`, `/views/{model}/defaults/{role}` | saved views, personal and shared, applied with `?view=` on `/r`, `/aggregate`, `/export` (contract 0102) |
+| GET | `/packages` | installed and detached packages, updates, index state `{installed, detached, updates, index}` (contract 0004 §5); needs `meta.changesets.propose`; the assistant reads it through MCP `rangka_packages` |
+| POST | `/packages/plan` | `{install?, upgrade?, uninstall?, to?}` → 201, the package change set, `previewed` or `invalid` with `preview.packages.conflicts`; `upgrade: []` means every unit; the assistant gets 403 `ai_forbidden` |
+| POST | `/packages/refresh` | fetch and verify the index → `{serial, refreshed_at}`; 409 `package_fetch_unavailable` when request-only |
+| POST | `/packages/purge` | `{name, confirm: name}` → 201, the purge change set of a detached package (owner only); only an operator applies it (`rangka purge --changeset <id>`), so apply answers 409 `purge_needs_operator` |
+| GET | `/packages/detached/{model}` | owner only: read-only paged rows of a detached model (`X-Total-Count`; `?format=csv`) |
 | GET | `/processes` · `/processes/{name}` | process canvas graph (contract 0014 §4); only stages the caller may read; unknown or fully hidden → 404 |
 | POST | `/processes/{name}/ops` | `{edits:[{node,key,value}]}` → `{title,ops}`, compute only (400 `bad_edit`); the client proposes the ops as a change set |
 | PUT | `/processes/{name}/layout` | `{groups,nodes}` → stored in `site/canvas/<name>.json`; owner only, 400 `bad_layout` |

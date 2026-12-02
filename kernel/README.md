@@ -110,8 +110,19 @@ rangka user add    <email> --org <id> --role <role> [--outlets a,b] [--record US
                    [--reset-password] [--create-org] [--allow-linked] [--db <url>]
 rangka user remove <email> --org <id> [--db <url>]
 rangka numbering set <org> <series> <next> [--period 2026|2026-11] [--db <url>]
+rangka install <name ...> [--offline] | install --adopt [--clean] | install --allow-unsigned <dir|file.rkpkg>
+rangka upgrade [name ...] [--to <range>] [--offline]
+rangka uninstall <name ...>
+rangka rollback
+rangka purge <name> --confirm <name> | purge --changeset <id>
+rangka packages list|verify|fetch|gc
+rangka package build|sign
 rangka version
 ```
+
+The package commands (contract 0004) propose a change set, print its Console link and stop at `previewed`. The
+owner approves it in the Console; only `purge --changeset` is applied from the CLI, by an operator, after a verified
+backup. See [Packages](../website/reference/cli.md#packages).
 
 Every command reads `.env` in the working directory first (variables already set win). The commands that read
 metadata take `--modules` and `--connectors` too; see the [CLI reference](../website/reference/cli.md) for every flag

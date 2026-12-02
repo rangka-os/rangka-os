@@ -565,3 +565,12 @@ alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;
 create policy rk_org on rk_portal_links using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- package data steps already applied (contract 0004 §6.4): one row per unit and step id, so each runs once.
+-- Installation-wide like rk_migrations (no org_id); reverse_sql undoes the step.
+create table if not exists rk_package_steps (
+  unit        text not null,
+  step_id     text not null,
+  applied_at  timestamptz not null default now(),
+  reverse_sql text not null,
+  primary key (unit, step_id)
+);

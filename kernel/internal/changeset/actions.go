@@ -469,7 +469,7 @@ func (s *Service) blockDestructive(ctx context.Context, v *Validation, reg *meta
 	if err != nil {
 		return err
 	}
-	steps, _ := store.PlanSteps(store.Tables(reg), live, time.Now(), false)
+	steps, _ := store.PlanSteps(store.Tables(reg), live, time.Now(), false, store.KeepTables(reg))
 	for _, st := range steps {
 		if st.Destructive {
 			v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",

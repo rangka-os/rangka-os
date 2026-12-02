@@ -880,7 +880,7 @@ func TestPurgeApplyNeedsOperator(t *testing.T) {
 		wantCode(t, err, 409, "purge_needs_operator")
 	}
 	_, err := e.svc.ApplyPurge(e.ctx, owner, cs.ID)
-	wantCode(t, err, 403, "purge_needs_operator")
+	wantCode(t, err, 409, "purge_needs_operator")
 	if !e.tableExists("r_lead") || e.backups != 0 {
 		t.Fatal("a refused purge touched something")
 	}

@@ -554,6 +554,13 @@
           });
         }, function (err) { if (t) clearTimeout(t); throw ApiError(0, "network", err && err.name === "AbortError" ? "Kernel tidak menjawab" : "Kernel tidak bisa dihubungi", null); });
     }
+    /** GET as a Blob with the same credentials and error mapping as http (cookie or Authorization: Bearer). */
+    function httpBlob(path) {
+      return fetch(base + path, { credentials: "include", headers: Object.assign({ Accept: "text/csv" }, opts.token ? { Authorization: "Bearer " + opts.token } : {}) }).then(function (r) {
+        if (r.ok) return r.blob();
+        return r.text().then(function (t) { var e = {}; try { e = (JSON.parse(t) || {}).error || {}; } catch (x) {} throw ApiError(r.status, e.code || "http_" + r.status, e.message || r.statusText, null); });
+      }, function () { throw ApiError(0, "network", "Kernel tidak bisa dihubungi", null); });
+    }
     function get(p) { return http("GET", p); }
     function post(p, b) { return http("POST", p, b || {}); }
     function qs(o) { var s = Object.keys(o || {}).filter(function (k) { return o[k] != null && o[k] !== ""; }).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o[k]); }).join("&"); return s ? "?" + s : ""; }
@@ -618,8 +625,16 @@
       /** GET /api/v1/packages/detached/{model}?limit=&offset= → {data, total}: the owner's read-only rows of a detached model. */
       packagesDetached: pick(function (model, q) { return get("/api/v1/packages/detached/" + encodeURIComponent(model) + qs({ limit: q && q.limit, offset: q && q.offset })); },
         function (model, q) { return demo.packagesDetached(model, q); }),
-      /** The same rows as a CSV file; null in demo mode. */
-      packagesDetachedCsvUrl: function (model) { return mode === "demo" ? null : base + "/api/v1/packages/detached/" + encodeURIComponent(model) + "?format=csv"; },
+      /** The same rows as a CSV file, fetched through the adapter (cookie or bearer token) and saved from a blob. Resolves to false in demo mode. */
+      packagesDetachedCsv: function (model) {
+        if (mode === "demo") return Promise.resolve(false);
+        return httpBlob("/api/v1/packages/detached/" + encodeURIComponent(model) + "?format=csv").then(function (blob) {
+          var url = URL.createObjectURL(blob), a = document.createElement("a");
+          a.href = url; a.download = model + ".csv"; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          return true;
+        });
+      },
       /** GET /api/v1/connectors/{c}/auth → {driver, writable, fields: [{field, label, secret, required, set, hint, version, set_by, set_at}]}.
        *  Write-only API (contract 0017 §3): no answer ever carries a secret value. */
       connectorAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/auth"); }, function (name) { return demo.connectorAuth(name); }),

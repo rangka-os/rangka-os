@@ -701,3 +701,90 @@ func TestCLIRollbackOfInstall(t *testing.T) {
 		t.Errorf("rollback of an install:\n%s", out)
 	}
 }
+
+// adoptCopy copies pipeline@version's source into modules/pipeline (edit may change its files), selects it in
+// config.rk and migrates, so the site runs the copy as a directory unit.
+func (e *cliEnv) adoptCopy(version string, edit func(dir string)) string {
+	e.t.Helper()
+	src := cliUnit(e.t, "pipeline", version)
+	dir := filepath.Join(e.modules, "pipeline")
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		e.t.Fatal(err)
+	}
+	if edit != nil {
+		edit(dir)
+	}
+	writeCLI(e.t, filepath.Join(e.site, "config.rk"), cliBaseCfg+"modules: {pipeline: '^1.0'}\n")
+	if code := cmdMigrate(e.base()); code != 0 {
+		e.t.Fatalf("migrate exited %d", code)
+	}
+	return dir
+}
+
+func TestCLIInstallAdopt(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	dir := e.adoptCopy("1.1.0", func(dir string) {
+		writeCLI(t, filepath.Join(dir, "data_steps.rk"), "data_steps: []\n") // not in the tree; a change set cannot delete it
+	})
+	if code := e.run(cmdInstall, "--adopt", "pipeline"); code != 2 {
+		t.Fatalf("--adopt with a name exited %d", code)
+	}
+	if code := e.run(cmdInstall, "--clean"); code != 2 {
+		t.Fatalf("--clean without --adopt exited %d", code)
+	}
+	if code := e.run(cmdInstall, "--adopt"); code != 0 {
+		t.Fatalf("adopt exited %d\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	got := e.stdout.String()
+	for _, want := range []string{"pipeline 1.1.0 (module,", "data_steps.rk", "Setujui di Console:", "rangka install --adopt --clean"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	cs := e.get(e.lastID)
+	if cs.Status != "previewed" || cs.Source != "package" || cs.Author.Kind != "cli" {
+		t.Fatalf("change set %s: status %s source %s author %+v", cs.ID, cs.Status, cs.Source, cs.Author)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "module.rk")); err != nil {
+		t.Fatalf("the CLI changed the copy before approval: %v", err)
+	}
+	// before the owner applies it there is nothing to clean
+	if code := e.run(cmdInstall, "--adopt", "--clean"); code != 0 || !strings.Contains(e.stdout.String(), "Tidak ada sisa") {
+		t.Fatalf("early clean exited %d: %s %s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(cs.ID)
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 || ents[0].Name() != "data_steps.rk" {
+		t.Fatalf("after apply the copy holds %v", ents)
+	}
+	if code := e.run(cmdInstall, "--adopt", "--clean"); code != 0 || !strings.Contains(e.stdout.String(), "1 berkas dihapus (data_steps.rk)") {
+		t.Fatalf("clean exited %d: %s %s", code, e.stdout.String(), e.stderr.String())
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("copy still there after clean: %v", err)
+	}
+	if code := e.run(cmdInstall, "--adopt"); code != 0 || !strings.Contains(e.stdout.String(), "Tidak ada folder unit") || e.lastID != "" {
+		t.Fatalf("second adopt exited %d: %s", code, e.stdout.String())
+	}
+}
+
+func TestCLIInstallAdoptEdited(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	e.adoptCopy("1.1.0", func(dir string) {
+		fn := filepath.Join(dir, "models", "deal.rk")
+		b, _ := os.ReadFile(fn)
+		writeCLI(t, fn, strings.Replace(string(b), "label: {id: amount}", "label: {id: Nilai}", 1))
+	})
+	if code := e.run(cmdInstall, "--adopt"); code != 0 {
+		t.Fatalf("adopt exited %d\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	got := e.stdout.String()
+	for _, want := range []string{"pipeline, versi resmi terdekat 1.1.0", "ubah models/deal.rk: pindahkan ke overlay custom/deal.rk (model: deal): labels.amount",
+		"-  - {name: amount, type: data, label: {id: amount}}", "+  - {name: amount, type: data, label: {id: Nilai}}"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	if e.lastID != "" {
+		t.Fatalf("an edited copy proposed change set %s", e.lastID)
+	}
+}

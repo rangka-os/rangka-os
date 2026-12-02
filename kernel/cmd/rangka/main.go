@@ -36,6 +36,8 @@ Usage:
   rangka sandbox create|reset|delete [--org <id>] [--fixtures <dir>] [--email <owner>] [--apps <dir>] [--site <dir>] [--db <url>]
     (the ruang coba, contract 0052: a sandbox org <org>-coba with demo data that sends nothing outside)
   rangka install <name ...> [--offline] | install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
+  rangka install --adopt [--offline] | install --adopt --clean
+    (contract 0004 §10: move unit folders equal to an official version into rangka.lock; --clean removes what is left)
   rangka upgrade [name ...] [--to <range>] [--offline]
   rangka uninstall <name ...>
     (package change sets, contract 0004: each stops at previewed and prints the Console link; the owner approves there, no --yes)

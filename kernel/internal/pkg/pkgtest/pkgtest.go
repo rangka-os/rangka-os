@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -237,4 +238,23 @@ func (c *Catalog) Publish() {
 // Sources reads this catalogue into cache, trusting its TLS certificate.
 func (c *Catalog) Sources(cache *pkg.Cache) *pkg.Sources {
 	return &pkg.Sources{Cache: cache, IndexURL: c.URL(), Client: c.Srv.Client()}
+}
+
+// Bundle makes this catalogue the official index and its archives and current index the bundled packages, until
+// the test ends (pkg.SetBundleForTest), so Ensure answers source bundled for every version it lists.
+func (c *Catalog) Bundle() {
+	c.t.Helper()
+	c.mu.Lock()
+	files := map[string][]byte{}
+	for p, b := range c.files {
+		if strings.HasSuffix(p, ".rkpkg") {
+			files[strings.TrimPrefix(p, "/")] = b
+		}
+	}
+	body, sig := c.files["/index.json"], c.files["/index.sig"]
+	c.mu.Unlock()
+	if body == nil {
+		c.t.Fatal("pkgtest: Bundle before Publish")
+	}
+	c.t.Cleanup(pkg.SetBundleForTest(files, body, sig, c.URL()))
 }

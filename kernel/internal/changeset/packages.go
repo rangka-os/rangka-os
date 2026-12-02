@@ -330,8 +330,9 @@ func (s *Service) packageItems(units []meta.PackageUnit) []meta.Item {
 
 // lockItems refuses (bad_lock) a lock change that drops an installed unit without detaching it: its tables would be
 // left with no unit that keeps them, and the next migrate soft-deletes them. Uninstall moves a unit to detached; only
-// purge removes a detached one.
-func (s *Service) lockItems(site string) []meta.Item {
+// purge removes a detached one. A unit whose directory copy comes back in the same change set (the revert of an adopt, contract 0004 §10) keeps its
+// tables through the copy and is not refused.
+func (s *Service) lockItems(site string, afterReg *meta.Registry) []meta.Item {
 	before, err := parseLock(readLockAt(s.SiteDir))
 	if err != nil {
 		return nil
@@ -344,7 +345,7 @@ func (s *Service) lockItems(site string) []meta.Item {
 	for _, n := range sortedKeysLock(before.Units) {
 		_, u := after.Units[n]
 		_, d := after.Detached[n]
-		if !u && !d {
+		if a := afterReg.App[n]; !u && !d && (a == nil || a.Source != meta.SourceDirectory) {
 			out = append(out, meta.Item{Level: "error", File: LockPath, Pos: "1:1", Where: "units/" + n, Code: "bad_lock",
 				Message: "Paket " + n + " dihapus dari rangka.lock tanpa dilepas. Lepas paketnya dulu (datanya disimpan), lalu hapus datanya bila perlu."})
 		}

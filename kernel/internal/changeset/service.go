@@ -250,6 +250,51 @@ func (s *Service) packageNames() map[string]bool {
 	return out
 }
 
+// pinnedAfter narrows pkgs to the units still pinned by the lock the ops leave (the last create or replace of
+// rangka.lock; a delete pins nothing): package_read_only guards a unit the lock pins before and after the change. A
+// change set that moves a unit into the lock may delete its directory copy (adopt, contract 0004 §10), and its revert
+// may restore the copy the restored lock no longer pins. Writing a pinned unit's files stays refused.
+func pinnedAfter(pkgs map[string]bool, ops []Op) map[string]bool {
+	if len(pkgs) == 0 {
+		return pkgs
+	}
+	var text *string
+	found := false
+	for _, op := range ops {
+		if op.Path != LockPath {
+			continue
+		}
+		switch op.Op {
+		case "create", "replace":
+			c := op.Content
+			text, found = &c, true
+		case "delete":
+			text, found = nil, true
+		}
+	}
+	if !found {
+		return pkgs
+	}
+	return pinnedBy(pkgs, text)
+}
+
+// pinnedBy keeps the names of pkgs the lock text pins, installed or detached; an unreadable lock keeps them all.
+func pinnedBy(pkgs map[string]bool, text *string) map[string]bool {
+	l, err := parseLock(textBytes(text))
+	if err != nil {
+		return pkgs
+	}
+	out := map[string]bool{}
+	for n := range pkgs {
+		_, u := l.Units[n]
+		_, d := l.Detached[n]
+		if u || d {
+			out[n] = true
+		}
+	}
+	return out
+}
+
 // modulesDir is ModulesDir, else the modules directory next to the apps directory (created by the first
 // change set that adds a module).
 func (s *Service) modulesDir() string {
@@ -496,7 +541,7 @@ func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
 	cleanup := func() { os.RemoveAll(dir) }
 	// the package cache is not copied: the sandbox's lock names units in the read-only cache, and a sandbox op can no
 	// more write into a package unit than a live one
-	r := roots{apps: filepath.Join(dir, "apps"), pkgs: s.packageNames()}
+	r := roots{apps: filepath.Join(dir, "apps"), pkgs: pinnedAfter(s.packageNames(), ops)}
 	if err := copyDir(s.AppsDir, r.apps); err != nil {
 		cleanup()
 		return roots{}, nil, nil, err

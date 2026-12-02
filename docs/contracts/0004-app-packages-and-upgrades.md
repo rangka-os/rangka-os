@@ -190,7 +190,7 @@ index/<sha12(url)>/{current.json, serial}   per index URL; current.json holds bo
 - **The sandbox never copies the cache.** A change set's sandbox points at the same read-only directory.
 - **Garbage collection.** `rangka packages gc` deletes only what no current lock entry, no detached entry and no
   previous lock of the last 20 applied package change sets refers to.
-- **Restore.** A backup carries the lock, not the packages. `rangka restore` reports any locked unit missing from the
+- **Restore.** A backup carries the lock, not the packages. If locked units are missing from the cache, restore still restores and verifies the data, prints metadata errors as warnings with the missing `name@version` list, and the next `rangka migrate` validates strictly. `rangka restore` reports any locked unit missing from the
   cache and the bundle; `rangka packages fetch` brings it back, verified against the lock's `tree`.
 - **Rangka Cloud** keeps one shared read-only store per region for all tenants (EFS, or baked into the image).
   Packages are content-addressed and immutable, so sharing is safe; each tenant's site holds only its lock.
@@ -405,6 +405,9 @@ no raw SQL; anything else needs an operator.
   files byte-equal to the package's own files, inside the unit folder, and keeps everything else. A later rollback of
   the adopt does not restore what `--clean` removed; the files remain in the package cache's `unit/` folder.
 - Online, the nearest-version search scores cached and bundled versions first and fetches at most the 5 newest others.
+- The copy already ran as a directory unit, so adopt records the package's data steps up to the adopted version as
+  applied; later upgrades run only the steps above it. A rename source column that still holds data is left for the
+  operator to merge.
 - Rangka Cloud switches a tenant to the shared store once its adopt change set validates clean and is applied.
 
 ### 11. Pooling and request-only mode

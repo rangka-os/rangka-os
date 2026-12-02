@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
 )
 
@@ -18,20 +19,21 @@ func loadSchemas(dir string) (*schema.Set, error) {
 
 // validateFlags parses validate's flags. Like migrate, seed and serve, the directories default to RANGKA_APPS,
 // RANGKA_SITE, RANGKA_MODULES and RANGKA_CONNECTORS (set in the environment or .env).
-func validateFlags(args []string) (opts meta.Options, files []string, asJSON bool, schemas string) {
+func validateFlags(args []string) (opts meta.Options, files []string, asJSON bool, schemas, packages string) {
 	fs := flag.NewFlagSet("validate", flag.ExitOnError)
 	fs.StringVar(&opts.AppsDir, "apps", envOr("RANGKA_APPS", "apps"), "apps directory")
 	fs.StringVar(&opts.SiteDir, "site", os.Getenv("RANGKA_SITE"), "site directory (system.rk, features.rk, config.rk, themes/, layouts/, custom/)")
 	fs.StringVar(&opts.ConnectorsDir, "connectors", os.Getenv("RANGKA_CONNECTORS"), "connectors directory (<name>/connector.rk)")
 	fs.StringVar(&opts.ModulesDir, "modules", os.Getenv("RANGKA_MODULES"), "modules directory (<name>/module.rk; default: modules next to the apps directory)")
+	fs.StringVar(&packages, "packages", "", "package cache for rangka.lock (default $RANGKA_PACKAGES, else .rangka/packages next to the site)")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	fs.StringVar(&schemas, "schemas", "", "schema directory (default: the schemas built into the binary)")
 	fs.Parse(reorder(args))
-	return opts, fs.Args(), asJSON, schemas
+	return opts, fs.Args(), asJSON, schemas, packages
 }
 
 func cmdValidate(args []string) int {
-	opts, files, asJSON, schemas := validateFlags(args)
+	opts, files, asJSON, schemas, packages := validateFlags(args)
 	set, err := loadSchemas(schemas)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -40,6 +42,12 @@ func cmdValidate(args []string) int {
 	if st, err := os.Stat(opts.AppsDir); err != nil || !st.IsDir() {
 		fmt.Fprintf(os.Stderr, "apps directory %q not found\n", opts.AppsDir)
 		return 2
+	}
+	// the units of <site>/rangka.lock, re-verified in the package cache (contract 0004 §3, §4)
+	c := common{site: opts.SiteDir, packages: packages}
+	if opts.Packages, _, err = pkg.SitePackages(opts.SiteDir, c.packagesDir(), set, pkg.UnitsOpts{}); err != nil {
+		fmt.Fprintln(os.Stderr, "rangka.lock:", err)
+		return 1
 	}
 	_, rep := meta.ValidateOpts(opts, files, set)
 	var errs int

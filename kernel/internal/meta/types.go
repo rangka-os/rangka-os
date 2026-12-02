@@ -215,6 +215,12 @@ type App struct {
 	Models             []string
 	Roles              []string
 	Flows              []string
+	// Package fields (contract 0004 §3): where the unit was read from, and for a package unit its lock entry.
+	Source    string // SourceDirectory, SourceBundled, SourceIndex or SourceLocal; "" for the site company module
+	Tree      string
+	Key       string
+	Detached  bool // a detached package unit: its models are known to the validators but never installed (§7)
+	DataSteps []DataStep
 }
 
 // Unit kinds (contract 0001).

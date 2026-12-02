@@ -469,13 +469,17 @@ func (v *validator) site(all map[string]vis) {
 		}
 	}
 	installed := map[string]bool{}
-	for a := range apps {
-		installed[a] = true
+	for a, u := range apps {
+		if !u.Detached { // never installed (contract 0004 §7)
+			installed[a] = true
+		}
 	}
 	closure := func(names []string) map[string]bool {
 		out := map[string]bool{}
 		for _, n := range v.reg.Closure(names) {
-			out[n] = true
+			if !apps[n].Detached { // never installed (contract 0004 §7)
+				out[n] = true
+			}
 		}
 		return out
 	}
@@ -567,6 +571,8 @@ func (v *validator) site(all map[string]vis) {
 			}
 			if x, ok := all[mn]; !ok {
 				v.rep.extra("error", cfg.Path, "numbering/"+mn, "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, mn, suggest(mn, keys(all))))
+			} else if !installed[x.app] && v.detached(x.app) {
+				v.rep.extra("warn", cfg.Path, "numbering/"+mn, "detached_model", detachedMsg(mn, x.app))
 			} else if !installed[x.app] && composed {
 				v.rep.extra("error", cfg.Path, "numbering/"+mn, "uses_uninstalled_model", uninstalledMsg(mn, x.app))
 			} else if !installed[x.app] {
@@ -790,6 +796,8 @@ func (v *validator) layout(p string, l map[string]any, all map[string]vis, dashb
 			x, ok := all[name]
 			if !ok {
 				v.rep.extra("error", p, where, "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, name, suggest(name, keys(all))))
+			} else if !installed[x.app] && v.detached(x.app) {
+				v.rep.extra("warn", p, where, "detached_model", detachedMsg(name, x.app))
 			} else if !installed[x.app] && !strings.Contains(cond, "app_installed('"+x.app+"')") && composed {
 				v.rep.extra("error", p, where, "uses_uninstalled_model", uninstalledMsg(name, x.app))
 			} else if !installed[x.app] && !strings.Contains(cond, "app_installed('"+x.app+"')") {

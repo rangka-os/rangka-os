@@ -30,29 +30,32 @@ import (
 
 // Server holds what the handlers need. The server package fills it.
 type Server struct {
-	Version      string
-	Started      time.Time
-	Engine       *engine.Engine
-	DB           *pg.Pool
-	Auth         *auth.Service
-	Hub          *realtime.Hub
-	Queue        *jobs.Queue
-	Sched        *jobs.Scheduler
-	Changes      *changeset.Service
-	Imports      *imports.Service
-	WebDir       string              // rangka-os/web, served at /
-	BrandDir     string              // installable-app brand files over web/app (RANGKA_BRAND_DIR); "" = the bundled Rangka ones
-	TemplatesDir string              // rangka-os/templates (theme and layout templates)
-	Org          string              // default organisation
-	Site         string              // site name
-	DeployTarget string              // dev, docker, helm, desktop, cloud, partner
-	Files        files.Store         // attachments blob store; nil = files capability disabled (501 files_disabled)
-	MaxUploadMB  int                 // files.max_upload_mb; 0 = 20
-	AI           *AIConfig           // rangka-ai sidecar; nil = assistant off (contract 0020)
-	Connectors   *connectors.Runtime // connector webhooks (/hooks/…); nil = 404
-	Secrets      *secrets.Service    // connector secrets (contract 0017); nil = every auth field reports unset
-	Internal     *Internal           // /_rangka/ endpoints for the hosting side; nil = they do not exist (contract 0040 §1)
-	Log          func(format string, args ...any)
+	// YankedPackages lists locked units whose pinned version is yanked (contract 0004 §2), for /system/status; nil
+	// reports none.
+	YankedPackages func() []string
+	Version        string
+	Started        time.Time
+	Engine         *engine.Engine
+	DB             *pg.Pool
+	Auth           *auth.Service
+	Hub            *realtime.Hub
+	Queue          *jobs.Queue
+	Sched          *jobs.Scheduler
+	Changes        *changeset.Service
+	Imports        *imports.Service
+	WebDir         string              // rangka-os/web, served at /
+	BrandDir       string              // installable-app brand files over web/app (RANGKA_BRAND_DIR); "" = the bundled Rangka ones
+	TemplatesDir   string              // rangka-os/templates (theme and layout templates)
+	Org            string              // default organisation
+	Site           string              // site name
+	DeployTarget   string              // dev, docker, helm, desktop, cloud, partner
+	Files          files.Store         // attachments blob store; nil = files capability disabled (501 files_disabled)
+	MaxUploadMB    int                 // files.max_upload_mb; 0 = 20
+	AI             *AIConfig           // rangka-ai sidecar; nil = assistant off (contract 0020)
+	Connectors     *connectors.Runtime // connector webhooks (/hooks/…); nil = 404
+	Secrets        *secrets.Service    // connector secrets (contract 0017); nil = every auth field reports unset
+	Internal       *Internal           // /_rangka/ endpoints for the hosting side; nil = they do not exist (contract 0040 §1)
+	Log            func(format string, args ...any)
 
 	// HostConnectors are the host connectors this kernel serves (RANGKA_HOST_CONNECTORS, contract 0063 §2); nil or
 	// empty = none, as on a self-hosted kernel

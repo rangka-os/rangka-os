@@ -131,10 +131,18 @@ func catalogueUnits(reg *meta.Registry, apps bool) []any {
 		out = append(out, map[string]any{
 			"name": a.Name, "kind": kind, "title": title, "summary": summary, "category": categoryOr(category), "icon": icon,
 			"version": a.Version, "installed": installed, "installed_by": by, "requires": requires, "required_by": requiredBy,
-			"models": models, "in_plan": inPlanNow, "plan": plan, "source": "directory",
+			"models": models, "in_plan": inPlanNow, "plan": plan, "source": sourceOf(a),
 		})
 	}
 	return out
+}
+
+// sourceOf is where a unit was read from (contract 0004 §3): directory, or a package's bundled, index or local.
+func sourceOf(a *meta.App) string {
+	if a.Source == "" {
+		return meta.SourceDirectory
+	}
+	return a.Source
 }
 
 func categoryOr(c any) any {

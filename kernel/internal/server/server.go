@@ -33,6 +33,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/notices"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/plan"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
@@ -67,6 +68,18 @@ type Config struct {
 	RequestOnly bool
 	// InternalToken guards /_rangka/ (contract 0040 §1); "" = those endpoints do not exist.
 	InternalToken string
+	// PackagesDir is the package cache (contract 0004 §4): --packages, $RANGKA_PACKAGES, else
+	// <parent of the site>/.rangka/packages. The units of <site>/rangka.lock are loaded from it.
+	PackagesDir string
+	// AllowUnsignedPackages loads source local, signed: false lock entries (contract 0004 §8 dev mode); honoured
+	// only on deploy target dev or desktop and never with RequestOnly (§11).
+	AllowUnsignedPackages bool
+}
+
+// allowUnsigned reports whether unsigned dev packages may load: the flag, on deploy target dev (the default) or
+// desktop, and never request-only (contract 0004 §11).
+func (c Config) allowUnsigned() bool {
+	return c.AllowUnsignedPackages && !c.RequestOnly && (c.DeployTarget == "" || c.DeployTarget == "dev" || c.DeployTarget == "desktop")
 }
 
 // Server is a running kernel.
@@ -96,8 +109,14 @@ type Server struct {
 }
 
 // LoadRegistry validates the metadata directories and refuses to continue on errors.
+// Every locked unit is re-verified in the package cache first; a tampered or missing one refuses the start or reload
+// (contract 0004 §4).
 func LoadRegistry(cfg Config) (*meta.Registry, error) {
-	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: cfg.AppsDir, SiteDir: cfg.SiteDir, ConnectorsDir: cfg.ConnectorsDir, ModulesDir: cfg.ModulesDir}, nil, cfg.Schemas)
+	units, _, err := pkg.SitePackages(cfg.SiteDir, cfg.PackagesDir, cfg.Schemas, pkg.UnitsOpts{AllowUnsigned: cfg.allowUnsigned()})
+	if err != nil {
+		return nil, fmt.Errorf("packages: %w", err)
+	}
+	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: cfg.AppsDir, SiteDir: cfg.SiteDir, ConnectorsDir: cfg.ConnectorsDir, ModulesDir: cfg.ModulesDir, Packages: units}, nil, cfg.Schemas)
 	if rep.Errors() > 0 {
 		var b []byte
 		for _, it := range rep.All() {
@@ -308,7 +327,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, Queue: s.Queue,
 		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, BrandDir: cfg.BrandDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
-		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI}
+		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI, YankedPackages: cfg.yankedPackages}
 	if cfg.InternalToken != "" {
 		budget := time.Duration(intCfg(reg, "queue.tick_budget_s", 40)) * time.Second
 		s.API.Internal = &api.Internal{Token: cfg.InternalToken, Tick: func(ctx context.Context) (any, error) { return s.Tick(ctx, budget) }}

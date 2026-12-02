@@ -325,6 +325,10 @@ no raw SQL; anything else needs an operator.
   that link to a detached model, company flows on one and site dashboards over one stay errors
   (`uses_uninstalled_model`), and block the uninstall with the list of files to change first. Company work is never
   deleted, and nothing runs against a missing table.
+- **The catalogue does not uninstall packages.** Katalog "Lepas" on a package unit is refused with 422 and points to
+  Paket; only the planner's uninstall detaches. As a backstop, migrate also keeps the tables of any locked unit that is
+  not installed, and a rollback refuses to drop a kept table or a column of one; if the registry cannot load, the
+  rollback keeps the tables of every locked unit, and an unreadable lock refuses it.
 - **Tables are protected.** The tables of the lock's detached models are never soft-deleted or dropped by migrate,
   even with `--allow-destructive`. This closes the gap at `store/ddl.go:440-461`.
 - **Reinstall reattaches.** The tables still exist, so migrate only adds new columns. Rows, numbering counters and the
@@ -440,7 +444,8 @@ no raw SQL; anything else needs an operator.
 | `hook_unavailable` | validator error; 409 on apply | a manifest hook is not registered in this kernel |
 | `kernel_too_old` | validator error; 409 on apply | the package's `rangka` range does not cover this kernel |
 | `purge_needs_operator` | 409 | purge apply asked for from the Console or REST (any mode); only `rangka purge --changeset` applies it |
-| `purge_refused` | 409 | purge refused: the unit is not detached, or an installed model links to it (`links` lists them) |
+| `purge_refused` | 422 | purge plan refused: the unit is not detached, or a layout or a non-`.rk` overlay still references its models (`references` lists them for the owner to clear) |
+| `uses_uninstalled_model` | 409 | purge apply refused because an installed model links to one of the unit's models (`links` lists them) |
 | `backup_failed` | 500 | the pre-purge backup could not be written or read back; nothing was dropped |
 | `revert_conflicts` | 422 | the restored state of a revert breaks an overlay or other site file (conflict list) |
 | `bad_lock` | 422 | a lock op that cannot be applied, e.g. it removes an installed unit without detaching it |

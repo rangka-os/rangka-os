@@ -146,3 +146,11 @@ func TestSitePackagesSiteKeys(t *testing.T) {
 }
 
 func b64(pub any) string { return base64.StdEncoding.EncodeToString(pub.(ed25519.PublicKey)) }
+
+// A name both in units and in detached is refused: a unit is installed or detached, never both.
+func TestUnitsInBothSets(t *testing.T) {
+	c, l, name := unitsFixture(t)
+	l.Detached = map[string]pkg.DetachedUnit{name: {LockUnit: l.Units[name], DetachedAt: time.Now().UTC(), Models: []string{"lead"}}}
+	_, err := pkg.Units(l, c, pkg.UnitsOpts{})
+	wantCode(t, err, pkg.CodeMismatch)
+}

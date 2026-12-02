@@ -24,3 +24,14 @@ func TestValidateFlagsFromEnv(t *testing.T) {
 		t.Fatalf("flags win: %+v %v %v", opts, files, asJSON)
 	}
 }
+
+// rangka validate loads rangka.lock; an unsigned local unit needs --allow-unsigned-packages (contract 0004 §8).
+func TestValidateUnsignedPackages(t *testing.T) {
+	apps, site, cacheDir := unsignedSite(t)
+	if code := cmdValidate([]string{"--apps", apps, "--site", site, "--packages", cacheDir}); code != 1 {
+		t.Errorf("without the flag: exit %d, want 1", code)
+	}
+	if code := cmdValidate([]string{"--apps", apps, "--site", site, "--packages", cacheDir, "--allow-unsigned-packages"}); code != 0 {
+		t.Errorf("with the flag: exit %d, want 0", code)
+	}
+}

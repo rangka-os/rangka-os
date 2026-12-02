@@ -35,12 +35,15 @@ var pipelineFiles = map[string]string{
 	"models/deal.rk": "name: deal\nlabel: {id: Peluang}\nfields:\n  - {name: lead, type: link, to: lead, label: {id: Prospek}}\n",
 }
 
-const pipelineConfig = "locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\nmodules: {pipeline: ^1.0}\n"
+const baseConfig = "locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"
+
+const pipelineConfig = baseConfig + "modules: {pipeline: ^1.0}\n"
 
 type pkgSite struct {
 	apps, modules, site string
 	cache               *pkg.Cache
 	lock                *pkg.Lock
+	signer              *pkgtest.Signer
 }
 
 // newPkgSite lays out empty apps and modules directories, a site with config, and a cache holding pipeline 1.0.0.
@@ -58,6 +61,7 @@ func newPkgSite(t *testing.T, config string, detached bool) *pkgSite {
 	src := t.TempDir()
 	writeFiles(t, src, pipelineFiles)
 	s := pkgtest.Keys(t)
+	ps.signer = s
 	ps.cache = pkgtest.NewCache(t)
 	name, u := s.Put(t, ps.cache, src)
 	ps.lock = &pkg.Lock{Lock: 1}
@@ -177,11 +181,8 @@ func TestPackageShadowed(t *testing.T) {
 }
 
 func TestDetachedNotInstalled(t *testing.T) {
-	ps := newPkgSite(t, pipelineConfig, true)
-	reg, rep := ps.validate(t)
-	if errs := errorsOf(rep); len(errs) > 0 {
-		t.Fatalf("errors: %v", errs)
-	}
+	ps := newPkgSite(t, pipelineConfig, true) // naming it is an error (TestDetachedInConfigErrors), and it stays out
+	reg, _ := ps.validate(t)
 	if reg.IsInstalled("pipeline") || reg.Model("lead") != nil {
 		t.Fatal("a detached unit is installed")
 	}
@@ -192,14 +193,18 @@ func TestDetachedNotInstalled(t *testing.T) {
 		t.Errorf("DetachedModels: %v", got)
 	}
 	// with no config.apps, config.modules or plan every unit is installed, but never a detached one
-	ps2 := newPkgSite(t, "locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n", true)
-	if reg, _ := ps2.validate(t); reg.IsInstalled("pipeline") {
+	ps2 := newPkgSite(t, baseConfig, true)
+	reg, rep := ps2.validate(t)
+	if reg.IsInstalled("pipeline") {
 		t.Error("the default install took a detached unit")
+	}
+	if errs := errorsOf(rep); len(errs) > 0 {
+		t.Fatalf("errors: %v", errs)
 	}
 }
 
 func TestDetachedOverlayWarns(t *testing.T) {
-	ps := newPkgSite(t, pipelineConfig+"numbering: {lead: 'LEAD-{#####}'}\n", true)
+	ps := newPkgSite(t, baseConfig+"numbering: {lead: 'LEAD-{#####}'}\n", true)
 	writeFiles(t, ps.site, map[string]string{
 		"custom/lead.rk":   "model: lead\nfields:\n  - {name: x_sumber, type: data, label: {id: Sumber}}\n",
 		"layouts/utama.rk": "name: utama\nhome: model:lead\n",
@@ -224,7 +229,7 @@ func TestDetachedOverlayWarns(t *testing.T) {
 }
 
 func TestDetachedCompanyModelErrors(t *testing.T) {
-	ps := newPkgSite(t, pipelineConfig, true)
+	ps := newPkgSite(t, baseConfig, true)
 	writeFiles(t, ps.site, map[string]string{
 		"models/x_visit.rk": "name: x_visit\nlabel: {id: Kunjungan}\nfields:\n  - {name: lead, type: link, to: lead, label: {id: Prospek}}\n",
 	})
@@ -235,6 +240,86 @@ func TestDetachedCompanyModelErrors(t *testing.T) {
 	}
 	if findItem(rep, "warn", "detached_model") != nil {
 		t.Error("a company model is not dormant")
+	}
+}
+
+// add stores another unit built from files in the site's cache, locked as an installed or a detached unit.
+func (ps *pkgSite) add(t *testing.T, files map[string]string, detached bool) {
+	t.Helper()
+	src := t.TempDir()
+	writeFiles(t, src, files)
+	name, u := ps.signer.Put(t, ps.cache, src)
+	if detached {
+		if ps.lock.Detached == nil {
+			ps.lock.Detached = map[string]pkg.DetachedUnit{}
+		}
+		ps.lock.Detached[name] = pkg.DetachedUnit{LockUnit: u, DetachedAt: time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC), Models: []string{}}
+		return
+	}
+	if ps.lock.Units == nil {
+		ps.lock.Units = map[string]pkg.LockUnit{}
+	}
+	ps.lock.Units[name] = u
+}
+
+func itemsAt(rep *meta.Report, level, code, file, where string) []meta.Item {
+	var out []meta.Item
+	for _, it := range rep.All() {
+		if it.Level == level && it.Code == code && it.File == file && it.Where == where {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+const detachedNamed = `is detached (uninstalled, data kept); reinstall it before naming it`
+
+// Naming a detached unit in config.modules, config.apps or a plan is an error, not a silent no-op (contract 0004 §7).
+func TestDetachedInConfigErrors(t *testing.T) {
+	cfg := baseConfig + "plan: dasar\napps: [kasir]\nmodules: {pipeline: ^1.0}\n"
+	ps := newPkgSite(t, cfg, true)
+	ps.add(t, map[string]string{"app.rk": "name: kasir\nversion: 1.0.0\ntitle: {id: Kasir}\nrequires: {rangka: '>=0.5'}\nmodules: {}\n"}, true)
+	writeFiles(t, ps.site, map[string]string{
+		"features.rk": "plans:\n  - name: dasar\n    label: {id: Dasar}\n    apps: [kasir]\n    modules: [pipeline]\n",
+	})
+	_, rep := ps.validate(t)
+	for _, c := range []struct{ code, file, where string }{
+		{"unknown_module", "../site/config.rk", "modules/pipeline"},
+		{"unknown_app", "../site/config.rk", "apps/0"},
+		{"unknown_app", "../site/features.rk", "plans/0/apps/0"},
+		{"unknown_module", "../site/features.rk", "plans/0/modules/0"},
+	} {
+		got := itemsAt(rep, "error", c.code, c.file, c.where)
+		if len(got) != 1 || !strings.Contains(got[0].Message, detachedNamed) {
+			t.Errorf("%s %s %s: %v\nall: %v", c.code, c.file, c.where, got, rep.All())
+		}
+	}
+}
+
+// A unit that requires, or an app that brings, a detached module is an error at that key.
+func TestRequiresDetachedErrors(t *testing.T) {
+	ps := newPkgSite(t, baseConfig, true)
+	writeFiles(t, filepath.Join(ps.modules, "visits"), map[string]string{
+		"module.rk": "name: visits\nversion: 1.0.0\ntitle: {id: Kunjungan}\nrequires: {rangka: '>=0.5', pipeline: ^1.0}\n",
+	})
+	writeFiles(t, filepath.Join(ps.apps, "sales"), map[string]string{
+		"app.rk": "name: sales\nversion: 1.0.0\ntitle: {id: Penjualan}\nmodules: {pipeline: ^1.0}\n",
+	})
+	_, rep := ps.validate(t)
+	for _, c := range []struct{ file, where string }{
+		{"../modules/visits/module.rk", "requires/pipeline"},
+		{"sales/app.rk", "modules/pipeline"},
+	} {
+		got := itemsAt(rep, "error", "unknown_module", c.file, c.where)
+		if len(got) != 1 || !strings.Contains(got[0].Message, detachedNamed) {
+			t.Errorf("%s %s: %v\nall: %v", c.file, c.where, got, rep.All())
+		}
+	}
+	// the detached unit's own files are not judged against itself
+	for _, it := range errorsOf(rep) {
+		if strings.Contains(it.File, "pipeline") {
+			t.Errorf("error on the detached unit: %v", it)
+		}
 	}
 }
 

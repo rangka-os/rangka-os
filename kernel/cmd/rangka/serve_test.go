@@ -27,30 +27,8 @@ func TestAICallbackURL(t *testing.T) {
 // Contract 0004 §8, §11: unsigned dev packages load only with --allow-unsigned-packages on deploy target dev or
 // desktop, never request-only.
 func TestServeRefusesUnsignedLock(t *testing.T) {
-	pkgtest.Keys(t)
-	c := pkgtest.NewCache(t)
-	src := t.TempDir()
-	for rel, body := range map[string]string{
-		"module.rk":            "name: pipa\nversion: 1.0.0\ntitle: {id: Pipa}\nrequires: {rangka: '>=0.5'}\n",
-		"models/pipa_tahap.rk": "name: pipa_tahap\nlabel: {id: Tahap}\nfields:\n  - {name: judul, type: data, label: {id: Judul}}\n",
-	} {
-		p := filepath.Join(src, rel)
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	name, u := pkgtest.PutUnsigned(t, c, src)
-	dir := t.TempDir()
-	apps, site := filepath.Join(dir, "apps"), filepath.Join(dir, "site")
-	os.MkdirAll(apps, 0o755)
-	os.MkdirAll(site, 0o755)
-	os.WriteFile(filepath.Join(site, "config.rk"), []byte("locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"), 0o644)
-	l := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{name: u}}
-	if err := os.WriteFile(filepath.Join(site, pkg.LockFile), l.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	base := []string{"--apps", apps, "--site", site, "--packages", c.Dir, "--db", "postgres://unused"}
+	apps, site, cacheDir := unsignedSite(t)
+	base := []string{"--apps", apps, "--site", site, "--packages", cacheDir, "--db", "postgres://unused"}
 	args := func(more ...string) []string { return append(append([]string{}, base...), more...) }
 
 	// without the flag the config is fine, but the registry refuses the unsigned unit
@@ -83,9 +61,39 @@ func TestServeRefusesUnsignedLock(t *testing.T) {
 		t.Fatalf("pipa: %+v", a)
 	}
 	// RANGKA_PACKAGES is the default cache
-	t.Setenv("RANGKA_PACKAGES", c.Dir)
+	t.Setenv("RANGKA_PACKAGES", cacheDir)
 	cfg, err = serveConfig([]string{"--apps", apps, "--site", site, "--db", "postgres://unused", "--allow-unsigned-packages"})
-	if err != nil || cfg.PackagesDir != c.Dir {
+	if err != nil || cfg.PackagesDir != cacheDir {
 		t.Fatalf("RANGKA_PACKAGES: %q %v", cfg.PackagesDir, err)
 	}
+}
+
+// unsignedSite lays out an empty apps directory and a site whose rangka.lock pins an unsigned local module "pipa"
+// stored in a fresh cache.
+func unsignedSite(t *testing.T) (apps, site, cacheDir string) {
+	t.Helper()
+	pkgtest.Keys(t)
+	c := pkgtest.NewCache(t)
+	src := t.TempDir()
+	for rel, body := range map[string]string{
+		"module.rk":            "name: pipa\nversion: 1.0.0\ntitle: {id: Pipa}\nrequires: {rangka: '>=0.5'}\n",
+		"models/pipa_tahap.rk": "name: pipa_tahap\nlabel: {id: Tahap}\nfields:\n  - {name: judul, type: data, label: {id: Judul}}\n",
+	} {
+		p := filepath.Join(src, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name, u := pkgtest.PutUnsigned(t, c, src)
+	dir := t.TempDir()
+	apps, site = filepath.Join(dir, "apps"), filepath.Join(dir, "site")
+	os.MkdirAll(apps, 0o755)
+	os.MkdirAll(site, 0o755)
+	os.WriteFile(filepath.Join(site, "config.rk"), []byte("locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"), 0o644)
+	l := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{name: u}}
+	if err := os.WriteFile(filepath.Join(site, pkg.LockFile), l.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return apps, site, c.Dir
 }

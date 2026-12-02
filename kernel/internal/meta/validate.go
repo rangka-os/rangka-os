@@ -298,7 +298,9 @@ func (v *validator) meaning() {
 func (v *validator) dependencies(a *App) {
 	if a.Kind == KindLegacy {
 		for _, k := range orderedKeys(a, "requires") {
-			if u := v.reg.App[k]; u != nil && u.Kind == KindApp {
+			if u := v.reg.App[k]; u != nil && u.Detached && !a.Detached {
+				v.rep.add("error", a.File, "requires/"+k, "unknown_module", detachedNamedMsg(k))
+			} else if u != nil && u.Kind == KindApp {
 				v.rep.add("error", a.File, "requires/"+k, "requires_app", fmt.Sprintf(`"%s" is an app; a unit can require modules only (contract 0001)`, k))
 			}
 		}
@@ -320,7 +322,9 @@ func (v *validator) dependencies(a *App) {
 				continue
 			}
 			u := v.reg.App[k]
-			if u == nil || !u.IsModule() {
+			if u != nil && u.Detached && !a.Detached { // nothing installed may stand on a detached unit (contract 0004 §7)
+				v.rep.add("error", a.File, key+"/"+k, "unknown_module", detachedNamedMsg(k))
+			} else if u == nil || !u.IsModule() {
 				v.rep.add("error", a.File, key+"/"+k, "unknown_module", fmt.Sprintf(`"%s" is not a module%s`, k, suggest(k, mods)))
 			} else if rng := deps[k]; !Satisfies(u.Raw["version"], rng) {
 				v.rep.add("error", a.File, key+"/"+k, "version_mismatch", fmt.Sprintf(`"%s" is %s; this needs %s`, k, pyStr(u.Raw["version"]), pyStr(rng)))

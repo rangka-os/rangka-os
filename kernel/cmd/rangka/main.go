@@ -31,6 +31,18 @@ Usage:
     (pauses the scheduled flows and connector polls, at most 30 days; queued jobs still run, contract 0070)
   rangka sandbox create|reset|delete [--org <id>] [--fixtures <dir>] [--email <owner>] [--apps <dir>] [--site <dir>] [--db <url>]
     (the ruang coba, contract 0052: a sandbox org <org>-coba with demo data that sends nothing outside)
+  rangka install <name ...> [--offline] | install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
+  rangka upgrade [name ...] [--to <range>] [--offline]
+  rangka uninstall <name ...>
+    (package change sets, contract 0004: each stops at previewed and prints the Console link; the owner approves there, no --yes)
+  rangka rollback
+    (prints the last applied package change set and its Console link; the owner presses Kembalikan there)
+  rangka purge <name> --confirm <name> | purge --changeset <id>
+    (proposes dropping a detached package's data; --changeset: the operator applies an owner-approved purge after a verified backup)
+  rangka packages list [--json] | verify [--refresh-signatures] | fetch [--all] [name@version ...] | gc [--all]
+    (the package cache: list, re-verify, fetch from the index, remove what no lock of the last 20 package change sets needs)
+  rangka package build <srcdir> [--out <dir>] | package sign <file.rkpkg> --key-file <file> --key-id <id>
+    (for package authors: build an unsigned .rkpkg, sign it with an ed25519 key file readable only by its owner)
   rangka catalogue [--json] [--apps <dir>] [--site <dir>]
     (apps, modules and connectors with their state for the site; per app what it shares and adds, contract 0035)
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
@@ -44,7 +56,8 @@ Usage:
 Settings can also come from the environment or a .env file in the current directory:
   DATABASE_URL, RANGKA_APPS, RANGKA_SITE, RANGKA_CONNECTORS, RANGKA_FIXTURES, RANGKA_ORG, RANGKA_ORG_NAME (serve: display name), RANGKA_ADDR,
   RANGKA_OWNER_EMAIL, RANGKA_OWNER_PASSWORD (seed), RANGKA_USER_PASSWORD (user add: new accounts or --reset-password),
-  RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver). Values already set in the environment win.
+  RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver),
+  RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups). Values already set in the environment win.
 
 Start a new project: npm create @rangka-os@latest my-shop
 `)
@@ -82,6 +95,20 @@ func main() {
 		code = cmdSandbox(os.Args[2:])
 	case "catalogue":
 		code = cmdCatalogue(os.Args[2:])
+	case "install":
+		code = cmdInstall(os.Args[2:])
+	case "upgrade":
+		code = cmdUpgrade(os.Args[2:])
+	case "uninstall":
+		code = cmdUninstall(os.Args[2:])
+	case "rollback":
+		code = cmdRollback(os.Args[2:])
+	case "purge":
+		code = cmdPurge(os.Args[2:])
+	case "packages":
+		code = cmdPackages(os.Args[2:])
+	case "package":
+		code = cmdPackage(os.Args[2:])
 	case "skills":
 		code = cmdSkills(os.Args[2:])
 	case "keygen":

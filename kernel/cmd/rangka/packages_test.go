@@ -1,0 +1,534 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg/pkgtest"
+	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/server"
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
+)
+
+// Contract 0004 §5, §7, §8: the CLI plans package change sets and stops at previewed; it applies only an
+// owner-approved purge, as the operator.
+
+const cliBaseCfg = "locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"
+
+// cliUnit writes the source of a test unit into a fresh folder:
+//   - pipeline 1.0.0: lead, deal (title, amount);
+//   - pipeline 1.1.0: deal gains source;
+//   - pipeline 2.0.0: deal loses amount.
+func cliUnit(t *testing.T, name, version string) string {
+	t.Helper()
+	dir := t.TempDir()
+	model := func(n string, fields ...string) string {
+		s := "name: " + n + "\nlabel: {id: " + n + "}\nfields:\n  - {name: title, type: data, label: {id: Judul}}\n"
+		for _, f := range fields {
+			s += "  - {name: " + f + ", type: data, label: {id: " + f + "}}\n"
+		}
+		return s
+	}
+	files := map[string]string{"module.rk": "name: " + name + "\nversion: " + version + "\ntitle: {id: Pipeline}\nrequires: {rangka: '>=0.4'}\n"}
+	switch name + "@" + version {
+	case "pipeline@1.0.0":
+		files["models/lead.rk"], files["models/deal.rk"] = model("lead"), model("deal", "amount")
+	case "pipeline@1.1.0":
+		files["models/lead.rk"], files["models/deal.rk"] = model("lead"), model("deal", "amount", "source")
+	case "pipeline@2.0.0":
+		files["models/lead.rk"], files["models/deal.rk"] = model("lead"), model("deal", "source")
+	case "catatan@0.1.0":
+		files["module.rk"] = "name: catatan\nversion: 0.1.0\ntitle: {id: Catatan}\nrequires: {rangka: '>=0.4'}\n"
+		files["models/catatan_item.rk"] = model("catatan_item")
+	default:
+		t.Fatalf("no test unit %s@%s", name, version)
+	}
+	for rel, body := range files {
+		writeCLI(t, filepath.Join(dir, rel), body)
+	}
+	return dir
+}
+
+func writeCLI(t *testing.T, p, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type cliEnv struct {
+	t                         *testing.T
+	ctx                       context.Context
+	url                       string
+	root, apps, modules, site string
+	backups                   string
+	cache                     *pkg.Cache
+	signer                    *pkgtest.Signer
+	cat                       *pkgtest.Catalog
+	units                     map[string]pkg.LockUnit
+	ownerTools                *server.Tools
+	stdout, stderr            bytes.Buffer
+	lastID                    string
+}
+
+// newCLIEnv publishes pipeline 1.0.0, 1.1.0 and 2.0.0 in a catalogue, reads its index into a fresh cache, lays out
+// site toko locking lock (name → version) with config.modules mods, writes files into the site, and migrates.
+func newCLIEnv(t *testing.T, lock, mods, files map[string]string) *cliEnv {
+	t.Helper()
+	e := &cliEnv{t: t, ctx: context.Background(), root: t.TempDir(), units: map[string]pkg.LockUnit{}}
+	e.apps, e.modules, e.site = filepath.Join(e.root, "apps"), filepath.Join(e.root, "modules"), filepath.Join(e.root, "toko")
+	e.backups = filepath.Join(e.root, "backups")
+	os.MkdirAll(e.apps, 0o755)
+	os.MkdirAll(e.modules, 0o755)
+	e.signer = pkgtest.Keys(t)
+	e.cache = pkgtest.NewCache(t)
+	e.cat = e.signer.NewCatalog(t)
+	for _, v := range []string{"1.0.0", "1.1.0", "2.0.0"} {
+		e.cat.Add(cliUnit(t, "pipeline", v), nil)
+	}
+	e.cat.Publish()
+	if _, err := e.cat.Sources(e.cache).Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RANGKA_PACKAGE_INDEX", e.cat.URL())
+	t.Setenv("RANGKA_PACKAGES", "")
+	t.Setenv("RANGKA_BACKUP_DIR", e.backups)
+	t.Setenv("RANGKA_ENV", "")
+	t.Setenv("RANGKA_REQUEST_ONLY", "")
+	t.Setenv("RANGKA_DEPLOY_TARGET", "")
+	t.Setenv("RANGKA_ORG", "")
+	t.Setenv("RANGKA_FILES_DIR", filepath.Join(e.root, "files"))
+	pkgHTTPClient = e.cat.Srv.Client()
+	t.Cleanup(func() { pkgHTTPClient = nil })
+	l := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{}, Detached: map[string]pkg.DetachedUnit{}}
+	for n, v := range lock {
+		l.Units[n] = e.ensure(n, v)
+	}
+	cfg := cliBaseCfg
+	if len(mods) > 0 {
+		var parts []string
+		for n, r := range mods {
+			parts = append(parts, n+": '"+r+"'")
+		}
+		cfg += "modules: {" + strings.Join(parts, ", ") + "}\n"
+	}
+	writeCLI(t, filepath.Join(e.site, "config.rk"), cfg)
+	if len(l.Units) > 0 {
+		writeCLI(t, filepath.Join(e.site, pkg.LockFile), string(l.Bytes()))
+	}
+	for rel, body := range files {
+		writeCLI(t, filepath.Join(e.site, rel), body)
+	}
+	e.url = testdb.New(t)
+	if code := cmdMigrate(e.base()); code != 0 {
+		t.Fatalf("migrate exited %d", code)
+	}
+	return e
+}
+
+func (e *cliEnv) base() []string {
+	return []string{"--db", e.url, "--apps", e.apps, "--modules", e.modules, "--site", e.site, "--packages", e.cache.Dir}
+}
+
+func (e *cliEnv) ensure(name, version string) pkg.LockUnit {
+	e.t.Helper()
+	if u, ok := e.units[name+"@"+version]; ok {
+		return u
+	}
+	_, u, err := e.cat.Sources(e.cache).Ensure(e.ctx, name, version)
+	if err != nil {
+		e.t.Fatalf("ensure %s %s: %v", name, version, err)
+	}
+	e.units[name+"@"+version] = u
+	return u
+}
+
+var linkRe = regexp.MustCompile(`/console/#/changesets/(cs_[a-z0-9]+)`)
+
+// run runs one CLI command with the site flags appended and returns its exit code; the output is in e.stdout and
+// e.stderr, and the change set id of the last Console link in e.lastID.
+func (e *cliEnv) run(cmd func([]string) int, args ...string) int {
+	e.t.Helper()
+	e.stdout.Reset()
+	e.stderr.Reset()
+	cmdOut, cmdErr = &e.stdout, &e.stderr
+	defer func() { cmdOut, cmdErr = nil, nil }()
+	code := cmd(append(append([]string{}, args...), e.base()...))
+	e.lastID = ""
+	if m := linkRe.FindAllStringSubmatch(e.stdout.String(), -1); len(m) > 0 {
+		e.lastID = m[len(m)-1][1]
+	}
+	return code
+}
+
+// owner is the Console owner's side: the same services, approving and applying as a signed-in person.
+func (e *cliEnv) owner() *server.Tools {
+	e.t.Helper()
+	if e.ownerTools != nil {
+		return e.ownerTools
+	}
+	tl, err := server.NewTools(e.ctx, server.Config{AppsDir: e.apps, ModulesDir: e.modules, SiteDir: e.site, DatabaseURL: e.url,
+		Schemas: schema.Embedded(), Version: Version, PackagesDir: e.cache.Dir, Org: "toko"})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(tl.Close)
+	e.ownerTools = tl
+	return tl
+}
+
+var cliOwner = changeset.Actor{ID: "pemilik@toko.id", Org: "toko", Roles: []string{"owner"}, Human: true, Kind: "user"}
+
+func (e *cliEnv) approve(id string) {
+	e.t.Helper()
+	if _, err := e.owner().Changes.Approve(e.ctx, cliOwner, id, ""); err != nil {
+		e.t.Fatalf("approve %s: %v", id, err)
+	}
+}
+
+func (e *cliEnv) approveApply(id string) {
+	e.t.Helper()
+	e.approve(id)
+	if _, err := e.owner().Changes.Apply(e.ctx, cliOwner, id); err != nil {
+		e.t.Fatalf("apply %s: %v", id, err)
+	}
+	// the owner's kernel reloaded; the CLI builds its own each run
+}
+
+func (e *cliEnv) get(id string) *changeset.ChangeSet {
+	e.t.Helper()
+	cs, err := e.owner().Changes.Get(e.ctx, "toko", id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return cs
+}
+
+func (e *cliEnv) lockText() string {
+	b, _ := os.ReadFile(filepath.Join(e.site, pkg.LockFile))
+	return string(b)
+}
+
+func TestCLIInstallStopsAtPreviewed(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	before := e.lockText()
+	if code := e.run(cmdInstall, "pipeline"); code != 0 {
+		t.Fatalf("install exited %d\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	got := e.stdout.String()
+	for _, want := range []string{"pipeline", "2.0.0", "Setujui di Console:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	if e.lastID == "" || !strings.Contains(got, "http://localhost:8080/console/#/changesets/"+e.lastID) {
+		t.Fatalf("no Console link in:\n%s", got)
+	}
+	cs := e.get(e.lastID)
+	if cs.Status != "previewed" || cs.Source != "package" || cs.Author.Kind != "cli" {
+		t.Errorf("change set %s: status %s source %s author %+v", cs.ID, cs.Status, cs.Source, cs.Author)
+	}
+	if e.lockText() != before {
+		t.Errorf("the lock on disk changed")
+	}
+}
+
+func TestCLIHasNoYes(t *testing.T) {
+	var out, errb bytes.Buffer
+	cmdOut, cmdErr = &out, &errb
+	defer func() { cmdOut, cmdErr = nil, nil }()
+	if code := cmdInstall([]string{"pipeline", "--yes"}); code != 2 {
+		t.Fatalf("install --yes exited %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), "flag provided but not defined") {
+		t.Errorf("stderr: %s", errb.String())
+	}
+}
+
+func TestCLIUpgradeConflictExit(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"},
+		map[string]string{"custom/deal.rk": "model: deal\nlabels: {amount: {id: Nilai kontrak}}\n"})
+	code := e.run(cmdUpgrade, "pipeline", "--to", "^2.0")
+	if code != 1 {
+		t.Fatalf("upgrade exited %d, want 1\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	if !regexp.MustCompile(`custom/deal\.rk labels/amount: \S`).MatchString(e.stdout.String()) {
+		t.Errorf("no conflict line in:\n%s", e.stdout.String())
+	}
+	if cs := e.get(e.lastID); cs.Status != "invalid" {
+		t.Errorf("status %s, want invalid", cs.Status)
+	}
+}
+
+func TestCLIPurgeConfirm(t *testing.T) {
+	var out, errb bytes.Buffer
+	cmdOut, cmdErr = &out, &errb
+	defer func() { cmdOut, cmdErr = nil, nil }()
+	if code := cmdPurge([]string{"pipeline"}); code != 2 {
+		t.Errorf("purge without --confirm exited %d, want 2", code)
+	}
+	if code := cmdPurge([]string{"pipeline", "--confirm", "crm"}); code != 2 {
+		t.Errorf("purge --confirm crm exited %d, want 2", code)
+	}
+	if code := cmdPurge([]string{"pipeline", "--changeset", "cs_x"}); code != 2 {
+		t.Errorf("purge with a name and --changeset exited %d, want 2", code)
+	}
+}
+
+func TestCLIPurgeChangeset(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	if code := e.run(cmdUninstall, "pipeline"); code != 0 {
+		t.Fatalf("uninstall exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID)
+	if code := e.run(cmdPurge, "pipeline", "--confirm", "pipeline"); code != 0 {
+		t.Fatalf("purge proposal exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	id := e.lastID
+	if cs := e.get(id); cs.Status != "previewed" {
+		t.Fatalf("purge change set %s", cs.Status)
+	}
+	if code := e.run(cmdPurge, "--changeset", id); code != 1 || !strings.Contains(e.stderr.String(), "not_approved") {
+		t.Fatalf("unapproved purge apply: exit %d\nstderr: %s", code, e.stderr.String())
+	}
+	e.approve(id)
+	if code := e.run(cmdPurge, "--changeset", id, "--request-only"); code != 1 || !strings.Contains(e.stderr.String(), "purge_needs_operator") {
+		t.Fatalf("request-only purge apply: exit %d\nstderr: %s", code, e.stderr.String())
+	}
+	if code := e.run(cmdPurge, "--changeset", id); code != 0 {
+		t.Fatalf("purge apply exited %d\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	m, _ := filepath.Glob(filepath.Join(e.backups, "rangka-all-*-pre-purge.tar.gz"))
+	if len(m) != 1 {
+		t.Fatalf("pre-purge archives: %v", m)
+	}
+	if !strings.Contains(e.stdout.String(), m[0]) {
+		t.Errorf("the backup path is not printed:\n%s", e.stdout.String())
+	}
+	if cs := e.get(id); cs.Status != "applied" {
+		t.Errorf("purge change set %s, want applied", cs.Status)
+	}
+	if strings.Contains(e.lockText(), "pipeline") {
+		t.Errorf("the lock still names pipeline:\n%s", e.lockText())
+	}
+	res, err := e.owner().DB.Query(e.ctx, "select to_regclass('r_deal') is null")
+	if err != nil || res.Rows[0][0] != true {
+		t.Errorf("r_deal still exists (%v)", err)
+	}
+}
+
+func TestCLIRollbackPrintsLink(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	if code := e.run(cmdUpgrade, "pipeline"); code != 0 {
+		t.Fatalf("upgrade exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	id := e.lastID
+	e.approveApply(id)
+	lock := e.lockText()
+	if code := e.run(cmdRollback); code != 0 {
+		t.Fatalf("rollback exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	if e.lastID != id || !strings.Contains(e.stdout.String(), id) {
+		t.Errorf("rollback names %q, want %s:\n%s", e.lastID, id, e.stdout.String())
+	}
+	if cs := e.get(id); cs.Status != "applied" {
+		t.Errorf("status %s, want applied", cs.Status)
+	}
+	if e.lockText() != lock {
+		t.Errorf("rollback changed the lock")
+	}
+}
+
+func TestCLIAllowUnsigned(t *testing.T) {
+	e := newCLIEnv(t, nil, nil, nil)
+	src := cliUnit(t, "catatan", "0.1.0")
+	if code := e.run(cmdInstall, "--allow-unsigned", src, "--deploy-target", "docker"); code != 1 || e.lastID != "" ||
+		!strings.Contains(e.stderr.String(), "package_unsigned") || !strings.Contains(e.stderr.String(), "dev atau desktop") {
+		t.Fatalf("on docker: exit %d, change set %q, want 1 and none\n%s%s", code, e.lastID, e.stdout.String(), e.stderr.String())
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", src, "--deploy-target", "dev"); code != 0 {
+		t.Fatalf("on dev: exit %d\nstdout: %s\nstderr: %s", code, e.stdout.String(), e.stderr.String())
+	}
+	checkLocal := func(id string) {
+		t.Helper()
+		cs := e.get(id)
+		var lock string
+		for _, op := range cs.Ops {
+			if op.Path == pkg.LockFile {
+				lock = op.Content
+			}
+		}
+		l, err := pkg.ParseLock([]byte(lock), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, ok := l.Units["catatan"]
+		if !ok || u.Source != pkg.SourceLocal || u.Signed == nil || *u.Signed {
+			t.Errorf("lock entry %+v (ok %v)", u, ok)
+		}
+		if cs.Status != "previewed" {
+			t.Errorf("status %s", cs.Status)
+		}
+	}
+	checkLocal(e.lastID)
+	// a built .rkpkg file installs the same way
+	out := t.TempDir()
+	if code := e.run(cmdPackage, "build", src, "--out", out); code != 0 {
+		t.Fatalf("build: %d %s", code, e.stderr.String())
+	}
+	if code := e.run(cmdInstall, "--allow-unsigned", filepath.Join(out, "catatan-0.1.0.rkpkg")); code != 0 {
+		t.Fatalf("file on dev (default): exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	checkLocal(e.lastID)
+	if code := e.run(cmdInstall, "--allow-unsigned", src, "--request-only"); code != 1 || e.lastID != "" {
+		t.Errorf("request-only: exit %d, change set %q, want 1 and none", code, e.lastID)
+	}
+}
+
+func TestCLIPackageBuildSign(t *testing.T) {
+	s := pkgtest.Keys(t)
+	src := cliUnit(t, "pipeline", "1.0.0")
+	out := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	cmdOut, cmdErr = &stdout, &stderr
+	defer func() { cmdOut, cmdErr = nil, nil }()
+	if code := cmdPackage([]string{"build", src, "--out", out}); code != 0 {
+		t.Fatalf("build exited %d: %s", code, stderr.String())
+	}
+	fn := filepath.Join(out, "pipeline-1.0.0.rkpkg")
+	b, err := os.ReadFile(fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: "pipeline", Local: true}, AllowUnsigned: true})
+	if err != nil || p.Signed {
+		t.Fatalf("built package: %v (signed %v)", err, p != nil && p.Signed)
+	}
+	keyFile := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(s.Priv.Seed())+"\n"), 0o644)
+	if code := cmdPackage([]string{"sign", fn, "--key-file", keyFile, "--key-id", s.KeyID}); code != 1 {
+		t.Fatalf("a world-readable key file: exit %d, want 1", code)
+	}
+	os.Chmod(keyFile, 0o600)
+	if code := cmdPackage([]string{"sign", fn, "--key-file", keyFile, "--key-id", s.KeyID}); code != 0 {
+		t.Fatalf("sign exited %d: %s", code, stderr.String())
+	}
+	b, _ = os.ReadFile(fn)
+	m := p.Manifest
+	got, err := pkg.Read(bytes.NewReader(b), pkg.ReadOpts{Expect: pkg.Expect{Name: m.Name, Kind: m.Kind, Version: m.Version, Tree: m.Tree}})
+	if err != nil {
+		t.Fatalf("signed package refused: %v", err)
+	}
+	if !got.Signed || got.KeyID != s.KeyID || !bytes.Equal(got.ManifestBytes, p.ManifestBytes) {
+		t.Errorf("signed %v key %q; manifest bytes equal %v", got.Signed, got.KeyID, bytes.Equal(got.ManifestBytes, p.ManifestBytes))
+	}
+}
+
+func TestCLIPackagesVerify(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	if code := e.run(cmdPackages, "verify"); code != 0 {
+		t.Fatalf("verify exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	u := e.units["pipeline@1.0.0"]
+	dir := e.cache.UnitDir("pipeline", u.Version, u.Tree)
+	fn := filepath.Join(dir, "unit", "models", "deal.rk")
+	os.Chmod(filepath.Dir(fn), 0o755)
+	os.Chmod(fn, 0o644)
+	if err := os.WriteFile(fn, []byte("name: deal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.run(cmdPackages, "verify"); code != 1 || !strings.Contains(e.stdout.String()+e.stderr.String(), "package_tampered") {
+		t.Fatalf("verify after a change: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+}
+
+// TestCLIPackagesVerifyRefreshSignatures: key rotation (§1 step 4). The cached unit is signed only by a key revoked
+// since; the index lists the same tree signed by the new key, and --refresh-signatures re-signs the cache in place.
+func TestCLIPackagesVerifyRefreshSignatures(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	pubB, privB, _ := ed25519.GenerateKey(nil)
+	b := &pkgtest.Signer{KeyID: "rk-b", Priv: privB}
+	pubA := e.signer.Priv.Public().(ed25519.PublicKey)
+	t.Cleanup(pkg.SetKeysForTest([]pkg.Key{{ID: e.signer.KeyID, Pub: pubA}, {ID: "rk-b", Pub: pubB}}, nil))
+	catB := b.NewCatalog(t)
+	catB.Add(cliUnit(t, "pipeline", "1.0.0"), nil)
+	catB.Publish()
+	t.Setenv("RANGKA_PACKAGE_INDEX", catB.URL())
+	pkgHTTPClient = catB.Srv.Client()
+	t.Cleanup(pkg.SetKeysForTest([]pkg.Key{{ID: e.signer.KeyID, Pub: pubA}, {ID: "rk-b", Pub: pubB}}, []string{e.signer.KeyID}))
+	if code := e.run(cmdPackages, "verify"); code != 1 || !strings.Contains(e.stdout.String(), "package_revoked_key") {
+		t.Fatalf("verify with the old key revoked: exit %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	if code := e.run(cmdPackages, "verify", "--refresh-signatures"); code != 0 {
+		t.Fatalf("verify --refresh-signatures exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	if !strings.Contains(e.stdout.String(), "rk-b") {
+		t.Errorf("output does not name the new key:\n%s", e.stdout.String())
+	}
+	if code := e.run(cmdPackages, "verify"); code != 0 {
+		t.Fatalf("verify after re-signing exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+}
+
+func TestCLIPackagesGC(t *testing.T) {
+	e := newCLIEnv(t, map[string]string{"pipeline": "1.0.0"}, map[string]string{"pipeline": "^1.0"}, nil)
+	e.ensure("pipeline", "2.0.0") // in the cache, referenced by nothing
+	if code := e.run(cmdUpgrade, "pipeline"); code != 0 {
+		t.Fatalf("upgrade exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	e.approveApply(e.lastID) // the current lock pins 1.1.0; the change set's previous lock pins 1.0.0
+	old := time.Now().Add(-2 * time.Hour)
+	filepath.WalkDir(e.cache.Dir, func(fn string, d fs.DirEntry, err error) error {
+		if err == nil {
+			os.Chtimes(fn, old, old)
+		}
+		return nil
+	})
+	if code := e.run(cmdPackages, "gc"); code != 0 {
+		t.Fatalf("gc exited %d\n%s%s", code, e.stdout.String(), e.stderr.String())
+	}
+	out := e.stdout.String()
+	if !strings.Contains(out, "units/pipeline/2.0.0-") || !strings.Contains(out, "archives/pipeline-2.0.0-") {
+		t.Errorf("gc did not report 2.0.0:\n%s", out)
+	}
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		u := e.units["pipeline@"+v]
+		if u.Tree == "" {
+			u = e.ensureTree(v)
+		}
+		if _, err := os.Stat(e.cache.UnitDir("pipeline", v, u.Tree)); err != nil {
+			t.Errorf("pipeline %s removed: %v", v, err)
+		}
+		if strings.Contains(out, "pipeline/"+v) {
+			t.Errorf("gc reports %s:\n%s", v, out)
+		}
+	}
+	if _, err := os.Stat(e.cache.UnitDir("pipeline", "2.0.0", e.units["pipeline@2.0.0"].Tree)); err == nil {
+		t.Errorf("pipeline 2.0.0 is still cached")
+	}
+}
+
+// ensureTree is the tree of a pipeline version as the catalogue lists it.
+func (e *cliEnv) ensureTree(v string) pkg.LockUnit {
+	for _, iv := range e.cat.Index.Units["pipeline"].Versions {
+		if iv.Version == v {
+			return pkg.LockUnit{Version: v, Tree: iv.Tree}
+		}
+	}
+	e.t.Fatalf("no pipeline %s", v)
+	return pkg.LockUnit{}
+}

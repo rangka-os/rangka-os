@@ -163,6 +163,58 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	return dst, c.putArchive(m.Name, m.Version, p.SHA256, archive)
 }
 
+// Resign replaces the signatures of the cached unit u with sigs, in place and without a download (contract 0004 §1
+// rotation step 4: the index carries each version's signatures, so a unit signed only by a key revoked since is
+// re-signed by the new key; the tree does not change). sigs must verify the stored manifest bytes under a trusted,
+// unrevoked key; the stored manifest must be the one u pins (when u names one), and the unit's files must be intact.
+// It returns the key that verified and whether signatures.json was rewritten (false when it already held sigs).
+func (c *Cache) Resign(name string, u LockUnit, sigs []Signature) (key string, changed bool, err error) {
+	if err := checkKey(name, u); err != nil {
+		return "", false, err
+	}
+	dst := c.UnitDir(name, u.Version, u.Tree)
+	nameDir := filepath.Dir(dst)
+	if fi, err := os.Lstat(nameDir); err != nil || !fi.IsDir() {
+		return "", false, errf(CodeMissing, name, "paket %s %s tidak ada di cache", name, u.Version)
+	}
+	unlock, err := lockFile(filepath.Join(nameDir, ".lock"))
+	if err != nil {
+		return "", false, err
+	}
+	defer unlock()
+	if fi, err := os.Lstat(filepath.Join(dst, okMarker)); err != nil || !fi.Mode().IsRegular() {
+		return "", false, errf(CodeMissing, name, "paket %s %s tidak ada di cache", name, u.Version)
+	}
+	mb, err := readRegular(dst, manifestPath, MaxManifest)
+	if err != nil {
+		return "", false, errf(CodeTampered, manifestPath, "manifes di cache tidak terbaca: %v", err)
+	}
+	if u.Manifest != "" && ManifestDigest(mb) != u.Manifest {
+		return "", false, errf(CodeTampered, manifestPath, "manifes di cache bukan manifes yang dikunci lock (%s)", u.Manifest)
+	}
+	m, err := ParseManifest(mb)
+	if err != nil {
+		return "", false, errf(CodeTampered, manifestPath, "manifes di cache rusak: %v", err)
+	}
+	if m.Name != name || m.Kind != u.Kind || m.Version != u.Version || m.Tree != u.Tree {
+		return "", false, errf(CodeTampered, name, "manifes di cache berisi %s %s %s %s", m.Name, m.Kind, m.Version, m.Tree)
+	}
+	if key, err = VerifySigs(PackagePrefix, mb, sigs, c.Keys); err != nil {
+		return "", false, err
+	}
+	if err := VerifyDir(dst, m); err != nil {
+		return "", false, err
+	}
+	p := &Package{Manifest: m, ManifestBytes: mb, Signatures: sigs}
+	if sameRkpkg(dst, p) {
+		return key, false, nil
+	}
+	if err := rewriteSigs(dst, p); err != nil {
+		return "", false, err
+	}
+	return key, true, nil
+}
+
 // signed reports whether dst's stored signatures verify mb under a trusted, unrevoked key.
 func (c *Cache) signed(dst string, mb []byte) bool {
 	_, err := c.checkSigs(dst, mb, "")

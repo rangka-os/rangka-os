@@ -2,6 +2,7 @@ package pkg_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"io/fs"
 	"os"
@@ -648,5 +649,49 @@ func TestCachePutSameTreeOtherManifest(t *testing.T) {
 	wantCode(t, err, pkg.CodeMismatch)
 	if _, key, err := c.Check("crm", lockOf(pa)); err != nil || key != s.KeyID {
 		t.Fatalf("original unit after refused Put: %v", err)
+	}
+}
+
+// TestCacheResign: key rotation re-signs a cached unit in place (contract 0004 §1 step 4). Only signatures that
+// verify the stored manifest bytes under a trusted, unrevoked key are written; the same signatures again write
+// nothing; a tampered unit is refused.
+func TestCacheResign(t *testing.T) {
+	s := pkgtest.Keys(t)
+	c := newCache(t)
+	p, b := crmPackage(t, s, "1.0.0")
+	if _, err := c.Put(p, b); err != nil {
+		t.Fatal(err)
+	}
+	u := lockOf(p)
+	kb, privB := newKey(t, "rk-b")
+	pubA := s.Priv.Public().(ed25519.PublicKey)
+	t.Cleanup(pkg.SetKeysForTest([]pkg.Key{{ID: s.KeyID, Pub: pubA}, kb}, []string{s.KeyID}))
+	if _, _, err := c.Check("crm", u); pkg.CodeOf(err) != pkg.CodeRevokedKey {
+		t.Fatalf("check with the signer revoked: %v", err)
+	}
+	// a signature over other bytes is refused and writes nothing
+	bad := pkg.Sign(pkg.PackagePrefix, append([]byte("x"), p.ManifestBytes...), "rk-b", privB)
+	if _, _, err := c.Resign("crm", u, []pkg.Signature{bad}); pkg.CodeOf(err) != pkg.CodeBadSignature {
+		t.Fatalf("resign with a bad signature: %v", err)
+	}
+	good := pkg.Sign(pkg.PackagePrefix, p.ManifestBytes, "rk-b", privB)
+	key, changed, err := c.Resign("crm", u, []pkg.Signature{good})
+	if err != nil || key != "rk-b" || !changed {
+		t.Fatalf("resign: key %q changed %v err %v", key, changed, err)
+	}
+	if _, key, err := c.Check("crm", u); err != nil || key != "rk-b" {
+		t.Fatalf("check after resign: key %q err %v", key, err)
+	}
+	if _, changed, err := c.Resign("crm", u, []pkg.Signature{good}); err != nil || changed {
+		t.Fatalf("resign again: changed %v err %v", changed, err)
+	}
+	// a tampered file: refused, nothing re-signed
+	dir := c.UnitDir("crm", u.Version, u.Tree)
+	fn := filepath.Join(dir, "unit", "models", "lead.rk")
+	os.Chmod(filepath.Dir(fn), 0o755)
+	os.Chmod(fn, 0o644)
+	os.WriteFile(fn, []byte("name: lead\n"), 0o644)
+	if _, _, err := c.Resign("crm", u, []pkg.Signature{good}); pkg.CodeOf(err) != pkg.CodeTampered {
+		t.Fatalf("resign of a tampered unit: %v", err)
 	}
 }

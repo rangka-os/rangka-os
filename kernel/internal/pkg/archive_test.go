@@ -492,6 +492,17 @@ func TestParseManifestRefusesFolderPaths(t *testing.T) {
 	}
 }
 
+// A path that is a file and also a folder of another file cannot be extracted; the manifest is refused.
+func TestParseManifestRefusesFileAsParent(t *testing.T) {
+	f := newFixture(t)
+	f.add("unit/models/a.rk", []byte("name: a\n"))
+	f.add("unit/models/a.rk/b.rk", []byte("name: b\n"))
+	_, err := pkg.ParseManifest(f.m.Bytes())
+	if e := wantCode(t, err, pkg.CodeBadEntry); e.Path != "unit/models/a.rk" {
+		t.Errorf("Path = %q", e.Path)
+	}
+}
+
 func TestReadExpectRequired(t *testing.T) {
 	f := newFixture(t)
 	b := f.pack(t)

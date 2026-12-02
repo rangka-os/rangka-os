@@ -432,6 +432,14 @@ func (p plannedDataStep) migrationStep() Step {
 	return s
 }
 
+// DataStepError is a pending data step that does not compile against the registry or the live schema: it needs an
+// operator. Database errors are not wrapped in it.
+type DataStepError struct{ Err error }
+
+func (e *DataStepError) Error() string { return e.Err.Error() }
+
+func (e *DataStepError) Unwrap() error { return e.Err }
+
 // planDataSteps compiles the pending steps of reg against live: renames first (applied to live, so the model diff
 // sees their result), then copies, checked against live after the renames (their target must be a column this
 // migration adds) and desired. It returns the renames and the copies.
@@ -442,14 +450,14 @@ func planDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *
 	}
 	for _, p := range pending {
 		if err := checkStepRegistry(reg, p.Unit, p.Step); err != nil {
-			return nil, nil, err
+			return nil, nil, &DataStepError{err}
 		}
 		if p.Step.CopyField != nil {
 			continue
 		}
 		st, err := dataStep(p.Step, live, desired, true)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", p.Unit, err)
+			return nil, nil, &DataStepError{fmt.Errorf("%s: %w", p.Unit, err)}
 		}
 		renames = append(renames, plannedDataStep{p, st})
 	}
@@ -459,7 +467,7 @@ func planDataSteps(ctx context.Context, q pg.Querier, reg *meta.Registry, live *
 		}
 		st, err := dataStep(p.Step, live, desired, false)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", p.Unit, err)
+			return nil, nil, &DataStepError{fmt.Errorf("%s: %w", p.Unit, err)}
 		}
 		copies = append(copies, plannedDataStep{p, st})
 	}
@@ -583,7 +591,10 @@ func PurgeCheck(reg *meta.Registry, unit string) ([]string, error) {
 // transaction. It refuses (PurgeCheck) unless the unit is detached and no installed model links to one of its models.
 // The backup before it is the caller's (the change-set apply); this is the primitive. Attachment blobs stay in the
 // files dir: rows of other models may share a blob, and the backup holds them.
-func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor string) ([]string, error) {
+// backup is the archive taken before the purge; the audit row names it. The purge runs installation-wide (pg.WithOrg
+// ""), whatever org the caller's context carries: row-level security would otherwise limit the row deletes to one org.
+func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor, backup string) ([]string, error) {
+	ctx = pg.WithOrg(ctx, "")
 	models, err := PurgeCheck(reg, unit)
 	if err != nil {
 		return nil, err
@@ -607,18 +618,22 @@ func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor
 		rows[t] = r.RowsAffected()
 	}
 	if err := Audit(ctx, tx, "", actor, "package.purged", unit, fmt.Sprintf("dropped %d table(s) of detached unit %s", len(dropped), unit),
-		map[string]any{"unit": unit, "version": a.Version, "models": models, "tables": dropped, "kernel_rows": rows}); err != nil {
+		map[string]any{"unit": unit, "version": a.Version, "models": models, "tables": dropped, "kernel_rows": rows, "backup": backup}); err != nil {
 		return nil, err
 	}
 	return dropped, tx.Commit(ctx)
 }
 
-// ReverseDataSteps undoes the recorded data steps of unit that a version above version introduced (since > version),
-// newest first, and forgets them in rk_package_steps, in one transaction, so a later upgrade runs them again
-// (contract 0004 §5: a package revert). reg is the registry that still has the newer version, whose manifest says
-// when each step came. A reverse that would drop a kept table (keep, KeepTables) is refused. It returns the reversed
-// step ids.
+// ReverseDataSteps undoes the recorded renames (rename_field, rename_model) of unit that a version above version
+// introduced (since > version), newest first, and forgets them in rk_package_steps, in one transaction, so a later
+// upgrade runs them again (contract 0004 §5: a package revert). copy_field steps are kept as they are, recorded: their
+// target column stays (a removed field keeps its column) and holds the copied values, and a copy never runs into an
+// existing column, so running it again would block the next upgrade. reg is the registry that has the newer version,
+// whose manifest says when each step came. A reverse that would drop a kept table (keep, KeepTables) is refused. It
+// runs installation-wide (pg.WithOrg ""): a rename_model reverse moves kernel rows of every org. It returns the
+// reversed step ids.
 func ReverseDataSteps(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, version string, keep map[string]bool) ([]string, error) {
+	ctx = pg.WithOrg(ctx, "")
 	a := reg.App[unit]
 	if a == nil || len(a.DataSteps) == 0 {
 		return nil, nil
@@ -626,6 +641,9 @@ func ReverseDataSteps(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit
 	newer := map[string]meta.DataStep{}
 	var ids []string
 	for _, s := range a.DataSteps {
+		if s.CopyField != nil {
+			continue
+		}
 		if version == "" || meta.CompareVersions(s.Since, version) > 0 {
 			newer[s.ID] = s
 			ids = append(ids, s.ID)
@@ -651,12 +669,9 @@ func ReverseDataSteps(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit
 	for _, row := range r.Rows {
 		recs = append(recs, rec{newer[row[0].(string)], row[1].(string)})
 	}
-	// migrate runs renames (by since, then id), then copies: undo copies first, then renames, each newest first
+	// migrate runs renames by since, then id: undo them newest first
 	sort.SliceStable(recs, func(i, j int) bool {
 		a, b := recs[i].step, recs[j].step
-		if (a.CopyField != nil) != (b.CopyField != nil) {
-			return a.CopyField != nil
-		}
 		if c := meta.CompareVersions(a.Since, b.Since); c != 0 {
 			return c > 0
 		}

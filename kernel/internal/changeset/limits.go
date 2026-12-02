@@ -41,6 +41,8 @@ func assistantForbiddenOp(op Op, before, after func(string) (map[string]any, boo
 	switch {
 	case p == "system.rk", p == "features.rk": // layer 2 and plan entitlements
 		return true
+	case p == LockPath: // which package versions load: planned by a person through the package service (0004 §5)
+		return true
 	case p == "config.rk":
 		return differs("plan") || differs("ai") || differs("sso") || differs("connector_auth") || // connector_auth: who sets connector secrets
 			orgForbidden(old["orgs"], nw["orgs"])

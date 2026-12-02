@@ -552,21 +552,21 @@ func TestPurgeUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// installed: refused
-	if _, err := PurgeUnit(ctx, db, pkgRegistry(t, pipelineV1, false, nil, nil), "pipeline", "owner@x"); err == nil {
+	if _, err := PurgeUnit(ctx, db, pkgRegistry(t, pipelineV1, false, nil, nil), "pipeline", "owner@x", ""); err == nil {
 		t.Fatal("purged an installed unit")
 	}
 	// detached, but a company model links to lead (the validator's uses_uninstalled_model): refused, nothing dropped
 	linked, _ := loadPkg(t, pipelineV1, true, nil, map[string]string{
 		"models/visit.rk": "name: visit\nlabel: {id: Kunjungan}\nfields:\n  - {name: lead, type: link, to: lead, label: {id: Prospek}}\n",
 	})
-	_, err := PurgeUnit(ctx, db, linked, "pipeline", "owner@x")
+	_, err := PurgeUnit(ctx, db, linked, "pipeline", "owner@x", "")
 	if err == nil || !strings.Contains(err.Error(), "visit") {
 		t.Fatalf("purge with a link to lead: %v", err)
 	}
 	if !tableExists(t, ctx, db, "r_lead") {
 		t.Fatal("a refused purge dropped r_lead")
 	}
-	dropped, err := PurgeUnit(ctx, db, pkgRegistry(t, pipelineV1, true, nil, nil), "pipeline", "owner@x")
+	dropped, err := PurgeUnit(ctx, db, pkgRegistry(t, pipelineV1, true, nil, nil), "pipeline", "owner@x", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestPurgeUnitRefusesSharedModel(t *testing.T) {
 	if KeepTables(reg)["r_lead"] {
 		t.Error("KeepTables lists r_lead, an installed model's table")
 	}
-	_, err := PurgeUnit(ctx, db, reg, "pipeline", "owner@x")
+	_, err := PurgeUnit(ctx, db, reg, "pipeline", "owner@x", "")
 	if !errors.Is(err, ErrPurgeRefused) || !strings.Contains(err.Error(), "lead") {
 		t.Fatalf("purge of a unit sharing lead: %v", err)
 	}

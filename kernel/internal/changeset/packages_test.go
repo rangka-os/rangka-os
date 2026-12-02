@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,8 @@ const stageSelect = "  - name: stage\n    type: select\n    label: {id: Tahap}\n
 // pipelineFiles returns the source of a pipeline version used by these tests:
 //   - 1.0.0: lead, deal (title, amount currency, value data, stage select), activity;
 //   - 1.1.0: value becomes a select (no DDL) and deal gains source (a new column);
-//   - 2.0.0: amount is renamed to total by a data step and stage becomes data.
+//   - 2.0.0: data steps rename amount to total and activity to task, and copy stage into the new stage_name; stage
+//     becomes data.
 func pipelineFiles(version string) map[string]string {
 	mod := func(extra string) string {
 		return "name: pipeline\nversion: " + version + "\ntitle: {id: Pipa, en: Pipeline}\nrequires: {rangka: '>=0.4'}\n" + extra
@@ -49,8 +51,14 @@ func pipelineFiles(version string) map[string]string {
 		files["models/deal.rk"] = head + "  - {name: amount, type: currency, label: {id: Jumlah}}\n  - {name: value, type: data, label: {id: Nilai}}\n" + stageSelect
 	case "2.0.0":
 		files["models/deal.rk"] = head + "  - {name: total, type: currency, label: {id: Jumlah}}\n" + valueSelect +
-			"  - {name: source, type: data, label: {id: Sumber}}\n  - {name: stage, type: data, label: {id: Tahap}}\n"
-		files["data_steps.rk"] = "data_steps:\n  - {id: deal-amount-total, since: 2.0.0, rename_field: {model: deal, from: amount, to: total}}\n"
+			"  - {name: source, type: data, label: {id: Sumber}}\n  - {name: stage, type: data, label: {id: Tahap}}\n" +
+			"  - {name: stage_name, type: data, label: {id: Nama tahap}}\n"
+		delete(files, "models/activity.rk")
+		files["models/task.rk"] = strings.Replace(activity, "name: activity", "name: task", 1)
+		files["data_steps.rk"] = "data_steps:\n" +
+			"  - {id: deal-amount-total, since: 2.0.0, rename_field: {model: deal, from: amount, to: total}}\n" +
+			"  - {id: activity-task, since: 2.0.0, rename_model: {from: activity, to: task}}\n" +
+			"  - {id: deal-stage-name, since: 2.0.0, copy_field: {model: deal, from: stage, to: stage_name}}\n"
 	default: // 1.1.0 and the variants below
 		files["models/deal.rk"] = head + "  - {name: amount, type: currency, label: {id: Jumlah}}\n" + valueSelect +
 			"  - {name: source, type: data, label: {id: Sumber}}\n" + stageSelect
@@ -85,8 +93,39 @@ var owner = Actor{ID: "pemilik@toko.id", Org: "o1", Roles: []string{"owner"}, Hu
 // cache holding pipeline 1.0.0, 1.1.0 and 2.0.0, a test database migrated to it, and a Service over them.
 func newPkgEnv(t *testing.T, dir bool, siteFiles map[string]string) *pkgEnv {
 	t.Helper()
+	return newPkgEnvAt(t, testdb.New(t), dir, siteFiles)
+}
+
+// ownerURL is a fresh database owned by, and connected as, a NOSUPERUSER NOBYPASSRLS role: row-level security binds
+// every query, as on a hosted install (contract 0010 §4).
+func ownerURL(t *testing.T) string {
+	t.Helper()
 	ctx := context.Background()
-	db, err := pg.NewPool(ctx, testdb.New(t), 4)
+	admin, err := pg.NewPool(ctx, os.Getenv("RANGKA_TEST_DATABASE_URL"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	role := "rk_owner_" + strings.ToLower(store.RandomName(8))
+	if _, err := admin.Exec(ctx, "create role "+role+" login nosuperuser nobypassrls"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Exec(context.Background(), "drop role if exists "+role) })
+	u, err := url.Parse(testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "alter database "+pg.QuoteIdent(strings.TrimPrefix(u.Path, "/"))+" owner to "+role); err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.User(role)
+	return u.String()
+}
+
+func newPkgEnvAt(t *testing.T, dbURL string, dir bool, siteFiles map[string]string) *pkgEnv {
+	t.Helper()
+	ctx := context.Background()
+	db, err := pg.NewPool(ctx, dbURL, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +337,17 @@ func (e *pkgEnv) apply(cs *ChangeSet) {
 	e.approve(cs)
 	if _, err := e.svc.Apply(e.ctx, owner, cs.ID); err != nil {
 		e.t.Fatalf("apply: %v", err)
+	}
+}
+
+var operator = Actor{ID: "operator", Kind: "operator"}
+
+// applyPurge approves a purge change set as the org owner and applies it as the operator (the CLI's path).
+func (e *pkgEnv) applyPurge(cs *ChangeSet) {
+	e.t.Helper()
+	e.approve(cs)
+	if _, err := e.svc.ApplyPurge(e.ctx, operator, cs.ID); err != nil {
+		e.t.Fatalf("apply purge: %v", err)
 	}
 }
 
@@ -601,7 +651,7 @@ func TestRevertReversesDataSteps(t *testing.T) {
 	if len(r.Rows) != 1 || fmt.Sprint(r.Rows[0][0]) != "1500" {
 		t.Fatalf("amount after revert: %v", r.Rows)
 	}
-	n, err := e.db.Query(e.ctx, "select count(*) from rk_package_steps where unit = 'pipeline'")
+	n, err := e.db.Query(e.ctx, "select count(*) from rk_package_steps where unit = 'pipeline' and step_id <> 'deal-stage-name'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +726,10 @@ func TestUninstallBlockedByCompanyModel(t *testing.T) {
 // detachedEnv is a site whose pipeline was installed (its tables exist, lead has a row) and is now detached, with a
 // dormant overlay and a soft-deleted twin of r_lead.
 func detachedEnv(t *testing.T) *pkgEnv {
-	e := newPkgEnv(t, false, nil)
+	return detach(t, newPkgEnv(t, false, nil))
+}
+
+func detach(t *testing.T, e *pkgEnv) *pkgEnv {
 	e.exec("insert into r_lead (org_id, name, title) values ('o1', 'L-1', 'a')")
 	e.exec("create table _del_20261101_r_lead (org_id text, name text)")
 	e.exec("create table r_leader (org_id text, name text)")
@@ -719,7 +772,7 @@ func TestPurgeDropsOnlyDetached(t *testing.T) {
 	if _, err := e.svc.Approve(e.ctx, owner, cs.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Apply(e.ctx, owner, cs.ID); err != nil {
+	if _, err := e.svc.ApplyPurge(e.ctx, operator, cs.ID); err != nil {
 		t.Fatal(err)
 	}
 	after := e.tables()
@@ -742,6 +795,13 @@ func TestPurgeDropsOnlyDetached(t *testing.T) {
 	if r.Rows[0][0].(int64) != 1 {
 		t.Fatal("no package.purged audit row")
 	}
+	b, err := e.db.Query(e.ctx, "select data->>'backup' from rk_audit where kind = 'package.purged'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(fmt.Sprint(b.Rows[0][0]), "rangka-all-1-purge.tar.gz") {
+		t.Fatalf("audit backup: %v", b.Rows)
+	}
 	a, err := e.db.Query(e.ctx, "select count(*) from rk_attachments where model = 'lead'")
 	if err != nil {
 		t.Fatal(err)
@@ -762,7 +822,7 @@ func TestPurgeBackupFailsDropsNothing(t *testing.T) {
 	e.backupErr = errors.New("disk full")
 	cs := e.purgeCS()
 	e.approve(cs)
-	if _, err := e.svc.Apply(e.ctx, owner, cs.ID); err == nil {
+	if _, err := e.svc.ApplyPurge(e.ctx, operator, cs.ID); err == nil {
 		t.Fatal("apply succeeded without a backup")
 	}
 	if !e.tableExists("r_lead") || !strings.Contains(e.read("rangka.lock"), "detached:") {
@@ -782,7 +842,7 @@ func TestPurgeRefusedWhenLinked(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.cur.Store(reg)
-	_, err = e.svc.Apply(e.ctx, owner, cs.ID)
+	_, err = e.svc.ApplyPurge(e.ctx, operator, cs.ID)
 	ce := wantCode(t, err, 409, "uses_uninstalled_model")
 	if !strings.Contains(fmt.Sprint(ce.Detail), "x_visit.lead") {
 		t.Errorf("detail: %+v", ce.Detail)
@@ -795,7 +855,7 @@ func TestPurgeRefusedWhenLinked(t *testing.T) {
 func TestPurgeIrreversible(t *testing.T) {
 	e := detachedEnv(t)
 	cs := e.purgeCS()
-	e.apply(cs)
+	e.applyPurge(cs)
 	_, err := e.svc.Revert(e.ctx, owner, cs.ID)
 	ce := wantCode(t, err, 409, "purge_irreversible")
 	if !strings.Contains(ce.Msg, "rangka-all-1-purge.tar.gz") {
@@ -803,35 +863,207 @@ func TestPurgeIrreversible(t *testing.T) {
 	}
 }
 
-func TestPurgeRequestOnly(t *testing.T) {
+// Owner decision, 2 Dec 2026: an org owner approves a purge; only an operator applies it, from the CLI.
+func TestPurgeApplyNeedsOperator(t *testing.T) {
 	e := detachedEnv(t)
-	e.svc.RequestOnly = true
+	cs := e.purgeCS()
+	got := e.mustPreview(cs)
+	if len(got.ApprovableBy) != 1 || got.ApprovableBy[0] != "owner" {
+		t.Fatalf("approvable by %v", got.ApprovableBy)
+	}
+	if _, err := e.svc.Approve(e.ctx, owner, cs.ID, ""); err != nil {
+		t.Fatalf("the org owner cannot approve: %v", err)
+	}
+	for _, ro := range []bool{false, true} {
+		e.svc.RequestOnly = ro
+		_, err := e.svc.Apply(e.ctx, owner, cs.ID)
+		wantCode(t, err, 409, "purge_needs_operator")
+	}
+	_, err := e.svc.ApplyPurge(e.ctx, owner, cs.ID)
+	wantCode(t, err, 403, "purge_needs_operator")
+	if !e.tableExists("r_lead") || e.backups != 0 {
+		t.Fatal("a refused purge touched something")
+	}
+	// the operator applies it, and an ordinary change set is not the operator's to apply
+	if _, err := e.svc.ApplyPurge(e.ctx, operator, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.tableExists("r_lead") {
+		t.Fatal("not purged")
+	}
+	ov := e.propose("Label", op("create", "custom/x.rk", "model: x\n", ""))
+	_, err = e.svc.ApplyPurge(e.ctx, operator, ov.ID)
+	wantCode(t, err, 409, "bad_status")
+}
+
+// Review fix 1: the purge deletes kernel rows of every org, whatever org the caller's context carries, on a role that
+// row-level security binds.
+func TestPurgeAllOrgsUnderRLS(t *testing.T) {
+	e := detach(t, newPkgEnvAt(t, ownerURL(t), false, nil))
+	for _, org := range []string{"o1", "o2"} {
+		e.exec(`insert into rk_portal_links (id, org_id, page, model, record, token_hash, expires_at, created_by)
+			values ($1, $2, 'p', 'lead', 'L-1', $3, now() + interval '1 day', 'x')`, "pl_"+org, org, []byte(org))
+	}
 	cs := e.purgeCS()
 	e.approve(cs)
-	_, err := e.svc.Apply(e.ctx, owner, cs.ID)
-	wantCode(t, err, 409, "purge_needs_operator")
-	if !e.tableExists("r_lead") || e.backups != 0 {
-		t.Fatal("request-only purge touched something")
+	if _, err := e.svc.ApplyPurge(pg.WithOrg(e.ctx, "o1"), operator, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.db.Query(e.ctx, "select count(*) from rk_portal_links where model = 'lead'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.Rows[0][0].(int64); n != 0 {
+		t.Fatalf("%d portal link rows of lead are left", n)
 	}
 }
 
-func TestPurgeNeedsSiteOwner(t *testing.T) {
-	e := detachedEnv(t)
-	e.svc.SiteOwner = func(a Actor) bool { return a.Org == "induk" }
-	cs := e.purgeCS()
-	e.mustPreview(cs)
-	_, err := e.svc.Approve(e.ctx, owner, cs.ID, "")
-	wantCode(t, err, 403, "site_owner_required")
-	e.forceApproved(cs)
-	_, err = e.svc.Apply(e.ctx, owner, cs.ID)
-	wantCode(t, err, 403, "site_owner_required")
-	if !e.tableExists("r_lead") {
-		t.Fatal("dropped")
+// Review fix 1: a revert's rename_model reverse moves the kernel rows of every org back.
+func TestRevertAllOrgsUnderRLS(t *testing.T) {
+	e := newPkgEnvAt(t, ownerURL(t), false, nil)
+	for _, org := range []string{"o1", "o2"} { // rk_portal_links is the model-keyed kernel table row-level security binds
+		e.exec(`insert into rk_portal_links (id, org_id, page, model, record, token_hash, expires_at, created_by)
+			values ($1, $2, 'p', 'activity', 'A-1', $3, now() + interval '1 day', 'x')`, "pl_"+org, org, []byte(org))
 	}
-	// the installation owner may
-	e.svc.SiteOwner = func(Actor) bool { return true }
-	if _, err := e.svc.Apply(e.ctx, owner, cs.ID); err != nil {
+	cs := e.upgrade("2.0.0", "^2.0")
+	e.apply(cs)
+	if n := e.scalar("select count(*) from rk_portal_links where model = 'task'").(int64); n != 2 {
+		t.Fatalf("%d of 2 portal link rows moved to task on upgrade", n)
+	}
+	if _, err := e.svc.Revert(pg.WithOrg(e.ctx, "o1"), owner, cs.ID); err != nil {
 		t.Fatal(err)
+	}
+	if n := e.scalar("select count(*) from rk_portal_links where model = 'activity'").(int64); n != 2 {
+		t.Fatalf("%d of 2 portal link rows moved back to activity", n)
+	}
+}
+
+// Review fix 2: a revert keeps copy_field steps (their target column and values stay) and the upgrade can run again.
+func TestRevertKeepsCopies(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	e.exec("insert into r_deal (org_id, name, title, stage) values ('o1', 'D-1', 'Toko Maju', 'menang')")
+	cs := e.upgrade("2.0.0", "^2.0")
+	e.apply(cs)
+	if _, err := e.svc.Revert(e.ctx, owner, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.scalar("select stage_name from r_deal where name = 'D-1'"); fmt.Sprint(v) != "menang" {
+		t.Fatalf("stage_name after revert: %v", v)
+	}
+	if v := e.scalar("select string_agg(step_id, ',') from rk_package_steps"); fmt.Sprint(v) != "deal-stage-name" {
+		t.Fatalf("recorded steps after revert: %v", v)
+	}
+	again := e.upgrade("2.0.0", "^2.0")
+	e.apply(again)
+	if v := e.cur.Load().App["pipeline"].Version; v != "2.0.0" {
+		t.Fatalf("re-upgrade: %s", v)
+	}
+}
+
+// Review fix 3: an apply whose reload fails after the migration ran puts the data steps back with the files.
+func TestFailedApplyUndoesDataSteps(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	lock0 := e.read("rangka.lock")
+	fail := true
+	e.svc.Reload = func(ctx context.Context) error {
+		err := e.reload(ctx)
+		if err == nil && fail {
+			fail = false
+			return errors.New("seeding failed")
+		}
+		return err
+	}
+	cs := e.upgrade("2.0.0", "^2.0")
+	e.approve(cs)
+	_, err := e.svc.Apply(e.ctx, owner, cs.ID)
+	wantCode(t, err, 500, "apply_failed")
+	if e.read("rangka.lock") != lock0 {
+		t.Fatal("lock not restored")
+	}
+	if !e.columnExists("r_deal", "amount") || e.columnExists("r_deal", "total") || !e.tableExists("r_activity") {
+		t.Fatal("the renames were not undone")
+	}
+	if v := e.scalar("select count(*) from rk_package_steps where step_id <> 'deal-stage-name'"); v.(int64) != 0 {
+		t.Fatalf("%v rename rows left", v)
+	}
+}
+
+// Review fix 3: a revert whose file write fails restores the files and reloads, which runs the undone steps again.
+func TestRevertWriteFailsRestores(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	cs := e.upgrade("2.0.0", "^2.0")
+	e.apply(cs)
+	if err := os.Chmod(e.site, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(e.site, 0o755) })
+	_, err := e.svc.Revert(e.ctx, owner, cs.ID)
+	wantCode(t, err, 500, "revert_failed")
+	os.Chmod(e.site, 0o755)
+	if !strings.Contains(e.read("rangka.lock"), "version: 2.0.0") {
+		t.Fatal("the lock changed")
+	}
+	if !e.columnExists("r_deal", "total") || !e.tableExists("r_task") {
+		t.Fatal("the database does not match the 2.0.0 files again")
+	}
+}
+
+// Review fix 4: the assistant cannot propose a raw lock op.
+func TestAssistantLockForbidden(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	ai := owner
+	ai.Assistant, ai.Kind = true, "ai"
+	_, err := e.svc.Propose(e.ctx, ai, map[string]any{"title": "Perbarui pipeline", "ops": []any{e.lockOp(e.lock(map[string]string{"pipeline": "1.1.0"}, nil))}})
+	wantCode(t, err, 403, "ai_forbidden_path")
+}
+
+// Review minor 5: the kernel-dependent checks judge only change sets that touch the lock.
+func TestKernelChecksOnlyForLockChanges(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	e.svc.KernelVersion = "0.3.0" // the locked pipeline wants >=0.4
+	ov := e.propose("Label", op("create", "custom/deal.rk", "model: deal\nlabels: {title: {id: Judul peluang}}\n", ""))
+	got, err := e.svc.Validate(e.ctx, owner, ov.ID)
+	if err != nil || got.Status != "validated" {
+		t.Fatalf("an overlay change is blocked: %v %+v", err, got.Validation)
+	}
+	up, err := e.svc.Validate(e.ctx, owner, e.upgrade("1.1.0", "").ID)
+	if err != nil || !hasItem(up.Validation.Errors, "rangka.lock", "", "kernel_too_old") {
+		t.Fatalf("upgrade: %v %+v", err, up.Validation)
+	}
+}
+
+// Review minor 9: a raw lock op may not drop an installed unit without detaching it.
+func TestLockDropsInstalledUnitRefused(t *testing.T) {
+	e := newPkgEnv(t, false, nil)
+	cs := e.propose("Hapus paket", e.lockOp(e.lock(nil, nil)), op("replace", "config.rk", pkgCfg, ""))
+	got, err := e.svc.Validate(e.ctx, owner, cs.ID)
+	if err != nil || got.Status != "invalid" || !hasItem(got.Validation.Errors, "rangka.lock", "units/pipeline", "bad_lock") {
+		t.Fatalf("%v %+v", err, got.Validation)
+	}
+}
+
+func (e *pkgEnv) scalar(sql string) any {
+	e.t.Helper()
+	r, err := e.db.Query(e.ctx, sql)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r.Rows[0][0]
+}
+
+func (e *pkgEnv) columnExists(table, col string) bool {
+	return e.scalar(fmt.Sprintf(`select count(*) from information_schema.columns where table_schema = current_schema()
+		and table_name = '%s' and column_name = '%s'`, table, col)).(int64) == 1
+}
+
+// Review minor 6: an error the live site has once excuses one occurrence, not two.
+func TestConflictsCount(t *testing.T) {
+	it := meta.Item{Level: "error", File: "custom/deal.rk", Where: "labels/amount", Code: "unknown_field"}
+	if got := conflicts([]meta.Item{it}, []meta.Item{it, it}, nil, nil); len(got) != 1 {
+		t.Fatalf("conflicts: %+v", got)
+	}
+	if got := conflicts([]meta.Item{it}, []meta.Item{it}, nil, nil); len(got) != 0 {
+		t.Fatalf("conflicts: %+v", got)
 	}
 }
 

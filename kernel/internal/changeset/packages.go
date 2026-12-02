@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -180,23 +181,33 @@ func siteFile(p string) bool {
 
 type itemKey struct{ file, where, code string }
 
+// errorCounts counts the error items by (file, where, code).
+func errorCounts(items []meta.Item) map[itemKey]int {
+	out := map[itemKey]int{}
+	for _, it := range items {
+		if it.Level == "error" {
+			out[itemKey{it.File, it.Where, it.Code}]++
+		}
+	}
+	return out
+}
+
 // conflicts returns the after-report's site-file errors whose (file, where, code) is not in the live report, each
 // with the unit and from→to of the package change it comes from: the model's unit when the file names one, else the
 // only changed unit.
 func conflicts(live, after []meta.Item, units []UnitChange, unitOf func(model string) string) []meta.Item {
-	seen := map[itemKey]bool{}
-	for _, it := range live {
-		if it.Level == "error" {
-			seen[itemKey{it.File, it.Where, it.Code}] = true
-		}
-	}
+	seen := errorCounts(live) // an item the live site has twice excuses two in the after-report, not more
 	byName := map[string]UnitChange{}
 	for _, u := range units {
 		byName[u.Name] = u
 	}
 	out := []meta.Item{}
 	for _, it := range after {
-		if it.Level != "error" || !siteFile(it.File) || seen[itemKey{it.File, it.Where, it.Code}] {
+		if it.Level != "error" || !siteFile(it.File) {
+			continue
+		}
+		if k := (itemKey{it.File, it.Where, it.Code}); seen[k] > 0 {
+			seen[k]--
 			continue
 		}
 		var u *UnitChange
@@ -312,6 +323,30 @@ func (s *Service) packageItems(units []meta.PackageUnit) []meta.Item {
 		if ok, err := pkg.KernelFits(s.KernelVersion, u.Rangka); err != nil || !ok {
 			out = append(out, meta.Item{Level: "error", File: LockPath, Pos: "1:1", Where: "units/" + u.Name, Code: "kernel_too_old",
 				Message: fmt.Sprintf("Paket %s %s butuh kernel Rangka %s; kernel ini %s. Perbarui kernel dulu.", u.Name, u.Version, u.Rangka, s.KernelVersion)})
+		}
+	}
+	return out
+}
+
+// lockItems refuses (bad_lock) a lock change that drops an installed unit without detaching it: its tables would be
+// left with no unit that keeps them, and the next migrate soft-deletes them. Uninstall moves a unit to detached; only
+// purge removes a detached one.
+func (s *Service) lockItems(site string) []meta.Item {
+	before, err := parseLock(readLockAt(s.SiteDir))
+	if err != nil {
+		return nil
+	}
+	after, err := parseLock(readLockAt(site))
+	if err != nil {
+		return nil // loadPackages reports an unreadable lock
+	}
+	var out []meta.Item
+	for _, n := range sortedKeysLock(before.Units) {
+		_, u := after.Units[n]
+		_, d := after.Detached[n]
+		if !u && !d {
+			out = append(out, meta.Item{Level: "error", File: LockPath, Pos: "1:1", Where: "units/" + n, Code: "bad_lock",
+				Message: "Paket " + n + " dihapus dari rangka.lock tanpa dilepas. Lepas paketnya dulu (datanya disimpan), lalu hapus datanya bila perlu."})
 		}
 	}
 	return out
@@ -500,24 +535,14 @@ func (s *Service) plannedSteps(ctx context.Context, reg *meta.Registry, live *st
 	return append(append([]store.Step{}, data...), steps...), notes, nil
 }
 
-// siteOwner reports whether a may decide an installation-wide step (a purge).
-func (s *Service) siteOwner(a Actor) bool {
-	if s.SiteOwner != nil {
-		return s.SiteOwner(a)
-	}
-	return hasRole(a, "owner")
-}
+// errPurgeNeedsOperator is Apply's answer to a purge change set in every mode (owner decision, 2 Dec 2026): an org
+// owner approves it in the Console; an operator applies it from the CLI (Service.ApplyPurge).
+var errPurgeNeedsOperator = &Error{409, "purge_needs_operator", "Hapus data paket sudah bisa disetujui pemilik, tetapi hanya operator yang menerapkannya: " +
+	"jalankan `rangka purge --changeset <id>` di server. Console dan API tidak menghapus tabel.", nil}
 
-// purgeGate refuses a purge apply before anything is touched: request-only kernels (purge_needs_operator), an actor
-// who does not own the installation, and a unit that is not detached or that an installed model links to
-// (uses_uninstalled_model, with the links).
-func (s *Service) purgeGate(a Actor, units []string) error {
-	if s.RequestOnly {
-		return &Error{409, "purge_needs_operator", "Hapus data paket tidak bisa dijalankan di kernel request-only. Operator menjalankan `rangka purge --changeset <id>` setelah pemilik menyetujuinya.", nil}
-	}
-	if !s.siteOwner(a) {
-		return &Error{403, "site_owner_required", "Hapus data paket menghapus tabel untuk seluruh instalasi; hanya pemilik instalasi yang bisa menerapkannya.", nil}
-	}
+// purgeGate refuses a purge apply before anything is backed up or dropped: a unit that is not detached, shares a
+// model with the installed site, or that an installed model links to (uses_uninstalled_model, with the links).
+func (s *Service) purgeGate(units []string) error {
 	if s.Reg == nil || s.Reg() == nil {
 		return nil
 	}
@@ -542,8 +567,10 @@ func purgeRefused(unit string, err error) error {
 }
 
 // purge takes the verified whole-installation backup, then drops each unit's tables (store.PurgeUnit: tables, kernel
-// rows and the audit row in one transaction per unit). A failed backup drops nothing.
+// rows and the audit row naming the backup, in one transaction per unit). A failed backup drops nothing. Everything
+// runs installation-wide (pg.WithOrg ""), never limited to the caller's org.
 func (s *Service) purge(ctx context.Context, cs *ChangeSet, a Actor, units []string) (string, error) {
+	ctx = pg.WithOrg(ctx, "")
 	if s.Backup == nil {
 		return "", &Error{409, "purge_needs_operator", "Kernel ini tidak bisa membuat cadangan sebelum menghapus data paket; operator menjalankan purge.", nil}
 	}
@@ -552,7 +579,7 @@ func (s *Service) purge(ctx context.Context, cs *ChangeSet, a Actor, units []str
 		return "", &Error{500, "backup_failed", "Cadangan sebelum hapus data gagal, jadi tidak ada yang dihapus: " + err.Error(), nil}
 	}
 	for _, u := range units {
-		if _, err := store.PurgeUnit(ctx, s.DB, s.Reg(), u, a.ID); err != nil {
+		if _, err := store.PurgeUnit(ctx, s.DB, s.Reg(), u, a.ID, path); err != nil {
 			if errors.Is(err, store.ErrPurgeRefused) {
 				return path, purgeRefused(u, err)
 			}
@@ -562,12 +589,15 @@ func (s *Service) purge(ctx context.Context, cs *ChangeSet, a Actor, units []str
 	return path, nil
 }
 
-// reverseDataSteps undoes, before a revert writes the older lock, the data steps the newer versions applied: for each
-// unit the restored lock pins at a lower version (store.ReverseDataSteps).
-func (s *Service) reverseDataSteps(ctx context.Context, current, restored []byte) error {
-	if s.DB == nil || s.Reg == nil || s.Reg() == nil {
+// reverseDataSteps undoes the renames the newer versions applied, for each unit the restored lock pins at a lower
+// version (store.ReverseDataSteps; copies stay). reg is the registry that has the newer versions: the live one before a
+// revert writes the older lock, the change set's after-registry when a failed apply goes back. It runs
+// installation-wide (pg.WithOrg "").
+func (s *Service) reverseDataSteps(ctx context.Context, reg *meta.Registry, current, restored []byte) error {
+	if s.DB == nil || reg == nil {
 		return nil
 	}
+	ctx = pg.WithOrg(ctx, "")
 	cur, err := parseLock(current)
 	if err != nil {
 		return nil
@@ -576,7 +606,6 @@ func (s *Service) reverseDataSteps(ctx context.Context, current, restored []byte
 	if err != nil {
 		return nil
 	}
-	reg := s.Reg()
 	for _, n := range sortedKeysLock(cur.Units) {
 		old, ok := back.Units[n]
 		if !ok || meta.CompareVersions(old.Version, cur.Units[n].Version) >= 0 {
@@ -658,18 +687,29 @@ func (s *Service) checkRevert(ctx context.Context, previous, current map[string]
 	}
 	c := conflicts(liveItems, v.Errors, nil, nil)
 	// a new error on any other file (a unit, the lock) refuses the revert as well
-	known := map[itemKey]bool{}
-	for _, it := range liveItems {
-		known[itemKey{it.File, it.Where, it.Code}] = true
-	}
+	known := errorCounts(liveItems)
 	for _, it := range v.Errors {
-		if !siteFile(it.File) && !known[itemKey{it.File, it.Where, it.Code}] {
-			c = append(c, it)
+		if siteFile(it.File) {
+			continue
 		}
+		if k := (itemKey{it.File, it.Where, it.Code}); known[k] > 0 {
+			known[k]--
+			continue
+		}
+		c = append(c, it)
 	}
 	if len(c) > 0 {
 		return &Error{422, "revert_conflicts", fmt.Sprintf("Versi paket sebelumnya tidak cocok lagi dengan %d baris di berkas usaha (mis. %s %s: %s). "+
 			"Ubah berkas itu dulu, lalu kembalikan lagi.", len(c), c[0].File, c[0].Where, c[0].Message), map[string]any{"conflicts": c}}
 	}
-	return s.reverseDataSteps(ctx, textBytes(current[LockPath]), textBytes(previous[LockPath]))
+	return s.reverseDataSteps(ctx, s.Reg(), textBytes(current[LockPath]), textBytes(previous[LockPath]))
+}
+
+// undoDataSteps is a failed apply's way back for the database: after the files are restored, the renames the new
+// lock's versions ran are reversed with the change set's after-registry (which knows them).
+func (s *Service) undoDataSteps(ctx context.Context, ops []Op, after *meta.Registry, files, prev map[string]*string) {
+	if !touchesLock(ops) {
+		return
+	}
+	s.reverseDataSteps(ctx, after, textBytes(files[LockPath]), textBytes(prev[LockPath]))
 }

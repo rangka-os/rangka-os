@@ -190,7 +190,8 @@ type Service struct {
 	// Backup writes a verified archive of the whole installation and returns its path; a purge takes one before it
 	// drops anything (contract 0004 §7). Nil = purge is refused.
 	Backup func(ctx context.Context) (string, error)
-	// RequestOnly is a kernel run with --request-only (contract 0040): purge apply needs an operator.
+	// RequestOnly is a kernel run with --request-only (contract 0040 §1). Purge apply needs an operator in every mode
+	// (ApplyPurge); package planning reads it (contract 0004 §11).
 	RequestOnly bool
 	// KernelVersion is this kernel's version, checked against each package's rangka range (kernel_too_old); "" or
 	// "dev" meets every range.
@@ -198,10 +199,7 @@ type Service struct {
 	// Hooks reports whether this kernel registers a hook (engine.Hooks), checked against each package's manifest
 	// hooks (hook_unavailable). Nil = no check.
 	Hooks func(name string) bool
-	// SiteOwner reports whether the actor owns the whole installation, not only an org: a purge drops tables of every
-	// org (contract 0004 §7). Nil = the owner role decides, as for every other site-level file (contract 0010).
-	SiteOwner func(a Actor) bool
-	mu        sync.Mutex
+	mu    sync.Mutex
 }
 
 func (s *Service) now() string {
@@ -624,6 +622,20 @@ func str(v any) string {
 		return ""
 	}
 	return fmt.Sprint(v)
+}
+
+// getByID loads a change set of any org (the operator's purge apply).
+func (s *Service) getByID(ctx context.Context, id string) (*ChangeSet, error) {
+	res, err := s.DB.Query(ctx, "select * from rk_changesets where id = $1", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, &Error{404, "not_found", "change set " + id + " not found", nil}
+	}
+	cs := fromRow(res.Maps()[0])
+	cs.ApprovableBy = s.ApprovableBy(cs)
+	return cs, nil
 }
 
 // Get loads a change set.

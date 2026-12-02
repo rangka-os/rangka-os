@@ -706,6 +706,40 @@
           }
         }
       }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Package trust and catalogue for this site (contract 0004 §1). Layer 2: high risk, owner-approved. keys adds trusted public keys for a private catalogue; index overrides the official index URL.",
+      "properties": {
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "pub"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pub": {
+                "type": "string",
+                "minLength": 1,
+                "description": "ed25519 public key, base64"
+              }
+            }
+          }
+        },
+        "index": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "https URL of index.json"
+        }
+      }
     }
   },
   "$defs": {

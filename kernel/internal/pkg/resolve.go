@@ -171,7 +171,7 @@ func choose(idx *Index, cur *Lock, name string, needs []need, kernel string) (pi
 		if v.Yanked {
 			continue
 		}
-		if best == nil || meta.CompareVersions(v.Version, best.Version) > 0 {
+		if best == nil || compareVersions(v.Version, best.Version) > 0 {
 			best = v
 		}
 	}
@@ -196,6 +196,8 @@ func fits(version, rng string) bool {
 var (
 	plainVersionRe = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)$`)
 	rangeBaseRe    = regexp.MustCompile(`^([0-9]+)\.([0-9]+)(?:\.([0-9]+))?$`)
+	// exactRe is a full semver version: x.y.z, an optional -pre-release, an optional +build.
+	exactRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 )
 
 // CheckRange refuses a range MatchRange does not understand.
@@ -211,11 +213,13 @@ func CheckRange(rng string) error {
 //   - ^x.y[.z]: the same major, at least x.y.z (major 0 is not special, as in meta.Satisfies);
 //   - >=x.y[.z]: at least x.y.z.
 //
-// A pre-release or unreadable version never meets ^ or >=; it is only picked when pinned exactly.
+// A pre-release or unreadable version never meets ^ or >=; it is only picked when pinned exactly. Build metadata
+// (1.0.0+b1) is not a pre-release: it is ignored, as in semver, both here and when ordering versions.
 func MatchRange(version, rng string) (bool, error) {
 	r := strings.TrimSpace(rng)
-	if exact := strings.TrimPrefix(r, "="); versionRe.MatchString(exact) && !strings.HasPrefix(exact, "=") {
-		return version == exact, nil
+	version = stripBuild(version)
+	if exact := strings.TrimPrefix(r, "="); exactRe.MatchString(exact) {
+		return version == stripBuild(exact), nil
 	}
 	var op string
 	switch {
@@ -248,6 +252,19 @@ func MatchRange(version, rng string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// stripBuild drops semver build metadata: 1.0.0+b1 → 1.0.0, 1.0.0-beta+b1 → 1.0.0-beta.
+func stripBuild(v string) string {
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		return v[:i]
+	}
+	return v
+}
+
+// compareVersions is meta.CompareVersions with build metadata ignored.
+func compareVersions(a, b string) int {
+	return meta.CompareVersions(stripBuild(a), stripBuild(b))
 }
 
 // KernelFits reports whether the kernel version meets a unit's rangka range ("" = any). Kernel "dev" (and "", a

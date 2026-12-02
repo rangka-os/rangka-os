@@ -102,10 +102,16 @@ func unitOf(p *Package) LockUnit {
 
 // Put stores a verified package: the unit is extracted into a temp folder beside its target, verified against
 // the manifest, made read-only and renamed into place; the archive is stored next to it. archive must be the
-// bytes p was read from. A unit already complete with p's manifest and signatures is left alone (nothing is
-// written). A unit whose files are intact but whose rkpkg/ differs (p is a re-signed archive of the same tree) gets
-// p's manifest and signatures. A broken one (an extract that never finished, or a tampered file) is quarantined and
-// replaced by the verified copy. A failure leaves no partial unit.
+// bytes p was read from.
+//
+//   - A unit already complete with p's manifest and signatures is left alone (nothing is written).
+//   - A unit whose manifest is byte-equal to p's and whose files are intact, but whose signatures differ (p is a
+//     re-signed archive, key rotation), gets p's signatures.json in one rename; it is not quarantined.
+//   - A unit holding another validly signed manifest for the same tree is package_mismatch: locks pin the manifest.
+//   - A broken one (an extract that never finished, a tampered file, a manifest that no longer verifies) is
+//     quarantined and replaced by the verified copy.
+//
+// A failure leaves no partial unit.
 func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	m := p.Manifest
 	if m == nil {

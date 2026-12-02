@@ -26,6 +26,9 @@ import (
 // DefaultIndexURL is the official index: a rolling GitHub Release named "index" in rangka-os/rangka-apps (§2).
 const DefaultIndexURL = "https://github.com/rangka-os/rangka-apps/releases/download/index/index.json"
 
+// officialIndexURL is the index the bundled index belongs to; tests point it at a local server.
+var officialIndexURL = DefaultIndexURL
+
 // Download caps (§2, §8): enforced while reading, so a hostile server cannot make the kernel buffer more.
 const (
 	MaxIndex     = 4 << 20
@@ -87,7 +90,8 @@ func ParseIndex(body, sig []byte, extra []Key) (*Index, error) {
 	return &idx, nil
 }
 
-// check refuses an index entry whose fields could not be used safely (names and versions become paths).
+// check refuses an index entry whose fields could not be used safely (names and versions become paths), and drops
+// (with a log line) a version whose rangka or requires range this kernel does not understand.
 func (idx *Index) check() error {
 	if idx.Serial < 1 {
 		return errf(CodeTampered, "index.json", "serial indeks harus bilangan positif")
@@ -97,20 +101,37 @@ func (idx *Index) check() error {
 			return errf(CodeTampered, "index.json", "unit indeks tidak sah: %q (%q)", name, u.Kind)
 		}
 		seen := map[string]bool{}
+		kept := u.Versions[:0:0]
 		for _, v := range u.Versions {
 			if !versionRe.MatchString(v.Version) || seen[v.Version] || !sha256Re.MatchString(v.SHA256) ||
 				!treeRe.MatchString(v.Tree) || v.Size < 0 {
 				return errf(CodeTampered, "index.json", "versi indeks tidak sah: %s %q", name, v.Version)
 			}
 			seen[v.Version] = true
-			if v.Rangka != "" && CheckRange(v.Rangka) != nil {
-				return errf(CodeTampered, "index.json", "rentang rangka %q pada %s %s tidak didukung", v.Rangka, name, v.Version)
+			if err := checkRanges(v.Rangka, v.Requires); err != nil {
+				// A newer range syntax in one entry must not hide every other package: skip just this version.
+				slog.Warn("package index: version skipped", "unit", name, "version", v.Version, "reason", err.Error())
+				continue
 			}
-			for dep, r := range v.Requires {
-				if !nameRe.MatchString(dep) || CheckRange(r) != nil {
-					return errf(CodeTampered, "index.json", "kebutuhan %s %q pada %s %s tidak didukung", dep, r, name, v.Version)
-				}
-			}
+			kept = append(kept, v)
+		}
+		u.Versions = kept
+		idx.Units[name] = u
+	}
+	return nil
+}
+
+// checkRanges refuses a rangka range or a requires entry this kernel does not understand (CheckRange).
+func checkRanges(rangka string, requires map[string]string) error {
+	if rangka != "" && CheckRange(rangka) != nil {
+		return fmt.Errorf("rentang rangka %q tidak didukung", rangka)
+	}
+	for dep, r := range requires {
+		if dep == "rangka" {
+			continue
+		}
+		if !nameRe.MatchString(dep) || CheckRange(r) != nil {
+			return fmt.Errorf("kebutuhan %s %q tidak didukung", dep, r)
 		}
 	}
 	return nil
@@ -173,7 +194,25 @@ func (s *Sources) cache() *Cache {
 
 func (s *Sources) offline() bool { return s.Offline || s.RequestOnly }
 
-func (s *Sources) indexDir() string { return filepath.Join(s.Cache.Dir, "index") }
+// url is the effective index URL: IndexURL, else DefaultIndexURL.
+func (s *Sources) url() string {
+	if s.IndexURL != "" {
+		return s.IndexURL
+	}
+	return DefaultIndexURL
+}
+
+// official reports whether the effective URL is the official index, the only one the bundled index belongs to.
+func (s *Sources) official() bool { return s.url() == officialIndexURL }
+
+// IndexDir is <cache>/index/<sha12 of the index URL>: each index URL keeps its own cached index and serial, so a
+// private catalogue (system.rk packages.index) and the official index never share a floor.
+func (s *Sources) IndexDir() string {
+	sum := sha256.Sum256([]byte(s.url()))
+	return filepath.Join(s.Cache.Dir, "index", hex.EncodeToString(sum[:])[:12])
+}
+
+func (s *Sources) indexDir() string { return s.IndexDir() }
 
 // client copies s.Client (never mutating the caller's), adds the timeout when it has none, and refuses a redirect
 // to anything but https.
@@ -249,6 +288,7 @@ func sigURL(indexURL string) string {
 const currentFile = "current.json"
 
 type storedIndex struct {
+	URL  string          `json:"url"`
 	Sig  json.RawMessage `json:"sig"`
 	Body []byte          `json:"body"`
 }
@@ -267,10 +307,7 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	if s.Cache == nil {
 		return nil, errors.New("pkg: Sources tanpa cache")
 	}
-	iu := s.IndexURL
-	if iu == "" {
-		iu = DefaultIndexURL
-	}
+	iu := s.url()
 	body, err := s.get(ctx, iu, MaxIndex)
 	if err != nil {
 		return nil, err
@@ -283,12 +320,12 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	stored, err := json.Marshal(storedIndex{Sig: json.RawMessage(sig), Body: body})
+	stored, err := json.Marshal(storedIndex{URL: iu, Sig: json.RawMessage(sig), Body: body})
 	if err != nil {
 		return nil, errf(CodeBadSignature, "index.sig", "tanda tangan indeks tidak bisa disimpan: %v", err)
 	}
 	dir := s.indexDir()
-	if err := mkdirReal(s.Cache.Dir, dir); err != nil {
+	if err := mkdirReal(s.Cache.Dir, filepath.Dir(dir), dir); err != nil {
 		return nil, err
 	}
 	unlock, err := lockFile(filepath.Join(dir, ".lock"))
@@ -312,8 +349,8 @@ func (s *Sources) Refresh(ctx context.Context) (*Index, error) {
 	return idx, nil
 }
 
-// floor is the lowest serial Refresh accepts: the highest of the serial file, the cached index and the bundled
-// index (each counted only when it verifies).
+// floor is the lowest serial Refresh accepts for this index URL: the highest of its serial file, its cached index
+// and, for the official URL only, the bundled index (each counted only when it verifies).
 func (s *Sources) floor() (int64, error) {
 	n, err := s.serial()
 	if err != nil {
@@ -321,6 +358,9 @@ func (s *Sources) floor() (int64, error) {
 	}
 	if c, err := s.cachedIndex(); err == nil && c != nil && c.Serial > n {
 		n = c.Serial
+	}
+	if !s.official() {
+		return n, nil
 	}
 	if b, err := s.bundledIndex(); err == nil && b != nil && b.Serial > n {
 		n = b.Serial
@@ -360,17 +400,24 @@ func (s *Sources) cachedIndex() (*Index, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, errf(CodeTampered, "index/"+currentFile, "indeks di cache rusak: %v", err)
 	}
+	if st.URL != s.url() {
+		return nil, errf(CodeTampered, "index/"+currentFile, "indeks di cache milik %s, bukan %s", st.URL, s.url())
+	}
 	return ParseIndex(st.Body, st.Sig, s.Extra)
 }
 
-// Index returns the newer (higher serial) of the cached and the bundled index; nil when neither exists. A cached
-// index that does not verify (corrupt, or edited) is logged and skipped, so the bundle still serves; the serial
-// floor is unaffected, because the serial file is kept apart.
+// Index returns the cached index of this URL or, for the official URL only, the bundled one when its serial is
+// higher; nil when neither exists. A cached index that does not verify (corrupt, edited, or another URL's) is
+// logged and skipped, so the bundle still serves; the serial floor is unaffected, because the serial file is kept
+// apart.
 func (s *Sources) Index() (*Index, error) {
 	c, err := s.cachedIndex()
 	if err != nil {
 		slog.Warn("package index: cached index skipped", "code", CodeOf(err), "reason", fmt.Sprint(err))
 		c = nil
+	}
+	if !s.official() {
+		return c, nil
 	}
 	b, err := s.bundledIndex()
 	if err != nil {
@@ -468,8 +515,9 @@ func (s *Sources) Ensure(ctx context.Context, name, version string) (*Manifest, 
 			return nil, LockUnit{}, derr
 		}
 		// The archive changed since this index (re-signed or re-packed): refresh once and try what it lists now.
+		// A refresh that fails keeps the original refusal.
 		if idx, err = s.Refresh(ctx); err != nil {
-			return nil, LockUnit{}, err
+			return nil, LockUnit{}, derr
 		}
 		refreshed = true
 		if kind, entry = idx.Find(name, version); entry == nil {
@@ -531,6 +579,9 @@ func (s *Sources) put(name, kind string, entry *IndexVersion, archive []byte, so
 	})
 	if err != nil {
 		return nil, LockUnit{}, err
+	}
+	if err := checkRanges(p.Manifest.Rangka, p.Manifest.Requires); err != nil {
+		return nil, LockUnit{}, errf(CodeTampered, name, "manifes %s %s: %v", name, entry.Version, err)
 	}
 	if _, err := s.cache().Put(p, archive); err != nil {
 		return nil, LockUnit{}, fmt.Errorf("paket %s %s tidak bisa disimpan di cache: %w", name, entry.Version, err)

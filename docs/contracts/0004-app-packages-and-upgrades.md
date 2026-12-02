@@ -120,7 +120,10 @@ The manifest and signatures come first, so the kernel checks the signature befor
 - **Where the index comes from.** `RANGKA_PACKAGE_INDEX`, else `system.rk packages.index`, else the official URL above.
   - Downloads are https only, with a 30 s timeout and the size caps of §8 enforced while reading.
   - The kernel keeps the highest `serial` it has accepted in `.rangka/packages/index/serial` and refuses a lower one
-    as `package_tampered`, so an old index cannot be replayed to freeze updates.
+    as `package_tampered`, so an old index cannot be replayed to freeze updates. The floor is the highest of that file,
+    the cached index and the bundled index, so a fresh install cannot be pushed below the binary's own index, and the
+    kernel uses whichever of the cached and bundled index has the higher serial. A cached index that fails
+    verification is logged and the bundled one is used.
   - An index that cannot be reached answers 502 `package_fetch_unavailable`. A plan then falls back to the cache and
     the bundle; a version found in neither is `package_missing`.
   - Trust is in the signatures, not the host: moving to `rangka-registry` later is a URL change.
@@ -129,6 +132,8 @@ The manifest and signatures come first, so the kernel checks the signature befor
 - **Bundled packages.** `kernel/scripts/bundle-assets.sh` copies the release's pinned official `.rkpkg` files and
   their `index.json` into `internal/bundle/files/packages/`; `bundle.Packages()` lists them.
   - Lookup order: cache, then bundled, then the network. `--offline` skips the network.
+  - Version ranges are strict: an exact version, `=x.y.z`, `^x.y[.z]` or `>=x.y[.z]`. Anything else is refused, and a
+    pre-release never satisfies a range unless pinned exactly.
   - Bundled packages are verified exactly like downloaded ones. Desktop and air-gapped installs work, and there is one
     trust path.
 - **Yanked versions.** A fresh install or an upgrade refuses a yanked version (422 `package_yanked`). A lock that
@@ -145,13 +150,16 @@ root with no change to `roots.file`, and `base` makes two concurrent upgrades fa
 lock: 1
 index: {url: https://github.com/rangka-os/rangka-apps/releases/download/index/index.json, serial: 412}
 units:
-  contacts: {kind: module, version: 1.3.0, tree: "sha256:…", source: bundled, key: rk-2026-1}
-  crm:      {kind: app,    version: 0.2.0, tree: "sha256:…", source: index,   key: rk-2026-1}
+  contacts: {kind: module, version: 1.3.0, tree: "sha256:…", manifest: "sha256:…", source: bundled, key: rk-2026-1}
+  crm:      {kind: app,    version: 0.2.0, tree: "sha256:…", manifest: "sha256:…", source: index,   key: rk-2026-1}
 detached:
-  pipeline: {kind: module, version: 1.1.0, tree: "sha256:…", detached_at: "2026-12-02T03:00:00Z", models: [activity, deal, lead]}
+  pipeline: {kind: module, version: 1.1.0, tree: "sha256:…", manifest: "sha256:…", detached_at: "2026-12-02T03:00:00Z", models: [activity, deal, lead]}
 ```
 
 - `source` is `bundled`, `index` or `local`. A `local` entry also has `signed: false` (§8 dev mode).
+- `tree` pins the unit's files and `manifest` pins the exact manifest bytes (sha256). The tree alone does not cover
+  `requires`, `hooks`, `models` or `data_steps`, so both are pinned: a re-signed archive keeps both, and a different
+  signed manifest for the same tree is refused (`package_mismatch` on put, `package_tampered` at load).
 - **The lock and `config.rk` have separate jobs.** The lock says which package versions are available to this site;
   `config.apps` and `config.modules` (0032) still say what is installed. The ranges of 0032 and 0036 stay as they are,
   and `assessConfig` (`changeset/risk.go:210`) keeps judging the difference in the installed set.
@@ -166,7 +174,7 @@ The cache is `RANGKA_PACKAGES`, by default `<parent of the site>/.rangka/package
 ```
 archives/<name>-<version>-<sha12>.rkpkg              0444
 units/<name>/<version>-<tree12>/{rkpkg/…, unit/…}    directories 0555, files 0444, marker .ok
-index/index.json, index.sig, serial
+index/current.json (index body and signature in one file, replaced in one rename), serial
 ```
 
 - **Extraction** follows `bundle.extractFrom`: a temp directory beside the target, verify, make read-only, atomic

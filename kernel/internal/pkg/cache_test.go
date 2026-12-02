@@ -53,7 +53,8 @@ func newCache(t *testing.T) *pkg.Cache {
 
 // lockOf is the lock entry for a package read from the index.
 func lockOf(p *pkg.Package) pkg.LockUnit {
-	return pkg.LockUnit{Kind: p.Manifest.Kind, Version: p.Manifest.Version, Tree: p.Manifest.Tree, Source: "index", Key: p.KeyID}
+	return pkg.LockUnit{Kind: p.Manifest.Kind, Version: p.Manifest.Version, Tree: p.Manifest.Tree,
+		Manifest: p.Manifest.Digest, Source: "index", Key: p.KeyID}
 }
 
 // age sets fn's times an hour and a minute back, past the GC grace period.
@@ -589,5 +590,63 @@ func TestCacheKeyRotation(t *testing.T) {
 	}
 	if fi, err := os.Lstat(filepath.Join(unit, "rkpkg")); err != nil || fi.Mode().Perm() != 0o555 {
 		t.Fatalf("rkpkg folder after refresh: %v", err)
+	}
+}
+
+// The lock pins the manifest bytes too: a cached unit whose manifest is another one (same tree) is tampered.
+func TestCacheCheckManifestPin(t *testing.T) {
+	s := pkgtest.Keys(t)
+	p, archive := crmPackage(t, s, "0.2.0")
+	if !strings.HasPrefix(p.Manifest.Digest, "sha256:") || len(p.Manifest.Digest) != 71 {
+		t.Fatalf("digest %q", p.Manifest.Digest)
+	}
+	c := newCache(t)
+	if _, err := c.Put(p, archive); err != nil {
+		t.Fatal(err)
+	}
+	u := lockOf(p)
+	u.Manifest = tree("e")
+	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeTampered)
+	u.Manifest = "md5:abc"
+	wantCode(t, mustErr(c.Check("crm", u)), pkg.CodeMismatch)
+}
+
+// Two differently signed manifests of the same tree (requires changed here): Put refuses the second instead of
+// swapping it under locks that pin the first.
+func TestCachePutSameTreeOtherManifest(t *testing.T) {
+	s := pkgtest.Keys(t)
+	dir := t.TempDir()
+	write(t, dir, "module.rk", "name: crm\nversion: 0.2.0\n")
+	write(t, dir, "models/lead.rk", "name: lead\nfields:\n  title: {type: data}\n")
+	f := buildFixture(t, s, dir)
+	var a bytes.Buffer
+	if err := pkg.Pack(&a, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	pa, err := f.read(t, a.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCache(t)
+	if _, err := c.Put(pa, a.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	f.m.Requires = map[string]string{"contacts": "^1.0"}
+	f.resign()
+	var b bytes.Buffer
+	if err := pkg.Pack(&b, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	pb, err := f.read(t, b.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pb.Manifest.Tree != pa.Manifest.Tree || pb.Manifest.Digest == pa.Manifest.Digest {
+		t.Fatal("want same tree, other manifest")
+	}
+	_, err = c.Put(pb, b.Bytes())
+	wantCode(t, err, pkg.CodeMismatch)
+	if _, key, err := c.Check("crm", lockOf(pa)); err != nil || key != s.KeyID {
+		t.Fatalf("original unit after refused Put: %v", err)
 	}
 }

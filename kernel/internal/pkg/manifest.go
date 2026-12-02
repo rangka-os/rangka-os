@@ -40,6 +40,15 @@ type Manifest struct {
 	Tree      string            `json:"tree"`
 	Built     Built             `json:"built"`
 	Changelog map[string]string `json:"changelog"`
+
+	// Digest is ManifestDigest of the bytes ParseManifest read; a lock pins it beside Tree. Not part of the JSON.
+	Digest string `json:"-"`
+}
+
+// ManifestDigest is "sha256:" + hex of manifest bytes: what a lock entry's manifest pins.
+func ManifestDigest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // File is one unit file in the manifest.
@@ -114,6 +123,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	if TreeHash(m.Files) != m.Tree {
 		return nil, errf(CodeTampered, at, "tree manifes tidak cocok dengan daftar berkasnya")
 	}
+	m.Digest = ManifestDigest(b)
 	return &m, nil
 }
 

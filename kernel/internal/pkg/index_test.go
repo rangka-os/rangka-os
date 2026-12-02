@@ -147,6 +147,13 @@ func TestParseIndexSignature(t *testing.T) {
 	_, psig := signIndex(t, s, idx, pkg.PackagePrefix)
 	_, err = pkg.ParseIndex(body, psig, nil)
 	wantCode(t, err, pkg.CodeBadSignature)
+	// A range the kernel cannot read, in a signed index, is tampered.
+	bad := *idx
+	bad.Units = map[string]pkg.IndexUnit{"crm": {Kind: "app", Versions: []pkg.IndexVersion{idx.Units["crm"].Versions[0]}}}
+	bad.Units["crm"].Versions[0].Requires = map[string]string{"contacts": "~1.3"}
+	bb, bs := signIndex(t, s, &bad, pkg.IndexPrefix)
+	_, err = pkg.ParseIndex(bb, bs, nil)
+	wantCode(t, err, pkg.CodeTampered)
 	// A private catalogue key from system.rk verifies too.
 	k, priv := newKey(t, "site-1")
 	_, err = pkg.ParseIndex(body, sigBy(t, body, "site-1", priv), []pkg.Key{k})
@@ -175,6 +182,11 @@ func TestRefreshSerialReplay(t *testing.T) {
 		t.Fatalf("Refresh 412: %v", err)
 	}
 	serial := filepath.Join(src.Cache.Dir, "index", "serial")
+	// The body and its signature are one file, replaced in one rename.
+	names := dirNames(t, filepath.Join(src.Cache.Dir, "index"))
+	if strings.Join(names, ",") != ".lock,current.json,serial" {
+		t.Fatalf("index folder holds %v", names)
+	}
 	if b, err := os.ReadFile(serial); err != nil || strings.TrimSpace(string(b)) != "412" {
 		t.Fatalf("serial file %q, %v", b, err)
 	}
@@ -281,7 +293,8 @@ func TestEnsureOrder(t *testing.T) {
 	ctx := context.Background()
 
 	m, u, err := src.Ensure(ctx, "crm", "0.3.0")
-	if err != nil || m.Version != "0.3.0" || u.Tree != p3.Manifest.Tree || u.Source != pkg.SourceIndex || u.Key != s.KeyID {
+	if err != nil || m.Version != "0.3.0" || u.Tree != p3.Manifest.Tree || u.Source != pkg.SourceIndex || u.Key != s.KeyID ||
+		u.Manifest != p3.Manifest.Digest {
 		t.Fatalf("cached 0.3.0: %+v, %v", u, err)
 	}
 	if n := cat.requests(); n != 0 {
@@ -289,7 +302,8 @@ func TestEnsureOrder(t *testing.T) {
 	}
 
 	m, u, err = src.Ensure(ctx, "crm", "0.1.0")
-	if err != nil || m.Version != "0.1.0" || u.Source != pkg.SourceBundled || u.Kind != "module" || u.Tree != p1.Manifest.Tree {
+	if err != nil || m.Version != "0.1.0" || u.Source != pkg.SourceBundled || u.Kind != "module" || u.Tree != p1.Manifest.Tree ||
+		u.Manifest != p1.Manifest.Digest {
 		t.Fatalf("bundled 0.1.0: %+v, %v", u, err)
 	}
 	if n := cat.requests(); n != 0 {
@@ -300,7 +314,8 @@ func TestEnsureOrder(t *testing.T) {
 	}
 
 	m, u, err = src.Ensure(ctx, "crm", "0.2.0")
-	if err != nil || m.Version != "0.2.0" || u.Source != pkg.SourceIndex || u.Tree != p2.Manifest.Tree {
+	if err != nil || m.Version != "0.2.0" || u.Source != pkg.SourceIndex || u.Tree != p2.Manifest.Tree ||
+		u.Manifest != p2.Manifest.Digest || u.Key != s.KeyID {
 		t.Fatalf("index 0.2.0: %+v, %v", u, err)
 	}
 	if cat.hit("/crm-0.2.0.rkpkg") != 1 || cat.hit("/index.json") != 1 || cat.hit("/index.sig") != 1 {
@@ -322,6 +337,12 @@ func TestEnsureOrder(t *testing.T) {
 	}
 	if n := cat.requests(); n != 0 {
 		t.Fatalf("second Ensure made %d requests", n)
+	}
+
+	// Every returned entry is a valid lock entry.
+	l := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{"crm": u}}
+	if err := l.Validate(); err != nil {
+		t.Fatalf("lock entry from Ensure: %v", err)
 	}
 
 	// Not anywhere, online: package_missing after one refresh.
@@ -362,8 +383,20 @@ func TestEnsureArchiveShaMismatch(t *testing.T) {
 	cat.serve("/crm-0.2.0.rkpkg", other)
 	cat.publish()
 	cache := newCache(t)
-	_, _, err := cat.sources(cache).Ensure(context.Background(), "crm", "0.2.0")
+	src := cat.sources(cache)
+	_, _, err := src.Ensure(context.Background(), "crm", "0.2.0")
 	wantCode(t, err, pkg.CodeTampered)
+	// The index was fetched by this call: no second try.
+	if n := cat.hit("/crm-0.2.0.rkpkg"); n != 1 {
+		t.Fatalf("archive fetched %d times, want 1", n)
+	}
+	// With an index cached before: one refresh and one retry, then the same refusal.
+	cat.reset()
+	_, _, err = src.Ensure(context.Background(), "crm", "0.2.0")
+	wantCode(t, err, pkg.CodeTampered)
+	if cat.hit("/crm-0.2.0.rkpkg") != 2 || cat.hit("/index.json") != 1 {
+		t.Fatalf("archive fetched %d times, index %d; want 2 and 1", cat.hit("/crm-0.2.0.rkpkg"), cat.hit("/index.json"))
+	}
 	if _, err := os.Stat(filepath.Join(cache.Dir, "units", "crm", "0.2.0-"+tree12(p.Manifest.Tree))); err == nil {
 		t.Fatal("tampered archive was cached")
 	}
@@ -380,5 +413,161 @@ func TestIndexURLFor(t *testing.T) {
 	t.Setenv("RANGKA_PACKAGE_INDEX", "https://env.test/index.json")
 	if got := pkg.IndexURLFor("https://site.test/index.json"); got != "https://env.test/index.json" {
 		t.Fatalf("env = %s", got)
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// bundleIndex makes the bundle carry an index with this serial (and the given archives).
+func bundleIndex(t *testing.T, s *pkgtest.Signer, idx pkg.Index, files map[string][]byte) {
+	t.Helper()
+	body, sig := signIndex(t, s, &idx, pkg.IndexPrefix)
+	t.Cleanup(pkg.SetBundled(func() (map[string][]byte, []byte, []byte) { return files, body, sig }))
+}
+
+// The bundled index's serial is a floor too, and Index() prefers whichever of cached and bundled is newer.
+func TestRefreshBundledFloor(t *testing.T) {
+	s := pkgtest.Keys(t)
+	noBundle(t)
+	cat := newCatalog(t, s)
+	cat.publish() // serial 412
+	src := cat.sources(newCache(t))
+	if _, err := src.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	bundleIndex(t, s, pkg.Index{Serial: 500, Units: map[string]pkg.IndexUnit{}}, nil)
+	if idx, err := src.Index(); err != nil || idx.Serial != 500 {
+		t.Fatalf("Index() = %v, %v; want the bundled 500", idx, err)
+	}
+	_, err := src.Refresh(context.Background())
+	wantCode(t, err, pkg.CodeTampered)
+
+	// A first fetch on a fresh cache is held to the bundled serial as well.
+	_, err = cat.sources(newCache(t)).Refresh(context.Background())
+	wantCode(t, err, pkg.CodeTampered)
+}
+
+// A corrupt (or torn) cached index is logged and skipped: the bundled one is used, and the serial floor stays.
+func TestIndexCorruptFallsBack(t *testing.T) {
+	s := pkgtest.Keys(t)
+	p1, a1 := crmPackage(t, s, "0.1.0")
+	noBundle(t)
+	cat := newCatalog(t, s)
+	cat.publish()
+	cache := newCache(t)
+	src := cat.sources(cache)
+	if _, err := src.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cur := filepath.Join(cache.Dir, "index", "current.json")
+	os.Chmod(cur, 0o644)
+	if err := os.WriteFile(cur, []byte(`{"sig": [], "body": "dG9ybg`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bidx := pkg.Index{Serial: 400, Units: map[string]pkg.IndexUnit{"crm": {Kind: "module",
+		Versions: []pkg.IndexVersion{indexVersion(p1, a1, cat.srv.URL+"/crm-0.1.0.rkpkg")}}}}
+	bundleIndex(t, s, bidx, map[string][]byte{"crm-0.1.0.rkpkg": a1})
+	idx, err := src.Index()
+	if err != nil || idx.Serial != 400 {
+		t.Fatalf("Index() with a corrupt cache = %v, %v; want the bundled 400", idx, err)
+	}
+	src.Offline = true
+	if _, u, err := src.Ensure(context.Background(), "crm", "0.1.0"); err != nil || u.Source != pkg.SourceBundled {
+		t.Fatalf("Ensure with a corrupt cached index: %+v, %v", u, err)
+	}
+	src.Offline = false
+	cat.idx.Serial = 411
+	cat.publish()
+	_, err = src.Refresh(context.Background())
+	wantCode(t, err, pkg.CodeTampered) // the serial file still holds 412
+	cat.idx.Serial = 413
+	cat.publish()
+	if idx, err := src.Refresh(context.Background()); err != nil || idx.Serial != 413 {
+		t.Fatalf("Refresh 413 repairs the cache: %v", err)
+	}
+	if idx, err := src.Index(); err != nil || idx.Serial != 413 {
+		t.Fatalf("Index() after repair: %v", err)
+	}
+}
+
+func TestRefreshRedirectToHTTP(t *testing.T) {
+	s := pkgtest.Keys(t)
+	noBundle(t)
+	var mu sync.Mutex
+	hits := 0
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+	}))
+	defer plain.Close()
+	cat := newCatalog(t, s)
+	redir := httptest.NewTLSServer(http.RedirectHandler(plain.URL+"/index.json", http.StatusFound))
+	defer redir.Close()
+	src := &pkg.Sources{Cache: newCache(t), IndexURL: redir.URL + "/index.json", Client: cat.srv.Client()}
+	src.Client = redir.Client()
+	_, err := src.Refresh(context.Background())
+	wantCode(t, err, pkg.CodeFetch)
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("%d requests followed to http://", hits)
+	}
+}
+
+// The cached index lists an archive the catalogue has since re-packed (same tree, other bytes): Ensure refreshes
+// once and downloads the archive the new index lists.
+func TestEnsureRefreshesOnArchiveChange(t *testing.T) {
+	s := pkgtest.Keys(t)
+	noBundle(t)
+	dir := t.TempDir()
+	write(t, dir, "module.rk", "name: crm\nversion: 0.2.0\n")
+	write(t, dir, "models/lead.rk", "name: lead\nfields:\n  title: {type: data}\n")
+	f := buildFixture(t, s, dir)
+	var b bytes.Buffer
+	if err := pkg.Pack(&b, f.mb, f.sigs, f.files); err != nil {
+		t.Fatal(err)
+	}
+	old, repacked := b.Bytes(), f.pack(t)
+	if bytes.Equal(old, repacked) {
+		t.Fatal("repacked archive has the same bytes")
+	}
+	pOld, err := f.read(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pNew, err := f.read(t, repacked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := newCatalog(t, s)
+	cat.add(pOld, old)
+	cat.publish()
+	src := cat.sources(newCache(t))
+	if _, err := src.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cat.idx.Serial = 413
+	cat.idx.Units = map[string]pkg.IndexUnit{}
+	cat.add(pNew, repacked)
+	cat.publish()
+	cat.reset()
+	_, u, err := src.Ensure(context.Background(), "crm", "0.2.0")
+	if err != nil || u.Tree != pNew.Manifest.Tree {
+		t.Fatalf("Ensure after a re-pack: %v", err)
+	}
+	if cat.hit("/index.json") != 1 || cat.hit("/crm-0.2.0.rkpkg") != 2 {
+		t.Fatalf("hits: index %d, archive %d", cat.hit("/index.json"), cat.hit("/crm-0.2.0.rkpkg"))
 	}
 }

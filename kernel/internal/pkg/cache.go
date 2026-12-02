@@ -77,8 +77,8 @@ func (c *Cache) archivePath(name, version, sum string) string {
 // checkKey refuses a name, kind, version or tree that is not valid (the last three are used as path elements).
 func checkKey(name string, u LockUnit) error {
 	if !nameRe.MatchString(name) || !versionRe.MatchString(u.Version) || !treeRe.MatchString(u.Tree) ||
-		(u.Kind != "module" && u.Kind != "app") {
-		return errf(CodeMismatch, name, "nama, jenis, versi atau tree paket tidak sah (%q %q %q %q)", name, u.Kind, u.Version, u.Tree)
+		(u.Kind != "module" && u.Kind != "app") || (u.Manifest != "" && !treeRe.MatchString(u.Manifest)) {
+		return errf(CodeMismatch, name, "nama, jenis, versi, tree atau manifes paket tidak sah (%q %q %q %q %q)", name, u.Kind, u.Version, u.Tree, u.Manifest)
 	}
 	return nil
 }
@@ -91,7 +91,8 @@ func unsignedLocal(u LockUnit) bool {
 // unitOf is the lock entry that describes p as it was read: an unsigned package is a local one.
 func unitOf(p *Package) LockUnit {
 	m := p.Manifest
-	u := LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Source: SourceIndex, Key: p.KeyID}
+	u := LockUnit{Kind: m.Kind, Version: m.Version, Tree: m.Tree, Manifest: ManifestDigest(p.ManifestBytes),
+		Source: SourceIndex, Key: p.KeyID}
 	if !p.Signed {
 		no := false
 		u.Source, u.Key, u.Signed = SourceLocal, "", &no
@@ -134,20 +135,32 @@ func (c *Cache) Put(p *Package, archive []byte) (string, error) {
 	defer unlock()
 	sweep(nameDir)
 	_, _, why := c.Check(m.Name, u) // another Put may have finished meanwhile
+	stored, serr := readRegular(dst, manifestPath, MaxManifest)
+	sameManifest := serr == nil && bytes.Equal(stored, p.ManifestBytes)
 	switch {
 	case why == nil && sameRkpkg(dst, p):
-	case intact(dst, p.Manifest):
-		// Same tree, healthy files: a re-signed archive (key rotation, §1) or an edited rkpkg/. Only the manifest
-		// and signatures are replaced; the unit is not quarantined.
-		if err := rewriteRkpkg(dst, p, why); err != nil {
+	case sameManifest && intact(dst, p.Manifest):
+		// The same signed manifest with other signatures: a re-signed archive (key rotation, §1). Only
+		// signatures.json is replaced, in one rename; the unit is not quarantined.
+		if err := rewriteSigs(dst, p); err != nil {
 			return "", err
 		}
+	case serr == nil && !sameManifest && c.signed(dst, stored):
+		// Another validly signed manifest of the same tree (other requires, hooks, ...): swapping it would change
+		// the metadata under every lock that pins the cached one.
+		return "", errf(CodeMismatch, m.Name, "cache sudah memuat %s %s dengan manifes bertanda tangan lain untuk tree yang sama", m.Name, m.Version)
 	default:
 		if err := extractUnit(nameDir, dst, p, why); err != nil {
 			return "", err
 		}
 	}
 	return dst, c.putArchive(m.Name, m.Version, p.SHA256, archive)
+}
+
+// signed reports whether dst's stored signatures verify mb under a trusted, unrevoked key.
+func (c *Cache) signed(dst string, mb []byte) bool {
+	_, err := c.checkSigs(dst, mb, "")
+	return err == nil
 }
 
 // sameRkpkg reports whether dst's stored manifest and signatures are exactly p's.
@@ -177,12 +190,12 @@ func intact(dst string, m *Manifest) bool {
 	return VerifyDir(dst, m) == nil
 }
 
-// rewriteRkpkg replaces dst/rkpkg/manifest.json and signatures.json with p's, each through a temp file and a
-// rename, and makes rkpkg/ read-only again. The caller holds the name lock and found dst's files intact against
-// p's manifest. A changed manifest is logged; new signatures alone are routine (key rotation).
-func rewriteRkpkg(dst string, p *Package, why error) error {
+// rewriteSigs replaces dst/rkpkg/signatures.json with p's in one rename and makes rkpkg/ read-only again. The
+// caller holds the name lock and found dst's manifest byte-equal to p's and its files intact. Temp leftovers of an
+// earlier interrupted rewrite are removed first.
+func rewriteSigs(dst string, p *Package) (err error) {
 	dir := filepath.Join(dst, "rkpkg")
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+	if fi, lerr := os.Lstat(dir); lerr != nil || !fi.IsDir() {
 		return errf(CodeTampered, dir, "folder rkpkg di cache bukan folder biasa")
 	}
 	sb, err := json.Marshal(p.Signatures)
@@ -192,13 +205,17 @@ func rewriteRkpkg(dst string, p *Package, why error) error {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		return err
 	}
-	defer os.Chmod(dir, 0o555)
-	old, _ := readRegular(dst, manifestPath, MaxManifest)
-	if !bytes.Equal(old, p.ManifestBytes) {
-		if err := replaceFile(dir, "manifest.json", p.ManifestBytes); err != nil {
-			return err
+	defer func() {
+		if cerr := os.Chmod(dir, 0o555); cerr != nil && err == nil {
+			err = fmt.Errorf("folder rkpkg tidak bisa dikembalikan hanya-baca: %w", cerr)
 		}
-		slog.Warn("package cache: stored manifest replaced by the verified one", "unit", dst, "reason", fmt.Sprint(why))
+	}()
+	if entries, rerr := os.ReadDir(dir); rerr == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), tmpPrefix) {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
 	}
 	return replaceFile(dir, "signatures.json", sb)
 }
@@ -393,6 +410,9 @@ func (c *Cache) Check(name string, u LockUnit) (*Manifest, string, error) {
 	mb, err := readRegular(dir, manifestPath, MaxManifest)
 	if err != nil {
 		return nil, "", errf(CodeTampered, manifestPath, "manifes di cache tidak terbaca: %v", err)
+	}
+	if u.Manifest != "" && ManifestDigest(mb) != u.Manifest {
+		return nil, "", errf(CodeTampered, manifestPath, "manifes di cache bukan manifes yang dikunci lock (%s)", u.Manifest)
 	}
 	var key string
 	if !unsignedLocal(u) {

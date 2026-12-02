@@ -31,13 +31,13 @@ func TestLockGolden(t *testing.T) {
 	no := false
 	b := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{}, Detached: map[string]pkg.DetachedUnit{}}
 	b.Detached["pipeline"] = pkg.DetachedUnit{
-		LockUnit:   pkg.LockUnit{Kind: "module", Version: "1.1.0", Tree: tree("4"), Source: "index", Key: "rk-2026-1"},
+		LockUnit:   pkg.LockUnit{Kind: "module", Version: "1.1.0", Tree: tree("4"), Manifest: tree("d"), Source: "index", Key: "rk-2026-1"},
 		DetachedAt: time.Date(2026, 12, 2, 10, 0, 0, 0, time.FixedZone("WIB", 7*3600)),
 		Models:     []string{"activity", "deal", "lead"},
 	}
-	b.Units["notes"] = pkg.LockUnit{Kind: "module", Version: "0.1.0-dev", Tree: tree("3"), Source: "local", Signed: &no}
-	b.Units["crm"] = pkg.LockUnit{Kind: "app", Version: "0.2.0", Tree: tree("2"), Source: "index", Key: "rk-2026-1"}
-	b.Units["contacts"] = pkg.LockUnit{Kind: "module", Version: "1.3.0", Tree: tree("1"), Source: "bundled", Key: "rk-2026-1"}
+	b.Units["notes"] = pkg.LockUnit{Kind: "module", Version: "0.1.0-dev", Tree: tree("3"), Manifest: tree("c"), Source: "local", Signed: &no}
+	b.Units["crm"] = pkg.LockUnit{Kind: "app", Version: "0.2.0", Tree: tree("2"), Manifest: tree("b"), Source: "index", Key: "rk-2026-1"}
+	b.Units["contacts"] = pkg.LockUnit{Kind: "module", Version: "1.3.0", Tree: tree("1"), Manifest: tree("a"), Source: "bundled", Key: "rk-2026-1"}
 	b.Index = pkg.LockIndex{URL: "https://github.com/rangka-os/rangka-apps/releases/download/index/index.json", Serial: 412}
 	if got := b.Bytes(); string(got) != string(golden) {
 		t.Fatalf("built lock differs from golden:\n%s", got)
@@ -106,12 +106,12 @@ func TestLockRefuses(t *testing.T) {
 	for name, src := range map[string]string{
 		"not yaml":             "lock: [\n",
 		"lock 2":               "lock: 2\n",
-		"signed false, index":  "lock: 1\nunits:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", source: index, signed: false}\n",
-		"bad detached_at":      "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", detached_at: kemarin, models: []}\n",
+		"signed false, index":  "lock: 1\nunits:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", manifest: " + tree("b") + ", source: index, signed: false}\n",
+		"bad detached_at":      "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", manifest: " + tree("b") + ", detached_at: kemarin, models: []}\n",
 		"unknown key":          "lock: 1\nextra: 1\n",
-		"local, no signed":     "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", source: local}\n",
-		"local, signed true":   "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", source: local, signed: true}\n",
-		"signed on a detached": "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", detached_at: 2026-12-02T03:00:00Z, models: [], signed: false}\n",
+		"local, no signed":     "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", manifest: " + tree("c") + ", source: local}\n",
+		"local, signed true":   "lock: 1\nunits:\n  notes: {kind: module, version: 0.1.0, tree: " + tree("3") + ", manifest: " + tree("c") + ", source: local, signed: true}\n",
+		"signed on a detached": "lock: 1\ndetached:\n  crm: {kind: app, version: 0.2.0, tree: " + tree("2") + ", manifest: " + tree("b") + ", detached_at: 2026-12-02T03:00:00Z, models: [], signed: false}\n",
 	} {
 		if _, err := pkg.ParseLock([]byte(src), schema.Embedded()); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -132,7 +132,7 @@ func TestLockValidate(t *testing.T) {
 	if err := l.Validate(); err != nil {
 		t.Fatalf("golden lock: %v", err)
 	}
-	unit := pkg.LockUnit{Kind: "module", Version: "0.1.0", Tree: tree("3"), Source: "local"}
+	unit := pkg.LockUnit{Kind: "module", Version: "0.1.0", Tree: tree("3"), Manifest: tree("c"), Source: "local"}
 	local := &pkg.Lock{Lock: 1, Units: map[string]pkg.LockUnit{"notes": unit}}
 	// An unsigned local entry built in code is still reported unsigned, and written as signed: false.
 	if got := local.Unsigned(); len(got) != 1 || got[0] != "notes" {
@@ -144,11 +144,11 @@ func TestLockValidate(t *testing.T) {
 	yes := true
 	bad := map[string]*pkg.Lock{
 		"local, Signed nil":  local,
-		"local, Signed true": {Lock: 1, Units: map[string]pkg.LockUnit{"notes": {Kind: "module", Version: "0.1.0", Tree: tree("3"), Source: "local", Signed: &yes}}},
-		"bad name":           {Lock: 1, Units: map[string]pkg.LockUnit{"crm: {}\n  x": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Source: "index"}}},
-		"bad model":          {Lock: 1, Detached: map[string]pkg.DetachedUnit{"crm": {LockUnit: pkg.LockUnit{Kind: "app", Version: "0.2.0", Tree: tree("2")}, Models: []string{"a, b"}}}},
+		"local, Signed true": {Lock: 1, Units: map[string]pkg.LockUnit{"notes": {Kind: "module", Version: "0.1.0", Tree: tree("3"), Manifest: tree("c"), Source: "local", Signed: &yes}}},
+		"bad name":           {Lock: 1, Units: map[string]pkg.LockUnit{"crm: {}\n  x": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Manifest: tree("b"), Source: "index"}}},
+		"bad model":          {Lock: 1, Detached: map[string]pkg.DetachedUnit{"crm": {LockUnit: pkg.LockUnit{Kind: "app", Version: "0.2.0", Tree: tree("2"), Manifest: tree("b")}, Models: []string{"a, b"}}}},
 		"lock 2":             {Lock: 2},
-		"bad source":         {Lock: 1, Units: map[string]pkg.LockUnit{"crm": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Source: "git"}}},
+		"bad source":         {Lock: 1, Units: map[string]pkg.LockUnit{"crm": {Kind: "app", Version: "0.2.0", Tree: tree("2"), Manifest: tree("b"), Source: "git"}}},
 	}
 	for name, l := range bad {
 		if err := l.Validate(); err == nil {

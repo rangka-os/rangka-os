@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -81,6 +82,40 @@ func golden(t *testing.T, goldenFile string, o Options) {
 	}
 	if buf.String() != string(out) {
 		t.Errorf("output differs from live python:\n--- got\n%s\n--- want\n%s", buf.String(), out)
+	}
+}
+
+// The Python validator reads directories only (contract 0004): with a rangka.lock in the site it says, in one line on
+// stderr, that package units are not checked, and its report is the same as without the lock.
+func TestPythonLockNotice(t *testing.T) {
+	site := t.TempDir()
+	if err := os.WriteFile(filepath.Join(site, "config.rk"), []byte("locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, string) {
+		cmd := exec.Command("python3", "../tools/rangka_validate.py", "testdata/modules-apps/apps", "--site", site)
+		cmd.Dir = "../.."
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		cmd.Run()
+		return out.String(), errb.String()
+	}
+	before, beforeErr := run()
+	if before == "" {
+		t.Skipf("python reference not run: %s", beforeErr)
+	}
+	if err := os.WriteFile(filepath.Join(site, "rangka.lock"), []byte("lock: 1\nunits: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, afterErr := run()
+	if after != before {
+		t.Errorf("the lock changed the report:\n--- with lock\n%s\n--- without\n%s", after, before)
+	}
+	if lines := strings.Split(strings.TrimSpace(afterErr), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "rangka.lock") || !strings.Contains(lines[0], "rangka validate") {
+		t.Errorf("stderr with a lock: %q", afterErr)
+	}
+	if strings.Contains(beforeErr, "rangka.lock") {
+		t.Errorf("stderr without a lock: %q", beforeErr)
 	}
 }
 

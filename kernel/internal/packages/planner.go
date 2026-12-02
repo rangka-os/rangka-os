@@ -427,6 +427,61 @@ func (p *Planner) Plan(ctx context.Context, a changeset.Actor, r Request) (*chan
 	return p.propose(ctx, a, strings.Join(pl.titles, "; "), "Dari halaman Paket", ops)
 }
 
+// PlanLocal proposes installing an unsigned local unit the caller has already stored in the cache (contract 0004 §8
+// dev mode, CLI only: `rangka install --allow-unsigned <dir|file.rkpkg>`). The lock records u as source local,
+// signed: false, and config.rk selects the unit. Nothing else builds such an entry: REST and the Console never
+// install unsigned packages, and request-only refuses it. What the unit requires must already be installed; the
+// preview's validation says what is missing.
+func (p *Planner) PlanLocal(ctx context.Context, a changeset.Actor, name string, u pkg.LockUnit) (*changeset.ChangeSet, error) {
+	if p.RequestOnly {
+		return nil, refuse(409, pkg.CodeUnsigned, "Mode request-only tidak menerima paket lokal tanpa tanda tangan")
+	}
+	if u.Source != pkg.SourceLocal || u.Signed == nil || *u.Signed {
+		return nil, refuse(422, "bad_request", "%s: entri paket lokal wajib source local, signed: false", name)
+	}
+	if err := p.canPropose(ctx, a); err != nil {
+		return nil, err
+	}
+	cur, base, err := p.liveLock()
+	if err != nil {
+		return nil, err
+	}
+	reg := p.reg()
+	if reg == nil {
+		return nil, errors.New("packages: no registry")
+	}
+	cfgText, hasCfg := configText(reg)
+	if !hasCfg {
+		return nil, refuse(422, "catalogue_no_config", "Situs ini tidak punya config.rk")
+	}
+	if app := reg.App[name]; app != nil && !reg.IsPackage(name) {
+		return nil, refuse(422, "bad_request", "%s sudah ada sebagai folder unit di situs ini", name)
+	}
+	next := cur.Clone()
+	if next.Units == nil {
+		next.Units = map[string]pkg.LockUnit{}
+	}
+	if next.Detached == nil {
+		next.Detached = map[string]pkg.DetachedUnit{}
+	}
+	if old, ok := next.Units[name]; ok && old.Tree == u.Tree && old.Manifest == u.Manifest && old.Source == u.Source {
+		return nil, refuse(422, "bad_request", "%s %s yang sama sudah ada di lock", name, u.Version)
+	}
+	next.Units[name] = u
+	delete(next.Detached, name)
+	if err := next.Validate(); err != nil {
+		return nil, refuse(422, "bad_lock", "%v", err)
+	}
+	ce := newConfigEdit(reg)
+	ce.add(name, u.Kind, u.Version)
+	ops := []any{lockOp(next, base)}
+	if patch := ce.patch(); len(patch) > 0 {
+		ops = append(ops, configOp(patch, cfgText))
+	}
+	title := "Pasang " + name + " " + u.Version + " (lokal, tanpa tanda tangan)"
+	return p.propose(ctx, a, title, "Dari rangka install --allow-unsigned", ops)
+}
+
 // checkOverlap refuses a name asked for twice in one plan.
 func checkOverlap(r Request) error {
 	seen := map[string]string{}

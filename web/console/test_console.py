@@ -41,7 +41,7 @@ REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.producti
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
 ROUTES = ["ringkasan", "system", "system/source", "connectors", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
-          "apps/app/crm", "processes", "catalogue", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
+          "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []
 
 
@@ -224,6 +224,94 @@ with sync_playwright() as pw:
     page.wait_for_function("[...document.querySelectorAll('.rk-drawer tr')].some(function (r) { return r.innerText.includes('secret_key') && r.innerText.includes('Belum diisi'); })", timeout=5000)
     if errs:
         fail(f"catalogue: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1d. packages (contract 0004 §9): Paket lists installed, updates and detached units and the index line; Perbarui opens
+    #     the change set with "Rencana paket"; Hapus data needs the unit name; request-only disables refresh and purge
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.wait_for_function("document.querySelector('.cn-main').innerText.includes('Terpasang')", timeout=5000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Terpasang", "Pembaruan", "Dilepas", "Indeks", "412", "pipeline", "campaigns", "bundled"):
+            if want not in txt:
+                fail(f"{width} packages: missing {want!r}")
+        if page.locator(".cn-nav, .rk-sidebar").first.count() and width >= 1280 and "Paket" not in page.locator(".rk-sidebar, nav").first.inner_text():
+            fail(f"{width} packages: no Paket entry in the sidebar")
+        page.locator("tr", has_text="pipeline").filter(has=page.get_by_role("button", name="Perbarui", exact=True)).first.get_by_role("button", name="Perbarui", exact=True).click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-pkgplan", timeout=5000)
+        pl = page.locator(".cn-pkgplan").inner_text()
+        for want in ("Rencana paket", "1.0.0 \u2192 2.0.0", "sedang", "deal-value-to-amount", "custom/deal.rk", "Buka di Ubah", "tidak ada di model deal"):
+            if want not in pl.replace("\n", " ") and want not in pl:
+                fail(f"{width} packages plan: missing {want!r} in {pl[:400]!r}")
+        page.locator(".cn-pkgplan").get_by_role("button", name="Buka di Ubah").first.click()
+        page.wait_for_selector(".rk-dialog", timeout=5000)
+        try:
+            page.wait_for_function("document.querySelector('.rk-dialog select') && document.querySelector('.rk-dialog select').value === 'custom/deal.rk'", timeout=5000)
+        except Exception:
+            fail(f"{width} packages plan: Buka di Ubah did not select custom/deal.rk")
+        page.locator(".rk-dialog").get_by_role("button", name="Batal").click()
+        page.wait_for_selector(".rk-dialog", state="detached", timeout=5000)
+        # Hapus data: the owner types the unit name; the button stays disabled until it matches
+        page.goto(BASE + "?demo=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator("tr", has_text="campaigns").get_by_role("button", name="Hapus data", exact=True).click()
+        page.wait_for_selector(".rk-dialog", timeout=5000)
+        dlg_txt = page.locator(".rk-dialog").inner_text()
+        if "Cadangan diambil dulu" not in dlg_txt or "rangka purge" not in dlg_txt:
+            fail(f"{width} packages purge dialog: {dlg_txt[:300]!r}")
+        go = page.locator(".rk-dialog").get_by_role("button", name="Usulkan penghapusan")
+        if not go.is_disabled():
+            fail(f"{width} packages purge: confirm enabled before the name is typed")
+        page.locator(".rk-dialog input").first.fill("campaign")
+        if not go.is_disabled():
+            fail(f"{width} packages purge: confirm enabled for a partial name")
+        page.locator(".rk-dialog input").first.fill("campaigns")
+        if go.is_disabled():
+            fail(f"{width} packages purge: confirm still disabled after the full name")
+        go.click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-pkgplan", timeout=5000)
+        # apply is the operator's: the Console says which command to run
+        page.locator("[data-action=approve]").click()
+        page.locator(".rk-dialog .rk-btn-primary").last.click()
+        page.wait_for_function("document.querySelector('.rk-pagehead .rk-chip').textContent.toLowerCase().includes('disetujui')", timeout=5000)
+        if "rangka purge --changeset cs_" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} packages purge change set: no operator command shown")
+        page.locator("[data-action=apply]").click()
+        page.locator(".rk-dialog .rk-btn-primary, .rk-dialog .rk-btn-danger-solid").last.click()
+        page.wait_for_function("document.body.innerText.includes('rangka purge --changeset')", timeout=5000)
+        if "diterapkan" in page.locator(".rk-pagehead .rk-chip").first.inner_text().lower() and "tidak" not in page.locator(".rk-pagehead .rk-chip").first.inner_text().lower():
+            fail(f"{width} packages purge: Console applied a purge")
+        # request-only: refresh and purge are disabled and the reason is shown
+        page.goto(BASE + "?demo=1&request_only=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.wait_for_function("document.querySelector('.cn-main').innerText.includes('request-only')", timeout=5000)
+        if not page.get_by_role("button", name="Muat ulang indeks", exact=True).is_disabled():
+            fail(f"{width} packages request-only: Muat ulang indeks is enabled")
+        if not page.locator("tr", has_text="campaigns").get_by_role("button", name="Hapus data", exact=True).is_disabled():
+            fail(f"{width} packages request-only: Hapus data is enabled")
+        if errs:
+            fail(f"{width} packages: console errors {errs[:3]}")
+        ctx.close()
+
+    # Katalog: source column and the "Versi baru tersedia" badge (0004 §9)
+    ctx, page, errs = new_page(browser, 1440, "light")
+    page.goto(BASE + "?demo=1#/catalogue")
+    page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+    page.wait_for_function("document.querySelector('.cn-main').innerText.includes('Versi baru tersedia')", timeout=5000)
+    heads = page.locator(".rk-table thead").first.inner_text()
+    if "Sumber" not in heads:
+        fail(f"catalogue: no Sumber column in {heads!r}")
+    prow = page.locator(".rk-table tbody tr", has_text="pipeline").first
+    if "Versi baru tersedia" not in prow.inner_text() or "index" not in prow.inner_text():
+        fail(f"catalogue: pipeline row has no badge or source: {prow.inner_text()!r}")
+    if "Versi baru tersedia" in page.locator(".rk-table tbody tr", has_text="crm").first.inner_text():
+        fail("catalogue: crm has a new-version badge")
+    if errs:
+        fail(f"catalogue badge: console errors {errs[:3]}")
     ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo

@@ -18,7 +18,7 @@ func Layer(path string) int {
 		return 3
 	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path):
 		return 4
-	case unitPath(path):
+	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
 	}
 	return 6 // themes, layouts, site processes
@@ -117,6 +117,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			continue
 		}
 		switch {
+		case p == LockPath: // contract 0004 §5: every package operation is the owner's
+			a.raise("high", "changes installed packages")
 		case p == "system.rk":
 			a.raise("high", "changes system capabilities (system.rk)")
 		case strings.Contains(p, "/roles/"):

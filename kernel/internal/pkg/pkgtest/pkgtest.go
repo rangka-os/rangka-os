@@ -38,11 +38,19 @@ var BuiltAt = time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
 // BuildFile builds srcDir, signs it with s and writes outDir/<name>-<version>.rkpkg.
 func (s *Signer) BuildFile(t testing.TB, srcDir, outDir string) (path string, m *pkg.Manifest) {
 	t.Helper()
+	return s.buildFile(t, srcDir, outDir, nil)
+}
+
+func (s *Signer) buildFile(t testing.TB, srcDir, outDir string, edit func(*pkg.Manifest)) (path string, m *pkg.Manifest) {
+	t.Helper()
 	m, files, err := pkg.Build(srcDir, pkg.Built{Repo: "rangka-os/rangka-apps", Commit: "test", At: BuiltAt})
 	if err != nil {
 		t.Fatalf("build %s: %v", srcDir, err)
 	}
 	m.Built.Tag = m.Name + "-v" + m.Version
+	if edit != nil {
+		edit(m)
+	}
 	mb := m.Bytes()
 	sig := pkg.Sign(pkg.PackagePrefix, mb, s.KeyID, s.Priv)
 	path = filepath.Join(outDir, m.Name+"-"+m.Version+".rkpkg")
@@ -76,7 +84,13 @@ func NewCache(t testing.TB) *pkg.Cache {
 // Put builds srcDir, signs it with s, stores it in c and returns its lock entry (source index).
 func (s *Signer) Put(t testing.TB, c *pkg.Cache, srcDir string) (name string, u pkg.LockUnit) {
 	t.Helper()
-	fn, m := s.BuildFile(t, srcDir, t.TempDir())
+	return s.PutWith(t, c, srcDir, nil)
+}
+
+// PutWith is Put with the built manifest edited before it is signed, for fields Build does not fill (changelog).
+func (s *Signer) PutWith(t testing.TB, c *pkg.Cache, srcDir string, edit func(*pkg.Manifest)) (name string, u pkg.LockUnit) {
+	t.Helper()
+	fn, m := s.buildFile(t, srcDir, t.TempDir(), edit)
 	return put(t, c, fn, pkg.ReadOpts{Expect: pkg.Expect{Name: m.Name, Kind: m.Kind, Version: m.Version, Tree: m.Tree}})
 }
 

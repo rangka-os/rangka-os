@@ -184,8 +184,8 @@ func (t table) notSandbox() string {
 }
 
 // installTables are tables without an org link that an org archive still carries: the restored kernel needs
-// them to know which metadata and migrations are applied.
-var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true}
+// them to know which metadata, migrations and package data steps (contract 0004 §6.4) are applied.
+var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true, "rk_package_steps": true}
 
 // scope returns the tables an archive of org holds and the names it leaves out: for one org, the tables
 // without an org link (no filter) other than installTables. org "" keeps every table.

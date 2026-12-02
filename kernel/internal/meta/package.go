@@ -41,4 +41,5 @@ type PackageUnit struct {
 	DataSteps                 []DataStep
 	Hooks                     []string
 	Rangka                    string
+	Changelog                 map[string]string // the manifest's changelog, by locale, for the upgrade plan (§6)
 }

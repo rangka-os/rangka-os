@@ -484,7 +484,9 @@ func (v *validator) site(all map[string]vis) {
 		for i, x := range asList(s.Features["plans"]) {
 			for j, a := range asList(asMap(x)["apps"]) {
 				as := pyStr(a)
-				if !isApp(as) {
+				if v.detached(as) {
+					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/apps/%d", i, j), "unknown_app", detachedNamedMsg(as))
+				} else if !isApp(as) {
 					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/apps/%d", i, j), "unknown_app", fmt.Sprintf(`"%s" is not an app in %s%s`, as, v.reg.AppsDir, suggest(as, appNames)))
 				}
 			}
@@ -497,7 +499,9 @@ func (v *validator) site(all map[string]vis) {
 		}
 		for i, x := range asList(s.Features["plans"]) {
 			for j, m := range asList(asMap(x)["modules"]) {
-				if ms := pyStr(m); !contains(modNames, ms) {
+				if ms := pyStr(m); v.detached(ms) {
+					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/modules/%d", i, j), "unknown_module", detachedNamedMsg(ms))
+				} else if !contains(modNames, ms) {
 					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/modules/%d", i, j), "unknown_module", fmt.Sprintf(`"%s" is not a module%s`, ms, suggest(ms, modNames)))
 				}
 			}
@@ -550,6 +554,10 @@ func (v *validator) site(all map[string]vis) {
 				}
 			}
 			for i, a := range listed {
+				if v.detached(a) {
+					v.rep.extra("error", cfg.Path, fmt.Sprintf("apps/%d", i), "unknown_app", detachedNamedMsg(a))
+					continue
+				}
 				if !isApp(a) {
 					v.rep.extra("error", cfg.Path, fmt.Sprintf("apps/%d", i), "unknown_app", fmt.Sprintf(`"%s" is not an app in %s%s`, a, v.reg.AppsDir, suggest(a, appNames)))
 					continue

@@ -131,15 +131,9 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	if res, err := s.DB.Query(ctx, "select (select count(*) from rk_orgs), (select count(*) from rk_members)"); err == nil {
 		orgs, members = res.Rows[0][0].(int64), res.Rows[0][1].(int64)
 	}
-	unsigned := []string{}
-	for _, a := range reg.Apps {
-		if a.Source == meta.SourceLocal {
-			unsigned = append(unsigned, a.Name)
-		}
-	}
-	yanked := []string{}
-	if s.YankedPackages != nil {
-		yanked = s.YankedPackages()
+	unsigned, yanked := []string{}, []string{}
+	if s.PackageWarnings != nil {
+		unsigned, yanked = s.PackageWarnings()
 	}
 	target := s.DeployTarget
 	if target == "" {

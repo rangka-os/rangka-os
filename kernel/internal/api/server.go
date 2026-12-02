@@ -30,15 +30,12 @@ import (
 
 // Server holds what the handlers need. The server package fills it.
 type Server struct {
-	// YankedPackages lists locked units whose pinned version is yanked (contract 0004 §2), for /system/status; nil
-	// reports none.
-	YankedPackages func() []string
-	Version        string
-	Started        time.Time
-	Engine         *engine.Engine
-	DB             *pg.Pool
-	Auth           *auth.Service
-	Hub            *realtime.Hub
+	Version string
+	Started time.Time
+	Engine  *engine.Engine
+	DB      *pg.Pool
+	Auth    *auth.Service
+	Hub     *realtime.Hub
 	// RealtimePoll is set in request-only mode (contract 0040 §4): no hub listener runs, so GET /events answers 409
 	// realtime_poll instead of a stream that never carries an event
 	RealtimePoll bool
@@ -63,6 +60,10 @@ type Server struct {
 	// HostConnectors are the host connectors this kernel serves (RANGKA_HOST_CONNECTORS, contract 0063 §2); nil or
 	// empty = none, as on a self-hosted kernel
 	HostConnectors map[string]bool
+
+	// PackageWarnings reports the locked units that are unsigned (signed: false) and those whose pinned version is
+	// yanked (contract 0004 §2, §8), for /system/status; nil reports none.
+	PackageWarnings func() (unsigned, yanked []string)
 
 	previewMu sync.Mutex // guards previews (preview.go)
 	previews  []*previewEntry

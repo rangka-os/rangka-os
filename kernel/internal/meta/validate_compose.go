@@ -26,6 +26,8 @@ func (v *validator) configModules(path string, rng map[string]any, keys []string
 		where := "modules/" + k
 		u := v.reg.App[k]
 		switch {
+		case v.detached(k):
+			v.rep.extra("error", path, where, "unknown_module", detachedNamedMsg(k))
 		case k == SiteUnit:
 			v.rep.extra("error", path, where, "unknown_module", fmt.Sprintf(`"%s" is the company module (contract 0016): it comes with the site and cannot be named`, k))
 		case u != nil && u.IsApp():
@@ -63,6 +65,11 @@ func uninstalledMsg(model, unit string) string {
 
 func detachedMsg(model, unit string) string {
 	return fmt.Sprintf(`"%s" comes from "%s", which is detached (uninstalled, its data kept); this lies dormant and applies again when the unit is reinstalled`, model, unit)
+}
+
+// detachedNamedMsg is the message for naming a detached unit as if it were installable (contract 0004 §7).
+func detachedNamedMsg(name string) string {
+	return fmt.Sprintf(`"%s" is detached (uninstalled, data kept); reinstall it before naming it`, name)
 }
 
 // detached reports whether unit is a detached package unit (contract 0004 §7).

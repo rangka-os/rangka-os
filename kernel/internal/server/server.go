@@ -410,7 +410,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, RealtimePoll: cfg.RequestOnly, Queue: s.Queue,
 		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, BrandDir: cfg.BrandDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
-		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI, YankedPackages: cfg.yankedPackages}
+		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI, PackageWarnings: cfg.packageWarnings}
 	if cfg.InternalToken != "" {
 		budget := time.Duration(intCfg(reg, "queue.tick_budget_s", 40)) * time.Second
 		s.API.Internal = &api.Internal{Token: cfg.InternalToken, Tick: func(ctx context.Context) (any, error) { return s.Tick(ctx, budget) }}

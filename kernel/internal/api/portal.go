@@ -47,6 +47,10 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/portal/{page}/links", a(s.createPortalLink))
 	mux.HandleFunc("GET /api/v1/portal/{page}/links", a(s.listPortalLinks))
 	mux.HandleFunc("POST /api/v1/portal/{page}/links/revoke", a(s.revokePortalLinks))
+	mux.HandleFunc("POST /api/v1/portal/{page}/open", a(s.openPortalLink))
+	mux.HandleFunc("POST /api/v1/portal/{page}/open/close", a(s.closePortalOpen))
+	mux.HandleFunc("GET /p/{org}/{page}", s.portalShell)
+	mux.HandleFunc("GET /p/{org}/{page}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
@@ -81,7 +85,12 @@ func (s *Server) listPortalPages(w http.ResponseWriter, r *http.Request, c *call
 	for _, n := range reg.PortalNames() {
 		p := reg.Portal(n)
 		if canShare(c.actor, p) {
-			out = append(out, map[string]any{"name": p.Name, "label": p.Label.Text(), "model": p.Model, "lifetime_days": p.LifetimeDays})
+			item := map[string]any{"name": p.Name, "type": p.Type, "label": p.Label.Text(), "model": p.Model, "lifetime_days": p.LifetimeDays,
+				"index": p.Index, "anchor": nil}
+			if p.Anchored() {
+				item["anchor"] = map[string]any{"model": p.AnchorModel, "title": p.AnchorTitle}
+			}
+			out = append(out, item)
 		}
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
@@ -103,7 +112,11 @@ func (s *Server) sharePage(w http.ResponseWriter, r *http.Request, c *caller, re
 		writeError(w, http.StatusBadRequest, "bad_request", "record wajib diisi")
 		return nil, nil, false
 	}
-	rec, err := s.Engine.Get(r.Context(), c.actor, p.LinkModel(), record)
+	model := p.LinkModel()
+	if p.Open() { // on an open page ?record= names an order of the page's own model
+		model = p.Model
+	}
+	rec, err := s.Engine.Get(r.Context(), c.actor, model, record)
 	if err != nil {
 		fail(w, err)
 		return nil, nil, false
@@ -118,6 +131,10 @@ func (s *Server) createPortalLink(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	record, _ := body["record"].(string)
+	if op := s.Engine.Reg().Portal(r.PathValue("page")); op != nil && op.Open() && canShare(c.actor, op) {
+		writeError(w, http.StatusConflict, "portal_open_only", "Halaman ini dibuka lewat alamat publik; nyalakan alamatnya, bukan buat tautan.")
+		return
+	}
 	p, rec, ok := s.sharePage(w, r, c, record)
 	if !ok {
 		return
@@ -239,6 +256,10 @@ func (s *Server) publicBase(r *http.Request) string {
 // GET /api/v1/portal/{page}/links?record=: the links of one record, without tokens.
 func (s *Server) listPortalLinks(w http.ResponseWriter, r *http.Request, c *caller) {
 	record := r.URL.Query().Get("record")
+	if op := s.Engine.Reg().Portal(r.PathValue("page")); record == "" && op != nil && op.Open() && canShare(c.actor, op) {
+		s.listOpenLinks(w, r, c, op)
+		return
+	}
 	p, _, ok := s.sharePage(w, r, c, record)
 	if !ok {
 		return
@@ -329,6 +350,9 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	org, page, token := r.PathValue("org"), r.PathValue("page"), r.PathValue("token")
 	reg := s.Engine.Reg()
 	p := reg.Portal(page)
+	if p != nil && org != "" && p.Open() && (token == "" || strings.HasPrefix(token, "@")) {
+		return s.portalResolveOpen(r, p, org, token)
+	}
 	if p == nil || org == "" || !portalTokenRe.MatchString(token) {
 		return nil, http.StatusNotFound, nil
 	}
@@ -422,6 +446,11 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, status, err, hit)
 		return
 	}
+	if hit.kind == "open" {
+		// the per-type handlers of open pages come with contract 0109 §3 and §4
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		return
+	}
 	if hit.page.Type == "order_page" {
 		s.portalOrderData(w, r, hit)
 		return
@@ -494,7 +523,11 @@ func (s *Server) portalViewed(ctx context.Context, r *http.Request, hit *portalH
 			return
 		}
 	}
-	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.view", hit.model.Name+"/"+fmt.Sprint(hit.rec["name"]), hit.page.Name+" ("+kind+")",
+	target := "portal/" + hit.page.Name // an unanchored open page has no record
+	if hit.model != nil {
+		target = hit.model.Name + "/" + fmt.Sprint(hit.rec["name"])
+	}
+	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.view", target, hit.page.Name+" ("+kind+")",
 		map[string]any{"page": hit.page.Name, "kind": kind}); err != nil {
 		s.logf("portal: audit view %s: %v", hit.id, err)
 	}
@@ -801,6 +834,10 @@ func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
+		return
+	}
+	if hit.kind == "open" {
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return
 	}
 	reg := s.Engine.Reg()

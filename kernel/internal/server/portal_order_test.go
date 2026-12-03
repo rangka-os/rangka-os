@@ -33,6 +33,7 @@ func TestPortalOrderPage(t *testing.T) {
 	off := e.must(201, "POST", "/api/v1/r/menu", map[string]any{"nama": "Menu lama", "harga": 1000, "dijual": false}).JSON["name"].(string)
 
 	// a link names the anchor; a long life (365 days by default)
+	e.must(409, "POST", "/api/v1/portal/pesan/open", map[string]any{}) // portal_token_only
 	link := e.must(201, "POST", "/api/v1/portal/pesan/links", map[string]any{"record": meja}).JSON
 	path := link["path"].(string)
 	if !strings.HasPrefix(link["expires_at"].(string), "2027-") {

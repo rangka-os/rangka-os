@@ -62,7 +62,8 @@ two page types that use them.
   everything else stays `noindex, nofollow`. `Referrer-Policy: no-referrer` stays. With `index: true` the kernel
   writes the shell's `<title>`, `description` and `og:title`, `og:description`, `og:image` (the org's logo) into the
   HTML it serves, since search engines and link-preview crawlers do not run the page's script.
-- `views` counts every GET of the shell as in 0073; `last_view_at` as in 0073. No per-day history (§7 shows the
+- `views` counts every GET of `…/data` as in 0073 (the shell alone is not a view, so a crawler that only fetches it is not
+  counted); `last_view_at` as in 0073. No per-day history (§7 shows the
   running total).
 
 ### 2. Visitors

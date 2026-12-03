@@ -1,0 +1,39 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+global.window = global;
+require("../intake.js");
+const I = global.RKIntake;
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+const FIELDS = [
+  { name: "subjek", label: "Subjek", type: "select", required: true, options: [{ value: "harga", label: "Harga" }, { value: "lain", label: "Lain" }] },
+  { name: "pesan", label: "Pesan", type: "text", required: true },
+  { name: "jumlah", label: "Jumlah", type: "int", required: false },
+  { name: "setuju", label: "Setuju", type: "check", required: false },
+];
+
+test("prefill takes only listed names and valid select values", () => {
+  assert.deepStrictEqual(plain(I.prefill(FIELDS, ["subjek"], "?subjek=harga&pesan=x")), { subjek: "harga" });
+  assert.deepStrictEqual(plain(I.prefill(FIELDS, ["subjek"], "?subjek=zzz")), {});
+  assert.deepStrictEqual(plain(I.prefill(FIELDS, ["nope", "pesan"], "?nope=1&pesan=Halo+dunia%21")), { pesan: "Halo dunia!" });
+  assert.deepStrictEqual(plain(I.prefill(FIELDS, ["setuju"], "?setuju=ya")), { setuju: true });
+  assert.deepStrictEqual(plain(I.prefill(FIELDS, ["pesan"], "?pesan=%E0%A4%A")), {});
+});
+test("body drops empties, types numbers and checks, and carries the visitor", () => {
+  const v = { name: "Budi" };
+  assert.deepStrictEqual(plain(I.body(FIELDS, { subjek: "harga", pesan: " Halo ", jumlah: "3", setuju: true }, v)),
+    { visitor: v, fields: { subjek: "harga", pesan: "Halo", jumlah: 3, setuju: true } });
+  assert.deepStrictEqual(plain(I.body(FIELDS, { subjek: "", pesan: "  ", jumlah: "abc", setuju: false }, v)), { visitor: v, fields: { jumlah: "abc" } });
+});
+test("errorTarget sends a field refusal to its field and the rest to the general message", () => {
+  const e = (code, key) => ({ error: { code, key, message: "m" } });
+  assert.deepStrictEqual(plain(I.errorTarget(e("portal_required", "pesan"), FIELDS)), { where: "field", key: "pesan", message: "m" });
+  assert.strictEqual(I.errorTarget(e("portal_field_value", "subjek"), FIELDS).where, "field");
+  assert.strictEqual(I.errorTarget(e("portal_field_value", "tidak-ada"), FIELDS).where, "general");
+  assert.strictEqual(I.errorTarget(e("intake_refused"), FIELDS).where, "general");
+});
+test("missing names the first empty required field in the kernel's words", () => {
+  assert.deepStrictEqual(plain(I.missing(FIELDS, { subjek: "harga", pesan: " " })), { key: "pesan", message: "Isi pesan dulu ya." });
+  assert.strictEqual(I.missing(FIELDS, { subjek: "harga", pesan: "x" }), null);
+});

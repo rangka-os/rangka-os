@@ -58,8 +58,14 @@ func TestPortalOpenLinks(t *testing.T) {
 		t.Fatalf("open = %v", open)
 	}
 	// the shell answers; /data is resolved here (its body comes with the per-type handlers)
-	if !strings.Contains(string(c.must(200, "GET", "/p/kopi-senja/katalog", nil).Body), "<") {
+	shell := string(c.must(200, "GET", "/p/kopi-senja/katalog", nil).Body)
+	if !strings.Contains(shell, "<") {
 		t.Fatalf("shell is empty")
+	}
+	for _, js := range []string{"/portal/catalogue.js", "/portal/intake.js"} {
+		if !strings.Contains(shell, js) {
+			t.Fatalf("shell does not load %s", js)
+		}
 	}
 	// an indexable catalogue: indexable shell with meta and og tags, and its logo
 	idx := c.must(200, "GET", "/p/kopi-senja/katalog", nil)

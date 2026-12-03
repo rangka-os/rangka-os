@@ -83,3 +83,11 @@ test("a network failure resolves with status 0, never rejects", async () => {
   assert.deepStrictEqual(out, { status: 0, json: {} });
   assert.match(O.refusal(out), /Koneksi terputus/);
 });
+
+test("pick chooses the page script from the data", () => {
+  assert.strictEqual(O.pick({ page: { type: "catalogue" }, menu: [] }), "RKCataloguePage");
+  assert.strictEqual(O.pick({ page: { type: "catalogue" }, receipt: { name: "A" } }), "RKReceiptPage");
+  assert.strictEqual(O.pick({ page: { type: "intake" } }), "RKIntakePage");
+  assert.strictEqual(O.pick({ page: { type: "order_page" } }), "");
+  assert.strictEqual(O.pick({}), "");
+});

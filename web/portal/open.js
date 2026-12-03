@@ -10,7 +10,7 @@
   function defaults(opts) {
     opts = opts || {};
     return { key: opts.key, honeypot: opts.honeypot, now: opts.now || Date.now, sleep: opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
-      fetch: opts.fetch || (typeof fetch === "function" ? fetch : null) };
+      fetch: opts.fetch || (typeof fetch === "function" ? function () { return fetch.apply(root, arguments); } : null) };
   }
   function json(res) {
     return res.json().catch(function () { return {}; }).then(function (j) {
@@ -93,5 +93,14 @@
     return e.message || "Belum terkirim. Coba lagi.";
   }
 
-  root.RKOpen = { post: post, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
+  // which page script draws an open page's /data: a receipt (its data carries `receipt`), a catalogue or an intake
+  function pick(d) {
+    if (!d || !d.page) return "";
+    if (d.receipt && d.page.type === "catalogue") return "RKReceiptPage";
+    if (d.page.type === "catalogue") return "RKCataloguePage";
+    if (d.page.type === "intake") return "RKIntakePage";
+    return "";
+  }
+
+  root.RKOpen = { pick: pick, post: post, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
 })(typeof window !== "undefined" ? window : globalThis);

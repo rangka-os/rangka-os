@@ -167,3 +167,23 @@ button.button:disabled { opacity: .5; cursor: default; }
 .gone .warn-text { margin: 0 0 8px; color: var(--warn); font-weight: 600; font-size: 14px; }
 .gone .basket-top { padding: 8px 0; border-top: 1px solid var(--line); }
 .menu-title.muted { color: var(--faint); text-decoration: line-through; }
+
+/* open pages (contract 0109): choices, text areas, receipt, thanks */
+[hidden] { display: none !important; }
+.field textarea { width: 100%; min-height: 88px; padding: 10px 12px; border-radius: var(--r-btn); border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink); font: 16px/22px var(--font-sans); resize: vertical; }
+.field textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--info); border-color: transparent; }
+.visitor { margin-bottom: 4px; }
+.card > .visitor:first-child > .field:first-child { margin-top: 0; }
+.choice { margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.choice legend { padding: 0; }
+.choice-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch); padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 15px; cursor: pointer; }
+.choice-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--ink); }
+.choice-row input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--info); }
+.intake h1, .receipt-title { margin: 0 0 6px; font-size: 20px; line-height: 28px; color: var(--ink); font-weight: 650; overflow-wrap: anywhere; }
+.intro-text { margin: 0 0 8px; color: var(--ink-2); font-size: 15px; line-height: 22px; white-space: pre-line; overflow-wrap: anywhere; }
+.intake button.button { margin-top: 16px; min-height: 48px; }
+button.button.primary { background: var(--primary); color: var(--primary-ink); }
+button.button.danger { background: var(--bad-solid); color: var(--on-bad); }
+.receipt .facts { margin-top: 12px; }
+.thanks { text-align: left; }

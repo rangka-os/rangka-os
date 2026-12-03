@@ -561,6 +561,21 @@ create table if not exists rk_portal_links (
   views        bigint not null default 0
 );
 create index if not exists rk_portal_links_record_idx on rk_portal_links (org_id, page, record);
+-- open and receipt links (contract 0109 §1): an open link has no token and no expiry, one per record, found by its
+-- slug; a receipt link is a token link to a finished document. Existing rows are token links and stay valid.
+alter table rk_portal_links add column if not exists kind      text not null default 'token';  -- token | open | receipt
+alter table rk_portal_links add column if not exists slug      text;                          -- open links only; '' is the page's single link
+alter table rk_portal_links add column if not exists closed_at timestamptz;                   -- closing keeps the row, so its slug stays taken
+alter table rk_portal_links alter column token_hash drop not null;
+alter table rk_portal_links alter column expires_at drop not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'rk_portal_links_kind_check' and conrelid = 'rk_portal_links'::regclass) then
+    alter table rk_portal_links add constraint rk_portal_links_kind_check
+      check (kind in ('token','open','receipt') and (kind = 'open') = (token_hash is null));
+  end if;
+end $$;
+create unique index if not exists rk_portal_links_open_slug   on rk_portal_links (org_id, page, slug)   where kind = 'open';
+create unique index if not exists rk_portal_links_open_record on rk_portal_links (org_id, page, record) where kind = 'open';
 alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;

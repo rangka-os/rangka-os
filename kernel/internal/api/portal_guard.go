@@ -217,7 +217,7 @@ func (s *Server) portalOpenGuard(w http.ResponseWriter, r *http.Request, hit *po
 // portalOpenText is a visitor's text: trimmed, control characters (but "\n" when multiline; "\r\n" counts as one)
 // become spaces. A value that is no string, or longer than portalTextMax characters, is 400 portal_text; nil is "".
 // The caller sets the refusal's key.
-func (s *Server) portalOpenText(v any, multiline bool) (string, *portalErr) {
+func portalOpenText(v any, multiline bool) (string, *portalErr) {
 	if v == nil {
 		return "", nil
 	}

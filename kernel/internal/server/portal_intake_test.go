@@ -252,3 +252,58 @@ func TestPortalIntakeRefusedAndReplay(t *testing.T) {
 		t.Fatalf("stale replay = %s", again.Body)
 	}
 }
+
+func TestPortalIntakeAnchoredAndCheck(t *testing.T) {
+	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+	e := openPortalEnvWith(t, func(dir string) {
+		p := dir + "/modules/jual/models/prospek.rk"
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = []byte(strings.Replace(string(b), "fields:\n", "fields:\n  - {name: cabang, type: link, to: cabang, label: {id: Cabang}}\n  - {name: setuju, type: check, label: {id: Setuju}}\n", 1))
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		portal := "type: intake\nmodel: prospek\nlabel: {id: Kontak cabang}\nanchor: {model: cabang, field: cabang, title: nama}\nvisitor:\n  name: {field: nama, required: true}\nfields:\n  - {field: pesan, required: true}\n  - {field: setuju, required: true}\nthanks: {id: Terima kasih.}\n"
+		if err := os.WriteFile(dir+"/modules/jual/portal/kontak_cabang.rk", []byte(portal), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.login()
+	blokM := e.must(201, "POST", "/api/v1/r/cabang", map[string]any{"nama": "Blok M"}).JSON["name"].(string)
+	other := e.must(201, "POST", "/api/v1/r/cabang", map[string]any{"nama": "Kemang"}).JSON["name"].(string)
+	e.must(201, "POST", "/api/v1/portal/kontak_cabang/open", map[string]any{"record": blokM})
+	base := fixedNow()
+	d := e.at("10.7.0.1").must(200, "GET", "/p/kopi-senja/kontak_cabang/@blok-m/data", nil).JSON
+	if get(d, "anchor", "title") != "Blok M" {
+		t.Fatalf("data = %v", d)
+	}
+	form := func(addr string) string {
+		was := e.s.Engine.Now
+		e.s.Engine.Now = func() time.Time { return base }
+		defer func() { e.s.Engine.Now = was }()
+		return e.at(addr).must(200, "GET", "/p/kopi-senja/kontak_cabang/@blok-m/data", nil).JSON["form"].(string)
+	}
+	e.s.Engine.Now = func() time.Time { return base.Add(3 * time.Second) }
+	send := func(addr string, fields map[string]any) *resp {
+		return e.at(addr).do("POST", "/p/kopi-senja/kontak_cabang/@blok-m/submit", map[string]any{
+			"visitor": map[string]any{"name": "Budi", "cabang": other}, "cabang": other, "fields": fields, "form": form(addr)})
+	}
+	for i, setuju := range []any{false, nil} {
+		r := send(fmt.Sprintf("10.7.1.%d", i), map[string]any{"pesan": "a", "setuju": setuju})
+		if r.Status != 400 || get(r.JSON, "error", "code") != "portal_required" || get(r.JSON, "error", "key") != "setuju" {
+			t.Fatalf("setuju %v = %d %s", setuju, r.Status, r.Body)
+		}
+	}
+	if r := send("10.7.1.5", map[string]any{"pesan": "a", "setuju": "ya"}); r.Status != 400 || get(r.JSON, "error", "code") != "portal_field_value" {
+		t.Fatalf("setuju text = %d %s", r.Status, r.Body)
+	}
+	if r := send("10.7.1.6", map[string]any{"pesan": "a", "setuju": true, "cabang": other}); r.Status != 201 {
+		t.Fatalf("submit = %d %s", r.Status, r.Body)
+	}
+	list := e.prospek()
+	if len(list) != 1 || get(list[0], "cabang") != blokM || get(list[0], "setuju") != true {
+		t.Fatalf("records = %v", list)
+	}
+}

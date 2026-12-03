@@ -368,6 +368,14 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 // guard records), that refused the order: written by the module for guests. Any other message (a rule of a document
 // the flows touch, written for staff, a required field, an internal error) never reaches the guest.
 func portalRefusal(reg *meta.Registry, p *meta.Portal, err error) string {
+	if msg, ok := portalRuleMessage(reg, p, err); ok {
+		return msg
+	}
+	return "Pesanan belum bisa dikirim. Panggil pelayan ya."
+}
+
+// portalRuleMessage is that rule message, and whether one matched.
+func portalRuleMessage(reg *meta.Registry, p *meta.Portal, err error) (string, bool) {
 	var ve *engine.ValidationError
 	if errors.As(err, &ve) {
 		mine := map[string]bool{}
@@ -380,11 +388,11 @@ func portalRefusal(reg *meta.Registry, p *meta.Portal, err error) string {
 		}
 		for _, i := range ve.Errors {
 			if i.Rule != "" && i.Message != "" && mine[i.Rule] {
-				return i.Message
+				return i.Message, true
 			}
 		}
 	}
-	return "Pesanan belum bisa dikirim. Panggil pelayan ya."
+	return "", false
 }
 
 // portalText is a guest's free text: trimmed, at most max characters, no control characters.

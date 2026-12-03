@@ -66,7 +66,6 @@ func TestPortalAddrHash(t *testing.T) {
 }
 
 func TestPortalOpenText(t *testing.T) {
-	s := &Server{}
 	for _, c := range []struct {
 		in    any
 		multi bool
@@ -80,13 +79,13 @@ func TestPortalOpenText(t *testing.T) {
 		{strings.Repeat("é", 1000), false, strings.Repeat("é", 1000)},
 		{" " + strings.Repeat("x", 1000) + " ", false, strings.Repeat("x", 1000)},
 	} {
-		got, perr := s.portalOpenText(c.in, c.multi)
+		got, perr := portalOpenText(c.in, c.multi)
 		if perr != nil || got != c.want {
 			t.Errorf("portalOpenText(%q, %v) = %q, %v; want %q", c.in, c.multi, got, perr, c.want)
 		}
 	}
 	for _, bad := range []any{strings.Repeat("é", 1001), 12.0, true, []any{"a"}, map[string]any{}} {
-		if _, perr := s.portalOpenText(bad, true); perr == nil || perr.code != "portal_text" || perr.status != http.StatusBadRequest {
+		if _, perr := portalOpenText(bad, true); perr == nil || perr.code != "portal_text" || perr.status != http.StatusBadRequest {
 			t.Errorf("portalOpenText(%v) = %v, want 400 portal_text", bad, perr)
 		}
 	}

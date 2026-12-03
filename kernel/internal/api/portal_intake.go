@@ -144,7 +144,7 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 	}
 	given, _ := body["fields"].(map[string]any)
 	for _, in := range p.Inputs {
-		f := m.Field(in.Field)
+		f := portalShown(m, in.Field) // the set /data lists
 		if f == nil {
 			continue
 		}
@@ -169,8 +169,8 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 			s.portalMiss(w, http.StatusInternalServerError, err, nil)
 			return
 		}
-		msg := portalRefusal(s.Engine.Reg(), p, err)
-		if strings.HasPrefix(msg, "Pesanan belum bisa dikirim") {
+		msg, matched := portalRuleMessage(s.Engine.Reg(), p, err)
+		if !matched {
 			msg = msgIntakeRefused
 		}
 		writeError(w, http.StatusConflict, "intake_refused", msg)
@@ -190,15 +190,20 @@ func portalIntakeValue(f *meta.Field, v any) (any, *portalErr) {
 	if v == nil {
 		return nil, nil
 	}
+	if f.Type == "check" {
+		b, ok := v.(bool)
+		if !ok {
+			return bad("Pilihan tidak valid.")
+		}
+		if !b { // unticked is empty: a required check must be true
+			return nil, nil
+		}
+		return true, nil
+	}
 	if str, isStr := v.(string); isStr && strings.TrimSpace(str) == "" {
 		return nil, nil
 	}
 	switch {
-	case f.Type == "check":
-		if b, ok := v.(bool); ok {
-			return b, nil
-		}
-		return bad("Pilihan tidak valid.")
 	case f.IsNumeric():
 		n, ok := v.(float64)
 		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > 1e15 || (f.Type == "int" && n != math.Trunc(n)) {
@@ -234,7 +239,7 @@ func portalIntakeValue(f *meta.Field, v any) (any, *portalErr) {
 		}
 		return n, nil
 	case "data", "text":
-		t, perr := (*Server)(nil).portalOpenText(str, f.Type == "text") // portalOpenText reads nothing of s
+		t, perr := portalOpenText(str, f.Type == "text")
 		if perr != nil {
 			perr.key = f.Name
 			return nil, perr

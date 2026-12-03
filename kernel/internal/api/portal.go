@@ -56,6 +56,8 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
 	mux.HandleFunc("POST /p/{org}/{page}/submit", s.portalIntakeSubmit)
 	mux.HandleFunc("POST /p/{org}/{page}/{token}/submit", s.portalIntakeSubmit)
+	mux.HandleFunc("POST /p/{org}/{page}/order", s.portalCatalogueOrder) // …/{token}/order and /estimate: portalOrderRoutes
+	mux.HandleFunc("POST /p/{org}/{page}/estimate", s.portalCatalogueEstimate)
 	s.portalOrderRoutes(mux)
 }
 
@@ -211,13 +213,11 @@ func (s *Server) portalInsertLink(ctx context.Context, l portalLinkRow) (id, tok
 	if l.Kind == "open" {
 		slug = l.Slug
 	} else {
-		tok := make([]byte, 32)
-		if _, err := rand.Read(tok); err != nil {
+		var sum []byte
+		if token, sum, err = portalNewToken(); err != nil {
 			return "", "", err
 		}
-		token = base64.RawURLEncoding.EncodeToString(tok)
-		sum := sha256.Sum256([]byte(token))
-		hash = sum[:]
+		hash = sum
 	}
 	if l.Expires != nil {
 		expires = l.Expires.UTC()
@@ -228,6 +228,17 @@ func (s *Server) portalInsertLink(ctx context.Context, l portalLinkRow) (id, tok
 		return "", "", err
 	}
 	return id, token, nil
+}
+
+// portalNewToken is a new link token (32 random bytes, base64url without padding) and its sha256, the only part stored.
+func portalNewToken() (token string, hash []byte, err error) {
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		return "", nil, err
+	}
+	token = base64.RawURLEncoding.EncodeToString(tok)
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:], nil
 }
 
 // portalLinkPath is a link's path: "/p/org/page" when tokenOrSlug is "", "/p/org/page/<token>" for a token, else
@@ -452,7 +463,9 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 		switch hit.page.Type {
 		case "intake":
 			s.portalIntakeData(w, r, hit)
-		default: // the catalogue's data comes with contract 0109 §3
+		case "catalogue":
+			s.portalCatalogueData(w, r, hit)
+		default:
 			s.portalMiss(w, http.StatusNotFound, nil, nil)
 		}
 		return

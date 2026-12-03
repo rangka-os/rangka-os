@@ -123,7 +123,8 @@ func (s *Server) portalAnchorOutlet(ctx context.Context, hit *portalHit) string 
 	return t
 }
 
-// portalMenu lists the menu rows: name, title, price, group title, sold out. Nothing else of a row leaves the kernel.
+// portalMenu lists the menu rows: name, title, price, group title, sold out, and the description (at most 280
+// characters) when the page names one and the row has it. Nothing else of a row leaves the kernel.
 func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) {
 	if hit.menu != nil {
 		return hit.menu, nil
@@ -135,7 +136,7 @@ func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) 
 	if tf == nil || pf == nil {
 		return []any{}, nil
 	}
-	gf, sf := portalShown(mm, p.MenuGroup), portalShown(mm, p.MenuSoldOut)
+	gf, sf, df := portalShown(mm, p.MenuGroup), portalShown(mm, p.MenuSoldOut), portalShown(mm, p.MenuDescription)
 	rows, _, err := s.Engine.List(ctx, hit.actor, mm.Name, engine.ListOpts{Filter: p.MenuFilter, Sort: tf.Name, Limit: portalOrderMaxMenu,
 		Children: p.Opt.GroupsTable != ""})
 	if err != nil {
@@ -159,6 +160,11 @@ func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) 
 		}
 		if sf != nil {
 			item["sold_out"] = row[sf.Name] == true
+		}
+		if df != nil {
+			if d, _ := row[df.Name].(string); strings.TrimSpace(d) != "" {
+				item["description"] = portalCut(strings.TrimSpace(d), portalMenuDescriptionMax)
+			}
 		}
 		if p.Opt.GroupsTable != "" {
 			item["groups"] = portalRowLinks(row[p.Opt.GroupsTable], p.Opt.GroupsLink)
@@ -299,8 +305,12 @@ func (s *Server) portalOrderBucket(w http.ResponseWriter, r *http.Request, hit *
 // POST /p/{org}/{page}/{token}/order {guest?, note?, lines: [{item, qty, note?}]}: one new order on the anchor. An
 // Idempotency-Key (the page sends one per basket) makes a resend answer the first order instead of a second one.
 func (s *Server) portalOrderCreate(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalTypedHit(w, r, "order_page")
+	hit := s.portalTypedHit(w, r, "order_page", "catalogue")
 	if hit == nil {
+		return
+	}
+	if hit.page.Type == "catalogue" { // …/@<slug>/order of an anchored catalogue
+		s.portalCatalogueOrderHit(w, r, hit)
 		return
 	}
 	s.portalIdempotent(w, r, hit, portalIdemOpts{Max: portalOrderBodyMax, Scope: hit.actor.ID},

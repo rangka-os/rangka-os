@@ -316,8 +316,12 @@ func portalNoteField(p *meta.Portal, body, input map[string]any) *portalErr {
 // POST /p/{org}/{page}/{token}/estimate {lines, …}: the order as the model would compute it, nothing written (contract
 // 0034): the page shows the model's subtotal, service and tax, never its own arithmetic.
 func (s *Server) portalOrderEstimate(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalTypedHit(w, r, "order_page")
+	hit := s.portalTypedHit(w, r, "order_page", "catalogue")
 	if hit == nil {
+		return
+	}
+	if hit.page.Type == "catalogue" { // …/@<slug>/estimate of an anchored catalogue
+		s.portalCatalogueEstimateHit(w, r, hit)
 		return
 	}
 	p := hit.page

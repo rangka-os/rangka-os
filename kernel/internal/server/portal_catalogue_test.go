@@ -320,3 +320,206 @@ func TestPortalCatalogueIdempotentReceipt(t *testing.T) {
 		t.Fatalf("idempotency rows with a URL = %d", n)
 	}
 }
+
+// catalogueOrder sends one order of item on page (a catalogue address) for a visitor on addr and returns the order's
+// name and its receipt's path.
+func (e *env) catalogueOrder(page, addr, phone, item string, extra map[string]any) (name, receipt string) {
+	e.t.Helper()
+	base := fixedNow()
+	e.s.Engine.Now = func() time.Time { return base.Add(3 * time.Second) }
+	body := map[string]any{"lines": []any{map[string]any{"item": item, "qty": 2}}, "visitor": map[string]any{"name": "Budi", "phone": phone},
+		"form": e.formAt(page, addr, base)}
+	for k, v := range extra {
+		body[k] = v
+	}
+	r := e.at(addr).must(201, "POST", page+"/order", body).JSON
+	url := fmt.Sprint(r["url"])
+	i := strings.Index(url, "/p/")
+	if i < 0 {
+		e.t.Fatalf("receipt url = %q", url)
+	}
+	return r["name"].(string), url[i:]
+}
+
+// pesananMadeAt sets an order's created_at: the database stamps it with its own clock, the cancel window reads the
+// engine's (fixed in these tests).
+func (e *env) pesananMadeAt(order string, at time.Time) {
+	e.t.Helper()
+	if _, err := e.s.DB.Exec(context.Background(), `update r_pesanan_web set created_at = $2 where name = $1`, order, at); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestPortalReceipt(t *testing.T) {
+	e := catalogueEnv(t)
+	kopi := e.barang(map[string]any{"nama": "Kopi", "harga": 20000})
+	const page = "/p/kopi-senja/katalog"
+	name, rp := e.catalogueOrder(page, "10.10.0.1", "0812 3456 7890", kopi,
+		map[string]any{"fulfilment": "antar", "address": "Jl. Rahasia 9", "visitor": map[string]any{"name": "Budi", "phone": "0812 3456 7890", "email": "budi@contoh.id"}})
+	if !receiptURLRe.MatchString(rp) {
+		t.Fatalf("receipt path = %q", rp)
+	}
+	madeAt := e.pesananMadeAt
+	madeAt(name, fixedNow().Add(3*time.Second))
+	c := e.at("10.10.1.1")
+	d := c.must(200, "GET", rp+"/data", nil)
+	rc := d.JSON["receipt"].(map[string]any)
+	if rc["name"] != name || rc["status"] != "baru" || rc["label"] != "Baru" || rc["can_cancel"] != true || rc["open"] != true ||
+		get(rc, "lines", 0, "title") != "Kopi" || get(rc, "lines", 0, "qty") != 2.0 ||
+		get(d.JSON, "page", "type") != "catalogue" || get(d.JSON, "page", "name") != "katalog" || d.JSON["currency"] != "IDR" ||
+		d.JSON["anchor"] != nil || d.JSON["expires_at"] != fixedNow().Add(3*time.Second).Add(30*24*time.Hour).UTC().Format(time.RFC3339) {
+		t.Fatalf("receipt = %s", d.Body)
+	}
+	fields := rc["fields"].([]any)
+	if len(fields) != 2 || get(fields, 0, "name") != "pengiriman" || get(fields, 0, "value") != "Diantar" ||
+		get(fields, 1, "name") != "total" || get(fields, 1, "value") != 50000.0 {
+		t.Fatalf("fields = %v", fields)
+	}
+	// only the declared fields: never the visitor's contact or address, nor the page's menu or form token
+	for _, k := range []string{"hp", "email", "alamat", "guest", "catatan"} {
+		if _, has := rc[k]; has {
+			t.Fatalf("receipt has %q: %s", k, d.Body)
+		}
+	}
+	for _, k := range []string{"menu", "form", "visitor", "fulfilment", "options"} {
+		if _, has := d.JSON[k]; has {
+			t.Fatalf("data has %q: %s", k, d.Body)
+		}
+	}
+	for _, s := range []string{"Jl. Rahasia", "budi@contoh.id", "6281234567890"} {
+		if strings.Contains(string(d.Body), s) {
+			t.Fatalf("receipt shows %q: %s", s, d.Body)
+		}
+	}
+
+	// C12: a receipt token opens /data and /cancel only; every create, estimate, request and print route answers 404
+	before := len(e.pesanan())
+	form := e.formAt(page, "10.10.2.1", fixedNow())
+	orderBody := map[string]any{"lines": []any{map[string]any{"item": kopi, "qty": 1}}, "visitor": map[string]any{"name": "Budi", "phone": "0812 9999 0000"},
+		"fulfilment": "ambil", "form": form}
+	for i, rt := range []struct{ method, path string }{
+		{"POST", rp + "/order"},
+		{"POST", rp + "/estimate"},
+		{"POST", rp + "/submit"},
+		{"POST", rp + "/request"},
+		{"POST", rp + "/order/" + name + "/cancel"},
+		{"GET", rp + "/print"},
+	} {
+		var body any
+		if rt.method == "POST" {
+			body = orderBody
+		}
+		r := e.at(fmt.Sprintf("10.10.2.%d", i+1)).do(rt.method, rt.path, body)
+		if r.Status != 404 || get(r.JSON, "error", "code") != "portal_link_unknown" {
+			t.Fatalf("%s %s = %d %s", rt.method, rt.path, r.Status, r.Body)
+		}
+	}
+	if n := len(e.pesanan()); n != before {
+		t.Fatalf("records after receipt-token routes = %d, want %d", n, before)
+	}
+	if rec := e.must(200, "GET", "/api/v1/r/pesanan_web/"+name, nil).JSON; rec["status"] != "baru" {
+		t.Fatalf("record after receipt-token routes = %v", rec)
+	}
+
+	// cancel: once, then refused
+	cn := c.must(200, "POST", rp+"/cancel", nil).JSON
+	if get(cn, "order", "status") != "batal" || get(cn, "order", "can_cancel") != false || get(cn, "order", "name") != name {
+		t.Fatalf("cancel = %v", cn)
+	}
+	if rec := e.must(200, "GET", "/api/v1/r/pesanan_web/"+name, nil).JSON; rec["status"] != "batal" {
+		t.Fatalf("record = %v", rec)
+	}
+	if r := c.do("POST", rp+"/cancel", nil); r.Status != 409 || get(r.JSON, "error", "code") != "order_not_cancellable" {
+		t.Fatalf("cancel again = %d %s", r.Status, r.Body)
+	}
+	tok := receiptURLRe.FindStringSubmatch(rp)[1]
+	sum := sha256.Sum256([]byte(tok))
+	res, err := e.s.DB.Query(context.Background(), `select id from rk_portal_links where kind = 'receipt' and token_hash = $1`, sum[:])
+	if err != nil || len(res.Rows) != 1 {
+		t.Fatalf("receipt row = %v, %v", res, err)
+	}
+	rid := fmt.Sprint(res.Rows[0][0])
+	res, err = e.s.DB.Query(context.Background(), `select actor, target from rk_audit where kind = 'portal.order.cancel'`)
+	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "portal:"+rid || res.Rows[0][1] != "pesanan_web/"+name {
+		t.Fatalf("cancel audit = %v, %v", res, err)
+	}
+	if d := c.must(200, "GET", rp+"/data", nil).JSON; get(d, "receipt", "status") != "batal" || get(d, "receipt", "cancelled") != true {
+		t.Fatalf("receipt after cancel = %v", d)
+	}
+
+	// another order, made 3 minutes ago: too late to cancel
+	late, lp := e.catalogueOrder(page, "10.10.3.1", "0813 1111 2222", kopi, map[string]any{"fulfilment": "ambil"})
+	madeAt(late, fixedNow().Add(3*time.Second).Add(-3*time.Minute))
+	if d := c.must(200, "GET", lp+"/data", nil).JSON; get(d, "receipt", "can_cancel") != false || get(d, "receipt", "name") != late {
+		t.Fatalf("late receipt = %v", d)
+	}
+	if r := c.do("POST", lp+"/cancel", nil); r.Status != 409 || get(r.JSON, "error", "code") != "order_not_cancellable" {
+		t.Fatalf("late cancel = %d %s", r.Status, r.Body)
+	}
+	// one receipt never reaches another order: the late receipt shows the late order only
+	if d := c.must(200, "GET", lp+"/data", nil); strings.Contains(string(d.Body), name) {
+		t.Fatalf("late receipt names %s: %s", name, d.Body)
+	}
+
+	// closing the shop's open link keeps receipts
+	openID, err := e.s.DB.Query(context.Background(), `select id from rk_portal_links where kind = 'open' and page = 'katalog'`)
+	if err != nil || len(openID.Rows) != 1 {
+		t.Fatalf("open link = %v, %v", openID, err)
+	}
+	e.must(200, "POST", "/api/v1/portal/katalog/open/close", map[string]any{"id": fmt.Sprint(openID.Rows[0][0])})
+	e.customer().must(410, "GET", page+"/data", nil)
+	c.must(200, "GET", rp+"/data", nil)
+
+	// members list and revoke the receipts of one order
+	l := e.must(200, "GET", "/api/v1/portal/katalog/links?record="+name, nil).JSON["data"].([]any)
+	if len(l) != 1 || get(l, 0, "kind") != "receipt" || get(l, 0, "id") != rid {
+		t.Fatalf("links = %v", l)
+	}
+	if rv := e.must(200, "POST", "/api/v1/portal/katalog/links/revoke", map[string]any{"record": name}).JSON; rv["revoked"] != 1.0 {
+		t.Fatalf("revoke = %v", rv)
+	}
+	if r := c.do("GET", rp+"/data", nil); r.Status != 410 || get(r.JSON, "error", "code") != "portal_link_expired" {
+		t.Fatalf("revoked receipt = %d %s", r.Status, r.Body)
+	}
+	if r := c.do("POST", rp+"/cancel", nil); r.Status != 410 {
+		t.Fatalf("revoked cancel = %d %s", r.Status, r.Body)
+	}
+	c.must(200, "GET", lp+"/data", nil)
+
+	// expired: 30 days on
+	e.s.Engine.Now = func() time.Time { return fixedNow().Add(31 * 24 * time.Hour) }
+	if r := c.do("GET", lp+"/data", nil); r.Status != 410 {
+		t.Fatalf("expired receipt = %d %s", r.Status, r.Body)
+	}
+}
+
+func TestPortalReceiptSurvivesAnchorOff(t *testing.T) {
+	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+	e := openPortalEnv(t)
+	e.login()
+	blokM := e.must(201, "POST", "/api/v1/r/cabang", map[string]any{"nama": "Blok M"}).JSON["name"].(string)
+	e.must(201, "POST", "/api/v1/portal/katalog_cabang/open", map[string]any{"record": blokM})
+	kopi := e.barang(map[string]any{"nama": "Kopi", "harga": 20000})
+	const page = "/p/kopi-senja/katalog_cabang/@blok-m"
+	name, rp := e.catalogueOrder(page, "10.11.0.1", "0812 3456 7890", kopi, nil)
+	if !regexp.MustCompile(`^/p/kopi-senja/katalog_cabang/[A-Za-z0-9_-]{43}$`).MatchString(rp) {
+		t.Fatalf("receipt path = %q", rp)
+	}
+	e.pesananMadeAt(name, fixedNow().Add(3*time.Second))
+	c := e.at("10.11.1.1")
+	if d := c.must(200, "GET", rp+"/data", nil).JSON; get(d, "anchor", "title") != "Blok M" || get(d, "receipt", "name") != name {
+		t.Fatalf("receipt = %v", d)
+	}
+	e.must(200, "PATCH", "/api/v1/r/cabang/"+blokM, map[string]any{"active": false})
+	c.must(404, "GET", page+"/data", nil)
+	d := c.must(200, "GET", rp+"/data", nil).JSON
+	if get(d, "receipt", "status") != "baru" || get(d, "receipt", "name") != name || get(d, "anchor", "title") != "Blok M" {
+		t.Fatalf("receipt with the outlet off = %v", d)
+	}
+	if r := c.do("POST", rp+"/order", map[string]any{}); r.Status != 404 {
+		t.Fatalf("receipt order = %d %s", r.Status, r.Body)
+	}
+	if cn := c.must(200, "POST", rp+"/cancel", nil).JSON; get(cn, "order", "status") != "batal" {
+		t.Fatalf("cancel with the outlet off = %v", cn)
+	}
+}

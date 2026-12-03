@@ -63,7 +63,8 @@ func (s *Server) portalTypedHit(w http.ResponseWriter, r *http.Request, types ..
 		s.portalMiss(w, status, err, hit)
 		return nil
 	}
-	if !contains(types, hit.page.Type) {
+	// a receipt opens its own /data and /cancel only: never a create, an estimate, a request or a submit
+	if hit.kind == "receipt" || !contains(types, hit.page.Type) {
 		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return nil
 	}
@@ -497,13 +498,16 @@ func (s *Server) portalOrderCancel(w http.ResponseWriter, r *http.Request) {
 	if !s.portalOrderBucket(w, r, hit) {
 		return
 	}
-	s.portalCancel(w, r, hit, r.PathValue("name"), func(rec store.Record) bool { return s.portalOwnOrder(hit, rec) })
+	s.portalCancel(w, r, hit, r.PathValue("name"), func(rec store.Record) bool { return s.portalOwnOrder(hit, rec) }, msgOrderNotCancellable)
 }
+
+// msgOrderNotCancellable is an order_page's 409 order_not_cancellable: a table calls a waiter.
+const msgOrderNotCancellable = "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya."
 
 // portalCancel takes back the record name of the page's model when own accepts it and its view can still be
 // cancelled: a conditional update of the status field to the page's cancel value as the link's actor, audited as
-// portal.order.cancel. It answers {order: view}, 404 order_unknown or 409 order_not_cancellable.
-func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *portalHit, name string, own func(store.Record) bool) {
+// portal.order.cancel. It answers {order: view}, 404 order_unknown or 409 order_not_cancellable with the message late.
+func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *portalHit, name string, own func(store.Record) bool, late string) {
 	p := hit.page
 	ctx := pg.WithOrg(r.Context(), hit.org)
 	m := s.Engine.Reg().Model(p.Model)
@@ -514,13 +518,13 @@ func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *porta
 	}
 	view := s.portalOrderView(ctx, hit, m, m.Field(p.StatusField), rec)
 	if view["can_cancel"] != true {
-		writeError(w, http.StatusConflict, "order_not_cancellable", "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya.")
+		writeError(w, http.StatusConflict, "order_not_cancellable", late)
 		return
 	}
 	// conditional: a cashier's accept between the read and this write turns the cancel into a conflict
 	if _, err := s.Engine.UpdateIf(ctx, hit.actor, m.Name, name, map[string]any{p.StatusField: p.StatusCancel},
 		map[string]any{p.StatusField: rec[p.StatusField]}); err != nil {
-		writeError(w, http.StatusConflict, "order_not_cancellable", "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya.")
+		writeError(w, http.StatusConflict, "order_not_cancellable", late)
 		return
 	}
 	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.order.cancel", m.Name+"/"+name, p.Name,

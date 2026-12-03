@@ -433,3 +433,54 @@ func (s *Server) portalFakeName(model string) string {
 	}
 	return store.FormatNumber(prefix, suffix, digits, n.Int64()+1)
 }
+
+// msgReceiptNotCancellable is a receipt's 409 order_not_cancellable: the visitor is not at the counter.
+const msgReceiptNotCancellable = "Pesanan sudah diproses. Hubungi penjual untuk mengubahnya."
+
+// GET /p/{org}/{page}/{token}/data of a receipt (contract 0109 §3): the order's status and lines and the page's
+// receipt fields, nothing else of the record (never the visitor's contact or address), and no menu or form token.
+func (s *Server) portalReceiptData(w http.ResponseWriter, r *http.Request, hit *portalHit) {
+	ctx := pg.WithOrg(r.Context(), hit.org)
+	reg := s.Engine.Reg()
+	p, m := hit.page, hit.model
+	view := s.portalOrderView(ctx, hit, m, m.Field(p.StatusField), hit.rec)
+	delete(view, "guest") // the visitor's name is not a receipt field unless the page lists it
+	delete(view, "kind")
+	view["fields"] = s.portalFields(ctx, hit.actor, m, p.Receipt, hit.rec)
+	out := map[string]any{
+		"org":        portalOrg(reg, hit.org),
+		"page":       map[string]any{"name": p.Name, "label": p.Label.Text(), "type": p.Type},
+		"currency":   portalCurrency(reg, hit.org),
+		"expires_at": hit.expires.UTC().Format(time.RFC3339),
+		"receipt":    view,
+	}
+	// the outlet the order was made at, by its title, even when the outlet is switched off since
+	if anchor, _ := hit.rec[p.AnchorField].(string); p.Anchored() && anchor != "" {
+		if arec, err := s.Engine.Get(ctx, hit.actor, p.AnchorModel, anchor); err == nil {
+			out["anchor"] = map[string]any{"title": portalAnchorTitle(reg, p, arec, anchor)}
+		}
+	}
+	s.portalViewed(ctx, r, hit, "receipt")
+	writeJSON(w, http.StatusOK, out)
+}
+
+// POST /p/{org}/{page}/{token}/cancel: the receipt's holder takes back its own order while it is open and at most
+// 2 minutes old, as the receipt's actor portal:<receipt id>. Bucket "po:"+receipt id. Any other link answers 404.
+func (s *Server) portalReceiptCancel(w http.ResponseWriter, r *http.Request) {
+	portalHeaders(w)
+	hit, status, err := s.portalResolve(r)
+	if status != http.StatusOK {
+		s.portalMiss(w, status, err, hit)
+		return
+	}
+	if hit.kind != "receipt" {
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		return
+	}
+	if _, err := s.portal.Wait(r.Context(), "po:"+hit.id, portalOrderLinkRate); err != nil {
+		s.portalMiss(w, http.StatusTooManyRequests, err, nil)
+		return
+	}
+	order := hit.rec["name"]
+	s.portalCancel(w, r, hit, fmt.Sprint(order), func(rec store.Record) bool { return rec["name"] == order }, msgReceiptNotCancellable)
+}

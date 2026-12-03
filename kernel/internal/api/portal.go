@@ -54,6 +54,7 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /p/{org}/{page}/{token}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
+	mux.HandleFunc("POST /p/{org}/{page}/{token}/cancel", s.portalReceiptCancel)
 	mux.HandleFunc("POST /p/{org}/{page}/submit", s.portalIntakeSubmit)
 	mux.HandleFunc("POST /p/{org}/{page}/{token}/submit", s.portalIntakeSubmit)
 	mux.HandleFunc("POST /p/{org}/{page}/order", s.portalCatalogueOrder) // …/{token}/order and /estimate: portalOrderRoutes
@@ -277,7 +278,7 @@ func (s *Server) listPortalLinks(w http.ResponseWriter, r *http.Request, c *call
 	if !ok {
 		return
 	}
-	res, err := s.DB.Query(r.Context(), `select id, created_by, created_at, expires_at, revoked_at, last_view_at, views
+	res, err := s.DB.Query(r.Context(), `select id, kind, created_by, created_at, expires_at, revoked_at, last_view_at, views
 		from rk_portal_links where org_id = $1 and page = $2 and record = $3 and kind <> 'open' order by created_at desc, id limit 100`, c.actor.Org, p.Name, record)
 	if err != nil {
 		fail(w, err)
@@ -381,7 +382,9 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	}
 	row := res.Maps()[0]
 	id, kind, model, record := fmt.Sprint(row["id"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["model"]), fmt.Sprint(row["record"])
-	if model != p.LinkModel() {
+	receipt := kind == "receipt"
+	// a receipt names an order of a catalogue page's own model (contract 0109 §3); any other link names LinkModel
+	if (receipt && (p.Type != "catalogue" || model != p.Model)) || (!receipt && model != p.LinkModel()) {
 		return nil, http.StatusNotFound, nil
 	}
 	expires, _ := row["expires_at"].(time.Time)
@@ -394,6 +397,10 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	rec, err := s.Engine.Get(ctx, actor, model, record)
 	if err != nil {
 		return nil, http.StatusNotFound, nil
+	}
+	if receipt {
+		// a receipt shows a draft order, and outlives its outlet switched off and the shop's open link closed
+		return &portalHit{id: id, org: org, kind: kind, addr: addr, page: p, model: m, rec: rec, expires: expires, actor: actor}, http.StatusOK, nil
 	}
 	if m.IsSubmittable && docstatus(rec) == 0 {
 		return nil, http.StatusNotFound, nil
@@ -468,6 +475,10 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 		default:
 			s.portalMiss(w, http.StatusNotFound, nil, nil)
 		}
+		return
+	}
+	if hit.kind == "receipt" {
+		s.portalReceiptData(w, r, hit)
 		return
 	}
 	if hit.page.Type == "order_page" {
@@ -855,7 +866,7 @@ func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, status, err, hit)
 		return
 	}
-	if hit.kind == "open" {
+	if hit.kind != "token" { // an open page or a receipt has no print
 		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return
 	}

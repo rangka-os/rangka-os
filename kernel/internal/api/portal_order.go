@@ -30,7 +30,7 @@ const (
 	portalOrderMaxOpen    = 3   // open orders per anchor (a table)
 	portalOrderMaxMenu    = 500 // menu rows on one page
 	portalOrderNoteMax    = 140
-	portalOrderGuestMax   = 40
+	portalOrderGuestMax   = 60
 	portalOrderMineMax    = 10
 	portalOrderBodyMax    = 16 << 10
 	portalOrderCancelSecs = 120
@@ -95,7 +95,7 @@ func (s *Server) portalOrderData(w http.ResponseWriter, r *http.Request, hit *po
 		"menu":   menu,
 		"limits": map[string]any{"lines": portalOrderMaxLines, "qty": portalOrderMaxQty, "note": portalOrderNoteMax,
 			"guest": portalOrderGuestMax, "cancel_seconds": portalOrderCancelSecs},
-		"fields": map[string]any{"guest": p.Guest != "", "note": p.Note != "", "line_note": p.LinesNote != "", "later": p.LinesLater != "",
+		"fields": map[string]any{"guest": p.Guest != "", "visitor": portalVisitorSpec(p), "note": p.Note != "", "line_note": p.LinesNote != "", "later": p.LinesLater != "",
 			"estimate": len(p.Estimate) > 0},
 		"requests": p.ReqValues,
 		"currency": portalCurrency(reg, hit.org),
@@ -276,8 +276,8 @@ func (s *Server) portalOrderView(ctx context.Context, hit *portalHit, m *meta.Mo
 	if p.ReqField != "" {
 		view["kind"] = rec[p.ReqField]
 	}
-	if p.Guest != "" {
-		view["guest"] = rec[p.Guest]
+	if p.Visitor.Name.Field != "" {
+		view["guest"] = rec[p.Visitor.Name.Field]
 	}
 	return view
 }

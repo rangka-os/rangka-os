@@ -98,7 +98,7 @@ func TestPortalOrderPage(t *testing.T) {
 	}
 	c.must(400, "POST", link3+"/order", map[string]any{"lines": many})
 	c.must(400, "POST", link3+"/order", map[string]any{"lines": []any{}})
-	c.must(400, "POST", link3+"/order", map[string]any{"guest": strings.Repeat("x", 41), "lines": []any{map[string]any{"item": kopi, "qty": 1}}})
+	c.must(400, "POST", link3+"/order", map[string]any{"guest": strings.Repeat("x", 61), "lines": []any{map[string]any{"item": kopi, "qty": 1}}})
 
 	// status: only this link's own orders
 	d = c.must(200, "GET", path+"/data?mine="+name+",PS-99999", nil).JSON
@@ -117,6 +117,14 @@ func TestPortalOrderPage(t *testing.T) {
 		t.Fatalf("cancelled = %v", got)
 	}
 	c.must(409, "POST", path+"/order/"+name+"/cancel", nil)
+
+	// visitor.name is the same field as guest
+	v := c.must(201, "POST", link4+"/order", map[string]any{"visitor": map[string]any{"name": "Sari"},
+		"lines": []any{map[string]any{"item": roti, "qty": 1}}}).JSON["order"].(map[string]any)
+	if rec := e.must(200, "GET", "/api/v1/r/pesanan/"+v["name"].(string), nil).JSON; rec["tamu"] != "Sari" {
+		t.Fatalf("visitor order = %v", rec)
+	}
+	c.must(400, "POST", link4+"/order", map[string]any{"visitor": map[string]any{"name": "S"}, "lines": []any{map[string]any{"item": roti, "qty": 1}}})
 
 	// QR sheet: rotates the anchor's links
 	sheet := e.must(200, "POST", "/api/v1/portal/pesan/qr", map[string]any{"records": []any{meja}}).JSON["data"].([]any)

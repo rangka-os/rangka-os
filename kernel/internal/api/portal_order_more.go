@@ -33,8 +33,8 @@ const (
 
 // portalErr is a refusal of a guest's body, written as JSON with its status.
 type portalErr struct {
-	status    int
-	code, msg string
+	status         int
+	code, msg, key string // key names the visitor key a visitor_* refusal is about
 }
 
 func (e *portalErr) write(w http.ResponseWriter, s *Server) {
@@ -42,11 +42,19 @@ func (e *portalErr) write(w http.ResponseWriter, s *Server) {
 		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("%s", e.msg), nil)
 		return
 	}
+	if e.key != "" {
+		writeJSON(w, e.status, map[string]any{"error": map[string]any{"code": e.code, "message": e.msg, "key": e.key}})
+		return
+	}
 	writeError(w, e.status, e.code, e.msg)
 }
 
-func badBody(code, msg string) *portalErr  { return &portalErr{http.StatusBadRequest, code, msg} }
-func conflict(code, msg string) *portalErr { return &portalErr{http.StatusConflict, code, msg} }
+func badBody(code, msg string) *portalErr {
+	return &portalErr{status: http.StatusBadRequest, code: code, msg: msg}
+}
+func conflict(code, msg string) *portalErr {
+	return &portalErr{status: http.StatusConflict, code: code, msg: msg}
+}
 
 // portalRowLinks lists the link values of a table field's rows (a menu row's option groups, in display order).
 func portalRowLinks(v any, link string) []any {
@@ -168,7 +176,10 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 	if p.ReqField != "" {
 		input[p.ReqField] = p.ReqOrder
 	}
-	if perr := portalGuestFields(p, body, input); perr != nil {
+	if _, perr := portalVisitorInput(p, body, input); perr != nil {
+		return nil, perr
+	}
+	if perr := portalNoteField(p, body, input); perr != nil {
 		return nil, perr
 	}
 	return input, nil
@@ -288,19 +299,17 @@ func (s *Server) portalLineInput(ctx context.Context, hit *portalHit, body map[s
 	return lines, options, nil
 }
 
-// portalGuestFields copies the guest's name and note into input when the page declares them.
-func portalGuestFields(p *meta.Portal, body, input map[string]any) *portalErr {
-	for _, slot := range [][3]any{{p.Guest, "guest", portalOrderGuestMax}, {p.Note, "note", portalOrderNoteMax}} {
-		field, key, max := slot[0].(string), slot[1].(string), slot[2].(int)
-		if field == "" {
-			continue
-		}
-		v, ok := portalText(body[key], max)
-		if !ok {
-			return badBody("order_"+key, fmt.Sprintf("Maksimal %d huruf.", max))
-		}
-		input[field] = v
+// portalNoteField copies the guest's note into input when the page declares it. The guest's name is the visitor's
+// (portalVisitorInput).
+func portalNoteField(p *meta.Portal, body, input map[string]any) *portalErr {
+	if p.Note == "" {
+		return nil
 	}
+	v, ok := portalText(body["note"], portalOrderNoteMax)
+	if !ok {
+		return badBody("order_note", fmt.Sprintf("Maksimal %d huruf.", portalOrderNoteMax))
+	}
+	input[p.Note] = v
 	return nil
 }
 
@@ -386,7 +395,11 @@ func (s *Server) portalOrderRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		input[p.ReqAbout] = about
 	}
-	if perr := portalGuestFields(p, body, input); perr != nil {
+	if _, perr := portalVisitorInput(p, body, input); perr != nil {
+		perr.write(w, s)
+		return
+	}
+	if perr := portalNoteField(p, body, input); perr != nil {
 		perr.write(w, s)
 		return
 	}

@@ -55,15 +55,15 @@ func (s *Server) portalOrderRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/portal/{page}/qr", s.authed(s.portalQRSheet))
 }
 
-// portalOrderHit resolves a customer request on an order_page; it writes the miss and returns nil otherwise.
-func (s *Server) portalOrderHit(w http.ResponseWriter, r *http.Request) *portalHit {
+// portalTypedHit resolves a customer request on a page of one of types; it writes the miss and returns nil otherwise.
+func (s *Server) portalTypedHit(w http.ResponseWriter, r *http.Request, types ...string) *portalHit {
 	portalHeaders(w)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
 		return nil
 	}
-	if hit.page.Type != "order_page" {
+	if !contains(types, hit.page.Type) {
 		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return nil
 	}
@@ -299,11 +299,12 @@ func (s *Server) portalOrderBucket(w http.ResponseWriter, r *http.Request, hit *
 // POST /p/{org}/{page}/{token}/order {guest?, note?, lines: [{item, qty, note?}]}: one new order on the anchor. An
 // Idempotency-Key (the page sends one per basket) makes a resend answer the first order instead of a second one.
 func (s *Server) portalOrderCreate(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page")
 	if hit == nil {
 		return
 	}
-	s.portalIdempotent(w, r, hit, func(w http.ResponseWriter, r *http.Request) { s.portalOrderCreateHit(w, r, hit) })
+	s.portalIdempotent(w, r, hit, portalIdemOpts{Max: portalOrderBodyMax, Scope: hit.actor.ID},
+		func(w http.ResponseWriter, r *http.Request) { s.portalOrderCreateHit(w, r, hit) })
 }
 
 func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hit *portalHit) {
@@ -407,32 +408,29 @@ func portalText(v any, max int) (string, bool) {
 // portalRecentOrders counts every order and request on the link's anchor in the last 10 minutes, whatever its status:
 // rounds of an open table go straight to the bill and the kitchen, so the open cap alone does not bound them.
 func (s *Server) portalRecentOrders(ctx context.Context, hit *portalHit) (int, error) {
-	m := s.Engine.Reg().Model(hit.page.Model)
-	af := m.Field(hit.page.AnchorField)
-	if af == nil {
-		return 0, fmt.Errorf("order page %s: anchor field missing", hit.page.Name)
-	}
-	col := "(x->>" + pg.QuoteLiteral(af.Name) + ")"
-	if store.IsColumn(af) {
-		col = pg.QuoteIdent(af.Name)
-	}
-	q := fmt.Sprintf("select count(*) from %s where org_id = $1 and %s = $2 and created_at > $3", pg.QuoteIdent(store.TableName(m.Name)), col)
-	res, err := s.DB.Query(ctx, q, hit.org, fmt.Sprint(hit.rec["name"]), s.Engine.Now().UTC().Add(-portalOrderRecentWin))
-	if err != nil || len(res.Rows) != 1 {
-		return 0, err
-	}
-	n, _ := portalNumber(res.Rows[0][0])
-	return int(n), nil
+	return s.portalCountOrders(ctx, hit, portalCount{Field: hit.page.AnchorField, Value: fmt.Sprint(hit.rec["name"]), Since: s.Engine.Now().UTC().Add(-portalOrderRecentWin)})
 }
 
-// portalOpenOrders counts the open orders on the link's anchor made in the last 12 hours.
+// portalOpenOrders counts the open orders on the link's anchor made in the last 3 hours (an empty open list counts none).
 func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, error) {
-	reg := s.Engine.Reg()
+	return s.portalCountOrders(ctx, hit, portalCount{Field: hit.page.AnchorField, Value: fmt.Sprint(hit.rec["name"]), Status: append([]string{}, hit.page.StatusOpen...), Since: s.Engine.Now().UTC().Add(-portalOrderMineHours * time.Hour)})
+}
+
+// portalCount selects the records of the page's model that portalCountOrders counts: made after Since, with Field
+// equal to Value when Field is set, made by CreatedBy when set, and with the page's status field in Status when
+// Status is not nil (an empty, non-nil Status matches nothing).
+type portalCount struct {
+	Field, Value, CreatedBy string
+	Status                  []string
+	Since                   time.Time
+}
+
+// portalCountOrders counts the records of hit.page.Model that c selects, in hit.org.
+func (s *Server) portalCountOrders(ctx context.Context, hit *portalHit, c portalCount) (int, error) {
 	p := hit.page
-	m := reg.Model(p.Model)
-	af, sf := m.Field(p.AnchorField), m.Field(p.StatusField)
-	if af == nil || sf == nil {
-		return 0, fmt.Errorf("order page %s: anchor or status field missing", p.Name)
+	m := s.Engine.Reg().Model(p.Model)
+	if m == nil {
+		return 0, fmt.Errorf("portal page %s: model %s missing", p.Name, p.Model)
 	}
 	col := func(f *meta.Field) string {
 		if store.IsColumn(f) {
@@ -440,10 +438,29 @@ func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, err
 		}
 		return "(x->>" + pg.QuoteLiteral(f.Name) + ")"
 	}
-	q := fmt.Sprintf("select count(*) from %s where org_id = $1 and %s = $2 and %s = any($3) and created_at > $4",
-		pg.QuoteIdent(store.TableName(m.Name)), col(af), col(sf))
-	since := s.Engine.Now().UTC().Add(-portalOrderMineHours * time.Hour)
-	res, err := s.DB.Query(ctx, q, hit.org, fmt.Sprint(hit.rec["name"]), p.StatusOpen, since)
+	q := "select count(*) from " + pg.QuoteIdent(store.TableName(m.Name)) + " where org_id = $1 and created_at > $2"
+	args := []any{hit.org, c.Since}
+	if c.Field != "" {
+		f := m.Field(c.Field)
+		if f == nil {
+			return 0, fmt.Errorf("portal page %s: field %s missing", p.Name, c.Field)
+		}
+		args = append(args, c.Value)
+		q += fmt.Sprintf(" and %s = $%d", col(f), len(args))
+	}
+	if c.CreatedBy != "" {
+		args = append(args, c.CreatedBy)
+		q += fmt.Sprintf(" and created_by = $%d", len(args))
+	}
+	if c.Status != nil {
+		sf := m.Field(p.StatusField)
+		if sf == nil {
+			return 0, fmt.Errorf("portal page %s: status field missing", p.Name)
+		}
+		args = append(args, c.Status)
+		q += fmt.Sprintf(" and %s = any($%d)", col(sf), len(args))
+	}
+	res, err := s.DB.Query(ctx, q, args...)
 	if err != nil || len(res.Rows) != 1 {
 		return 0, err
 	}
@@ -455,19 +472,25 @@ func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, err
 // within 2 minutes. The write is a plain update of the status field as the link's actor, so the model's rules and
 // flows decide as for any write.
 func (s *Server) portalOrderCancel(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page")
 	if hit == nil {
 		return
 	}
 	if !s.portalOrderBucket(w, r, hit) {
 		return
 	}
+	s.portalCancel(w, r, hit, r.PathValue("name"), func(rec store.Record) bool { return s.portalOwnOrder(hit, rec) })
+}
+
+// portalCancel takes back the record name of the page's model when own accepts it and its view can still be
+// cancelled: a conditional update of the status field to the page's cancel value as the link's actor, audited as
+// portal.order.cancel. It answers {order: view}, 404 order_unknown or 409 order_not_cancellable.
+func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *portalHit, name string, own func(store.Record) bool) {
 	p := hit.page
 	ctx := pg.WithOrg(r.Context(), hit.org)
 	m := s.Engine.Reg().Model(p.Model)
-	name := r.PathValue("name")
 	rec, err := s.Engine.Get(ctx, hit.actor, m.Name, name)
-	if err != nil || !s.portalOwnOrder(hit, rec) {
+	if err != nil || !own(rec) {
 		writeError(w, http.StatusNotFound, "order_unknown", "Pesanan tidak ditemukan.")
 		return
 	}
@@ -542,7 +565,7 @@ func (s *Server) portalQRSheet(w http.ResponseWriter, r *http.Request, c *caller
 			fail(w, err)
 			return
 		}
-		if _, err := s.DB.Exec(r.Context(), `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and revoked_at is null`,
+		if _, err := s.DB.Exec(r.Context(), `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and kind <> 'open' and revoked_at is null`,
 			c.actor.Org, p.Name, n, s.Engine.Now().UTC()); err != nil {
 			fail(w, err)
 			return

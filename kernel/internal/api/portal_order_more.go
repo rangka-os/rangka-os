@@ -154,20 +154,41 @@ func (s *Server) portalLineOptions(ctx context.Context, hit *portalHit, rec stor
 }
 
 // portalOrderInput builds the order record from a guest's body: the anchor from the link, only the declared fields,
-// line keys L1, L2… from the kernel, and options checked against the item's own groups (the group's required, multi
-// and max). It never reads a price, an anchor or any other field from the body.
+// and the lines of portalLineInput. It never reads a price, an anchor or any other field from the body.
 func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[string]any) (map[string]any, *portalErr) {
+	p := hit.page
+	lines, options, perr := s.portalLineInput(ctx, hit, body)
+	if perr != nil {
+		return nil, perr
+	}
+	input := map[string]any{p.AnchorField: hit.rec["name"], p.LinesField: lines}
+	if p.Opt.Table != "" {
+		input[p.Opt.Table] = options
+	}
+	if p.ReqField != "" {
+		input[p.ReqField] = p.ReqOrder
+	}
+	if perr := portalGuestFields(p, body, input); perr != nil {
+		return nil, perr
+	}
+	return input, nil
+}
+
+// portalLineInput reads body.lines into the page's lines rows and options rows: items from the menu (portalMenuIndex),
+// line keys L1, L2… from the kernel, and options checked against the item's own groups (the group's required, multi
+// and max). It never reads a price from the body.
+func (s *Server) portalLineInput(ctx context.Context, hit *portalHit, body map[string]any) (lines, options []any, perr *portalErr) {
 	p := hit.page
 	raw, _ := body["lines"].([]any)
 	if len(raw) == 0 {
-		return nil, badBody("order_empty", "Pilih minimal satu menu.")
+		return nil, nil, badBody("order_empty", "Pilih minimal satu menu.")
 	}
 	if len(raw) > portalOrderMaxLines {
-		return nil, badBody("order_too_long", fmt.Sprintf("Maksimal %d baris dalam satu pesanan.", portalOrderMaxLines))
+		return nil, nil, badBody("order_too_long", fmt.Sprintf("Maksimal %d baris dalam satu pesanan.", portalOrderMaxLines))
 	}
 	menu, err := s.portalMenuIndex(ctx, hit)
 	if err != nil {
-		return nil, &portalErr{status: 500, msg: err.Error()}
+		return nil, nil, &portalErr{status: 500, msg: err.Error()}
 	}
 	var catalog map[string]*portalOptGroup
 	optGroup := map[string]string{}
@@ -179,8 +200,8 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 			}
 		}
 	}
-	lines := make([]any, 0, len(raw))
-	options := []any{}
+	lines = make([]any, 0, len(raw))
+	options = []any{}
 	for i, x := range raw {
 		l, _ := x.(map[string]any)
 		item, _ := l["item"].(string)
@@ -188,11 +209,11 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 		row := menu[item]
 		switch {
 		case row == nil:
-			return nil, conflict("order_item_unavailable", "Ada menu yang sudah tidak tersedia. Muat ulang menu lalu coba lagi.")
+			return nil, nil, conflict("order_item_unavailable", "Ada menu yang sudah tidak tersedia. Muat ulang menu lalu coba lagi.")
 		case row["sold_out"] == true:
-			return nil, conflict("order_item_sold_out", fmt.Sprintf("%v sedang habis.", row["title"]))
+			return nil, nil, conflict("order_item_sold_out", fmt.Sprintf("%v sedang habis.", row["title"]))
 		case !isNum || qty != math.Trunc(qty) || qty < 1 || qty > portalOrderMaxQty:
-			return nil, badBody("order_qty", fmt.Sprintf("Jumlah per menu 1 sampai %d.", portalOrderMaxQty))
+			return nil, nil, badBody("order_qty", fmt.Sprintf("Jumlah per menu 1 sampai %d.", portalOrderMaxQty))
 		}
 		line := map[string]any{p.LinesItem: item, p.LinesQty: qty}
 		key := fmt.Sprintf("L%d", i+1)
@@ -202,23 +223,23 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 		if p.LinesNote != "" {
 			note, ok := portalText(l["note"], portalOrderNoteMax)
 			if !ok {
-				return nil, badBody("order_note", fmt.Sprintf("Catatan maksimal %d huruf.", portalOrderNoteMax))
+				return nil, nil, badBody("order_note", fmt.Sprintf("Catatan maksimal %d huruf.", portalOrderNoteMax))
 			}
 			line[p.LinesNote] = note
 		}
 		if p.LinesLater != "" {
 			later, isBool := l["later"].(bool)
 			if l["later"] != nil && !isBool {
-				return nil, badBody("order_later", "later harus true atau false")
+				return nil, nil, badBody("order_later", "later harus true atau false")
 			}
 			line[p.LinesLater] = later
 		}
 		chosen, _ := l["options"].([]any)
 		if l["options"] != nil && chosen == nil {
-			return nil, badBody("order_option", "options harus daftar")
+			return nil, nil, badBody("order_option", "options harus daftar")
 		}
 		if len(chosen) > portalOrderMaxOptions {
-			return nil, badBody("order_option", fmt.Sprintf("Maksimal %d pilihan per menu.", portalOrderMaxOptions))
+			return nil, nil, badBody("order_option", fmt.Sprintf("Maksimal %d pilihan per menu.", portalOrderMaxOptions))
 		}
 		if catalog != nil {
 			rowGroups := map[string]bool{}
@@ -233,7 +254,7 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 				id, _ := c.(string)
 				g := optGroup[id]
 				if id == "" || g == "" || !rowGroups[g] || seen[id] {
-					return nil, conflict("order_option_unavailable", fmt.Sprintf("Pilihan untuk %v sudah berubah. Pilih lagi ya.", row["title"]))
+					return nil, nil, conflict("order_option_unavailable", fmt.Sprintf("Pilihan untuk %v sudah berubah. Pilih lagi ya.", row["title"]))
 				}
 				seen[id] = true
 				count[g]++
@@ -252,29 +273,19 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 				n := count[g]
 				switch {
 				case cg.Required && n == 0 && len(cg.Options) > 0:
-					return nil, conflict("order_option_required", fmt.Sprintf("Pilih %s untuk %v.", cg.Title, row["title"]))
+					return nil, nil, conflict("order_option_required", fmt.Sprintf("Pilih %s untuk %v.", cg.Title, row["title"]))
 				case !cg.Multi && n > 1:
-					return nil, conflict("order_option_one", fmt.Sprintf("%s untuk %v hanya boleh satu.", cg.Title, row["title"]))
+					return nil, nil, conflict("order_option_one", fmt.Sprintf("%s untuk %v hanya boleh satu.", cg.Title, row["title"]))
 				case cg.Max > 0 && n > cg.Max:
-					return nil, conflict("order_option_max", fmt.Sprintf("%s untuk %v maksimal %d.", cg.Title, row["title"], cg.Max))
+					return nil, nil, conflict("order_option_max", fmt.Sprintf("%s untuk %v maksimal %d.", cg.Title, row["title"], cg.Max))
 				}
 			}
 		} else if len(chosen) > 0 {
-			return nil, badBody("order_option", "Halaman ini tidak memakai pilihan menu.")
+			return nil, nil, badBody("order_option", "Halaman ini tidak memakai pilihan menu.")
 		}
 		lines = append(lines, line)
 	}
-	input := map[string]any{p.AnchorField: hit.rec["name"], p.LinesField: lines}
-	if p.Opt.Table != "" {
-		input[p.Opt.Table] = options
-	}
-	if p.ReqField != "" {
-		input[p.ReqField] = p.ReqOrder
-	}
-	if perr := portalGuestFields(p, body, input); perr != nil {
-		return nil, perr
-	}
-	return input, nil
+	return lines, options, nil
 }
 
 // portalGuestFields copies the guest's name and note into input when the page declares them.
@@ -296,7 +307,7 @@ func portalGuestFields(p *meta.Portal, body, input map[string]any) *portalErr {
 // POST /p/{org}/{page}/{token}/estimate {lines, …}: the order as the model would compute it, nothing written (contract
 // 0034): the page shows the model's subtotal, service and tax, never its own arithmetic.
 func (s *Server) portalOrderEstimate(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page")
 	if hit == nil {
 		return
 	}
@@ -342,7 +353,7 @@ func (s *Server) portalOrderEstimate(w http.ResponseWriter, r *http.Request) {
 // POST /p/{org}/{page}/{token}/request {kind, about?, note?, guest?}: a request to the staff (call a waiter, ask for
 // the bill, ask for held dishes). about names one of this link's own orders.
 func (s *Server) portalOrderRequest(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page")
 	if hit == nil {
 		return
 	}
@@ -508,47 +519,74 @@ func (s *Server) portalSession(ctx context.Context, hit *portalHit) any {
 	return out
 }
 
-// portalIdempotent runs a guest's write once per Idempotency-Key (contract 0030 §6 keys, scoped to the link's actor
-// portal:<link id>): a resend of the same body answers the first result, another body with the key is refused. Without
-// a key the write simply runs. The order buckets are spent only by the run that claims the key.
-func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *portalHit, run func(http.ResponseWriter, *http.Request)) {
+// portalIdemOpts shapes portalIdempotent for one kind of guest write.
+type portalIdemOpts struct {
+	Max   int64                                                         // body cap; over it: 413 portal_body_too_large on an open link, else 400 bad_body
+	Scope string                                                        // the idempotency actor: hit.actor.ID, or actor+"|"+addr on open links
+	Keep  func(body []byte) []byte                                      // what is stored for a 2xx; nil = the answer as sent
+	Again func(w http.ResponseWriter, ctx context.Context, kept []byte) // a "done" replay; nil = write kept as is
+}
+
+// portalIdempotent runs a guest's write once per Idempotency-Key (contract 0030 §6 keys, scoped to o.Scope): a resend
+// of the same body answers the first result, another body with the key is refused. Without a key the write simply
+// runs. The order buckets are spent only by the run that claims the key. The body is read here at most once, under
+// o.Max, and run gets a buffered copy: always on an open link (whose run applies no cap of its own), only with a key
+// on a token link (whose run caps its own body, as before).
+func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *portalHit, o portalIdemOpts, run func(http.ResponseWriter, *http.Request)) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key == "" {
+	open := hit.kind == "open"
+	if key == "" && !open {
 		run(w, r)
 		return
 	}
-	if !validIdemKey(key) {
+	if key != "" && !validIdemKey(key) {
 		writeError(w, http.StatusBadRequest, "idempotency_key", "Idempotency-Key must be 1 to 128 printable ASCII characters")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, portalOrderBodyMax+1))
-	if err != nil || len(body) > portalOrderBodyMax {
+	body, err := io.ReadAll(io.LimitReader(r.Body, o.Max+1))
+	switch {
+	case open && err == nil && int64(len(body)) > o.Max:
+		writeError(w, http.StatusRequestEntityTooLarge, "portal_body_too_large", "Isian terlalu besar.")
+		return
+	case err != nil || int64(len(body)) > o.Max:
 		writeError(w, http.StatusBadRequest, "bad_body", "Pesanan terlalu besar.")
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	if key == "" {
+		run(w, r)
+		return
+	}
+	scope := o.Scope
+	if scope == "" {
+		scope = hit.actor.ID
+	}
 	s.pruneIdempotency()
 	sum := sha256.Sum256([]byte(r.Method + " " + r.URL.Path + "\n" + string(canonicalBody(body, body))))
 	hash := hex.EncodeToString(sum[:])
 	ctx := pg.WithOrg(r.Context(), hit.org)
-	it, err := store.ClaimIdempotency(ctx, s.DB, hit.org, hit.actor.ID, key, hash)
+	it, err := store.ClaimIdempotency(ctx, s.DB, hit.org, scope, key, hash)
 	if err != nil && !errors.Is(err, store.ErrIdemTaken) {
 		s.portalMiss(w, http.StatusInternalServerError, err, nil)
 		return
 	}
 	if err != nil {
-		s.portalIdemReplay(w, ctx, hit, it, hash)
+		s.portalIdemReplay(w, ctx, hit, it, hash, o.Again)
 		return
 	}
 	cw := &captureWriter{h: http.Header{}}
-	k := engine.IdemKey{Org: hit.org, Actor: hit.actor.ID, Key: key, Claim: it.Claim}
+	k := engine.IdemKey{Org: hit.org, Actor: scope, Key: key, Claim: it.Claim}
 	run(cw, r.WithContext(engine.WithIdempotency(r.Context(), k)))
 	bg := context.WithoutCancel(ctx)
 	if cw.status >= 200 && cw.status < 300 {
-		if err := store.FinishIdempotency(bg, s.DB, hit.org, hit.actor.ID, key, it.Claim, cw.status, json.RawMessage(bytes.TrimSpace(cw.buf.Bytes()))); err != nil {
+		kept := bytes.TrimSpace(cw.buf.Bytes())
+		if o.Keep != nil {
+			kept = o.Keep(kept)
+		}
+		if err := store.FinishIdempotency(bg, s.DB, hit.org, scope, key, it.Claim, cw.status, json.RawMessage(kept)); err != nil {
 			s.logf("portal: idempotency answer %s: %v", hit.id, err)
 		}
-	} else if err := store.ReleaseIdempotency(bg, s.DB, hit.org, hit.actor.ID, key, it.Claim); err != nil {
+	} else if err := store.ReleaseIdempotency(bg, s.DB, hit.org, scope, key, it.Claim); err != nil {
 		s.logf("portal: idempotency release %s: %v", hit.id, err)
 	}
 	cw.flush(w)
@@ -578,15 +616,20 @@ func (s *Server) portalNamesBy(ctx context.Context, org string, m *meta.Model, f
 	return out, nil
 }
 
-// portalIdemReplay answers a resent guest write in the page's own shape and words: the stored answer, or the order as a
-// guest sees it when only the record was kept, or "still running". Never a raw record (staff fields) or an English
-// message (idemReplay is for members).
-func (s *Server) portalIdemReplay(w http.ResponseWriter, ctx context.Context, hit *portalHit, it *store.Idem, hash string) {
+// portalIdemReplay answers a resent guest write in the page's own shape and words: the stored answer (or again's
+// answer from it, when again is set), or the order as a guest sees it when only the record was kept, or "still
+// running". Never a raw record (staff fields) or an English message (idemReplay is for members).
+func (s *Server) portalIdemReplay(w http.ResponseWriter, ctx context.Context, hit *portalHit, it *store.Idem, hash string,
+	again func(http.ResponseWriter, context.Context, []byte)) {
 	switch {
 	case it.Hash != hash:
 		writeError(w, http.StatusConflict, "idempotency_conflict", "Pesanan ini sudah dikirim dengan isi lain. Muat ulang halaman.")
 	case it.State == "done":
 		w.Header().Set("Idempotency-Replayed", "true")
+		if again != nil {
+			again(w, ctx, it.Response)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(it.Status)
 		w.Write(append(it.Response, '\n'))

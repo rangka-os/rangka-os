@@ -100,3 +100,71 @@ func TestSchema05AuthPasswordOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestSchema05OpenPortalExamples(t *testing.T) {
+	s := Embedded()
+	katalog := map[string]any{
+		"type": "catalogue", "index": true, "model": "web_order",
+		"label":  map[string]any{"id": "Katalog", "en": "Catalogue"},
+		"anchor": map[string]any{"model": "outlet", "field": "outlet", "title": "outlet_name"},
+		"menu": map[string]any{
+			"model": "item", "filter": "sell_online == true", "title": "item_name", "price": "rate",
+			"group_by": "category", "sold_out": "sold_out", "description": "web_description",
+		},
+		"lines": map[string]any{"field": "items", "item": "item", "qty": "qty", "note": "note"},
+		"visitor": map[string]any{
+			"name":  map[string]any{"field": "customer_name", "required": true},
+			"phone": map[string]any{"field": "customer_phone", "required": true},
+		},
+		"fulfilment": map[string]any{
+			"field": "fulfilment", "values": []any{"pickup", "delivery"},
+			"address": map[string]any{"field": "delivery_address", "when": "delivery"},
+		},
+		"receipt":  []any{"total"},
+		"note":     "note",
+		"status":   map[string]any{"field": "status", "open": []any{"new"}, "cancel": "cancelled"},
+		"estimate": []any{"subtotal", "delivery_fee", "total"},
+		"share":    []any{"sales_manager"},
+	}
+	if errs := s.Validate("portal", FromData(katalog)); len(errs) != 0 {
+		t.Errorf("catalogue example: %v", errs)
+	}
+	kontak := map[string]any{
+		"type": "intake", "model": "lead",
+		"label": map[string]any{"id": "Hubungi kami", "en": "Contact us"},
+		"intro": map[string]any{"id": "Ceritakan kebutuhan Anda."},
+		"visitor": map[string]any{
+			"name":  map[string]any{"field": "lead_name", "required": true},
+			"phone": map[string]any{"field": "phone"},
+			"email": map[string]any{"field": "email"},
+		},
+		"fields": []any{
+			map[string]any{"field": "subject", "required": true},
+			map[string]any{"field": "message", "required": true},
+			"budget",
+		},
+		"prefill":   []any{"subject"},
+		"thanks":    map[string]any{"id": "Terima kasih."},
+		"daily_max": int64(200),
+		"share":     []any{"sales_manager"},
+	}
+	if errs := s.Validate("portal", FromData(kontak)); len(errs) != 0 {
+		t.Errorf("intake example: %v", errs)
+	}
+	for _, n := range []int64{0, 2001} {
+		kontak["daily_max"] = n
+		if errs := s.Validate("portal", FromData(kontak)); len(errs) != 1 {
+			t.Errorf("daily_max %d: %v", n, errs)
+		}
+	}
+	kontak["daily_max"] = int64(200)
+	kontak["visitor"].(map[string]any)["address"] = map[string]any{"field": "x"}
+	if errs := s.Validate("portal", FromData(kontak)); len(errs) != 1 {
+		t.Errorf("visitor key: %v", errs)
+	}
+	delete(kontak["visitor"].(map[string]any), "address")
+	katalog["anchor"] = map[string]any{"title": "outlet_name"}
+	if errs := s.Validate("portal", FromData(katalog)); len(errs) != 0 {
+		t.Errorf("anchor without model/field is the validators' to report: %v", errs)
+	}
+}

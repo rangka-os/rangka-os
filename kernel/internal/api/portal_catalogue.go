@@ -467,7 +467,7 @@ func (s *Server) portalReceiptData(w http.ResponseWriter, r *http.Request, hit *
 // POST /p/{org}/{page}/{token}/cancel: the receipt's holder takes back its own order while it is open and at most
 // 2 minutes old, as the receipt's actor portal:<receipt id>. Bucket "po:"+receipt id. Any other link answers 404.
 func (s *Server) portalReceiptCancel(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)

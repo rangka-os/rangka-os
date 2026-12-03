@@ -57,7 +57,7 @@ func (s *Server) portalOrderRoutes(mux *http.ServeMux) {
 
 // portalTypedHit resolves a customer request on a page of one of types; it writes the miss and returns nil otherwise.
 func (s *Server) portalTypedHit(w http.ResponseWriter, r *http.Request, types ...string) *portalHit {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)

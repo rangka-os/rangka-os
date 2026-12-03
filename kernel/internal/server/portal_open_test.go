@@ -61,10 +61,29 @@ func TestPortalOpenLinks(t *testing.T) {
 	if !strings.Contains(string(c.must(200, "GET", "/p/kopi-senja/katalog", nil).Body), "<") {
 		t.Fatalf("shell is empty")
 	}
+	// an indexable catalogue: indexable shell with meta and og tags, and its logo
+	idx := c.must(200, "GET", "/p/kopi-senja/katalog", nil)
+	if idx.Header.Get("X-Robots-Tag") != "index, follow" || !strings.Contains(string(idx.Body), `og:title`) ||
+		!strings.Contains(string(idx.Body), "<title>") || strings.Contains(string(idx.Body), "noindex") ||
+		!strings.Contains(string(idx.Body), `og:image" content="http://`) || !strings.Contains(string(idx.Body), "/p/kopi-senja/katalog/logo") {
+		t.Fatalf("indexable shell: %v\n%s", idx.Header, idx.Body)
+	}
+	if lg := c.must(200, "GET", "/p/kopi-senja/katalog/logo", nil); lg.Header.Get("Content-Type") != "image/svg+xml" || lg.Header.Get("Cache-Control") == "" || len(lg.Body) == 0 {
+		t.Fatalf("logo: %v", lg.Header)
+	}
+	c.must(404, "GET", "/p/kontoso/katalog/logo", nil)
+	c.must(404, "GET", "/p/kopi-senja/kontak/logo", nil)
+	c.must(404, "GET", "/p/kopi-senja/katalog_cabang/logo", nil)
 	e.must(409, "POST", "/api/v1/portal/katalog/links", map[string]any{"record": "x"})
 	e.must(404, "POST", "/api/v1/portal/nope/open", map[string]any{})
 	e.must(400, "POST", "/api/v1/portal/katalog/open", map[string]any{"record": "CB-001"})
 	e.must(400, "POST", "/api/v1/portal/katalog/open", map[string]any{"slug": "x"})
+
+	// the unindexed intake page keeps noindex and exposes nothing
+	e.must(201, "POST", "/api/v1/portal/kontak/open", map[string]any{})
+	if sh := c.must(200, "GET", "/p/kopi-senja/kontak", nil); sh.Header.Get("X-Robots-Tag") != "noindex, nofollow" || strings.Contains(string(sh.Body), "og:") {
+		t.Fatalf("kontak shell must stay noindex")
+	}
 
 	// close: 410 with the seller; reopen keeps id and slug
 	e.must(200, "POST", "/api/v1/portal/katalog/open/close", map[string]any{"id": id})
@@ -118,9 +137,9 @@ func TestPortalOpenLinks(t *testing.T) {
 		t.Fatalf("meta portals = %v", nav)
 	}
 
-	// audit: one switch per POST open (4 accepted: katalog x1, katalog_cabang x1, reopen x1 = 3), one close
-	if n := auditCount(e, "portal.open.switch"); n != 3 {
-		t.Fatalf("portal.open.switch = %d, want 3", n)
+	// audit: one switch per POST open (katalog x1, katalog_cabang x1, reopen x1, kontak x1 = 4), one close
+	if n := auditCount(e, "portal.open.switch"); n != 4 {
+		t.Fatalf("portal.open.switch = %d, want 4", n)
 	}
 	if n := auditCount(e, "portal.open.close"); n != 1 {
 		t.Fatalf("portal.open.close = %d, want 1", n)

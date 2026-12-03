@@ -51,6 +51,7 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/portal/{page}/open/close", a(s.closePortalOpen))
 	mux.HandleFunc("GET /p/{org}/{page}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/data", s.portalData)
+	mux.HandleFunc("GET /p/{org}/{page}/logo", s.portalLogo)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
@@ -338,11 +339,16 @@ type portalHit struct {
 }
 
 // portalHeaders: nothing of a portal answer is cached, indexed or sent on as a referrer (the token is in the path).
-func portalHeaders(w http.ResponseWriter) {
+// index is true only for the shell of an indexable catalogue (contract 0109 §1).
+func portalHeaders(w http.ResponseWriter, index bool) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Robots-Tag", "noindex, nofollow")
+	if index {
+		h.Set("X-Robots-Tag", "index, follow")
+	} else {
+		h.Set("X-Robots-Tag", "noindex, nofollow")
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 }
@@ -441,8 +447,8 @@ const portalShellCSP = "default-src 'none'; script-src 'self'; style-src 'self';
 
 // GET /p/{org}/{page}/{token}: the page shell, with the link's status (200, 404, 410). The shell reads …/data.
 func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
-	_, status, err := s.portalResolve(r)
+	portalHeaders(w, false)
+	hit, status, err := s.portalResolve(r)
 	if status == http.StatusTooManyRequests || status == http.StatusInternalServerError {
 		s.portalMiss(w, status, err, nil)
 		return
@@ -452,6 +458,10 @@ func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, status, err, nil)
 		return
 	}
+	if m := s.portalShellMetaFor(r, hit, status); m != nil {
+		portalHeaders(w, true)
+		b = portalShellHTML(b, m)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", portalShellCSP)
 	w.WriteHeader(status)
@@ -460,7 +470,7 @@ func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
 
 // GET /p/{org}/{page}/{token}/data: the page as JSON (contract 0073 §5).
 func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
@@ -860,7 +870,7 @@ func portalStrip(reg *meta.Registry, m *meta.Model, rec map[string]any) map[stri
 
 // GET /p/{org}/{page}/{token}/print: the page's print format as HTML, every hidden field removed first.
 func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)

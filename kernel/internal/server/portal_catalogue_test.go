@@ -199,6 +199,10 @@ func TestPortalCatalogueOrder(t *testing.T) {
 	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != name {
 		t.Fatalf("receipt of %s = %v, %v", name, res.Rows, err)
 	}
+	if sh := e.customer().must(200, "GET", "/p/kopi-senja/katalog/"+tok, nil); sh.Header.Get("X-Robots-Tag") != "noindex, nofollow" ||
+		strings.Contains(string(sh.Body), "og:") || strings.Contains(string(sh.Body), "index, follow") {
+		t.Fatalf("receipt shell must stay noindex: %v", sh.Header)
+	}
 	if n := auditCount(e, "portal.open.create"); n != made {
 		t.Fatalf("portal.open.create = %d, want %d", n, made)
 	}

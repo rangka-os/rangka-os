@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -398,4 +402,102 @@ func (s *Server) portalResolveOpen(r *http.Request, p *meta.Portal, org, seg str
 		hit.model, hit.rec = m, rec
 	}
 	return hit, http.StatusOK, nil
+}
+
+// portalShellMeta is what an indexable catalogue's shell says about itself to crawlers and link previews.
+type portalShellMeta struct{ Title, Description, Image string }
+
+var (
+	portalShellTitleRe  = regexp.MustCompile(`<title>[^<]*</title>`)
+	portalShellRobotsRe = regexp.MustCompile(`<meta name="robots" content="[^"]*">`)
+)
+
+// portalShellHTML replaces <title>…</title> and the robots meta of the portal shell with indexable ones and adds
+// the description and og: tags. Every value is escaped; a nil m returns page unchanged.
+func portalShellHTML(page []byte, m *portalShellMeta) []byte {
+	if m == nil {
+		return page
+	}
+	esc := html.EscapeString
+	tags := `<meta name="robots" content="index, follow">` +
+		`<meta name="description" content="` + esc(m.Description) + `">` +
+		`<meta property="og:title" content="` + esc(m.Title) + `">` +
+		`<meta property="og:description" content="` + esc(m.Description) + `">`
+	if m.Image != "" {
+		tags += `<meta property="og:image" content="` + esc(m.Image) + `">`
+	}
+	out := portalShellRobotsRe.ReplaceAllLiteral(page, []byte(tags))
+	return portalShellTitleRe.ReplaceAllLiteral(out, []byte("<title>"+esc(m.Title)+"</title>"))
+}
+
+// portalLogoTypes are the logo files the letterhead may name.
+var portalLogoTypes = map[string]string{".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+
+// portalLogoFile is the org's letterhead logo and its content type; "" when it has none of a servable type.
+func (s *Server) portalLogoFile(org string) (path, mime string) {
+	lh := s.Engine.Reg().Letterhead(org)
+	path, _ = lh["logo"].(string)
+	if path == "" {
+		return "", ""
+	}
+	mime = portalLogoTypes[strings.ToLower(filepath.Ext(path))]
+	if mime == "" {
+		return "", ""
+	}
+	return path, mime
+}
+
+// portalShellMetaFor is the meta of a shell answer: only the 200 of an open hit on an indexable catalogue.
+func (s *Server) portalShellMetaFor(r *http.Request, hit *portalHit, status int) *portalShellMeta {
+	if hit == nil || status != http.StatusOK || hit.kind != "open" || hit.page == nil || hit.page.Type != "catalogue" || !hit.page.Index {
+		return nil
+	}
+	org, _ := portalOrg(s.Engine.Reg(), hit.org)["name"].(string)
+	label := hit.page.Label.Text()
+	m := &portalShellMeta{Title: label + " · " + org, Description: label + " dari " + org + ". Pesan langsung dari halaman ini."}
+	if p, _ := s.portalLogoFile(hit.org); p != "" {
+		m.Image = s.publicBase(r) + "/p/" + url.PathEscape(hit.org) + "/" + url.PathEscape(hit.page.Name) + "/logo"
+	}
+	return m
+}
+
+// GET /p/{org}/{page}/logo: the letterhead logo of an organisation that has switched an indexable catalogue on.
+// Anything else, an unknown org included, answers the same 404 as a portal miss.
+func (s *Server) portalLogo(w http.ResponseWriter, r *http.Request) {
+	portalHeaders(w, false)
+	if _, err := s.portal.Wait(r.Context(), "p:"+s.clientKey(r), portalRate); err != nil {
+		s.portalMiss(w, http.StatusTooManyRequests, err, nil)
+		return
+	}
+	org, page := r.PathValue("org"), r.PathValue("page")
+	var p *meta.Portal
+	if s.Engine != nil && s.DB != nil {
+		p = s.Engine.Reg().Portal(page)
+	}
+	if p == nil || org == "" || p.Type != "catalogue" || !p.Index || !p.Open() {
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		return
+	}
+	res, err := s.DB.Query(pg.WithOrg(r.Context(), org), `select 1 from rk_portal_links where org_id = $1 and page = $2 and kind = 'open' and closed_at is null limit 1`, org, page)
+	if err != nil {
+		s.portalMiss(w, http.StatusInternalServerError, err, nil)
+		return
+	}
+	path, mime := s.portalLogoFile(org)
+	if len(res.Rows) == 0 || path == "" {
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", mime)
+	h.Set("Cache-Control", "public, max-age=3600")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	h.Set("X-Robots-Tag", "noindex")
+	w.WriteHeader(http.StatusOK)
+	w.Write(b)
 }

@@ -4,11 +4,12 @@
 (function (root) {
   "use strict";
   var MIN_AGE_MS = 2000; // the kernel's portalFormMinAge
+  var lastHoneypot = null; // the input honeypot() made last: its value goes out as `website`
   var latest = {};       // base -> {form, at}: the newest token this page has and when it arrived
 
   function defaults(opts) {
     opts = opts || {};
-    return { key: opts.key, now: opts.now || Date.now, sleep: opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
+    return { key: opts.key, honeypot: opts.honeypot, now: opts.now || Date.now, sleep: opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
       fetch: opts.fetch || (typeof fetch === "function" ? fetch : null) };
   }
   function json(res) {
@@ -44,8 +45,9 @@
     var b = {};
     Object.keys(body || {}).forEach(function (k) { b[k] = body[k]; });
     b.form = cur ? cur.form : "";
-    b.website = "";
-    return o.fetch(base + path, { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", headers: headers, body: JSON.stringify(b) }).then(json);
+    var hp = o.honeypot || lastHoneypot;
+    b.website = hp && typeof hp.value === "string" ? hp.value : "";
+    return o.fetch(base + path, { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", headers: headers, body: JSON.stringify(b) }).then(json, function () { return { status: 0, json: {} }; });
   }
   function post(base, path, body, opts) {
     var o = defaults(opts);
@@ -60,15 +62,20 @@
       });
     });
   }
-  // the hidden field bots fill: a real visitor never reaches it (off screen, no tab stop, no autofill)
+  // the hidden field bots fill: a real visitor never reaches it (inert, off screen, no autofill, no password-manager prompt).
+  // post() sends its value as `website`, so a filled one makes the kernel drop the create.
   function honeypot() {
     var wrap = document.createElement("div");
     wrap.setAttribute("aria-hidden", "true");
+    wrap.setAttribute("inert", "");
     wrap.style.cssText = "position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden";
     var inp = document.createElement("input");
     inp.type = "text"; inp.name = "website"; inp.tabIndex = -1; inp.autocomplete = "off"; inp.value = "";
-    inp.setAttribute("aria-hidden", "true");
+    inp.setAttribute("data-1p-ignore", "");
+    inp.setAttribute("data-lpignore", "true");
+    inp.setAttribute("data-form-type", "other");
     wrap.appendChild(inp);
+    lastHoneypot = inp;
     return wrap;
   }
   // a fresh Idempotency-Key for one submit (kept by the page until it succeeds, so a resend returns the first answer)
@@ -80,6 +87,7 @@
   // the words for the refusals every open page can meet
   function refusal(r) {
     var e = (r && r.json && r.json.error) || {};
+    if (r.status === 0) return "Koneksi terputus. Coba lagi setelah internet kembali.";
     if (r.status === 429 && e.code === "portal_daily_max") return e.message || "Halaman ini sudah penuh hari ini. Coba lagi besok.";
     if (r.status === 429) return r.retryAfter ? "Tunggu " + r.retryAfter + " detik, lalu coba lagi." : "Tunggu sebentar, lalu coba lagi.";
     return e.message || "Belum terkirim. Coba lagi.";

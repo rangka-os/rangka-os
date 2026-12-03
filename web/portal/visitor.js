@@ -89,7 +89,6 @@
       var err = document.createElement("p");
       err.className = "error";
       err.id = id + "-err";
-      err.setAttribute("role", "alert");
       err.hidden = true;
       inp.setAttribute("aria-describedby", hint.id + " " + err.id);
       inp.addEventListener("input", function () {

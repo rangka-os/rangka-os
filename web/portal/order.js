@@ -145,7 +145,7 @@
     if (f.later) root.appendChild(el("p", "hint pad", "Menu bertanda \"Antar nanti\" ditahan dulu. Tekan \"Minta diantar\" di tagihan meja kalau sudah siap."));
 
     var who = el("section", "card");
-    if (f.guest) who.appendChild(field("Nama kamu (boleh kosong)", S.guest, lim.guest || 40, function (v) { S.guest = v; S.guestError = ""; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa", "2 sampai 60 huruf kalau diisi", S.guestError));
+    if (f.guest) who.appendChild(field("Nama kamu (boleh kosong)", S.guest, lim.guest || 60, function (v) { S.guest = v; S.guestError = ""; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa", "2 sampai 60 huruf kalau diisi", S.guestError));
     if (f.note) who.appendChild(field("Catatan untuk kasir (boleh kosong)", S.note, lim.note || 140, function (v) { S.note = v; S.sendKey = ""; }));
     var sum = el("div", "sums");
     if (Array.isArray(S.estimate)) {
@@ -161,18 +161,24 @@
     root.appendChild(who);
     estimate();
   }
+  var fieldSeq = 0;
   function field(label, value, max, onInput, placeholder, hint, error) {
-    var wrap = el("label", "field");
+    var id = "of-" + (++fieldSeq);
+    var wrap = el("div", "field");
+    var lab = el("label", "field-label", label);
+    lab.htmlFor = id;
     var inp = el("input");
-    inp.type = "text"; inp.maxLength = max; inp.value = value; inp.autocomplete = "off";
+    inp.id = id; inp.type = "text"; inp.maxLength = max; inp.value = value; inp.autocomplete = "off";
     if (placeholder) inp.placeholder = placeholder;
+    var hintEl = el("span", "hint", hint || "");
+    hintEl.id = id + "-hint";
     var err = el("p", "error", error || "");
-    err.setAttribute("role", "alert");
+    err.id = id + "-err";
     err.hidden = !error;
-    err.id = "err-" + label.length + "-" + max;
-    if (error) { inp.setAttribute("aria-invalid", "true"); inp.setAttribute("aria-describedby", err.id); }
+    inp.setAttribute("aria-describedby", (hint ? hintEl.id + " " : "") + err.id);
+    if (error) inp.setAttribute("aria-invalid", "true");
     inp.addEventListener("input", function () { onInput(inp.value); err.hidden = true; inp.removeAttribute("aria-invalid"); });
-    add(wrap, el("span", "field-label", label), inp, hint ? el("span", "hint", hint) : null, err);
+    add(wrap, lab, inp, hint ? hintEl : null, err);
     return wrap;
   }
 
@@ -293,7 +299,7 @@
       S.sending = false;
       if (!r.ok) {
         var ve = window.RKVisitor && RKVisitor.errorOf(r.body);
-        if (ve && ve.key === "name") {
+        if (ve && ve.key === "name" && S.data.fields && S.data.fields.guest) {
           // the name error belongs next to the field, with the field focused
           S.guestError = ve.message; S.error = "";
           S.focusGuest = true;

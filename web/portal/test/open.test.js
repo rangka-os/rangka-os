@@ -64,12 +64,22 @@ test("429 shows the wait", async () => {
   assert.match(O.refusal(out), /25 detik/);
   assert.match(O.refusal({ status: 429, json: { error: { code: "portal_daily_max", message: "Penuh." } } }), /Penuh/);
 });
-test("website is always sent empty and a caller's form or website never wins", async () => {
+test("website carries the honeypot's value (empty when untouched); body keys never win", async () => {
   O.use("/p/g", { form: "tok" }, 0);
-  const r = rig([res(201, {})]);
+  const hp = { value: "" };
+  const r = rig([res(201, {}), res(201, {})]);
   r.clock.t = 50000;
-  await O.post("/p/g", "/order", { website: "spam", form: "mine", a: 1 }, r.opts());
+  await O.post("/p/g", "/order", { website: "spam", form: "mine", a: 1 }, r.opts({ honeypot: hp }));
   assert.strictEqual(r.calls[0].body.website, "");
   assert.strictEqual(r.calls[0].body.form, "tok");
   assert.strictEqual(r.calls[0].body.a, 1);
+  hp.value = "http://spam.example";
+  await O.post("/p/g", "/order", {}, r.opts({ honeypot: hp }));
+  assert.strictEqual(r.calls[1].body.website, "http://spam.example");
+});
+test("a network failure resolves with status 0, never rejects", async () => {
+  O.use("/p/h", { form: "tok" }, 0);
+  const out = await O.post("/p/h", "/order", {}, { fetch: () => Promise.reject(new Error("offline")), now: () => 50000, sleep: () => Promise.resolve() });
+  assert.deepStrictEqual(out, { status: 0, json: {} });
+  assert.match(O.refusal(out), /Koneksi terputus/);
 });

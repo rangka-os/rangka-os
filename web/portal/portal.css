@@ -115,7 +115,7 @@ body { margin: 0; background: var(--soft); color: var(--ink); font: 15px/22px va
 .field { display: block; margin-top: 10px; }
 .field-label { display: block; color: var(--muted); font-size: 13px; line-height: 18px; margin-bottom: 4px; }
 .field input { width: 100%; min-height: var(--touch); padding: 0 12px; border-radius: var(--r-btn); border: 1px solid var(--line-strong);
-  background: var(--surface); color: var(--ink); font: 15px/22px var(--font-sans); }
+  background: var(--surface); color: var(--ink); font: 16px/22px var(--font-sans); }
 .field .req { color: var(--bad); }
 .field .hint, .field .error { display: block; margin-top: 4px; }
 .field input:focus { outline: none; box-shadow: var(--focus-ring); border-color: transparent; }

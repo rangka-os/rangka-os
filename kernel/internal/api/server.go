@@ -70,6 +70,9 @@ type Server struct {
 	proxies  trustedProxies    // RANGKA_TRUSTED_PROXIES: whose X-Forwarded-For names the client (shape_verified.go)
 	pairs    pairTries         // device pairing tries per address (devices_api.go, contract 0058 §2)
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
+
+	formKeyMu sync.Mutex // guards formKey
+	formKey   []byte     // open pages' form token key, read once from rk_keys (portal_guard.go, contract 0109 §5)
 }
 
 type ctxKey struct{}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -136,4 +137,58 @@ func TestPortalOrderPage(t *testing.T) {
 	c.must(200, "GET", get(sheet, 0, "path").(string)+"/data", nil)
 	e.must(404, "POST", "/api/v1/portal/nope/qr", map[string]any{})
 	c.must(401, "POST", "/api/v1/portal/pesan/qr", map[string]any{})
+}
+
+// An order_page may declare visitor.phone and visitor.email next to guest (contract 0109 §2): an order carries them
+// in `visitor`, the name stays `guest`. An estimate writes nothing and does not ask for them.
+func TestPortalOrderPageVisitorPhone(t *testing.T) {
+	e := newEnvFrom(t, func(dir string) (string, string) {
+		src := filepath.Join(testdb.RepoRoot(), "kernel", "testdata", "order-page")
+		if err := exec.Command("cp", "-r", src+"/.", dir).Run(); err != nil {
+			t.Fatal(err)
+		}
+		model := filepath.Join(dir, "modules", "pesan", "models", "pesanan.rk")
+		b, err := os.ReadFile(model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = []byte(strings.Replace(string(b), "  - {name: tamu, type: data, label: {id: Tamu}}\n",
+			"  - {name: tamu, type: data, label: {id: Tamu}}\n  - {name: hp, type: phone, label: {id: HP}}\n", 1))
+		if err := os.WriteFile(model, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		page := filepath.Join(dir, "modules", "pesan", "portal", "pesan.rk")
+		b, err = os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = append(b, []byte("visitor:\n  phone: {field: hp, required: true}\nestimate: [total]\n")...)
+		if err := os.WriteFile(page, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "apps"), filepath.Join(dir, "site")
+	})
+	e.login()
+	meja := e.must(201, "POST", "/api/v1/r/meja", map[string]any{"nama": "A3"}).JSON["name"].(string)
+	kopi := e.must(201, "POST", "/api/v1/r/menu", map[string]any{"nama": "Kopi susu", "harga": 18000}).JSON["name"].(string)
+	path := e.must(201, "POST", "/api/v1/portal/pesan/links", map[string]any{"record": meja}).JSON["path"].(string)
+	c := e.customer()
+	d := c.must(200, "GET", path+"/data", nil).JSON
+	if get(d, "fields", "guest") != true || get(d, "fields", "visitor", "phone", "required") != true || get(d, "fields", "visitor", "email") != nil {
+		t.Fatalf("fields = %v", d["fields"])
+	}
+	lines := []any{map[string]any{"item": kopi, "qty": 1}}
+	if est := c.must(200, "POST", path+"/estimate", map[string]any{"guest": "Budi", "lines": lines}).JSON; get(est, "estimate", 0, "value") != 18000.0 {
+		t.Fatalf("estimate = %v", est)
+	}
+	if r := c.do("POST", path+"/order", map[string]any{"guest": "Budi", "lines": lines}); r.Status != 400 ||
+		get(r.JSON, "error", "code") != "visitor_required" || get(r.JSON, "error", "key") != "phone" {
+		t.Fatalf("no phone = %d %s", r.Status, r.Body)
+	}
+	o := c.must(201, "POST", path+"/order", map[string]any{"guest": "Budi", "note": "", "visitor": map[string]any{"phone": "0812 3456 7890"},
+		"lines": lines}).JSON["order"].(map[string]any)
+	rec := e.must(200, "GET", "/api/v1/r/pesanan/"+o["name"].(string), nil).JSON
+	if rec["tamu"] != "Budi" || rec["hp"] != "+6281234567890" {
+		t.Fatalf("stored order = %v", rec)
+	}
 }

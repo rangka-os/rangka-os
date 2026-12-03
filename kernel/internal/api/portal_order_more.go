@@ -162,8 +162,9 @@ func (s *Server) portalLineOptions(ctx context.Context, hit *portalHit, rec stor
 }
 
 // portalOrderInput builds the order record from a guest's body: the anchor from the link, only the declared fields,
-// and the lines of portalLineInput. It never reads a price, an anchor or any other field from the body.
-func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[string]any) (map[string]any, *portalErr) {
+// and the lines of portalLineInput. It never reads a price, an anchor or any other field from the body. visitor false
+// (an estimate, which writes nothing) leaves the visitor out, so a required phone not yet typed does not refuse it.
+func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[string]any, visitor bool) (map[string]any, *portalErr) {
 	p := hit.page
 	lines, options, perr := s.portalLineInput(ctx, hit, body)
 	if perr != nil {
@@ -176,8 +177,10 @@ func (s *Server) portalOrderInput(ctx context.Context, hit *portalHit, body map[
 	if p.ReqField != "" {
 		input[p.ReqField] = p.ReqOrder
 	}
-	if _, perr := portalVisitorInput(p, body, input); perr != nil {
-		return nil, perr
+	if visitor {
+		if _, perr := portalVisitorInput(p, body, input); perr != nil {
+			return nil, perr
+		}
 	}
 	if perr := portalNoteField(p, body, input); perr != nil {
 		return nil, perr
@@ -339,7 +342,7 @@ func (s *Server) portalOrderEstimate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := pg.WithOrg(r.Context(), hit.org)
-	input, perr := s.portalOrderInput(ctx, hit, body)
+	input, perr := s.portalOrderInput(ctx, hit, body, false)
 	if perr != nil {
 		perr.write(w, s)
 		return

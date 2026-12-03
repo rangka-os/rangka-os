@@ -3,6 +3,35 @@
 // the kernel's estimate (the model's own computes); the table view shows the bill's own totals.
 (function () {
   "use strict";
+
+  // ---- pure helpers (exported for tests) ----
+  // the visitor keys the page asks for beyond the name (the name is the guest field): {phone?, email?}, or null
+  function contactSpec(fields) {
+    var v = (fields && fields.visitor) || {}, out = null;
+    ["phone", "email"].forEach(function (k) { if (v[k]) { out = out || {}; out[k] = v[k]; } });
+    return out;
+  }
+  // the name input: the guest field, or a visitor.name declared without guest (the kernel reads guest as the name)
+  function nameSpec(fields) {
+    if (!fields) return null;
+    var n = fields.visitor && fields.visitor.name;
+    if (!fields.guest && !n) return null;
+    return { required: !!(n && n.required) };
+  }
+  // the body of /order and /estimate; `visitor` only when the page declares a phone or an email, so a page without
+  // them posts exactly what it always did
+  function orderBody(lines, guest, note, contact, values) {
+    var b = { lines: lines, guest: guest, note: note };
+    if (contact) {
+      var v = {};
+      Object.keys(contact).forEach(function (k) { v[k] = values && typeof values[k] === "string" ? values[k] : ""; });
+      b.visitor = v;
+    }
+    return b;
+  }
+  window.RKOrder = { contactSpec: contactSpec, nameSpec: nameSpec, orderBody: orderBody };
+  if (typeof document === "undefined") return; // loaded by a test
+
   var root = document.getElementById("portal");
   var base = location.pathname.replace(/\/+$/, "");
   var POLL_MS = 10000;
@@ -31,8 +60,12 @@
   var mineStore = keep("rk-order:" + base, []);
   var basketStore = keep("rk-basket:" + base, []);
 
+  var seg = base.split("/"); // ["", "p", org, page, token]
+  var vOrg = seg[2] || "", vPage = seg[3] || "";
+
   var S = { data: null, basket: basketStore.read(), view: "menu", guest: "", note: "", sending: false, error: "",
-    mine: mineStore.read().slice(-10), estimate: null, sheet: null, notice: "", timer: null, sendKey: "", guestError: "", focusGuest: false };
+    mine: mineStore.read().slice(-10), estimate: null, sheet: null, notice: "", timer: null, sendKey: "", guestError: "", focusGuest: false,
+    visitor: {}, visitorErr: null, vblock: null };
   function money(v) { return RKMenu.money(v, S.data.currency); }
   function menuIndex() { return RKMenu.menuIndex(S.data); }
   function lineTitle(l) { return RKMenu.lineTitle(S.data, l); }
@@ -93,15 +126,16 @@
       setTimeout(function () { if (S.estimate === "failed") { S.estimate = null; if (S.view === "basket") render(); } }, 8000);
       if (S.view === "basket") render();
     };
-    post("/estimate", body()).then(function (r) {
+    post("/estimate", body(false)).then(function (r) {
       if (!r.ok) { if (r.body.error && r.status !== 429) S.error = r.body.error.message; failed(); return; }
       S.estimate = r.body.estimate;
       if (S.view === "basket") render();
     }, failed);
   }
-  function body() {
-    return { lines: basketLines().map(function (l) { return { item: l.item, qty: l.qty, note: l.note, later: !!l.later, options: l.options || [] }; }),
-      guest: S.guest, note: S.note };
+  // withVisitor false (an estimate) leaves the phone and email out: the kernel does not read them there
+  function body(withVisitor) {
+    var lines = basketLines().map(function (l) { return { item: l.item, qty: l.qty, note: l.note, later: !!l.later, options: l.options || [] }; });
+    return orderBody(lines, S.guest, S.note, withVisitor === false ? null : contactSpec(S.data.fields), S.visitor);
   }
 
   function renderBasket() {
@@ -145,7 +179,16 @@
     if (f.later) root.appendChild(el("p", "hint pad", "Menu bertanda \"Antar nanti\" ditahan dulu. Tekan \"Minta diantar\" di tagihan meja kalau sudah siap."));
 
     var who = el("section", "card");
-    if (f.guest) who.appendChild(field("Nama kamu (boleh kosong)", S.guest, lim.guest || 60, function (v) { S.guest = v; S.guestError = ""; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa", "2 sampai 60 huruf kalau diisi", S.guestError));
+    var ns = nameSpec(f);
+    if (ns) who.appendChild(field(ns.required ? "Nama kamu" : "Nama kamu (boleh kosong)", S.guest, lim.guest || 60, function (v) { S.guest = v; S.guestError = ""; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa", ns.required ? "2 sampai 60 huruf" : "2 sampai 60 huruf kalau diisi", S.guestError));
+    var cs = contactSpec(f);
+    S.vblock = null;
+    if (cs && window.RKVisitor) {
+      var vb = RKVisitor.block(cs, S.visitor, function (k, v) { S.visitor[k] = v; S.visitorErr = null; S.sendKey = ""; });
+      if (S.visitorErr) vb.setError(S.visitorErr.key, S.visitorErr.message);
+      who.appendChild(vb);
+      S.vblock = vb;
+    }
     if (f.note) who.appendChild(field("Catatan untuk kasir (boleh kosong)", S.note, lim.note || 140, function (v) { S.note = v; S.sendKey = ""; }));
     var sum = el("div", "sums");
     if (Array.isArray(S.estimate)) {
@@ -236,6 +279,7 @@
   function render() {
     var y = window.scrollY;
     root.textContent = "";
+    S.vblock = null; // renderBasket makes it again when the basket is shown
     root.appendChild(header());
     if (S.view === "basket" && (basketLines().length || goneLines().length)) renderBasket();
     else if (S.view === "table") renderTable();
@@ -292,17 +336,25 @@
   }
   function sendOrder() {
     if (S.sending) return;
-    S.sending = true; S.error = ""; S.guestError = ""; render();
+    if (S.vblock && S.vblock.problems()) return; // shown next to the field, which has the focus
+    S.sending = true; S.error = ""; S.guestError = ""; S.visitorErr = null; render();
     // one key per basket: a resend after a lost answer returns the first order, never a second round
     if (!S.sendKey) S.sendKey = newKey();
     post("/order", body(), S.sendKey).then(function (r) {
       S.sending = false;
       if (!r.ok) {
         var ve = window.RKVisitor && RKVisitor.errorOf(r.body);
-        if (ve && ve.key === "name" && S.data.fields && S.data.fields.guest) {
+        if (ve && ve.key === "name" && nameSpec(S.data.fields)) {
           // the name error belongs next to the field, with the field focused
           S.guestError = ve.message; S.error = "";
           S.focusGuest = true;
+          render();
+          return;
+        }
+        var cs = contactSpec(S.data.fields);
+        if (ve && cs && cs[ve.key]) {
+          S.visitorErr = ve; S.error = "";
+          S.focusGuest = true; // the field marked aria-invalid is focused after the render
           render();
           return;
         }
@@ -312,6 +364,7 @@
         return;
       }
       S.basket = []; saveBasket(); S.note = ""; S.sendKey = "";
+      if (contactSpec(S.data.fields) && window.RKVisitor) RKVisitor.save(vOrg, vPage, S.visitor);
       remember(r.body.order);
       S.notice = r.body.order.status === "new" ? "Terkirim. Kasir mengecek pesanan pertama meja ini." : "Terkirim, langsung diproses.";
       S.orders.push(r.body.order);
@@ -320,7 +373,10 @@
     }, function () { S.sending = false; S.error = "Koneksi terputus. Keranjang tetap tersimpan; kirim lagi setelah internet kembali."; render(); });
   }
   function request(kind, about) {
-    post("/request", { kind: kind, about: about || "", guest: S.guest }).then(function (r) {
+    var rb = { kind: kind, about: about || "", guest: S.guest };
+    var cs = contactSpec(S.data.fields);
+    if (cs) rb.visitor = orderBody([], "", "", cs, S.visitor).visitor;
+    post("/request", rb).then(function (r) {
       if (r.ok) { remember(r.body.order); S.notice = { call: "Pelayan dipanggil ke meja " + S.data.anchor.title + ".", bill: "Permintaan tagihan sampai ke kasir.", fire: "Permintaan antar sampai ke kasir." }[kind]; }
       else S.notice = (r.status === 429 ? "Tunggu sebentar ya." : (r.body.error && r.body.error.message)) || "Belum terkirim. Coba lagi.";
       render();
@@ -346,6 +402,11 @@
 
   window.RKOrderPage = function (d) {
     S.data = d;
+    var cs = contactSpec(d.fields);
+    if (cs && window.RKVisitor) {
+      var saved = RKVisitor.load(vOrg, vPage);
+      Object.keys(cs).forEach(function (k) { if (typeof saved[k] === "string" && S.visitor[k] === undefined) S.visitor[k] = saved[k]; });
+    }
     S.orders = d.orders || [];
     document.title = "Pesan · Meja " + d.anchor.title;
     if (/#meja$/.test(location.hash)) S.view = "table";

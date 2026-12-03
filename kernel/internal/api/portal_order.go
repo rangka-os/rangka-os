@@ -329,7 +329,7 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 	}
 	p := hit.page
 	ctx := pg.WithOrg(r.Context(), hit.org)
-	input, perr := s.portalOrderInput(ctx, hit, body)
+	input, perr := s.portalOrderInput(ctx, hit, body, true)
 	if perr != nil {
 		perr.write(w, s)
 		return

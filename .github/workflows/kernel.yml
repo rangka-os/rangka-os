@@ -62,6 +62,7 @@ jobs:
       - name: Web unit tests and pos parity models
         run: |
           node --test rangka-os/web/app/test/*.test.js
+          node --test rangka-os/web/portal/test/*.test.js
           python rangka-os/tools/pos_parity_models.py --apps rangka-apps --check
 
       # Contract 0035: the release zip of every skill must pack (it refuses a skill that fails rangka skills check).

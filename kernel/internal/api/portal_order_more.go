@@ -538,6 +538,10 @@ type portalIdemOpts struct {
 	Scope string                                                        // the idempotency actor: hit.actor.ID, or actor+"|"+addr on open links
 	Keep  func(body []byte) []byte                                      // what is stored for a 2xx; nil = the answer as sent
 	Again func(w http.ResponseWriter, ctx context.Context, kept []byte) // a "done" replay; nil = write kept as is
+	// Own and Replay serve a stale "committed" claim: Own says whether the record the claim made is this visitor's
+	// (nil = an order_page's portalOwnOrder), Replay answers with it (nil = the order as a guest sees it).
+	Own    func(rec store.Record) bool
+	Replay func(w http.ResponseWriter, ctx context.Context, rec store.Record)
 }
 
 // portalIdempotent runs a guest's write once per Idempotency-Key (contract 0030 §6 keys, scoped to o.Scope): a resend
@@ -556,13 +560,21 @@ func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *p
 		writeError(w, http.StatusBadRequest, "idempotency_key", "Idempotency-Key must be 1 to 128 printable ASCII characters")
 		return
 	}
+	if open && o.Max <= 0 {
+		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("open page %s: no body cap", hit.page.Name), nil)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, o.Max+1))
 	switch {
 	case open && err == nil && int64(len(body)) > o.Max:
 		writeError(w, http.StatusRequestEntityTooLarge, "portal_body_too_large", "Isian terlalu besar.")
 		return
 	case err != nil || int64(len(body)) > o.Max:
-		writeError(w, http.StatusBadRequest, "bad_body", "Pesanan terlalu besar.")
+		msg := "Pesanan terlalu besar."
+		if open {
+			msg = "Isian tidak bisa dibaca."
+		}
+		writeError(w, http.StatusBadRequest, "bad_body", msg)
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -584,7 +596,7 @@ func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *p
 		return
 	}
 	if err != nil {
-		s.portalIdemReplay(w, ctx, hit, it, hash, o.Again)
+		s.portalIdemReplay(w, ctx, hit, it, hash, o)
 		return
 	}
 	cw := &captureWriter{h: http.Header{}}
@@ -632,11 +644,15 @@ func (s *Server) portalNamesBy(ctx context.Context, org string, m *meta.Model, f
 // portalIdemReplay answers a resent guest write in the page's own shape and words: the stored answer (or again's
 // answer from it, when again is set), or the order as a guest sees it when only the record was kept, or "still
 // running". Never a raw record (staff fields) or an English message (idemReplay is for members).
-func (s *Server) portalIdemReplay(w http.ResponseWriter, ctx context.Context, hit *portalHit, it *store.Idem, hash string,
-	again func(http.ResponseWriter, context.Context, []byte)) {
+func (s *Server) portalIdemReplay(w http.ResponseWriter, ctx context.Context, hit *portalHit, it *store.Idem, hash string, o portalIdemOpts) {
+	again := o.Again
+	what := "Pesanan"
+	if hit.kind == "open" {
+		what = "Kiriman"
+	}
 	switch {
 	case it.Hash != hash:
-		writeError(w, http.StatusConflict, "idempotency_conflict", "Pesanan ini sudah dikirim dengan isi lain. Muat ulang halaman.")
+		writeError(w, http.StatusConflict, "idempotency_conflict", what+" ini sudah dikirim dengan isi lain. Muat ulang halaman.")
 	case it.State == "done":
 		w.Header().Set("Idempotency-Replayed", "true")
 		if again != nil {
@@ -649,19 +665,38 @@ func (s *Server) portalIdemReplay(w http.ResponseWriter, ctx context.Context, hi
 	case it.State == "committed" && time.Since(it.Created) >= store.IdempotencyStale:
 		model, name, ok := strings.Cut(it.Target, "/")
 		m := s.Engine.Reg().Model(hit.page.Model)
-		if !ok || m == nil || model != m.Name {
+		unknown := func() {
+			if hit.kind == "open" {
+				writeError(w, http.StatusConflict, "order_unknown", "Kiriman belum bisa dipastikan. Coba lagi nanti.")
+				return
+			}
 			writeError(w, http.StatusConflict, "order_unknown", "Pesanan belum bisa dipastikan. Lihat tagihan meja sebelum mengirim lagi.")
+		}
+		if !ok || m == nil || model != m.Name {
+			unknown()
 			return
 		}
 		rec, err := s.Engine.Get(ctx, hit.actor, m.Name, name)
-		if err != nil || !s.portalOwnOrder(hit, rec) {
-			writeError(w, http.StatusConflict, "order_unknown", "Pesanan belum bisa dipastikan. Lihat tagihan meja sebelum mengirim lagi.")
+		own := s.portalOwnOrder
+		if o.Own != nil {
+			own = func(_ *portalHit, rec store.Record) bool { return o.Own(rec) }
+		}
+		if err != nil || !own(hit, rec) {
+			unknown()
 			return
 		}
 		w.Header().Set("Idempotency-Replayed", "true")
+		if o.Replay != nil {
+			o.Replay(w, ctx, rec)
+			return
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"order": s.portalOrderView(ctx, hit, m, m.Field(hit.page.StatusField), rec)})
 	default:
 		w.Header().Set("Retry-After", idemRetrySecond)
-		writeError(w, http.StatusConflict, "order_in_progress", "Pesananmu masih diproses. Tunggu sebentar.")
+		msg := "Pesananmu masih diproses. Tunggu sebentar."
+		if hit.kind == "open" {
+			msg = "Kirimanmu masih diproses. Tunggu sebentar."
+		}
+		writeError(w, http.StatusConflict, "order_in_progress", msg)
 	}
 }

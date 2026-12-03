@@ -54,6 +54,8 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /p/{org}/{page}/{token}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
+	mux.HandleFunc("POST /p/{org}/{page}/submit", s.portalIntakeSubmit)
+	mux.HandleFunc("POST /p/{org}/{page}/{token}/submit", s.portalIntakeSubmit)
 	s.portalOrderRoutes(mux)
 }
 
@@ -447,8 +449,12 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hit.kind == "open" {
-		// the per-type handlers of open pages come with contract 0109 §3 and §4
-		s.portalMiss(w, http.StatusNotFound, nil, nil)
+		switch hit.page.Type {
+		case "intake":
+			s.portalIntakeData(w, r, hit)
+		default: // the catalogue's data comes with contract 0109 §3
+			s.portalMiss(w, http.StatusNotFound, nil, nil)
+		}
 		return
 	}
 	if hit.page.Type == "order_page" {

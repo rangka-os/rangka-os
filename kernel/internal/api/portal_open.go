@@ -447,16 +447,27 @@ func (s *Server) portalLogoFile(org string) (path, mime string) {
 	return path, mime
 }
 
+// portalShellText is the title and description of an indexable catalogue; without an org name, the label alone.
+func portalShellText(label, org string) (title, desc string) {
+	if org == "" {
+		return label, label + ". Pesan langsung dari halaman ini."
+	}
+	return label + " · " + org, label + " dari " + org + ". Pesan langsung dari halaman ini."
+}
+
 // portalShellMetaFor is the meta of a shell answer: only the 200 of an open hit on an indexable catalogue.
 func (s *Server) portalShellMetaFor(r *http.Request, hit *portalHit, status int) *portalShellMeta {
 	if hit == nil || status != http.StatusOK || hit.kind != "open" || hit.page == nil || hit.page.Type != "catalogue" || !hit.page.Index {
 		return nil
 	}
 	org, _ := portalOrg(s.Engine.Reg(), hit.org)["name"].(string)
-	label := hit.page.Label.Text()
-	m := &portalShellMeta{Title: label + " · " + org, Description: label + " dari " + org + ". Pesan langsung dari halaman ini."}
-	if p, _ := s.portalLogoFile(hit.org); p != "" {
-		m.Image = s.publicBase(r) + "/p/" + url.PathEscape(hit.org) + "/" + url.PathEscape(hit.page.Name) + "/logo"
+	title, desc := portalShellText(hit.page.Label.Text(), org)
+	m := &portalShellMeta{Title: title, Description: desc}
+	// og:image needs an absolute address; only the configured public base is trusted, never the request's Host
+	if base := strings.TrimRight(s.Engine.Notices.BaseURL, "/"); base != "" {
+		if p, _ := s.portalLogoFile(hit.org); p != "" {
+			m.Image = base + "/p/" + url.PathEscape(hit.org) + "/" + url.PathEscape(hit.page.Name) + "/logo"
+		}
 	}
 	return m
 }

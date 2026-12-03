@@ -52,3 +52,13 @@ func TestPortalShellHTML(t *testing.T) {
 		t.Errorf("og:image missing or unescaped:\n%s", out)
 	}
 }
+
+func TestPortalShellText(t *testing.T) {
+	if ti, d := portalShellText("Katalog", "Kopi Senja"); ti != "Katalog \u00b7 Kopi Senja" || d != "Katalog dari Kopi Senja. Pesan langsung dari halaman ini." {
+		t.Errorf("%q %q", ti, d)
+	}
+	ti, d := portalShellText("Katalog", "")
+	if ti != "Katalog" || d != "Katalog. Pesan langsung dari halaman ini." {
+		t.Errorf("empty org: %q %q", ti, d)
+	}
+}

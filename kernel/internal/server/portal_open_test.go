@@ -64,13 +64,26 @@ func TestPortalOpenLinks(t *testing.T) {
 	// an indexable catalogue: indexable shell with meta and og tags, and its logo
 	idx := c.must(200, "GET", "/p/kopi-senja/katalog", nil)
 	if idx.Header.Get("X-Robots-Tag") != "index, follow" || !strings.Contains(string(idx.Body), `og:title`) ||
-		!strings.Contains(string(idx.Body), "<title>") || strings.Contains(string(idx.Body), "noindex") ||
-		!strings.Contains(string(idx.Body), `og:image" content="http://`) || !strings.Contains(string(idx.Body), "/p/kopi-senja/katalog/logo") {
+		!strings.Contains(string(idx.Body), "<title>") || strings.Contains(string(idx.Body), "noindex") {
 		t.Fatalf("indexable shell: %v\n%s", idx.Header, idx.Body)
 	}
-	if lg := c.must(200, "GET", "/p/kopi-senja/katalog/logo", nil); lg.Header.Get("Content-Type") != "image/svg+xml" || lg.Header.Get("Cache-Control") == "" || len(lg.Body) == 0 {
+	if lg := c.must(200, "GET", "/p/kopi-senja/katalog/logo", nil); lg.Header.Get("Content-Type") != "image/svg+xml" || lg.Header.Get("Cache-Control") == "" || len(lg.Body) == 0 ||
+		!strings.Contains(lg.Header.Get("Content-Security-Policy"), "sandbox") || !strings.Contains(lg.Header.Get("Content-Security-Policy"), "default-src 'none'") ||
+		lg.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("logo: %v", lg.Header)
 	}
+	// a configured public base gives an absolute og:image; with none, never one built from the request's Host
+	orig := e.s.Engine.Notices.BaseURL
+	defer func() { e.s.Engine.Notices.BaseURL = orig }()
+	e.s.Engine.Notices.BaseURL = ""
+	if b := string(c.must(200, "GET", "/p/kopi-senja/katalog", nil).Body); strings.Contains(b, "og:image") {
+		t.Fatalf("og:image without a configured base:\n%s", b)
+	}
+	e.s.Engine.Notices.BaseURL = "https://kopi.example/"
+	if b := string(c.must(200, "GET", "/p/kopi-senja/katalog", nil).Body); !strings.Contains(b, `og:image" content="https://kopi.example/p/kopi-senja/katalog/logo"`) {
+		t.Fatalf("og:image with base missing:\n%s", b)
+	}
+	e.s.Engine.Notices.BaseURL = orig
 	c.must(404, "GET", "/p/kontoso/katalog/logo", nil)
 	c.must(404, "GET", "/p/kopi-senja/kontak/logo", nil)
 	c.must(404, "GET", "/p/kopi-senja/katalog_cabang/logo", nil)

@@ -2,22 +2,33 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
 // Open portal pages (contract 0109 §1): a member switches a public address on; visitors open it without signing in.
 
-func openPortalEnv(t *testing.T) *env {
+func openPortalEnv(t *testing.T) *env { return openPortalEnvWith(t, nil) }
+
+// openPortalEnvWith is openPortalEnv with the copied fixture adjusted by edit(dir) before it loads.
+func openPortalEnvWith(t *testing.T, edit func(dir string)) *env {
 	t.Helper()
 	return newEnvFrom(t, func(dir string) (string, string) {
 		src := filepath.Join(testdb.RepoRoot(), "kernel", "testdata", "open-portal")
 		if err := exec.Command("cp", "-r", src+"/.", dir).Run(); err != nil {
 			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(dir)
 		}
 		return filepath.Join(dir, "apps"), filepath.Join(dir, "site")
 	})
@@ -141,5 +152,75 @@ func TestPortalOpenSlugNeverReused(t *testing.T) {
 	// a slug asked for on a row that is reopened is ignored
 	if re := e.must(200, "POST", "/api/v1/portal/katalog_cabang/open", map[string]any{"record": a, "slug": "baru"}).JSON; re["slug"] != "pusat" {
 		t.Fatalf("reopen = %v", re)
+	}
+}
+
+// A member who may share a page but cannot read its anchor gets 404 not_found, as for a missing record (C9).
+func TestPortalOpenAnchorUnreadable(t *testing.T) {
+	e := openPortalEnvWith(t, func(dir string) {
+		mod := filepath.Join(dir, "modules", "jual")
+		must := func(err error) {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		must(os.WriteFile(filepath.Join(mod, "roles", "tamu.rk"), []byte("name: tamu\nlabel: {id: tamu}\n"), 0o644))
+		f := filepath.Join(mod, "portal", "katalog_cabang.rk")
+		b, err := os.ReadFile(f)
+		must(err)
+		must(os.WriteFile(f, append(b, []byte("share: [tamu]\n")...), 0o644))
+		app := filepath.Join(dir, "apps", "toko", "app.rk")
+		b, err = os.ReadFile(app)
+		must(err)
+		must(os.WriteFile(app, []byte(strings.Replace(string(b), "roles: [kasir, kantor]", "roles: [kasir, kantor, tamu]", 1)), 0o644))
+	})
+	e.login()
+	cab := e.must(201, "POST", "/api/v1/r/cabang", map[string]any{"nama": "Blok M"}).JSON["name"].(string)
+	if _, err := auth.EnsureUser(context.Background(), e.s.DB, "tamu@kopisenja.id", "Tamu", "rahasia-123", "kopi-senja", "tamu", "USR-009"); err != nil {
+		t.Fatal(err)
+	}
+	m := loginAs(e, "tamu@kopisenja.id", "rahasia-123")
+	m.must(404, "POST", "/api/v1/portal/katalog_cabang/open", map[string]any{"record": cab})
+	res, err := e.s.DB.Query(context.Background(), `select count(*) from rk_portal_links where kind = 'open'`)
+	if err != nil || res.Rows[0][0] != int64(0) {
+		t.Fatalf("rows = %v, %v", res.Rows, err)
+	}
+}
+
+// Requests racing to switch the same address on all succeed (201 or 200) and leave one row; none is a 409 or 500.
+func TestPortalOpenConcurrent(t *testing.T) {
+	e := openPortalEnv(t)
+	e.login()
+	cab := e.must(201, "POST", "/api/v1/r/cabang", map[string]any{"nama": "Blok M"}).JSON["name"].(string)
+	for _, tc := range []struct {
+		page string
+		body map[string]any
+	}{{"katalog", map[string]any{}}, {"katalog_cabang", map[string]any{"record": cab}}} {
+		var wg sync.WaitGroup
+		codes := make([]int, 8)
+		for i := range codes {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				codes[i] = e.do("POST", "/api/v1/portal/"+tc.page+"/open", tc.body).Status
+			}()
+		}
+		wg.Wait()
+		created := 0
+		for _, c := range codes {
+			if c != http.StatusCreated && c != http.StatusOK {
+				t.Fatalf("%s: statuses = %v", tc.page, codes)
+			}
+			if c == http.StatusCreated {
+				created++
+			}
+		}
+		if created != 1 {
+			t.Fatalf("%s: %d created in %v, want 1", tc.page, created, codes)
+		}
+		res, err := e.s.DB.Query(context.Background(), `select count(*) from rk_portal_links where kind = 'open' and page = $1`, tc.page)
+		if err != nil || res.Rows[0][0] != int64(1) {
+			t.Fatalf("%s: rows = %v, %v", tc.page, res.Rows, err)
+		}
 	}
 }

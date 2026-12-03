@@ -186,15 +186,38 @@ func (s *Server) openPortalLink(w http.ResponseWriter, r *http.Request, c *calle
 	if p.Anchored() {
 		target = p.AnchorModel + "/" + record
 	}
-	found, err := s.DB.Query(ctx, `select `+portalOpenCols+` from rk_portal_links where org_id = $1 and page = $2 and kind = 'open' and record = $3`, org, p.Name, record)
+	row, err := s.portalFindOpen(ctx, org, p.Name, record)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	status, reopened := http.StatusCreated, len(found.Rows) == 1
-	var row map[string]any
+	reopened := row != nil
+	if row == nil {
+		id, slugUsed, ierr := s.portalInsertOpen(ctx, c, p, rec, record, slug, hasSlug)
+		var oe *openErr
+		switch {
+		case errors.Is(ierr, errOpenRecordTaken):
+			// a concurrent request made the row first: this one reopens it
+			if row, err = s.portalFindOpen(ctx, org, p.Name, record); err != nil || row == nil {
+				if err == nil {
+					err = ierr
+				}
+				fail(w, err)
+				return
+			}
+			reopened = true
+		case errors.As(ierr, &oe):
+			writeError(w, oe.status, oe.code, oe.msg)
+			return
+		case ierr != nil:
+			fail(w, ierr)
+			return
+		default:
+			row = map[string]any{"id": id, "org_id": org, "slug": slugUsed, "record": record}
+		}
+	}
+	status := http.StatusCreated
 	if reopened {
-		row = found.Maps()[0]
 		status = http.StatusOK
 		if row["closed_at"] != nil {
 			if _, err := s.DB.Exec(ctx, `update rk_portal_links set closed_at = null where id = $1`, row["id"]); err != nil {
@@ -203,18 +226,6 @@ func (s *Server) openPortalLink(w http.ResponseWriter, r *http.Request, c *calle
 			}
 			row["closed_at"] = nil
 		}
-	} else {
-		id, slugUsed, err := s.portalInsertOpen(ctx, c, p, rec, record, slug, hasSlug)
-		if err != nil {
-			var pe *openErr
-			if errors.As(err, &pe) {
-				writeError(w, pe.status, pe.code, pe.msg)
-				return
-			}
-			fail(w, err)
-			return
-		}
-		row = map[string]any{"id": id, "org_id": org, "slug": slugUsed, "record": record}
 	}
 	row["title"] = s.portalOpenTitle(ctx, c.actor, p, record)
 	if err := store.Audit(ctx, s.DB, org, c.actor.ID, "portal.open.switch", target, p.Name,
@@ -222,6 +233,18 @@ func (s *Server) openPortalLink(w http.ResponseWriter, r *http.Request, c *calle
 		s.logf("portal: audit open %v: %v", row["id"], err)
 	}
 	writeJSON(w, status, s.portalOpenItem(r, p, row))
+}
+
+// errOpenRecordTaken: the record already has an open row (the unique index on page and record).
+var errOpenRecordTaken = errors.New("portal: record already has an open link")
+
+// portalFindOpen is the open row of (org, page, record), or nil.
+func (s *Server) portalFindOpen(ctx context.Context, org, page, record string) (map[string]any, error) {
+	res, err := s.DB.Query(ctx, `select `+portalOpenCols+` from rk_portal_links where org_id = $1 and page = $2 and kind = 'open' and record = $3`, org, page, record)
+	if err != nil || len(res.Rows) == 0 {
+		return nil, err
+	}
+	return res.Maps()[0], nil
 }
 
 // openErr is a refusal with its status and code.
@@ -237,7 +260,11 @@ func (e *openErr) Error() string { return e.code }
 func (s *Server) portalInsertOpen(ctx context.Context, c *caller, p *meta.Portal, rec store.Record, record, slug string, given bool) (string, string, error) {
 	taken := &openErr{http.StatusConflict, "portal_slug_taken", "Alamat itu sudah dipakai. Pilih yang lain."}
 	if !p.Anchored() {
+		// the page's one address: a unique violation means a concurrent request made it first
 		id, _, err := s.portalInsertLink(ctx, portalLinkRow{Org: c.actor.Org, Kind: "open", Page: p.Name, CreatedBy: c.actor.ID})
+		if pg.IsCode(err, "23505") {
+			return "", "", errOpenRecordTaken
+		}
 		return id, "", err
 	}
 	for try := 0; try < 5; try++ {
@@ -250,17 +277,23 @@ func (s *Server) portalInsertOpen(ctx context.Context, c *caller, p *meta.Portal
 			}
 		}
 		id, _, err := s.portalInsertLink(ctx, portalLinkRow{Org: c.actor.Org, Kind: "open", Page: p.Name, Model: p.AnchorModel, Record: record, Slug: use, CreatedBy: c.actor.ID})
-		switch {
-		case err == nil:
+		if err == nil {
 			return id, use, nil
-		case !pg.IsCode(err, "23505"):
-			return "", "", err
-		case given:
-			return "", "", taken
 		}
-		// the generated slug was taken between the check and the insert, or the record just got a row: look again
-		if res, qerr := s.DB.Query(ctx, `select 1 from rk_portal_links where org_id = $1 and page = $2 and kind = 'open' and record = $3`, c.actor.Org, p.Name, record); qerr == nil && len(res.Rows) > 0 {
-			return "", "", &openErr{http.StatusConflict, "portal_open_exists", "Alamat untuk data ini baru saja dibuat. Muat ulang."}
+		var pe *pg.Error
+		if !errors.As(err, &pe) || pe.Code != "23505" {
+			return "", "", err
+		}
+		switch pe.Constraint {
+		case "rk_portal_links_open_record":
+			return "", "", errOpenRecordTaken
+		case "rk_portal_links_open_slug":
+			if given {
+				return "", "", taken
+			}
+			// a generated slug was taken between the check and the insert: look for the next free one
+		default:
+			return "", "", err
 		}
 	}
 	return "", "", taken
@@ -355,6 +388,10 @@ func (s *Server) portalResolveOpen(r *http.Request, p *meta.Portal, org, seg str
 	if p.Anchored() {
 		m := s.Engine.Reg().Model(p.AnchorModel)
 		rec, err := s.Engine.Get(ctx, hit.actor, p.AnchorModel, record)
+		var perm *engine.PermissionError
+		if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.As(err, &perm) {
+			return nil, http.StatusInternalServerError, err
+		}
 		if err != nil || m == nil || (m.Field("active") != nil && rec["active"] == false) {
 			return nil, http.StatusNotFound, nil
 		}

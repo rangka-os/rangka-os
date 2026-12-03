@@ -611,6 +611,22 @@ test("providers: password policy and upstream list, defaults when unanswered", a
   assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).password, true);
 });
 
+test("Halaman publik calls", async () => {
+  const f = stub((url, init) => json(init.method === "POST" ? 201 : 200, { data: [] }));
+  const api = RA({ fetch: f });
+  await api.portalPages();
+  await api.portalOpenLinks("katalog");
+  await api.portalOpen("katalog", { record: "OUT-1" });
+  await api.portalClose("katalog", "L1");
+  assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["GET", "/api/v1/portal"], ["GET", "/api/v1/portal/katalog/links"],
+    ["POST", "/api/v1/portal/katalog/open"], ["POST", "/api/v1/portal/katalog/open/close"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[2].init.body), { record: "OUT-1" });
+  assert.deepStrictEqual(JSON.parse(f.calls[3].init.body), { id: "L1" });
+  api.setPreview("cs_1");
+  assert.strictEqual((await rejected(api.portalOpen("katalog", {}))).code, "preview_read_only");
+  assert.strictEqual((await rejected(api.portalClose("katalog", "L1"))).code, "preview_read_only");
+});
+
 test("Tim (contract 0056 §4): team calls and the sign-in link", async () => {
   const f = stub((url, init) => (init.method === "DELETE" ? json(204) : json(init.method === "POST" ? 201 : 200, { ok: true })));
   const api = RA({ fetch: f });

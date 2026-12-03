@@ -529,11 +529,20 @@
     api.teamUpdate = function (id, patch) { return json("PATCH", "/api/v1/team/" + enc(id), patch); };
     /** DELETE /api/v1/team/{user_id} → 204 (409 owner_protected for the owner). */
     api.teamRemove = function (id) { return json("DELETE", "/api/v1/team/" + enc(id)); };
+    /* ----- Halaman publik (contract 0109 §7) */
+    /** GET /api/v1/portal → {data: [{name, type, label, model, lifetime_days, index, anchor: {model, title}|null}]}. */
+    api.portalPages = function () { return json("GET", "/api/v1/portal"); };
+    /** GET /api/v1/portal/{page}/links → {data: [{id, slug, record, title, url, path, qr, views, last_view_at, closed_at}], page, label}. */
+    api.portalOpenLinks = function (page) { return json("GET", "/api/v1/portal/" + enc(page) + "/links"); };
+    /** POST /api/v1/portal/{page}/open {record?, slug?} → the link; 201 new, 200 switched back on (409 portal_slug_taken, 400 portal_slug). */
+    api.portalOpen = function (page, body) { return json("POST", "/api/v1/portal/" + enc(page) + "/open", body || {}); };
+    /** POST /api/v1/portal/{page}/open/close {id} → {closed: 1}. The row and its slug stay. */
+    api.portalClose = function (page, id) { return json("POST", "/api/v1/portal/" + enc(page) + "/open/close", { id: id }); };
     /* ----- preview mode: reads go to /preview/{id}, every write is refused */
     api.setPreview = function (id) { previewing = id || null; };
     api.previewId = function () { return previewing; };
     [ "create", "update", "remove", "submit", "submitMany", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
-      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove" ].forEach(function (name) {
+      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {
         if (previewing) return Promise.reject(ApiError(405, "preview_read_only", "Pratinjau hanya untuk dilihat"));

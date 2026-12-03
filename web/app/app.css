@@ -1553,3 +1553,20 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-qtot b { font-size: 24px; } .ap-qtot span { font-size: 21px; } .ap-qtot small { font-size: 17px; }
   .ap-work-queue .ap-qfoot .rk-btn { min-height: 60px; font-size: 20px; }
 }
+
+/* Halaman publik (contract 0109 §7) */
+.ap-pub-page { display: flex; flex-direction: column; gap: 12px; margin-top: 24px; }
+.ap-pub-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ap-pub-title h2 { margin: 0; font: 600 var(--font-size-lg, 18px)/1.3 var(--font-sans); min-width: 0; overflow-wrap: anywhere; }
+.ap-pub-title .rk-btn { margin-left: auto; }
+.ap-pub-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ap-pub-row { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface, transparent); min-width: 0; }
+.ap-pub-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ap-pub-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ap-pub-who b, .ap-pub-who .ap-muted { overflow-wrap: anywhere; }
+.ap-pub-url { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--soft); color: var(--ink); font: inherit; }
+.ap-pub-url:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ap-pub-row p { margin: 0; }
+.ap-pub-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-pub-acts a.rk-btn { text-decoration: none; }
+.ap-pub-form { display: flex; flex-direction: column; gap: 16px; }

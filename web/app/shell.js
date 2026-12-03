@@ -54,6 +54,7 @@
     if (parts[0] === "pengaturan" && parts[1] === "katalog" && parts.length === 2) return { kind: "catalogue" };
     if (parts[0] === "pengaturan" && parts[1] === "tim" && parts.length === 2) return { kind: "team" };
     if (parts[0] === "pengaturan" && parts[1] === "tampilan" && parts.length === 2) return { kind: "appearance" };
+    if (parts[0] === "pengaturan" && parts[1] === "publik" && parts.length === 2) return { kind: "publicPages" }; // contract 0109 §7
     if (parts[0] === "pengaturan" && parts[1] === "notifikasi" && parts.length === 2) return { kind: "noticePrefs" }; // contract 0066 §4.1
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
@@ -317,6 +318,8 @@
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tim", label: "Tim", icon: "team" });
     // Tampilan (contract 0067 §8): the owner's business theme; everyone else reaches their own part from the account menu
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: "Tampilan", icon: "palette" });
+    // Halaman publik (contract 0109 §7): shown when the member may share at least one open page
+    if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: "Halaman publik", icon: "globe" });
     var imps = features.imports ? Object.keys(meta.imports || {}) : [];
     if (imps.length === 1) more.push({ id: "import/" + imps[0], label: "Impor data", icon: "download" });
     if (imps.length > 1) {
@@ -528,6 +531,7 @@
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
+      case "publicPages": return "pengaturan/publik";
       case "noticePrefs": return "pengaturan/notifikasi";
       case "mulai": return "mulai";
       case "work": return home && home === "#/w/" + route.screen ? "home" : "w/" + route.screen;
@@ -827,7 +831,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", noticePrefs: "NoticePrefsPage", work: "WorkScreenView", mulai: "MulaiPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", work: "WorkScreenView", mulai: "MulaiPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -840,7 +844,7 @@
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "noticePrefs" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "mulai";
   }
 
   function Page(p) {

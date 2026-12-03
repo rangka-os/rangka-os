@@ -50,6 +50,7 @@ test("parseRoute covers every hash form", () => {
   assert.strictEqual(p("#/nope/x").kind, "notfound");
   assert.deepStrictEqual(plain(p("#/pengaturan/tim")), { kind: "team" });
   assert.deepStrictEqual(plain(p("#/pengaturan/tampilan")), { kind: "appearance" });
+  assert.deepStrictEqual(plain(p("#/pengaturan/publik")), { kind: "publicPages" });
   assert.deepStrictEqual(plain(p("#/masuk/tautan?t=abc")), { kind: "signinLink" });
 });
 
@@ -62,6 +63,17 @@ test("Tim (contract 0056 §4): only an owner gets the entry, after Modul dan sam
     assert.ok(!plain(A.sideNav(m, { catalogue: true })).pinned.some((i) => i.id === "pengaturan/tim"));
   }
   assert.strictEqual(A.navId({ kind: "team" }), "pengaturan/tim");
+});
+
+test("Halaman publik: shown when meta.portals has a page", () => {
+  const none = plain(A.sideNav({ ...META, portals: [] }, {}));
+  assert.ok(!none.pinned.some((i) => i.id === "pengaturan/publik"));
+  assert.ok(!plain(A.sideNav(META, {})).pinned.some((i) => i.id === "pengaturan/publik"));
+  const on = plain(A.sideNav({ ...META, portals: [{ name: "katalog", type: "catalogue", label: "Katalog" }] }, {}));
+  const e = on.pinned.find((i) => i.id === "pengaturan/publik");
+  assert.strictEqual(e.label, "Halaman publik");
+  assert.strictEqual(e.icon, "globe");
+  assert.strictEqual(A.navId({ kind: "publicPages" }), "pengaturan/publik");
 });
 
 test("homeHash is the first dashboard of the first app with dashboards, else the first menu list", () => {

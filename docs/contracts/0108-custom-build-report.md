@@ -1,6 +1,6 @@
 # 0108 custom build report: rangka's quickjs-ng WASI build, §9 re-run
 
-Date: 2 Dec 2026, revised 3 Dec 2026 after review (fix round 2). Branch `spike/qjs-custom-build` (from
+Date: 2 Dec 2026, revised 3 Dec 2026 after review (fix round 2) and re-review (round 3, "accept with conditions"). Branch `spike/qjs-custom-build` (from
 `spike/scripts-quickjs`, throwaway). Contract: `0108-sandboxed-scripts.md` §9 and amendment A1. Baseline:
 `0108-spike-report.md` (same machine, prebuilt `qjs.wasm`).
 
@@ -17,29 +17,35 @@ built-in inside a loop escaped both the budget and the request deadline for seco
 strings ran 98 s on a 100 ms budget. The hard backstop is now always on:
 - `WithCloseOnContextDone(true)`;
 - a watchdog that fires at the earlier of the budget + 20 ms and the request deadline;
-- a post-run check that discards any late result.
+- a post-run check that discards any late result. It runs again after the result is copied out and decoded, and
+  the result is capped at 1 MiB.
 
-Every native-work probe from the review is now cut within 104–148 ms of a 100 ms budget, at 16, 32 and 64 MB. The
-price is the interpreter speed the first version had gained:
+Every native-work probe from the review is now stopped within 104–148 ms of a 100 ms budget, at 16, 32 and 64 MB.
+That is the budget + 20 ms watchdog plus up to 28 ms of wazero check latency, so up to the budget + 48 ms, not + 20.
+The price is the interpreter speed the first version had gained, and that loss is permanent while the backstop stays:
 
 | Row | Result in the default (backstop) mode |
 |---|---|
 | Typical validate | 2.0 ms, still **PASS** |
 | Instantiate p50 | 1.53 ms, still **PASS** |
 | Instantiate p99 | 4.99 ms median, **BORDERLINE** |
-| `rk.find` of 100 rows | 9.5 ms over the engine call, **FAIL** (1.9x the 5 ms target) |
+| `rk.find` of 100 rows | 9.5 ms over the engine call: **PASS against the relaxed ~10 ms target**, with no margin (a later spot check gave 9.2–10.1 ms) |
 | Tight loops | 7x slower than handler-only |
 
-The A4 bound now lives inside the runtime. With it, both the closed-loop and the open-loop 50-caller rows pass, with
-absolute latencies reported.
+The A4 bound now lives inside the runtime. The "50 concurrent" row is **conditional**: it passes by ratio here, but
+see the row.
 
-**Acceptance.** The contract can be accepted if the owner accepts:
-- the `rk.find` miss, by relaxing the target or accepting the 9.5 ms;
-- the disk cache as a deploy requirement (A3);
-- the runs this machine cannot do: a production-class machine and a real phone. These need an owner waiver or a later
-  run.
+**Owner decisions, 3 Dec 2026** (recorded in the contract):
+- the `rk.find` target is relaxed from 5 ms to about 10 ms, because the backstop stays on;
+- the production-class machine run and the real-phone run are a **pre-release gate** for the scripts feature, not
+  waived.
 
-Everything else the review asked for is done; see "Review conditions" below.
+**Open owner decisions** (not decided here):
+1. CPU budgets under the permanent backstop slowdown: tight loops are 7x slower, a typical validate 2.2x (A7).
+2. The disk cache as a deploy requirement (A3).
+3. What "50 concurrent calls" means in §9: closed or open loop, and at what arrival rate.
+
+Everything the reviews asked for is done; see "Review conditions" below.
 
 ## Machine and build
 
@@ -99,12 +105,12 @@ shape from 2 Dec. Server numbers are medians of 5 runs (`-count=5`, 2,000 calls 
 | Instantiate per call, cached module | < 2 ms p50, < 5 ms p99 | p50 0.58 ms, p99 1.59 ms | p50 **1.53 ms** (1.51–1.60), p99 **4.99 ms** (2.51–5.25), mean 1.76 ms | p50 **PASS**. p99 **BORDERLINE**: the median is under, but 2 of 5 runs were over (5.06, 5.25) |
 | Cold compile on process start | < 300 ms | 582 ms in memory; 22.7 ms warm disk cache | **585 ms** in memory (560–619). Warm disk cache in page cache: **24.1 ms** (23.2–24.5). Cache files evicted from the page cache first: **0.87 s** (0.67–1.05) | **FAIL** with an empty cache (A3, unchanged). **PASS** with the disk cache when its 4 MB is in the page cache. With it evicted, **FAIL on this machine**. That figure is 4 MB read off a disk saturated by other processes, so it is a worst case. It needs a re-run on an idle production-class disk |
 | Typical validate (10 field reads, 1 `rk.get`) | < 3 ms end to end | 0.85 ms | **2.03 ms** (1.99–2.40); serial p50 1.75 ms, p99 6.66 ms | **PASS** |
-| `rk.find` of 100 rows x 20 fields | < 5 ms over the engine call | 3.1 ms over | 11.24 − 1.78 = **9.5 ms over** (find 11.07–11.53, empty 1.74–2.20). The Go-side encode and copy is 0.89 ms of it | **FAIL** (1.9x). See the note below |
+| `rk.find` of 100 rows x 20 fields | < 10 ms over the engine call (relaxed from 5 ms by the owner, 3 Dec 2026) | 3.1 ms over | 11.24 − 1.78 = **9.5 ms over** (find 11.07–11.53, empty 1.74–2.20); the Go-side encode and copy is 0.89 ms of it. Round-3 spot check (3 runs, load 10): 9.2–10.1 ms over | **PASS** against the relaxed target, with **no margin**: one spot-check run was 10.1 ms. It was a **FAIL** against the original 5 ms |
 | Memory per instance | < 8 MB resident at the 16 MB limit | idle 0.30 MB RSS; filled 33.1 MB | idle **0.83 MB** RSS delta (1.00 MB linear); filled to the limit 15.1 MB linear, **31.7 MB** RSS | **BORDERLINE**, as before: idle passes, filled fails (A7) |
-| Browser `.wasm` | < 1 MB gzip; first run < 150 ms on a mid-range phone | 340,846 B; 35.4 ms 1x, 101.2 ms 4x | 341,203 B served gzip; first run **33.3 ms** (Worker, 1x), **98.8 ms** at 4x (97.8–104.7) | Size **PASS**; first run **PASS** at 4x. No real phone (needs an owner waiver or a later run) |
-| 50 concurrent calls, request-only | no error, p99 < 3x p50 | bounded in the benchmark only | **Closed loop, bound 3:** 0 errors in 25,000; p50 **33.6 ms** (32.5–33.8), p99 **55.0 ms** (39.0–65.5), mean 34.3 ms; p99/p50 1.19–1.98. **Open loop at 400/s, bound 3:** 0 errors; p50 **2.6 ms** (2.5–3.4), p99 **5.8 ms** (5.7–9.1), mean 2.7 ms; p99/p50 2.2–2.7 | **PASS** bounded, closed and open loop. See the note on what the closed-loop p50 means |
-| Limits | busy loop cut at its CPU limit ±20 ms; allocation loop cut at its memory limit | PASS | Server: 90 cuts per run; worst deviation 1.6–14 ms in passing runs. In about 10 full-suite runs at load average 7–10 the suite failed twice. One failure was confirmed as this ±20 ms check; the other run's output was not captured. Allocation loop cut by `JS_SetMemoryLimit` at 15,174,412 of 15,230,704 heap bytes. Browser Worker: 50.6 ms at 50 ms, 101.5 ms at 100 ms, `memory` after 71 ms | **PASS**, with a load-dependent flake on the server |
-| **Native work (review C1/C2, new)** | cut at budget + grace | 0.4 s to 98 s on 100 ms (review) | 14 probes x 3 limits, 100 ms budget: **104–148 ms** (16 MB 122–127, 32 MB 119–142, 64 MB 104–148). Request deadline 150 ms: 150.4–150.7 ms | **PASS** |
+| Browser `.wasm` | < 1 MB gzip; first run < 150 ms on a mid-range phone | 340,846 B; 35.4 ms 1x, 101.2 ms 4x | 341,203 B served gzip; first run **33.3 ms** (Worker, 1x), **98.8 ms** at 4x (97.8–104.7) | Size **PASS**; first run **PASS** at 4x. No real phone yet: a pre-release gate |
+| 50 concurrent calls, request-only | no error, p99 < 3x p50 | bounded in the benchmark only | **Closed loop, bound 3:** 0 errors in 25,000; p50 **33.6 ms** (32.5–33.8), p99 **55.0 ms** (39.0–65.5), mean 34.3 ms; p99/p50 1.19–1.98. **Open loop at 400/s, bound 3:** 0 errors; p50 **2.6 ms** (2.5–3.4), p99 **5.8 ms** (5.7–9.1), mean 2.7 ms; p99/p50 2.2–2.7. The re-review's own open-loop run at load 8 gave **3.17x**, and at 400/s at most 5 calls were in flight | **CONDITIONAL**. It passes by ratio in most runs, but not all. The closed-loop p50 is queueing, and the open loop at 400/s never puts 50 calls in flight. What the row means is an open owner decision |
+| Limits | busy loop cut at its CPU limit ±20 ms; allocation loop cut at its memory limit | PASS | Server: 90 cuts per run. Median deviation 1.6–3.1 ms (worst 2.1–6.2 ms in the latest run); the worst single cut seen was over 20 ms in one run, from scheduling noise at load ~10. The test now asserts the median and logs the worst. Allocation loop cut by `JS_SetMemoryLimit` at 15,174,412 of 15,230,704 heap bytes. Browser Worker: 50.6 ms at 50 ms, 101.5 ms at 100 ms, `memory` after 71 ms | **PASS** (median) |
+| **Native work (review C1/C2, new)** | stopped near budget + grace | 0.4 s to 98 s on 100 ms (review) | 14 probes x 3 limits, 100 ms budget: **104–148 ms** (16 MB 122–127, 32 MB 119–142, 64 MB 104–148). Request deadline 150 ms: 150.4–150.7 ms. That is the budget + 4 to 48 ms: the 20 ms grace plus wazero's check latency | **PASS** (no hang; worst + 48 ms) |
 
 ### Notes on the rows
 
@@ -122,7 +128,7 @@ shape from 2 Dec. Server numbers are medians of 5 runs (`-count=5`, 2,000 calls 
   cannot be switched on for the deadline alone.
 - **`rk.find`.** Most of the 9.5 ms is `JSON.parse` of about 130 KB inside the instance, which runs about 3x slower
   under the backstop. The Go side is 0.89 ms. Options for the owner:
-  1. accept 9.5 ms and amend the target to 10 ms;
+  1. accept 9.5 ms and amend the target to 10 ms (**chosen by the owner, 3 Dec 2026**);
   2. hand rows to the script in a cheaper form than JSON (more glue);
   3. replace the backstop with a stop flag in linear memory, set by a Go timer and checked in the hooked loops and on
      every C-function call. The review estimated this still leaves a single built-in call running about 1 s at 16 MB,
@@ -161,7 +167,7 @@ shape from 2 Dec. Server numbers are medians of 5 runs (`-count=5`, 2,000 calls 
 | 3 | A4 bound in `Runtime`, gives up on ctx, held until the wasm call returns, headroom, absolute latencies, open loop | **Done** | `TestConcurrencyBound`: peak 2 of `MaxInFlight: 2`; a waiter with a 50 ms deadline gets `DeadlineExceeded`; three callers that waited well past their 50 ms budgets were not cut. `TestDefaultMaxInFlightLeavesHeadroom`. `TestOpenLoop400`. Benchmarks above |
 | 4 | Native-work regression test at 16/32/64 MB | **Done** | `TestNativeWorkIsCut`: 14 probes (12 C1 loops, 2 C2 one-shot sorts), data scaled with the limit, each must end by 100 + 20 + 60 ms. Measured 104–148 ms. `-short` runs 16 MB only (about 2 s); the full set is about 6 s. `TestNativeWorkCutByDeadline`: 150 ms deadline, cut at 150.4–150.7 ms. Teeth check, opt-in with `SPIKE_TEETH=1`: handler-only, the same probes ran 2.9 s (`fill`), 1.4 s (`set`) and 375 ms (`Object.keys`) |
 | 5 | Host caps; Go-side work counted; ctx-less forms removed; source cap | **Done** | `TestCallCap`, `TestPayloadCaps`: a 1 MB argument ends with `script_limit payload` and the host is never called. `TestHostGlueCountsAsScriptTime`: 60 KB arguments in a loop are cut at 115 ms on a 100 ms budget. `TestHostFormsAllTakeCtx`, `TestSourceCap`, `TestHostReplyEdges`. `TestDeadlineDuringHostCallLegacyFind` is deleted: the form it tested no longer exists, and the type system now enforces ctx (`TestHostFormsAllTakeCtx`). A host function that takes ctx and ignores it still holds the run; `Call` stays synchronous so that no goroutine outlives it (§1) |
-| 6 | Re-run items | **Partly** | Open loop: done. CI build check: added, not run on GitHub. Production-class machine and real phone: **not possible here; needs an owner waiver or a later run** |
+| 6 | Re-run items | **Partly** | Open loop: done. CI build check: added, not run on GitHub. Production-class machine and real phone: **not possible here**; now a pre-release gate (owner, 3 Dec 2026) |
 | 7 | Recursion 150–800 in §5; callback test; browser | **Done** | `TestRecursionDepthByPath`: plain 817, 60 locals 326, `map` 255, `forEach` 255, `reduce` 247, `sort` 158 (and a JSON reviver at 232, in the corpus). The same 7 cases were added to the parity corpus. The browser Worker gives identical results: 39 of 39 cases identical |
 
 Minor findings:
@@ -175,6 +181,22 @@ Minor findings:
   (`TestNoPendingExceptionIsNotAScriptError`).
 - **M6:** the counts are corrected in this report.
 - **M7:** see the cold-compile note above.
+
+## Re-review conditions (round 3)
+
+| Item | Status | Evidence |
+|---|---|---|
+| **I1** success after the deadline (the `Call` decode ran after the post-run check; the result size was uncapped) | **Done** | `run()` now has two parts. `run1` caps `rk_out` slot 0 at `MaxResultBytes` (1 MiB) before copying it out (`ErrPayloadLimit`). `run` then decodes on the script clock and re-checks ctx and the budget + grace after the decode. `TestPostRunCheckCallDecode` is based on `zlate_test.go`: a 0.85 MB result at 64 MB, with deadlines swept ±40 ms around the run's own time (385 ms) and budgets ±20 ms. Result: **0 late successes**. With the post-decode check disabled, the same test reported **10 late successes**. The review's 4.4 MB result now gives `ErrPayloadLimit` from both `Call` and `CallRaw` |
+| **I2** A7 and stop latency | **Done** | Contract A7: the 7x slowdown is permanent while the backstop stays, and CPU budgets are an open decision. §5: the cut lands at the budget + 20 ms plus wazero's check latency, measured up to + 48 ms. This report's A7 section and the native-work row are corrected the same way |
+| **M1** watchdog race | **Done** | `callState.hostStart` holds the start of the host call in progress. `scriptTime()` subtracts it, so the watchdog cannot count a running host call. `TestScriptTimeExcludesHostCallInProgress` |
+| `TestCPUCutAccuracy` | **Done** | It asserts the median deviation (≤ 20 ms) and logs the worst |
+| **M3** throw after an overrun | **Done** | `rkThrew` past the budget + grace returns `ErrCPULimit`. `TestThrowAfterOverrunIsCPULimit`: on the handler-only runtime, a sort then a throw on a 30 ms budget gives `script_limit cpu` after 565 ms |
+| **M4** `rk.find` limit | **Done** | Clamped to `MaxFindLimit` (200) before the host sees it; zero and negative values become 0, the host's default. `TestFindLimitClamped`: 1e9 → 200, 201 → 200, 5 → 5, −3 → 0 |
+| **M5** post-run test on the `Call` path | **Done** | `TestPostRunCheckCallDecode` (above) runs on the default runtime through `Call` |
+| Report: "50 concurrent" row | **Done** | Marked **CONDITIONAL**, with the re-review's 3.17x and at most 5 in flight |
+| Owner decisions | **Recorded** | `rk.find` target about 10 ms (§9). Production-class machine and real phone as a pre-release gate (§9, A1). Open: CPU budgets, A3 disk cache, the meaning of "50 concurrent" |
+
+The full suite passed 3 of 3 runs at load 9–14, in about 49 s each. `-short` takes about 31 s.
 
 ## Sandbox properties (A1)
 
@@ -193,21 +215,24 @@ Minor findings:
 
 ## Remaining gaps
 
-1. **`rk.find` misses under the backstop** (9.5 ms against 5 ms). This needs an owner decision; see the note above.
+1. **`rk.find` has no margin** under the relaxed ~10 ms target (9.2–10.1 ms over in spot checks under load). The
+   production-class run should confirm it.
 2. **Cold compile without a disk cache misses** (585 ms). A3 is unchanged. The disk-cache figure (24 ms) assumes the
    cache files are in the page cache or on a fast disk. On this machine's saturated disk an evicted read took
    0.67–1.05 s.
 3. **Instantiate p99 is at the line:** a median of 4.99 ms against 5 ms, under load.
-4. **Not done here: needs an owner waiver or a later run.**
-   - The A1 re-run on a production-class machine.
-   - A real mid-range phone over a throttled network.
+4. **Not done here.**
+   - The A1 re-run on a production-class machine: a pre-release gate (owner, 3 Dec 2026).
+   - A real mid-range phone over a throttled network: a pre-release gate.
    - The CI job's first run on GitHub (the branch is not pushed).
 5. **The browser has no hard backstop for native work.** The page watchdog (A5) is the stop there, as A5 requires. The
    server enforces every rule again.
-6. **Timing tests flake under heavy load.** The full suite failed in 2 of about 10 runs at load average 7–10:
-   - one failure was `TestCPUCutAccuracy` (±20 ms); the other run's output was not captured;
-   - a third, `TestDeepRecursionThrowsRangeError`, was fixed: its nested-array probe needs about 270 ms under the
-     backstop and had a 200 ms budget.
+6. **Timing tests under heavy load.** In round 2 the full suite failed in 2 of about 10 runs at load average 7–10:
+   - one failure was `TestCPUCutAccuracy`'s worst-of-10 check; the other run's output was not captured;
+   - `TestCPUCutAccuracy` now asserts the median and logs the worst. The suite then passed 3 of 3 full runs at
+     load 9–14;
+   - `TestDeepRecursionThrowsRangeError` was fixed: its nested-array probe needs about 270 ms under the backstop and
+     had a 200 ms budget.
 
    `TestOpenLoop400` logs its ratio and does not assert it.
 7. **A host function that ignores ctx still holds its run** past the deadline. The interface now forces the ctx
@@ -220,10 +245,14 @@ Minor findings:
 
 ## A7 limit numbers
 
-- **CPU limits** (200 ms, 1 s, 2 s, 10 s; form 100 ms): **supported, keep.**
+- **CPU limits** (200 ms, 1 s, 2 s, 10 s; form 100 ms): **unchanged for now. Whether to raise them is an open owner
+  decision.**
   - A typical validate is 2.0 ms on the server in the default mode, and about 1 ms (1x) or 3.4 ms (4x) in the form.
     100 ms leaves about 30x margin, even on a slow phone.
-  - Cuts land within 2–14 ms of the limit. Native work is cut by the budget + 20 ms.
+  - The backstop's 7x tight-loop slowdown is **permanent**, not the temporary cost A7 assumed, so each millisecond
+    buys about 1/7 the loop work it did handler-only. A7 is amended to say so.
+  - Bytecode loops are cut within 2–14 ms of the limit. Native work is stopped by the budget + 20 ms watchdog plus
+    wazero's check latency: up to the budget + 48 ms measured (148 ms on 100 ms at 64 MB).
 - **Memory limits** (16, 32, 64 MB; form 16 MB): **supported, keep.** See gap 8 for capacity planning.
 - **`rk.*` calls** (§5 column): **now enforced.** Every call counts, `rk.log` and `console.log` included.
 - **New caps (proposed in §5):**

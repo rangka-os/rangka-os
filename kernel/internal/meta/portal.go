@@ -13,7 +13,44 @@ import (
 var PortalTypes = []string{"document", "documents", "catalogue", "booking", "intake", "order_page"}
 
 // PortalBuilt are the page types this kernel renders.
-var PortalBuilt = map[string]bool{"document": true, "order_page": true}
+var PortalBuilt = map[string]bool{"document": true, "order_page": true, "catalogue": true, "intake": true}
+
+// Open-page creates per link per day (contract 0109 §5): an intake's default, its ceiling, a catalogue's fixed limit.
+const (
+	PortalIntakeDailyMax    = 200
+	PortalIntakeDailyMaxCap = 2000
+	PortalCatalogueDailyMax = 500
+)
+
+// PortalVisitorKey is one visitor key (name, phone, email): the order or record field it fills and whether it is required.
+type PortalVisitorKey struct {
+	Field    string
+	Required bool
+}
+
+// PortalVisitor is the visitor slot of an open page (contract 0109 §2).
+type PortalVisitor struct{ Name, Phone, Email PortalVisitorKey }
+
+// Declared reports whether any visitor key names a field.
+func (v PortalVisitor) Declared() bool {
+	return v.Name.Field != "" || v.Phone.Field != "" || v.Email.Field != ""
+}
+
+// PortalFulfilment is the fulfilment slot of a catalogue: a select of the order model, the values the page offers, and
+// the address field required when the visitor picks AddressWhen.
+type PortalFulfilment struct {
+	Field        string
+	Values       []string
+	AddressField string
+	AddressWhen  string
+}
+
+// PortalInput is one object entry of an intake's fields. RequiredSet is true when the file declares required;
+// otherwise the field's own reqd decides.
+type PortalInput struct {
+	Field                 string
+	Required, RequiredSet bool
+}
 
 // PortalLifetimeDays is the default link lifetime (contract 0073 §3); PortalMaxLifetimeDays the longest.
 const (
@@ -72,9 +109,19 @@ type Portal struct {
 	ReqValues                                              []string
 	Estimate                                               []string
 	Sess                                                   PortalSession
-	Raw                                                    map[string]any
-	Doc                                                    *rk.Doc
-	File                                                   string // registry Docs key: <unit prefix>/portal/<name>.rk
+	// open pages (contract 0109)
+	Index           bool
+	Visitor         PortalVisitor
+	Fulfil          PortalFulfilment
+	Receipt         []string
+	MenuDescription string
+	Intro, Thanks   Label
+	Inputs          []PortalInput
+	Prefill         []string
+	DailyMax        int
+	Raw             map[string]any
+	Doc             *rk.Doc
+	File            string // registry Docs key: <unit prefix>/portal/<name>.rk
 }
 
 func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
@@ -119,6 +166,7 @@ func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
 	if mn := asMap(raw["menu"]); mn != nil {
 		p.MenuModel, p.MenuFilter, p.MenuTitle = str(mn, "model"), str(mn, "filter"), str(mn, "title")
 		p.MenuPrice, p.MenuGroup, p.MenuSoldOut = str(mn, "price"), str(mn, "group_by"), str(mn, "sold_out")
+		p.MenuDescription = str(mn, "description")
 	}
 	if st := asMap(raw["status"]); st != nil {
 		p.StatusField, p.StatusOpen, p.StatusCancel = str(st, "field"), strList(st["open"]), str(st, "cancel")
@@ -128,6 +176,7 @@ func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
 		p.PayModel, p.PayLink, p.PayFields = str(pay, "model"), str(pay, "link"), strList(pay["fields"])
 		p.PayQRIS, p.PayQRISLabel = str(pay, "qris"), strList(pay["qris_label"])
 	}
+	parseOpenSlots(p, raw)
 	maxDays := PortalMaxLifetimeDays
 	if p.Type == "order_page" {
 		p.LifetimeDays, maxDays = PortalOrderLifetimeDays, PortalOrderMaxLifetimeDays
@@ -136,6 +185,45 @@ func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
 		p.LifetimeDays = n
 	}
 	return p
+}
+
+// parseOpenSlots reads the slots of catalogue and intake pages (contract 0109). The order_page `guest` field is the
+// visitor name when visitor.name is not declared.
+func parseOpenSlots(p *Portal, raw map[string]any) {
+	p.Index = boolean(raw, "index")
+	key := func(m map[string]any, k string) PortalVisitorKey {
+		e := asMap(m[k])
+		return PortalVisitorKey{Field: str(e, "field"), Required: boolean(e, "required")}
+	}
+	if v := asMap(raw["visitor"]); v != nil {
+		p.Visitor = PortalVisitor{Name: key(v, "name"), Phone: key(v, "phone"), Email: key(v, "email")}
+	}
+	if p.Visitor.Name.Field == "" && p.Guest != "" {
+		p.Visitor.Name = PortalVisitorKey{Field: p.Guest}
+	}
+	if f := asMap(raw["fulfilment"]); f != nil {
+		p.Fulfil = PortalFulfilment{Field: str(f, "field"), Values: strList(f["values"])}
+		if a := asMap(f["address"]); a != nil {
+			p.Fulfil.AddressField, p.Fulfil.AddressWhen = str(a, "field"), str(a, "when")
+		}
+	}
+	p.Receipt, p.Prefill = strList(raw["receipt"]), strList(raw["prefill"])
+	p.Intro, p.Thanks = label(raw["intro"]), label(raw["thanks"])
+	for _, x := range asList(raw["fields"]) {
+		if m := asMap(x); m != nil {
+			_, set := m["required"].(bool)
+			p.Inputs = append(p.Inputs, PortalInput{Field: str(m, "field"), Required: boolean(m, "required"), RequiredSet: set})
+		}
+	}
+	if p.Type == "intake" {
+		p.DailyMax = PortalIntakeDailyMax
+	}
+	if _, ok := raw["daily_max"]; ok {
+		p.DailyMax = PortalIntakeDailyMax
+		if n := integer(raw, "daily_max"); n >= 1 && n <= PortalIntakeDailyMaxCap {
+			p.DailyMax = n
+		}
+	}
 }
 
 // loadPortals reads dir/portal/*.rk of a unit. The first unit (modules first, by name) that ships a name keeps it;
@@ -167,12 +255,26 @@ func (r *Registry) Portal(name string) *Portal {
 	if p.Type == "order_page" && (r.Model(p.AnchorModel) == nil || r.Model(p.MenuModel) == nil) {
 		return nil
 	}
+	if p.Type == "catalogue" && r.Model(p.MenuModel) == nil {
+		return nil
+	}
+	if p.Open() && p.Anchored() && r.Model(p.AnchorModel) == nil {
+		return nil
+	}
 	return p
 }
 
-// LinkModel is the model a link of the page names: the document itself, or an order_page's anchor (a table).
+// Open reports whether the page is a public one (catalogue or intake, contract 0109).
+func (p *Portal) Open() bool { return p.Type == "catalogue" || p.Type == "intake" }
+
+// Anchored reports whether the page declares an anchor model.
+func (p *Portal) Anchored() bool { return p.AnchorModel != "" }
+
+// LinkModel is the model a link of the page names: the document itself, an order_page's or anchored open page's
+// anchor (a table, an outlet), or "" for an unanchored open page.
 func (p *Portal) LinkModel() string {
-	if p.Type == "order_page" {
+	switch {
+	case p.Type == "order_page", p.Open():
 		return p.AnchorModel
 	}
 	return p.Model

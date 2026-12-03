@@ -402,10 +402,7 @@ func (s *Server) portalOrderRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		input[p.ReqAbout] = about
 	}
-	if _, perr := portalVisitorInput(p, body, input); perr != nil {
-		perr.write(w, s)
-		return
-	}
+	portalVisitorKept(p, body, input)
 	if perr := portalNoteField(p, body, input); perr != nil {
 		perr.write(w, s)
 		return

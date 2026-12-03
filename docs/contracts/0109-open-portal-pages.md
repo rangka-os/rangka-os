@@ -87,7 +87,9 @@ visitor:
   `+<country>…` is kept as typed (a tourist ordering). The result must be `+` and 8 to 15 digits (E.164), else
   `400 visitor_phone`; an email must have one `@` and a dot after it (`400 visitor_email`); a name is
   trimmed, control characters refused, 2 to 60 characters (`400 visitor_name`). Missing a required key is
-  `400 visitor_required` naming the key.
+  `400 visitor_required` naming the key. These refusals apply where a record is created from the visitor (an order,
+  a form). A table's request (call the waiter, ask for the bill) and an estimate never refuse on the visitor: valid
+  keys are written, missing or invalid ones are left out.
 - Nothing is verified in this contract. A phone is what the visitor typed. Verification by one-time code, and a
   visitor who comes back as a known customer, are the customer accounts of rangka-os#264; when they come, a page adds
   `verify: phone` and this slot does not change shape.

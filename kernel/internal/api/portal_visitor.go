@@ -100,6 +100,16 @@ func portalVisitorSpec(p *meta.Portal) map[string]any {
 // portalVisitorInput writes the declared visitor keys from body["visitor"] into input. On an order_page,
 // body["guest"] stands in for visitor.name. It returns the visitor's normalised phone ("" when none).
 func portalVisitorInput(p *meta.Portal, body, input map[string]any) (phone string, perr *portalErr) {
+	return portalVisitorKeys(p, body, input, false)
+}
+
+// portalVisitorKept is portalVisitorInput for a table's request (call the waiter, ask for the bill): a missing or
+// invalid key is left out, never refused, so a guest who has not typed a required phone can still call for help.
+func portalVisitorKept(p *meta.Portal, body, input map[string]any) {
+	portalVisitorKeys(p, body, input, true)
+}
+
+func portalVisitorKeys(p *meta.Portal, body, input map[string]any, lenient bool) (phone string, perr *portalErr) {
 	raw, _ := body["visitor"].(map[string]any)
 	if raw == nil {
 		raw = map[string]any{}
@@ -126,16 +136,22 @@ func portalVisitorInput(p *meta.Portal, body, input map[string]any) (phone strin
 		v, present := raw[k.key]
 		str, isStr := v.(string)
 		if present && v != nil && !isStr {
+			if lenient {
+				continue
+			}
 			return "", visitorErr("visitor_"+k.key, k.key, k.msg)
 		}
 		if strings.TrimSpace(str) == "" {
-			if k.spec.Required {
+			if k.spec.Required && !lenient {
 				return "", visitorErr("visitor_required", k.key, "Isi "+map[string]string{"name": "nama", "phone": "nomor telepon", "email": "email"}[k.key]+" dulu ya.")
 			}
 			continue
 		}
 		n, ok := k.norm(str)
 		if !ok {
+			if lenient {
+				continue
+			}
 			return "", visitorErr("visitor_"+k.key, k.key, k.msg)
 		}
 		input[k.spec.Field] = n

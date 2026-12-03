@@ -70,3 +70,23 @@ func TestPortalVisitorInput(t *testing.T) {
 		t.Fatalf("empty: %+v %v", perr, in)
 	}
 }
+
+func TestPortalVisitorKept(t *testing.T) {
+	k := func(f string, req bool) meta.PortalVisitorKey { return meta.PortalVisitorKey{Field: f, Required: req} }
+	p := &meta.Portal{Type: "order_page", Visitor: meta.PortalVisitor{Name: k("tamu", true), Phone: k("hp", true), Email: k("surel", false)}}
+	in := map[string]any{}
+	portalVisitorKept(p, map[string]any{}, in) // required phone and name missing: nothing kept, nothing refused
+	if len(in) != 0 {
+		t.Fatalf("empty: %v", in)
+	}
+	in = map[string]any{}
+	portalVisitorKept(p, map[string]any{"guest": "Budi", "visitor": map[string]any{"phone": "12", "email": 7}}, in)
+	if len(in) != 1 || in["tamu"] != "Budi" {
+		t.Fatalf("invalid left out: %v", in)
+	}
+	in = map[string]any{}
+	portalVisitorKept(p, map[string]any{"visitor": map[string]any{"name": "Budi", "phone": "0812-3456-7890", "email": "B@c.id"}}, in)
+	if in["hp"] != "+6281234567890" || in["surel"] != "b@c.id" || in["tamu"] != "Budi" {
+		t.Fatalf("valid kept: %v", in)
+	}
+}

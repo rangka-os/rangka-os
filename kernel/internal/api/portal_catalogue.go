@@ -249,8 +249,16 @@ func (s *Server) portalCatalogueCreate(w http.ResponseWriter, r *http.Request, h
 		return ""
 	}
 	if phone != "" {
+		// the validators refuse a catalogue without open values; should one load anyway, every status counts (nil),
+		// never none (an empty list), so the cap cannot switch itself off
+		var open []string
+		for _, st := range p.StatusOpen {
+			if st != "" {
+				open = append(open, st)
+			}
+		}
 		n, err := s.portalCountOrders(ctx, hit, portalCount{Field: p.Visitor.Phone.Field, Value: phone, CreatedBy: hit.actor.ID,
-			Status: append([]string{}, p.StatusOpen...), Since: s.Engine.Now().UTC().Add(-portalCataloguePhoneWindow)})
+			Status: open, Since: s.Engine.Now().UTC().Add(-portalCataloguePhoneWindow)})
 		if err != nil {
 			s.portalMiss(w, http.StatusInternalServerError, err, nil)
 			return ""

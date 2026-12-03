@@ -333,9 +333,12 @@ func (v *validator) menuPage(p *Portal, m *Model, all map[string]vis) {
 		if f.Type != "select" {
 			typeErr("status/field", f.Name, "a select field", f.Type)
 		} else {
-			vals := append(append([]string{}, p.StatusOpen...), p.StatusCancel)
+			vals := append([]string{}, p.StatusOpen...) // an empty open value is checked too: it is no option
+			if p.StatusCancel != "" {
+				vals = append(vals, p.StatusCancel)
+			}
 			for _, s := range vals {
-				if s != "" && f.Option(s) == nil {
+				if f.Option(s) == nil {
 					v.rep.extra("error", path, "status", "portal_unknown_field", fmt.Sprintf(`"%s" is not an option of %s.%s`, s, m.Name, f.Name))
 				}
 			}

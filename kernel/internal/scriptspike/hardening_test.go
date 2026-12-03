@@ -169,6 +169,124 @@ func TestPostRunCheck(t *testing.T) {
 	})
 }
 
+// I1 (re-review): the Call decode path. A result just under the cap takes a while to copy
+// and decode; with deadlines and budgets swept around the run's own time, Call never
+// returns success once the deadline has passed or past the budget + Grace.
+func TestPostRunCheckCallDecode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("about 6 s sweep")
+	}
+	r := rt(t)
+	src := `function f(n){ const o={}; for (let i=0;i<n;i++) o["k"+i]={a:i,b:"x"}; return o; }`
+	const n = 30000 // about 0.9 MB of JSON, under MaxResultBytes
+	l := Limits{CPU: 10 * time.Second, MemoryMB: 64}
+	r.Call(context.Background(), src, "f", n, fixtureHost(), l)
+	t0 := time.Now()
+	raw, err := r.CallRaw(context.Background(), src, "f", n, fixtureHost(), l)
+	base := time.Since(t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("calibrate: %v, %d bytes", base, len(*raw))
+	late := 0
+	for i := -4; i <= 4; i++ {
+		dl := base + time.Duration(i)*10*time.Millisecond
+		if dl <= 0 {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), dl)
+		got, err := r.Call(ctx, src, "f", n, fixtureHost(), l)
+		done := ctx.Err() != nil
+		cancel()
+		if err == nil && done {
+			late++
+			t.Errorf("deadline %v: success returned after the deadline", dl)
+		}
+		if err != nil && got != nil {
+			t.Errorf("deadline %v: a result with an error", dl)
+		}
+	}
+	for i := -2; i <= 2; i++ {
+		b := base + time.Duration(i)*10*time.Millisecond - Grace
+		if b <= 0 {
+			continue
+		}
+		t0 := time.Now()
+		_, err := r.Call(context.Background(), src, "f", n, fixtureHost(), Limits{CPU: b, MemoryMB: 64})
+		el := time.Since(t0)
+		// Instantiation is outside the script clock; allow 15 ms for it.
+		if err == nil && el > b+Grace+15*time.Millisecond {
+			t.Errorf("budget %v: success after %v", b, el)
+		}
+		if err != nil && !errors.Is(err, ErrCPULimit) {
+			t.Errorf("budget %v: want ErrCPULimit or success, got %v", b, err)
+		}
+	}
+	t.Logf("late successes: %d", late)
+	// The review's 4.4 MB result is over the cap: an error before it is copied out.
+	for _, call := range []func() error{
+		func() error { _, err := r.Call(context.Background(), src, "f", 150000, fixtureHost(), l); return err },
+		func() error {
+			_, err := r.CallRaw(context.Background(), src, "f", 150000, fixtureHost(), l)
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, ErrPayloadLimit) {
+			t.Errorf("4.4 MB result: want ErrPayloadLimit, got %v", err)
+		}
+	}
+}
+
+// M3 (re-review): a script that throws after a slow built-in overran the budget is a CPU
+// limit, not its own error.
+func TestThrowAfterOverrunIsCPULimit(t *testing.T) {
+	r := rtHandlerOnly(t)
+	src := `function f(){ const n=3e6, u=new Uint16Array(n); for (let i=0;i<4096;i++) u[i]=(i*40503)&65535; for (let k=4096;k<n;k*=2) u.copyWithin(k,0,k); u.sort(); throw new Error("mine"); }`
+	t0 := time.Now()
+	_, err := r.Call(context.Background(), src, "f", nil, fixtureHost(), Limits{CPU: 30 * time.Millisecond, MemoryMB: 16})
+	t.Logf("err=%v after %v", err, time.Since(t0))
+	if time.Since(t0) > 30*time.Millisecond+Grace && !errors.Is(err, ErrCPULimit) {
+		t.Fatalf("want ErrCPULimit, got %v", err)
+	}
+}
+
+// M4 (re-review): rk.find's limit is clamped to MaxFindLimit before the host sees it.
+func TestFindLimitClamped(t *testing.T) {
+	r := rt(t)
+	var got []int
+	h := fixtureHost()
+	h.Find = func(ctx context.Context, model, filter string, limit int) (any, error) {
+		got = append(got, limit)
+		return []any{}, nil
+	}
+	_, err := r.Call(context.Background(), `function f(){ for (const l of [1e9, 201, 200, 5, -3, 0]) rk.find("x", "", {limit: l}); rk.find("x", ""); }`, "f", nil, h, defaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{200, 200, 200, 5, 0, 0, 0}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("limits %v, want %v", got, want)
+	}
+}
+
+// M1 (re-review): script time excludes a host call still in progress, so the watchdog
+// cannot count it in the window between reading the clock and checking for a host call.
+func TestScriptTimeExcludesHostCallInProgress(t *testing.T) {
+	st := &callState{start: time.Now().Add(-100 * time.Millisecond)}
+	st.hostNs.Store(int64(20 * time.Millisecond))
+	st.hostStart.Store(time.Now().Add(-60 * time.Millisecond).UnixNano())
+	if d := st.scriptTime(); d < 15*time.Millisecond || d > 30*time.Millisecond {
+		t.Fatalf("scriptTime %v, want about 20ms (100 - 20 finished - 60 in progress)", d)
+	}
+	if !st.inHost() {
+		t.Fatal("inHost false during a host call")
+	}
+	st.hostStart.Store(0)
+	if d := st.scriptTime(); d < 75*time.Millisecond {
+		t.Fatalf("scriptTime %v after the host call, want about 80ms", d)
+	}
+}
+
 // A4: the bound lives in Runtime. At most MaxInFlight runs are inside the engine at once,
 // a waiter gives up when its ctx ends, and the CPU clock starts after the wait.
 func TestConcurrencyBound(t *testing.T) {

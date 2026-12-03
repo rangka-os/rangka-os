@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a field of the wrong type, once per slot
+type: catalogue
+model: pesanan_web
+label: {id: Salah jenis}
+menu: {model: barang, title: nama, price: harga, description: harga}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}
+visitor:
+  name: {field: nama_pelanggan, required: true}
+  phone: {field: hp, required: true}
+  email: {field: subtotal}
+fulfilment:
+  field: catatan
+  values: [ambil]
+  address: {field: subtotal, when: ambil}

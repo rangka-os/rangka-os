@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: catalogue
+model: pesanan_web
+label: {id: Katalog}
+index: true
+menu: {model: barang, filter: "dijual != false", title: nama, price: harga, group_by: grup, sold_out: habis, description: keterangan}
+lines: {field: baris, item: barang, qty: qty, note: catatan}
+visitor:
+  name: {field: nama_pelanggan, required: true}
+  phone: {field: hp, required: true}
+  email: {field: email}
+fulfilment:
+  field: pengiriman
+  values: [ambil, antar]
+  address: {field: alamat, when: antar}
+note: catatan
+status: {field: status, open: [baru], cancel: batal}
+estimate: [subtotal, ongkir, total]
+receipt: [pengiriman, total]

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# index is not a slot of order_page pages
+type: order_page
+model: pesanan_web
+label: {id: Pakai index}
+index: true
+anchor: {model: cabang, field: cabang, title: nama}
+menu: {model: barang, title: nama, price: harga}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}

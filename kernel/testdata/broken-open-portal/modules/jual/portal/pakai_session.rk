@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# session is not a slot of catalogue pages
+type: catalogue
+model: pesanan_web
+label: {id: Pakai session}
+menu: {model: barang, title: nama, price: harga}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}
+visitor:
+  name: {field: nama_pelanggan, required: true}
+  phone: {field: hp, required: true}
+session: {model: cabang, link: cabang, order_link: cabang, lines: {field: baris, title: nama, qty: qty}, totals: [total]}

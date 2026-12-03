@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: intake
+model: prospek
+label: {id: Kontak}
+visitor:
+  name: {field: nama, required: true}
+  phone: {field: hp}
+  email: {field: email}
+fields:
+  - {field: subjek, required: true}
+  - {field: pesan, required: true}
+  - {field: anggaran}
+prefill: [subjek]
+intro: {id: Tulis pesan Anda.}
+thanks: {id: "Terima kasih, kami hubungi Anda."}
+daily_max: 3

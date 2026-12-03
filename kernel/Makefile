@@ -75,6 +75,7 @@ compare-python: build
 	            "testdata/broken-screens/apps --site testdata/broken-screens/site" \
 	            "testdata/portal/apps --site testdata/portal/site" \
 	            "testdata/broken-portal/apps --site testdata/broken-portal/site" \
+	            "testdata/open-portal/apps --site testdata/open-portal/site" "testdata/broken-open-portal/apps --site testdata/broken-open-portal/site" \
 	            "testdata/catalogue-keys/apps --site testdata/catalogue-keys/site --connectors testdata/catalogue-keys/connectors" \
 	            "testdata/broken-catalogue-keys/apps --site testdata/broken-catalogue-keys/site --connectors testdata/broken-catalogue-keys/connectors" \
 	            "testdata/config-modules/apps --site testdata/config-modules/site" \

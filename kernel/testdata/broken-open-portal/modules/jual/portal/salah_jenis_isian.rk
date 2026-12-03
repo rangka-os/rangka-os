@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# an intake field of a type a visitor cannot fill
+type: intake
+model: pesanan_web
+label: {id: Salah jenis isian}
+fields:
+  - {field: cabang}
+  - {field: baris}
+thanks: {id: Terima kasih}

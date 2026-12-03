@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a name that is not a field, once per slot
+type: catalogue
+model: pesanan_web
+label: {id: Tak dikenal}
+menu: {model: barang, title: nama, price: harga, description: tidak_ada}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}
+visitor:
+  name: {field: tidak_ada, required: true}
+  phone: {field: hp, required: true}
+fulfilment:
+  field: pengiriman
+  values: [ambil, kurir]
+  address: {field: alamat, when: antar}
+receipt: [tidak_ada]

@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# anchor without model and field
+type: intake
+model: pesanan_web
+label: {id: Jangkar kosong}
+anchor: {title: nama}
+fields:
+  - {field: catatan}
+thanks: {id: Terima kasih}

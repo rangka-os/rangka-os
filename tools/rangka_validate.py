@@ -2986,12 +2986,25 @@ SCREEN_TYPES = ["counter", "queue", "roll", "route", "handover", "clock", "entry
 OFFLINE_TYPES = {"counter", "roll", "route", "clock", "entry"}
 
 PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "order_page"]
-PORTAL_BUILT = {"document", "order_page"}
-PORTAL_DOCUMENT_ONLY = ["customer", "amount", "due", "fields", "print", "payment"]
-PORTAL_ORDER_ONLY = ["anchor", "menu", "guest", "note", "status", "options", "requests", "estimate", "session"]
+PORTAL_BUILT = {"document", "order_page", "catalogue", "intake"}
+PORTAL_SLOT_ORDER = ["customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status", "options",
+                     "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
+                     "daily_max", "lifetime_days", "lines"]
+PORTAL_SLOTS = {
+    "document": {"customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"},
+    "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
+    "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
+    "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max"},
+}
+PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
+               "intake": ["fields", "thanks"]}
+PORTAL_LINES = {"document": (["columns"], ["item", "qty", "note", "key", "later"]), "order_page": (["item", "qty"], ["columns"]),
+                "catalogue": (["item", "qty"], ["columns", "later"])}
 PORTAL_TEXT = {"data", "text", "small_text"}
 PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
+PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone"}
+PORTAL_INTAKE_TYPES = PORTAL_TEXT | {"select", "date", "int", "float", "currency", "check", "phone"}
 
 
 def load_portals(rep, portals, app, root):
@@ -3066,8 +3079,11 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
         return
     m = allmodels[mn][2]
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
-    if raw.get("type") == "order_page":
+    if raw.get("type") in ("order_page", "catalogue"):
         check_order_page(rep, p, raw, m, allmodels)
+        return
+    if raw.get("type") == "intake":
+        check_intake(rep, p, raw, m, allmodels)
         return
     f = portal_field(rep, p, "customer", m, raw.get("customer"))
     if f is not None and ftype(f) != "link":
@@ -3079,6 +3095,9 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
     if f is not None and ftype(f) not in ("date", "datetime"):
         rep.add("error", p, "due", "portal_field_type", f'due "{f["name"]}" must be a date field, not {ftype(f)}')
     for i, x in enumerate(raw.get("fields") if isinstance(raw.get("fields"), list) else []):
+        if not isinstance(x, str):
+            rep.add("error", p, f"fields/{i}", "portal_field_type", "fields of a document page are field names")
+            continue
         portal_field(rep, p, f"fields/{i}", m, x)
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else None
     if lines is not None and isinstance(lines.get("field"), str):
@@ -3122,27 +3141,27 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
 
 
 def portal_slots(rep, p, raw):
-    """The slots of a page's type and none of another (contract 0073 §1, §9); the document lifetime cap."""
+    """The slots of a page's type and none of another (contract 0073 §1, §9, 0109 §1); the document lifetime cap."""
     t = raw.get("type")
     if not isinstance(t, str):
         return False
+    key = t if t in PORTAL_SLOTS else "document"   # a reserved type is held to the document rules until it is built
+    allowed, need = PORTAL_SLOTS[key], PORTAL_NEED[key]
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else None
-    if t == "order_page":
-        unused, need, line_need, line_unused = PORTAL_DOCUMENT_ONLY, ["anchor", "menu", "lines", "status"], ["item", "qty"], ["columns"]
-    else:
-        unused, need, line_need, line_unused = PORTAL_ORDER_ONLY, [], ["columns"], ["item", "qty", "note", "key", "later"]
+    if key == "document":
         n = raw.get("lifetime_days")
         if isinstance(n, int) and not isinstance(n, bool) and n > 90:
             rep.add("error", p, "lifetime_days", "schema", "a document link lives at most 90 days")
     ok = True
-    for k in unused:
-        if k in raw:
+    for k in PORTAL_SLOT_ORDER:
+        if k in raw and k not in allowed:
             rep.add("error", p, k, "portal_slot_unused", f'"{k}" is not a slot of {t} pages')
     for k in need:
         if k not in raw:
             rep.add("error", p, "(root)", "portal_slot_missing", f'{t} pages need "{k}"')
             ok = False
-    if lines is not None:
+    if lines is not None and key in PORTAL_LINES:
+        line_need, line_unused = PORTAL_LINES[key]
         for k in line_unused:
             if k in lines:
                 rep.add("error", p, "lines/" + k, "portal_slot_unused", f'"lines.{k}" is not a slot of {t} pages')
@@ -3150,15 +3169,24 @@ def portal_slots(rep, p, raw):
             if k not in lines:
                 rep.add("error", p, "lines", "portal_slot_missing", f'{t} pages need "lines.{k}"')
                 ok = False
+    anchor = raw.get("anchor") if isinstance(raw.get("anchor"), dict) else None
+    if anchor is not None and "anchor" in allowed:
+        for k in ("model", "field"):
+            if k not in anchor:
+                rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.{k}"')
+                ok = False
+        if t in ("catalogue", "intake") and "title" not in anchor:
+            rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.title"')
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    if "guest" in raw and "guest" in allowed and "name" in visitor:
+        rep.add("error", p, "guest", "portal_slot_conflict", '"guest" and "visitor.name" both name the visitor; keep one')
     return ok
 
 
-def check_order_page(rep, p, raw, m, allmodels):
-    """The slots of an order_page (contract 0073 §9): the same checks as orderPage in validate_portal.go."""
+def portal_anchor(rep, p, raw, m, allmodels, type_err):
+    """The anchor record of a page (order_page, catalogue, intake); returns the anchor model name."""
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
     sget = lambda d, k: d.get(k) if isinstance(d, dict) and isinstance(d.get(k), str) else ""
-    def type_err(where, name, want, got):
-        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
     anchor = raw.get("anchor") if isinstance(raw.get("anchor"), dict) else {}
     amn = sget(anchor, "model")
     if amn not in allmodels:
@@ -3171,6 +3199,95 @@ def check_order_page(rep, p, raw, m, allmodels):
             f = portal_field(rep, p, "anchor/title", allmodels[amn][2], sget(anchor, "title"))
             if f is not None and ftype(f) not in PORTAL_TEXT:
                 type_err("anchor/title", f["name"], "a text field", ftype(f))
+    return amn
+
+
+def check_menu_extras(rep, p, raw, allmodels, type_err):
+    """menu.description of a catalogue: a text field of the menu model."""
+    menu = raw.get("menu") if isinstance(raw.get("menu"), dict) else {}
+    mm = allmodels.get(menu.get("model")) if isinstance(menu.get("model"), str) else None
+    if mm is not None and isinstance(menu.get("description"), str):
+        f = portal_field(rep, p, "menu/description", mm[2], menu["description"])
+        t = f.get("type") if f is not None and isinstance(f.get("type"), str) else ""
+        if f is not None and t not in PORTAL_TEXT:
+            type_err("menu/description", f["name"], "a text field", t)
+
+
+def check_visitor(rep, p, raw, m, type_err):
+    """visitor.name, phone, email: text or phone fields of the page's model (contract 0109 §1)."""
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    for k in ("name", "phone", "email"):
+        v = visitor.get(k)
+        if not isinstance(v, dict):
+            continue
+        f = portal_field(rep, p, f"visitor/{k}/field", m, v.get("field"))
+        t = f.get("type") if f is not None and isinstance(f.get("type"), str) else ""
+        if f is not None and t not in PORTAL_VISITOR_TYPES:
+            type_err(f"visitor/{k}", f["name"], "a text or phone field", t)
+
+
+def check_catalogue(rep, p, raw, m, type_err):
+    """visitor.phone, fulfilment and receipt of a catalogue (contract 0109 §1)."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    ph = visitor.get("phone")
+    if not (isinstance(ph, dict) and ph.get("required") is True):
+        rep.add("error", p, "visitor", "portal_visitor_contact",
+                "catalogue pages need a required visitor.phone: an order is fulfilled away from the counter")
+    fu = raw.get("fulfilment") if isinstance(raw.get("fulfilment"), dict) else None
+    if fu is not None:
+        values = [v for v in (fu.get("values") if isinstance(fu.get("values"), list) else []) if isinstance(v, str)]
+        f = portal_field(rep, p, "fulfilment/field", m, fu.get("field"))
+        if f is not None:
+            if ftype(f) != "select":
+                type_err("fulfilment/field", f["name"], "a select field", ftype(f))
+            else:
+                opts = {o.get("value") if isinstance(o, dict) else o for o in (f.get("options") or [])}
+                for i, v in enumerate(fu.get("values") if isinstance(fu.get("values"), list) else []):
+                    if v not in opts:
+                        rep.add("error", p, f"fulfilment/values/{i}", "portal_unknown_field", f'"{v}" is not an option of {m.get("name")}.{f["name"]}')
+        ad = fu.get("address") if isinstance(fu.get("address"), dict) else None
+        if ad is not None:
+            f = portal_field(rep, p, "fulfilment/address/field", m, ad.get("field"))
+            if f is not None and ftype(f) not in PORTAL_TEXT:
+                type_err("fulfilment/address/field", f["name"], "a text field", ftype(f))
+            w = ad.get("when")
+            if isinstance(w, str) and w not in values:
+                rep.add("error", p, "fulfilment/address/when", "portal_unknown_field", f'"{w}" is not one of fulfilment.values')
+    for i, x in enumerate(raw.get("receipt") if isinstance(raw.get("receipt"), list) else []):
+        portal_field(rep, p, f"receipt/{i}", m, x)
+
+
+def check_intake(rep, p, raw, m, allmodels):
+    """An intake page (contract 0109 §1): anchor, visitor, the fields a visitor fills and prefill."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    def type_err(where, name, want, got):
+        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
+    if "anchor" in raw:
+        portal_anchor(rep, p, raw, m, allmodels, type_err)
+    check_visitor(rep, p, raw, m, type_err)
+    names = set()
+    for i, x in enumerate(raw.get("fields") if isinstance(raw.get("fields"), list) else []):
+        if not isinstance(x, dict):
+            rep.add("error", p, f"fields/{i}", "portal_field_type", "fields of an intake page are {field, required}")
+            continue
+        if isinstance(x.get("field"), str):
+            names.add(x["field"])
+        f = portal_field(rep, p, f"fields/{i}/field", m, x.get("field"))
+        if f is not None and ftype(f) not in PORTAL_INTAKE_TYPES and ftype(f) not in PORTAL_REFUSED:
+            type_err(f"fields/{i}/field", f["name"], "a data, text, select, date, int, float, currency, check or phone field", ftype(f))
+    for i, x in enumerate(raw.get("prefill") if isinstance(raw.get("prefill"), list) else []):
+        if isinstance(x, str) and x not in names:
+            rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')
+
+
+def check_order_page(rep, p, raw, m, allmodels):
+    """The slots of an order_page or catalogue (contract 0073 §9, 0109): the same checks as orderPage in validate_portal.go."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    sget = lambda d, k: d.get(k) if isinstance(d, dict) and isinstance(d.get(k), str) else ""
+    def type_err(where, name, want, got):
+        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
+    amn = portal_anchor(rep, p, raw, m, allmodels, type_err) if "anchor" in raw else ""
     menu = raw.get("menu") if isinstance(raw.get("menu"), dict) else {}
     mmn = sget(menu, "model")
     if mmn not in allmodels:
@@ -3191,6 +3308,7 @@ def check_order_page(rep, p, raw, m, allmodels):
             f = portal_field(rep, p, "menu/sold_out", mm, sget(menu, "sold_out"))
             if f is not None and ftype(f) != "check":
                 type_err("menu/sold_out", f["name"], "a check field", ftype(f))
+    check_menu_extras(rep, p, raw, allmodels, type_err)
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else {}
     lfn = sget(lines, "field")
     f = fields_of(m).get(lfn)
@@ -3229,6 +3347,9 @@ def check_order_page(rep, p, raw, m, allmodels):
             for v in vals:
                 if v not in opts:
                     rep.add("error", p, "status", "portal_unknown_field", f'"{v}" is not an option of {m.get("name")}.{f["name"]}')
+    check_visitor(rep, p, raw, m, type_err)
+    if raw.get("type") == "catalogue":
+        check_catalogue(rep, p, raw, m, type_err)
 
 
 def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, type_err):
@@ -3297,7 +3418,8 @@ def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, t
                 x = fields(allmodels[t["of"]][2]).get(sget(gs, "link"))
                 if x is None or ftype(x) != "link" or x.get("to") != sget(g, "model"):
                     rep.add("error", p, "options/groups/link", "portal_field_type", f'options groups link "{sget(gs, "link")}" must be a link to {sget(g, "model")}')
-    rq = raw.get("requests") if isinstance(raw.get("requests"), dict) else None
+    allowed = PORTAL_SLOTS.get(raw.get("type"), set())   # a slot of another type is reported once, not checked
+    rq = raw.get("requests") if isinstance(raw.get("requests"), dict) and "requests" in allowed else None
     if rq is not None:
         f = fields(m).get(sget(rq, "field"))
         if f is None or ftype(f) != "select":
@@ -3316,7 +3438,7 @@ def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, t
         f = portal_field(rep, p, f"estimate/{i}", m, n)
         if f is not None and ftype(f) not in PORTAL_NUMERIC:
             type_err(f"estimate/{i}", f["name"], "a number field", ftype(f))
-    se = raw.get("session") if isinstance(raw.get("session"), dict) else None
+    se = raw.get("session") if isinstance(raw.get("session"), dict) and "session" in allowed else None
     if se is not None:
         smn = sget(se, "model")
         sm = model("session/model", smn)

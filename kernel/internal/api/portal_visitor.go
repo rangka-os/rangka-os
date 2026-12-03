@@ -17,8 +17,9 @@ const (
 	portalEmailMax = 254
 )
 
-// portalPhone drops spaces, "-", ".", "(" and ")". A leading 0 or 62 becomes +62; any other +<cc> is kept. The result
-// is "+" and 8 to 15 ASCII digits, the first not 0.
+// portalPhone drops spaces, "-", ".", "(" and ")". A leading 00 reads as "+". A leading 0 or 62 becomes +62; any other
+// +<cc> is kept. One 0 right after +62 is dropped ("+62 0812…" is +62812…). The result is "+" and 8 to 15 ASCII
+// digits, the first not 0. phone() in web/portal/visitor.js is the same steps.
 func portalPhone(s string) (string, bool) {
 	s = strings.Map(func(r rune) rune {
 		switch r {
@@ -27,6 +28,9 @@ func portalPhone(s string) (string, bool) {
 		}
 		return r
 	}, s)
+	if strings.HasPrefix(s, "00") {
+		s = "+" + s[2:]
+	}
 	switch {
 	case strings.HasPrefix(s, "+"):
 	case strings.HasPrefix(s, "0"):
@@ -35,6 +39,9 @@ func portalPhone(s string) (string, bool) {
 		s = "+" + s
 	default:
 		return "", false
+	}
+	if strings.HasPrefix(s, "+620") {
+		s = "+62" + s[4:]
 	}
 	if n := len(s) - 1; n < 8 || n > 15 || s[1] == '0' {
 		return "", false

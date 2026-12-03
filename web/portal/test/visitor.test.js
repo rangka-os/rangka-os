@@ -12,6 +12,14 @@ test("phone follows the kernel", () => {
   assert.strictEqual(V.phone("62 812 3456 7890").value, "+6281234567890");
   assert.strictEqual(V.phone("(0812) 345.678").value, "+62812345678");
 });
+test("phone: one trunk 0 after 62 is dropped, a leading 00 is +", () => {
+  const cases = {
+    "+62 0812 3456 7890": "+6281234567890", "62 0812 3456 7890": "+6281234567890", "0062 812 3456 7890": "+6281234567890",
+    "0062 0812 3456 7890": "+6281234567890", "0065 6123 4567": "+6561234567", "+62 00812 3456 7890": "+62081234567890",
+  };
+  for (const [inp, want] of Object.entries(cases)) assert.deepStrictEqual(V.phone(inp), { value: want, ok: true }, inp);
+  for (const bad of ["00", "000812345678"]) assert.strictEqual(V.phone(bad).ok, false, bad);
+});
 test("phone limits: 8 to 15 digits, first not 0, digits only", () => {
   assert.strictEqual(V.phone("+1234567").ok, false);
   assert.strictEqual(V.phone("+12345678").ok, true);

@@ -11,10 +11,12 @@
 
   function phone(s) {
     s = String(s == null ? "" : s).replace(/[ \-.()]/g, "");
+    if (s.slice(0, 2) === "00") s = "+" + s.slice(2); // the international prefix
     if (s.charAt(0) === "+") { /* kept */ }
     else if (s.charAt(0) === "0") s = "+62" + s.slice(1);
     else if (s.slice(0, 2) === "62") s = "+" + s;
     else return { value: "", ok: false };
+    if (s.slice(0, 4) === "+620") s = "+62" + s.slice(4); // "+62 0812…": one trunk 0 dropped
     if (!/^\+[1-9][0-9]{7,14}$/.test(s)) return { value: "", ok: false };
     return { value: s, ok: true };
   }

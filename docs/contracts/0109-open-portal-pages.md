@@ -82,7 +82,8 @@ visitor:
 - Keys are a closed set: `name`, `phone`, `email`. Each names a field of the record the page creates (validator:
   `portal_unknown_field`, `portal_field_type` for a field that is not text/data/phone/email). `required` defaults to
   false.
-- The kernel normalises a phone: spaces, dashes, dots and brackets dropped; `0…` and `62…` become `+62…`; any other
+- The kernel normalises a phone: spaces, dashes, dots and brackets dropped; a leading `00` reads as `+`; `0…` and
+  `62…` become `+62…`, and one `0` right after `+62` is dropped (`+62 0812…` is `+62812…`); any other
   `+<country>…` is kept as typed (a tourist ordering). The result must be `+` and 8 to 15 digits (E.164), else
   `400 visitor_phone`; an email must have one `@` and a dot after it (`400 visitor_email`); a name is
   trimmed, control characters refused, 2 to 60 characters (`400 visitor_name`). Missing a required key is

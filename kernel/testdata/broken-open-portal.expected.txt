@@ -19,7 +19,7 @@
 ../modules/jual/portal/salah_jenis.rk:12:10  error  portal_field_type  visitor/email  visitor/email "subtotal" must be a text or phone field, not currency
 ../modules/jual/portal/salah_jenis.rk:14:10  error  portal_field_type  fulfilment/field  fulfilment/field "catatan" must be a select field, not data
 ../modules/jual/portal/salah_jenis.rk:16:20  error  portal_field_type  fulfilment/address/field  fulfilment/address/field "subtotal" must be a text field, not currency
-../modules/jual/portal/salah_jenis_isian.rk:7:13  error  portal_field_type  fields/0/field  fields/0/field "cabang" must be a field a visitor can fill: not a link, table, attachment, image, signature, geo, dynamic link or JSON field, not link
+../modules/jual/portal/salah_jenis_isian.rk:7:13  error  portal_field_type  fields/0/field  fields/0/field "cabang" must be a field that does not name records, not link
 ../modules/jual/portal/salah_jenis_isian.rk:8:13  error  portal_field_type  fields/1/field  "baris" is a table field; a portal page does not show table fields
 ../modules/jual/portal/salah_pilihan.rk:15:35  error  portal_unknown_field  fulfilment/address/when  "kurir" is not one of fulfilment.values
 ../modules/jual/portal/tak_dikenal.rk:6:63  error  portal_unknown_field  menu/description  "tidak_ada" is not a field of barang

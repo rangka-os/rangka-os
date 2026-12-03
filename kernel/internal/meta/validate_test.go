@@ -489,3 +489,17 @@ func TestQueueWidgets(t *testing.T) {
 		t.Errorf("source_conflict at %q, want %q", got, want)
 	}
 }
+
+func TestOpenPortalValid(t *testing.T) { // contract 0109: the valid fixture has no finding
+	wd, _ := os.Getwd()
+	os.Chdir("../..")
+	defer os.Chdir(wd)
+	_, rep := ValidateOpts(Options{AppsDir: "testdata/open-portal/apps", SiteDir: "testdata/open-portal/site"}, nil, schema.Embedded())
+	if items := withoutDeprecations(rep); len(items) != 0 {
+		t.Fatalf("%v", items)
+	}
+}
+
+func TestBrokenOpenPortalMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-open-portal.expected.txt", Options{AppsDir: "testdata/broken-open-portal/apps", SiteDir: "testdata/broken-open-portal/site"})
+}

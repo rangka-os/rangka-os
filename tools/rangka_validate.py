@@ -3275,7 +3275,7 @@ def check_intake(rep, p, raw, m, allmodels):
             names.add(x["field"])
         f = portal_field(rep, p, f"fields/{i}/field", m, x.get("field"))
         if f is not None and ftype(f) in PORTAL_INTAKE_REFUSED:
-            type_err(f"fields/{i}/field", f["name"], "a field a visitor can fill: not a link, table, attachment, image, signature, geo, dynamic link or JSON field", ftype(f))
+            type_err(f"fields/{i}/field", f["name"], "a field that does not name records", ftype(f))
     for i, x in enumerate(raw.get("prefill") if isinstance(raw.get("prefill"), list) else []):
         if isinstance(x, str) and x not in names:
             rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')

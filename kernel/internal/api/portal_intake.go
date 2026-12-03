@@ -204,7 +204,7 @@ func portalIntakeValue(f *meta.Field, v any) (any, *portalErr) {
 		return nil, nil
 	}
 	switch {
-	case f.IsNumeric():
+	case f.IsNumeric() || f.Type == "duration": // a duration is a number the visitor types, kept as the record keeps it
 		n, ok := v.(float64)
 		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > 1e15 || (f.Type == "int" && n != math.Trunc(n)) {
 			return bad("Angka tidak valid.")
@@ -238,7 +238,7 @@ func portalIntakeValue(f *meta.Field, v any) (any, *portalErr) {
 			return bad("Nomor telepon tidak valid. Contoh: 0812 3456 7890.")
 		}
 		return n, nil
-	case "data", "text":
+	case "data", "text", "npwp", "color":
 		t, perr := portalOpenText(str, f.Type == "text")
 		if perr != nil {
 			perr.key = f.Name

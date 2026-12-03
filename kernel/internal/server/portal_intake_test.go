@@ -307,3 +307,34 @@ func TestPortalIntakeAnchoredAndCheck(t *testing.T) {
 		t.Fatalf("records = %v", list)
 	}
 }
+
+// npwp and colour are text a visitor types; a duration is a number (contract 0109 §4).
+func TestPortalIntakeTextAndDurationTypes(t *testing.T) {
+	e := intakeEnv(t)
+	base := fixedNow()
+	e.s.Engine.Now = func() time.Time { return base.Add(3 * time.Second) }
+	send := func(addr string, fields map[string]any) *resp {
+		return e.at(addr).do("POST", "/p/kopi-senja/kontak/submit", map[string]any{
+			"visitor": map[string]any{"name": "Budi"}, "fields": fields, "form": e.kontakFormAt(addr, base)})
+	}
+	if r := send("10.8.0.1", map[string]any{"subjek": "harga", "pesan": "a", "lama": "lama sekali"}); r.Status != 400 ||
+		get(r.JSON, "error", "code") != "portal_field_value" || get(r.JSON, "error", "key") != "lama" {
+		t.Fatalf("duration text = %d %s", r.Status, r.Body)
+	}
+	if r := send("10.8.0.2", map[string]any{"subjek": "harga", "pesan": "a", "npwp": 123}); r.Status != 400 ||
+		get(r.JSON, "error", "code") != "portal_field_value" || get(r.JSON, "error", "key") != "npwp" {
+		t.Fatalf("npwp number = %d %s", r.Status, r.Body)
+	}
+	r := send("10.8.0.3", map[string]any{"subjek": "harga", "pesan": "a", "npwp": " 01.234.567.8-901.000 ", "warna": "#aabbcc", "lama": 90.0})
+	if r.Status != 201 {
+		t.Fatalf("submit = %d %s", r.Status, r.Body)
+	}
+	list := e.prospek()
+	if len(list) != 1 {
+		t.Fatalf("records = %v", list)
+	}
+	rec := list[0].(map[string]any)
+	if rec["npwp"] != "01.234.567.8-901.000" || rec["warna"] != "#aabbcc" || fmt.Sprint(rec["lama"]) != "90" {
+		t.Fatalf("record = %v", rec)
+	}
+}

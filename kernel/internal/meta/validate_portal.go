@@ -8,6 +8,10 @@ import (
 var portalRefused = map[string]bool{"attach": true, "image": true, "json": true, "signature": true, "geo": true,
 	"dynamic_link": true, "table": true, "password": true}
 
+// portalIntakeRefused are the types an intake page refuses beyond portalRefused: a visitor cannot fill them from a
+// public form (contract 0109 §4). Mirrors PORTAL_INTAKE_REFUSED in rangka_validate.py.
+var portalIntakeRefused = map[string]bool{"link": true, "multiselect": true, "daterange": true, "money": true}
+
 // validatePortals checks portal page files (contract 0073 "Validation"): the same checks as check_portals in
 // rangka_validate.py.
 func (v *validator) validatePortals() {
@@ -443,7 +447,7 @@ func (v *validator) intakePage(p *Portal, m *Model, all map[string]vis) {
 			names[s] = true
 		}
 		where := fmt.Sprintf("fields/%d/field", i)
-		if f := v.portalField(path, where, m, e["field"]); f != nil && f.Type == "link" {
+		if f := v.portalField(path, where, m, e["field"]); f != nil && portalIntakeRefused[f.Type] {
 			typeErr(where, f.Name, "a field that does not name records", f.Type)
 		}
 	}

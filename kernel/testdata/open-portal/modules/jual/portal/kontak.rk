@@ -12,6 +12,9 @@ fields:
   - {field: anggaran}
   - {field: jadwal}
   - {field: skor}
+  - {field: npwp}
+  - {field: warna}
+  - {field: lama}
 prefill: [subjek]
 intro: {id: Tulis pesan Anda.}
 thanks: {id: "Terima kasih, kami hubungi Anda."}

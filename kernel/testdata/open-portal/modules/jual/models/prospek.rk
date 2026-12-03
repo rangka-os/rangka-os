@@ -19,6 +19,9 @@ fields:
   - {name: tanggal, type: date, label: {id: Tanggal}}
   - {name: jadwal, type: datetime, label: {id: Jadwal}}
   - {name: skor, type: percent, label: {id: Skor}}
+  - {name: npwp, type: npwp, label: {id: NPWP}}
+  - {name: warna, type: color, label: {id: Warna}}
+  - {name: lama, type: duration, label: {id: Lama}}
 permissions:
   - {role: kasir, read: true}
   - {role: kantor, read: true, create: true, write: true}

@@ -2,7 +2,7 @@
 // are text areas, a query string may prefill the names the page lists. Text only goes through textContent.
 (function (root) {
   "use strict";
-  var NUMERIC = { currency: 1, int: 1, float: 1, percent: 1, rating: 1 };
+  var NUMERIC = { currency: 1, int: 1, float: 1, percent: 1, rating: 1, duration: 1 }; // a duration is typed as a number
 
   // ---- pure helpers (exported for tests) ----
   function byName(fields) {
@@ -167,7 +167,7 @@
         }
         inp.id = id;
         if (!inp.autocomplete) inp.autocomplete = "off";
-        if (f.type === "text" || f.type === "data") inp.maxLength = lim.text || 1000;
+        if (f.type === "text" || f.type === "data" || f.type === "npwp" || f.type === "color") inp.maxLength = lim.text || 1000;
         if (typeof pre[f.name] === "string") inp.value = pre[f.name];
         inp.setAttribute("aria-describedby", errEl.id);
         if (f.required) inp.setAttribute("aria-required", "true");

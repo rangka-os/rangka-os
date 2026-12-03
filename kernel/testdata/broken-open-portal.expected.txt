@@ -5,6 +5,9 @@
 ../modules/jual/portal/intake_berlebih.rk:9:13  error  portal_slot_unused  fulfilment  "fulfilment" is not a slot of intake pages
 ../modules/jual/portal/intake_berlebih.rk:10:10  error  portal_slot_unused  receipt  "receipt" is not a slot of intake pages
 ../modules/jual/portal/isi_awal.rk:8:11  error  portal_prefill_field  prefill/0  "subjek" is not one of the page's fields
+../modules/jual/portal/isian_jenis_jamak.rk:7:13  error  portal_field_type  fields/0/field  fields/0/field "minat" must be a field that does not name records, not multiselect
+../modules/jual/portal/isian_jenis_jamak.rk:8:13  error  portal_field_type  fields/1/field  fields/1/field "rentang" must be a field that does not name records, not daterange
+../modules/jual/portal/isian_jenis_jamak.rk:9:13  error  portal_field_type  fields/2/field  fields/2/field "nilai" must be a field that does not name records, not money
 ../modules/jual/portal/isian_teks.rk:6:10  error  portal_field_type  fields/0  fields of an intake page are {field, required}
 ../modules/jual/portal/jangkar_kosong.rk:6:9  error  portal_slot_missing  anchor  intake pages need "anchor.model"
 ../modules/jual/portal/jangkar_kosong.rk:6:9  error  portal_slot_missing  anchor  intake pages need "anchor.field"
@@ -35,4 +38,4 @@
 ../modules/jual/portal/tanpa_telepon.rk:10:3  error  portal_visitor_contact  visitor  catalogue pages need a required visitor.phone: an order is fulfilled away from the counter
 ../modules/jual/portal/tanpa_terima.rk:1:1  error  portal_slot_missing  (root)  intake pages need "thanks"
 
-36 error(s), 0 warning(s)
+39 error(s), 0 warning(s)

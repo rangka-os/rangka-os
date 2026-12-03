@@ -193,8 +193,9 @@ share: [sales_manager]
 
 - **Fields** are written, so their rules are stricter than a page that only shows: each must pass 0073 §2 (not
   `hidden_for`, not `hidden: true`) and be one of data, text, long text, select, date, int, float, currency, check,
-  phone or email (validator: `portal_field_type`). A select offers only its options; a link field is not allowed in
-  this contract (it would let a visitor name records). `required` defaults to the field's own `reqd`.
+  phone or email (validator: `portal_field_type`); npwp and color are taken as text, duration as a number. A select
+  offers only its options; a link field is not allowed in this contract (it would let a visitor name records), nor
+  are multiselect, daterange and money fields (a public form has no control for them). `required` defaults to the field's own `reqd`.
 - **The record** is created as `portal:open:<link id>` with the anchor (when declared), the visitor fields and the
   declared fields, nothing else. A submittable model gets a draft (`docstatus` 0); the kernel never submits. The
   module's rules decide what is accepted (refusals shown as 0073 §9: only rules of the model or its `_guard`).
@@ -285,7 +286,7 @@ Both validators (Go and `tools/rangka_validate.py`) report the same codes. New o
 
 - `pay` and customer accounts with one-time codes: rangka-os#264 (Zein). §3 leaves `next: "pay"` for it.
 - `booking` (slots, calendars, resources): its own contract after this one.
-- Attachments on `intake`; link fields on `intake`.
+- Attachments on `intake`; link, multiselect, daterange and money fields on `intake`.
 - `documents` (a signed-in customer's list): rangka-os#264 v2.
 - Custom page themes per business beyond the org's name and logo already shown.
 

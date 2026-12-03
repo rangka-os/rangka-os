@@ -54,3 +54,8 @@ test("number reads Indonesian format", () => {
   assert.deepStrictEqual(plain(I.body(F, { jumlah: "1.000" }, {})).fields, { jumlah: 1000 });
   assert.deepStrictEqual(plain(I.body(F, { jumlah: "x1" }, {})).fields, { jumlah: "x1" });
 });
+test("body sends a duration as a number and npwp and colour as text", () => {
+  const f = [{ name: "lama", type: "duration" }, { name: "npwp", type: "npwp" }, { name: "warna", type: "color" }];
+  assert.deepStrictEqual(plain(I.body(f, { lama: "90", npwp: " 01.234.567.8-901.000 ", warna: "#aabbcc" }, {})),
+    { visitor: {}, fields: { lama: 90, npwp: "01.234.567.8-901.000", warna: "#aabbcc" } });
+});

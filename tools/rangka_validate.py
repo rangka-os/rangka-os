@@ -3004,7 +3004,7 @@ PORTAL_TEXT = {"data", "text", "small_text"}
 PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
 PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone"}
-PORTAL_INTAKE_REFUSED = {"link"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
+PORTAL_INTAKE_REFUSED = {"link", "multiselect", "daterange", "money"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
 
 
 def load_portals(rep, portals, app, root):

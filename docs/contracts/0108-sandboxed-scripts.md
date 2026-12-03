@@ -158,10 +158,32 @@ These are the kernel limits. A manifest may lower them, never raise them.
 | `schedule` | 10 s, taken from the tick budget | 64 MB | 1,000 | 50,000 |
 | form, per event | 100 ms | 16 MB | 20 | 1,000 |
 
-- **CPU** is enforced by wazero's interrupt, and on the browser side by terminating the Worker. It counts script time,
-  not time spent inside `rk.*` calls. Calls have their own engine limits, and the request deadline still bounds wall
-  time.
-- **Memory** is enforced by the instance's page limit.
+- **CPU** is enforced on the server in two layers (A1):
+  - the build's interrupt handler cuts at the budget;
+  - wazero's context check is the hard backstop. It is always on, and it closes the instance at the earlier of the
+    budget + 20 ms of script time and the request deadline.
+
+  After the run, a result that comes back past the deadline or past the budget + 20 ms is discarded, and the run
+  fails. On the browser side, the handler cuts inside the Worker and the page's watchdog terminates it (A5). CPU
+  counts script time, not time spent inside the `rk.*` host functions themselves (A2). Calls have their own engine
+  limits, and the request deadline still bounds wall time.
+- **Memory** is enforced by `JS_SetMemoryLimit` inside the instance's page limit.
+- **`rk.*` calls** count every call, `rk.log` and `console.log` included. The call past the limit ends the run.
+- **Payload and source caps** (proposed from the custom-build review; §5 had none):
+  - the JSON arguments of one `rk.*` call: at most 64 KiB;
+  - the JSON reply of one call: at most 1 MiB, the same as the `api` response and the connector cap;
+  - a host error message handed to the script is cut to 1 KiB;
+  - a script file: at most 256 KiB of source.
+
+  Exceeding one ends the run with `script_limit {kind: payload}` or `script_limit {kind: source}`.
+- **Recursion depth** is a fixed stack, not a frame count. It allows about 150 to 800 JS frames, depending on the
+  path:
+  - plain recursion: about 800;
+  - a function with 60 locals: about 330;
+  - through `map`, `forEach` or `reduce` callbacks: about 250;
+  - through a `sort` comparator: about 160.
+
+  Beyond that the script gets a catchable `RangeError`, the same on both sides.
 - Exceeding any limit ends the run with `script_limit {kind}`.
 
 The spike (§9) sets the final numbers. A change to them is an amendment to this contract.
@@ -252,9 +274,16 @@ covered in A3, A4 and A5.
   - a working stack limit (stack-first layout), so deep recursion throws a catchable `RangeError` with a line;
   - an exported interrupt handler: quickjs-ng's `JS_SetInterruptHandler`, calling a host import (for example
     `env.rk_interrupt`) that returns 1 when the script's CPU budget is spent **or the request context is done**.
-    wazero then runs with `WithCloseOnContextDone(false)`, so the handler is the only cut inside script code, and the
-    request deadline still ends a run that is busy in pure script time. Inside a host call, the call's own `ctx` does
-    the cut (A2);
+    This handler gives the normal, clean cut. It is not enough on its own. quickjs-ng polls it every 10,000 jumps
+    and calls, not per unit of work, so a fast built-in inside a loop ran for seconds to minutes past both the budget
+    and the request deadline in the custom-build review: a compare of two 5 MB strings ran 98 s, and a typed-array
+    `fill` ran 3.8 s. So wazero keeps `WithCloseOnContextDone(true)`. That hard backstop is always compiled in:
+    - the run's context is cancelled at the earlier of the budget + 20 ms of script time and the request deadline;
+    - wazero then closes the instance at its next function-entry or loop check;
+    - after the run, a result that comes back past either limit is discarded.
+
+    Inside a host call, the call's own `ctx` does the cut (A2), and the budget watchdog waits until the call returns.
+    The backstop's cost is measured in `0108-custom-build-report.md`;
   - a real `InternalError` on out-of-memory, instead of `out of memory` text or a bare `null`;
   - a declared memory maximum of 16 MB for the browser copy, if the same file can carry it (see A5);
   - nothing in the realm beyond ECMAScript built-ins, `rk` and `console` (drop `SharedArrayBuffer`,
@@ -284,7 +313,10 @@ covered in A3, A4 and A5.
 ### A2. CPU counts script time only; host time is bounded by the request
 
 - **Rule.** The CPU limit counts time inside the script. Time inside `rk.*` calls does not count. With the A1 handler,
-  script time is `now - start - host_time`, where the host adds up the time of each `rk.*` call.
+  script time is `now - start - host_time`, where the host adds up the time of each `rk.*` host function.
+  Go-side work the script causes, such as decoding its arguments, encoding the reply and building an error reply,
+  counts as script time. Only the host function itself is excluded. Otherwise a loop of large arguments runs on
+  uncounted time.
 - **Host calls take `ctx`.** Every `rk.*` host function receives the request context and passes it to Postgres,
   connectors and anything else that can block. The spike proved this works: a 300 ms host call under a 100 ms
   deadline returned after 101 ms, and the next call ran normally. A host function without `ctx` could not be
@@ -322,8 +354,15 @@ covered in A3, A4 and A5.
 - **Then (proposal).** Bound in-flight script runs per process with a semaphore sized from the profile, likely near
   the core count. A run waits for a slot before its CPU timer starts. The wait counts against the request deadline
   only. No number is proposed until the profile exists.
-- **Memory planning.** A script that fills a 16 MB limit held 24.7 to 30 MB RSS, so the bound above also caps memory:
-  50 filled instances is roughly 1.2 to 1.5 GB.
+- **Proposed number (custom-build review).** The bound lives inside the script runtime, not in its callers:
+  - in-flight runs per process = GOMAXPROCS − 1, at least 1, which leaves one core for the rest of the process;
+  - a waiter gives up when its request context is done;
+  - the slot is held until the wasm call has returned and the instance is closed.
+
+  Measured with absolute latencies in `0108-custom-build-report.md`.
+- **Memory planning.** A script that fills a 16 MB limit held 24.7 to 30 MB RSS (33 MB with the custom build), so the
+  bound above also caps memory. Plan for the largest limit, not 16 MB: `api` and `after_*` run at 32 MB and
+  `schedule` at 64 MB. That is roughly 2x the limit in RSS, so about 130 MB per slot in the worst case.
 
 ### A5. The browser enforces its budget with a watchdog
 

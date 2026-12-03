@@ -402,6 +402,48 @@
    "fn": "validate",
    "src": "function validate(){ throw new InternalError(\"mine\"); }",
    "doc": {}
+  },
+  {
+   "id": "depth-plain",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return g(n+1)+1; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-60-locals",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; let v0=n+0;let v1=n+1;let v2=n+2;let v3=n+3;let v4=n+4;let v5=n+5;let v6=n+6;let v7=n+7;let v8=n+8;let v9=n+9;let v10=n+10;let v11=n+11;let v12=n+12;let v13=n+13;let v14=n+14;let v15=n+15;let v16=n+16;let v17=n+17;let v18=n+18;let v19=n+19;let v20=n+20;let v21=n+21;let v22=n+22;let v23=n+23;let v24=n+24;let v25=n+25;let v26=n+26;let v27=n+27;let v28=n+28;let v29=n+29;let v30=n+30;let v31=n+31;let v32=n+32;let v33=n+33;let v34=n+34;let v35=n+35;let v36=n+36;let v37=n+37;let v38=n+38;let v39=n+39;let v40=n+40;let v41=n+41;let v42=n+42;let v43=n+43;let v44=n+44;let v45=n+45;let v46=n+46;let v47=n+47;let v48=n+48;let v49=n+49;let v50=n+50;let v51=n+51;let v52=n+52;let v53=n+53;let v54=n+54;let v55=n+55;let v56=n+56;let v57=n+57;let v58=n+58;let v59=n+59; return g(n+1)+v0+v1+v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14+v15+v16+v17+v18+v19+v20+v21+v22+v23+v24+v25+v26+v27+v28+v29+v30+v31+v32+v33+v34+v35+v36+v37+v38+v39+v40+v41+v42+v43+v44+v45+v46+v47+v48+v49+v50+v51+v52+v53+v54+v55+v56+v57+v58+v59; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-map",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return [n].map(x=>g(x+1))[0]; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-sort",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; [2,1].sort(()=>{ g(n+1); return 0; }); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-foreach",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; [n].forEach(x=>g(x+1)); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-reduce",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return [n].reduce((a,x)=>g(x+1), 0); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-json-reviver",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return JSON.parse('[1]', (k,v)=>k===''?g(n+1):v); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
   }
  ]
 }

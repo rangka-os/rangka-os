@@ -58,7 +58,7 @@ func TestParityCorpus(t *testing.T) {
 		var logs []string
 		h := Host{
 			Now: time.UnixMilli(c.NowMs),
-			Log: func(s string) { logs = append(logs, s) },
+			Log: func(_ context.Context, s string) { logs = append(logs, s) },
 		}
 		// Fixtures stay raw JSON so key order matches the browser side.
 		hh := rawHost{h: h, c: &c}
@@ -116,13 +116,13 @@ type rawHost struct {
 
 func (r rawHost) host() Host {
 	h := r.h
-	h.GetRaw = func(model, name string) (json.RawMessage, error) {
+	h.Get = func(_ context.Context, model, name string) (any, error) {
 		if v, ok := r.c.Fixtures.Get[model+"/"+name]; ok {
 			return v, nil
 		}
 		return nil, fmt.Errorf("%s %q not found", model, name)
 	}
-	h.FindRaw = func(model, filter string, limit int) (json.RawMessage, error) {
+	h.Find = func(_ context.Context, model, filter string, limit int) (any, error) {
 		rows, ok := r.c.Fixtures.Find[model+"|"+filter]
 		if !ok {
 			return nil, fmt.Errorf("no fixture for find %s %q", model, filter)
@@ -130,7 +130,8 @@ func (r rawHost) host() Host {
 		if limit > 0 && limit < len(rows) {
 			rows = rows[:limit]
 		}
-		return json.Marshal(rows)
+		b, err := json.Marshal(rows)
+		return json.RawMessage(b), err
 	}
 	return h
 }

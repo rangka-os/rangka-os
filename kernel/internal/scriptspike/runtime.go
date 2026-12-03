@@ -5,10 +5,18 @@
 // WASI import is a local stub. The real imports are env.rk_host_call/rk_host_take, which
 // carry rk.get/find/log, and env.rk_interrupt, which quickjs-ng's interrupt handler polls.
 //
-// The CPU limit counts script time only (0108 A2): time inside rk.* host calls is
-// subtracted. wazero runs with WithCloseOnContextDone(false), so the interrupt handler is
-// the only cut inside script code; it also ends the run once the request ctx is done.
-// Host calls receive the request ctx, which is how a run stuck in one is cut.
+// The CPU limit counts script time only (0108 A2): time inside the rk.* host functions
+// themselves is subtracted; the Go glue around them (decoding arguments, encoding replies)
+// counts as script time. Two cuts stop a run:
+//   - the interrupt handler (env.rk_interrupt, plus rk-hooks.patch for native work) ends it
+//     at the budget, or once the request ctx is done, with a clean uncatchable error;
+//   - the hard backstop: wazero runs with WithCloseOnContextDone(true), and the call's ctx
+//     is cancelled at the earlier of budget + Grace of script time and the request
+//     deadline, so a built-in that never reaches the handler is still stopped.
+//
+// After rk_run, a run past its deadline or its budget + Grace never returns success.
+// Host calls receive the request ctx, which is how a run stuck in one is cut. At most
+// Options.MaxInFlight runs are inside the engine per Runtime (A4).
 package scriptspike
 
 import (
@@ -18,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,9 +42,27 @@ import (
 var qjsWasm []byte
 
 var (
-	ErrCPULimit    = errors.New("script_limit cpu")
-	ErrMemoryLimit = errors.New("script_limit memory")
+	ErrCPULimit     = errors.New("script_limit cpu")
+	ErrMemoryLimit  = errors.New("script_limit memory")
+	ErrCallLimit    = errors.New("script_limit calls")   // more rk.* calls than Limits.Calls
+	ErrPayloadLimit = errors.New("script_limit payload") // an rk.* argument or reply over its cap
+	ErrSourceLimit  = errors.New("script_limit source")  // source over MaxSourceBytes
+	ErrInternal     = errors.New("script_internal")      // the engine failed without an error to report
 )
+
+// Caps proposed for 0108 §5 (it gives none for these).
+const (
+	DefaultCPU         = 200 * time.Millisecond
+	DefaultCalls       = 50        // §5 before_save/validate
+	MaxSourceBytes     = 256 << 10 // per script file
+	MaxCallArgBytes    = 64 << 10  // JSON of one rk.* call's arguments
+	MaxReplyBytes      = 1 << 20   // JSON of one rk.* reply (the api response and connector cap)
+	maxErrorReplyBytes = 1 << 10   // a host error message is cut to this
+)
+
+// Grace is how far past the CPU budget the hard backstop cuts. The handler normally cuts
+// at the budget; the backstop is for native work that never reaches it.
+const Grace = 20 * time.Millisecond
 
 // ScriptError is a script that threw or failed to parse.
 type ScriptError struct {
@@ -51,38 +78,36 @@ func (e *ScriptError) Error() string {
 }
 
 type Limits struct {
-	CPU      time.Duration // script time; host-call time is not counted
-	MemoryMB int
+	CPU      time.Duration // script time; time inside host functions is not counted. 0 = DefaultCPU
+	MemoryMB int           // 0 = 16
+	Calls    int           // rk.* calls per run, rk.log and console.log included. 0 = DefaultCalls
 }
 
-// Host is what a script can reach. Now is the request time that Date.now() sees; zero
-// means the wall clock at the start of Call. Seed seeds Math.random; zero means Now in
-// nanoseconds, so a run with the same Now replays.
+// Host is what a script can reach. Every function takes the request ctx first and must
+// return when it is done: a host function that ignores ctx holds the run past its
+// deadline (A2). A reply is any JSON-encodable value; a json.RawMessage is copied into the
+// script verbatim (key order kept), which the parity corpus uses.
+//
+// Now is the request time that Date.now() sees; zero means the wall clock at the start of
+// Call. Seed seeds Math.random; zero means Now in nanoseconds, so a run with the same Now
+// replays.
 type Host struct {
-	Get  func(model, name string) (map[string]any, error)
-	Find func(model, filter string, limit int) ([]map[string]any, error)
-	Log  func(string)
+	Get  func(ctx context.Context, model, name string) (any, error)
+	Find func(ctx context.Context, model, filter string, limit int) (any, error)
+	Log  func(ctx context.Context, line string)
 	Now  time.Time
 	Seed uint64
-	// GetCtx and FindCtx are the context-aware forms and win over Get and Find. ctx is
-	// the request context: a host call that selects on ctx.Done() returns as soon as the
-	// request deadline passes. A host call that ignores ctx cannot be interrupted.
-	GetCtx  func(ctx context.Context, model, name string) (map[string]any, error)
-	FindCtx func(ctx context.Context, model, filter string, limit int) ([]map[string]any, error)
-	// GetRaw and FindRaw return ready-made JSON, copied into the script verbatim (key
-	// order kept). They win over every other form. The parity corpus uses them.
-	GetRaw  func(model, name string) (json.RawMessage, error)
-	FindRaw func(model, filter string, limit int) (json.RawMessage, error)
 }
 
 // Runtime holds one wazero runtime and compiled module per memory limit. wazero sets the
 // page limit on the runtime, not the instance, and there are only a few kernel limits
 // (16, 32, 64 MB), so each gets its own.
 type Runtime struct {
-	cache    wazero.CompilationCache
-	backstop bool
-	mu       sync.Mutex
-	engines  map[int]*engine
+	cache       wazero.CompilationCache
+	handlerOnly bool
+	slots       chan struct{} // A4: one token per run inside the engine
+	mu          sync.Mutex
+	engines     map[int]*engine
 }
 
 type engine struct {
@@ -93,19 +118,27 @@ type engine struct {
 
 const defaultMemoryMB = 16
 
-// Options are spike knobs for the benchmarks. The zero value is the production shape.
+// Options are spike knobs. The zero value is the production shape.
 type Options struct {
 	CacheDir string // file-backed wazero compilation cache; "" = in memory
-	// Backstop turns wazero's own context check back on (WithCloseOnContextDone(true)) as
-	// a hard stop behind the interrupt handler: a watchdog cancels the run once script
-	// time passes the budget plus BackstopGrace. It catches native loops inside the
-	// engine that never reach the handler, at the cost of wazero's per-function and
-	// per-loop checks.
-	Backstop bool
+	// MaxInFlight bounds the runs inside the engine at once (A4). 0 = DefaultMaxInFlight.
+	// A run waits for a slot before its instance is made and its CPU clock starts; the
+	// wait counts against the request deadline only, and gives up when ctx is done.
+	MaxInFlight int
+	// handlerOnly (tests only) drops the hard backstop: WithCloseOnContextDone(false) and
+	// no watchdog, so the interrupt handler is the only cut. It is kept to measure what
+	// the backstop costs and to exercise the post-run check.
+	handlerOnly bool
 }
 
-// BackstopGrace is how far past the CPU budget the backstop cuts.
-const BackstopGrace = 20 * time.Millisecond
+// DefaultMaxInFlight is GOMAXPROCS - 1 (at least 1): script runs never take every core,
+// so the rest of the process (HTTP, Postgres, GC) keeps one.
+func DefaultMaxInFlight() int {
+	if n := runtime.GOMAXPROCS(0) - 1; n > 1 {
+		return n
+	}
+	return 1
+}
 
 func NewRuntime(ctx context.Context) (*Runtime, error) {
 	return NewRuntimeWithOptions(ctx, Options{})
@@ -120,7 +153,11 @@ func NewRuntimeWithOptions(ctx context.Context, o Options) (*Runtime, error) {
 		}
 		cache = c
 	}
-	r := &Runtime{cache: cache, backstop: o.Backstop, engines: map[int]*engine{}}
+	n := o.MaxInFlight
+	if n <= 0 {
+		n = DefaultMaxInFlight()
+	}
+	r := &Runtime{cache: cache, handlerOnly: o.handlerOnly, slots: make(chan struct{}, n), engines: map[int]*engine{}}
 	if _, err := r.engine(ctx, defaultMemoryMB); err != nil {
 		return nil, err
 	}
@@ -147,7 +184,7 @@ func (r *Runtime) engine(ctx context.Context, mb int) (*engine, error) {
 	pages := uint32(mb) * 16 // 64 KiB pages
 	cfg := wazero.NewRuntimeConfig().
 		WithCompilationCache(r.cache).
-		WithCloseOnContextDone(r.backstop).
+		WithCloseOnContextDone(!r.handlerOnly).
 		WithMemoryLimitPages(pages)
 	wrt := wazero.NewRuntimeWithConfig(ctx, cfg)
 	compiled, err := wrt.CompileModule(ctx, qjsWasm)
@@ -242,11 +279,13 @@ type callState struct {
 	req   context.Context // the request context; host calls get it
 
 	budget   time.Duration
+	maxCalls int
+	calls    int
 	start    time.Time    // zero until the script clock starts
-	hostNs   atomic.Int64 // time inside rk.* host calls, subtracted from script time
-	inHost   atomic.Bool  // inside a host call (read by the backstop watchdog)
-	cut      error        // why rk_interrupt ended the run
-	backstop atomic.Bool  // the backstop watchdog cancelled the run
+	hostNs   atomic.Int64 // time inside host functions, subtracted from script time
+	inHost   atomic.Bool  // inside a host function (read by the watchdog)
+	cut      error        // why the run is ending; rk_interrupt returns 1 once it is set
+	backstop atomic.Bool  // the watchdog cancelled the run
 	reply    []byte       // pending host reply, taken by rk_host_take
 	polls    int
 }
@@ -264,6 +303,10 @@ func rkInterrupt(ctx context.Context, m api.Module, s []uint64) {
 	st := stateOf(ctx)
 	st.polls++
 	s[0] = 0
+	if st.cut != nil { // a host call hit a cap; the glue polls right after it
+		s[0] = 1
+		return
+	}
 	if st.start.IsZero() {
 		return
 	}
@@ -283,47 +326,76 @@ const (
 )
 
 // rkHostCall(op, ptr, len) runs one rk.* call. The reply waits in callState until the
-// glue has allocated room for it and calls rk_host_take.
+// glue has allocated room for it and calls rk_host_take. Only the host function itself is
+// timed as host time; decoding the arguments and encoding the reply count as script time.
+// A cap (call count, argument or reply size) sets st.cut, and the glue's poll right after
+// the call ends the run uncatchably.
 func rkHostCall(ctx context.Context, m api.Module, s []uint64) {
 	st := stateOf(ctx)
-	t0 := time.Now()
-	st.inHost.Store(true)
-	defer func() {
-		st.hostNs.Add(int64(time.Since(t0)))
-		st.inHost.Store(false)
-	}()
 	op, p, n := uint32(s[0]), uint32(s[1]), uint32(s[2])
-	reply := func(v []byte, err error) {
-		if err != nil {
-			st.reply = []byte(err.Error())
-			s[0] = uint64(uint32(-int32(len(st.reply))))
+	fail := func(err error) {
+		msg := err.Error()
+		if len(msg) > maxErrorReplyBytes {
+			msg = strings.ToValidUTF8(msg[:maxErrorReplyBytes], "")
+		}
+		st.reply = []byte(msg)
+		s[0] = uint64(uint32(-int32(len(st.reply))))
+	}
+	limit := func(err error) {
+		st.cut = err
+		fail(err)
+	}
+	ok := func(v any) {
+		var b []byte
+		switch x := v.(type) {
+		case nil:
+			b = []byte("null")
+		case json.RawMessage:
+			b = x
+			if len(b) == 0 {
+				b = []byte("null")
+			}
+		default:
+			var err error
+			if b, err = json.Marshal(v); err != nil {
+				fail(err)
+				return
+			}
+		}
+		if len(b) > MaxReplyBytes {
+			limit(ErrPayloadLimit)
 			return
 		}
-		st.reply = v
-		s[0] = uint64(uint32(len(v)))
+		st.reply = b
+		s[0] = uint64(uint32(len(b)))
 	}
-	encode := func(v any, err error) {
-		if err != nil {
-			reply(nil, err)
-			return
-		}
-		b, err := json.Marshal(v)
-		reply(b, err)
+	host := func(f func()) {
+		t0 := time.Now()
+		st.inHost.Store(true)
+		defer func() {
+			st.hostNs.Add(int64(time.Since(t0)))
+			st.inHost.Store(false)
+		}()
+		f()
 	}
-	raw := func(v json.RawMessage, err error) {
-		if err == nil && v == nil {
-			v = json.RawMessage("null")
-		}
-		reply(v, err)
+
+	st.calls++
+	if st.calls > st.maxCalls {
+		limit(ErrCallLimit)
+		return
 	}
-	payload, ok := m.Memory().Read(p, n)
-	if !ok {
-		reply(nil, errors.New("bad host call"))
+	if n > MaxCallArgBytes {
+		limit(ErrPayloadLimit)
+		return
+	}
+	payload, okRead := m.Memory().Read(p, n)
+	if !okRead {
+		fail(errors.New("bad host call"))
 		return
 	}
 	var args []any
 	if err := json.Unmarshal(payload, &args); err != nil {
-		reply(nil, fmt.Errorf("bad host call payload: %w", err))
+		fail(fmt.Errorf("bad host call payload: %w", err))
 		return
 	}
 	str := func(i int) string {
@@ -335,43 +407,40 @@ func rkHostCall(ctx context.Context, m api.Module, s []uint64) {
 		return ""
 	}
 	h := st.host
+	var v any
+	var err error
 	switch op {
 	case opGet:
-		switch {
-		case h.GetRaw != nil:
-			raw(h.GetRaw(str(0), str(1)))
-		case h.GetCtx != nil:
-			encode(h.GetCtx(st.req, str(0), str(1)))
-		case h.Get != nil:
-			encode(h.Get(str(0), str(1)))
-		default:
-			reply(nil, errors.New("rk.get is not available"))
+		if h.Get == nil {
+			fail(errors.New("rk.get is not available"))
+			return
 		}
+		host(func() { v, err = h.Get(st.req, str(0), str(1)) })
 	case opFind:
-		limit := 0
+		if h.Find == nil {
+			fail(errors.New("rk.find is not available"))
+			return
+		}
+		rows := 0
 		if len(args) > 2 {
 			if f, ok := args[2].(float64); ok {
-				limit = int(f)
+				rows = int(f)
 			}
 		}
-		switch {
-		case h.FindRaw != nil:
-			raw(h.FindRaw(str(0), str(1), limit))
-		case h.FindCtx != nil:
-			encode(h.FindCtx(st.req, str(0), str(1), limit))
-		case h.Find != nil:
-			encode(h.Find(str(0), str(1), limit))
-		default:
-			reply(nil, errors.New("rk.find is not available"))
-		}
+		host(func() { v, err = h.Find(st.req, str(0), str(1), rows) })
 	case opLog:
 		if h.Log != nil {
-			h.Log(str(0))
+			host(func() { h.Log(st.req, str(0)) })
 		}
-		reply([]byte("null"), nil)
 	default:
-		reply(nil, fmt.Errorf("unknown host call %d", op))
+		fail(fmt.Errorf("unknown host call %d", op))
+		return
 	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	ok(v)
 }
 
 func rkHostTake(ctx context.Context, m api.Module, s []uint64) {
@@ -389,6 +458,7 @@ const (
 	rkThrew       = 2
 	rkInterrupted = 3
 	rkOOM         = 4
+	rkInternal    = 5
 )
 
 const scriptFile = "script.js"
@@ -400,13 +470,15 @@ var (
 
 // instance is one fresh module instance for one Call.
 type instance struct {
-	mod      api.Module
-	outp     uint32 // address of rk_out in linear memory
-	backstop bool
+	mod         api.Module
+	outp        uint32 // address of rk_out in linear memory
+	handlerOnly bool
 }
 
-// watchdog cancels the run once script time passes the budget plus BackstopGrace,
-// checking again whenever it wakes early or the run is inside a host call.
+// watchdog cancels the run's ctx once script time passes the budget plus Grace, checking
+// again whenever it wakes early or the run is inside a host function. The run's ctx is
+// derived from the request ctx, so the request deadline cancels it too: the backstop fires
+// at whichever comes first.
 func watchdog(st *callState, cancel context.CancelFunc) (stop func()) {
 	var mu sync.Mutex
 	var t *time.Timer
@@ -418,7 +490,7 @@ func watchdog(st *callState, cancel context.CancelFunc) (stop func()) {
 		if stopped {
 			return
 		}
-		left := st.budget + BackstopGrace - st.scriptTime()
+		left := st.budget + Grace - st.scriptTime()
 		if left <= 0 && !st.inHost.Load() {
 			st.backstop.Store(true)
 			cancel()
@@ -430,7 +502,7 @@ func watchdog(st *callState, cancel context.CancelFunc) (stop func()) {
 		t = time.AfterFunc(left, check)
 	}
 	mu.Lock()
-	t = time.AfterFunc(st.budget+BackstopGrace, check)
+	t = time.AfterFunc(st.budget+Grace, check)
 	mu.Unlock()
 	return func() {
 		mu.Lock()
@@ -512,6 +584,9 @@ func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, 
 	if !identRe.MatchString(fn) {
 		return nil, fmt.Errorf("bad function name %q", fn)
 	}
+	if len(src) > MaxSourceBytes {
+		return nil, ErrSourceLimit
+	}
 	if strings.IndexByte(src, 0) >= 0 {
 		return nil, &ScriptError{Message: "source contains a NUL byte"}
 	}
@@ -527,12 +602,27 @@ func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, 
 	if err != nil {
 		return nil, err
 	}
+	// A4: wait for a slot. The slot is held until the instance is closed, and the wasm
+	// call is synchronous on this goroutine, so it is never released while engine code
+	// still runs.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case r.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.slots }()
 	st, sctx := newState(ctx, h)
 	in, err := newInstance(sctx, e, st)
 	if err != nil {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
 		return nil, err
 	}
-	in.backstop = r.backstop
+	in.handlerOnly = r.handlerOnly
 	defer func() {
 		if debugAfterCall != nil {
 			used, _ := callExport(context.Background(), in.mod, "rk_malloc_size")
@@ -544,9 +634,13 @@ func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, 
 	}()
 	cpu := l.CPU
 	if cpu <= 0 {
-		cpu = 200 * time.Millisecond
+		cpu = DefaultCPU
 	}
 	st.budget = cpu
+	st.maxCalls = l.Calls
+	if st.maxCalls <= 0 {
+		st.maxCalls = DefaultCalls
+	}
 	return in.run(sctx, st, src, fn, argJSON)
 }
 
@@ -568,10 +662,13 @@ func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJ
 		return nil, errors.New("write out of range")
 	}
 	if st.budget == 0 {
-		st.budget = 200 * time.Millisecond
+		st.budget = DefaultCPU
+	}
+	if st.maxCalls == 0 {
+		st.maxCalls = DefaultCalls
 	}
 	st.start = time.Now()
-	if in.backstop {
+	if !in.handlerOnly {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		stop := watchdog(st, cancel)
@@ -579,22 +676,36 @@ func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJ
 	}
 	status, err := callExport(ctx, in.mod, "rk_run", p, uint64(len(src)), uint64(len(fn)), uint64(len(argJSON)))
 	if err != nil {
-		if st.backstop.Load() && st.req.Err() == nil {
-			return nil, ErrCPULimit
-		}
-		// A trap. With the stack-first layout and the JS stack limit this is not expected
+		// The backstop closed the module (the request ended, or the watchdog fired), or a
+		// trap. With the stack-first layout and the JS stack limit a trap is not expected
 		// from script code; the instance is discarded either way.
+		if e := st.req.Err(); e != nil {
+			return nil, e
+		}
 		if st.cut != nil {
 			return nil, st.cut
 		}
-		if e := st.req.Err(); e != nil {
-			return nil, e
+		if st.backstop.Load() {
+			return nil, ErrCPULimit
 		}
 		msg := err.Error()
 		if i := strings.IndexByte(msg, '\n'); i > 0 {
 			msg = msg[:i]
 		}
 		return nil, &ScriptError{Message: "script aborted: " + msg}
+	}
+	// C2: a result that comes back after the request ended, after a cap, or past the
+	// budget + Grace is not a success. A slow built-in can finish between two polls.
+	if status == rkOK || status == rkUndefined {
+		if e := st.req.Err(); e != nil {
+			return nil, e
+		}
+		if st.cut != nil {
+			return nil, st.cut
+		}
+		if st.scriptTime() > st.budget+Grace {
+			return nil, ErrCPULimit
+		}
 	}
 	switch status {
 	case rkOK:
@@ -609,6 +720,8 @@ func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJ
 		return nil, errors.New("rk_run: interrupted without a recorded cause")
 	case rkOOM:
 		return nil, ErrMemoryLimit
+	case rkInternal:
+		return nil, fmt.Errorf("%w: the engine failed without an exception", ErrInternal)
 	case rkThrew:
 		// A host call cut by the request ctx throws inside the script; report the ctx.
 		if e := st.req.Err(); e != nil {

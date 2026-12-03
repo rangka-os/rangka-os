@@ -273,5 +273,54 @@
    "message": "mine",
    "line": 1
   }
+ },
+ {
+  "id": "depth-plain",
+  "ok": true,
+  "result": "[\"RangeError\",817]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-60-locals",
+  "ok": true,
+  "result": "[\"RangeError\",326]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-map",
+  "ok": true,
+  "result": "[\"RangeError\",255]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-sort",
+  "ok": true,
+  "result": "[\"RangeError\",158]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-foreach",
+  "ok": true,
+  "result": "[\"RangeError\",255]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-reduce",
+  "ok": true,
+  "result": "[\"RangeError\",247]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-json-reviver",
+  "ok": true,
+  "result": "[\"RangeError\",232]",
+  "logs": [],
+  "error": null
  }
 ]

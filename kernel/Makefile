@@ -17,7 +17,7 @@ RANGKA_AI_DIR ?= $(WS)/rangka-ai
 AI_PORT ?= 8787
 MODULE  ?=
 
-.PHONY: build test test-unit vet validate compare-python run-demo sync-schemas proto-expected rename-module clean
+.PHONY: build test test-unit vet validate compare-python run-demo sync-schemas proto-expected rename-module check-rkqjs clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/rangka
@@ -141,6 +141,11 @@ rename-module:
 	@test -n "$(MODULE)" || (echo "usage: make rename-module MODULE=github.com/<org>/rangka-os/kernel"; exit 1)
 	@OLD=$$($(GO) list -m); $(GO) mod edit -module $(MODULE); \
 	grep -rl "$$OLD" --include='*.go' . | xargs sed -i "s#$$OLD#$(MODULE)#g"; echo "renamed $$OLD → $(MODULE)"
+
+# 0108 A1: rebuild rkqjs.wasm from its pins (downloads wasi-sdk-34 and quickjs-ng v0.18.0 into a temp dir)
+# and fail unless the sha256 matches the committed file. RKQJS_WORK=<dir> reuses a work dir.
+check-rkqjs:
+	internal/scriptspike/qjsbuild/build.sh --check $(RKQJS_WORK)
 
 clean:
 	rm -rf bin

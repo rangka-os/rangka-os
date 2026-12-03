@@ -1,6 +1,9 @@
 ../modules/jual/portal/batas_harian.rk:9:12  error  schema  daily_max  0 is less than the minimum of 1
 ../modules/jual/portal/bentrok.rk:10:8  error  portal_slot_conflict  guest  "guest" and "visitor.name" both name the visitor; keep one
 ../modules/jual/portal/dokumen_isian.rk:7:5  error  portal_field_type  fields/0  fields of a document page are field names
+../modules/jual/portal/intake_berlebih.rk:11:11  error  portal_slot_unused  requests  "requests" is not a slot of intake pages
+../modules/jual/portal/intake_berlebih.rk:9:13  error  portal_slot_unused  fulfilment  "fulfilment" is not a slot of intake pages
+../modules/jual/portal/intake_berlebih.rk:10:10  error  portal_slot_unused  receipt  "receipt" is not a slot of intake pages
 ../modules/jual/portal/isi_awal.rk:8:11  error  portal_prefill_field  prefill/0  "subjek" is not one of the page's fields
 ../modules/jual/portal/isian_teks.rk:6:10  error  portal_field_type  fields/0  fields of an intake page are {field, required}
 ../modules/jual/portal/jangkar_kosong.rk:6:9  error  portal_slot_missing  anchor  intake pages need "anchor.model"
@@ -10,11 +13,13 @@
 ../modules/jual/portal/pakai_menu.rk:6:7  error  portal_slot_unused  menu  "menu" is not a slot of intake pages
 ../modules/jual/portal/pakai_pengunjung.rk:7:3  error  portal_slot_unused  visitor  "visitor" is not a slot of document pages
 ../modules/jual/portal/pakai_session.rk:12:10  error  portal_slot_unused  session  "session" is not a slot of catalogue pages
+../modules/jual/portal/pengiriman_tak_dikenal.rk:13:10  error  portal_unknown_field  fulfilment/field  "tidak_ada" is not a field of pesanan_web
+../modules/jual/portal/pengiriman_tak_dikenal.rk:15:20  error  portal_unknown_field  fulfilment/address/field  "tidak_ada" is not a field of pesanan_web
 ../modules/jual/portal/salah_jenis.rk:6:63  error  portal_field_type  menu/description  menu/description "harga" must be a text field, not currency
 ../modules/jual/portal/salah_jenis.rk:12:10  error  portal_field_type  visitor/email  visitor/email "subtotal" must be a text or phone field, not currency
 ../modules/jual/portal/salah_jenis.rk:14:10  error  portal_field_type  fulfilment/field  fulfilment/field "catatan" must be a select field, not data
 ../modules/jual/portal/salah_jenis.rk:16:20  error  portal_field_type  fulfilment/address/field  fulfilment/address/field "subtotal" must be a text field, not currency
-../modules/jual/portal/salah_jenis_isian.rk:7:13  error  portal_field_type  fields/0/field  fields/0/field "cabang" must be a data, text, select, date, int, float, currency, check or phone field, not link
+../modules/jual/portal/salah_jenis_isian.rk:7:13  error  portal_field_type  fields/0/field  fields/0/field "cabang" must be a field a visitor can fill: not a link, table, attachment, image, signature, geo, dynamic link or JSON field, not link
 ../modules/jual/portal/salah_jenis_isian.rk:8:13  error  portal_field_type  fields/1/field  "baris" is a table field; a portal page does not show table fields
 ../modules/jual/portal/salah_pilihan.rk:15:35  error  portal_unknown_field  fulfilment/address/when  "kurir" is not one of fulfilment.values
 ../modules/jual/portal/tak_dikenal.rk:6:63  error  portal_unknown_field  menu/description  "tidak_ada" is not a field of barang
@@ -27,4 +32,4 @@
 ../modules/jual/portal/tanpa_telepon.rk:10:3  error  portal_visitor_contact  visitor  catalogue pages need a required visitor.phone: an order is fulfilled away from the counter
 ../modules/jual/portal/tanpa_terima.rk:1:1  error  portal_slot_missing  (root)  intake pages need "thanks"
 
-28 error(s), 0 warning(s)
+33 error(s), 0 warning(s)

@@ -3004,7 +3004,7 @@ PORTAL_TEXT = {"data", "text", "small_text"}
 PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
 PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone"}
-PORTAL_INTAKE_TYPES = PORTAL_TEXT | {"select", "date", "int", "float", "currency", "check", "phone"}
+PORTAL_INTAKE_REFUSED = {"link"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
 
 
 def load_portals(rep, portals, app, root):
@@ -3274,8 +3274,8 @@ def check_intake(rep, p, raw, m, allmodels):
         if isinstance(x.get("field"), str):
             names.add(x["field"])
         f = portal_field(rep, p, f"fields/{i}/field", m, x.get("field"))
-        if f is not None and ftype(f) not in PORTAL_INTAKE_TYPES and ftype(f) not in PORTAL_REFUSED:
-            type_err(f"fields/{i}/field", f["name"], "a data, text, select, date, int, float, currency, check or phone field", ftype(f))
+        if f is not None and ftype(f) in PORTAL_INTAKE_REFUSED:
+            type_err(f"fields/{i}/field", f["name"], "a field a visitor can fill: not a link, table, attachment, image, signature, geo, dynamic link or JSON field", ftype(f))
     for i, x in enumerate(raw.get("prefill") if isinstance(raw.get("prefill"), list) else []):
         if isinstance(x, str) and x not in names:
             rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')

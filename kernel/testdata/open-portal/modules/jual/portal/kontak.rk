@@ -10,6 +10,8 @@ fields:
   - {field: subjek, required: true}
   - {field: pesan, required: true}
   - {field: anggaran}
+  - {field: jadwal}
+  - {field: skor}
 prefill: [subjek]
 intro: {id: Tulis pesan Anda.}
 thanks: {id: "Terima kasih, kami hubungi Anda."}

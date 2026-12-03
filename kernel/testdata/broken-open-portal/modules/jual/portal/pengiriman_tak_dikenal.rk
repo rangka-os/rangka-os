@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# fulfilment.field and fulfilment.address.field that are not fields
+type: catalogue
+model: pesanan_web
+label: {id: Pengiriman tak dikenal}
+menu: {model: barang, title: nama, price: harga}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}
+visitor:
+  name: {field: nama_pelanggan, required: true}
+  phone: {field: hp, required: true}
+fulfilment:
+  field: tidak_ada
+  values: [ambil]
+  address: {field: tidak_ada}

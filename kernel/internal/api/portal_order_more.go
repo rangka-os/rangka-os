@@ -539,7 +539,7 @@ func (s *Server) portalSession(ctx context.Context, hit *portalHit) any {
 // portalIdemOpts shapes portalIdempotent for one kind of guest write.
 type portalIdemOpts struct {
 	Max   int64                                                         // body cap; over it: 413 portal_body_too_large on an open link, else 400 bad_body
-	Scope string                                                        // the idempotency actor: hit.actor.ID, or actor+"|"+addr on open links
+	Scope string                                                        // the idempotency actor: hit.actor.ID, or portalIdemScope on open links
 	Keep  func(body []byte) []byte                                      // what is stored for a 2xx; nil = the answer as sent
 	Again func(w http.ResponseWriter, ctx context.Context, kept []byte) // a "done" replay; nil = write kept as is
 	// Own and Replay serve a stale "committed" claim: Own says whether the record the claim made is this visitor's
@@ -591,7 +591,7 @@ func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *p
 		scope = hit.actor.ID
 	}
 	s.pruneIdempotency()
-	sum := sha256.Sum256([]byte(r.Method + " " + r.URL.Path + "\n" + string(canonicalBody(body, body))))
+	sum := sha256.Sum256([]byte(r.Method + " " + r.URL.Path + "\n" + string(portalIdemBody(body))))
 	hash := hex.EncodeToString(sum[:])
 	ctx := pg.WithOrg(r.Context(), hit.org)
 	it, err := store.ClaimIdempotency(ctx, s.DB, hit.org, scope, key, hash)
@@ -619,6 +619,23 @@ func (s *Server) portalIdempotent(w http.ResponseWriter, r *http.Request, hit *p
 		s.logf("portal: idempotency release %s: %v", hit.id, err)
 	}
 	cw.flush(w)
+}
+
+// portalIdemBody is the body as the idempotency hash reads it: canonicalBody without the form token and the honeypot,
+// so a resend after the page refetched its form token is the same write, not idempotency_conflict.
+func portalIdemBody(body []byte) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) == nil && m != nil {
+		_, hasForm := m["form"]
+		_, hasWebsite := m["website"]
+		if hasForm || hasWebsite {
+			delete(m, "form")
+			delete(m, "website")
+			trimmed, _ := json.Marshal(m)
+			return canonicalBody(trimmed, trimmed)
+		}
+	}
+	return canonicalBody(body, body)
 }
 
 // portalNamesBy are the names of the newest records of m whose field equals value, at most limit (store.FindBy reads

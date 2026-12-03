@@ -103,12 +103,17 @@ func (s *Server) portalIntakeSubmit(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, http.StatusTooManyRequests, &ratelimit.Refused{RetryAfter: retry}, nil)
 		return
 	}
+	scope, err := s.portalIdemScope(r.Context(), hit)
+	if err != nil {
+		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("open page %s: idempotency scope: %w", hit.page.Name, err), nil)
+		return
+	}
 	thanks := func(w http.ResponseWriter) {
 		writeJSON(w, http.StatusCreated, map[string]any{"thanks": hit.page.Thanks.Text()})
 	}
 	opts := portalIdemOpts{
 		Max:   portalIntakeBodyMax,
-		Scope: hit.actor.ID + "|" + hit.addr,
+		Scope: scope,
 		Own:   func(rec store.Record) bool { return rec["created_by"] == hit.actor.ID },
 		Replay: func(w http.ResponseWriter, _ context.Context, _ store.Record) {
 			thanks(w)

@@ -210,6 +210,24 @@ func TestPortalIntakeBody(t *testing.T) {
 	if n := len(e.prospek()); n != 1 {
 		t.Fatalf("records = %d, want 1", n)
 	}
+	// a resend after the page refetched its form token is the same write: the form token is not part of it
+	was := body["form"]
+	body["form"] = e.kontakFormAt(addr, base.Add(time.Second))
+	if body["form"] == was {
+		t.Fatal("form token did not change")
+	}
+	refreshed := c.must(201, "POST", "/p/kopi-senja/kontak/submit", body)
+	if string(refreshed.Body) != string(first.Body) || refreshed.Header.Get("Idempotency-Replayed") != "true" || len(e.prospek()) != 1 {
+		t.Fatalf("resend with a new form token = %s", refreshed.Body)
+	}
+	// the claim is kept under a hash of the address, never the address
+	res, err := e.s.DB.Query(context.Background(), `select actor from rk_idempotency where key = 'k-1'`)
+	if err != nil || len(res.Rows) != 1 {
+		t.Fatalf("idempotency rows = %v, %v", res.Rows, err)
+	}
+	if actor := fmt.Sprint(res.Rows[0][0]); strings.Contains(actor, addr) || !regexp.MustCompile(`^portal:open:pl_[^|]+\|[0-9a-f]{16}$`).MatchString(actor) {
+		t.Fatalf("idempotency actor = %q", actor)
+	}
 	// another body under the key is refused
 	body["fields"] = map[string]any{"subjek": "harga", "pesan": "b"}
 	c.must(409, "POST", "/p/kopi-senja/kontak/submit", body)

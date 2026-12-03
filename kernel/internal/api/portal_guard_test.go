@@ -366,3 +366,17 @@ func TestPortalOpenAudit(t *testing.T) {
 		t.Fatalf("audit = %v", row)
 	}
 }
+
+func TestPortalIdemBody(t *testing.T) {
+	a := portalIdemBody([]byte(`{"lines":[{"item":"x","qty":1}],"form":"t1","website":""}`))
+	b := portalIdemBody([]byte(`{"form":"t2","lines":[{"item":"x","qty":1}]}`))
+	if string(a) != string(b) || string(a) != `{"lines":[{"item":"x","qty":1}]}` {
+		t.Fatalf("open bodies = %s, %s", a, b)
+	}
+	// a token link's body (no form, no honeypot) hashes exactly as canonicalBody reads it
+	for _, in := range []string{`{"guest":"Budi","lines":[]}`, ``, `not json`} {
+		if got, want := portalIdemBody([]byte(in)), canonicalBody([]byte(in), []byte(in)); string(got) != string(want) {
+			t.Errorf("%q = %s, want %s", in, got, want)
+		}
+	}
+}

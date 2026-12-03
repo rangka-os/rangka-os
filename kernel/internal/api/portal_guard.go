@@ -133,6 +133,17 @@ func portalAddrHash(key []byte, day, addr string) string {
 	return hex.EncodeToString(m.Sum(nil))[:16]
 }
 
+// portalIdemScope is the idempotency actor of a create on an open link: the open actor and the address as a hash
+// (salted with the portal form key and the fixed word "idem", so it does not change with the day and replays keep
+// matching), never the address itself (rk_idempotency.actor is kept for a day).
+func (s *Server) portalIdemScope(ctx context.Context, hit *portalHit) (string, error) {
+	key, err := s.portalFormKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	return hit.actor.ID + "|" + portalAddrHash(key, "idem", hit.addr), nil
+}
+
 // portalOpenBucket takes a token of key under rate from the portal limiter; false means 429 rate_limited (with
 // Retry-After) was written. The create guard uses "poc:"+hit.addr; an open page's estimate uses "poe:"+hit.addr with
 // portalOpenEstimateRate.

@@ -183,13 +183,18 @@ func (s *Server) portalCatalogueOrderHit(w http.ResponseWriter, r *http.Request,
 		s.portalMiss(w, http.StatusTooManyRequests, &ratelimit.Refused{RetryAfter: retry}, nil)
 		return
 	}
+	scope, err := s.portalIdemScope(r.Context(), hit)
+	if err != nil {
+		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("open page %s: idempotency scope: %w", hit.page.Name, err), nil)
+		return
+	}
 	answer := func(w http.ResponseWriter, name, url string) {
 		writeJSON(w, http.StatusCreated, map[string]any{"name": name, "url": url})
 	}
 	receipt := "" // the receipt row the run made ("" for a honeypot)
 	opts := portalIdemOpts{
 		Max:   portalCatalogueBodyMax,
-		Scope: hit.actor.ID + "|" + hit.addr,
+		Scope: scope,
 		Keep: func(b []byte) []byte {
 			var k portalCatalogueKept
 			json.Unmarshal(b, &k)

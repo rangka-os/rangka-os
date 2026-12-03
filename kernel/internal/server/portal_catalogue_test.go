@@ -279,6 +279,15 @@ func TestPortalCatalogueIdempotentReceipt(t *testing.T) {
 	if n := count(`select count(*) from rk_idempotency where response::text like '%/p/%'`); n != 0 {
 		t.Fatalf("idempotency rows with a URL = %d", n)
 	}
+	// the claim is kept under a hash of the address, never the address
+	if n := count(`select count(*) from rk_idempotency where key = 'k-1' and actor ~ '^portal:open:pl_[^|]+[|][0-9a-f]{16}$' and strpos(actor, $1) = 0`, addr); n != 1 {
+		t.Fatalf("idempotency actor with a hashed address = %d, want 1", n)
+	}
+	// a resend after the page refetched its form token is the same order, not idempotency_conflict
+	body["form"] = e.formAt(page, addr, base.Add(time.Second))
+	if r := c.must(201, "POST", page+"/order", body); r.JSON["name"] != first["name"] || r.Header.Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("resend with a new form token = %s", r.Body)
+	}
 
 	// a claim that committed but never stored its answer: the resend answers the order with a working receipt
 	c.hdr.Set("Idempotency-Key", "k-stale")

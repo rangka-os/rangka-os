@@ -91,3 +91,20 @@ test("pick chooses the page script from the data", () => {
   assert.strictEqual(O.pick({ page: { type: "order_page" } }), "");
   assert.strictEqual(O.pick({}), "");
 });
+
+test("keepKey keeps the key unless the refusal is final", () => {
+  const r = (status, code) => ({ status, json: code ? { error: { code } } : {} });
+  assert.ok(O.keepKey(r(0)));
+  assert.ok(O.keepKey(r(500)));
+  assert.ok(O.keepKey(r(429, "rate_limited")));
+  assert.ok(O.keepKey(r(429, "portal_daily_max")));
+  assert.ok(O.keepKey(r(409, "order_in_progress")));
+  assert.ok(O.keepKey(r(409, "order_unknown")));
+  for (const [s, c] of [[400, "portal_required"], [400, "fulfilment_value"], [409, "order_refused"], [409, "intake_refused"], [409, "idempotency_conflict"], [409, "order_too_many_open"], [404, "x"]]) {
+    assert.ok(!O.keepKey(r(s, c)), s + " " + c);
+  }
+});
+test("refusal words order_in_progress with its wait and 429 with the brief's copy", () => {
+  assert.match(O.refusal({ status: 409, retryAfter: 3, json: { error: { code: "order_in_progress" } } }), /Tunggu 3 detik/);
+  assert.strictEqual(O.refusal({ status: 429, retryAfter: 7, json: { error: { code: "rate_limited" } } }), "Terlalu banyak permintaan. Coba lagi dalam 7 detik.");
+});

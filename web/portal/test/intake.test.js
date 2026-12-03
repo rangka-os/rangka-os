@@ -37,3 +37,20 @@ test("missing names the first empty required field in the kernel's words", () =>
   assert.deepStrictEqual(plain(I.missing(FIELDS, { subjek: "harga", pesan: " " })), { key: "pesan", message: "Isi pesan dulu ya." });
   assert.strictEqual(I.missing(FIELDS, { subjek: "harga", pesan: "x" }), null);
 });
+
+test("number reads Indonesian format", () => {
+  assert.strictEqual(I.number("1.000"), 1000);
+  assert.strictEqual(I.number("1.000,5"), 1000.5);
+  assert.strictEqual(I.number("12,5"), 12.5);
+  assert.strictEqual(I.number("12.5"), 12.5);
+  assert.strictEqual(I.number("3"), 3);
+  assert.strictEqual(I.number("1.000.000"), 1000000);
+  assert.strictEqual(I.number("-2"), -2);
+  assert.strictEqual(I.number("abc"), null);
+  assert.strictEqual(I.number("1,2,3"), null);
+  assert.strictEqual(I.number("1.00"), 1);
+  assert.strictEqual(I.number(""), null);
+  const F = [{ name: "jumlah", type: "int" }];
+  assert.deepStrictEqual(plain(I.body(F, { jumlah: "1.000" }, {})).fields, { jumlah: 1000 });
+  assert.deepStrictEqual(plain(I.body(F, { jumlah: "x1" }, {})).fields, { jumlah: "x1" });
+});

@@ -156,7 +156,7 @@
           var ai = el("textarea"); ai.id = aid; ai.rows = 2; ai.maxLength = (spec.limits && spec.limits.text) || 1000; ai.autocomplete = "street-address";
           var aerr = el("p", "error"); aerr.id = aid + "-err"; aerr.hidden = true;
           ai.setAttribute("aria-describedby", aerr.id);
-          ai.addEventListener("input", function () { aerr.hidden = true; ai.removeAttribute("aria-invalid"); scheduleEstimate(); });
+          ai.addEventListener("input", function () { aerr.hidden = true; ai.removeAttribute("aria-invalid"); });
           add(aw, al, ai, aerr);
           aw.hidden = true;
           f.addrWrap = aw; f.addr = ai; f.addrErr = aerr;
@@ -168,7 +168,6 @@
         var nw = el("div", "field");
         var nl = el("label", "field-label", "Catatan (boleh kosong)"); nl.htmlFor = nid;
         var ni = el("input"); ni.id = nid; ni.type = "text"; ni.autocomplete = "off"; ni.maxLength = (spec.limits && spec.limits.note) || 140;
-        ni.addEventListener("input", function () { scheduleEstimate(); });
         add(nw, nl, ni);
         f.note = ni;
         wrap.appendChild(nw);
@@ -201,23 +200,27 @@
       if (!F || !S.data.fields || !S.data.fields.estimate) return;
       clearTimeout(S.est.timer);
       S.estimate = null;
-      if (!lines().length) { paintEstimate(); return; }
+      var fo = S.data.fulfilment;
+      if (!lines().length || (fo && fo.values && fo.values.length > 1 && !chosen())) { paintEstimate(); return; }
       S.estimate = "loading"; paintEstimate();
       S.est.timer = setTimeout(askEstimate, now ? 150 : 500);
     }
     function askEstimate() {
       if (!lines().length) { S.estimate = null; paintEstimate(); return; }
       var b = body();
-      delete b.visitor;
+      delete b.visitor; delete b.address; delete b.note; // neither changes the price
       var mine = ++S.est.seq;
-      fetch(base + "/estimate", { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+      var retried = false;
+      (function ask() { fetch(base + "/estimate", { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })
-        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { ok: res.ok, json: j }; }); })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { ok: res.ok, status: res.status, json: j, wait: Number(res.headers.get("Retry-After")) }; }); })
         .then(function (r) {
           if (mine !== S.est.seq) return;
+          if (r.status === 429 && !retried && r.wait > 0 && r.wait <= 60) { retried = true; setTimeout(function () { if (mine === S.est.seq) ask(); }, r.wait * 1000); return; }
           S.estimate = r.ok && Array.isArray(r.json.estimate) ? r.json.estimate : "failed";
           paintEstimate();
         }, function () { if (mine === S.est.seq) { S.estimate = "failed"; paintEstimate(); } });
+      })();
     }
     function paintEstimate() {
       if (!F) return;
@@ -267,15 +270,16 @@
       var sec = el("section", "card basket");
       add(sec, add(el("div", "basket-head"), el("h2", null, "Keranjang kamu"), button("link", "Tambah menu", function () { go("menu"); })));
       var idx = RKMenu.menuIndex(S.data);
-      ls.forEach(function (l) {
+      ls.forEach(function (l, li) {
         var m = idx[l.item];
         var row = el("div", "basket-row"), top = el("div", "basket-top"), info = el("div", "menu-info");
         var sub = [RKMenu.lineTitle(S.data, l), l.note].filter(Boolean).join(" · ");
         add(info, el("div", "menu-title", m.title), sub ? el("div", "hint", sub) : null, el("div", "menu-price", money(RKMenu.linePrice(S.data, l))));
         var st = el("div", "stepper");
-        add(st, button("step", "−", function () { l.qty -= 1; if (l.qty <= 0) S.basket.splice(S.basket.indexOf(l), 1); saveBasket(); render(); }, "Kurangi " + m.title),
-          el("span", "qty", l.qty),
-          button("step", "+", function () { l.qty = Math.min(lim.qty || 50, l.qty + 1); saveBasket(); render(); }, "Tambah " + m.title));
+        var dec = button("step", "−", function () { l.qty -= 1; if (l.qty <= 0) S.basket.splice(S.basket.indexOf(l), 1); saveBasket(); render(); }, "Kurangi " + m.title);
+        var inc = button("step", "+", function () { l.qty = Math.min(lim.qty || 50, l.qty + 1); saveBasket(); render(); }, "Tambah " + m.title);
+        dec.setAttribute("data-fk", "dec-" + l.item + "-" + li); inc.setAttribute("data-fk", "inc-" + l.item + "-" + li);
+        add(st, dec, el("span", "qty", l.qty), inc);
         add(top, info, st);
         row.appendChild(top);
         sec.appendChild(row);
@@ -298,6 +302,7 @@
     }
     function render() {
       var y = window.scrollY;
+      var ae = document.activeElement, fk = ae && ae.getAttribute ? ae.getAttribute("data-fk") : null;
       portal.textContent = "";
       portal.appendChild(header());
       if (S.view === "basket" && (lines().length || gone().length)) renderBasket();
@@ -329,6 +334,7 @@
         if (!S.sheet.focused) { S.sheet.focused = true; var first = sh.querySelector("button"); if (first) first.focus(); }
       }
       window.scrollTo(0, y);
+      if (fk) { var again = portal.querySelector('[data-fk="' + fk + '"]') || (fk.indexOf("dec-") === 0 || fk.indexOf("inc-") === 0 ? portal.querySelector("[data-fk]") : null); if (again) again.focus(); }
     }
 
     // ---- send ----
@@ -356,23 +362,23 @@
       S.sending = true; render();
       RKOpen.post(base, "/order", b, { key: S.key, honeypot: F.hp }).then(function (r) {
         S.sending = false;
-        if (r.status === 201 && r.json && r.json.url) {
-          var path = receiptPath(r.json.url);
-          if (path) {
-            RKVisitor.save(org, page, F.visitor.values());
-            receipts.write(remember(receipts.read(), path));
-            S.basket = []; basketStore.write(S.basket);
-            portal.textContent = "";
-            var done = el("section", "card empty");
-            add(done, el("h1", null, "Pesanan terkirim"), el("p", null, "Membuka struk pesananmu…"));
-            portal.appendChild(done);
-            var bar = document.getElementById("order-bar");
-            if (bar) bar.parentNode.removeChild(bar);
-            location.replace(path);
-            return;
-          }
+        if (r.status === 201) {
+          // the order is made: whatever the receipt link looks like, never offer a resend
+          var path = receiptPath(r.json && r.json.url);
+          RKVisitor.save(org, page, F.visitor.values());
+          if (path) receipts.write(remember(receipts.read(), path));
+          S.basket = []; basketStore.write(S.basket);
+          portal.textContent = "";
+          var done = el("section", "card empty");
+          add(done, el("h1", null, "Pesanan terkirim"),
+            el("p", null, path ? "Membuka struk pesananmu…" : "Nomor pesanan: " + ((r.json && r.json.name) || "") + ". Simpan nomor ini dan hubungi penjual untuk melihat statusnya."));
+          portal.appendChild(done);
+          var bar = document.getElementById("order-bar");
+          if (bar) bar.parentNode.removeChild(bar);
+          if (path) location.replace(path);
+          return;
         }
-        if (r.status > 0 && r.status < 500) S.key = ""; // a refusal is final; a lost answer or a 5xx resends under the same key
+        if (!RKOpen.keepKey(r)) S.key = ""; // a final refusal; a lost answer, 5xx, spent bucket or claim in progress resends under the same key
         render();
         if (F.visitor.apply(r.json)) return;
         var t = errorTarget(r.json);
@@ -417,7 +423,10 @@
       S.busy = true; S.msg = ""; render();
       fetch(base + "/cancel", { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json" }, body: "{}" })
-        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { status: res.status, json: j }; }); })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) {
+          var h = Number(res.headers.get("Retry-After"));
+          return { status: res.status, json: j, retryAfter: res.status === 429 && isFinite(h) && h > 0 ? h : 0 };
+        }); })
         .then(function (r) {
           S.busy = false; S.confirm = false;
           if (r.status !== 200) S.msg = RKOpen.refusal(r);

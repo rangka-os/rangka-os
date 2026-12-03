@@ -15,7 +15,7 @@
   function json(res) {
     return res.json().catch(function () { return {}; }).then(function (j) {
       var out = { status: res.status, json: j };
-      if (res.status === 429) {
+      if (res.status === 429 || res.status === 409) {
         var h = res.headers && res.headers.get ? Number(res.headers.get("Retry-After")) : NaN;
         out.retryAfter = isFinite(h) && h > 0 ? h : 0;
       }
@@ -88,8 +88,9 @@
   function refusal(r) {
     var e = (r && r.json && r.json.error) || {};
     if (r.status === 0) return "Koneksi terputus. Coba lagi setelah internet kembali.";
+    if (r.status === 409 && e.code === "order_in_progress") return r.retryAfter ? "Pesanan masih diproses. Tunggu " + r.retryAfter + " detik, lalu kirim lagi." : "Pesanan masih diproses. Tunggu sebentar, lalu kirim lagi.";
     if (r.status === 429 && e.code === "portal_daily_max") return e.message || "Halaman ini sudah penuh hari ini. Coba lagi besok.";
-    if (r.status === 429) return r.retryAfter ? "Tunggu " + r.retryAfter + " detik, lalu coba lagi." : "Tunggu sebentar, lalu coba lagi.";
+    if (r.status === 429) return r.retryAfter ? "Terlalu banyak permintaan. Coba lagi dalam " + r.retryAfter + " detik." : "Terlalu banyak permintaan. Coba lagi sebentar lagi.";
     return e.message || "Belum terkirim. Coba lagi.";
   }
 
@@ -102,5 +103,13 @@
     return "";
   }
 
-  root.RKOpen = { pick: pick, post: post, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
+  // keep the Idempotency-Key for a resend when the answer may not be final: no answer (0), a server error, a spent bucket
+  // (the key only changes with the body) and the claim states 409 order_in_progress / order_unknown. Every other refusal is final.
+  function keepKey(r) {
+    var s = r && r.status, c = r && r.json && r.json.error && r.json.error.code;
+    if (s === 0 || s >= 500 || s === 429) return true;
+    return s === 409 && (c === "order_in_progress" || c === "order_unknown");
+  }
+
+  root.RKOpen = { pick: pick, keepKey: keepKey, post: post, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
 })(typeof window !== "undefined" ? window : globalThis);

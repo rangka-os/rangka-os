@@ -33,6 +33,17 @@
     });
     return out;
   }
+  // Indonesian reading: "." groups thousands, "," is the decimal mark ("1.000" is 1000, "1.000,5" is 1000.5); null when it is no number
+  function number(s) {
+    s = String(s).trim();
+    if (!/^[+-]?(\d{1,3}(\.\d{3})+|\d+)(,\d+)?$/.test(s)) {
+      if (/^[+-]?\d+\.\d+$/.test(s)) { var p = Number(s); return isFinite(p) ? p : null; } // "12.5": a plain decimal point
+      return null;
+    }
+    var n = Number(s.replace(/\./g, "").replace(",", "."));
+    return isFinite(n) ? n : null;
+  }
+
   // values: {name: string | boolean}; empties are left out; numbers go as numbers when they read as one
   function body(fields, values, visitor) {
     var out = {};
@@ -42,8 +53,8 @@
       if (typeof v !== "string" || v.trim() === "") return;
       v = v.trim();
       if (NUMERIC[f.type]) {
-        var n = Number(v.replace(",", "."));
-        out[f.name] = isFinite(n) ? n : v;
+        var n = number(v);
+        out[f.name] = n === null ? v : n;
       } else if (f.type === "datetime") {
         var t = new Date(v);
         out[f.name] = isNaN(t.getTime()) ? v : t.toISOString();
@@ -68,7 +79,7 @@
     return null;
   }
 
-  root.RKIntake = { prefill: prefill, body: body, errorTarget: errorTarget, missing: missing };
+  root.RKIntake = { number: number, prefill: prefill, body: body, errorTarget: errorTarget, missing: missing };
 
   if (typeof document === "undefined") return;
 
@@ -211,7 +222,7 @@
           window.scrollTo(0, 0);
           return;
         }
-        if (r.status > 0 && r.status < 500) key = "";
+        if (!RKOpen.keepKey(r)) key = "";
         if (vb.apply(r.json)) return;
         var t = errorTarget(r.json, fields);
         if (t.where === "field" && t.message) { inputs[t.key].show(t.message); inputs[t.key].focus(); return; }

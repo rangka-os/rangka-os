@@ -388,6 +388,11 @@ static int rk_threw(JSContext *ctx)
         JS_FreeValue(ctx, exc);
         return RK_OOM;
     }
+    /* A built-in that failed without throwing (libunicode's normalize on an allocation
+       failure, for one) leaves no pending exception. That is the engine's failure, not
+       the script's, so it is never reported as a script error. */
+    if (JS_IsUninitialized(exc))
+        return RK_INTERNAL;
     /* message, else String(thrown value) */
     JSValue msg = rk_exc_prop(ctx, exc, "message");
     int empty = JS_IsUndefined(msg);

@@ -32,7 +32,7 @@ var customers = map[string]map[string]any{
 
 func fixtureHost() Host {
 	return Host{
-		Get: func(model, name string) (map[string]any, error) {
+		Get: func(ctx context.Context, model, name string) (any, error) {
 			if model != "customer" {
 				return nil, fmt.Errorf("unknown model %q", model)
 			}
@@ -42,8 +42,8 @@ func fixtureHost() Host {
 			}
 			return c, nil
 		},
-		Find: func(model, filter string, limit int) ([]map[string]any, error) { return nil, nil },
-		Log:  func(string) {},
+		Find: func(ctx context.Context, model, filter string, limit int) (any, error) { return nil, nil },
+		Log:  func(context.Context, string) {},
 	}
 }
 
@@ -317,12 +317,14 @@ func TestDeepRecursionThrowsRangeError(t *testing.T) {
 	t.Logf("uncaught: %v", err)
 
 	// Recursion through native frames (JSON.stringify of a deep object, a toString loop).
+	// 2 s budget: building and stringifying the 1e5-deep array takes about 270 ms under the
+	// backstop (120 ms without), and this is a recursion check, not a CPU one.
 	for _, src := range []string{
 		`function run() { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; try { String(a); } catch (e) { return e.name; } return "ok"; }`,
 		`function run() { const o = { toString() { return String(this); } }; try { String(o); } catch (e) { return e.name; } return "ok"; }`,
 		`function run() { const p = new Proxy({}, { get(t, k, r) { return r[k]; } }); try { p.x; } catch (e) { return e.name; } return "ok"; }`,
 	} {
-		got, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), defaultLimits)
+		got, err := r.Call(context.Background(), src, "run", nil, fixtureHost(), Limits{CPU: 2 * time.Second, MemoryMB: 16})
 		t.Logf("%.60s... -> %v %v", src, got, err)
 		if err != nil || (got != "RangeError" && got != "ok") {
 			t.Errorf("%s: got %v, %v", src, got, err)

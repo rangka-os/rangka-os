@@ -45,27 +45,28 @@ func benchCall(b *testing.B, r *Runtime, src string, arg any, h Host, l Limits) 
 	}
 }
 
-var (
-	backstopRT  *Runtime
-	backstopErr error
-)
-
-// rtBackstop is the shared runtime with Options.Backstop (wazero's check on as well).
-func rtBackstop(t testing.TB) *Runtime {
-	t.Helper()
-	if backstopRT == nil && backstopErr == nil {
-		backstopRT, backstopErr = NewRuntimeWithOptions(context.Background(), Options{Backstop: true})
-	}
-	if backstopErr != nil {
-		t.Fatalf("NewRuntime: %v", backstopErr)
-	}
-	return backstopRT
+// modes runs a benchmark in the default shape (handler + hard backstop) and, for
+// comparison only, with the test-only handler-only runtime.
+func modes(b *testing.B, f func(b *testing.B, r *Runtime)) {
+	b.Run("mode=default", func(b *testing.B) { f(b, rt(b)) })
+	b.Run("mode=handler-only", func(b *testing.B) { f(b, rtHandlerOnly(b)) })
 }
 
-// modes runs a benchmark with the interrupt handler alone and with the backstop as well.
-func modes(b *testing.B, f func(b *testing.B, r *Runtime)) {
-	b.Run("mode=handler", func(b *testing.B) { f(b, rt(b)) })
-	b.Run("mode=backstop", func(b *testing.B) { f(b, rtBackstop(b)) })
+var (
+	unboundedRT  *Runtime
+	unboundedErr error
+)
+
+// rtUnbounded is the default shape with the A4 bound lifted, for comparison.
+func rtUnbounded(t testing.TB) *Runtime {
+	t.Helper()
+	if unboundedRT == nil && unboundedErr == nil {
+		unboundedRT, unboundedErr = NewRuntimeWithOptions(context.Background(), Options{MaxInFlight: 1 << 20})
+	}
+	if unboundedErr != nil {
+		t.Fatalf("NewRuntime: %v", unboundedErr)
+	}
+	return unboundedRT
 }
 
 func BenchmarkInstantiate(b *testing.B) {
@@ -108,7 +109,7 @@ func BenchmarkTypicalValidate(b *testing.B) {
 }
 
 // BenchmarkTightLoop: 2M iterations of a JS loop, the interpreter's speed under the
-// interrupt handler (the spike measured 1.9 s with wazero's interrupt, 0.28 s without).
+// interrupt handler and the backstop (wazero's per-loop check).
 func BenchmarkTightLoop(b *testing.B) {
 	modes(b, func(b *testing.B, r *Runtime) {
 		benchCall(b, r, loopSrc, nil, fixtureHost(), Limits{CPU: 5 * time.Second, MemoryMB: 16})
@@ -134,7 +135,7 @@ func rows100() []map[string]any {
 func BenchmarkFindMarshal(b *testing.B) {
 	rows := rows100()
 	h := fixtureHost()
-	h.Find = func(model, filter string, limit int) ([]map[string]any, error) { return rows, nil }
+	h.Find = func(ctx context.Context, model, filter string, limit int) (any, error) { return rows, nil }
 	modes(b, func(b *testing.B, r *Runtime) {
 		b.Run("empty-baseline", func(b *testing.B) {
 			benchCall(b, r, emptySrc, nil, h, defaultLimits)
@@ -184,32 +185,19 @@ func summarize(b *testing.B, lat []time.Duration, errs int) {
 }
 
 // BenchmarkConcurrent50 is closed loop: exactly 50 goroutines, b.N calls split
-// between them. Run with -cpu 1,4 and different GOGC to separate scheduling from
-// GC and lock contention.
+// between them, in the default shape (the A4 bound inside Runtime, DefaultMaxInFlight
+// slots) and with the bound lifted. Latency is measured from the call, so it includes
+// the wait for a slot.
 func BenchmarkConcurrent50(b *testing.B) {
 	for _, lim := range []time.Duration{200 * time.Millisecond, 5 * time.Second} {
-		b.Run("cpuLimit="+lim.String(), func(b *testing.B) { concurrent50(b, lim) })
+		b.Run("bound=default/cpuLimit="+lim.String(), func(b *testing.B) { concurrent50With(b, rt(b), lim) })
+		b.Run("bound=none/cpuLimit="+lim.String(), func(b *testing.B) { concurrent50With(b, rtUnbounded(b), lim) })
 	}
 }
 
 const conc = 50
 
-// BenchmarkConcurrent50Bounded is BenchmarkConcurrent50 with the 0108 A4 proposal: at
-// most GOMAXPROCS runs in flight, a run waits for a slot before its CPU clock starts, and
-// latency is measured from the call, so it includes the wait.
-func BenchmarkConcurrent50Bounded(b *testing.B) {
-	for _, lim := range []time.Duration{200 * time.Millisecond, 5 * time.Second} {
-		b.Run("cpuLimit="+lim.String(), func(b *testing.B) {
-			sem := make(chan struct{}, runtime.GOMAXPROCS(0))
-			concurrent50With(b, lim, sem)
-		})
-	}
-}
-
-func concurrent50(b *testing.B, cpu time.Duration) { concurrent50With(b, cpu, nil) }
-
-func concurrent50With(b *testing.B, cpu time.Duration, sem chan struct{}) {
-	r := rt(b)
+func concurrent50With(b *testing.B, r *Runtime, cpu time.Duration) {
 	ctx := context.Background()
 	h := fixtureHost()
 	var mu sync.Mutex
@@ -230,13 +218,7 @@ func concurrent50With(b *testing.B, cpu time.Duration, sem chan struct{}) {
 			e := 0
 			for i := 0; i < n; i++ {
 				t0 := time.Now()
-				if sem != nil {
-					sem <- struct{}{}
-				}
 				_, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, Limits{CPU: cpu, MemoryMB: 16})
-				if sem != nil {
-					<-sem
-				}
 				if err != nil {
 					e++
 					continue
@@ -254,68 +236,77 @@ func concurrent50With(b *testing.B, cpu time.Duration, sem chan struct{}) {
 	summarize(b, lat, errs)
 }
 
-// BenchmarkOpenLoop50 starts calls at a fixed arrival rate, whether or not earlier
-// ones finished, and measures latency from the scheduled arrival time (no
-// coordinated omission). Concurrency is whatever the rate and service time make it.
+// BenchmarkOpenLoop starts calls at a fixed arrival rate, whether or not earlier ones
+// finished, and measures latency from the scheduled arrival time (no coordinated
+// omission). Concurrency is whatever the rate and service time make it.
 func BenchmarkOpenLoop(b *testing.B) {
 	for _, tc := range []struct {
 		rate    int
 		bounded bool
-	}{{200, false}, {400, false}, {700, false}, {200, true}, {400, true}, {700, true}, {1000, true}} {
-		rate := tc.rate
-		name := fmt.Sprintf("rate=%d/s", rate)
-		if tc.bounded {
-			name += "/bounded"
+	}{{200, true}, {400, true}, {700, true}, {200, false}, {400, false}, {700, false}} {
+		name := fmt.Sprintf("rate=%d/s/bound=default", tc.rate)
+		if !tc.bounded {
+			name = fmt.Sprintf("rate=%d/s/bound=none", tc.rate)
 		}
 		b.Run(name, func(b *testing.B) {
-			var sem chan struct{}
-			if tc.bounded {
-				sem = make(chan struct{}, runtime.GOMAXPROCS(0))
-			}
 			r := rt(b)
-			ctx := context.Background()
-			h := fixtureHost()
-			var mu sync.Mutex
-			var lat []time.Duration
-			var errs, inflight, maxInflight int
-			var wg sync.WaitGroup
-			interval := time.Second / time.Duration(rate)
-			start := time.Now()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				at := start.Add(time.Duration(i) * interval)
-				time.Sleep(time.Until(at))
-				wg.Add(1)
-				mu.Lock()
-				inflight++
-				if inflight > maxInflight {
-					maxInflight = inflight
-				}
-				mu.Unlock()
-				go func() {
-					defer wg.Done()
-					if sem != nil {
-						sem <- struct{}{}
-						defer func() { <-sem }()
-					}
-					_, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, Limits{CPU: 5 * time.Second, MemoryMB: 16})
-					d := time.Since(at)
-					mu.Lock()
-					inflight--
-					if err != nil {
-						errs++
-					} else {
-						lat = append(lat, d)
-					}
-					mu.Unlock()
-				}()
+			if !tc.bounded {
+				r = rtUnbounded(b)
 			}
-			wg.Wait()
+			b.ResetTimer()
+			res := openLoop(r, tc.rate, b.N, Limits{CPU: 5 * time.Second, MemoryMB: 16})
 			b.StopTimer()
-			summarize(b, lat, errs)
-			b.ReportMetric(float64(maxInflight), "max-inflight")
+			summarize(b, res.lat, res.errs)
+			b.ReportMetric(float64(res.maxInflight), "max-inflight")
 		})
 	}
+}
+
+type openLoopResult struct {
+	lat               []time.Duration
+	errs, maxInflight int
+	firstErr          error
+}
+
+// openLoop runs n typical validates arriving at rate per second.
+func openLoop(r *Runtime, rate, n int, l Limits) openLoopResult {
+	ctx := context.Background()
+	h := fixtureHost()
+	var mu sync.Mutex
+	var res openLoopResult
+	inflight := 0
+	var wg sync.WaitGroup
+	interval := time.Second / time.Duration(rate)
+	start := time.Now()
+	for i := 0; i < n; i++ {
+		at := start.Add(time.Duration(i) * interval)
+		time.Sleep(time.Until(at))
+		wg.Add(1)
+		mu.Lock()
+		inflight++
+		if inflight > res.maxInflight {
+			res.maxInflight = inflight
+		}
+		mu.Unlock()
+		go func() {
+			defer wg.Done()
+			_, err := r.Call(ctx, typicalSrc, "f", typicalArg, h, l)
+			d := time.Since(at)
+			mu.Lock()
+			inflight--
+			if err != nil {
+				if res.firstErr == nil {
+					res.firstErr = err
+				}
+				res.errs++
+			} else {
+				res.lat = append(res.lat, d)
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return res
 }
 
 // BenchmarkSerialTypical is the single-goroutine reference for the concurrent runs.
@@ -362,36 +353,8 @@ func BenchmarkInstantiateLatency(b *testing.B) {
 	summarize(b, lat, 0)
 }
 
-// knownDefects gates tests that document a defect instead of guarding behaviour.
-func knownDefects(t *testing.T) {
-	if os.Getenv("SPIKE_KNOWN_DEFECTS") == "" {
-		t.Skip("known defect: Host.Find has no ctx (set SPIKE_KNOWN_DEFECTS=1 to run)")
-	}
-}
-
-// A legacy Find (no ctx) blocks in Go and cannot be cut: the call returns only
-// when it does. This test asserts the §5 behaviour and fails today.
-func TestDeadlineDuringHostCallLegacyFind(t *testing.T) {
-	knownDefects(t)
-	r := rt(t)
-	h := fixtureHost()
-	h.Find = func(model, filter string, limit int) ([]map[string]any, error) {
-		time.Sleep(300 * time.Millisecond)
-		return nil, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	t0 := time.Now()
-	_, err := r.Call(ctx, `function f(){ return rk.find("x","",{}).length; }`, "f", nil, h, Limits{CPU: 5 * time.Second, MemoryMB: 16})
-	el := time.Since(t0)
-	t.Logf("err=%v elapsed=%v", err, el)
-	if err == nil || el > 120*time.Millisecond {
-		t.Fatalf("err=%v after %v, want an error within 120ms", err, el)
-	}
-}
-
-func ctxSleepFind(d time.Duration) func(context.Context, string, string, int) ([]map[string]any, error) {
-	return func(ctx context.Context, model, filter string, limit int) ([]map[string]any, error) {
+func ctxSleepFind(d time.Duration) func(context.Context, string, string, int) (any, error) {
+	return func(ctx context.Context, model, filter string, limit int) (any, error) {
 		select {
 		case <-time.After(d):
 			return nil, nil
@@ -405,7 +368,7 @@ func ctxSleepFind(d time.Duration) func(context.Context, string, string, int) ([
 func TestDeadlineDuringHostCall(t *testing.T) {
 	r := rt(t)
 	h := fixtureHost()
-	h.FindCtx = ctxSleepFind(300 * time.Millisecond)
+	h.Find = ctxSleepFind(300 * time.Millisecond)
 	src := `function f(){ return rk.find("x","",{}).length; }`
 
 	t.Run("request deadline", func(t *testing.T) {
@@ -441,20 +404,20 @@ func TestDeadlineDuringHostCall(t *testing.T) {
 }
 
 // A2: host time does not count against the CPU limit. One 150 ms host call under a
-// 100 ms script budget passes.
+// 100 ms script budget passes, and the watchdog does not fire inside a host function.
 func TestHostTimeNotCountedAgainstCPU(t *testing.T) {
 	r := rt(t)
 	for _, tc := range []struct {
 		name string
 		h    func(*Host)
 	}{
-		{"Find", func(h *Host) {
-			h.Find = func(model, filter string, limit int) ([]map[string]any, error) {
+		{"Find ignoring ctx", func(h *Host) {
+			h.Find = func(ctx context.Context, model, filter string, limit int) (any, error) {
 				time.Sleep(150 * time.Millisecond)
 				return nil, nil
 			}
 		}},
-		{"FindCtx", func(h *Host) { h.FindCtx = ctxSleepFind(150 * time.Millisecond) }},
+		{"Find honouring ctx", func(h *Host) { h.Find = ctxSleepFind(150 * time.Millisecond) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := fixtureHost()
@@ -475,10 +438,7 @@ func TestHostTimeNotCountedAgainstCPU(t *testing.T) {
 	// Script time on both sides of a host call still adds up: 60 ms of loop, a 150 ms host
 	// call, then 60 ms more is cut at 100 ms of script time, not before the host call.
 	h := fixtureHost()
-	h.Find = func(model, filter string, limit int) ([]map[string]any, error) {
-		time.Sleep(150 * time.Millisecond)
-		return nil, nil
-	}
+	h.Find = ctxSleepFind(150 * time.Millisecond)
 	var d callDebug
 	debugAfterCall = func(x callDebug) { d = x }
 	defer func() { debugAfterCall = nil }()
@@ -492,8 +452,8 @@ func TestHostTimeNotCountedAgainstCPU(t *testing.T) {
 	}
 }
 
-// The request ctx ends a run that is busy in pure script time, through the interrupt
-// handler (wazero's own context check is off).
+// The request ctx ends a run that is busy in pure script time (the interrupt handler,
+// with the backstop behind it).
 func TestRequestDeadlineCutsBusyScript(t *testing.T) {
 	r := rt(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
@@ -539,18 +499,20 @@ func TestCPUCutAccuracy(t *testing.T) {
 	}
 }
 
+// rk.find results are placed with js_malloc, so they count toward the memory limit. One
+// reply is capped at MaxReplyBytes, so the script keeps several to reach the limit.
 func TestFindResultCountsTowardLimit(t *testing.T) {
 	r := rt(t)
-	big := make([]map[string]any, 50000)
+	big := make([]map[string]any, 12000)
 	for i := range big {
 		big[i] = map[string]any{"name": fmt.Sprintf("ROW-%06d", i), "title": "some title text for the row", "n": float64(i)}
 	}
 	h := fixtureHost()
-	h.Find = func(model, filter string, limit int) ([]map[string]any, error) { return big, nil }
+	h.Find = func(ctx context.Context, model, filter string, limit int) (any, error) { return big, nil }
 	var d callDebug
 	debugAfterCall = func(x callDebug) { d = x }
 	defer func() { debugAfterCall = nil }()
-	_, err := r.Call(context.Background(), `function f(){ return rk.find("x","",{}).length; }`, "f", nil, h,
+	_, err := r.Call(context.Background(), `function f(){ const keep = []; for (let i = 0; i < 40; i++) keep.push(rk.find("x","",{})); return keep.length; }`, "f", nil, h,
 		Limits{CPU: 5 * time.Second, MemoryMB: 16})
 	if !errors.Is(err, ErrMemoryLimit) {
 		t.Fatalf("want ErrMemoryLimit, got %v", err)
@@ -663,9 +625,9 @@ func TestMemoryPerInstanceAtLimit(t *testing.T) {
 	}
 }
 
-// Built-ins whose loops never reach a bytecode poll. With wazero's check off, only the
-// rk-hooks.patch accounting cuts them; without it each ran for seconds to minutes under a
-// 200 ms limit. Each must end in a limit, near the budget.
+// Built-ins whose loops never reach a bytecode poll. The rk-hooks.patch accounting cuts
+// them at the budget; the backstop would cut them at budget + Grace. Each must end in a
+// limit, near the budget.
 func TestNativeLoopsAreCut(t *testing.T) {
 	r := rt(t)
 	const budget = 100 * time.Millisecond

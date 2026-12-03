@@ -160,11 +160,13 @@ These are the kernel limits. A manifest may lower them, never raise them.
 
 - **CPU** is enforced on the server in two layers (A1):
   - the build's interrupt handler cuts at the budget;
-  - wazero's context check is the hard backstop. It is always on, and it closes the instance at the earlier of the
-    budget + 20 ms of script time and the request deadline.
+  - wazero's context check is the hard backstop. It is always on. Its watchdog fires at the earlier of the budget +
+    20 ms of script time and the request deadline, and wazero closes the instance at its next function-entry or loop
+    check. A run is therefore stopped by the budget + 20 ms plus that check's latency, not exactly at + 20 ms. On a
+    loaded 4-core machine, native work was stopped within the budget + 48 ms (148 ms on a 100 ms budget, at 64 MB).
 
-  After the run, a result that comes back past the deadline or past the budget + 20 ms is discarded, and the run
-  fails. On the browser side, the handler cuts inside the Worker and the page's watchdog terminates it (A5). CPU
+  After the run, the result is copied out and decoded on the script clock, capped at 1 MiB. A result that comes back
+  past the deadline or past the budget + 20 ms is discarded, and the run fails. On the browser side, the handler cuts inside the Worker and the page's watchdog terminates it (A5). CPU
   counts script time, not time spent inside the `rk.*` host functions themselves (A2). Calls have their own engine
   limits, and the request deadline still bounds wall time.
 - **Memory** is enforced by `JS_SetMemoryLimit` inside the instance's page limit.
@@ -238,7 +240,7 @@ The spike is a throwaway branch with QuickJS-WASM under wazero, three host funct
 | Instantiate per call, cached module | < 2 ms p50, < 5 ms p99 |
 | Cold compile on process start | < 300 ms |
 | Typical validate (10 field reads, 1 `rk.get`) | < 3 ms end to end |
-| `rk.find` of 100 rows, marshalled into the script | < 5 ms over the engine call itself |
+| `rk.find` of 100 rows, marshalled into the script | < 10 ms over the engine call itself (relaxed from 5 ms by the owner on 3 Dec 2026, because the A1 backstop stays on) |
 | Memory per instance | < 8 MB resident at the 16 MB limit |
 | Browser `.wasm` | < 1 MB gzip; first run < 150 ms on a mid-range phone |
 | 50 concurrent calls in request-only mode | no error, p99 < 3× p50 |
@@ -247,6 +249,11 @@ The spike is a throwaway branch with QuickJS-WASM under wazero, three host funct
 If QuickJS-WASM misses the targets, the spike reports by how much. The fallback is decided by amending this
 contract, not inside #364.
 
+**Pre-release gate (owner, 3 Dec 2026).** Two runs from the A1 acceptance re-run could not be done on the spike
+machine, and they are not waived. They are a gate before the scripts feature is released:
+- the §9 table on one production-class machine;
+- the browser first run on one real mid-range phone over a throttled network.
+
 ## Amendment from the spike
 
 **Decided by the owner (1 Dec 2026):**
@@ -254,6 +261,12 @@ contract, not inside #364.
 - **A6: `rk.tz()`.** The engine stays on UTC and scripts get the org's zone from one host call.
 - **Not adopted for now:** `script_limit {kind: wall}`, the `reads:` manifest key, the form warm-up call, and a
   16 MB memory maximum declared in the browser `.wasm`. They stay below as notes and may come back with #364 or #365.
+
+**Decided by the owner (3 Dec 2026), after the custom-build review:**
+- **`rk.find` target relaxed** from 5 ms to about 10 ms over the engine call (§9), because the A1 backstop stays on.
+- **Production-class machine and real phone runs** are a pre-release gate for the scripts feature, not waived (§9).
+- **Still open:** CPU budgets under the permanent backstop slowdown (A7); the disk cache as a deploy requirement
+  (A3); and what "50 concurrent calls" means in §9 (closed loop or open loop, at what arrival rate).
 
 The rest of this section records the evidence and the reasoning; A2–A5 and A7 stand as written.
 
@@ -300,12 +313,14 @@ covered in A3, A4 and A5.
   - instantiate < 2 ms p50 and < 5 ms p99;
   - cold compile < 300 ms with the disk cache from A3, and the empty-cache figure reported beside it;
   - typical validate < 3 ms;
-  - `rk.find` of 100 rows < 5 ms over the engine call;
+  - `rk.find` of 100 rows < 10 ms over the engine call (relaxed from 5 ms, 3 Dec 2026);
   - memory per instance, reported idle and filled (see A7);
   - browser first run < 150 ms at 4x, and on one real mid-range phone over a throttled network;
   - 50 concurrent calls in an open loop, after the profile in A4;
   - limit cuts on both sides, including a CPU cut in the Worker through the handler;
   - the parity corpus identical on both sides.
+
+  The production-class machine and the real phone are a pre-release gate (§9), not waived.
 
   Instantiate is expected to land near the 2 ms target, not clearly under it. If the re-run still misses there, the
   next proposal is a lower target or a prelude built into the C init, decided then.
@@ -409,9 +424,15 @@ covered in A3, A4 and A5.
 
 The spike gives no reason to move a §5 number. It does give reasons to clarify how they are counted:
 
-- **CPU limits stay.** A typical validate took 4.3 ms against a 200 ms limit, and the cut landed within 5 ms of a
-  50 ms limit. Tight loops ran 6.8x slower under the current interrupt, which buys less work per millisecond, but the
-  A1 build is expected to remove that, so cutting or raising a number now would track a temporary cost.
+- **CPU limits stay for now.** A typical validate took 4.3 ms against a 200 ms limit, and the cut landed within 5 ms
+  of a 50 ms limit. Tight loops ran 6.8x slower under the prebuilt build's interrupt, and the A1 build was expected
+  to remove that cost.
+  - **Amended after the custom-build review.** It does not remove the cost. The A1 hard backstop keeps wazero's
+    context check on, and that check is the cost: with the custom build, tight loops are still 7.0x slower than
+    handler-only (1.60 s against 0.23 s for 2M iterations), and a typical validate is about 2.2x slower (2.0 ms
+    against 0.9 ms). The slowdown is permanent while the backstop stays.
+  - Whether to raise any CPU budget to buy back the work per millisecond is an **open owner decision**. The numbers
+    above are unchanged until then. A typical validate still leaves about 100x margin under 200 ms.
 - **Memory limits stay.** A 16 MB instance held a 20,000-row `rk.find` result, far above the 200-row cap, and an
   allocation loop was cut at the page limit. The RSS cost (24.7 to 30 MB at a filled 16 MB) bears on A4's concurrency
   bound, not on the limit.

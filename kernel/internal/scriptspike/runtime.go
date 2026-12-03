@@ -58,6 +58,8 @@ const (
 	MaxCallArgBytes    = 64 << 10  // JSON of one rk.* call's arguments
 	MaxReplyBytes      = 1 << 20   // JSON of one rk.* reply (the api response and connector cap)
 	maxErrorReplyBytes = 1 << 10   // a host error message is cut to this
+	MaxResultBytes     = MaxReplyBytes
+	MaxFindLimit       = 200 // §3: rk.find's limit is clamped to this; 0 = the host's default
 )
 
 // Grace is how far past the CPU budget the hard backstop cuts. The handler normally cuts
@@ -278,24 +280,34 @@ type callState struct {
 	nowNs uint64
 	req   context.Context // the request context; host calls get it
 
-	budget   time.Duration
-	maxCalls int
-	calls    int
-	start    time.Time    // zero until the script clock starts
-	hostNs   atomic.Int64 // time inside host functions, subtracted from script time
-	inHost   atomic.Bool  // inside a host function (read by the watchdog)
-	cut      error        // why the run is ending; rk_interrupt returns 1 once it is set
-	backstop atomic.Bool  // the watchdog cancelled the run
-	reply    []byte       // pending host reply, taken by rk_host_take
-	polls    int
+	budget    time.Duration
+	maxCalls  int
+	calls     int
+	start     time.Time    // zero until the script clock starts
+	hostNs    atomic.Int64 // time inside finished host functions, subtracted from script time
+	hostStart atomic.Int64 // UnixNano when the host function in progress started; 0 when none
+	cut       error        // why the run is ending; rk_interrupt returns 1 once it is set
+	backstop  atomic.Bool  // the watchdog cancelled the run
+	reply     []byte       // pending host reply, taken by rk_host_take
+	polls     int
 }
 
 func stateOf(ctx context.Context) *callState { return ctx.Value(stateKey{}).(*callState) }
 
-// scriptTime is wall time since the clock started minus time inside host calls.
+// scriptTime is wall time since the clock started minus time inside host functions,
+// including the one in progress, so the watchdog never counts a running host call.
+// hostStart is read before hostNs: when a host call ends between the two reads, its time
+// may be subtracted twice, which undercounts (the safe direction for the watchdog).
 func (st *callState) scriptTime() time.Duration {
-	return time.Since(st.start) - time.Duration(st.hostNs.Load())
+	now := time.Now()
+	var inHost time.Duration
+	if hs := st.hostStart.Load(); hs != 0 {
+		inHost = now.Sub(time.Unix(0, hs))
+	}
+	return now.Sub(st.start) - time.Duration(st.hostNs.Load()) - inHost
 }
+
+func (st *callState) inHost() bool { return st.hostStart.Load() != 0 }
 
 // rkInterrupt is quickjs-ng's interrupt handler (polled about every 10,000 bytecode
 // operations and inside the regexp engine). Returning 1 throws an uncatchable error.
@@ -371,10 +383,10 @@ func rkHostCall(ctx context.Context, m api.Module, s []uint64) {
 	}
 	host := func(f func()) {
 		t0 := time.Now()
-		st.inHost.Store(true)
+		st.hostStart.Store(t0.UnixNano())
 		defer func() {
 			st.hostNs.Add(int64(time.Since(t0)))
-			st.inHost.Store(false)
+			st.hostStart.Store(0)
 		}()
 		f()
 	}
@@ -423,8 +435,8 @@ func rkHostCall(ctx context.Context, m api.Module, s []uint64) {
 		}
 		rows := 0
 		if len(args) > 2 {
-			if f, ok := args[2].(float64); ok {
-				rows = int(f)
+			if f, ok := args[2].(float64); ok && f > 0 {
+				rows = int(min(f, MaxFindLimit)) // §3: limit is at most 200
 			}
 		}
 		host(func() { v, err = h.Find(st.req, str(0), str(1), rows) })
@@ -491,7 +503,7 @@ func watchdog(st *callState, cancel context.CancelFunc) (stop func()) {
 			return
 		}
 		left := st.budget + Grace - st.scriptTime()
-		if left <= 0 && !st.inHost.Load() {
+		if left <= 0 && !st.inHost() {
 			st.backstop.Store(true)
 			cancel()
 			return
@@ -564,35 +576,35 @@ func newModCfg() wazero.ModuleConfig {
 	return wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize")
 }
 
-// Call runs fn(arg, ctx) from src in a fresh instance and returns its JSON result.
+// Call runs fn(arg, ctx) from src in a fresh instance and returns its JSON result. The
+// result is decoded inside the script clock, and the deadline and budget are checked
+// after the decode, so a large result can never turn a late run into a success.
 func (r *Runtime) Call(ctx context.Context, src, fn string, arg any, h Host, l Limits) (any, error) {
-	raw, err := r.CallRaw(ctx, src, fn, arg, h, l)
-	if err != nil || raw == nil {
-		return nil, err
-	}
-	var out any
-	if err := json.Unmarshal([]byte(*raw), &out); err != nil {
-		return nil, fmt.Errorf("result is not JSON: %w", err)
-	}
-	return out, nil
+	_, out, err := r.call(ctx, src, fn, arg, h, l, true)
+	return out, err
 }
 
 // CallRaw is Call without the final decode: it returns the exact JSON text the engine's
 // JSON.stringify produced, or nil when the function returned undefined. The browser
 // parity check compares this text byte for byte.
 func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, l Limits) (*string, error) {
+	raw, _, err := r.call(ctx, src, fn, arg, h, l, false)
+	return raw, err
+}
+
+func (r *Runtime) call(ctx context.Context, src, fn string, arg any, h Host, l Limits, decode bool) (*string, any, error) {
 	if !identRe.MatchString(fn) {
-		return nil, fmt.Errorf("bad function name %q", fn)
+		return nil, nil, fmt.Errorf("bad function name %q", fn)
 	}
 	if len(src) > MaxSourceBytes {
-		return nil, ErrSourceLimit
+		return nil, nil, ErrSourceLimit
 	}
 	if strings.IndexByte(src, 0) >= 0 {
-		return nil, &ScriptError{Message: "source contains a NUL byte"}
+		return nil, nil, &ScriptError{Message: "source contains a NUL byte"}
 	}
 	argJSON, err := json.Marshal(arg)
 	if err != nil {
-		return nil, fmt.Errorf("marshal arg: %w", err)
+		return nil, nil, fmt.Errorf("marshal arg: %w", err)
 	}
 	mb := l.MemoryMB
 	if mb <= 0 {
@@ -600,27 +612,27 @@ func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, 
 	}
 	e, err := r.engine(ctx, mb)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A4: wait for a slot. The slot is held until the instance is closed, and the wasm
 	// call is synchronous on this goroutine, so it is never released while engine code
 	// still runs.
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	select {
 	case r.slots <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	defer func() { <-r.slots }()
 	st, sctx := newState(ctx, h)
 	in, err := newInstance(sctx, e, st)
 	if err != nil {
 		if e := ctx.Err(); e != nil {
-			return nil, e
+			return nil, nil, e
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	in.handlerOnly = r.handlerOnly
 	defer func() {
@@ -641,12 +653,33 @@ func (r *Runtime) CallRaw(ctx context.Context, src, fn string, arg any, h Host, 
 	if st.maxCalls <= 0 {
 		st.maxCalls = DefaultCalls
 	}
-	return in.run(sctx, st, src, fn, argJSON)
+	return in.run(sctx, st, src, fn, argJSON, decode)
 }
 
 // run copies src, fn and arg into the instance and calls rk_run. The script clock starts
 // here: instantiation and rk_init are outside it.
-func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJSON []byte) (*string, error) {
+func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJSON []byte, decode bool) (*string, any, error) {
+	raw, err := in.run1(ctx, st, src, fn, argJSON)
+	if err != nil || raw == nil {
+		return nil, nil, err
+	}
+	var out any
+	if decode {
+		if err := json.Unmarshal([]byte(*raw), &out); err != nil {
+			return nil, nil, fmt.Errorf("result is not JSON: %w", err)
+		}
+	}
+	// C2 again, after the copy and the decode: they run on the script clock.
+	if e := st.req.Err(); e != nil {
+		return nil, nil, e
+	}
+	if st.scriptTime() > st.budget+Grace {
+		return nil, nil, ErrCPULimit
+	}
+	return raw, out, nil
+}
+
+func (in *instance) run1(ctx context.Context, st *callState, src, fn string, argJSON []byte) (*string, error) {
 	n := len(src) + len(fn) + len(argJSON) + 3
 	p, err := callExport(ctx, in.mod, "malloc", uint64(n))
 	if err != nil {
@@ -709,6 +742,10 @@ func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJ
 	}
 	switch status {
 	case rkOK:
+		// The result is capped before it is copied out of linear memory.
+		if n, ok := in.mod.Memory().ReadUint32Le(in.outp + 4); !ok || n > MaxResultBytes {
+			return nil, ErrPayloadLimit
+		}
 		s, err := in.out(0)
 		return &s, err
 	case rkUndefined:
@@ -723,9 +760,14 @@ func (in *instance) run(ctx context.Context, st *callState, src, fn string, argJ
 	case rkInternal:
 		return nil, fmt.Errorf("%w: the engine failed without an exception", ErrInternal)
 	case rkThrew:
-		// A host call cut by the request ctx throws inside the script; report the ctx.
+		// A host call cut by the request ctx throws inside the script; report the ctx. A
+		// throw that comes after the budget + Grace (a slow built-in that then threw) is
+		// a CPU limit, not the script's own error.
 		if e := st.req.Err(); e != nil {
 			return nil, e
+		}
+		if st.scriptTime() > st.budget+Grace {
+			return nil, ErrCPULimit
 		}
 		msg, err := in.out(0)
 		if err != nil {

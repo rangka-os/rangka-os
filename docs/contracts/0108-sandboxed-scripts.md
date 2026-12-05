@@ -1,0 +1,478 @@
+# 0108 Sandboxed scripts: one JavaScript runtime for the server and the form
+
+Status: proposed (1 Dec 2026). Accepted only after the spike in §9 meets its targets. The spike ran on 1 Dec 2026
+and missed them (`0108-spike-report.md`). The owner decided on 1 Dec 2026: A1 (a custom quickjs-ng build) is accepted
+as a prerequisite for #364, and A6 takes the `rk.tz()` route. The contract becomes accepted when the custom build
+re-runs §9 and meets it.
+
+- **Owner of the change:** rangka-os (`.rk` validator and its Python twin, a script runtime package, engine hooks,
+  REST, tick, web app form).
+- **Affects:**
+  - rangka-apps: may ship scripts once the hook catalogue (`docs/kernel-hooks.md`) has no fitting Go hook.
+  - rangka-ai: Zafdoz may draft scripts as change sets, for paid plans only.
+- **Builds on:** 0002 (connectors), 0010 (row scope), 0014 (process canvas), 0021 (declarative stock moves), 0027
+  (field visibility), 0040 (serverless kernel), 0107 (workflows).
+- **Issue:** rangka-os/rangka-os#363. Follow-ups are #364 (server scripts) and #365 (form scripts).
+
+## Context
+
+- **Custom logic needs a kernel release.** It can only be a named Go hook compiled into the kernel (16 registrations
+  today). A site that needs one validation, one computed value, one small endpoint or one nightly job beyond what
+  `.rk`, flows, `stock:` (0021), connectors (0002) and workflows (0107) can declare must wait for that release.
+- **Declaring stays the first path.** Scripts are the last way out, used only when declaring cannot work.
+- **Who writes scripts.** The expected author is the assistant, drafting a change set that a person reviews. That needs
+  paid credits; until then, partners write scripts by hand in the same format. Reviewers miss things, so the
+  **sandbox, not the review, is the safety boundary**: a script that slips through review must still be unable to
+  leak, bypass access or touch ledgers.
+- **Constraints the runtime must fit:**
+  - The kernel can run request-only (0040): nothing may outlive the request, and scheduled work runs inside the
+    budget of `POST /_rangka/tick`.
+  - The form must run the same validation offline and get the same answer as the server.
+
+## Decision
+
+### 1. Runtime
+
+- **Engine.** Scripts are JavaScript (ES2023, with no module loader), run by **QuickJS compiled to WebAssembly**.
+  - **Server:** the module runs under wazero (pure Go, no cgo). It is compiled once per process and cached.
+  - **Browser:** the same `.wasm` file runs in a Web Worker.
+- **Fresh instance per call.** Nothing carries over between runs, and no goroutine outlives the call.
+- **No ambient authority.** The WASM instance gets no WASI filesystem, no network, no clock and no randomness. Its only
+  imports are the `rk` host functions in §3. `rk.now()` and the seed behind `Math.random` are provided by the host
+  (the request time and the run id), so a run is deterministic and replayable in tests.
+- **One engine and one `.wasm` build on both sides.** This is why the runtime is QuickJS rather than goja on the
+  server and the browser's own JS in the form: a validation runs identically in the form and on the server.
+
+### 2. Files and the manifest
+
+A script is two files in an app or the site's company module:
+
+```
+scripts/cek_tanggal_kirim.js
+scripts/cek_tanggal_kirim.rk
+```
+
+```yaml
+script: cek_tanggal_kirim
+model: sales_order          # required except for api and schedule
+on: validate                # before_save | validate | after_save | after_submit | after_cancel | api | schedule
+runs: [form, server]        # validate and before_save only; default [server]
+async: false                # after_* only; true = queued through tick (§6)
+run_as: script_rekap        # required for api and schedule; refused elsewhere
+schedule: "0 2 * * *"       # schedule only; same syntax as flow schedules
+limits: { cpu_ms: 200, memory_mb: 16 }   # optional; may only lower the kernel limits in §5
+```
+
+The `.js` file defines one function named after `on`:
+
+```js
+function validate(doc, ctx) {
+  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get("customer", doc.customer).vip) {
+    return { error: "Tanggal kirim harus sesudah tanggal pesan.", field: "tgl_kirim" };
+  }
+}
+```
+
+| `on` | Gets | Returns |
+|---|---|---|
+| `before_save` | the record about to be saved | a patch of field values, or `{error, field}` |
+| `validate` | the record as it will be saved | nothing, or `{error, field}` (or a list of them) |
+| `after_save`, `after_submit`, `after_cancel` | the saved record and `ctx.before` | nothing |
+| `api` | the parsed JSON body | a JSON value |
+| `schedule` | nothing | nothing |
+
+**Change sets.** Adding, changing or removing a script, its manifest, or its enabled state is a **high-risk** change
+set. The script's version is the hash of both files, recorded in the change set, so a rollback is the previous change
+set.
+
+**Validator rules (Go and Python alike, with `make compare-python` identical):**
+
+- The manifest keys and the `on`/`runs`/`async`/`run_as` combinations are valid.
+- The `.js` parses (the validator ships the same QuickJS build, or a parser that agrees with it on the test corpus).
+- A `runs: [form, server]` script calls only the shared API in §3.
+- `run_as` names a role that exists and that holds neither owner nor head-office standing, nor members or secrets
+  rights.
+- A script may not have the same name as a Go hook.
+- `before_save` patches and the `api` path are checked when the script runs, not by the validator.
+
+### 3. What a script can call
+
+Every call goes through the engine as the script's identity (§4). A script never sees SQL, a connection, a secret, a
+session or a token.
+
+| Call | Server | Form | Notes |
+|---|---|---|---|
+| `rk.get(model, name)` | ✓ | ✓ | Read grant, row scope (0010) and field visibility (0027). A hidden field is absent. Offline, the form reads its local cache. |
+| `rk.find(model, filter, {fields, limit, order})` | ✓ | ✓ | Same checks. `filter` is CEL, with the 0088 budget. `limit` is at most 200. |
+| `rk.now()`, `rk.user()`, `rk.org()` | ✓ | ✓ | Provided by the host. |
+| `rk.create(model, values)` | ✓ | — | A full engine create, with its rules, validation and permissions, in the same transaction. |
+| `rk.update(model, name, values)` | ✓ | — | A full engine update. It refuses submitted records and workflow fields (0107 §2). |
+| `rk.transition(model, name, transition, values)` | ✓ | — | Runs `auto: true` transitions only (0107 §5). |
+| `rk.notify(to, title, body)` | ✓ | — | Goes through the kernel notice path and its budgets (0066). |
+| `rk.connector(name, op, args)` | after_*, api, schedule | — | Only declared connectors (0002). The egress policy, the 30 s timeout, the 1 MiB cap and secret scrubbing all apply. |
+| `rk.log(...)`, `console.log(...)` | ✓ | ✓ | Goes to the run log (§7). In the form, it goes to the developer console only. |
+| `form.set`, `form.hide`, `form.require`, `form.readonly`, `form.options`, `form.message` | — | ✓ | They can only narrow: they cannot show a field that permissions hide, or make a read-only field writable. |
+
+Things a script can never do:
+
+- run SQL;
+- submit, cancel or amend;
+- write a ledger or stock entry directly (posting stays with the lifecycle and `stock:`);
+- write a workflow field;
+- read or write another org;
+- run code it builds at runtime (`eval` and `Function` are removed from the realm);
+- start timers that outlive the call.
+
+**Form scripts are never trusted.** The server enforces every rule again. A form script is a convenience for the
+person typing.
+
+**`runs: [form, server]`** runs the same function in both places. When the form's offline cache is stale and the
+answers differ, the server's answer wins, and the form shows its refusal on save.
+
+**`api` scripts** are mounted at `POST /api/v1/m/{name}`.
+
+- The caller must be signed in and hold the `call` right on the script. That is a new grant
+  `{role, call: [<script>]}` in `system.rk`.
+- The request body is at most 256 KiB and the response at most 1 MiB.
+- A scope-limited token gets `403 scope_limited`.
+
+### 4. Identity
+
+- **Event scripts** (`before_save` to `after_cancel`) run as **the person or token whose action triggered them**. They
+  cannot read or write more than that person can.
+- **`api` and `schedule` scripts** run as their **`run_as` role**: a normal role with normal grants, shown to the
+  reviewer in the change set. The run's actor is recorded as `script:<name> (run_as <role>)`. For `api`, the caller's
+  e-mail is recorded beside it.
+- **Async `after_*` runs** (§6) run as the person who triggered them. If that person was removed in between, the run
+  fails with `actor_gone`.
+
+### 5. Limits
+
+These are the kernel limits. A manifest may lower them, never raise them.
+
+| Kind | CPU | Memory | `rk.*` calls | Rows read |
+|---|---|---|---|---|
+| `before_save`, `validate` | 200 ms | 16 MB | 50 | 2,000 |
+| `after_*` | 1 s | 32 MB | 200 | 10,000 |
+| `api` | 2 s | 32 MB | 200 | 10,000 |
+| `schedule` | 10 s, taken from the tick budget | 64 MB | 1,000 | 50,000 |
+| form, per event | 100 ms | 16 MB | 20 | 1,000 |
+
+- **CPU** is enforced on the server in two layers (A1):
+  - the build's interrupt handler cuts at the budget;
+  - wazero's context check is the hard backstop. It is always on. Its watchdog fires at the earlier of the budget +
+    20 ms of script time and the request deadline, and wazero closes the instance at its next function-entry or loop
+    check. A run is therefore stopped by the budget + 20 ms plus that check's latency, not exactly at + 20 ms. On a
+    loaded 4-core machine, native work was stopped within the budget + 48 ms (148 ms on a 100 ms budget, at 64 MB).
+
+  After the run, the result is copied out and decoded on the script clock, capped at 1 MiB. A result that comes back
+  past the deadline or past the budget + 20 ms is discarded, and the run fails. On the browser side, the handler cuts inside the Worker and the page's watchdog terminates it (A5). CPU
+  counts script time, not time spent inside the `rk.*` host functions themselves (A2). Calls have their own engine
+  limits, and the request deadline still bounds wall time.
+- **Memory** is enforced by `JS_SetMemoryLimit` inside the instance's page limit.
+- **`rk.*` calls** count every call, `rk.log` and `console.log` included. The call past the limit ends the run.
+- **Payload and source caps** (proposed from the custom-build review; §5 had none):
+  - the JSON arguments of one `rk.*` call: at most 64 KiB;
+  - the JSON reply of one call: at most 1 MiB, the same as the `api` response and the connector cap;
+  - a host error message handed to the script is cut to 1 KiB;
+  - a script file: at most 256 KiB of source.
+
+  Exceeding one ends the run with `script_limit {kind: payload}` or `script_limit {kind: source}`.
+- **Recursion depth** is a fixed stack, not a frame count. It allows about 150 to 800 JS frames, depending on the
+  path:
+  - plain recursion: about 800;
+  - a function with 60 locals: about 330;
+  - through `map`, `forEach` or `reduce` callbacks: about 250;
+  - through a `sort` comparator: about 160.
+
+  Beyond that the script gets a catchable `RangeError`, the same on both sides.
+- Exceeding any limit ends the run with `script_limit {kind}`.
+
+The spike (§9) sets the final numbers. A change to them is an amendment to this contract.
+
+### 6. Failure
+
+- **Synchronous runs fail closed.** `before_save`, `validate` and sync `after_*` either end in an error the script
+  returned, or throw, or hit a limit.
+  - The answer is `422 script_failed {script, message, field?, line?}`.
+  - The whole transaction rolls back, including the triggering save or submit.
+- **Async runs.** `async: true` (`after_*` only) writes a queue row in the triggering transaction, and the next
+  `/_rangka/tick` runs it. Ticks also run `schedule` scripts.
+  - Delivery is at least once, with retries and backoff: 1 min, 10 min, 1 h, then give up.
+  - Giving up raises a notice to the owner.
+  - Each run gets a stable `ctx.run_id` so the script can be idempotent.
+  - A run never outlives its tick.
+- **Disable switch.** The owner can disable one script from its page without a change set. That is audited, and the
+  script is skipped from the next call on (a disabled `validate` no longer refuses saves).
+  - Enabling it again needs a change set, like any script change.
+  - A script that hits `script_limit` or throws on more than 50% of 20 consecutive runs raises an owner notice that
+    suggests disabling it. The kernel never disables a script on its own.
+
+### 7. Logs
+
+`rk_script_runs` (RLS per org) keeps:
+
+- the script and its version hash;
+- the trigger (event, record, API caller, schedule) and the identity;
+- start time, CPU time, peak memory and the number of `rk.*` calls;
+- the outcome, and the error with its line.
+
+`console.log` output is kept up to 16 KiB per run. Connector secret scrubbing (0002) runs over logs and errors.
+
+- **Retention:** 14 days.
+- **Readers:** owner and head office, on the script's page and through `GET /api/v1/scripts/{name}/runs`.
+- **Form runs** are not logged to the server.
+
+### 8. Pooling and request-only mode
+
+- **Pooling (0040).** A script holds no connection of its own. Its `rk.*` calls use the request's transaction and keep
+  0040's rules: transaction-scoped locks and `set_config(…, true)`.
+- **Request-only mode.** The compiled module cache is per process and is rebuilt on a cold start. The spike measures
+  that cost.
+
+### 9. Spike: the condition for acceptance
+
+The spike is a throwaway branch with QuickJS-WASM under wazero, three host functions (`rk.get`, `rk.find`,
+`rk.log`) and the browser Worker. It is accepted when it reports these numbers:
+
+| Measure | Target |
+|---|---|
+| Instantiate per call, cached module | < 2 ms p50, < 5 ms p99 |
+| Cold compile on process start | < 300 ms |
+| Typical validate (10 field reads, 1 `rk.get`) | < 3 ms end to end |
+| `rk.find` of 100 rows, marshalled into the script | < 10 ms over the engine call itself (relaxed from 5 ms by the owner on 3 Dec 2026, because the A1 backstop stays on) |
+| Memory per instance | < 8 MB resident at the 16 MB limit |
+| Browser `.wasm` | < 1 MB gzip; first run < 150 ms on a mid-range phone |
+| 50 concurrent calls in request-only mode | no error, p99 < 3× p50 |
+| Limits | a busy loop is cut at its CPU limit ±20 ms; an allocation loop is cut at its memory limit |
+
+If QuickJS-WASM misses the targets, the spike reports by how much. The fallback is decided by amending this
+contract, not inside #364.
+
+**Pre-release gate (owner, 3 Dec 2026).** Two runs from the A1 acceptance re-run could not be done on the spike
+machine, and they are not waived. They are a gate before the scripts feature is released:
+- the §9 table on one production-class machine;
+- the browser first run on one real mid-range phone over a throttled network.
+
+## Amendment from the spike
+
+**Decided by the owner (1 Dec 2026):**
+- **A1 accepted.** A custom quickjs-ng WASI build is a prerequisite for #364.
+- **A6: `rk.tz()`.** The engine stays on UTC and scripts get the org's zone from one host call.
+- **Not adopted for now:** `script_limit {kind: wall}`, the `reads:` manifest key, the form warm-up call, and a
+  16 MB memory maximum declared in the browser `.wasm`. They stay below as notes and may come back with #364 or #365.
+
+**Decided by the owner (3 Dec 2026), after the custom-build review:**
+- **`rk.find` target relaxed** from 5 ms to about 10 ms over the engine call (§9), because the A1 backstop stays on.
+- **Production-class machine and real phone runs** are a pre-release gate for the scripts feature, not waived (§9).
+- **Still open:** CPU budgets under the permanent backstop slowdown (A7); the disk cache as a deploy requirement
+  (A3); and what "50 concurrent calls" means in §9 (closed loop or open loop, at what arrival rate).
+
+The rest of this section records the evidence and the reasoning; A2–A5 and A7 stand as written.
+
+Every item below is a **proposal for the owner to accept, change or reject**. None of it is decided. The evidence is
+in `0108-spike-report.md` (i5-6500, 4 cores, Go 1.27.4, wazero v1.12.0, Chromium 148, the prebuilt `qjs.wasm` from
+fastschema/qjs v0.0.6). The sandbox held, with the workarounds and gaps listed in the report: a source scan keeps
+`eval` out, deep recursion traps instead of throwing, and the browser has no CPU or memory cut. The cost of wazero's
+interrupt, the only way to cut the prebuilt build, explains the instantiate and validate misses (measured) and
+probably part of the `rk.find` miss (unmeasured). Cold compile, browser first run and concurrency have other causes,
+covered in A3, A4 and A5.
+
+### A1. A custom quickjs-ng WASI build is a prerequisite for #364
+
+- **What the build must have:**
+  - a pinned quickjs-ng commit, built with wasi-sdk, recorded in the repository with its licence (MIT);
+  - no `qjs:std`, `qjs:os` or `qjs:bjson` modules and no std helpers, so `import()` reaches nothing and no source scan
+    is needed;
+  - a working stack limit (stack-first layout), so deep recursion throws a catchable `RangeError` with a line;
+  - an exported interrupt handler: quickjs-ng's `JS_SetInterruptHandler`, calling a host import (for example
+    `env.rk_interrupt`) that returns 1 when the script's CPU budget is spent **or the request context is done**.
+    This handler gives the normal, clean cut. It is not enough on its own. quickjs-ng polls it every 10,000 jumps
+    and calls, not per unit of work, so a fast built-in inside a loop ran for seconds to minutes past both the budget
+    and the request deadline in the custom-build review: a compare of two 5 MB strings ran 98 s, and a typed-array
+    `fill` ran 3.8 s. So wazero keeps `WithCloseOnContextDone(true)`. That hard backstop is always compiled in:
+    - the run's context is cancelled at the earlier of the budget + 20 ms of script time and the request deadline;
+    - wazero then closes the instance at its next function-entry or loop check;
+    - after the run, a result that comes back past either limit is discarded.
+
+    Inside a host call, the call's own `ctx` does the cut (A2), and the budget watchdog waits until the call returns.
+    The backstop's cost is measured in `0108-custom-build-report.md`;
+  - a real `InternalError` on out-of-memory, instead of `out of memory` text or a bare `null`;
+  - a declared memory maximum of 16 MB for the browser copy, if the same file can carry it (see A5);
+  - nothing in the realm beyond ECMAScript built-ins, `rk` and `console` (drop `SharedArrayBuffer`,
+    `queueMicrotask`, `performance` and `DOMException` unless a reason appears).
+- **Effort (estimate, not measured):** 2 to 3 days to build and wire it, plus 1 day to re-run §9. The interrupt
+  handler alone was estimated at half a day to a day. This estimate is higher because it covers the whole build, not
+  only the handler: pinning and auditing a quickjs-ng commit, a wasi-sdk build pipeline we own, the stack-first layout
+  and limit, removing the std modules and trimming the realm, the out-of-memory error, and a reproducible build in
+  CI.
+- **Expected effect (unmeasured):** with the interrupt off, the spike measured instantiate at 1.8 to 2.1 ms, typical
+  validate at 2.2 ms and tight loops 6.8x faster than with it on. The handler's own cost is not known.
+- **Acceptance re-run.** The same §9 table, on the same machine and on one production-class machine, with the custom
+  build and the A2 to A5 rules in place:
+  - instantiate < 2 ms p50 and < 5 ms p99;
+  - cold compile < 300 ms with the disk cache from A3, and the empty-cache figure reported beside it;
+  - typical validate < 3 ms;
+  - `rk.find` of 100 rows < 10 ms over the engine call (relaxed from 5 ms, 3 Dec 2026);
+  - memory per instance, reported idle and filled (see A7);
+  - browser first run < 150 ms at 4x, and on one real mid-range phone over a throttled network;
+  - 50 concurrent calls in an open loop, after the profile in A4;
+  - limit cuts on both sides, including a CPU cut in the Worker through the handler;
+  - the parity corpus identical on both sides.
+
+  The production-class machine and the real phone are a pre-release gate (§9), not waived.
+
+  Instantiate is expected to land near the 2 ms target, not clearly under it. If the re-run still misses there, the
+  next proposal is a lower target or a prelude built into the C init, decided then.
+
+### A2. CPU counts script time only; host time is bounded by the request
+
+- **Rule.** The CPU limit counts time inside the script. Time inside `rk.*` calls does not count. With the A1 handler,
+  script time is `now - start - host_time`, where the host adds up the time of each `rk.*` host function.
+  Go-side work the script causes, such as decoding its arguments, encoding the reply and building an error reply,
+  counts as script time. Only the host function itself is excluded. Otherwise a loop of large arguments runs on
+  uncounted time.
+- **Host calls take `ctx`.** Every `rk.*` host function receives the request context and passes it to Postgres,
+  connectors and anything else that can block. The spike proved this works: a 300 ms host call under a 100 ms
+  deadline returned after 101 ms, and the next call ran normally. A host function without `ctx` could not be
+  interrupted (306 ms). Production host functions must all take `ctx`.
+- **What bounds host time instead:**
+  - each call's own engine limits (the 0088 CEL budget, `limit` at most 200, the connector 30 s timeout and 1 MiB cap);
+  - the `rk.*` call count and rows-read limits in §5;
+  - the request deadline (for `schedule`, the tick budget). It ends the run in both places: inside a host call
+    through the call's `ctx`, and inside script code through the A1 interrupt handler, which returns 1 once the
+    request context is done.
+    **Proposal:** a run cut this way ends with a new `script_limit {kind: wall}`, so the log tells it apart from a
+    CPU cut.
+- **Known limit of "script time".** Go cannot read a goroutine's own CPU time, so time a call spends waiting for a
+  core still counts as script time. At 50 callers on 4 cores and a 200 ms limit, 2% of calls were cut this way. A4's
+  concurrency bound is the proposed answer: wait for a slot before the run starts, outside the timer.
+
+### A3. Cold start needs an on-disk compilation cache in request-only mode
+
+- **Rule.** The kernel uses wazero's on-disk compilation cache. In request-only mode (0040) the cache directory must be
+  writable and survive between invocations, and the deploy image is warmed at build time so a fresh container
+  starts with it.
+- **Evidence.** In-memory only, a cold compile took 0.79 s (2.6x the target). From a warm disk cache it took 0.25 s
+  (0.24 to 0.26), inside the 300 ms target with 20% margin.
+- **Open point.** A platform that gives no surviving directory pays the 0.7 to 0.8 s on every cold start. §8 should
+  name which platforms provide one.
+
+### A4. Concurrency is not understood yet; profile before setting limits
+
+- **Finding.** 50 concurrent calls had no errors at a 5 s limit, but p99/p50 was 124x in a closed loop and about 5x
+  in an open loop below saturation. Four cores gave 2.3x the throughput of one, so something is serialised. GC is not
+  the main cause on one `GOGC=400` run. Page faults and zeroing of linear memory, and wazero's internal locks, are
+  suspects. **None of this was profiled.**
+- **Action item.** Before #364 sets any per-process limit, take mutex, block and CPU profiles of the open-loop
+  benchmark, with the custom build.
+- **Then (proposal).** Bound in-flight script runs per process with a semaphore sized from the profile, likely near
+  the core count. A run waits for a slot before its CPU timer starts. The wait counts against the request deadline
+  only. No number is proposed until the profile exists.
+- **Proposed number (custom-build review).** The bound lives inside the script runtime, not in its callers:
+  - in-flight runs per process = GOMAXPROCS − 1, at least 1, which leaves one core for the rest of the process;
+  - a waiter gives up when its request context is done;
+  - the slot is held until the wasm call has returned and the instance is closed.
+
+  Measured with absolute latencies in `0108-custom-build-report.md`.
+- **Memory planning.** A script that fills a 16 MB limit held 24.7 to 30 MB RSS (33 MB with the custom build), so the
+  bound above also caps memory. Plan for the largest limit, not 16 MB: `api` and `after_*` run at 32 MB and
+  `schedule` at 64 MB. That is roughly 2x the limit in RSS, so about 130 MB per slot in the worst case.
+
+### A5. The browser enforces its budget with a watchdog
+
+- **What the browser has.** With the prebuilt build, the Worker has no CPU cut and no memory cut except
+  `worker.terminate()`, which returns at once while the page stays responsive. A browser cannot impose a memory
+  maximum on a module that declares none.
+- **Rule.** The form runs scripts in a dedicated Worker, never on the UI thread. A watchdog on the page terminates the
+  Worker when the form budget (§5) runs out, reports `script_limit {kind: cpu}`, and starts a new Worker for the next
+  event. This stays even after the A1 handler gives the Worker its own CPU cut, as the backstop for anything the
+  handler misses.
+- **Memory.** If the A1 build can declare a 16 MB maximum and still serve the server's other limits, the form gets a
+  real memory cut. Otherwise the form has no memory limit and relies on the watchdog and on the server enforcing
+  every rule again (§3). That gap is accepted only if the owner agrees.
+- **First run.** The first run (fetch, compile, first validate) measured 53.6 ms at 1x and 161.9 ms at 4x CPU
+  throttle. The 4x figure is a lower bound for a phone: Chromium cannot throttle a Worker, so it ran on the page
+  thread, and fetch, gunzip and compile were not slowed. The first validate (instantiate, prelude and script) is the
+  largest part.
+  - **Proposal:** load the module and run one empty warm-up call when the form opens, outside any script's budget.
+    The 100 ms form budget then covers one script run with its fresh instance: a typical validate measured 1.7 to
+    2.2 ms at 1x and 6.4 to 7.1 ms at 4x (p50, whole run), of which instantiate and prelude were 1.4 ms and 5.3 ms.
+- **`rk.get` and `rk.find` need prefetched data.** A host call must return inside the wasm call, and a `postMessage`
+  reply is asynchronous. Before a run, the form hands the Worker the records the script may read: from the offline
+  cache, plus records named by fields on the form.
+  - **Proposal:** the manifest of a `runs: [form, server]` script declares what it reads, for example
+    `reads: [customer]`, so the form knows what to prefetch. A read of anything not prefetched throws in the form,
+    and the server's answer decides on save (§3). This is a new manifest key and needs a validator rule.
+- **Field order (proposal).** Both hosts hand records to the script in one fixed order, the model's field order, so
+  `Object.keys` agrees on both sides.
+
+### A6. Dates are UTC inside scripts; local dates need a decision
+
+- **Finding.** The module gets no environment, so `new Date().getHours()`, `toString()`, `getTimezoneOffset()` and
+  `toLocaleString()` give UTC on both sides, even when the server and the browser run in Asia/Jakarta. Server and
+  form agree, but a script that reads hours or "today" gets a UTC answer.
+- **Decided (1 Dec 2026).** Keep the engine on UTC, which keeps server and form identical, and add one host call:
+  - `rk.tz()` returns `{name, offset_minutes}` for the org's zone (not the browser's), fixed at the start of the run
+    so replays agree. Scripts that need a local date shift by `offset_minutes`;
+  - date fields arrive as ISO strings (`"2026-12-01"`), so comparing two dates, like the §2 example, needs no zone at
+    all. This is assumed from how records are serialised; the spike did not test date fields.
+- **Alternatives for the owner.** Give the engine the org's offset so local `Date` methods use it (needs a custom
+  build hook, and DST zones need more than an offset); or leave UTC and document it, with no host call.
+
+### A7. §5 limit numbers: unchanged
+
+The spike gives no reason to move a §5 number. It does give reasons to clarify how they are counted:
+
+- **CPU limits stay for now.** A typical validate took 4.3 ms against a 200 ms limit, and the cut landed within 5 ms
+  of a 50 ms limit. Tight loops ran 6.8x slower under the prebuilt build's interrupt, and the A1 build was expected
+  to remove that cost.
+  - **Amended after the custom-build review.** It does not remove the cost. The A1 hard backstop keeps wazero's
+    context check on, and that check is the cost: with the custom build, tight loops are still 7.0x slower than
+    handler-only (1.60 s against 0.23 s for 2M iterations), and a typical validate is about 2.2x slower (2.0 ms
+    against 0.9 ms). The slowdown is permanent while the backstop stays.
+  - Whether to raise any CPU budget to buy back the work per millisecond is an **open owner decision**. The numbers
+    above are unchanged until then. A typical validate still leaves about 100x margin under 200 ms.
+- **Memory limits stay.** A 16 MB instance held a 20,000-row `rk.find` result, far above the 200-row cap, and an
+  allocation loop was cut at the page limit. The RSS cost (24.7 to 30 MB at a filled 16 MB) bears on A4's concurrency
+  bound, not on the limit.
+- **`rk.*` calls and rows read stay.** Nothing in the spike measured them.
+- **Form, per event, 100 ms stays,** counted per A5: one run after the warm-up, not the first module load.
+- **Clarifications proposed for §5:**
+  - CPU counts script time as A2 defines it, and a run cut by the request deadline ends with
+    `script_limit {kind: wall}`;
+  - the form's memory limit applies only if A5's declared maximum works;
+  - the §9 memory row is read as idle or typical resident memory per instance, with the filled figure reported for
+    capacity planning.
+
+## Consequences
+
+- Sites gain custom logic without a kernel release. Every script is a reviewed, versioned, high-risk change set that
+  the owner can switch off.
+- The kernel gains a WASM runtime dependency (wazero) and ships a QuickJS `.wasm` in both the kernel and the web
+  app.
+- Declaring stays first. The hook catalogue and the assistant should prefer `.rk`, flows, `stock:` and workflows, and
+  use a script only when none fits.
+
+## Tests (for #364 and #365)
+
+- **Go:**
+  - each `on` kind;
+  - identity (an event script cannot read past its user; `run_as` grants);
+  - every forbidden capability refused (SQL, submit, ledger, workflow field, other org, `eval`);
+  - each limit cut;
+  - fail-closed rollback;
+  - async retry, give-up and idempotency;
+  - the disable switch;
+  - secret scrubbing in logs;
+  - `api` auth and size caps.
+- **Python twin:** the validator cases.
+- **Web:** the form API narrows only; the Worker has no `fetch`, storage or token; offline validate matches the server
+  on the shared corpus.
+- **Playwright:** a `runs: [form, server]` validate showing the error while typing and the same refusal on save.
+
+## Later
+
+- Shared libraries between scripts, and npm imports.
+- An interactive debugger, and replaying a logged run.
+- Scripts that draw their own UI.

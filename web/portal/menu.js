@@ -112,7 +112,8 @@
       sec.appendChild(el("h2", null, g.title));
       g.rows.forEach(function (m) {
         var row = el("div", "menu-row" + (m.sold_out ? " sold" : ""));
-        add(row, add(el("div", "menu-info"), el("div", "menu-title", m.title), el("div", "menu-price", m.sold_out ? "Habis hari ini" : money(m.price, cur))));
+        add(row, add(el("div", "menu-info"), el("div", "menu-title", m.title), m.description ? el("p", "menu-desc", m.description) : null,
+          el("div", "menu-price", m.sold_out ? "Habis hari ini" : money(m.price, cur))));
         var inCart = ctx.basket.filter(function (l) { return l.item === m.name; }).reduce(function (s, l) { return s + l.qty; }, 0);
         if (!m.sold_out) {
           row.appendChild(inCart ? button("add", inCart + " di keranjang", function () { open(m); }) : button("add", "Tambah", function () { open(m); }, "Tambah " + m.title));

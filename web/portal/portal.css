@@ -90,6 +90,7 @@ body { margin: 0; background: var(--soft); color: var(--ink); font: 15px/22px va
 .menu-info { min-width: 0; }
 .menu-title { font-weight: 600; word-break: break-word; }
 .menu-price { color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; }
+.menu-desc { margin: 2px 0 4px; color: var(--ink-2); font-size: 14px; line-height: 1.4; word-break: break-word; }
 .menu-row.sold .menu-title, .menu-row.sold .menu-price { color: var(--faint); }
 .add, .step, .link { font: 600 14px/20px var(--font-sans); cursor: pointer; border: 0; }
 .add { flex: none; min-height: var(--touch); padding: 0 16px; border-radius: var(--r-btn); background: var(--neutral); color: var(--ink); }

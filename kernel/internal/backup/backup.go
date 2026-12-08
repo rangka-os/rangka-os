@@ -217,23 +217,27 @@ func scope(tables []table, org string) (kept []table, excluded []string) {
 // blob is an attachment's content in the files dir.
 type blob struct{ org, sha string }
 
-// attachmentBlobs lists the distinct blobs the rk_attachments rows of org ("" = every org) point at; none when
-// the table does not exist.
+// attachmentBlobs lists the distinct blobs the rk_attachments rows of org ("" = every org) point at, and those the
+// records in Sampah keep (contract 0104 §11); none when the tables do not exist.
 func attachmentBlobs(ctx context.Context, q pg.Querier, org string) ([]blob, error) {
-	r, err := q.Query(ctx, "select to_regclass('rk_attachments') is not null")
+	r, err := q.Query(ctx, "select to_regclass('rk_attachments') is not null, to_regclass('rk_deleted_records') is not null")
 	if err != nil {
 		return nil, err
 	}
 	if ok, _ := r.Rows[0][0].(bool); !ok {
 		return nil, nil
 	}
-	sql := "select org_id, sha256 from rk_attachments"
+	where := ""
 	var args []any
 	if org != "" {
-		sql += " where org_id = $1"
+		where = " where org_id = $1"
 		args = append(args, org)
 	}
-	if r, err = q.Query(ctx, sql+` group by org_id, sha256 order by org_id collate "C", sha256 collate "C"`, args...); err != nil {
+	sql := "select org_id, sha256 from rk_attachments" + where
+	if ok, _ := r.Rows[0][1].(bool); ok {
+		sql += " union select org_id, a->>'sha256' from rk_deleted_records, jsonb_array_elements(attachments) a" + where
+	}
+	if r, err = q.Query(ctx, "select org_id, sha256 from ("+sql+`) b group by org_id, sha256 order by org_id collate "C", sha256 collate "C"`, args...); err != nil {
 		return nil, err
 	}
 	out := make([]blob, len(r.Rows))

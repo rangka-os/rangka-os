@@ -180,11 +180,14 @@ func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) 
 
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	model, name := r.PathValue("model"), r.PathValue("name")
-	if err := s.Engine.Delete(r.Context(), c.actor, model, name); err != nil {
+	binned, err := s.Engine.DeleteRecord(r.Context(), c.actor, model, name)
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.removeRecordAttachments(r.Context(), c.actor.Org, model, name)
+	if !binned { // a record in Sampah keeps its attachments until it is purged (contract 0104 §3)
+		s.removeRecordAttachments(r.Context(), c.actor.Org, model, name)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

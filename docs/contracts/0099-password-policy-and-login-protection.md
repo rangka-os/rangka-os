@@ -77,6 +77,7 @@ A password is set or changed in three places:
 | `POST /auth/device/unlock` (PIN) | no | it has its own locks (0058 §2: 5 per member, 20 per device) |
 | paired devices, API tokens, OIDC access tokens | no | bearer secrets of 32 random bytes or signed tokens: nothing to guess |
 | upstream sign-in (0042) | no | the identity provider checks the password and owns its own lockout |
+| SAML sign-in (0096) | no | the organisation's identity provider checks the password and owns its own lockout |
 
 ### 3. The throttle
 

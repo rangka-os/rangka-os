@@ -221,6 +221,11 @@ assertion's `SessionNotOnOrAfter` comes sooner. It is **pinned to its organisati
 session is `403 sso_session_pinned`, because organisation A's provider must not vouch for anyone in organisation B. The
 session cookie is the usual `rk_session`. Sign-in is audited (`auth.login`, via `saml`).
 
+SAML sign-in is an identity-provider sign-in, like upstream sign-in (0042): the provider checks the password, owns its
+own lockout and owns the second factor. So the login throttle of 0099 does not count it, and the second step of 0100
+does not apply to it: a SAML session is never pending and never held (0100 §4 covers only `password` and `link`
+sessions). An owner who signs in with a password as the break-glass way in (§4) goes through both as usual.
+
 ### 4. SSO required
 
 With `sso_required` on, password sign-in is refused for members of that organisation whose role there is not `owner`:

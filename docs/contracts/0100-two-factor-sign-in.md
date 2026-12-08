@@ -46,6 +46,7 @@ auth:
 | kernel as OIDC provider (`/oauth/authorize` form) | yes | the code is issued only after the second step; with a session the kernel already trusts, the session was full |
 | password change (`POST /api/v1/me/password`) | needs a full session | a full session already passed the second step |
 | upstream sign-in (0042) | no | the identity provider owns the second factor; the kernel cannot see whether it asked |
+| SAML sign-in (0096) | no | as upstream sign-in: the organisation's identity provider owns the second factor; the session is pinned to that organisation |
 | PIN on a paired device (0058 §2) | no | a PIN is set only from a recent full session, which passed the second step when the person needed one (a session that should have and did not is held, §4); the device was paired by someone signed in fully; owners cannot use a PIN. Under `everyone` or with `two_factor_roles`, a role allowed a PIN unlocks without a code: the PIN on that paired device is its second factor |
 | paired device alone, API token, OIDC access token | no | made by a full session (or the device pairing); they act as that credential, not as a sign-in |
 

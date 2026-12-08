@@ -225,7 +225,7 @@ func TestConnectorHealthKeysAndNotice(t *testing.T) {
 	if d := dump(t, e, "select title from rk_notices where kind = 'kernel.connector.needs_auth'"); !strings.Contains(d, "perlu disambung ulang") {
 		t.Fatalf("notice title: %s", d)
 	}
-	if n := strings.TrimSpace(dump(t, e, "select coalesce(sum(n), 0) from rk_notice_rate where org_id = 'kopi-senja'")); n != "1" {
+	if n := strings.TrimSpace(dump(t, e, "select count(*) from rk_notice_slots where org_id = 'kopi-senja' and not dropped")); n != "1" {
 		t.Fatalf("notice budget spent by the burst: %s", n)
 	}
 	// the owner puts a new key in: no longer needs_auth, though the errors stay in the window

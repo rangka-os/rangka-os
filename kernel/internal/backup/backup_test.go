@@ -981,7 +981,7 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states"}) {
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_push_subscriptions"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2)
 		t.Errorf("whole-database excluded = %v", m.Excluded)
 	}
 	if m.UnsealedTwoFactor != 1 {

@@ -230,6 +230,9 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		force, _ := body["force"].(bool)
 		res, err = s.Engine.Submit(r.Context(), c.actor, model, name, force)
+	case "transition":
+		s.transitionRecord(w, r, c)
+		return
 	case "cancel":
 		res, err = s.Engine.Cancel(r.Context(), c.actor, model, name)
 	case "amend":
@@ -251,6 +254,46 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, 200, recordOut(res))
+}
+
+// transitionRecord answers POST /api/v1/r/{model}/{name}/transition with {transition, values?} (contract 0107 §6):
+// the record on 200 (with _warnings, as a save), the held request on 202 (as a held submit), the engine's refusals
+// through fail.
+func (s *Server) transitionRecord(w http.ResponseWriter, r *http.Request, c *caller) {
+	body, ok := readObject(w, r)
+	if !ok {
+		return
+	}
+	name, _ := body["transition"].(string)
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "transition is required")
+		return
+	}
+	values, hasValues := body["values"].(map[string]any)
+	if _, present := body["values"]; present && body["values"] != nil && !hasValues {
+		writeError(w, http.StatusBadRequest, "bad_json", "values must be an object of field: value")
+		return
+	}
+	res, err := s.Engine.Transition(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), name, values)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if len(res.Held) > 0 {
+		writeHeld(w, c.actor, res.Held, res.Record)
+		return
+	}
+	writeJSON(w, 200, recordOut(&engine.Result{Record: res.Record, Warnings: res.Warnings}))
+}
+
+// recordTransitions answers GET /api/v1/r/{model}/{name}/transitions: what the caller may run on the record now.
+func (s *Server) recordTransitions(w http.ResponseWriter, r *http.Request, c *caller) {
+	list, err := s.Engine.Transitions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": list})
 }
 
 func (s *Server) runAction(w http.ResponseWriter, r *http.Request, c *caller) {

@@ -211,6 +211,34 @@ func VoidVerbApprovals(ctx context.Context, q pg.Querier, org, model, name, verb
 	return out, nil
 }
 
+// VoidVerbPrefixApprovals voids the pending requests of a record whose verb starts with prefix, recording reason
+// (the request's reason column, which a rejection also fills), and returns the voided rows.
+func VoidVerbPrefixApprovals(ctx context.Context, q pg.Querier, org, model, name, prefix, reason string) ([]Approval, error) {
+	res, err := q.Query(ctx, `update rk_approvals set state = 'void', reason = $5 where org_id = $1 and model = $2 and name = $3 and state = 'pending'
+		and left(verb, length($4)) = $4 returning `+approvalCols, org, model, name, prefix, reason)
+	if err != nil {
+		return nil, err
+	}
+	out := []Approval{}
+	for _, r := range res.Rows {
+		out = append(out, scanApproval(r))
+	}
+	return out, nil
+}
+
+// VoidApprovalReason is VoidApproval recording why (the reason column); ErrNotFound when it is not pending.
+func VoidApprovalReason(ctx context.Context, q pg.Querier, org, id, reason string) (*Approval, error) {
+	res, err := q.Query(ctx, `update rk_approvals set state = 'void', reason = $3 where org_id = $1 and id = $2 and state = 'pending' returning `+approvalCols, org, id, reason)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, ErrNotFound
+	}
+	a := scanApproval(res.Rows[0])
+	return &a, nil
+}
+
 // VoidApproval turns one pending request into void; ErrNotFound when it is not pending.
 func VoidApproval(ctx context.Context, q pg.Querier, org, id string) (*Approval, error) {
 	res, err := q.Query(ctx, `update rk_approvals set state = 'void' where org_id = $1 and id = $2 and state = 'pending' returning `+approvalCols, org, id)

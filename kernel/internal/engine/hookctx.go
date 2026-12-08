@@ -159,6 +159,11 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 	if m.AppendOnly { // contract 0026: a hook writes new ledger rows, never changes one
 		return nil, appendOnly(m)
 	}
+	if w := m.Workflow; w != nil && !o.inTransition { // contract 0107 §2: hooks call Transition; refused before any write
+		if _, ok := fields[w.Field]; ok {
+			return nil, stateFieldLocked(m)
+		}
+	}
 	var rec store.Record
 	if h.Model != nil && h.Model.Name == model && str(h.Record["name"]) == name {
 		rec = h.Record

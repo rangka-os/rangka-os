@@ -94,11 +94,31 @@
   function boardFields(meta, model) {
     var mm = modelOf(meta, model), kb = (mm.views || {}).kanban, out = [];
     if (kb && kb.group_by) out.push(kb.group_by);
+    // a workflow's state field is read only by nature (it moves by transition) and still makes a board's columns
+    if (isWorkflowField(mm, mm.workflow && mm.workflow.field)) out.push(mm.workflow.field);
     (mm.fields || []).forEach(function (f) {
       if (f.type !== "select" || f.compute || f.read_only || f.hidden || !(f.options || []).length) return;
       if (out.indexOf(f.name) < 0) out.push(f.name);
     });
     return out;
+  }
+
+  /** Whether `name` is the model's workflow field (a visible select with options). */
+  function isWorkflowField(mm, name) {
+    var f = name && fieldOf(mm, name);
+    return !!f && !!mm.workflow && mm.workflow.field === name && f.type === "select" && !f.hidden && (f.options || []).length > 0;
+  }
+
+  /** Whether cards of the board on `field` may be dragged to another column: not on the workflow field, whose value
+   *  changes only through a transition (the server answers 422 state_field_locked to a save). */
+  function movableBoard(meta, model, field) {
+    var mm = modelOf(meta, model);
+    return !(mm.workflow && mm.workflow.field === field);
+  }
+
+  /** Whether a select field is a quick-filter chip on the list: chip or in_list, and always the workflow field. */
+  function isQuickSelect(mm, f) {
+    return f.type === "select" && (!!f.chip || !!f.in_list || isWorkflowField(mm, f.name));
   }
 
   /** The board the person sees: views.kanban as written when it groups on `field` (or no field is asked for), else a
@@ -257,6 +277,8 @@
   RA.kanbanColumns = kanbanColumns;
   RA.availableViews = availableViews;
   RA.boardFields = boardFields;
+  RA.isQuickSelect = isQuickSelect;
+  RA.movableBoard = movableBoard;
   RA.boardSpec = boardSpec;
   RA.groupFields = groupFields;
   RA.sumFields = sumFields;
@@ -345,7 +367,7 @@
     var out = [];
     (mm.fields || []).forEach(function (f) {
       if (out.length >= 3) return;
-      if (f.type === "select" && (f.chip || f.in_list)) {
+      if (isQuickSelect(mm, f)) {
         out.push({ key: f.name, label: L(f.label), options: (f.options || []).map(function (o) {
           return { value: o.value, label: L(o.label), tone: f.chip ? { ok: "ok", bad: "bad", warn: "warn", info: "info" }[o.tone] : undefined };
         }) });
@@ -371,7 +393,7 @@
     var inflight = useRef({});
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var ads = useState(false), addingStage = ads[0], setAddingStage = ads[1];
-    var cols = kanbanColumns(kb, gf), ro = !!ctx.readOnly;
+    var cols = kanbanColumns(kb, gf), ro = !!ctx.readOnly || !movableBoard(ctx.meta, m, kb.group_by);
 
     function stop(e) { e.stopPropagation(); }
     function moveCol(i, d) {

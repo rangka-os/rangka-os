@@ -35,7 +35,12 @@ def _core12(cls):
 
 @_core12
 class _Loader(yaml.SafeLoader):
-    pass
+    def construct_mapping(self, node, deep=False):
+        # keys are always text in .rk (the kernel reads {0: a} as "0"), so a bare 0 or true key is not a number or a bool
+        for k, _ in node.value:
+            if isinstance(k, yaml.ScalarNode):
+                k.tag = "tag:yaml.org,2002:str"
+        return super().construct_mapping(node, deep)
 
 
 def _bool(loader, node):

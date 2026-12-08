@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# the workflow field's default names a state other than initial
+name: wf_field_default
+label: {id: wf_field_default}
+is_submittable: true
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    default: "'b'"
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}

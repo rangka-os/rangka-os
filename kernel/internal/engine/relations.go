@@ -56,7 +56,7 @@ type LinkedError struct {
 func (e *LinkedError) Error() string { return e.Msg }
 
 // Unwrap answers as the 409 linked status, so a caller matching *StatusError (codes, the device outbox, MCP) sees it.
-func (e *LinkedError) Unwrap() error { return &StatusError{409, "linked", e.Msg} }
+func (e *LinkedError) Unwrap() error { return &StatusError{Status: 409, Code: "linked", Msg: e.Msg} }
 
 // celString quotes s as a CEL string literal.
 func celString(s string) string {

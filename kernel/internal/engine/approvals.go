@@ -285,16 +285,28 @@ func approvalLabel(ap *store.Approval) string {
 // when the actor may decide it (self-approval). When nothing waits, the verb runs now: every unused approved
 // request of the call is marked used. It returns the pending and all requests of the call.
 func (o *op) hold(m *meta.Model, rec store.Record, snapshot, verb string, args map[string]any) (pending []store.Approval, all []store.Approval, err error) {
+	return o.holdWith(m, o.matchingPolicies(m, rec, m.ApprovalsFor(verb)), rec, snapshot, verb, args)
+}
+
+// matchingPolicies keeps the policies whose when is true on rec; a when that cannot be evaluated requires approval
+// (fail closed).
+func (o *op) matchingPolicies(m *meta.Model, rec store.Record, policies []meta.Approval) []meta.Approval {
 	var pols []meta.Approval
-	for _, p := range m.ApprovalsFor(verb) {
+	for _, p := range policies {
 		if p.When != "" {
 			v, err := o.scope(m, rec).eval(p.When)
 			if err == nil && !cel.Truthy(v) {
 				continue
-			} // a when that cannot be evaluated requires approval (fail closed)
+			}
 		}
 		pols = append(pols, p)
 	}
+	return pols
+}
+
+// holdWith is hold for policies already matched (their when is true): the requests verb needs on rec, the stored
+// record.
+func (o *op) holdWith(m *meta.Model, pols []meta.Approval, rec store.Record, snapshot, verb string, args map[string]any) (pending []store.Approval, all []store.Approval, err error) {
 	if len(pols) == 0 {
 		return nil, nil, nil
 	}
@@ -454,7 +466,7 @@ var errApprovalVoid = conflict("approval_void", "Dokumen berubah setelah diajuka
 func (o *op) decide(id, action string) (*store.Approval, error) {
 	a := o.actor
 	if !a.Human {
-		return nil, &StatusError{403, "human_required", "Persetujuan harus dilakukan oleh orang yang masuk lewat aplikasi"}
+		return nil, &StatusError{Status: 403, Code: "human_required", Msg: "Persetujuan harus dilakukan oleh orang yang masuk lewat aplikasi"}
 	}
 	ap, err := store.GetApproval(o.ctx, o.tx, a.Org, id, false)
 	if errors.Is(err, store.ErrNotFound) {
@@ -597,8 +609,9 @@ func requesterActor(org string, r map[string]any) Actor {
 func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, error) {
 	var d *Decision
 	var stale *store.Approval
+	var staleReason string // state_changed: a transition request whose from no longer holds (0107 §3 step 6)
 	err := e.run(ctx, a, func(o *op) error {
-		d, stale = nil, nil // per attempt (contract 0025)
+		d, stale, staleReason = nil, nil, "" // per attempt (contract 0025)
 		ap, err := o.decide(id, "approve")
 		if err != nil {
 			return err
@@ -615,6 +628,10 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 			}
 			if rec == nil || Snapshot(m, rec) != ap.Snapshot {
 				stale = ap
+				if rec != nil && transitionMoved(m, ap, rec) {
+					staleReason = "state_changed"
+					return o.stateChanged(m, str(rec[m.Workflow.Field]))
+				}
 				return errApprovalVoid
 			}
 		}
@@ -657,6 +674,10 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 			return nil
 		}
 		ran, err := o.runApproved(ap, d)
+		var se *StatusError
+		if errors.As(err, &se) && se.Code == "state_changed" && strings.HasPrefix(ap.Verb, "transition:") {
+			stale, staleReason = ap, "state_changed" // the re-run found the record in another state
+		}
 		if err != nil || !ran {
 			return err
 		}
@@ -666,9 +687,22 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 		// the verb ran: requests of the same verb with other args can no longer run on this record state
 		return o.voidApprovals(ap.Model, ap.Name, ap.Verb)
 	})
-	if stale != nil && errors.Is(err, errApprovalVoid) {
+	if stale != nil && (errors.Is(err, errApprovalVoid) || staleReason != "") {
 		// the record changed behind the engine's back: void its requests in a transaction of their own
-		if verr := e.run(ctx, a, func(o *op) error { return o.voidApprovals(stale.Model, stale.Name, "") }); verr != nil {
+		if verr := e.run(ctx, a, func(o *op) error {
+			if staleReason != "" {
+				v, err := store.VoidApprovalReason(o.ctx, o.tx, a.Org, stale.ID, staleReason)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				if v != nil {
+					if err := o.approvalEvent(v, "approval.void", map[string]any{"reason": staleReason}); err != nil {
+						return err
+					}
+				}
+			}
+			return o.voidApprovals(stale.Model, stale.Name, "")
+		}); verr != nil {
 			return nil, verr
 		}
 	}
@@ -701,6 +735,28 @@ func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) 
 			return false, err
 		}
 		if res.Held {
+			return false, nil
+		}
+		d.Record = res.Record
+	case strings.HasPrefix(ap.Verb, "transition:"):
+		// the transition again, steps 1-5 included (0107 §3 step 6): its hold finds this call's
+		// approved requests and marks them used, then it enters the state (and runs submit or cancel)
+		m, err := ro.model(ap.Model)
+		if err != nil {
+			return false, err
+		}
+		t, err := workflowTransition(m, strings.TrimPrefix(ap.Verb, "transition:"))
+		if err != nil {
+			return false, err
+		}
+		// a hold Go code or a flow asked for re-runs as the system (an auto transition, now approved), else as the
+		// person who asked
+		system, _ := ap.Args["system"].(bool)
+		res, err := ro.transition(m, ap.Name, t, meta.AsMap(ap.Args["values"]), system)
+		if err != nil {
+			return false, err
+		}
+		if len(res.Held) > 0 {
 			return false, nil
 		}
 		d.Record = res.Record

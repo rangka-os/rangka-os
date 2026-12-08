@@ -163,7 +163,7 @@ func orderFromQuotation(h *HookCtx) (map[string]any, error) {
 	name := str(q["name"])
 	poNumber, poDate := str(h.Args["po_number"]), str(h.Args["po_date"])
 	if poNumber == "" || poDate == "" {
-		return nil, &StatusError{422, "po_required", "Nomor dan tanggal PO pelanggan wajib diisi"}
+		return nil, &StatusError{Status: 422, Code: "po_required", Msg: "Nomor dan tanggal PO pelanggan wajib diisi"}
 	}
 	if h.op.e.Reg().Model("customer_order") == nil {
 		return map[string]any{"message": "orders is not installed"}, nil
@@ -301,7 +301,7 @@ func makePO(h *HookCtx) (map[string]any, error) {
 	name := str(pr["name"])
 	vendor := str(h.Args["vendor"])
 	if vendor == "" {
-		return nil, &StatusError{422, "vendor_required", "Vendor wajib diisi"}
+		return nil, &StatusError{Status: 422, Code: "vendor_required", Msg: "Vendor wajib diisi"}
 	}
 	if h.op.e.Reg().Model("purchase_order") == nil {
 		return map[string]any{"message": "purchase_order is not installed"}, nil
@@ -342,7 +342,7 @@ func receivePO(h *HookCtx) (map[string]any, error) {
 		return nil, err
 	}
 	if str(po["outlet"]) == "" {
-		return nil, &StatusError{422, "outlet_required", "Outlet tujuan wajib diisi di PO sebelum barang diterima"}
+		return nil, &StatusError{Status: 422, Code: "outlet_required", Msg: "Outlet tujuan wajib diisi di PO sebelum barang diterima"}
 	}
 	if d, err := draftFor(h, "goods_receipt", "purchase_order", name); err != nil || d != nil {
 		if err != nil {

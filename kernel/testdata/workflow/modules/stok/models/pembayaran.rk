@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pembayaran
+label: {id: Pembayaran}
+is_submittable: true
+fields:
+  - {name: total, type: currency, label: {id: Total}}
+  - {name: catatan_periksa, type: text, label: {id: Catatan periksa}}
+  - {name: tgl_rencana_bayar, type: date, label: {id: Tanggal rencana bayar}}
+  - {name: alasan_tolak, type: text, label: {id: Alasan tolak}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    default: "'draft'"
+    options:
+      - {value: draft, label: {id: Draft}}
+      - {value: diperiksa, label: {id: Diperiksa}}
+      - {value: disetujui, label: {id: Disetujui}}
+      - {value: dibayar, label: {id: Dibayar}}
+      - {value: batal, label: {id: Batal}}
+workflow:
+  field: state
+  initial: draft
+  states:
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, staff]}
+    - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [checker], editable: [catatan_periksa]}
+    - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
+    - {name: dibayar, label: Dibayar, docstatus: 1}
+    - {name: batal, label: Batal, docstatus: 2}
+  transitions:
+    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [creator, staff]}
+    - {name: tolak, label: Tolak, from: [diperiksa], to: draft, roles: [checker], fields: [alasan_tolak], require: [alasan_tolak]}
+    - name: setujui
+      label: Setujui
+      from: [diperiksa]
+      to: disetujui
+      roles: [manager]
+      if: "total > 0"
+      approve: {when: "total > 10000000", approvers: [direktur], label: Persetujuan direktur}
+    - {name: lunas, label: Lunas, from: [disetujui], to: dibayar, auto: true}
+    - {name: batalkan, label: Batalkan, from: [disetujui], to: batal, roles: [manager]}
+  migrate:
+    menunggu: diperiksa
+    docstatus: {0: draft, 1: dibayar, 2: batal}

@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a valid workflow that the flows of this module run transitions on
+name: wf_flow_target
+label: {id: wf_flow_target}
+is_submittable: true
+fields:
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: a, label: {id: A}}
+      - {value: b, label: {id: B}}
+      - {value: c, label: {id: C}}
+workflow:
+  field: state
+  initial: a
+  states:
+    - {name: a, label: A, docstatus: 0}
+    - {name: b, label: B, docstatus: 1}
+    - {name: c, label: C, docstatus: 1}
+  transitions:
+    - {name: ke_b, from: [a], to: b, roles: [staff]}
+    - {name: ke_c, from: [b], to: c, auto: true}

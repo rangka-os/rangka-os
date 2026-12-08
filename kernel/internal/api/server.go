@@ -280,6 +280,7 @@ func (s *Server) Handler() http.Handler {
 	// comments and @mentions on records (contract 0103 §8)
 	// the record timeline (contract 0105)
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/timeline", a(s.recordTimeline))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/transitions", a(s.recordTransitions))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments", a(s.listComments))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/comments", a(s.addComment))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments/mentionable", a(s.mentionable))

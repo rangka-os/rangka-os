@@ -261,13 +261,14 @@ func TrashOrgs(ctx context.Context, q pg.Querier) ([]string, error) {
 	return out, nil
 }
 
-// RestoreAttachments puts attachment rows back with their ids, names and times (a restore from Sampah). A row whose id
-// exists already is left as it is.
-func RestoreAttachments(ctx context.Context, q pg.Querier, org string, atts []Attachment) error {
+// RestoreAttachments puts attachment rows back with their ids, names and times (a restore from Sampah), tied to the
+// restored record's uid rid (contract 0105 §2), so its timeline lists them by uid. A row whose id exists already is
+// left as it is.
+func RestoreAttachments(ctx context.Context, q pg.Querier, org, rid string, atts []Attachment) error {
 	for _, a := range atts {
-		if _, err := q.Exec(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by, created_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (id) do nothing`,
-			a.ID, org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy, a.CreatedAt); err != nil {
+		if _, err := q.Exec(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by, created_at, rid)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11, '')::uuid) on conflict (id) do nothing`,
+			a.ID, org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy, a.CreatedAt, rid); err != nil {
 			return err
 		}
 	}

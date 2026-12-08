@@ -334,10 +334,22 @@ func TestTimelineReusedNameAfterDelete(t *testing.T) {
 	if err := e.Delete(ctx, owner, "deal", name); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"select rid::text from rk_approvals where id = 'apr_LEGACY'", "select rid::text from rk_attachments where id = 'att_legacy'"} {
-		if r, err := e.DB.Query(ctx, q); err != nil || str(r.Rows[0][0]) != ridA {
-			t.Fatalf("%s: %v %v, want %s", q, r, err, ridA)
-		}
+	if r, err := e.DB.Query(ctx, "select rid::text from rk_approvals where id = 'apr_LEGACY'"); err != nil || len(r.Rows) != 1 || str(r.Rows[0][0]) != ridA {
+		t.Fatalf("approval: %v %v, want %s", r, err, ridA)
+	}
+	// the attachment row went into Sampah with the record (contract 0104 §3); a restore puts it back under the record's
+	// uid, and the next delete takes it into Sampah again
+	if r, err := e.DB.Query(ctx, "select 1 from rk_attachments where id = 'att_legacy'"); err != nil || len(r.Rows) != 0 {
+		t.Fatalf("the deleted record's attachment row stayed in rk_attachments: %v %v", r, err)
+	}
+	if _, err := e.Restore(ctx, owner, "deal", ridA); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.DB.Query(ctx, "select rid::text from rk_attachments where id = 'att_legacy'"); err != nil || len(r.Rows) != 1 || str(r.Rows[0][0]) != ridA {
+		t.Fatalf("restored attachment: %v %v, want %s", r, err, ridA)
+	}
+	if err := e.Delete(ctx, owner, "deal", name); err != nil {
+		t.Fatal(err)
 	}
 	// the name taken again by a record created before those rows (a draft numbered by a submit later)
 	if err := e.run(ctx, owner, func(o *op) error {

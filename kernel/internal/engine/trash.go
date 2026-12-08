@@ -758,7 +758,7 @@ func (o *op) restoreEntry(m *meta.Model, entry *store.TrashEntry) (*Result, erro
 		return nil, dbIssue(m, err)
 	}
 	delete(rec, "created_device")
-	if err := store.RestoreAttachments(o.ctx, o.tx, o.actor.Org, entry.Attachments); err != nil {
+	if err := store.RestoreAttachments(o.ctx, o.tx, o.actor.Org, entry.RID, entry.Attachments); err != nil {
 		return nil, err
 	}
 	if _, err := store.DeleteTrash(o.ctx, o.tx, o.actor.Org, entry.ID); err != nil {

@@ -186,7 +186,7 @@ func TestMappingValuesFillDeclaredFields(t *testing.T) {
 	}
 }
 
-// A preview takes no notice rate slot (review M1): the counter is written outside the rolled-back transaction.
+// A preview takes no notice rate slot (review M1): it is rolled back and sends no notice.
 func TestPreviewMappingTakesNoNoticeSlot(t *testing.T) {
 	files := map[string]string{"crm/flows/deal_told.rk": `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
 name: deal_told
@@ -203,7 +203,7 @@ steps:
 	if _, err := e.PreviewMapping(ctx, a, e.Reg().Mapping("hubspot_deal"), map[string]any{"hubspot_id": "H-50", "deal_name": "Tanpa jejak"}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.DB.Query(ctx, "select coalesce(sum(n), 0) from rk_notice_rate")
+	res, err := e.DB.Query(ctx, "select count(*) from rk_notice_slots")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ steps:
 	if _, err := e.Create(ctx, a, "deal", map[string]any{"deal_name": "Dengan jejak", "customer": "CUST-0012", "expected_close": "2026-12-01"}); err != nil {
 		t.Fatal(err)
 	}
-	res, _ = e.DB.Query(ctx, "select coalesce(sum(n), 0) from rk_notice_rate")
+	res, _ = e.DB.Query(ctx, "select count(*) from rk_notice_slots")
 	if toInt(res.Rows[0][0]) == 0 {
 		t.Fatal("a real run must take a notice slot")
 	}

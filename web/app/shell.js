@@ -43,7 +43,11 @@
     var parts = String(hash || "").replace(/^#/, "").split("?")[0].split("/").filter(Boolean).map(dec);
     if (!parts.length) return { kind: "home" };
     if (parts[0] === "d" && parts.length === 2) return { kind: "dash", dash: parts[1] };
-    if (parts[0] === "r" && parts.length === 2) return { kind: "list", model: parts[1] };
+    if (parts[0] === "r" && parts.length === 2) { // #/r/<model>?filter=<cel>&ket=<text>: a list opened from Terkait (contract 0106 §9)
+      var lq = { kind: "list", model: parts[1] }, lqs = String(hash || "").split("?")[1] || "";
+      lqs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 0 && /^(filter|ket)$/.test(kv.slice(0, i))) lq[kv.slice(0, i)] = dec(kv.slice(i + 1)); });
+      return lq;
+    }
     if (parts[0] === "r" && parts.length === 3) {
       return parts[2] === "new" ? { kind: "form", model: parts[1], name: null, isNew: true } : { kind: "form", model: parts[1], name: parts[2], isNew: false };
     }

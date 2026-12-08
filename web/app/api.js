@@ -463,6 +463,9 @@
       return json("GET", wrec(model, name) + "/versions" + (q.length ? "?" + q.join("&") : ""));
     };
 
+    /* ----- what links to a record (contract 0106 §7): {data: [{model, model_label, field, field_label, count, more, on_delete, filter}]} */
+    api.links = function (model, name) { return json("GET", wrec(model, name) + "/links"); };
+
     /* ----- Sampah, the restore bin (contract 0104): list newest first, one entry, restore, purge (the owner) */
     api.trash = function (o) {
       o = o || {};

@@ -113,6 +113,8 @@ test("docPanelSections: info, attachments, approvals, print in that order, each 
   assert.strictEqual(ids(saved, undefined, undefined), "info,attachments");
   assert.strictEqual(ids(saved, { approvals: true }, { prints: [] }), "info,attachments,approvals", "no print formats → no print");
   assert.strictEqual(ids(saved, {}, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
+  assert.strictEqual(ids(saved, { approvals: true, links: true }, printable), "info,attachments,approvals,links,print", "Terkait before print (contract 0106 §9)");
+  assert.strictEqual(ids({}, { links: true }, {}), "info", "a new record has no Terkait");
 });
 
 test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with every section first (contract 0101 §9)", () => {
@@ -245,4 +247,22 @@ test("newValues: a new form starts from a prefill, model fields only, never a na
   assert.deepStrictEqual(plain(RA.newValues("item", mm, null)), {});
   RA.pendingPrefill = { model: "item", values: { sku: "OLD" }, at: Date.now() - 120000 };
   assert.deepStrictEqual(plain(RA.newValues("item", mm, null)), {});
+});
+
+test("Terkait and the refused delete: list routes, counts, blocker lines (contract 0106 §9)", () => {
+  const A = load();
+  const g = { model: "sales_invoice", model_label: "Faktur", field: "customer", field_label: "Pelanggan", count: 3, more: false, reason: "linked", record: "CUST-0012", filter: "customer == 'CUST-0012'" };
+  assert.strictEqual(A.linkHref(g, "menautkan CUST-0012"), "#/r/sales_invoice?filter=customer%20%3D%3D%20'CUST-0012'&ket=menautkan%20CUST-0012");
+  assert.strictEqual(A.linkCount(g), "3");
+  assert.strictEqual(A.linkCount({ count: 200, more: true }), "200+");
+  const lines = A.blockerLines({ blockers: [g, { model: "alamat", model_label: "Alamat", field: "pelanggan", field_label: "Pelanggan", count: 1, reason: "denied", record: "CUST-0012", filter: "x" },
+    { model: "pesanan", model_label: "Pesanan", field: "pelanggan", field_label: "Pelanggan", count: 2, reason: "submitted", record: "ALM-1", filter: "y" }], hidden: true }, "CUST-0012");
+  assert.deepStrictEqual(plain(lines.map((l) => l.text)), [
+    "3 Faktur · Pelanggan",
+    "1 Alamat · Pelanggan: tidak boleh kamu ubah atau hapus",
+    "2 Pesanan · Pelanggan: sudah diajukan, batalkan dulu (lewat ALM-1)",
+    "Ada juga record lain yang tidak bisa kamu lihat; minta pemilik memeriksanya."]);
+  assert.ok(lines[0].href.startsWith("#/r/sales_invoice?filter="));
+  assert.strictEqual(lines[3].href, null, "the hidden note links nowhere");
+  assert.deepStrictEqual(plain(A.blockerLines({ blockers: [], hidden: true }, "X")).length, 1);
 });

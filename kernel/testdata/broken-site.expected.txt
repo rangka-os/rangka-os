@@ -48,6 +48,12 @@ crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_delete  a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)
+crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
+crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
+crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
+crm/models/relasi_doc.rk:11:92  error  on_delete_set_once  fields/4/on_delete  set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
 crm/dashboards/crm_overview.rk:16:11  error  duplicate_widget  widgets/1/name  widget "pipeline" appears twice
@@ -217,21 +223,22 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/custom/sales_invoice.rk:7:41  error  unknown_field  fields/3/default  `custmer` in `posting_date + duration(custmer.payment_days)` is not a field; did you mean "customer"?
 ../broken-site/custom/sales_invoice.rk:10:5  error  duplicate_field  fields/6  "x_po_number" is already a field of sales_invoice
 ../broken-site/custom/sales_invoice.rk:11:44  error  set_once_type  fields/7/set_once  set_once needs a field whose empty value means "not filled"; a int field starts at 0, false or empty
-../broken-site/custom/sales_invoice.rk:15:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
-../broken-site/custom/sales_invoice.rk:18:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
-../broken-site/custom/sales_invoice.rk:18:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
-../broken-site/custom/sales_invoice.rk:18:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:19:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
-../broken-site/custom/sales_invoice.rk:19:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:20:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
-../broken-site/custom/sales_invoice.rk:20:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:28:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:29:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
-../broken-site/custom/sales_invoice.rk:35:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:36:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:25:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:33:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:31:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
+../broken-site/custom/sales_invoice.rk:12:62  error  on_delete_cascade_submittable  fields/8/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+../broken-site/custom/sales_invoice.rk:16:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
+../broken-site/custom/sales_invoice.rk:19:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
+../broken-site/custom/sales_invoice.rk:19:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
+../broken-site/custom/sales_invoice.rk:19:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:20:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
+../broken-site/custom/sales_invoice.rk:20:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:21:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
+../broken-site/custom/sales_invoice.rk:21:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:29:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:30:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
+../broken-site/custom/sales_invoice.rk:36:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:37:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:26:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:34:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:32:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
 ../broken-site/custom/sales_invoice.rk:4:3  error  compute_cycle  fields/x_a/compute  x_a → x_b → x_a
 ../broken-site/custom/app.crm.rk:5:9  warn   unknown_group  menu_labels/CRMM  "CRMM" is not a menu group or sub-menu of crm; did you mean "CRM"?
 ../broken-site/custom/app.gudang.rk:3:6  error  name_mismatch  app  app overlay app "sales" must match the file name "app.gudang"
@@ -239,4 +246,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-211 error(s), 29 warning(s)
+218 error(s), 29 warning(s)

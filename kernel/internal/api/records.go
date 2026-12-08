@@ -158,6 +158,17 @@ func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, 200, rec)
 }
 
+// recordLinks answers which records link a record, per linking model and field, counted as the caller sees them
+// (contract 0106 §7).
+func (s *Server) recordLinks(w http.ResponseWriter, r *http.Request, c *caller) {
+	groups, err := s.Engine.Links(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": groups})
+}
+
 func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	body, ok := readObject(w, r)
 	if !ok {
@@ -180,13 +191,15 @@ func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) 
 
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	model, name := r.PathValue("model"), r.PathValue("name")
-	binned, err := s.Engine.DeleteRecord(r.Context(), c.actor, model, name)
+	gone, err := s.Engine.DeleteRecord(r.Context(), c.actor, model, name)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if !binned { // a record in Sampah keeps its attachments until it is purged (contract 0104 §3)
-		s.removeRecordAttachments(r.Context(), c.actor.Org, model, name)
+	// a record in Sampah keeps its attachments until it is purged (contract 0104 §3); one deleted for good (its own
+	// model without a bin, or a record its delete cascaded to, contract 0106 §4) loses them now
+	for _, g := range gone {
+		s.removeRecordAttachments(r.Context(), c.actor.Org, g.Model, g.Name)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -683,8 +683,11 @@ create table if not exists rk_deleted_records (
   deleted_at  timestamptz not null default now(),
   deleted_by  text not null default '',
   actor_kind  text not null default '',     -- person, token, assistant, device, guest, system
-  via         text not null default ''      -- api, mcp, import, device, portal, schedule, job, connector
+  via         text not null default '',     -- api, mcp, import, device, portal, schedule, job, connector
+  cascade_of  uuid                          -- contract 0106 §4: the uid of the record whose delete cascaded to this one
 );
+alter table rk_deleted_records add column if not exists cascade_of uuid;
+create index if not exists rk_deleted_records_cascade_idx on rk_deleted_records (org_id, cascade_of) where cascade_of is not null;
 create unique index if not exists rk_deleted_records_rid_idx on rk_deleted_records (org_id, rid);
 create index if not exists rk_deleted_records_list_idx on rk_deleted_records (org_id, id desc);
 create index if not exists rk_deleted_records_name_idx on rk_deleted_records (org_id, model, name);

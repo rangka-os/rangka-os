@@ -121,9 +121,9 @@ func TestTrashRestoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	binned, err := e.DeleteRecord(ctx, owner, "produk", name)
-	if err != nil || !binned {
-		t.Fatalf("delete: binned %v, %v", binned, err)
+	gone, err := e.DeleteRecord(ctx, owner, "produk", name)
+	if err != nil || len(gone) != 0 {
+		t.Fatalf("delete: deleted for good %v, %v", gone, err)
 	}
 	if _, err := e.Get(ctx, owner, "produk", name); err == nil {
 		t.Fatal("a deleted record is still readable")
@@ -380,9 +380,9 @@ func TestTrashOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := str(res.Record["name"])
-	binned, err := e.DeleteRecord(ctx, owner, "catatan_sementara", name)
-	if err != nil || binned {
-		t.Fatalf("delete without a bin: binned %v, %v", binned, err)
+	gone, err := e.DeleteRecord(ctx, owner, "catatan_sementara", name)
+	if err != nil || len(gone) != 1 || gone[0].Name != name {
+		t.Fatalf("delete without a bin: deleted for good %v, %v", gone, err)
 	}
 	if trashCount(t, e, "catatan_sementara", name) != 0 {
 		t.Fatal("a trash: false model wrote a bin entry")

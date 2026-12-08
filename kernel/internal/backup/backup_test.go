@@ -979,7 +979,7 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle"}) {
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_oauth_states"}) {
 		t.Errorf("whole-database excluded = %v", m.Excluded)
 	}
 	if m.UnsealedTwoFactor != 1 {

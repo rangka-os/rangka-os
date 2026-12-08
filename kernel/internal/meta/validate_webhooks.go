@@ -68,7 +68,10 @@ func (v *validator) webhookVerify(d *rk.Doc, c map[string]any) {
 					v.rep.extra("error", d.Path, where+"/verify/signature", "verify_none", "verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)")
 				}
 			}
-			if asMap(vf["signature"]) == nil && (eq == "" || (hd == "" && fd == "")) {
+			// a signature that is not a map is no check either, whatever else the block declares (contract 0002,
+			// refinement of 28 Nov 2026: the runtime refuses it)
+			sgRaw, hasSig := vf["signature"]
+			if (hasSig && asMap(sgRaw) == nil) || (asMap(vf["signature"]) == nil && (eq == "" || (hd == "" && fd == ""))) {
 				v.rep.extra("error", d.Path, where+"/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
 			}
 		}

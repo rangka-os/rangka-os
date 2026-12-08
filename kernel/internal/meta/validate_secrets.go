@@ -52,7 +52,6 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			}
 			v.bodySignature(d, fmt.Sprintf("triggers/%d/verify/signature", i), sg)
 		}
-		v.verifyNone(d, i, asMap(x))
 	}
 	v.signingKeys(d, c, isSecret)
 	v.smallGaps(d, c, isSecret)
@@ -722,29 +721,5 @@ func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 	}
 	if !usesKey {
 		v.rep.extra("error", d.Path, where+"/concat", "verify_concat_no_key", fmt.Sprintf("verify.signature.concat must use {auth.%s}: a hash without the secret can be computed by anyone (contract 0002)", key))
-	}
-}
-
-// verifyNone (contract 0002, refinement of 28 Nov 2026; check_verify_none in rangka_validate.py): a webhook trigger's
-// verify: block fails closed, so one that names no usable check (empty, an unknown key, header without equals,
-// equals alone, a signature that is not a map) refuses every request at runtime.
-func (v *validator) verifyNone(d *rk.Doc, i int, t map[string]any) {
-	raw, has := t["verify"]
-	if !has || t["via"] != "webhook" {
-		return
-	}
-	where := fmt.Sprintf("triggers/%d/verify", i)
-	vf := asMap(raw)
-	hd, _ := vf["header"].(string)
-	eq, _ := vf["equals"].(string)
-	if hd != "" && eq == "" {
-		v.rep.extra("error", d.Path, where+"/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0002)")
-	}
-	if eq != "" && hd == "" {
-		v.rep.extra("error", d.Path, where+"/equals", "verify_field", "verify.equals needs header (contract 0002)")
-	}
-	sg, hasSig := vf["signature"]
-	if (hasSig && asMap(sg) == nil) || (!hasSig && (hd == "" || eq == "")) {
-		v.rep.extra("error", d.Path, where, "verify_none", "verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)")
 	}
 }

@@ -1536,7 +1536,6 @@ def check_secret_hosts(rep, p, c):
             rep.add("error", p, f"triggers/{i}/verify/signature/key", "sign_key_not_secret", f'verify.signature.key "{vs.get("key")}" must name a secret auth field (contract 0002)')
         if isinstance(vs, dict):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
-        check_verify_none(rep, p, i, t)
     check_signing_keys(rep, p, c, secret)
     check_small_gaps(rep, p, c, secret)
     if not secret:
@@ -1714,25 +1713,6 @@ def check_poll_triggers(rep, p, c):
             rep.add("error", p, f"triggers/{i}/each/action", "unknown_action", f'connector {c.get("name")} has no action "{each["action"]}"{suggest(each["action"], names)}')
     check_confirm_triggers(rep, p, c)
     check_webhook_verify(rep, p, c)
-
-
-def check_verify_none(rep, p, i, t):
-    """Contract 0002, refinement of 28 Nov 2026 (validate_secrets.go verifyNone): a webhook trigger's verify: block fails
-    closed, so one that names no usable check (empty, an unknown key, header without equals, equals alone, a signature
-    that is not a map) refuses every request at runtime."""
-    if not isinstance(t, dict) or "verify" not in t or t.get("via") != "webhook":
-        return
-    where = f"triggers/{i}/verify"
-    vf = t["verify"] if isinstance(t["verify"], dict) else {}
-    hd = vf.get("header") if isinstance(vf.get("header"), str) else ""
-    eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
-    if hd and not eq:
-        rep.add("error", p, f"{where}/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0002)")
-    if eq and not hd:
-        rep.add("error", p, f"{where}/equals", "verify_field", "verify.equals needs header (contract 0002)")
-    has_sig = "signature" in vf
-    if (has_sig and not isinstance(vf["signature"], dict)) or (not has_sig and (not hd or not eq)):
-        rep.add("error", p, where, "verify_none", "verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)")
 
 
 def check_confirm_triggers(rep, p, c):
@@ -1946,7 +1926,9 @@ def check_webhook_verify(rep, p, c):
             sg = vf.get("signature")
             if isinstance(sg, dict) and not (isinstance(sg.get("header"), str) and sg["header"]) and not (isinstance(sg.get("field"), str) and sg["field"]):
                 rep.add("error", p, f"{where}/verify/signature", "verify_none", "verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)")
-            if not isinstance(vf.get("signature"), dict) and (not eq or (not hd and not fd)):
+            # a signature that is not a map is no check either, whatever else the block declares (contract 0002,
+            # refinement of 28 Nov 2026: the runtime refuses it)
+            if ("signature" in vf and not isinstance(vf["signature"], dict)) or (not isinstance(vf.get("signature"), dict) and (not eq or (not hd and not fd))):
                 rep.add("error", p, f"{where}/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
         if "field" in vf:
             eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""

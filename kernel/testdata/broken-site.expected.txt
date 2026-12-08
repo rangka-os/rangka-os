@@ -174,14 +174,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/composed_sign_version_bad/connector.rk:18:12  warn   sign_http_version  auth/sign/value  auth.sign.value spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
 ../broken-connectors/hookverify_bad/connector.rk:93:7  error  schema  triggers/13/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/hookverify_bad/connector.rk:119:5  error  schema  triggers/20  Additional properties are not allowed ('verfy' was unexpected)
-../broken-connectors/hookverify_bad/connector.rk:54:13  error  verify_none  triggers/5/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
 ../broken-connectors/hookverify_bad/connector.rk:66:45  error  verify_body_signature  triggers/8/verify/signature/header  a body signature (field) takes no header (contract 0086)
-../broken-connectors/hookverify_bad/connector.rk:74:13  error  verify_none  triggers/9/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/hookverify_bad/connector.rk:93:7  error  verify_none  triggers/13/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/hookverify_bad/connector.rk:96:22  error  verify_field  triggers/14/verify/header  verify.header needs equals, the secret auth field it must equal (contract 0002)
-../broken-connectors/hookverify_bad/connector.rk:96:13  error  verify_none  triggers/14/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/hookverify_bad/connector.rk:99:22  error  verify_field  triggers/15/verify/equals  verify.equals needs header (contract 0002)
-../broken-connectors/hookverify_bad/connector.rk:99:13  error  verify_none  triggers/15/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
 ../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  message and lines do not go together (contract 0086 §3)
 ../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  unknown placeholder "{request.body}" in message (contract 0086 §3)
 ../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  {form.sorted} needs body: form (contract 0086 §3)
@@ -270,14 +263,6 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/small_gaps_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
 ../broken-connectors/verify_none/connector.rk:20:7  error  schema  triggers/1/verify  Additional properties are not allowed ('signatur' was unexpected)
 ../broken-connectors/verify_none/connector.rk:32:25  error  schema  triggers/4/verify/signature  'X-Sig' is not of type 'object'
-../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/verify_none/connector.rk:20:7  error  verify_none  triggers/1/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/verify_none/connector.rk:24:22  error  verify_field  triggers/2/verify/header  verify.header needs equals, the secret auth field it must equal (contract 0002)
-../broken-connectors/verify_none/connector.rk:24:13  error  verify_none  triggers/2/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/verify_none/connector.rk:28:22  error  verify_field  triggers/3/verify/equals  verify.equals needs header (contract 0002)
-../broken-connectors/verify_none/connector.rk:28:13  error  verify_none  triggers/3/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/verify_none/connector.rk:32:13  error  verify_none  triggers/4/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
-../broken-connectors/verify_none/connector.rk:36:13  error  verify_none  triggers/5/verify  verify: names no check, so the kernel refuses every request: add signature (a map) or header + equals (contract 0002)
 ../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
 ../broken-connectors/verify_none/connector.rk:20:7  error  verify_none  triggers/1/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
 ../broken-connectors/verify_none/connector.rk:24:22  error  verify_field  triggers/2/verify/header  verify.header needs equals, the secret auth field it must equal (contract 0086 §7)
@@ -365,4 +350,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-333 error(s), 33 warning(s)
+318 error(s), 33 warning(s)

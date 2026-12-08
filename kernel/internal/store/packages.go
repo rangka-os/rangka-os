@@ -218,10 +218,12 @@ func checkStepRegistry(reg *meta.Registry, unit string, s meta.DataStep) error {
 }
 
 // modelKeyed are the kernel tables whose rows name a model in their model column (attachments, approvals, portal
-// links): rename_model moves those rows with the table. Other kernel rows that mention a model keep the old name on
-// purpose: rk_audit (history), rk_idempotency and rk_flow_keys (short-lived dedupe keys of <model>/<name>), rk_notices
+// links, record history, Sampah entries, comments, saved views and their role defaults): rename_model moves those rows
+// with the table, and a purge deletes them. Other kernel rows that mention a model keep the old name on purpose:
+// rk_audit (the audit log), rk_idempotency and rk_flow_keys (short-lived dedupe keys of <model>/<name>), rk_notices
 // (links already sent).
-var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links"}
+var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links", "rk_record_versions", "rk_deleted_records",
+	"rk_comments", "rk_views", "rk_view_defaults"}
 
 // DataStepSQL is the forward and reverse SQL of one step and its risk (medium), compiled against the live schema and
 // the desired tables (Tables of the version being installed). A step whose source is not in the live schema (a fresh
@@ -642,8 +644,8 @@ func PurgeCheck(reg *meta.Registry, unit string) ([]string, error) {
 }
 
 // PurgeUnit drops the tables of a detached unit's models (contract 0004 §7, step 4), deletes the kernel rows keyed by
-// those models (attachments, approvals, portal links: modelKeyed) and writes the audit row package.purged, in one
-// transaction. It refuses (PurgeCheck) unless the unit is detached and no installed model links to one of its models.
+// those models (modelKeyed: attachments, approvals, portal links, history, Sampah, comments, saved views) and writes
+// the audit row package.purged, in one transaction. It refuses (PurgeCheck) unless the unit is detached and no installed model links to one of its models.
 // The backup before it is the caller's (the change-set apply); this is the primitive. Attachment blobs stay in the
 // files dir: rows of other models may share a blob, and the backup holds them.
 // backup is the archive taken before the purge; the audit row names it. The purge runs installation-wide (pg.WithOrg

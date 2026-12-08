@@ -834,6 +834,13 @@ func TestCLIEndToEnd(t *testing.T) {
 	// a fresh site: the fixture's config without the pipeline selection, and no overlays yet
 	writeCLI(t, filepath.Join(site, "config.rk"), strings.Replace(string(cfg), "modules: {pipeline: '^1.0'}\n", "", 1))
 	writeCLI(t, filepath.Join(root, "fixtures", "team.rk"), "user:\n  - {name: USR-001, full_name: Dede Kurniawan, role: Pemilik}\n")
+	// the test site's system.rk: the owner signs in with a password alone below (auth.two_factor: optional; contract
+	// 0100 tests cover the second step)
+	sys, err := os.ReadFile(testdb.Catalogue("sites/kopi-senja/system.rk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCLI(t, filepath.Join(site, "system.rk"), string(sys))
 
 	url := testdb.New(t)
 	auth.BcryptCost = 4

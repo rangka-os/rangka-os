@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# on_delete on an append_only ledger: its rows are never deleted or changed by hand (contracts 0026, 0106)
+name: relasi_buku
+label: {id: Buku relasi}
+append_only: true
+fields:
+  - {name: lead, type: link, to: lead, label: {id: Prospek}, on_delete: set_null}
+  - {name: deal, type: link, to: deal, label: {id: Peluang}, on_delete: restrict}

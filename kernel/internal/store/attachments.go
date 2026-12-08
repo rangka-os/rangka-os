@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -21,6 +23,9 @@ type Attachment struct {
 	SHA256      string    `json:"sha256"`
 	CreatedBy   string    `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
+	// RID is the record's incarnation (r_<model>._rid, contract 0105 §2), set by the caller on insert ("" while the uid
+	// backfill has not reached the record); never sent to clients
+	RID string `json:"-"`
 }
 
 const attCols = "id, org_id, model, record, filename, content_type, size, sha256, created_by, created_at"
@@ -46,9 +51,9 @@ func InsertAttachment(ctx context.Context, q pg.Querier, a *Attachment) error {
 		return err
 	}
 	a.ID = "att_" + hex.EncodeToString(b)
-	res, err := q.Query(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning created_at`,
-		a.ID, a.Org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy)
+	res, err := q.Query(ctx, `insert into rk_attachments (id, org_id, model, record, filename, content_type, size, sha256, created_by, rid)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, '')::uuid) returning created_at`,
+		a.ID, a.Org, a.Model, a.Record, a.Filename, a.ContentType, a.Size, a.SHA256, a.CreatedBy, a.RID)
 	if err != nil {
 		return err
 	}
@@ -94,9 +99,12 @@ func DeleteRecordAttachments(ctx context.Context, q pg.Querier, org, model, reco
 	return attachments(res.Rows), nil
 }
 
-// CountBlobRefs counts the rows of an organisation that point at a blob.
+// CountBlobRefs counts the rows of an organisation that point at a blob: attachment rows, and the attachment rows a
+// record in Sampah keeps (contract 0104 §3), so a blob stays until the last of them is purged.
 func CountBlobRefs(ctx context.Context, q pg.Querier, org, sum string) (int64, error) {
-	res, err := q.Query(ctx, "select count(*) from rk_attachments where org_id = $1 and sha256 = $2", org, sum)
+	ref, _ := json.Marshal([]map[string]string{{"sha256": sum}})
+	res, err := q.Query(ctx, `select (select count(*) from rk_attachments where org_id = $1 and sha256 = $2)
+		+ (select count(*) from rk_deleted_records where org_id = $1 and attachments @> $3::jsonb)`, org, sum, string(ref))
 	if err != nil {
 		return 0, err
 	}
@@ -112,8 +120,11 @@ func AttachmentTotals(ctx context.Context, q pg.Querier, org string) (count, byt
 	return toInt(res.Rows[0][0]), toInt(res.Rows[0][1]), nil
 }
 
-// RenameRecordAttachments moves a record's attachments to its new name (submit names a DRAFT-xxxxx record).
-func RenameRecordAttachments(ctx context.Context, q pg.Querier, org, model, from, to string) error {
-	_, err := q.Exec(ctx, "update rk_attachments set record = $4 where org_id = $1 and model = $2 and record = $3", org, model, from, to)
+// RenameRecordAttachments moves a record's attachments to its new name (submit names a DRAFT-xxxxx record); a file
+// without the record's uid, attached since the record was created, gets it (rid, "" to leave it, contract 0105 §2).
+func RenameRecordAttachments(ctx context.Context, q pg.Querier, org, model, from, to, rid string) error {
+	_, err := q.Exec(ctx, fmt.Sprintf(`update rk_attachments a set record = $4, rid = coalesce(a.rid, case when a.created_at >= r.created_at then nullif($5, '')::uuid end)
+		from %s r where r.org_id = $1 and r.name = $4 and a.org_id = $1 and a.model = $2 and a.record = $3`, pg.QuoteIdent(TableName(model))),
+		org, model, from, to, rid)
 	return err
 }

@@ -36,6 +36,11 @@
       "default": true,
       "description": "Keep a field-level history of every write (who, when, before and after; contract 0101). false for high-volume models whose rows are history already. Not on a child model: its rows are part of the document's history. append_only models are never tracked."
     },
+    "trash": {
+      "type": "boolean",
+      "default": true,
+      "description": "A deleted record goes to Sampah, the restore bin, with its child rows and files, and can be restored until config trash.retention_days passes (contract 0104). false: deletes are permanent. Not on a child model: its rows go with their document. append_only models have no bin."
+    },
     "naming": {
       "oneOf": [
         {
@@ -559,6 +564,15 @@
           "items": {
             "$ref": "#/$defs/name"
           }
+        },
+        "on_delete": {
+          "enum": [
+            "restrict",
+            "cascade",
+            "set_null"
+          ],
+          "default": "restrict",
+          "description": "link fields: what a delete of the linked record does to records that link it through this field. restrict refuses the delete while one exists; cascade deletes them too (each into Sampah, restored with it; not on a submittable, child or append_only model); set_null empties the field (not on a required field). Contract 0106"
         },
         "track_changes": {
           "type": "boolean",

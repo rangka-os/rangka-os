@@ -15,6 +15,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
+| GET | `/r/{model}/{name}/links` | What [links to the record](#links-and-on_delete): per linking model and field, how many records the caller can see → `{data: [{model, model_label, field, field_label, count, more, on_delete, filter}]}` |
 | GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
@@ -79,6 +80,50 @@ The owner reaches any incarnation, deleted ones too, by its uid:
 
 Others get 403 `permission_denied`; a malformed uid is 400.
 
+## Links and `on_delete`
+
+A `link` field's `on_delete` (contract 0106) decides what deleting the linked record does to records that link it:
+`restrict` (the default) refuses, `cascade` deletes them too (each into Sampah, restored and purged with the record),
+`set_null` empties the field and writes a version. A refused delete answers 409:
+
+```json
+{"error": {"code": "linked", "message": "Tidak bisa dihapus: masih ditautkan oleh 3 Faktur, dan record lain yang tidak bisa kamu lihat.",
+  "blockers": [{"model": "sales_invoice", "model_label": "Faktur", "field": "customer", "field_label": "Pelanggan",
+                "count": 3, "more": false, "reason": "linked", "record": "CUST-0012", "filter": "customer == 'CUST-0012'"}],
+  "hidden": true}}
+```
+
+Counts are of records the caller can see; `hidden` says others exist, without a number. `reason` is `linked`,
+`submitted` (a submitted document a cascade or set_null would change) or `denied` (the caller may not delete or write
+it). `filter` is a CEL filter for `GET /r/{model}`. A delete that would cascade past 3 levels or change more than 1,000
+records answers 409 `cascade_too_large`. A Sampah entry a cascade made has `cascade_of`; restoring it alone answers
+409 `restore_with_parent` while the record it went with is in Sampah.
+
+## Sampah (restore bin)
+
+A delete moves the record, its child rows and its attachments into Sampah (contract 0104), unless the model sets
+`trash: false`; `append_only` ledgers cannot be deleted at all. `GET /meta` tells per model with `trash`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/trash` | `?model=&q=&limit=&before=` → `{data: [{id, uid, model, model_label, name, title, deleted_at, deleted_by, actor_kind, via, purge_at, attachments, can_restore, can_purge}], next, retention_days}`, newest first |
+| GET | `/trash/{model}/{uid}` | One entry plus `record` (child rows included) and `files` |
+| POST | `/trash/{model}/{uid}/restore` | The record back under its name and uid → 200 with the record. 409 `name_taken` when another record has the name now, 409 `link_gone` when a linked record is gone, 422 like a save when a check fails |
+| DELETE | `/trash/{model}/{uid}` | The owner purges it for good, audited as `trash.purged` → `{purged: true}`; a browser session only (403 `human_required` otherwise) |
+| POST | `/trash/purge` | The owner purges `{entries: [{model, uid}]}` (1–500) or empties Sampah with `{all: true, model?}`, audited as `trash.purged` / `trash.emptied` → `{purged: n, more, partial?}` (`more`: the 20-second budget ran out, ask again); a browser session only |
+
+- **Who sees an entry:** whoever could have read the record as it was (the `read` grant with its `if:`, then the row
+  scope); fields hidden from the caller are left out, in the record, the title and restore errors. `q` matches only
+  the name or a visible title and never reaches the database, so a page may be empty with `next` while the scan moves
+  on.
+- **Restore** needs the model's `delete` grant on the record as it was. It keeps the record's uid, so its history reads
+  on (`created … deleted, restored`), and re-runs the save checks (a cancelled document: its links only, its IDR twins
+  kept as stored); a value that no longer fits its field is a 422, and a model made `append_only` refuses. Naming
+  series are not touched; approvals a delete voided stay void; flows do not run.
+- **Retention:** `config.rk` `trash: {retention_days}` (default 30, 1 to 3650, per org under `orgs.<id>.config`);
+  older entries are purged hourly with their unused files, audited as `trash.expired`. Lowering the value is a high
+  risk change set, audited as `trash.retention_changed`.
+
 ## Attachments
 
 Files on records (contract 0011). Not to be confused with `/files`, which serves the `.rk` files.
@@ -91,6 +136,28 @@ Files on records (contract 0011). Not to be confused with `/files`, which serves
 | DELETE | `/attachments/{id}` | 204. 409 `submitted` once a submittable record is submitted |
 
 `files: {enabled: false}` in `system.rk` answers 501 `files_disabled`.
+
+## Comments
+
+Comments and @mentions on a document record (contract 0103). Listing and adding need read permission on the record, row
+scope included; a record the caller may not read answers 403 or 404 as `GET /r/{model}/{name}` does. Session or token of
+a person; a `members:write` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/timeline` | `?limit=30&before=<cursor>` → `{data: [entry], next}`, newest first (contract 0105). Each entry is `{id, kind, at}` plus one payload by kind: `version` and `status` (the history item, fields hidden from you left out), `comment`, `approval` (`event` requested, approved or rejected), `attachment`, `notice` (your own notices about the record only, with `mail` when the kernel mailed you). A page can be shorter than `limit`, even empty, and still have `next`. A cursor of another record is 400. Live: the event stream sends `timeline {model, name}` when a comment or file changes, and `record` events carry `was` when a submit renamed the draft |
+| GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour or 10 a minute per author, 5 an hour for the assistant's comments per organisation; deleting the comment or the record does not reset the count; `mention_busy` while another of your mention comments is still being sent: try again) |
+| PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
+| DELETE | `/r/{model}/{name}/comments/{id}` | 204; the comment stays as a tombstone. The author within 15 minutes, or the owner at any time (audited) |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, names only |
+
+A comment is `{id, model, record, author: {id, name, kind: user|assistant|system}, body, mentions, created_at, edited_at,
+edited, deleted, can_edit, can_delete}`. `body` is a markdown subset (`**bold**`, `*italic*`, `` `code` ``,
+`[text](https://…)`, `-` and `1.` lists); clients draw it as text and elements, never as HTML, and open only http, https
+and mailto links. A mention is `@[Name](user:<id>)`; the kernel rewrites the name to the member's own. Each newly
+mentioned member is told once per comment with a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices; the assistant's mentions are inbox only, without links in the excerpt). Mentions have their own budget of 30 notices per minute per organisation, apart from the 60 of every other notice. A
+submit moves a record's comments to its number; a delete removes them.
 
 ## Approvals
 
@@ -119,7 +186,7 @@ can read its record and who work at its outlet. Session or token of the person; 
 | GET | `/notices/prefs` | `{mail: {available, managed_by: kernel\|host}, kinds: [{kind, label, severity, mail}]}`: whether a kind also goes to the person's email |
 | PUT | `/notices/prefs` | `{kinds: {<kind>: true\|false}}` (`*` for every kind) → the prefs. 409 `managed_by_host` when a host runs the kernel (it keeps the choices) |
 
-`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `app.<module>.<notice or flow>` or `site.<flow>`;
+`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `app.<module>.<notice or flow>` or `site.<flow>`;
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 
@@ -175,6 +242,8 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | `GET /r/{model}/{name}/print` | `print` |
 | `GET` attachments of a record | `read` |
 | `GET` versions of a record | `read` |
+| `GET /trash`, `GET /trash/{model}/{uid}` | `read`, on the record as it was |
+| `POST /trash/{model}/{uid}/restore` | `delete`, on the record as it was |
 | `POST` attachments of a record, `DELETE /attachments/{id}` | `write` |
 | `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create` |
 
@@ -201,11 +270,20 @@ Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`
 
 ## Realtime
 
-`GET /events` is a Server-Sent Events stream (`?models=deal,lead` to filter), with a heartbeat every 15 s:
+`GET /events` is a Server-Sent Events stream (`?models=deal,lead` filters record and timeline events), with a heartbeat every 15 s.
+Each event goes only to callers who may see it: record and timeline events to readers of the record, `notice` to its
+recipient. A `timeline` event says only that a record's timeline changed (contract 0105); read it with
+`GET /r/{model}/{name}/timeline`. A kernel run in request-only mode streams nothing and answers `409 realtime_poll`: poll instead.
 
 ```text
 event: record
 data: {"model":"deal","name":"DEAL-00012","op":"updated","docstatus":0}
+
+event: record
+data: {"model":"sales_invoice","name":"INV-2026-00047","op":"submitted","docstatus":1,"was":"DRAFT-9XVZD"}
+
+event: timeline
+data: {"model":"deal","name":"DEAL-00012"}
 
 event: changeset
 data: {"id":"cs_rzlzncahuf","status":"applied"}

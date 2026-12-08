@@ -1963,6 +1963,86 @@ def test_cancel_amend(page, ctx):
     wait_form(page)
 
 
+def test_trash_delete_and_restore(page, ctx):
+    """Contract 0104: Hapus on the form moves a draft to Sampah with its rows; Sampah lists it and Pulihkan brings it back
+    under its own name."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    name = rec["name"]
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name))
+    wait_form(page)
+    more_item(page, "Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    assert "Sampah" in dlg.inner_text(), f"the prompt says where the record goes: {dlg.inner_text()}"
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
+    assert h.call("GET", "/api/v1/r/sales_invoice/" + name)[0] == 404, "deleted on the server"
+    assert page.locator('[data-nav="sampah"]').count() > 0, "the sidebar has Sampah"  # in the drawer on a phone
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    row = main_area(page).locator(".ap-trash-list li", has_text=name)
+    row.wait_for(timeout=10000)
+    assert "Terhapus permanen dalam" in row.inner_text(), f"days left on the row: {row.inner_text()}"
+    row.get_by_role("button", name="Buka").click()
+    main_area(page).locator(".ap-trash-sec h2", has_text="1 baris").wait_for(timeout=10000)
+    page.get_by_role("button", name="Pulihkan").click()
+    page.wait_for_function("(n) => location.hash === '#/r/sales_invoice/' + encodeURIComponent(n)", arg=name, timeout=10000)
+    wait_form(page)
+    st, back = h.call("GET", "/api/v1/r/sales_invoice/" + name)
+    assert st == 200 and back["docstatus"] == 0 and len(back["items"]) == 1, f"restored on the server: {st} {back}"
+    st, l = h.call("GET", "/api/v1/trash?model=sales_invoice&q=" + urllib.parse.quote(name))
+    assert st == 200 and not [x for x in l["data"] if x["name"] == name], f"left Sampah: {l}"
+    # the owner empties Sampah: the entry is gone for good
+    assert h.call("DELETE", "/api/v1/r/sales_invoice/" + name)[0] == 204, "deleted again"
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    main_area(page).locator(".ap-trash-list li", has_text=name).wait_for(timeout=10000)
+    page.get_by_role("button", name="Kosongkan Sampah").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus permanen").click()
+    main_area(page).get_by_text("Sampah kosong").wait_for(timeout=10000)
+    st, l = h.call("GET", "/api/v1/trash")
+    assert st == 200 and l["data"] == [], f"Sampah emptied: {l}"
+
+
+def test_delete_blocked_by_links(page, ctx):
+    """Contract 0106 §9: a customer with invoices shows them under Terkait; Hapus is refused, and the dialog lists what
+    blocks it with a link to the invoices that link the customer, which opens the list filtered to them."""
+    ctx.allow_http(409, r"/api/v1/r/customer/CUST-0012$")
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    st, links = h.call("GET", "/api/v1/r/customer/CUST-0012/links")
+    inv = [g for g in (links or {}).get("data", []) if g["model"] == "sales_invoice" and g["field"] == "customer"]
+    assert st == 200 and inv and inv[0]["count"] >= 1, f"links: {st} {links}"
+    open_route(page, ctx, "#/r/customer/CUST-0012")
+    wait_form(page, "Simpan")
+    panel = main_area(page).locator(".ap-links")
+    panel.wait_for(timeout=10000)
+    assert "Faktur penjualan" in panel.inner_text(), f"Terkait lists the invoices: {panel.inner_text()}"
+    more_item(page, "Hapus").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Ya, hapus").click()
+    dlg = page.get_by_role("dialog", name="Belum bisa dihapus")
+    dlg.wait_for(timeout=10000)
+    line = dlg.locator(".ap-blocked a", has_text="Faktur penjualan · Pelanggan")
+    line.wait_for(timeout=5000)
+    assert h.call("GET", "/api/v1/r/customer/CUST-0012")[0] == 200, "the customer is still there"
+    line.click()
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=10000)
+    note = main_area(page).locator(".ap-routefilter")
+    note.wait_for(timeout=10000)
+    assert "CUST-0012" in note.inner_text(), f"the list says why it is filtered: {note.inner_text()}"
+    st, want = h.call("GET", "/api/v1/r/sales_invoice?limit=1&filter=" + urllib.parse.quote("customer == 'CUST-0012'"))
+    assert st == 200 and want["total"] >= 1, f"filtered list: {st} {want}"
+    count = main_area(page).locator(".ap-headcount")
+    count.wait_for(timeout=10000)
+    page.wait_for_function("(n) => (document.querySelector('.ap-main .ap-headcount') || {}).textContent === n.toLocaleString('id-ID') + ' data'",
+                           arg=want["total"], timeout=10000)
+    note.get_by_role("button", name="Hapus saringan").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []
@@ -2636,6 +2716,62 @@ def test_reject_needs_reason(page, ctx):
     assert rec["docstatus"] == 0, "still a draft"
 
 
+def test_timeline_live_approval(page, ctx):
+    """Contract 0105 at the person's width: the sales rep watches a held invoice's Linimasa tab; the manager approves it
+    in another browser session; without a reload the rep's tab follows the draft to its number and shows the decision,
+    the submit and the request, newest first. The page never scrolls sideways."""
+    if approvals_mocked(page, ctx):
+        return  # the live update needs the kernel's event stream
+    sales = Http(ctx.base).login(*SALES)
+    st, draft = sales.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0031", "outlet": "OUT-01", "items": [{"item": "BRG-0210", "qty": 1}]})
+    assert st == 201, f"create draft as sales: {st} {draft}"
+    name = draft["name"]
+    st, held = sales.call("POST", "/api/v1/r/sales_invoice/" + urllib.parse.quote(name) + "/submit", {"force": True})
+    assert st == 202, f"held submit: {st} {held}"
+    # the draft name is gone once the submit numbers it: a reload in flight then may answer 404
+    ctx.allow_http(404, r"/api/v1/r/sales_invoice/" + re.escape(urllib.parse.quote(name)) + r"(/[a-z]+)?(\?.*)?$")
+
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name), who=SALES)
+    wait_form(page)
+    page.get_by_role("tab", name="Linimasa").click()
+    tl = main_area(page).locator(".ap-tl")
+    req = tl.locator(".ap-tl-item[data-kind=approval]", has_text="meminta persetujuan")
+    req.wait_for(timeout=10000)
+    assert "Persetujuan manajer" in req.inner_text(), req.inner_text()
+    assert tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui").count() == 0
+    shot(page, ctx, "timeline-held")
+    page.evaluate("() => { window.__tlSame = 1; }")  # gone if the page reloads
+
+    # the manager, in another browser session, approves from the inbox
+    other = page.context.browser.new_context(viewport=page.viewport_size, locale="id-ID")
+    try:
+        p2 = other.new_page()
+        # the tours count as seen: a first visit's tour would cover the inbox
+        p2.route("**/api/v1/onboarding/tours", lambda r: _json(r, 200, TOURS_SEEN) if r.request.method == "GET" else r.continue_())
+        p2.goto(ctx.base + "/app/")
+        sign_in_as(p2, ctx, MANAGER, "#/approvals")
+        wait_inbox(p2)
+        decide_scope(p2, name).get_by_role("button", name="Setujui").click()
+        inbox_row(p2, name).wait_for(state="detached", timeout=10000)
+    finally:
+        other.close()
+
+    # live in the rep's session: the tab follows the number and the decision arrives, no reload
+    page.wait_for_function("() => /^#\\/r\\/sales_invoice\\/INV-\\d{4}-\\d{5}$/.test(location.hash)", timeout=15000)
+    done = tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui")
+    done.wait_for(timeout=15000)
+    assert MANAGER[0] in done.inner_text() and "Persetujuan manajer" in done.inner_text(), done.inner_text()
+    assert page.evaluate("() => window.__tlSame === 1"), "the entry came without a page reload"
+    tl.locator(".ap-tl-item[data-kind=status]", has_text="mengajukan dokumen ini").wait_for(timeout=10000)
+    kinds = tl.locator(".ap-tl-item").evaluate_all("els => els.map(e => e.dataset.id)")
+    number = page.evaluate("location.hash").rsplit("/", 1)[-1]
+    _, body = sales.call("GET", "/api/v1/r/sales_invoice/" + number + "/timeline")
+    assert kinds[:3] == [x["id"] for x in body["data"]][:3], f"the tab shows the kernel's order: {kinds} vs {body['data']}"
+    assert any(x["kind"] == "notice" and x["notice"]["kind"] == "kernel.approval.decided" for x in body["data"]), "the rep's own decided notice is there"
+    shot(page, ctx, "timeline-live")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+
+
 def test_cancel_needs_approval(page, ctx):
     """A held cancel (202 {approval, record}) keeps the submitted invoice as it is and shows the waiting banner."""
     approvals_mocked(page, ctx)
@@ -3153,6 +3289,90 @@ def test_attachment_serving(page, ctx):
 
 
 # ---------------------------------------------------------------------------------------------- imports (Task 10)
+def test_record_comments(page, ctx):
+    """Contract 0103 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 (USR-003, the manager's
+    deal; the sales rep may not read it) the owner mentions the manager through the @ picker, which leaves out the rep;
+    the picker asks the kernel for each query; the body is drawn as markup, never as HTML; a hand-typed mention of the
+    rep is refused under the composer; the
+    owner edits and deletes a comment; the manager gets the notice. Nothing scrolls sideways."""
+    h = owner_http(ctx)
+    _, mem = h.call("GET", f"/api/v1/orgs/{ORG}/members")
+    rep_id = next(m["id"] for m in mem["data"] if m["email"] == SALES[0])
+    ctx.allow_http(422, r"/api/v1/r/deal/DEAL-00011/comments$")
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/deal/DEAL-00011")
+    wait_form(page, "Simpan")
+    sec = panel_section(page, "Komentar")
+    sec.locator(".ap-cm").wait_for(timeout=10000)
+    sec.get_by_text("Belum ada komentar", exact=False).wait_for(timeout=10000)
+    box = sec.get_by_label("Tulis komentar")
+    box.scroll_into_view_if_needed()
+    # the @ picker: members who may read the deal only
+    box.click()
+    box.type("Tolong @Man")
+    picker = sec.locator(".ap-cm-picker")
+    picker.get_by_text("Manajer Contoh", exact=True).wait_for(timeout=10000)
+    assert any("/comments/mentionable?q=Man" in u for m, u in reqs), f"the picker searched in the kernel, saw {reqs}"
+    assert picker.get_by_text("Sales Contoh").count() == 0, "the rep cannot read the deal, so the picker leaves them out"
+    pb = picker.bounding_box()
+    assert pb and pb["x"] >= 0 and pb["x"] + pb["width"] <= ctx.args.width + 1, f"the picker fits the screen: {pb}"
+    shot(page, ctx, "comments-picker")
+    page.keyboard.press("Enter")
+    assert box.input_value() == "Tolong @Manajer Contoh ", box.input_value()
+    box.type("cek **stok** besok")
+    sec.get_by_role("button", name="Kirim").click()
+    item = sec.locator(".ap-cm-item").first
+    item.locator(".ap-cm-mention", has_text="@Manajer Contoh").wait_for(timeout=10000)
+    assert item.locator(".ap-cm-body strong").inner_text() == "stok"
+    assert box.input_value() == "", "the box empties after a send"
+    _, page_ = h.call("GET", "/api/v1/r/deal/DEAL-00011/comments")
+    assert re.match(r"^Tolong @\[Manajer Contoh\]\(user:\d+\) cek \*\*stok\*\* besok$", page_["data"][0]["body"]), page_["data"][0]
+    # markup only: HTML and unsafe links stay text
+    box.fill("<img src=x onerror=\"window.__xss=1\"> [klik](javascript:window.__xss=1) [aman](https://contoh.id)")
+    sec.get_by_role("button", name="Kirim").click()
+    xss = sec.locator(".ap-cm-item", has_text="<img src=x")
+    xss.wait_for(timeout=10000)
+    assert xss.locator("img").count() == 0 and xss.locator("a", has_text="klik").count() == 0, "no element from the text"
+    safe = xss.locator("a", has_text="aman")
+    assert safe.get_attribute("href") == "https://contoh.id" and safe.get_attribute("rel") == "noopener noreferrer" and safe.get_attribute("target") == "_blank"
+    assert page.evaluate("() => window.__xss === undefined"), "nothing ran"
+    # a hand-typed mention of someone who may not read the deal is refused without naming them; the text stays
+    typed = f"@[Sales Contoh](user:{rep_id}) lihat"
+    box.fill(typed)
+    sec.get_by_role("button", name="Kirim").click()
+    err = sec.locator(".ap-cm-err", has_text="tidak bisa membuka DEAL-00011")
+    err.wait_for(timeout=10000)
+    assert "Sales Contoh" not in err.inner_text(), "the refusal names nobody"
+    assert box.input_value() == typed
+    box.fill("")
+    # edit and delete the owner's own comment
+    xss.get_by_role("button", name="Ubah").click()
+    ed = sec.get_by_label("Ubah komentar")
+    ed.fill("sudah diganti")
+    sec.get_by_role("button", name="Simpan", exact=True).click()
+    changed = sec.locator(".ap-cm-item", has_text="sudah diganti")
+    changed.get_by_text("(diubah)").wait_for(timeout=10000)
+    changed.get_by_role("button", name="Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    sec.get_by_text("Komentar ini dihapus").wait_for(timeout=10000)
+    shot(page, ctx, "comments")
+    # every button on the phone is a finger wide, and the page never scrolls sideways
+    if ctx.args.width < 600:
+        for b in sec.locator(".ap-cm-foot .rk-btn, .ap-cm-acts .rk-btn").all():
+            bb = b.bounding_box()
+            assert bb and bb["height"] >= 40, f"button height {bb}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+    # the manager heard about it; the rep did not
+    _, inbox = Http(ctx.base).login(*MANAGER).call("GET", "/api/v1/notices")
+    n = next(x for x in inbox["data"] if x["kind"] == "kernel.comment.mentioned")
+    assert n["title"] == "Dede Kurniawan menyebutmu di DEAL-00011" or n["title"].endswith("menyebutmu di DEAL-00011"), n
+    assert n["text"] == "Tolong @Manajer Contoh cek stok besok", n
+    _, rep_inbox = Http(ctx.base).login(*SALES).call("GET", "/api/v1/notices")
+    assert not [x for x in rep_inbox["data"] if x["kind"] == "kernel.comment.mentioned"], rep_inbox
+
+
 def write_csv(ctx, tmp, filename, rows):
     text = csv_text(rows)
     register_csv(ctx, filename, text)

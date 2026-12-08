@@ -5,7 +5,7 @@ attachments and CSV imports. It is plain React (UMD) plus the design system, wit
 a Rangka kernel over `/api/v1`. The kernel serves this folder at `/app/` (`/` redirects there). Routes are hash routes,
 so deep links survive a reload and the kernel needs no SPA fallback:
 
-`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
+`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
 
 The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 
@@ -128,7 +128,11 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `events.js` | The page's one event stream (`/api/v1/events`), shared by notices and Linimasa; `state()` says when views must poll instead (contract 0040 §4) |
+| `timeline.js` | The form's Linimasa tab: versions, status changes, comments, approvals, attachments and the viewer's own notices in one list, live from the event stream (contract 0105) |
 | `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
+| `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
+| `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
 | `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |
@@ -164,6 +168,8 @@ absent meta key turns it off and its buttons disappear.
 | Print | `meta.models[m].prints` (or a top-level `meta.prints`) lists formats and `can.print` is not `false`. Cetak checks with `HEAD …/print?as=html` (403/404 become a message), then opens the HTML view in a new tab; on `501 pdf_unavailable` Unduh PDF offers "Cetak dari browser" (HTML view + `window.print()`) |
 | Attachments | `GET /api/v1/r/<model>/<name>/attachments` exists and is not `501 files_disabled` |
 | Riwayat tab | A saved record whose model does not set `track_changes: false`; it reads `GET /api/v1/r/<model>/<name>/versions` |
+| Sampah | `meta.models[m].trash` is `true` for some model (the kernel keeps a bin); the form's Hapus says whether the record goes to Sampah or is deleted for good |
+| Hapus on the form | A saved record that is not submitted, when `can.delete` is not `false`; the record goes to Sampah when its model keeps a bin |
 | Imports | `meta.imports` is not empty |
 | Processes | `GET /api/v1/processes` answers 200 with at least one process; 404, 403 or any failure turns the "Proses bisnis" entry and `#/proses` off. The canvas is read only: no edit form, no layout save |
 | Buttons per action | `meta.models[m].can[action]` when present |

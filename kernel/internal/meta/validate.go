@@ -402,6 +402,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			}
 		}
 		setOnceCheck(v.rep.add, p, i, f, boolean(m.Raw, "is_child"))
+		onDeleteCheck(v.rep.add, p, i, f, m.Raw)
 		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
 			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
 		}
@@ -473,6 +474,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	}
 	if _, ok := m.Raw["track_changes"]; ok && boolean(m.Raw, "is_child") {
 		v.rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
+	}
+	if _, ok := m.Raw["trash"]; ok && boolean(m.Raw, "is_child") {
+		v.rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
 	}
 	if asMap(m.Raw["stock"]) != nil {
 		v.stock(p, m, fields, visible)
@@ -587,6 +591,40 @@ func setOnceCheck(add func(level, path, where, code, msg string), p string, i in
 		add("error", p, fmt.Sprintf("fields/%d/set_once", i), "set_once_child", `set_once is for fields of the document itself; a table row can be removed and added again`)
 	case setOnceEmptyIsValue[pyStr(f["type"])]:
 		add("error", p, fmt.Sprintf("fields/%d/set_once", i), "set_once_type", fmt.Sprintf(`set_once needs a field whose empty value means "not filled"; a %s field starts at 0, false or empty`, pyStr(f["type"])))
+	}
+}
+
+// onDeleteCheck (contract 0106 §1): on_delete only on a link field; set_null never on a required field; cascade never
+// into a document, a child model's rows or a ledger, and set_null never on a ledger. model is the raw model the field
+// belongs to (for an overlay field, the model it extends).
+func onDeleteCheck(add func(level, path, where, code, msg string), p string, i int, f map[string]any, model map[string]any) {
+	od, ok := f["on_delete"]
+	if !ok {
+		return
+	}
+	where := fmt.Sprintf("fields/%d/on_delete", i)
+	if pyStr(f["type"]) != "link" {
+		add("error", p, where, "on_delete_not_link", fmt.Sprintf("on_delete is for link fields; a %s field links nothing (contract 0106)", pyStr(f["type"])))
+		return
+	}
+	switch od {
+	case "set_null":
+		if f["required"] == true {
+			add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
+		}
+		if f["set_once"] == true {
+			add("error", p, where, "on_delete_set_once", "set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)")
+		}
+	case "cascade":
+		switch {
+		case boolean(model, "is_submittable"):
+			add("error", p, where, "on_delete_cascade_submittable", "documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)")
+		case boolean(model, "is_child"):
+			add("error", p, where, "on_delete_cascade_child", "a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)")
+		}
+	}
+	if (od == "cascade" || od == "set_null") && boolean(model, "append_only") {
+		add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
 	}
 }
 

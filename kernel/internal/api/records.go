@@ -90,6 +90,20 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller)
 	writeJSON(w, http.StatusOK, page)
 }
 
+// recordTimeline answers GET /api/v1/r/{model}/{name}/timeline?limit=&before= (contract 0105 §4): the record's
+// entries newest first, each filtered by its source's rule; notices are the caller's own (none for a token minted for
+// the member API or the host's secrets, which hold no inbox).
+func (s *Server) recordTimeline(w http.ResponseWriter, r *http.Request, c *caller) {
+	user := inboxUser(c.p)
+	page, err := s.Engine.Timeline(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"),
+		engine.TimelineOpts{Limit: intParam(r, "limit", engine.TimelineDefaultLimit), Before: r.URL.Query().Get("before"), User: user})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 // versionCursor reads ?before= of a history page (0 when absent); ok false after a 400.
 func versionCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	b := r.URL.Query().Get("before")
@@ -158,6 +172,17 @@ func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, 200, rec)
 }
 
+// recordLinks answers which records link a record, per linking model and field, counted as the caller sees them
+// (contract 0106 §7).
+func (s *Server) recordLinks(w http.ResponseWriter, r *http.Request, c *caller) {
+	groups, err := s.Engine.Links(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": groups})
+}
+
 func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	body, ok := readObject(w, r)
 	if !ok {
@@ -180,11 +205,16 @@ func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) 
 
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	model, name := r.PathValue("model"), r.PathValue("name")
-	if err := s.Engine.Delete(r.Context(), c.actor, model, name); err != nil {
+	gone, err := s.Engine.DeleteRecord(r.Context(), c.actor, model, name)
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.removeRecordAttachments(r.Context(), c.actor.Org, model, name)
+	// a record in Sampah keeps its attachments until it is purged (contract 0104 §3); one deleted for good (its own
+	// model without a bin, or a record its delete cascaded to, contract 0106 §4) loses them now
+	for _, g := range gone {
+		s.removeRecordAttachments(r.Context(), c.actor.Org, g.Model, g.Name)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

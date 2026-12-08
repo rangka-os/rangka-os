@@ -27,7 +27,7 @@ One table, per org, under the same row-level security policy as the model tables
 | `model` | text | The record's model |
 | `rid` | uuid | The record's incarnation: `r_<model>._rid` (§1a). The history of a record is its rid's versions |
 | `name` | text | The record's name when the version was written (a draft's `DRAFT-xxxx`, then its number) |
-| `op` | text | `created`, `updated`, `submitted`, `cancelled` or `deleted` |
+| `op` | text | `created`, `updated`, `submitted`, `cancelled` or `deleted`; `restored` when a record comes back from Sampah (0104 §4) |
 | `at` | timestamptz | When the write's transaction started |
 | `actor` | text | Who: a member's email, or `system` / `flow:<name>` for the kernel |
 | `actor_kind` | text | `person`, `token` (API or OIDC token), `assistant`, `device` (a paired device alone), `guest` (an order page, 0073) or `system` |

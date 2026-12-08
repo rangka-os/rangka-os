@@ -43,7 +43,11 @@
     var parts = String(hash || "").replace(/^#/, "").split("?")[0].split("/").filter(Boolean).map(dec);
     if (!parts.length) return { kind: "home" };
     if (parts[0] === "d" && parts.length === 2) return { kind: "dash", dash: parts[1] };
-    if (parts[0] === "r" && parts.length === 2) return { kind: "list", model: parts[1] };
+    if (parts[0] === "r" && parts.length === 2) { // #/r/<model>?filter=<cel>&ket=<text>: a list opened from Terkait (contract 0106 §9)
+      var lq = { kind: "list", model: parts[1] }, lqs = String(hash || "").split("?")[1] || "";
+      lqs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 0 && /^(filter|ket)$/.test(kv.slice(0, i))) lq[kv.slice(0, i)] = dec(kv.slice(i + 1)); });
+      return lq;
+    }
     if (parts[0] === "r" && parts.length === 3) {
       return parts[2] === "new" ? { kind: "form", model: parts[1], name: null, isNew: true } : { kind: "form", model: parts[1], name: parts[2], isNew: false };
     }
@@ -59,6 +63,8 @@
     if (parts[0] === "pengaturan" && parts[1] === "keamanan" && parts.length === 2) return { kind: "security" }; // contracts 0099, 0100
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
+    if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
+    if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
     if (parts[0] === "w" && parts.length === 2) { // #/w/<screen>?stop=<model>/<name>&doc=<name> (contract 0030 §3)
       var q = {}, qs = String(hash || "").split("?")[1] || "";
@@ -308,8 +314,8 @@
     return q.source.filter ? "(" + q.source.filter + ") && " + own : own;
   }
 
-  /** The entries the kernel's features add: Persetujuan (counts.approvals as a badge), Proses bisnis, and Impor data
-   *  (one entry for a single import, else a group of the imports by label). */
+  /** The entries the kernel's features add: Persetujuan (counts.approvals as a badge), Proses bisnis, Impor data (one
+   *  entry for a single import, else a group of the imports by label) and Sampah (contract 0104). */
   function featureNav(meta, features, counts) {
     var more = [], imports = null;
     if (features.approvals) more.push({ id: "approvals", label: "Persetujuan", icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
@@ -329,6 +335,7 @@
         return { id: "import/" + k, label: L(l) || k, icon: "download" };
       }).sort(function (a, b) { return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; }) };
     }
+    if (features.trash) more.push({ id: "sampah", label: "Sampah", icon: "delete" }); // contract 0104 §10
     return { more: more, imports: imports };
   }
 
@@ -529,6 +536,7 @@
       case "approvals": return "approvals";
       case "processes": case "process": return "proses";
       case "import": return "import/" + route.import;
+      case "trash": return "sampah";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
@@ -850,7 +858,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -862,6 +870,7 @@
     if (route.kind === "import") return !!(meta.imports || {})[route.import];
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
+    if (route.kind === "trash") return !!(features && features.trash);
     // the catalogue and Tim pages answer "no access" themselves
     return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
   }

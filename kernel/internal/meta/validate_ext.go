@@ -967,6 +967,7 @@ func (v *validator) overlays(all map[string]vis) {
 			}
 			seen[n] = true
 			setOnceCheck(v.rep.extra, p, i, f, boolean(own.Raw, "is_child")) // an overlay may not unlock what a module may not (audit R3-1)
+			onDeleteCheck(v.rep.extra, p, i, f, own.Raw)
 			for _, key := range []string{"to", "of"} {
 				if t, _ := f[key].(string); t != "" {
 					if _, ok := visible[t]; !ok {

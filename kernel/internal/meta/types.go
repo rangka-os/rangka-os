@@ -69,6 +69,16 @@ type Field struct {
 // track_changes: false, whose changes are recorded as changed only.
 func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false }
 
+// OnDelete is what a delete of the record a link field points at does to records that link it through this field
+// (contract 0106 §1): "restrict" (the default), "cascade" or "set_null".
+func (f *Field) OnDelete() string {
+	switch v, _ := f.Raw["on_delete"].(string); v {
+	case "cascade", "set_null":
+		return v
+	}
+	return "restrict"
+}
+
 // IsNumeric reports whether the field holds a number.
 func (f *Field) IsNumeric() bool { return Numeric[f.Type] }
 
@@ -112,7 +122,10 @@ type Model struct {
 	AppendOnly bool
 	// TrackChanges (contract 0101 §6): the model's writes leave field-level versions (rk_record_versions). False
 	// with track_changes: false and for append_only models. A child model's rows follow their document.
-	TrackChanges       bool
+	TrackChanges bool
+	// Trash (contract 0104 §8): a deleted record goes to Sampah (rk_deleted_records) and can be restored. False with
+	// trash: false and for append_only models (their rows cannot be deleted). A child model's rows follow their document.
+	Trash              bool
 	Fields             []*Field
 	Rules              []Rule
 	Actions            []Action
@@ -348,6 +361,8 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		OnSubmit: strList(raw["on_submit"]), OnCancel: strList(raw["on_cancel"])}
 	// contract 0101 §6: tracked unless track_changes: false; a ledger row is its own history
 	m.TrackChanges = raw["track_changes"] != false && !m.AppendOnly
+	// contract 0104 §8: deletes go to Sampah unless trash: false; a ledger row cannot be deleted
+	m.Trash = raw["trash"] != false && !m.AppendOnly && !m.IsChild
 	if nm := asMap(raw["naming"]); nm != nil {
 		m.NamingSeries, m.NamingPattern, m.NamingReset = str(nm, "series"), str(nm, "pattern"), str(nm, "reset")
 	}

@@ -36,14 +36,27 @@ Relations follow module dependencies:
 
 The validator checks all of this, with suggestions for typos.
 
+## What links to a record, and deleting it
+
+Every record knows what links to it. The form's **Terkait** panel counts, per model and field, the records that point
+at it (only those the person can see), and each count opens that list filtered to them
+(`GET /api/v1/r/{model}/{name}/links`).
+
+A link field's `on_delete` says what deleting the record it points at does here (contract 0106):
+
+| `on_delete` | Deleting the linked record | Fits |
+| --- | --- | --- |
+| `restrict` (default) | is refused while such a record exists, and the refusal lists them | invoices of a customer, sales of an item |
+| `cascade` | deletes this record too, into Sampah; restoring the linked record brings it back | a customer's addresses, a contact's phone numbers |
+| `set_null` | empties this field, with a version in its history | a lead's sales rep, a task's assignee |
+
+`cascade` is never allowed on a submittable model, a child model or an `append_only` ledger, and `set_null` never on
+a required field. A refused delete names counts, never records the person cannot see. Cancelled documents never block.
+
 ## Planned
 
 These are designed but not built yet (see [roadmap](/roadmap)):
 
-- **Related lists**: the kernel derives reverse relations from every link, so a customer shows its invoices, deals
-  and activities with counts, without writing anything.
-- **On delete**: `on_delete: restrict | set_empty | cascade` per link, `restrict` by default; submitted documents are
-  never deleted.
 - **Many to many**: `type: link_multi, to: item`, with the junction table made by the kernel. When the relation
   carries its own data (quantity, role), use a child model instead.
 - **Trees**: a link to the same model, with cycle checks, for categories and chart of accounts.

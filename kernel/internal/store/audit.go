@@ -12,10 +12,13 @@ const EventsChannel = "rk_events"
 
 // Event is published with NOTIFY (inside the writing transaction, so it is delivered on commit).
 type Event struct {
-	Type      string `json:"type"` // record, changeset, job, approval, appearance, notice
-	Org       string `json:"org,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Name      string `json:"name,omitempty"`
+	Type  string `json:"type"` // record, changeset, job, approval, appearance, notice, timeline
+	Org   string `json:"org,omitempty"`
+	Model string `json:"model,omitempty"`
+	Name  string `json:"name,omitempty"`
+	// Was is the record's name before this event renamed it (a submit numbering a draft), so a viewer of the old
+	// name can follow it (contract 0105 §5)
+	Was       string `json:"was,omitempty"`
 	Op        string `json:"op,omitempty"`
 	Docstatus *int64 `json:"docstatus,omitempty"`
 	ID        string `json:"id,omitempty"`

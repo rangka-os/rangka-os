@@ -100,19 +100,21 @@ test("lifecycleSteps: Draf → Diajukan → Lunas / Dibatalkan", () => {
   assert.strictEqual(cancelled.status, "error");
 });
 
-test("docPanelSections: info, attachments, approvals, print in that order, each gated", () => {
+test("docPanelSections: info, attachments, comments, approvals, print in that order, each gated", () => {
   const A = load();
   const ids = (r, f, m) => A.docPanelSections(r, f, m).map((s) => s.id).join(",");
   const saved = { name: "INV-2026-00001", docstatus: 1 };
   const printable = { prints: [{ name: "faktur", default: true }] };
-  assert.strictEqual(ids(saved, { attachments: true, approvals: true }, printable), "info,attachments,approvals,print");
+  assert.strictEqual(ids(saved, { attachments: true, approvals: true }, printable), "info,attachments,comments,approvals,print");
   assert.ok(A.docPanelSections(saved, {}, {}).every((s) => s.title), "every section has a title");
   assert.strictEqual(ids({}, { attachments: true, approvals: true }, printable), "info", "a new record has only info");
-  assert.strictEqual(ids(saved, { attachments: false, approvals: false }, printable), "info,print", "features off → no section");
-  assert.strictEqual(ids(saved, {}, {}), "info,attachments", "attachments are on until the kernel says files are off; approvals only when detected");
-  assert.strictEqual(ids(saved, undefined, undefined), "info,attachments");
-  assert.strictEqual(ids(saved, { approvals: true }, { prints: [] }), "info,attachments,approvals", "no print formats → no print");
-  assert.strictEqual(ids(saved, {}, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
+  assert.strictEqual(ids(saved, { attachments: false, comments: false, approvals: false }, printable), "info,print", "features off → no section");
+  assert.strictEqual(ids(saved, {}, {}), "info,attachments,comments", "attachments and comments are on until turned off; approvals only when detected");
+  assert.strictEqual(ids(saved, undefined, undefined), "info,attachments,comments");
+  assert.strictEqual(ids(saved, { approvals: true, comments: false }, { prints: [] }), "info,attachments,approvals", "no print formats → no print");
+  assert.strictEqual(ids(saved, { comments: false }, { prints: printable.prints, can: { print: false } }), "info,attachments", "can.print false → no print");
+  assert.strictEqual(ids(saved, { approvals: true, links: true }, printable), "info,attachments,comments,approvals,links,print", "Terkait before print (contract 0106 §9)");
+  assert.strictEqual(ids({}, { links: true }, {}), "info", "a new record has no Terkait");
 });
 
 test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with every section first (contract 0101 §9)", () => {
@@ -124,6 +126,20 @@ test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with 
   ]);
   const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
   assert.deepStrictEqual(plain(A.withHistoryTab(own, layout)).map((t) => t.label), ["Rincian", "Barang", "Riwayat"]);
+  assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
+});
+
+test("withRecordTabs: Linimasa then Riwayat after the form's tabs, each only when on (contracts 0105 §7, 0101 §9)", () => {
+  const A = load();
+  const layout = [{ section: "A", fields: ["a"] }, { section: "B", fields: ["b"] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, { timeline: true, history: true })), [
+    { value: "Rincian", label: "Rincian", sections: [0, 1] },
+    { value: "__linimasa", label: "Linimasa", sections: [] },
+    { value: "__riwayat", label: "Riwayat", sections: [] }
+  ]);
+  const own = [{ value: "Rincian", label: "Rincian", sections: [0] }, { value: "Barang", label: "Barang", sections: [1] }];
+  assert.deepStrictEqual(plain(A.withRecordTabs(own, layout, { timeline: true })).map((t) => t.label), ["Rincian", "Barang", "Linimasa"], "an untracked model: Linimasa alone");
+  assert.deepStrictEqual(plain(A.withRecordTabs([], layout, {})), [], "a new record: no tabs added");
   assert.strictEqual(own.length, 2, "the form's own tabs are not changed");
 });
 
@@ -245,4 +261,22 @@ test("newValues: a new form starts from a prefill, model fields only, never a na
   assert.deepStrictEqual(plain(RA.newValues("item", mm, null)), {});
   RA.pendingPrefill = { model: "item", values: { sku: "OLD" }, at: Date.now() - 120000 };
   assert.deepStrictEqual(plain(RA.newValues("item", mm, null)), {});
+});
+
+test("Terkait and the refused delete: list routes, counts, blocker lines (contract 0106 §9)", () => {
+  const A = load();
+  const g = { model: "sales_invoice", model_label: "Faktur", field: "customer", field_label: "Pelanggan", count: 3, more: false, reason: "linked", record: "CUST-0012", filter: "customer == 'CUST-0012'" };
+  assert.strictEqual(A.linkHref(g, "menautkan CUST-0012"), "#/r/sales_invoice?filter=customer%20%3D%3D%20'CUST-0012'&ket=menautkan%20CUST-0012");
+  assert.strictEqual(A.linkCount(g), "3");
+  assert.strictEqual(A.linkCount({ count: 200, more: true }), "200+");
+  const lines = A.blockerLines({ blockers: [g, { model: "alamat", model_label: "Alamat", field: "pelanggan", field_label: "Pelanggan", count: 1, reason: "denied", record: "CUST-0012", filter: "x" },
+    { model: "pesanan", model_label: "Pesanan", field: "pelanggan", field_label: "Pelanggan", count: 2, reason: "submitted", record: "ALM-1", filter: "y" }], hidden: true }, "CUST-0012");
+  assert.deepStrictEqual(plain(lines.map((l) => l.text)), [
+    "3 Faktur · Pelanggan",
+    "1 Alamat · Pelanggan: tidak boleh kamu ubah atau hapus",
+    "2 Pesanan · Pelanggan: sudah diajukan, batalkan dulu (lewat ALM-1)",
+    "Ada juga record lain yang tidak bisa kamu lihat; minta pemilik memeriksanya."]);
+  assert.ok(lines[0].href.startsWith("#/r/sales_invoice?filter="));
+  assert.strictEqual(lines[3].href, null, "the hidden note links nowhere");
+  assert.deepStrictEqual(plain(A.blockerLines({ blockers: [], hidden: true }, "X")).length, 1);
 });

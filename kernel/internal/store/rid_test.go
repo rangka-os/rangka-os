@@ -461,7 +461,7 @@ func TestRIDBackfillPoolOfTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	tick.Rollback(ctx)
-	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
 }
@@ -532,7 +532,7 @@ func TestRIDBackfillTransactionPooling(t *testing.T) {
 		t.Fatalf("filled %d + %d of %d: both must make progress", filled[0], filled[1], rows)
 	}
 	e.filledState(rows)
-	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
 }
@@ -650,4 +650,72 @@ func TestRIDBackfillInterleavedSteps(t *testing.T) {
 		t.Fatalf("whole run = %v %v", done, err)
 	}
 	e.filledState(1000)
+}
+
+// Contract 0103 §7: comments written before their record had a uid get it in the same run that fills the record table,
+// through a pool that hands its connection back after every transaction (a transaction pooler), with two runners at
+// once; comments of a record that does not exist (or another model's) are left alone, and a run with nothing left is
+// the probes only.
+func TestCommentRIDBackfill(t *testing.T) {
+	const rows, comments = 3000, 2500
+	e, ctx := ridEnv(t, rows)
+	if _, err := e.db.Exec(ctx, fmt.Sprintf(`insert into rk_comments (id, org_id, model, record, author)
+		select 'cmt_' || g, 'o', 'lead', 'L-' || (g %% %d + 1), 'a@b.id' from generate_series(1, %d) g`, rows, comments)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(ctx, `insert into rk_comments (id, org_id, model, record, author) values
+		('cmt_orphan', 'o', 'lead', 'L-0', 'a@b.id'), ('cmt_gone', 'o', 'nomodel', 'X-1', 'a@b.id')`); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := pg.NewPool(ctx, e.db.Config().ConnString(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shared.Close()
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for end := time.Now().Add(time.Minute); time.Now().Before(end); {
+				todo, err := ridTodo(ctx, shared)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				if len(todo) > 0 {
+					if _, _, err := backfillWith(ctx, shared, todo, time.Now().Add(5*time.Second)); err != nil {
+						errs[i] = err
+						return
+					}
+					continue
+				}
+				_, errs[i] = backfillCommentRIDs(ctx, shared, time.Now().Add(5*time.Second))
+				return
+			}
+		}(i)
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("runners: %v | %v", errs[0], errs[1])
+	}
+	// a runner that found the other holding the comment lock left the rest for a later run: finish like serve would
+	if _, err := backfillCommentRIDs(ctx, shared, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	e.filledState(rows)
+	if n := e.count(`select count(*) from rk_comments c join r_lead r on r.org_id = c.org_id and r.name = c.record where c.rid = r._rid`); n != comments {
+		t.Fatalf("%d of %d comments carry their record's uid", n, comments)
+	}
+	if n := e.count(`select count(*) from rk_comments where rid is null`); n != 2 {
+		t.Fatalf("%d comments without uid, want the orphan and the gone model's", n)
+	}
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+		t.Fatalf("%d advisory locks left", n)
+	}
+	// the orphans never hold done back
+	if done, n, err := BackfillRIDs(ctx, e.db, time.Now().Add(time.Second)); err != nil || !done || n != 0 {
+		t.Fatalf("run with only orphans left: %v %d %v", done, n, err)
+	}
 }

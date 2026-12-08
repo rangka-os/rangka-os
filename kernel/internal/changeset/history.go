@@ -11,16 +11,26 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
-// Record history retention (contract 0101 §10): lowering config.rk history.retention_days erases the older history at
-// the next purge, so a change set that lowers it is high risk (the owner approves it) and its apply is audited as
-// history.retention_changed with the old and new value per scope.
+// Retention settings whose lowering erases data at the next purge: the record history (contract 0101 §10) and Sampah
+// (contract 0104 §7). A change set that lowers one is high risk (the owner approves it), and its apply or revert is
+// audited (history.retention_changed, trash.retention_changed) with the old and new value per scope.
 
-// historyDefaultDays is config.rk history.retention_days when it is not set (engine.historyKeepDays).
-const historyDefaultDays = 3650
+// retention is one config.rk retention_days setting.
+type retention struct {
+	section  string // the config.rk key: history, trash
+	def, min int    // the default when unset, the lowest value the kernel uses
+	lost     string // what the next purge removes when it is lowered
+	audit    string // the audit kind of an applied change
+}
 
-// retentionDays reads history.retention_days of a config map (nil or unset: unset, 0).
-func retentionDays(cfg any) int {
-	h, _ := meta.AsMap(cfg)["history"].(map[string]any)
+var retentions = []retention{
+	{"history", 3650, 30, "record history older than that is erased at the next purge", "history.retention_changed"},       // engine.historyKeepDays
+	{"trash", 30, 1, "deleted records older than that leave Sampah for good at the next purge", "trash.retention_changed"}, // engine.trashKeepDays
+}
+
+// days reads <section>.retention_days of a config map (nil or unset: unset, 0).
+func (r retention) days(cfg any) int {
+	h, _ := meta.AsMap(cfg)[r.section].(map[string]any)
 	switch v := h["retention_days"].(type) {
 	case int:
 		return v
@@ -32,34 +42,30 @@ func retentionDays(cfg any) int {
 	return 0
 }
 
-// effectiveDays is the retention an org gets: its own value, else the site's, else the default; at least 30.
-func effectiveDays(site, org int) int {
+// effective is the retention an org gets: its own value, else the site's, else the default; at least min.
+func (r retention) effective(site, org int) int {
 	d := org
 	if d == 0 {
 		d = site
 	}
 	if d == 0 {
-		d = historyDefaultDays
+		d = r.def
 	}
-	if d < 30 {
-		d = 30
+	if d < r.min {
+		d = r.min
 	}
 	return d
 }
 
 // retentionChange is one scope ("" = the site, else an org id) whose effective retention moves.
 type retentionChange struct {
+	retention
 	Scope    string
 	From, To int
 }
 
-// retentionChanges compares the effective retention of the site and of every org between two config.rk maps.
+// retentionChanges compares the effective retentions of the site and of every org between two config.rk maps.
 func retentionChanges(old, nw map[string]any) []retentionChange {
-	os, ns := retentionDays(old), retentionDays(nw)
-	var out []retentionChange
-	if f, t := effectiveDays(os, 0), effectiveDays(ns, 0); f != t {
-		out = append(out, retentionChange{"", f, t})
-	}
 	oo, _ := old["orgs"].(map[string]any)
 	no, _ := nw["orgs"].(map[string]any)
 	ids := map[string]bool{}
@@ -74,11 +80,18 @@ func retentionChanges(old, nw map[string]any) []retentionChange {
 		sorted = append(sorted, id)
 	}
 	sort.Strings(sorted)
-	for _, id := range sorted {
-		f := effectiveDays(os, retentionDays(meta.AsMap(meta.AsMap(oo[id])["config"])))
-		t := effectiveDays(ns, retentionDays(meta.AsMap(meta.AsMap(no[id])["config"])))
-		if f != t {
-			out = append(out, retentionChange{id, f, t})
+	var out []retentionChange
+	for _, r := range retentions {
+		os, ns := r.days(old), r.days(nw)
+		if f, t := r.effective(os, 0), r.effective(ns, 0); f != t {
+			out = append(out, retentionChange{r, "", f, t})
+		}
+		for _, id := range sorted {
+			f := r.effective(os, r.days(meta.AsMap(meta.AsMap(oo[id])["config"])))
+			t := r.effective(ns, r.days(meta.AsMap(meta.AsMap(no[id])["config"])))
+			if f != t {
+				out = append(out, retentionChange{r, id, f, t})
+			}
 		}
 	}
 	return out
@@ -86,16 +99,16 @@ func retentionChanges(old, nw map[string]any) []retentionChange {
 
 func (c retentionChange) where() string {
 	if c.Scope == "" {
-		return "config.history.retention_days"
+		return "config." + c.section + ".retention_days"
 	}
-	return "orgs." + c.Scope + ".config.history.retention_days"
+	return "orgs." + c.Scope + ".config." + c.section + ".retention_days"
 }
 
 // assessRetention raises the change set's risk for a lowered retention: high, with the reason that says what is lost.
 func assessRetention(a *Assessment, old, nw map[string]any) {
 	for _, c := range retentionChanges(old, nw) {
 		if c.To < c.From {
-			a.raise("high", fmt.Sprintf("lowers %s from %d to %d days: record history older than that is erased at the next purge", c.where(), c.From, c.To))
+			a.raise("high", fmt.Sprintf("lowers %s from %d to %d days: %s", c.where(), c.From, c.To, c.lost))
 		}
 	}
 }
@@ -122,13 +135,13 @@ func retentionLowered(from, to *string) bool {
 	return false
 }
 
-// auditRetention writes history.retention_changed for every scope whose effective retention an applied config.rk
+// auditRetention writes <section>.retention_changed for every scope whose effective retention an applied config.rk
 // change moved (an apply or a revert): who, the scope, old → new.
 func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID string, prev, next *string) error {
 	for _, c := range retentionChanges(configMap(prev), configMap(next)) {
 		summary := fmt.Sprintf("%s: %d → %d hari (change set %s)", c.where(), c.From, c.To, csID)
 		data := map[string]any{"scope": c.Scope, "from": c.From, "to": c.To, "changeset": csID, "lowered": c.To < c.From}
-		if err := store.Audit(pg.WithOrg(ctx, ""), s.DB, org, a.ID, "history.retention_changed", "config.rk", summary, data); err != nil {
+		if err := store.Audit(pg.WithOrg(ctx, ""), s.DB, org, a.ID, c.audit, "config.rk", summary, data); err != nil {
 			return err
 		}
 	}

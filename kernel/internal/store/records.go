@@ -525,8 +525,32 @@ func childName() string {
 // default, whatever r carries: a path that copies a record (duplicate, org clone) must go through here, never copy the
 // column, or the copy would share the original's history.
 func Insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record) error {
+	return insert(ctx, q, reg, org, m, r, nil)
+}
+
+// Restored is what a restore from Sampah keeps of a document's row (contract 0104 §4): its incarnation id, so its
+// history reads on, and when it was first created.
+type Restored struct {
+	RID       string
+	CreatedAt string // RFC 3339; "" = now
+}
+
+// InsertRestored writes a document back from Sampah with its own record uid and creation time; its child rows are
+// written as Insert writes them (their names and order kept). Only a restore may call it: any other path that sets
+// _rid would make two records share one history.
+func InsertRestored(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record, keep Restored) error {
+	return insert(ctx, q, reg, org, m, r, &keep)
+}
+
+func insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record, keep *Restored) error {
 	cols := []string{"org_id", "name", "x"}
 	args := []any{org, r["name"], pg.JSON{V: xData(r)}}
+	if keep != nil && !m.IsChild {
+		cols, args = append(cols, RIDColumn), append(args, keep.RID)
+		if keep.CreatedAt != "" {
+			cols, args = append(cols, "created_at"), append(args, keep.CreatedAt)
+		}
+	}
 	if !m.IsChild {
 		cols, args = append(cols, "created_by"), append(args, nilIfEmpty(r["created_by"]))
 		if m.NamingOn == "device" {

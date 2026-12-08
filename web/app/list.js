@@ -1,6 +1,8 @@
 /* Rangka end-user app: server-backed list views (list, kanban, group-by, report).
  *
- * RangkaApp.ListView({model | route.model}) pages through GET /api/v1/r/<model> (q, filter, sort, limit, offset). Search is
+ * RangkaApp.ListView({model | route.model}) pages through GET /api/v1/r/<model> (q, filter, sort, limit, offset). A route
+ * filter (#/r/<model>?filter=<cel>&ket=<text>, from Terkait, contract 0106 §9) is added to every query and shown with
+ * "Hapus saringan". Search is
  * debounced 300 ms, the quick filters become one CEL clause per filter (`field in ['a','b']`, joined with ` && `), and
  * the page size is 20. The toolbar has search and quick filters, Urutkan, Kolom and the view switcher (Daftar, Papan
  * when the model has views.kanban or a writable select field with options, Kelompok, Laporan). The view, sort, columns,
@@ -628,8 +630,8 @@
   /* ---------------------------------------------------------------- the list view */
   function ListView(p) {
     var ctx = useContext(RA.Ctx);
-    var m = p.model || (p.route && p.route.model);
-    return h(ListBody, { key: m, ctx: ctx, model: m });
+    var m = p.model || (p.route && p.route.model), rf = (p.route && p.route.filter) || "";
+    return h(ListBody, { key: m + "|" + rf, ctx: ctx, model: m, routeFilter: rf, routeNote: (p.route && p.route.ket) || "" });
   }
 
   var VIEW_LABEL = { list: "Daftar", kanban: "Papan", group: "Kelompok", report: "Laporan" };
@@ -668,7 +670,8 @@
     var brs = useState(null), bulkResult = brs[0], setBulkResult = brs[1]; // the last "Ajukan" answer, shown in a dialog
     var seq = useRef(0), aseq = useRef(0), gseq = useRef({});
     var filters = useQuickFilters(ctx, m, mm);
-    var filter = buildFilter(fval, filters);
+    // a list opened from Terkait (contract 0106 §9) keeps the route's filter under the quick filters
+    var filter = andFilter(buildFilter(fval, filters), p.routeFilter || "");
     var board = view === "kanban";
 
     function setPrefs(patch) {
@@ -808,6 +811,12 @@
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
     var toolbar = h("div", { className: "rk-tbar ap-list-bar ap-views" }, viewTabs, filterBar, tools);
+    if (p.routeFilter) {
+      toolbar = h(React.Fragment, null, toolbar, h("div", { className: "ap-routefilter", role: "status" },
+        h(R.Icon, { name: "filter" }),
+        h("span", null, p.routeNote ? "Menampilkan " + lower(label) + " yang " + p.routeNote : "Menampilkan " + lower(label) + " yang tersaring"),
+        h(R.Button, { size: "sm", variant: "quiet", onClick: function () { ctx.navigate("#/r/" + m); } }, "Hapus saringan")));
+    }
 
     var total = view === "group" ? (agg ? agg.count : 0) : data.total;
     var busy = view === "group" ? !agg && !aggErr : loading;

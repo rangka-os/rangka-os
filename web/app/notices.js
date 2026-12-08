@@ -1,9 +1,9 @@
 /* Rangka end-user app: the notifications panel of the top bar (contract 0066 §4.1, the 0065 slot).
  *
  * RangkaApp.useNotices({api, me, toast, navigate}) → {items, unread, open, setOpen, toggle, markAll, openItem, ready}: loads
- * GET /api/v1/notices (newest 50) when the person or the org changes, listens to the SSE stream (/api/v1/events, event
- * notice: the item, sent to its recipient only) and polls every 60 s while the tab is visible, so a kernel that cannot
- * stream still updates. A `high` notice that arrives while the app is open shows a toast with "Lihat".
+ * GET /api/v1/notices (newest 50) when the person or the org changes, listens to the page's one event stream (events.js:
+ * event notice, the item, sent to its recipient only) and polls every 60 s while the tab is visible and the stream is
+ * not live, so a kernel that cannot stream (request-only: 409 realtime_poll) still updates. A `high` notice that arrives while the app is open shows a toast with "Lihat".
  *
  * RangkaApp.NoticePanel({state, settingsHref, settingsLabel, onClose}) — the panel under the bell: the newest 50 grouped by day,
  * "Tandai semua dibaca", each item a link to its `link`; "Belum ada notifikasi" when empty; a settings link at the
@@ -106,25 +106,25 @@
       setSt({ items: [], unread: 0 });
       if (!who) return;
       load();
-      var es = null;
-      if (global.EventSource) {
-        try {
-          es = new global.EventSource("/api/v1/events", { withCredentials: true });
-          es.addEventListener("notice", function (ev) {
-            var item;
-            try { item = JSON.parse(ev.data); } catch (e) { return; }
-            if (known.current && known.current[item.id]) return;
-            if (known.current) known.current[item.id] = true;
-            setSt(function (s) { return mergeNotice(s, item); });
-            shout(item);
-          });
-        } catch (e) { es = null; }
+      // the page's one event stream (events.js), reopened for this person and organisation
+      var bus = RA.events, off = null;
+      if (bus) {
+        bus.restart();
+        off = bus.on("notice", function (item) {
+          if (!item || (known.current && known.current[item.id])) return;
+          if (known.current) known.current[item.id] = true;
+          setSt(function (s) { return mergeNotice(s, item); });
+          shout(item);
+        });
       }
-      var timer = global.setInterval(function () { if (global.document.visibilityState !== "hidden") load(); }, 60000);
+      // polling only while there is no live stream (a request-only kernel answers the stream 409 realtime_poll)
+      var timer = global.setInterval(function () {
+        if (global.document.visibilityState !== "hidden" && !(bus && bus.state() === "live")) load();
+      }, 60000);
       function vis() { if (global.document.visibilityState === "visible") load(); }
       global.document.addEventListener("visibilitychange", vis);
       return function () {
-        if (es) es.close();
+        if (off) off();
         global.clearInterval(timer);
         global.document.removeEventListener("visibilitychange", vis);
       };

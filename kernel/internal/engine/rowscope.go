@@ -277,7 +277,7 @@ func (e *Engine) EventVisible(a Actor) func(store.Event) bool {
 		return nil
 	}
 	return func(ev store.Event) bool {
-		if ev.Type != "record" {
+		if ev.Type != "record" && ev.Type != "timeline" {
 			return true
 		}
 		m := e.Reg().Model(ev.Model)

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# on_delete: cascade on a child model's field: a row is part of its document (contract 0106)
+name: relasi_baris
+label: {id: Baris relasi}
+is_child: true
+fields:
+  - {name: lead, type: link, to: lead, label: {id: Prospek}, on_delete: cascade}
+  - {name: deal, type: link, to: deal, label: {id: Peluang}, on_delete: set_null}

@@ -77,6 +77,8 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 | GET | `/changesets/{id}` | full change set incl. history |
 | | Ubah mode, `meta.changesets` and the read-only live preview (`/preview…`) | see contract 0015 (`docs/contracts/0015-ubah-mode-and-live-preview.md`) |
 | POST | `/changesets/{id}/{validate,preview,approve,reject,apply,revert}` | validate → `validated`/`invalid`; preview → dry run on a copy, `preview:{migrations,affected,reversible}`; approve needs a human session with an approver role (config.ai.approvers or owner); apply only after approve (or `auto_apply: low_risk` and risk low); revert re-applies the previous file versions |
+| GET | `/r/{model}/{name}/timeline` | `?limit=30&before=<cursor>` → `{data: [entry], next}`: versions, status changes, comments, approvals, attachments and the caller's own notices, newest first, each filtered by its source's rule (contract 0105) |
+| GET/POST/PATCH/DELETE | `/r/{model}/{name}/comments[/{id}]`, `/r/{model}/{name}/comments/mentionable` | comments and @mentions on a record; read permission on the record decides (contract 0103) |
 | GET | `/processes` · `/processes/{name}` | process canvas graph (contract 0014 §4); only stages the caller may read; unknown or fully hidden → 404 |
 | POST | `/processes/{name}/ops` | `{edits:[{node,key,value}]}` → `{title,ops}`, compute only (400 `bad_edit`); the client proposes the ops as a change set |
 | PUT | `/processes/{name}/layout` | `{groups,nodes}` → stored in `site/canvas/<name>.json`; owner only, 400 `bad_layout` |
@@ -97,7 +99,7 @@ Auth: `POST /auth/login {email,password}` → `rk_session` cookie; `POST /auth/l
 Tools (names fixed): `rangka_meta`, `rangka_get_file {path}`, `rangka_query {model, filter?, sort?, limit?}`,
 `rangka_get_record {model, name}`, `rangka_dashboard {name, period?}`, `rangka_system_status`,
 `rangka_changeset_propose {title, reason, ops}`, `rangka_changeset_validate {id}`, `rangka_changeset_preview {id}`,
-`rangka_changeset_status {id}`. No approve/apply tools: a person approves in Console or the app.
+`rangka_changeset_status {id}`, `rangka_record_timeline {model, name, limit?, before?}` (contract 0105), `rangka_comments {model, name, before?}`, `rangka_comment_add {model, name, body}` (contract 0103). No approve/apply tools: a person approves in Console or the app.
 
 ## Change set paths
 

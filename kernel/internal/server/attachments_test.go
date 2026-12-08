@@ -328,6 +328,7 @@ func TestAttachmentsStatus(t *testing.T) {
 	}
 }
 
+// A deleted record's attachment rows leave with it; its blob goes when Sampah lets go of it.
 func TestDeleteRecordRemovesAttachments(t *testing.T) {
 	e := newEnv(t, false, nil)
 	e.login()
@@ -344,8 +345,18 @@ func TestDeleteRecordRemovesAttachments(t *testing.T) {
 	if n := res.Rows[0][0]; n != int64(0) {
 		t.Fatalf("rows left: %v", n)
 	}
+	// the record is in Sampah (contract 0104 §3): its blob stays until the entry is purged
+	if !exists(e.blobPath("kopi-senja", data)) {
+		t.Fatal("the blob of a record in Sampah was removed")
+	}
+	l := e.must(200, "GET", "/api/v1/trash?model=sales_invoice", nil).JSON["data"].([]any)
+	if len(l) != 1 {
+		t.Fatalf("Sampah: %v", l)
+	}
+	e.must(200, "DELETE", "/api/v1/trash/sales_invoice/"+get(l[0], "uid").(string), nil)
+	e.s.API.WaitCleanups() // a purge removes its files after answering (contract 0104 §6)
 	if exists(e.blobPath("kopi-senja", data)) {
-		t.Fatal("blob left")
+		t.Fatal("blob left after the purge")
 	}
 }
 

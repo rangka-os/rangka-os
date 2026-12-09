@@ -60,6 +60,7 @@ test("auditHow says the channel and the address", () => {
   assert.strictEqual(A.auditHow({ data: { via: "api", actor_kind: "assistant" } }), "lewat asisten");
   assert.strictEqual(A.auditHow({ data: { via: "notify_email" } }), "terlampir di e-mail");
   assert.strictEqual(A.auditHow({ data: { via: "api", actor_kind: "person", device: "K1" } }), "lewat aplikasi · di perangkat K1");
+  assert.strictEqual(A.auditHow({ data: { via: "device", actor_kind: "device", device: "K1", ip: "10.0.0.5" } }), "salinan ke perangkat K1 · dari 10.0.0.5");
   assert.strictEqual(A.auditHow({}), "");
 });
 

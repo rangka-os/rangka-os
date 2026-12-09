@@ -85,12 +85,13 @@
   function auditHow(e) {
     var d = (e && e.data) || {};
     var out = [];
-    if (d.via === "mcp") out.push("lewat MCP");
+    if (d.via === "device") out.push("salinan ke perangkat" + (d.device ? " " + d.device : ""));
+    else if (d.via === "mcp") out.push("lewat MCP");
     else if (d.via === "notify_email") out.push("terlampir di e-mail");
     else if (d.actor_kind === "token") out.push("lewat token API");
     else if (d.actor_kind === "assistant") out.push("lewat asisten");
     else if (d.via === "api") out.push("lewat aplikasi");
-    if (d.device) out.push("di perangkat " + d.device);
+    if (d.device && d.via !== "device") out.push("di perangkat " + d.device);
     if (d.ip) out.push("dari " + d.ip);
     return out.join(" · ");
   }

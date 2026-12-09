@@ -48,7 +48,7 @@ One `rk_audit` row per read, kind `access.<action>`, actor the member's email, i
 | Action | Kind | Reads | Target | `data` beyond the common keys |
 | --- | --- | --- | --- | --- |
 | Open a record | `access.view` | `GET /r/{model}/{name}`, a single model's `GET /r/{model}`, `GET /r/{model}/{name}/versions`, `GET /r/{model}/{name}/timeline`, `GET /trash/{model}/{uid}`, the owner's `GET /versions/{model}/{uid}` (target `<model>/<uid>`); MCP `rangka_get_record`, `rangka_record_versions`, `rangka_record_timeline`, `rangka_trash` with a `uid` | `<model>/<name>` | `what`: `record`, `versions`, `timeline` or `trash` |
-| Read a list | `access.list` | `GET /r/{model}` (a list, the link pickers' searches too); MCP `rangka_query` | `<model>` | `rows` (on the page), `total`, `filter`, `q`, `view` when given |
+| Read a list | `access.list` | `GET /r/{model}` (a list, the link pickers' searches too); MCP `rangka_query`; a paired device's copy of a data set (`GET /edge/data/{set}`, its first page; actor `device:<id>`) | `<model>` | `rows` (on the page), `total`, `filter`, `q`, `view` when given; `what: device` for a device's copy |
 | Export | `access.export` | `GET /export/r/{model}`; `GET /export/dashboards/{name}` when a widget reads a sensitive model | `<model>`, or `dashboard/<name>` | `format`, `rows`, `truncated`, `filter`, `columns`; for a dashboard `models` |
 | Print | `access.print` | every print of a record (`GET /r/{model}/{name}/print` as HTML, PDF or XML; the PDF a flow attaches to a mail) | `<model>/<name>` | `format`, `as`, `via: notify_email` for a mailed PDF (as `record.print`) |
 | Run a report | `access.report` | `GET /aggregate/{model}` (totals and groups, the report view); `GET /dashboards/{name}` and MCP `rangka_dashboard` when a widget reads a sensitive model | `<model>`, or `dashboard/<name>` | `fn`, `group`; for a dashboard `models`, `period` |
@@ -175,6 +175,11 @@ and REST reference describe the key, the entries and the routes.
   copy; a file does.
 - **No MCP tool for the log.** There is none for `/system/audit` either, and an MCP client is a token or the assistant;
   an owner's token reads the REST route.
+- **A list's totals are a report.** The list view asks `/aggregate` for its totals row, so opening a sensitive list
+  leaves `access.list` and `access.report` (each once per 5 minutes): the totals are figures someone saw.
+- **A device's copy is a list read by the device** (`actor` `device:<id>`, `actor_kind` `device`, `what: device`),
+  written once per copy (the first page) and collapsed like any list: a counter that keeps a sensitive customer list
+  offline shows up, without a row per page or per pull.
 - **Dates are the organisation's**, so "10 Des" on the screen is the business day the owner means, as on every other
   date filter.
 
@@ -219,6 +224,8 @@ and REST reference describe the key, the entries and the routes.
   - `TestAuditRouteGuardsAndFilters`: a manager and the assistant get 403; an owner's API token 200; actor, model,
     kind (several, prefixes), from/to in the org zone, paging with `next`; 400 for a bad date, `from` after `to`, too
     many kinds; `/system/audit` hides `access.*` and `audit.*` from the manager but not from the owner.
+  - `TestSensitiveDeviceCopyIsLogged`: a paired device's copy of a model marked sensitive by an overlay is one
+    `access.list` by `device:<id>` with `via: device` and the device's code.
   - `TestAccessLogFailsClosed`: with the insert made to fail, a sensitive read answers 500 `audit_failed` and a
     non-sensitive read still answers.
 - **Web app:** `web/app/test/audit.test.js` (action words, filter query, targets and links, channel words, the route,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -367,6 +368,11 @@ func (s *Server) resetMemberTwoFactor(w http.ResponseWriter, r *http.Request, c 
 	}
 	had, err := auth.ResetTwoFactor(ctx, s.DB, id)
 	if err != nil {
+		fail(w, err)
+		return
+	}
+	// every organisation's devices of the account go with its sessions, also those of personal tokens (contract 0098)
+	if err := store.DeletePushForUser(pg.WithOrg(ctx, ""), s.DB, id, c.actor.ID, "verifikasi dua langkah direset: perangkat push dihapus"); err != nil {
 		fail(w, err)
 		return
 	}

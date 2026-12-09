@@ -1045,6 +1045,10 @@ func (s *Service) ChangePassword(ctx context.Context, u *User, current, next, ip
 	if err := ForgetKnownBrowsers(ctx, tx, u.ID); err != nil {
 		return err
 	}
+	// a new password ends the devices of every other credential too, also those of personal tokens (contract 0098)
+	if err := store.DeletePushForUserExcept(ctx, tx, u.ID, HashToken(keep), u.Email, "kata sandi diganti: perangkat push lain dihapus"); err != nil {
+		return err
+	}
 	if err := store.Audit(ctx, tx, u.Org, u.Email, "auth.password_changed", "user/"+u.Email, "password changed; other sessions ended", nil); err != nil {
 		return err
 	}

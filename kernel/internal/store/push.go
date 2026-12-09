@@ -310,7 +310,13 @@ func CheckPushEndpoint(ctx context.Context, db *pg.Pool, in PushCheckIn) (PushCh
 // audits push.unsubscribed in each organisation that had some, with actor and why (re-review 2 R6). Without an org
 // in the context, every organisation's; under row-level security only those of the org the context is set to.
 func DeletePushForUser(ctx context.Context, q pg.Querier, user int64, actor, why string) error {
-	res, err := q.Query(ctx, "delete from rk_push_subscriptions where user_id = $1 returning org_id", user)
+	return DeletePushForUserExcept(ctx, q, user, "", actor, why)
+}
+
+// DeletePushForUserExcept is DeletePushForUser that keeps the devices registered by one session (the session that
+// changed the password and stays signed in); keepSession "" keeps none.
+func DeletePushForUserExcept(ctx context.Context, q pg.Querier, user int64, keepSession, actor, why string) error {
+	res, err := q.Query(ctx, "delete from rk_push_subscriptions where user_id = $1 and ($2 = '' or session_id is distinct from $2) returning org_id", user, keepSession)
 	if err != nil {
 		return err
 	}

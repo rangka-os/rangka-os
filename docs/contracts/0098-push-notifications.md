@@ -93,9 +93,12 @@ create table if not exists rk_push_subscriptions (
   outlet or membership change revokes them, so it removes the person's devices too: they turn push on again. A new
   password removes the person's devices in every organisation: `rangka user add --reset-password` (which leaves
   the sessions and tokens themselves alone) and a password set with a sign-in link (which sets only the first
-  password of an account no other organisation holds, so there is rarely a device to remove). Either one audits
-  `push.unsubscribed` (target `push/password`, data `{removed, user}`) in each organisation that had devices;
-  the actor is `system` for the CLI and the person for the link.
+  password of an account no other organisation holds, so there is rarely a device to remove). A password change
+  (0099 §6) removes them too, except the device of the session that made the change, which stays signed in. A
+  two-factor reset (0100 §7, by an owner or `rangka user`) removes every device of the account, those of personal
+  tokens included. Each of these audits `push.unsubscribed` (target `push/password`, data `{removed, user}`) in
+  each organisation that had devices; the actor is `system` for the CLI, the owner for a reset and the person for
+  the link and the change.
 - **Grace after expiry.** A session lasts a fixed `auth.session_ttl` (24 hours by default), so a device keeps
   receiving for a while after its credential expires: a Web Push subscription for 3 days, an FCM device for 7.
   Past that it gets nothing (and no job is queued for it). The web app re-attaches its subscription to the

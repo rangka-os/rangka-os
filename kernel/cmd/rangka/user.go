@@ -388,6 +388,9 @@ func runUserSecurity(ctx context.Context, pool *pg.Pool, ua *userArgs) error {
 	if err != nil {
 		return err
 	}
+	if err := store.DeletePushForUser(ctx, pool, id, "system", "verifikasi dua langkah direset (rangka user): perangkat push dihapus"); err != nil {
+		return err
+	}
 	code, err := auth.IssueEnrolCode(ctx, pool, id, "cli", time.Now())
 	if err != nil {
 		return err

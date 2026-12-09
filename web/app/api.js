@@ -340,7 +340,8 @@
     /* ----- records */
     api.list = function (model, o) {
       o = o || {};
-      return json("GET", rec(model) + qs([["q", o.q], ["filter", o.filter], ["sort", o.sort], ["limit", o.limit], ["offset", o.offset], ["children", o.children ? 1 : null]]));
+      return json("GET", rec(model) + qs([["q", o.q], ["filter", o.filter], ["sort", o.sort], ["limit", o.limit], ["offset", o.offset], ["children", o.children ? 1 : null],
+        ["assigned_to", o.assignedTo]]));
     };
     api.get = function (model, name) { return json("GET", rec(model, name)); };
     /** Write options (contract 0030 §6, §7): {key} sends Idempotency-Key (a retry with the same key never writes twice);
@@ -404,7 +405,7 @@
       o = o || {};
       if (previewing) return Promise.resolve(null);
       var fns = o.fns && o.fns.length ? o.fns : ["count"];
-      return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")]]));
+      return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")], ["assigned_to", o.assignedTo]]));
     };
     /** GET /api/v1/screens/{name} (contract 0030) → {name, screen, set}: set: evaluated for the caller now. */
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };
@@ -538,6 +539,17 @@
     api.editComment = function (model, name, id, body) { return json("PATCH", wrec(model, name) + "/comments/" + enc(id), { body: body }); };
     api.removeComment = function (model, name, id) { return json("DELETE", wrec(model, name) + "/comments/" + enc(id)); };
     api.mentionable = function (model, name, q) { return json("GET", wrec(model, name) + "/comments/mentionable" + qs([["q", q]])); };
+
+    /* ----- assignments and Tugas saya (contract 0113) */
+    api.assignments = function (model, name) { return json("GET", wrec(model, name) + "/assignments"); };
+    /** {assignees: [id], due_on, note} → {data: [assignment], created} */
+    api.assign = function (model, name, body) { return json("POST", wrec(model, name) + "/assignments", body); };
+    api.editAssignment = function (model, name, id, patch) { return json("PATCH", wrec(model, name) + "/assignments/" + enc(id), patch); };
+    api.assignmentDone = function (model, name, id) { return json("POST", wrec(model, name) + "/assignments/" + enc(id) + "/done", {}); };
+    api.assignmentCancel = function (model, name, id) { return json("POST", wrec(model, name) + "/assignments/" + enc(id) + "/cancel", {}); };
+    api.assignable = function (model, name, q) { return json("GET", wrec(model, name) + "/assignments/assignable" + qs([["q", q]])); };
+    /** GET /api/v1/assignments {state: open|closed, limit, offset} → {data, next, open, overdue}: the caller's own */
+    api.myTasks = function (o) { o = o || {}; return json("GET", "/api/v1/assignments" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
 
     /* ----- imports */
     api.importUpload = function (name, file, o) {
@@ -721,6 +733,7 @@
         imports: Object.keys(meta.imports || {}).length > 0,
         processes: false,
         catalogue: false,
+        tasks: false, // Tugas saya (contract 0113): on when GET /api/v1/assignments answers
         // Sampah (contract 0104 §10): a kernel that keeps a bin says so per model in /meta
         trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; })
       };
@@ -734,6 +747,10 @@
       }).then(function () {
         // catalogue: the "Modul dan sambungan" entry shows only when the route answers 200 (403 and 404 hide it)
         return Promise.resolve().then(function () { return api.catalogue(); }).then(function () { f.catalogue = true; }, function () { f.catalogue = false; });
+      }).then(function () {
+        // Tugas saya: an older kernel answers 404 and the entry, the form's Tugas and the list toggle stay off
+        return Promise.resolve().then(function () { return api.myTasks({ limit: 1 }); }).then(function (r) { f.tasks = true; f.taskCount = (r && r.open) || 0; },
+          function (e) { f.tasks = !isMissingRoute(e); });
       }).then(function () {
         f.attachments = attachmentsOK;
         return f;

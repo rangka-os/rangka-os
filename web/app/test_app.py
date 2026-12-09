@@ -3469,6 +3469,73 @@ def test_record_comments(page, ctx):
     assert not [x for x in rep_inbox["data"] if x["kind"] == "kernel.comment.mentioned"], rep_inbox
 
 
+def test_assign_and_tugas_saya(page, ctx):
+    """Contract 0113 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 the owner opens Tugas,
+    picks the manager from the people who may read the deal (the sales rep is left out), sets a due date and a note and
+    assigns; the manager sees it under "Ditugaskan ke saya" on the deal list and in Tugas saya (#/tugas), marks it done
+    there and it leaves the inbox; the record keeps it under the closed ones. Nothing scrolls sideways."""
+    h = owner_http(ctx)
+    open_route(page, ctx, "#/r/deal/DEAL-00011")
+    wait_form(page, "Simpan")
+    sec = panel_section(page, "Tugas")
+    sec.locator(".ap-tasks").wait_for(timeout=10000)
+    sec.get_by_text("Belum ada tugas terbuka", exact=False).wait_for(timeout=10000)
+    sec.get_by_role("button", name="Tugaskan").click()
+    who = sec.get_by_label("Cari orang", exact=True)
+    who.fill("Man")
+    found = sec.locator(".ap-task-found")
+    found.get_by_role("button", name="Manajer Contoh").wait_for(timeout=10000)
+    who.fill("Sales")
+    found.get_by_text("Tidak ada orang dengan akses", exact=False).wait_for(timeout=10000)
+    who.fill("Man")
+    found.get_by_role("button", name="Manajer Contoh").click()
+    sec.locator(".ap-task-picked", has_text="Manajer Contoh").wait_for(timeout=5000)
+    due = page.evaluate("() => { const d = new Date(Date.now() + 2 * 86400000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }")
+    sec.get_by_label("Tenggat", exact=True).fill(due)
+    sec.get_by_label("Catatan", exact=True).fill("Cek harga <b>sebelum</b> kirim")
+    shot(page, ctx, "tasks-form")
+    sec.locator(".ap-task-form").get_by_role("button", name="Tugaskan").click()
+    item = sec.locator(".ap-task", has_text="Manajer Contoh")
+    item.wait_for(timeout=10000)
+    assert item.locator(".ap-task-note").inner_text() == "Cek harga <b>sebelum</b> kirim", "the note is text, never markup"
+    assert item.locator("b", has_text="sebelum").count() == 0
+    _, got = h.call("GET", "/api/v1/r/deal/DEAL-00011/assignments")
+    open_ = [a for a in got["data"] if a["state"] == "open"]
+    assert len(open_) == 1 and open_[0]["due_on"] == due and open_[0]["assignee"]["name"] == "Manajer Contoh", got
+    if ctx.args.width < 600:
+        for b in sec.locator(".ap-task-acts .rk-btn").all():
+            bb = b.bounding_box()
+            assert bb and bb["height"] >= 40, f"button height {bb}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+
+    # the manager: the list filter, then Tugas saya
+    page.context.clear_cookies()
+    open_route(page, ctx, "#/r/deal", who=MANAGER)
+    toggle = main_area(page).get_by_role("button", name="Ditugaskan ke saya")
+    toggle.wait_for(timeout=10000)
+    toggle.click()
+    page.wait_for_function("() => document.querySelector('[aria-pressed=\"true\"].ap-list-mine')", timeout=5000)
+    main_area(page).locator(".ap-headcount", has_text=re.compile(r"^1 data$")).wait_for(timeout=10000)  # DEAL-00011 alone
+    toggle.click()  # off again: the preference is kept per list
+    page.evaluate("() => { location.hash = '#/tugas'; }")
+    inbox = main_area(page).locator(".ap-task-inbox")
+    row = inbox.locator(".ap-task", has=page.locator('a[href="#/r/deal/DEAL-00011"]'))
+    row.wait_for(timeout=10000)
+    assert "Cek harga" in row.inner_text(), row.inner_text()
+    shot(page, ctx, "tugas-saya")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+    row.get_by_role("button", name=re.compile("^Tandai selesai")).click()
+    main_area(page).get_by_text("Tidak ada tugas terbuka").wait_for(timeout=10000)
+    assert inbox.count() == 0 or inbox.locator(".ap-task").count() == 0, "the task left the inbox"
+    _, mine = Http(ctx.base).login(*MANAGER).call("GET", "/api/v1/assignments")
+    assert mine["open"] == 0 and mine["data"] == [], mine
+    main_area(page).get_by_role("tab", name="Selesai").click()
+    main_area(page).locator(".ap-task-inbox a[href=\"#/r/deal/DEAL-00011\"]").wait_for(timeout=10000)
+    # the manager was told about it
+    _, notices = Http(ctx.base).login(*MANAGER).call("GET", "/api/v1/notices")
+    assert any(x["kind"] == "kernel.assignment.assigned" and x["title"].endswith("menugaskanmu di DEAL-00011") for x in notices["data"]), notices
+
+
 def write_csv(ctx, tmp, filename, rows):
     text = csv_text(rows)
     register_csv(ctx, filename, text)

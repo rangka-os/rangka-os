@@ -70,6 +70,7 @@
     "trash.js",
     "timeline.js",
     "comments.js",
+    "assignments.js",
     "import.js",
     "../canvas/canvas.js",
     "process.js",

@@ -19,7 +19,7 @@
  * kept in React state survive; nothing is retried (the user presses the button again).
  *
  * Exposes on window.RangkaApp: route, navigate(hash), toast(tone, title, body), Ctx (React context with
- * {api, meta, eng, me, features, cache, reloadMeta, patchMeta, refreshApprovals, route, navigate, toast}), and the pure helpers
+ * {api, meta, eng, me, features, cache, reloadMeta, patchMeta, refreshApprovals, refreshTasks, route, navigate, toast}), and the pure helpers
  * parseRoute, homeHash, navGroups, sideNav, navFromLayout, navId, orgByLabel, hashQuery, withHashQuery, shellKind, densityOf,
  * commandGroups, L (unit-tested in test/shell.test.js).
  */
@@ -64,6 +64,7 @@
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
+    if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
     if (parts[0] === "w" && parts.length === 2) { // #/w/<screen>?stop=<model>/<name>&doc=<name> (contract 0030 §3)
@@ -318,6 +319,8 @@
    *  entry for a single import, else a group of the imports by label) and Sampah (contract 0104). */
   function featureNav(meta, features, counts) {
     var more = [], imports = null;
+    // Tugas saya (contract 0113 §8): the person's open assignments as its badge
+    if (features.tasks) more.push({ id: "tugas", label: "Tugas saya", icon: "list", count: counts.tasks > 0 ? counts.tasks : undefined });
     if (features.approvals) more.push({ id: "approvals", label: "Persetujuan", icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
     if (features.processes) more.push({ id: "proses", label: "Proses bisnis", icon: "time" });
     if (features.catalogue) more.push({ id: "pengaturan/katalog", label: "Modul dan sambungan", icon: "apps" });
@@ -344,8 +347,10 @@
   function navGroups(meta, features, counts) {
     meta = meta || {};
     var groups = withWork(meta, navFromLayout(meta) || appGroups(meta)), f = featureNav(meta, features || {}, counts || {});
-    // riset desain K-A1: Persetujuan is what the owner decides, so it sits in the first group, not under Lainnya
-    var approvals = f.more.filter(function (x) { return x.id === "approvals"; }), rest = f.more.filter(function (x) { return x.id !== "approvals"; });
+    // riset desain K-A1: Persetujuan is what the owner decides, so it sits in the first group, not under Lainnya; Tugas
+    // saya (contract 0113) is the person's own work and sits there too
+    var first = { approvals: 1, tugas: 1 };
+    var approvals = f.more.filter(function (x) { return first[x.id]; }), rest = f.more.filter(function (x) { return !first[x.id]; });
     if (approvals.length) {
       if (groups.length) groups[0] = { label: groups[0].label, items: groups[0].items.concat(approvals) };
       else groups.push({ label: null, items: approvals });
@@ -537,6 +542,7 @@
       case "processes": case "process": return "proses";
       case "import": return "import/" + route.import;
       case "trash": return "sampah";
+      case "tasks": return "tugas";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
@@ -866,7 +872,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -879,6 +885,7 @@
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
     if (route.kind === "trash") return !!(features && features.trash);
+    if (route.kind === "tasks") return !!(features && features.tasks);
     // the catalogue and Tim pages answer "no access" themselves
     return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
   }
@@ -1048,6 +1055,7 @@
     var fs = useState(boot.features), features = fs[0], setFeatures = fs[1];
     var cr = useState(0), setCacheRev = cr[1];
     var acs = useState(0), approvalCount = acs[0], setApprovalCount = acs[1];
+    var tcs = useState(0), taskCount = tcs[0], setTaskCount = tcs[1]; // Tugas saya's open count (contract 0113 §8)
     // the welcome tour's state for this person ("seen", "skipped", null): Beranda offers it again while skipped
     var kns = useState(null), kenalan = kns[0], setKenalan = kns[1];
     // the notifications of the top bar (contract 0066 §4.1): the person's inbox, live over SSE
@@ -1142,6 +1150,7 @@
         // Keep roles and org fresh; with an expired session this is the call that opens the sign-in dialog.
         api.me().then(setMe, function () {});
         refreshApprovals();
+        refreshTasks();
         loadOnboarding();
         tourForRoute(r);
       }
@@ -1246,7 +1255,7 @@
      *  member's own work, from the sidebar as drawn (the work shell: its bottom bar or rail). */
     function kenalanDef() {
       var ws = workShell(meta) && !ubahOn && !previewCs;
-      var groups = ws ? [{ label: "Kerja", items: workItems(meta).slice(0, 5) }] : sideNav(meta, features, { approvals: approvalCount }, obPrev.current).groups;
+      var groups = ws ? [{ label: "Kerja", items: workItems(meta).slice(0, 5) }] : sideNav(meta, features, { approvals: approvalCount, tasks: taskCount }, obPrev.current).groups;
       return { id: "kenalan", eyebrow: "Kenalan", steps: RA.kenalanSteps({ company: companyName, mulai: !!(RA.mulaiEntry && RA.mulaiEntry(obPrev.current)),
         meta: meta, groups: groups, raka: !ws && !!(meta.features && meta.features.ai === true && RA.AssistantRoot && aiKey),
         approvals: !!(features && features.approvals),
@@ -1300,6 +1309,15 @@
       }, function () {});
     }
     useEffect(refreshApprovals, [features, me && me.org]);
+
+    /** Recount the person's open assignments (the Tugas saya badge). Quiet on failure. */
+    var taskSeq = useRef(0);
+    function refreshTasks() {
+      if (!featRef.current || !featRef.current.tasks) { setTaskCount(0); return; }
+      var seq = ++taskSeq.current;
+      api.myTasks({ limit: 1 }).then(function (r) { if (seq === taskSeq.current) setTaskCount((r && r.open) || 0); }, function () {});
+    }
+    useEffect(refreshTasks, [features, me && me.org]);
 
     // the work shell's queue badges (contract 0048 §7): the first column's count of each queue screen in the bar,
     // fetched every 60 seconds while the tab is visible and online; quiet on failure (the badge keeps its last count)
@@ -1464,7 +1482,7 @@
     var current = orgs.filter(function (o) { return o.id === me.org; })[0];
     var companyName = me.orgName || (current ? current.name || current.id : name);
     var ctx = { api: api, meta: meta, eng: eng, me: me, features: features, cache: cacheRef.current, reloadMeta: reloadMeta, patchMeta: patchMeta,
-      refreshApprovals: refreshApprovals, route: route, navigate: RA.navigate, toast: toast, readOnly: !!previewCs || offline, offline: offline,
+      refreshApprovals: refreshApprovals, refreshTasks: refreshTasks, route: route, navigate: RA.navigate, toast: toast, readOnly: !!previewCs || offline, offline: offline,
       // a change set built elsewhere (the catalogue's Pasang / Lepas) opens in the same card as Ubah's
       showChangeSet: function (cs) { RA.postChangeset("created", cs); setCard({ cs: cs }); },
       // an existing change set (Persetujuan › Perubahan sistem) opens in the same card, without telling a framing page it was created
@@ -1607,7 +1625,7 @@
       return items;
     }
 
-    var sideNavItems = sideNav(meta, features, { approvals: approvalCount }, ob);
+    var sideNavItems = sideNav(meta, features, { approvals: approvalCount, tasks: taskCount }, ob);
     // the phone's "Setujui" tab: only for a person who may decide a request (mulai.js canApprove; true when not loaded)
     var approver = RA.canApprove ? RA.canApprove(meta, features, approvalCount) : true;
     // the welcome tour: once per person, on the desk, after Mulai di sini has answered (it names that entry). The
@@ -1625,7 +1643,7 @@
     var narrow = !drawerNav && (rail ? !railOpen : collapsed), floating = rail && railOpen;
     var side;
     if (ubahOn) {
-      side = h(UbahSidebar, { meta: meta, features: features, counts: { approvals: approvalCount }, current: navId(route), route: route, u: uctx, name: name,
+      side = h(UbahSidebar, { meta: meta, features: features, counts: { approvals: approvalCount, tasks: taskCount }, current: navId(route), route: route, u: uctx, name: name,
         switcher: kind === "side-only" ? switcher : null,
         footer: sideFooter(false, null),
         onNavigate: function (id) { RA.navigate("#/" + id); setNavOpen(false); } });
@@ -1633,7 +1651,7 @@
       // the top bar already names the business; the sidebar is the open app (openApp above)
       side = h(R.Sidebar, {
         app: openApp ? { name: L(openApp.title) || openApp.name, icon: appIcon(openApp), color: "var(--primary)" } : null,
-        groups: navGroups(openApp ? Object.assign({}, meta, { apps: [openApp] }) : meta, features, { approvals: approvalCount }), current: navId(route), onNavigate: onNavigate,
+        groups: navGroups(openApp ? Object.assign({}, meta, { apps: [openApp] }) : meta, features, { approvals: approvalCount, tasks: taskCount }), current: navId(route), onNavigate: onNavigate,
         collapsed: rail && !railOpen, float: floating, onToggleCollapse: rail ? toggleCollapsed : undefined,
         footer: sideFooter(rail && !railOpen, null)
       });
@@ -1647,7 +1665,7 @@
       });
     }
 
-    var topNav = kind === "top-nav" ? topNavItems(navGroups(openApp ? Object.assign({}, meta, { apps: [openApp] }) : meta, features, { approvals: approvalCount }), navId(route), 6, navTop(meta)) : null;
+    var topNav = kind === "top-nav" ? topNavItems(navGroups(openApp ? Object.assign({}, meta, { apps: [openApp] }) : meta, features, { approvals: approvalCount, tasks: taskCount }), navId(route), 6, navTop(meta)) : null;
     var top = kind !== "top-nav" ? null : h(R.TopNav, {
       product: { name: name, icon: "store", color: "var(--brand)" }, items: topNav.items, current: topNav.current, onNavigate: onNavigate,
       createLabel: false, theme: theme,
@@ -1714,7 +1732,7 @@
 
     // contract 0030 §3: staff whose roles are all desk: false work in the work shell, no sidebar
     if (workShell(meta) && !ubahOn && !previewCs) {
-      var wb = workBar(meta, features, { approvals: approvalCount }), here = navId(route);
+      var wb = workBar(meta, features, { approvals: approvalCount, tasks: taskCount }), here = navId(route);
       var moreHere = wb.more.some(function (it) { return it.id === here; });
       var work = h("div", { className: "rk-shell ap-shell ap-workshell" },
         h("header", { className: "ap-whead" },

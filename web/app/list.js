@@ -218,14 +218,15 @@
       columns: cols.length ? cols : listColumns(mm).map(colName),
       group: groupFields(meta, model).indexOf(saved.group) >= 0 ? saved.group : null,
       board: boardFields(meta, model).indexOf(saved.board) >= 0 ? saved.board : null,
-      saved: typeof saved.saved === "string" ? saved.saved : null // the picked saved view; "" = Semua data (views.js)
+      saved: typeof saved.saved === "string" ? saved.saved : null, // the picked saved view; "" = Semua data (views.js)
+      mine: saved.mine === true // "Ditugaskan ke saya" (contract 0113 §8)
     };
   }
 
   function saveListPrefs(storage, org, model, prefs) {
     try {
       if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
-        saved: typeof prefs.saved === "string" ? prefs.saved : null }));
+        saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true }));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -714,6 +715,9 @@
     var vbs = useState(null), vbase = vbs[0], setVbase = vbs[1];
     // a list opened from Terkait (contract 0106 §9) keeps the route's filter under the quick filters and the view
     var filter = andFilter(andFilter(vbase ? vbase.extra : "", buildFilter(fval, filters)), p.routeFilter || "");
+    // "Ditugaskan ke saya" (contract 0113 §8): assigned_to=me, kept with the list's preferences
+    var mine = !!(prefs.mine && ctx.features && ctx.features.tasks);
+    var assignedTo = mine ? "me" : undefined;
     var board = view === "kanban";
 
     function setPrefs(patch) {
@@ -782,7 +786,7 @@
       setSelected({});
       if (view === "group") { setLoading(false); return; }
       setLoading(true);
-      ctx.api.list(m, { q: dq || undefined, filter: filter || undefined, sort: board ? undefined : sortParam(sort),
+      ctx.api.list(m, { q: dq || undefined, filter: filter || undefined, sort: board ? undefined : sortParam(sort), assignedTo: assignedTo,
         limit: board ? BOARD_LIMIT : PAGE_SIZE, offset: board ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
         if (mine !== seq.current) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
@@ -795,11 +799,11 @@
         setLoading(false);
       });
       // refetch for another org, or once the user has signed in again after this list was refused with 401
-    }, [m, dq, filter, sortParam(sort), page, view, reload, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
+    }, [m, dq, filter, sortParam(sort), page, view, reload, mine, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
 
     // totals over every matching row: the report's footer and the group-by headers (none in preview)
     var sums = view === "group" || view === "report" ? sumFields(ctx.meta, m, columns) : [];
-    var aggKey = view === "group" || view === "report" ? [view, dq, filter, view === "group" ? gfield : "", sums.join(","), reload].join("|") : "";
+    var aggKey = view === "group" || view === "report" ? [view, dq, filter, view === "group" ? gfield : "", sums.join(","), reload, mine].join("|") : "";
     useEffect(function () {
       var mine = ++aseq.current;
       setAgg(null);
@@ -807,7 +811,7 @@
       setOpened({});
       gseq.current = {};
       if (!aggKey) return;
-      ctx.api.aggregate(m, { q: dq || undefined, filter: filter || undefined, group: view === "group" ? gfield : undefined,
+      ctx.api.aggregate(m, { q: dq || undefined, filter: filter || undefined, group: view === "group" ? gfield : undefined, assignedTo: assignedTo,
         fns: ["count"].concat(sums.map(function (f) { return "sum:" + f; })) }).then(function (r) {
         if (mine === aseq.current) setAgg(r);
       }, function (e) {
@@ -822,7 +826,8 @@
       var k = JSON.stringify(key), mine = (gseq.current[k] || 0) + 1;
       gseq.current[k] = mine;
       setOpened(function (cur) { var n = Object.assign({}, cur); n[k] = Object.assign({ rows: [], total: 0 }, cur[k], { loading: true, error: null }); return n; });
-      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, groupFilter(gfield, key, (ctx.eng.field(m, gfield) || {}).type)), sort: groupSort, limit: PAGE_SIZE, offset: offset }).then(function (r) {
+      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, groupFilter(gfield, key, (ctx.eng.field(m, gfield) || {}).type)), sort: groupSort, assignedTo: assignedTo,
+        limit: PAGE_SIZE, offset: offset }).then(function (r) {
         if (gseq.current[k] !== mine) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
         setOpened(function (cur) {
@@ -852,7 +857,7 @@
     function create() { ctx.navigate("#/r/" + m + "/new"); }
     function onFilter(v) { setFval(v); setPage(1); }
     function setSortTo(s) { setPrefs({ sort: sortParam(s) || null }); setPage(1); }
-    var filtered = !!(dq || filter);
+    var filtered = !!(dq || filter || mine);
     var newBtn = canCreate ? h(R.Button, { key: "n", variant: "primary", icon: "add", className: "ap-create", onClick: create }, "Buat " + lower(label)) : null;
     var chips = u.on && view === "list" ? h(ColumnChips, { ctx: ctx, model: m, columns: listColumns(mm), u: u }) : null;
 
@@ -894,6 +899,8 @@
     var search = h("label", { key: "q", className: "rk-search ap-head-search" }, h(R.Icon, { name: "search" }),
       h("input", { placeholder: "Cari " + lower(label) + "…", value: query, onChange: function (e) { setQuery(e.target.value); }, "aria-label": "Cari" }));
     var tools = h("div", { className: "ap-list-tools" },
+      ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
+        "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, "Ditugaskan ke saya") : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       board ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),

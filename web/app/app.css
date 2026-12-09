@@ -1688,6 +1688,42 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-cm-input { font-size: 16px; } /* no zoom on focus in mobile Safari */
 }
 
+/* Tugas on the form and Tugas saya (assignments.js, contract 0113 §8) */
+.ap-tasks { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ap-task { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.ap-task > .rk-av { flex: none; }
+.ap-task-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ap-task-main > b { font-weight: 600; color: var(--ink); }
+.ap-task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 13px; line-height: 18px; }
+.ap-task-late { color: var(--bad); font-weight: 600; }
+.ap-task-note { margin: 2px 0 0; color: var(--ink-2); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-task-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ap-task-new { align-self: flex-start; }
+.ap-task-closed { display: flex; flex-direction: column; gap: 8px; }
+.ap-task-closed .ap-task-list { opacity: .8; }
+.ap-task-form { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.ap-task-picked { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-task-picked li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: var(--r-pill); background: var(--selected); color: var(--selected-ink); font-size: 13px; }
+.ap-task-unpick { border: 0; background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; min-width: 28px; min-height: 28px; border-radius: var(--r-pill); cursor: pointer; }
+.ap-task-unpick:focus-visible, .ap-task-person:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.ap-task-found { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
+.ap-task-found > li.ap-muted { padding: 4px 8px; font-size: 13px; }
+.ap-task-person { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--r-md); background: none;
+  color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ap-task-person:hover, .ap-task-person.on { background: var(--selected); color: var(--selected-ink); }
+.ap-task-person:disabled { opacity: .5; cursor: default; }
+.ap-task-person > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ap-task-rec { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ap-task-rec a { font-weight: 600; color: var(--link); overflow-wrap: anywhere; }
+.ap-task-rec .ap-muted { font-size: 13px; }
+.ap-tasks-page { display: flex; flex-direction: column; gap: 16px; }
+.ap-task-inbox > .ap-task { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.ap-task-inbox > .ap-task.is-overdue { border-color: var(--bad); }
+@media (max-width: 600px) {
+  .ap-task-acts .rk-btn, .ap-task-new, .ap-task-closed > .rk-btn, .ap-list-mine { min-height: 40px; }
+}
+
 /* Linimasa: the record's timeline on the form (timeline.js, contract 0105 §7) */
 .ap-tl { padding: 4px 0 16px; min-width: 0; }
 .ap-tl-list { list-style: none; margin: 0; padding: 0; position: relative; }

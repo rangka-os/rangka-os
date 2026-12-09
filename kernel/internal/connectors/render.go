@@ -433,6 +433,8 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	if g := meta.AsMap(req["graphql"]); g != nil {
 		// GraphQL (contract 0093 §4): the query as written, the variables rendered like a JSON body
 		out.Body = graphqlBody(g, render)
+		// a JSON body for 0083's encoder (contract 0093 §8): request.body and request.encoding are not allowed here
+		body = pendingBody{enc: encJSON, rendered: out.Body, present: true}
 		setDefault(out.Headers, "Accept", "application/graphql-response+json, application/json")
 	}
 	if sp := meta.AsMap(req["soap"]); sp != nil {
@@ -447,7 +449,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 				field, isAuth = strings.CutPrefix(m[1], "auth.")
 			}
 			if !isAuth || !sec[field] {
-				return nil, fmt.Errorf("%w: soap.security.password of %s.%s must be {auth.<secret field>}", errSOAPBody, connector, action)
+				return nil, fmt.Errorf("%w: soap.security.password of %s.%s must be {auth.<secret field>}", ErrRequestBody, connector, action)
 			}
 			val, have, err := r.authValue(ctx, org, connector, field)
 			if err != nil {

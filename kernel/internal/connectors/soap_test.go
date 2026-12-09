@@ -69,7 +69,7 @@ func TestBuildSOAP12AndRefusals(t *testing.T) {
 	}
 	vals := map[string]any{"input.list": []any{"a"}, "input.act": `x"y`}
 	for i, spec := range bad {
-		if _, err := buildSOAP(spec, lookupOf(vals), nil); !errors.Is(err, errSOAPBody) {
+		if _, err := buildSOAP(spec, lookupOf(vals), nil); !errors.Is(err, ErrRequestBody) {
 			t.Errorf("case %d: want request_body, got %v", i, err)
 		}
 	}

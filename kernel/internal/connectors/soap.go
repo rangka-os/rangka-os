@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
-	"encoding/xml"
-	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -18,10 +16,6 @@ import (
 // SOAP (contract 0093 §3): request.soap builds the envelope around an XML body template, sets SOAPAction or the SOAP
 // 1.2 action parameter, and may add a WS-Security UsernameToken whose password the kernel puts in, never a template.
 // The answer is read as an envelope; a Fault fails the call.
-
-// errSOAPBody is a SOAP request the kernel will not send (contract 0093 §3). It reports request_body, as 0083's
-// ErrRequestBody does: when both branches have merged, ErrRequestBody replaces it (contract 0093 §8).
-var errSOAPBody = errors.New("request_body")
 
 const (
 	soap11NS      = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -41,13 +35,6 @@ var (
 
 var nsPrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 
-// xmlEscape escapes a placeholder value for XML text or an attribute (0083 §5; the same escaper as 0083's xmlText).
-func xmlEscape(s string) string {
-	var b strings.Builder
-	xml.EscapeText(&b, []byte(s))
-	return strings.ReplaceAll(strings.ReplaceAll(b.String(), `"`, "&#34;"), `'`, "&#39;")
-}
-
 // fillXML fills an XML text template: every value is XML-escaped, a placeholder without a value is empty text, a map
 // or a list is refused (text has no shape for it).
 func fillXML(tmpl string, lookup func(name string, inURL, inQuery bool) (any, bool)) (string, error) {
@@ -60,11 +47,11 @@ func fillXML(tmpl string, lookup func(name string, inURL, inQuery bool) (any, bo
 		switch v.(type) {
 		case map[string]any, []any:
 			if bad == nil {
-				bad = fmt.Errorf("%w: %s is a map or a list, not text", errSOAPBody, s)
+				bad = fmt.Errorf("%w: %s is a map or a list, not text", ErrRequestBody, s)
 			}
 			return ""
 		}
-		return xmlEscape(scalarText(v))
+		return xmlText(scalarText(v))
 	})
 	return out, bad
 }
@@ -91,7 +78,7 @@ func buildSOAP(spec map[string]any, lookup func(name string, inURL, inQuery bool
 	case "1.2":
 		ns, mediaType = soap12NS, "application/soap+xml"
 	default:
-		return nil, fmt.Errorf("%w: soap version %q (use 1.1 or 1.2)", errSOAPBody, version)
+		return nil, fmt.Errorf("%w: soap version %q (use 1.1 or 1.2)", ErrRequestBody, version)
 	}
 	action := ""
 	if a, ok := spec["action"].(string); ok {
@@ -101,7 +88,7 @@ func buildSOAP(spec map[string]any, lookup func(name string, inURL, inQuery bool
 		}
 	}
 	if strings.ContainsAny(action, "\"\r\n") {
-		return nil, fmt.Errorf("%w: soap action holds a quote or a line break", errSOAPBody)
+		return nil, fmt.Errorf("%w: soap action holds a quote or a line break", ErrRequestBody)
 	}
 	body, err := fillXML(meta.Str(spec, "body"), lookup)
 	if err != nil {
@@ -123,9 +110,9 @@ func buildSOAP(spec map[string]any, lookup func(name string, inURL, inQuery bool
 	for _, k := range keys {
 		low := strings.ToLower(k)
 		if !nsPrefix.MatchString(k) || k == "soap" || k == "wsse" || k == "wsu" || strings.HasPrefix(low, "xml") {
-			return nil, fmt.Errorf("%w: namespace prefix %q is reserved or malformed", errSOAPBody, k)
+			return nil, fmt.Errorf("%w: namespace prefix %q is reserved or malformed", ErrRequestBody, k)
 		}
-		b.WriteString(` xmlns:` + k + `="` + xmlEscape(fmt.Sprint(nss[k])) + `"`)
+		b.WriteString(` xmlns:` + k + `="` + xmlText(fmt.Sprint(nss[k])) + `"`)
 	}
 	b.WriteString(`>`)
 	sec := ""
@@ -138,7 +125,7 @@ func buildSOAP(spec map[string]any, lookup func(name string, inURL, inQuery bool
 	b.WriteString(`<soap:Body>` + body + `</soap:Body></soap:Envelope>`)
 	out := &soapRequest{body: []byte(b.String()), accept: mediaType}
 	if _, err := readXMLTree(out.body); err != nil {
-		return nil, fmt.Errorf("%w: the soap body or header is not well-formed XML: %v", errSOAPBody, strings.TrimPrefix(err.Error(), "response_xml: "))
+		return nil, fmt.Errorf("%w: the soap body or header is not well-formed XML: %v", ErrRequestBody, strings.TrimPrefix(err.Error(), "response_xml: "))
 	}
 	if version == "1.2" {
 		out.contentType = mediaType + `; charset=utf-8`
@@ -156,7 +143,7 @@ func buildSOAP(spec map[string]any, lookup func(name string, inURL, inQuery bool
 func wsSecurity(c *soapCreds) string {
 	var b strings.Builder
 	b.WriteString(`<wsse:Security xmlns:wsse="` + wsseNS + `" xmlns:wsu="` + wsuNS + `" soap:mustUnderstand="1">`)
-	b.WriteString(`<wsse:UsernameToken><wsse:Username>` + xmlEscape(c.username) + `</wsse:Username>`)
+	b.WriteString(`<wsse:UsernameToken><wsse:Username>` + xmlText(c.username) + `</wsse:Username>`)
 	if c.kind == "digest" {
 		nonce := make([]byte, 16)
 		soapNonce(nonce)
@@ -170,7 +157,7 @@ func wsSecurity(c *soapCreds) string {
 		b.WriteString(`<wsse:Nonce EncodingType="` + wssBase64 + `">` + base64.StdEncoding.EncodeToString(nonce) + `</wsse:Nonce>`)
 		b.WriteString(`<wsu:Created>` + created + `</wsu:Created>`)
 	} else {
-		b.WriteString(`<wsse:Password Type="` + wssPassText + `">` + xmlEscape(c.password) + `</wsse:Password>`)
+		b.WriteString(`<wsse:Password Type="` + wssPassText + `">` + xmlText(c.password) + `</wsse:Password>`)
 	}
 	b.WriteString(`</wsse:UsernameToken></wsse:Security>`)
 	return b.String()

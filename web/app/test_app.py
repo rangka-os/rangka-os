@@ -1792,7 +1792,8 @@ def test_pivot_and_reports(page, ctx):
     h = Http(ctx.base).login(*ctx.owner)
     open_route(page, ctx, "#/r/sales_invoice")
     wait_rows(page)
-    switch_view(page, "Pivot")
+    switch_view(page, "Laporan")
+    page.locator(".ap-report-form-switch").get_by_role("button", name="Pivot", exact=True).click()
     table = page.locator("table.ap-pivot")
     table.wait_for(timeout=10000)
     head = table.locator("thead").inner_text()
@@ -1821,6 +1822,7 @@ def test_pivot_and_reports(page, ctx):
         switch_view(page, "Daftar")
         wait_rows(page)
         pick_menu(page, "Pivot per outlet")
+        assert page.locator(".ap-report-form-switch").get_by_role("button", name="Pivot", exact=True).get_attribute("aria-pressed") == "true"
         page.wait_for_function("() => /Outlet/.test((document.querySelector('table.ap-pivot thead') || {}).innerText || '')", timeout=10000)
     finally:
         h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])

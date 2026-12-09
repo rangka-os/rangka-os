@@ -1011,8 +1011,14 @@
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: "Kelompok: " + (lane ? colLabel(eng, m, lane) : "tidak ada"), items: laneItems }) : null,
       board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
       board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
-    var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
+    // the pivot sits under the Laporan tab as its second form (contract 0120 §10), so the bar keeps one row
+    var viewTabs = h(R.ViewSwitcher, { value: view === "pivot" ? "report" : view, label: "Tampilan",
+      options: viewIds.filter(function (v) { return v !== "pivot"; }).map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
+    var reportForm = (view === "report" || view === "pivot") && viewIds.indexOf("pivot") >= 0 && R.Segmented
+      ? h("div", { className: "ap-report-form-switch" }, h(R.Segmented, { key: view, label: "Bentuk laporan", value: view,
+        options: [{ value: "report", label: "Rincian" }, { value: "pivot", label: "Pivot" }], onChange: function (v) { setPrefs({ view: v }); setPage(1); } }))
+      : null;
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
     var picker = RA.ViewPicker && vlist ? h(RA.ViewPicker, { key: "vp", ctx: ctx, model: m, list: vlist, picked: picked, dirty: viewDirty, readOnly: ctx.readOnly,
       current: currentView, onPick: applyView,
@@ -1133,7 +1139,7 @@
       body = h(ListTable, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, sort: sort, selected: selected, onSelect: onSelect,
         onSort: function (key) { setSortTo(nextSort(sort, key)); }, footer: pager, inline: inline });
     }
-    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar, bulk, body), bulkDialog, bulkEditDialog);
+    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar, reportForm, bulk, body), bulkDialog, bulkEditDialog);
   }
 
   /* ---------------------------------------------------------------- Ubah: list columns as chips (order, hide) */

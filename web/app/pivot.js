@@ -1,6 +1,6 @@
 /* Rangka end-user app: pivots and reports (contract 0120).
  *
- * RangkaApp.PivotView({ctx, model, pivot, q, filter, view, assignedTo, onChange}) is the list's "Pivot" view: Baris (up
+ * RangkaApp.PivotView({ctx, model, pivot, q, filter, assignedTo, reload, onChange}) is the list's pivot (Laporan · Pivot): Baris (up
  * to 3 fields), Kolom (up to 2), Nilai (count, or sum/avg/min/max of a number field) and the grain of a date axis, over
  * the rows the list matches (GET /api/v1/pivot/{model}), with row, column and grand totals and "Unduh" (Excel, CSV,
  * PDF). The pivot it shows is kept with the list's settings and saved as a pivot view from the view picker (views.js).

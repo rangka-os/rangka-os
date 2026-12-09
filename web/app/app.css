@@ -2026,3 +2026,4 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
   .ap-pivot-dl { margin-left: 0; }
   .ap-pivot-wrap { max-height: none; }
 }
+.ap-report-form-switch { display: flex; margin: 0 0 12px; }

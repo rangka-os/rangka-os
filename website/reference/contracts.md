@@ -53,6 +53,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
 | [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |
+| [0110](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0110-action-calls.md) | Action calls: a button that asks a connector and writes the answer back | proposed |
 
 The base contract (v0) follows.
 

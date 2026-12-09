@@ -411,6 +411,15 @@
     /** POST /r/{model}/submit {names, force} (Kernel v0 additions, Nov 2026) → {results: [{name, status, new_name |
      *  approval | error}], submitted, held, failed}: each draft on its own, one refusal does not stop the others. */
     api.submitMany = function (model, names, force) { return json("POST", wrec(model) + "/submit", { names: names, force: !!force }); };
+    /** POST …/rename {name, merge} (contract 0124 §2) → {record, approval}: the record under its new name (or the merge
+     *  target); a 202 {approval, approvals, record} means the merge waits for the owner. 409 name_taken /
+     *  rename_not_allowed / merge_submittable, 422 validation reject as ApiError. */
+    api.rename = function (model, name, newName, merge) {
+      return call("POST", wrec(model, name) + "/rename", { name: newName, merge: !!merge }).then(function (r) {
+        if (r.status === 202) return { record: r.body && r.body.record, approval: (r.body && r.body.approval) || null };
+        return { record: r.body, approval: null };
+      });
+    };
     api.amend = function (model, name) { return json("POST", wrec(model, name) + "/amend", {}); };
     /** → the action's result; {queued, jobId} for a queued job (202 {job_id, status:"queued"}); {record, approval} when
      *  an approval policy holds the action (202 {approval, approvals, record}). */

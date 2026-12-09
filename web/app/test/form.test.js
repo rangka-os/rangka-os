@@ -321,3 +321,26 @@ test("blankValue: a password always has something to say, a heading never holds 
   assert.strictEqual(A.blankValue({ type: "heading" }, undefined), true);
   assert.strictEqual(A.blankValue({ type: "time" }, ""), true);
 });
+
+// Contract 0124 §7: Ganti nama is offered on a saved record of a model with allow_rename; the dialog checks the name as
+// the kernel does, says what happens, and turns a taken name on a mergeable model into the Gabungkan choice.
+test("rename helpers", () => {
+  const A = load();
+  assert.strictEqual(A.renameOffered({ allow_rename: true }, {}, false, false), true);
+  assert.strictEqual(A.renameOffered({ allow_rename: true }, { rename: false }, false, false), false);
+  assert.strictEqual(A.renameOffered({}, {}, false, false), false);
+  assert.strictEqual(A.renameOffered({ allow_rename: true }, {}, true, false), false);
+  assert.strictEqual(A.renameOffered({ allow_rename: true }, {}, false, true), false);
+  assert.strictEqual(A.renameNameError("PT-SINAR", "CUST-0001"), "");
+  for (const bad of ["", " A", "A ", "A/B", "DRAFT-1", "a\tb", "x".repeat(141), "CUST-0001"]) {
+    assert.notStrictEqual(A.renameNameError(bad, "CUST-0001"), "", JSON.stringify(bad));
+  }
+  assert.match(A.renameNote("C-2", "C-1", false, true), /ikut pindah ke nama baru/);
+  assert.strictEqual(A.renameNote("C-2", "C-1", true, true), "Semua tautan, komentar, tugas, dan lampiran C-2 pindah ke C-1, lalu C-2 dipindahkan ke Sampah.");
+  assert.match(A.renameNote("C-2", "C-1", true, false), /dihapus permanen/);
+  const taken = { status: 409, code: "name_taken", message: "Nama C-1 sudah dipakai record lain" };
+  assert.deepStrictEqual(plain(A.renameFailure(taken, true)), { message: "Nama ini sudah dipakai record lain. Centang Gabungkan untuk menyatukan keduanya.", merge: true });
+  assert.deepStrictEqual(plain(A.renameFailure(taken, false)), { message: "Nama C-1 sudah dipakai record lain", merge: false });
+  assert.strictEqual(A.renameFailure({ status: 0 }, true).message, "Tidak bisa terhubung ke server. Coba lagi.");
+  assert.strictEqual(A.renameFailure({ status: 409, code: "rename_not_allowed", message: "Nama pelanggan tidak bisa diganti" }, true).message, "Nama pelanggan tidak bisa diganti");
+});

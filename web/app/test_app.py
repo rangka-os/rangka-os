@@ -2270,6 +2270,55 @@ def test_trash_delete_and_restore(page, ctx):
     assert st == 200 and l["data"] == [], f"Sampah emptied: {l}"
 
 
+def test_rename_and_merge(page, ctx):
+    """Contract 0124 §7: Ganti nama on a customer's form gives it a new name and opens it there; a second customer
+    renamed onto that name is refused as taken, the dialog ticks Gabungkan, and the merge lands on the survivor with the
+    duplicate gone. The temp catalogue sets allow_rename on customer (enable_rename)."""
+    ctx.allow_http(409, r"/api/v1/r/customer/[^/]+/rename$")  # the taken name, on purpose
+    h = Http(ctx.base).login(*ctx.owner)
+    stamp = str(int(time.time() * 1000))[-6:]
+    names = []
+    for who in ("Sinar", "Sinar dobel"):
+        st, rec = h.call("POST", "/api/v1/r/customer", {"customer_name": f"{who} {stamp}"})
+        assert st == 201, f"customer {st} {rec}"
+        names.append(rec["name"])
+    keep, dup = names
+    new = "PT-SINAR-" + stamp
+    open_route(page, ctx, "#/r/customer/" + urllib.parse.quote(keep))
+    wait_form(page, "Simpan")
+    more_item(page, "Ganti nama").click()
+    dlg = page.get_by_role("dialog")
+    dlg.wait_for(timeout=5000)
+    box = dlg.get_by_label("Nama baru")
+    assert box.input_value() == keep, "the current name is filled in"
+    box.fill(new)
+    assert "ikut pindah ke nama baru" in dlg.inner_text(), f"the dialog says what moves: {dlg.inner_text()}"
+    box.press("Enter")
+    page.wait_for_function("(n) => location.hash === '#/r/customer/' + encodeURIComponent(n)", arg=new, timeout=10000)
+    wait_form(page, "Simpan")
+    assert h.call("GET", "/api/v1/r/customer/" + keep)[0] == 404, "the old name is gone"
+    assert h.call("GET", "/api/v1/r/customer/" + new)[0] == 200, "the record has its new name"
+
+    page.evaluate("(h) => { location.hash = h; }", "#/r/customer/" + urllib.parse.quote(dup))
+    page.wait_for_function("(n) => document.querySelector('.rk-pagehead') && document.querySelector('.rk-pagehead').innerText.includes(n)", arg="Sinar dobel " + stamp, timeout=10000)
+    wait_form(page, "Simpan")
+    more_item(page, "Ganti nama").click()
+    dlg = page.get_by_role("dialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_label("Nama baru").fill(new)
+    dlg.get_by_role("button", name="Ganti nama").click()
+    dlg.get_by_text("Centang Gabungkan").wait_for(timeout=10000)
+    merge = dlg.get_by_label("Gabungkan ke record yang sudah ada dengan nama ini")
+    assert merge.is_checked(), "a taken name ticks Gabungkan"
+    assert "dipindahkan ke Sampah" in dlg.inner_text(), f"the merge says where the duplicate goes: {dlg.inner_text()}"
+    dlg.get_by_role("button", name="Gabungkan").click()
+    page.wait_for_function("(n) => location.hash === '#/r/customer/' + encodeURIComponent(n)", arg=new, timeout=10000)
+    wait_form(page, "Simpan")
+    assert h.call("GET", "/api/v1/r/customer/" + dup)[0] == 404, "the duplicate is gone"
+    st, l = h.call("GET", "/api/v1/trash?model=customer&q=" + urllib.parse.quote(dup))
+    assert st == 200 and [x for x in l["data"] if x["name"] == dup], f"the duplicate is in Sampah: {l}"
+
+
 def test_delete_blocked_by_links(page, ctx):
     """Contract 0106 §9: a customer with invoices shows them under Terkait; Hapus is refused, and the dialog lists what
     blocks it with a link to the invoices that link the customer, which opens the list filtered to them."""
@@ -5266,6 +5315,15 @@ def enable_calendar_gantt(apps):
             f.write(text)
 
 
+def enable_rename(apps):
+    """Contract 0124: customers of the temp catalogue may be renamed and merged (allow_rename)."""
+    p = os.path.join(apps, "core", "models", "customer.rk")
+    with open(p) as f:
+        text = f.read()
+    with open(p, "w") as f:
+        f.write(text.replace("\ntitle_field: customer_name\n", "\ntitle_field: customer_name\nallow_rename: true\n", 1))
+
+
 def enable_item_active(apps):
     """Give the temp catalogue's item an active check field (masters that can be switched off, rangka-apps#63)."""
     p = os.path.join(apps, "core", "models", "item.rk")
@@ -7248,6 +7306,7 @@ def main():
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
         enable_item_tags(APPS)
+        enable_rename(APPS)
         enable_workflow(APPS)
         enable_field_types(APPS)
         enable_tree_single(APPS)

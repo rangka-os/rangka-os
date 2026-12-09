@@ -19,10 +19,19 @@
 
   /* ================================================================ pure helpers */
 
-  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", restored: "memulihkan dari Sampah", transitioned: "memindahkan tahap" };
+  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", restored: "memulihkan dari Sampah", transitioned: "memindahkan tahap",
+    renamed: "mengganti nama", merged: "menggabungkan" };
 
-  /** The verb of a version's op ("mengubah"). */
-  function historyAction(op) { return ACTIONS[op] || "mengubah"; }
+  /** The verb of a version's op ("mengubah"). With the version v, a merge names the other record (contract 0124 §7):
+   *  "menggabungkan CUST-2 ke record ini" on the target, "menggabungkan record ini ke CUST-1" on the source. */
+  function historyAction(op, v) {
+    var mg = v && typeof v === "object" && v.merge;
+    if (op === "merged" && mg) {
+      if (mg.from) return "menggabungkan " + mg.from + " ke record ini";
+      if (mg.into) return "menggabungkan record ini ke " + mg.into;
+    }
+    return ACTIONS[op] || "mengubah";
+  }
 
   /** Who wrote it: the member's email, or "Sistem" for the kernel (schedules, kernel-started flows, syncs). */
   function historyWho(v) {
@@ -221,7 +230,7 @@
     var via = historyVia(v, ctx.meta && ctx.meta.flows);
     return h("li", { className: "ap-hist-item" },
       h("div", { className: "ap-hist-head" },
-        h("b", null, historyWho(v)), " ", historyAction(v.op),
+        h("b", null, historyWho(v)), " ", historyAction(v.op, v),
         h("span", { className: "ap-hist-meta" }, " · ", h("time", { dateTime: v.at }, historyTime(v.at)), via.length ? " · " + via.join(" · ") : "")),
       e.transition ? h("p", { className: "ap-hist-transition" }, e.transition) : null,
       e.fields.length ? h("ul", { className: "ap-hist-lines" }, e.fields.map(function (x, i) { return h(Line, { key: i, x: x }); })) : null,

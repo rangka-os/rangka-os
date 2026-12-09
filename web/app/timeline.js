@@ -53,7 +53,7 @@
         if (st.op === "cancelled") return { icon: "undo", tone: "bad", who: who, action: "membatalkan dokumen ini" };
         return { icon: "switch", tone: "info", who: who, action: "mengubah status" };
       case "version":
-        return { icon: "edit", tone: "", who: who, action: RA.historyAction ? RA.historyAction(v && v.op) : "mengubah", via: v && RA.historyVia ? RA.historyVia(v, flows) : [] };
+        return { icon: "edit", tone: "", who: who, action: RA.historyAction ? RA.historyAction(v && v.op, v) : "mengubah", via: v && RA.historyVia ? RA.historyVia(v, flows) : [] };
       case "comment":
         var c = e.comment || {};
         return { icon: "send", tone: "", who: (c.author && c.author.name) || "", action: c.deleted ? "berkomentar (dihapus)" : "berkomentar", assistant: c.author && c.author.kind === "assistant" };

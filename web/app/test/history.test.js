@@ -146,3 +146,11 @@ test("transitioned: without meta for a state the server's labels, then the names
   assert.strictEqual(A.historyEntries({ op: "transitioned", fields: [] }, WF_MODELS, "bayar").transition, undefined, "hidden: no entry");
   assert.strictEqual(A.historyEntries({ op: "updated", fields: [] }, WF_MODELS, "bayar").transition, undefined);
 });
+
+// Contract 0124 §7: a rename and both sides of a merge in Riwayat.
+test("historyAction reads renamed and merged", () => {
+  assert.strictEqual(A.historyAction("renamed"), "mengganti nama");
+  assert.strictEqual(A.historyAction("merged", { merge: { from: "C-2" } }), "menggabungkan C-2 ke record ini");
+  assert.strictEqual(A.historyAction("merged", { merge: { into: "C-1" } }), "menggabungkan record ini ke C-1");
+  assert.strictEqual(A.historyAction("merged", 3), "menggabungkan");
+});

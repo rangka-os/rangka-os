@@ -167,6 +167,22 @@ test("cancel 200 and held 202; a held action is not a queued job", async () => {
   assert.strictEqual(d.jobId, 7);
 });
 
+// Contract 0124 §2: POST …/rename {name, merge}; 200 the record under its new name, 202 a merge held for the owner.
+test("rename 200 and held merge 202", async () => {
+  const f = stub([json(200, { name: "PT-SINAR" }), json(202, { approval: { id: "A3", verb: "merge" }, record: { name: "C-2" } })]);
+  const api = RA({ fetch: f });
+  const a = await api.rename("customer", "C-1", "PT-SINAR");
+  assert.strictEqual(f.calls[0].url, "/api/v1/r/customer/C-1/rename");
+  assert.strictEqual(f.calls[0].init.method, "POST");
+  assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { name: "PT-SINAR", merge: false });
+  assert.strictEqual(a.record.name, "PT-SINAR");
+  assert.strictEqual(a.approval, null);
+  const b = await api.rename("customer", "C-2", "PT-SINAR", true);
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { name: "PT-SINAR", merge: true });
+  assert.strictEqual(b.approval.verb, "merge");
+  assert.strictEqual(b.record.name, "C-2");
+});
+
 test("me normalises and defaults orgs", async () => {
   const f = stub([json(200, { user: { email: "a@b.id", full_name: "Ani", roles: ["sales_rep"] }, org: "kopi" }), json(200, { user: { email: "c@d.id", org: "o1" } })]);
   const api = RA({ fetch: f });

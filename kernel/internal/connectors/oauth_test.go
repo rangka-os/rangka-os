@@ -936,7 +936,7 @@ func TestRefreshRotationMemoryOnlyAudited(t *testing.T) {
 
 // L7: token_sign may not send the assertion key in its headers or lines (it may sign with its own key).
 func TestTokenSignRefusesAssertionKey(t *testing.T) {
-	_, pkcs8, _ := testRSAKey(t)
+	_, pkcs8, _ := genRSAKey(t)
 	ts := newTokenServer(t)
 	rt := oauthRT(t, ts, `auth:
   type: oauth2

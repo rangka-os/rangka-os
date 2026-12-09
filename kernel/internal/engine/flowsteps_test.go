@@ -229,6 +229,33 @@ func TestFlowDeleteStepEventRecord(t *testing.T) {
 	}
 }
 
+// delete: the record's assignments (contract 0113) go with it, as a delete by hand removes them, and the deleted
+// customer's cascaded address takes its own along; a record the flow does not touch keeps its assignment.
+func TestFlowDeleteStepRemovesAssignments(t *testing.T) {
+	r := flowStepSetup(t)
+	ctx := pg.WithOrg(r.ctx, "toko")
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	a := r.create(r.owner, "alamat", map[string]any{"pelanggan": p, "outlet": "OUT-01", "jalan": "Jl. Satu"})
+	q := r.create(r.owner, "pelanggan", map[string]any{"nama": "Pak Budi"})
+	for _, rec := range [][2]string{{"pelanggan", p}, {"alamat", a}, {"pelanggan", q}} {
+		if _, err := store.InsertAssignment(ctx, r.e.DB, &store.Assignment{Org: "toko", Model: rec[0], Record: rec[1], Assignee: 1, AssignedBy: r.owner.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.e.RunFlow(r.ctx, r.owner, "hapus_pelanggan", map[string]any{"nama": "Bu Sari"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range [][2]string{{"pelanggan", p}, {"alamat", a}} {
+		left, err := store.RecordAssignments(ctx, r.e.DB, "toko", rec[0], rec[1], 10)
+		if err != nil || len(left) != 0 {
+			t.Fatalf("%s %s assignments after the flow delete = %+v, %v", rec[0], rec[1], left, err)
+		}
+	}
+	if kept, err := store.RecordAssignments(ctx, r.e.DB, "toko", "pelanggan", q, 10); err != nil || len(kept) != 1 {
+		t.Fatalf("the untouched customer's assignment = %+v, %v", kept, err)
+	}
+}
+
 // set: variables of the run, every expression against the variables before the step (a swap); return ends the flow
 // with an object and the steps after it never run.
 func TestFlowSetAndReturn(t *testing.T) {

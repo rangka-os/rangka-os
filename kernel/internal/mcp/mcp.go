@@ -470,6 +470,10 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if err != nil {
 			return nil, err
 		}
+		if err := e.RecordAccess(ctx, c.Actor, engine.Access{Action: "list", Model: sarg(args, "model"),
+			Data: map[string]any{"rows": len(rows), "total": total, "filter": sarg(args, "filter"), "view": sarg(args, "view")}}); err != nil {
+			return nil, err
+		}
 		out := map[string]any{"data": rows, "total": total}
 		if view != nil {
 			out["view"] = map[string]any{"id": view.ID, "name": view.Name, "columns": view.Columns, "problems": view.Problems}
@@ -479,16 +483,37 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return e.ListViews(ctx, c.Actor, sarg(args, "model"))
 	case "rangka_get_record":
 		if model := sarg(args, "model"); e.IsSingle(model) && sarg(args, "name") == model { // contract 0112 §5: defaults before the first save
-			rec, _, err := e.Single(ctx, c.Actor, model)
-			return rec, err
+			rec, saved, err := e.Single(ctx, c.Actor, model)
+			if err == nil && saved {
+				name, _ := rec["name"].(string)
+				err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", Model: model, Name: name})
+			}
+			if err != nil {
+				return nil, err
+			}
+			return rec, nil
 		}
-		return e.Get(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
+		rec, err := e.Get(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", Model: sarg(args, "model"), Name: sarg(args, "name")})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return rec, nil
 	case "rangka_record_versions":
 		before, err := versionCursor(sarg(args, "before"))
 		if err != nil {
 			return nil, err
 		}
-		return e.Versions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), before, iarg(args, "limit"))
+		page, err := e.Versions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), before, iarg(args, "limit"))
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", What: "versions", Model: sarg(args, "model"), Name: sarg(args, "name")})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return page, nil
 	case "rangka_links":
 		groups, err := e.Links(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
 		if err != nil {
@@ -497,7 +522,14 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return map[string]any{"data": groups}, nil
 	case "rangka_trash":
 		if uid := sarg(args, "uid"); uid != "" {
-			return e.TrashGet(ctx, c.Actor, sarg(args, "model"), uid)
+			item, err := e.TrashGet(ctx, c.Actor, sarg(args, "model"), uid)
+			if err == nil {
+				err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", What: "trash", Model: sarg(args, "model"), Name: item.Name})
+			}
+			if err != nil {
+				return nil, err
+			}
+			return item, nil
 		}
 		before, err := versionCursor(sarg(args, "before"))
 		if err != nil {
@@ -505,10 +537,25 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		}
 		return e.TrashList(ctx, c.Actor, engine.TrashQuery{Model: sarg(args, "model"), Q: sarg(args, "q"), Before: before, Limit: iarg(args, "limit")})
 	case "rangka_record_timeline":
-		return e.Timeline(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.TimelineOpts{Limit: iarg(args, "limit"), Before: sarg(args, "before"), User: c.UserID})
+		page, err := e.Timeline(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.TimelineOpts{Limit: iarg(args, "limit"), Before: sarg(args, "before"), User: c.UserID})
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", What: "timeline", Model: sarg(args, "model"), Name: sarg(args, "name")})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return page, nil
 	case "rangka_dashboard":
-		d, _, err := e.DashboardFiltered(ctx, c.Actor, sarg(args, "name"), engine.DashFilter{Period: iarg(args, "period"), From: sarg(args, "from"), To: sarg(args, "to"), Outlet: sarg(args, "outlet")})
-		return d, err
+		name := sarg(args, "name")
+		d, _, reg, err := e.DashboardWith(ctx, c.Actor, name, engine.DashFilter{Period: iarg(args, "period"), From: sarg(args, "from"), To: sarg(args, "to"), Outlet: sarg(args, "outlet")})
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "report", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
+				Data: map[string]any{"period": d["period"]}})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
 	case "rangka_pivot":
 		model := sarg(args, "model")
 		opts := engine.ListOpts{Filter: sarg(args, "filter")}

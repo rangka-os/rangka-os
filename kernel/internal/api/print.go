@@ -135,9 +135,9 @@ func (s *Server) printRecord(w http.ResponseWriter, r *http.Request, c *caller, 
 		contentType = "application/pdf"
 	}
 	if !head {
-		if err := store.Audit(ctx, s.DB, c.actor.Org, c.actor.ID, "record.print", model+"/"+name, f.Name+" ("+as+")",
-			map[string]any{"format": f.Name, "as": as}); err != nil {
-			s.logf("print: audit %s/%s: %v", model, name, err)
+		if err := s.auditPrint(ctx, c.actor, model, name, f.Name+" ("+as+")", map[string]any{"format": f.Name, "as": as}); err != nil {
+			fail(w, err)
+			return
 		}
 	}
 	h := w.Header()
@@ -411,6 +411,18 @@ func (s *Server) invalidRows(ctx context.Context, a engine.Actor, f *meta.Print,
 	return problems
 }
 
+// auditPrint writes a print's audit entry: access.print for a sensitive model, whose error refuses the print
+// (contract 0123 §2), else record.print, whose failure is only logged.
+func (s *Server) auditPrint(ctx context.Context, a engine.Actor, model, name, summary string, data map[string]any) error {
+	if s.Engine.Sensitive(model) {
+		return s.Engine.RecordAccess(ctx, a, engine.Access{Action: "print", Model: model, Name: name, Summary: summary, Data: data})
+	}
+	if err := store.Audit(ctx, s.DB, a.Org, a.ID, "record.print", model+"/"+name, summary, data); err != nil {
+		s.logf("print: audit %s/%s: %v", model, name, err)
+	}
+	return nil
+}
+
 // PrintPDF renders a record's print format as a PDF for a mail attachment (contract 0116 §5): the record read and
 // print-authorized as a, its related lists and require checks as for GET /print?as=pdf, counted in pdf_month like a
 // download, and audited as record.print. It answers the PDF and its file name.
@@ -457,9 +469,9 @@ func (s *Server) PrintPDF(ctx context.Context, a engine.Actor, model, name, form
 	if err != nil {
 		return nil, "", err
 	}
-	if err := store.Audit(ctx, s.DB, a.Org, a.ID, "record.print", model+"/"+name, f.Name+" (pdf, mail)",
-		map[string]any{"format": f.Name, "as": "pdf", "via": "notify_email"}); err != nil {
-		s.logf("print: audit %s/%s: %v", model, name, err)
+	// a sensitive record's PDF that cannot be recorded is not mailed (contract 0123 §2)
+	if err := s.auditPrint(ctx, a, model, name, f.Name+" (pdf, mail)", map[string]any{"format": f.Name, "as": "pdf", "via": "notify_email"}); err != nil {
+		return nil, "", err
 	}
 	return body, pdfFilename(name), nil
 }
@@ -539,9 +551,11 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 		fail(w, err)
 		return
 	}
-	if err := store.Audit(ctx, s.DB, c.actor.Org, c.actor.ID, "record.print", model+"/"+name, f.Name+" (xml)",
-		map[string]any{"format": f.Name, "as": "xml"}); err != nil {
-		s.logf("print: audit %s/%s: %v", model, name, err)
+	if err := s.auditPrint(ctx, c.actor, model, name, f.Name+" (xml)", map[string]any{"format": f.Name, "as": "xml"}); err != nil {
+		h.Del("Content-Disposition")
+		h.Del("Content-Type")
+		fail(w, err)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 	w.Write(body)

@@ -147,6 +147,8 @@ create table if not exists rk_audit (
   data    jsonb
 );
 create index if not exists rk_audit_org_at_idx on rk_audit (org_id, at desc);
+-- the access log's 5-minute check (contract 0123 §2): one actor's recent entries on one target
+create index if not exists rk_audit_access_idx on rk_audit (org_id, actor, target, at desc) where kind like 'access.%';
 create table if not exists rk_jobs (
   id           bigserial primary key,
   kind         text not null,           -- action, flow

@@ -251,7 +251,6 @@ func (s *Server) jobActor(c *caller) string {
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, c *caller) {
 	q := r.URL.Query()
-	// the current org by default; ?org= picks another org the caller belongs to
 	// the current org by default; ?org= picks another org the caller belongs to, read with the role held there
 	org, as := c.actor.Org, c.actor
 	if o := q.Get("org"); o != "" && o != org {
@@ -274,7 +273,8 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	// members with a row scope do not see record entries of the models it narrows (contract 0010 §5)
 	list, err := store.ListAudit(r.Context(), s.DB, store.AuditFilter{Orgs: []string{org}, Org: org, Kind: q.Get("kind"), Actor: q.Get("actor"),
-		HideRecordsOf: s.Engine.ScopedModels(as), Limit: intParam(r, "limit", 50)})
+		HideRecordsOf: s.Engine.ScopedModels(as), Limit: intParam(r, "limit", 50),
+		HideAccess: !containsStr(as.Roles, "owner")}) // who read what is the owner's (contract 0123 §3.1)
 	if err != nil {
 		fail(w, err)
 		return

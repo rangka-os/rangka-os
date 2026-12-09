@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 )
@@ -70,7 +71,10 @@ type AuditFilter struct {
 	// HideRecordsOf leaves out entries about records (record.*, attachment.*, approval.*, action.*,
 	// automation.run, hook.skipped) whose target model is in the list (row-scoped members).
 	HideRecordsOf []string
-	Limit         int
+	// HideAccess leaves out the access log and its exports (access.*, audit.*; contract 0123 §3.1): for callers who
+	// are not an owner of the organisation read.
+	HideAccess bool
+	Limit      int
 }
 
 // ListAudit returns the newest entries.
@@ -88,13 +92,92 @@ func ListAudit(ctx context.Context, q pg.Querier, f AuditFilter) ([]AuditEntry, 
 		where (org_id = '' or org_id = any($1)) and ($2 = '' or org_id = $2) and ($3 = '' or kind like $3 || '%') and ($4 = '' or actor = $4)
 		and not ((kind like 'record.%' or kind like 'attachment.%' or kind like 'approval.%' or kind like 'action.%'
 			or kind in ('automation.run', 'hook.skipped')) and split_part(target, '/', 1) = any($6))
-		order by id desc limit $5`, pg.Array(f.Orgs), f.Org, f.Kind, f.Actor, f.Limit, pg.Array(f.HideRecordsOf))
+		and not ($7 and (kind like 'access.%' or kind like 'audit.%'))
+		order by id desc limit $5`, pg.Array(f.Orgs), f.Org, f.Kind, f.Actor, f.Limit, pg.Array(f.HideRecordsOf), f.HideAccess)
 	if err != nil {
 		return nil, err
 	}
 	out := []AuditEntry{}
 	for _, r := range res.Rows {
 		out = append(out, AuditEntry{At: ts(r[0]), Actor: str(r[1]), Kind: str(r[2]), Target: str(r[3]), Summary: str(r[4]), Data: r[5], Org: str(r[6])})
+	}
+	return out, nil
+}
+
+// AccessCollapse is how long a repeated view, list or report of one target by one actor is not written again
+// (contract 0123 §2).
+const AccessCollapse = 5 * time.Minute
+
+// AuditOnce writes an access entry (kind access.*) unless the same actor wrote the same kind on the same target in
+// the last window; it reports whether it wrote. The check reads rk_audit_access_idx.
+func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, summary string, data any, window time.Duration) (bool, error) {
+	var d any
+	if data != nil {
+		d = pg.JSON{V: data}
+	}
+	res, err := q.Query(ctx, `insert into rk_audit (org_id, actor, kind, target, summary, data)
+		select $1, $2, $3, $4, $5, $6
+		where not exists (select 1 from rk_audit where org_id = $1 and actor = $2 and target = $4 and kind = $3
+			and kind like 'access.%' and at > now() - $7::int * interval '1 second')
+		returning id`, org, actor, kind, target, summary, d, int(window/time.Second))
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
+}
+
+// AuditQuery narrows QueryAudit (contract 0123 §3.2). Every filter is optional except Org.
+type AuditQuery struct {
+	Org   string
+	Actor string   // exact
+	Model string   // the target's first segment, or a dashboard entry whose data.models has it
+	Kinds []string // kinds or kind prefixes (each matches kind like <k>%)
+	// From and To bound at (From inclusive, To exclusive); zero = open
+	From, To time.Time
+	Before   int64 // id cursor: entries older than it; 0 = from the newest
+	Limit    int
+}
+
+// AuditRow is one entry of QueryAudit.
+type AuditRow struct {
+	ID      int64          `json:"id"`
+	At      time.Time      `json:"-"`
+	Actor   string         `json:"actor"`
+	Kind    string         `json:"kind"`
+	Target  string         `json:"target"`
+	Summary string         `json:"summary"`
+	Data    map[string]any `json:"data"`
+}
+
+// QueryAudit returns the organisation's entries newest first.
+func QueryAudit(ctx context.Context, q pg.Querier, f AuditQuery) ([]AuditRow, error) {
+	pats := make([]string, 0, len(f.Kinds))
+	for _, k := range f.Kinds {
+		pats = append(pats, likePrefix(k))
+	}
+	from, to := "", ""
+	if !f.From.IsZero() {
+		from = f.From.UTC().Format(time.RFC3339Nano)
+	}
+	if !f.To.IsZero() {
+		to = f.To.UTC().Format(time.RFC3339Nano)
+	}
+	res, err := q.Query(ctx, `select id, at, actor, kind, target, summary, data from rk_audit
+		where org_id = $1 and ($2 = '' or actor = $2)
+		and ($3 = '' or split_part(target, '/', 1) = $3 or (target like 'dashboard/%' and coalesce(data->'models', '[]'::jsonb) ? $3))
+		and (cardinality($4::text[]) = 0 or kind like any($4::text[]))
+		and ($5 = '' or at >= $5::timestamptz) and ($6 = '' or at < $6::timestamptz)
+		and ($7::bigint = 0 or id < $7::bigint)
+		order by id desc limit $8`, f.Org, f.Actor, f.Model, pg.Array(pats), from, to, f.Before, f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuditRow, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		row := AuditRow{ID: r[0].(int64), Actor: str(r[2]), Kind: str(r[3]), Target: str(r[4]), Summary: str(r[5])}
+		row.At, _ = r[1].(time.Time)
+		row.Data, _ = r[6].(map[string]any)
+		out = append(out, row)
 	}
 	return out, nil
 }

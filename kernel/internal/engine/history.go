@@ -33,6 +33,7 @@ type Source struct {
 	Via     string // api, mcp, import, device, portal, schedule, job, connector; "" for kernel-internal work
 	Kind    string // person, token, assistant, device; "" = decided from the actor
 	TokenID int64  // rk_tokens.id of an API token
+	IP      string // the client address the kernel sees (contract 0114 §1), for the access log (contract 0123 §2)
 }
 
 type sourceKey struct{}

@@ -249,7 +249,9 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			return
 		}
 		c := &caller{p: p, actor: Actor(p)}
-		r = r.WithContext(engine.WithSource(r.Context(), Source(p, "api")))
+		src := Source(p, "api")
+		src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
+		r = r.WithContext(engine.WithSource(r.Context(), src))
 		if strings.HasSuffix(c.actor.Org, sandbox.Suffix) { // a request in the ruang coba keeps it alive (contract 0052 §1)
 			if err := sandbox.Touch(r.Context(), s.DB, c.actor.Org, time.Now()); err != nil && s.Log != nil {
 				s.Log("sandbox: touch %s: %v", c.actor.Org, err)
@@ -413,6 +415,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/system/jobs/{id}", a(s.getJob))
 	mux.HandleFunc("POST /api/v1/system/jobs/{id}/replay", a(s.replayJob))
 	mux.HandleFunc("GET /api/v1/system/audit", a(s.listAudit))
+	// the audit screen and its export, with the access log of sensitive models (contract 0123 §3): owner only
+	mux.HandleFunc("GET /api/v1/audit", a(s.listAuditLog))
+	mux.HandleFunc("GET /api/v1/audit/export", a(s.exportAuditLog))
 	mux.HandleFunc("GET /api/v1/catalogue", a(s.getCatalogue))              // modules, apps and connectors to install (contract 0036)
 	mux.HandleFunc("POST /api/v1/catalogue/propose", a(s.proposeCatalogue)) // Pasang / Lepas (contract 0036 §4)
 	// app packages (contract 0004 §5): list, plan, refresh the index, propose a purge, read a detached model
@@ -566,7 +571,9 @@ func (s *Server) Handler() http.Handler {
 			if err != nil || p == nil || p.User == nil || p.Via == "pin" || !mcp.RequireScope(p) {
 				return nil, err
 			}
-			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: Source(p, "mcp")}, nil
+			src := Source(p, "mcp")
+			src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
+			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: src}, nil
 		},
 		Engine:    func() *engine.Engine { return s.Engine },
 		Changes:   s.Changes,

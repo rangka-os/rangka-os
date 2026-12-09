@@ -21,6 +21,11 @@ func (s *Server) listRecords(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	q := r.URL.Query()
+	if !s.access(w, r, c, engine.Access{Action: "list", Model: r.PathValue("model"),
+		Data: map[string]any{"rows": len(rows), "total": total, "filter": q.Get("filter"), "q": q.Get("q"), "view": q.Get("view")}}) {
+		return
+	}
 	writeJSON(w, 200, map[string]any{"data": rows, "total": total})
 }
 
@@ -51,6 +56,10 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, engine.Access{Action: "report", Model: r.PathValue("model"),
+		Data: map[string]any{"fn": fn, "group": q.Get("group"), "filter": q.Get("filter"), "q": q.Get("q")}}) {
+		return
+	}
 	writeJSON(w, 200, res)
 }
 
@@ -71,6 +80,9 @@ func (s *Server) getSingle(w http.ResponseWriter, r *http.Request, c *caller) {
 	rec, saved, err := s.Engine.Single(r.Context(), c.actor, r.PathValue("model"))
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if name, _ := rec["name"].(string); saved && !s.access(w, r, c, engine.Access{Action: "view", Model: r.PathValue("model"), Name: name}) {
 		return
 	}
 	out := map[string]any{}
@@ -142,6 +154,9 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller)
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, engine.Access{Action: "view", What: "versions", Model: r.PathValue("model"), Name: r.PathValue("name")}) {
+		return
+	}
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -154,6 +169,9 @@ func (s *Server) recordTimeline(w http.ResponseWriter, r *http.Request, c *calle
 		engine.TimelineOpts{Limit: intParam(r, "limit", engine.TimelineDefaultLimit), Before: r.URL.Query().Get("before"), User: user})
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, engine.Access{Action: "view", What: "timeline", Model: r.PathValue("model"), Name: r.PathValue("name")}) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -200,6 +218,9 @@ func (s *Server) versionsByUID(w http.ResponseWriter, r *http.Request, c *caller
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, engine.Access{Action: "view", What: "versions", Model: r.PathValue("model"), Name: r.PathValue("uid")}) {
+		return
+	}
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -222,6 +243,9 @@ func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	rec, err := s.Engine.Get(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, engine.Access{Action: "view", Model: r.PathValue("model"), Name: r.PathValue("name")}) {
 		return
 	}
 	writeJSON(w, 200, rec)
@@ -396,9 +420,14 @@ func dashFilter(r *http.Request) engine.DashFilter {
 }
 
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request, c *caller) {
-	d, cached, err := s.Engine.DashboardFiltered(r.Context(), c.actor, r.PathValue("name"), dashFilter(r))
+	name := r.PathValue("name")
+	d, cached, reg, err := s.Engine.DashboardWith(r.Context(), c.actor, name, dashFilter(r))
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, engine.Access{Action: "report", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
+		Data: map[string]any{"period": d["period"]}}) {
 		return
 	}
 	if cached {
@@ -425,4 +454,14 @@ func (s *Server) runFlow(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, 200, res)
+}
+
+// access records a read of sensitive data before the answer leaves (contract 0123 §2); false after answering 500
+// audit_failed when it could not be recorded.
+func (s *Server) access(w http.ResponseWriter, r *http.Request, c *caller, x engine.Access) bool {
+	if err := s.Engine.RecordAccess(r.Context(), c.actor, x); err != nil {
+		fail(w, err)
+		return false
+	}
+	return true
 }

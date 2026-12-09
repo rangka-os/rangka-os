@@ -333,6 +333,16 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 		}
 	}
 	cols = shown
+	format, _ := exportFormat(r)
+	colNames := make([]string, len(cols))
+	for i, f := range cols {
+		colNames[i] = f.Name
+	}
+	if !s.access(w, r, c, engine.Access{Action: "export", Model: m.Name, Data: map[string]any{"format": format, "rows": len(rows),
+		"truncated": more, "filter": r.URL.Query().Get("filter"), "q": r.URL.Query().Get("q"), "view": r.URL.Query().Get("view"),
+		"columns": colNames}}) {
+		return
+	}
 	if more {
 		w.Header().Set("X-Export-Truncated", strconv.Itoa(len(rows)))
 	}
@@ -372,6 +382,11 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 		return
 	}
 	def := reg.Dashboard(name)
+	format, _ := exportFormat(r)
+	if !s.access(w, r, c, engine.Access{Action: "export", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
+		Data: map[string]any{"format": format, "period": d["period"]}}) {
+		return
+	}
 	titles := s.Engine.Titles(r.Context(), c.actor)
 	cw := sheetOut(w, r, exportFile(name, s.Engine.Today()))
 	if cw == nil {

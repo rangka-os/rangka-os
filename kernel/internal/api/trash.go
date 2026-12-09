@@ -34,6 +34,9 @@ func (s *Server) getTrash(w http.ResponseWriter, r *http.Request, c *caller) {
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, engine.Access{Action: "view", What: "trash", Model: r.PathValue("model"), Name: item.Name}) {
+		return
+	}
 	writeJSON(w, http.StatusOK, item)
 }
 

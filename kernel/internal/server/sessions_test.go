@@ -294,3 +294,47 @@ func memberHas(team map[string]any, email, key string, want any) bool {
 func uidOf(t *testing.T, e *env, email string) string {
 	return strconv.FormatInt(userID(t, e, email), 10)
 }
+
+// Contract 0114 §5.2 over contract 0113's routes: a sales rep limited to the office network reaches the assignments
+// of a record, Tugas saya, the assigned_to=me list and the MCP task tools from the office only.
+func TestIPAllowlistCoversAssignments(t *testing.T) {
+	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+	e, owner, mgr, rep, _ := approvalEnv(t, nil)
+	clock(e)
+	mgrID := userID(t, e, "manager@kopisenja.id")
+	office := http.Header{"X-Forwarded-For": {"10.20.30.40"}}
+	home := http.Header{"X-Forwarded-For": {"203.0.113.7"}}
+	owner.must(200, "PUT", "/api/v1/ip-allowlist", map[string]any{"roles": map[string]any{"sales_rep": []any{"10.20.0.0/16"}}})
+
+	rep.hdr = office
+	id := get(rep.must(201, "POST", dealTasks, map[string]any{"assignees": []any{mgrID}}).JSON, "data", 0, "id").(string)
+	tok := rep.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "agen"}).JSON["token"].(string)
+	repTok := &env{t: t, s: e.s, ts: e.ts, jar: newJar(), token: tok, hdr: office}
+	repTok.must(200, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "rangka_tasks", "arguments": map[string]any{}}})
+
+	rep.hdr = home
+	for _, rt := range [][2]string{{"GET", dealTasks}, {"GET", dealTasks + "/assignable"}, {"POST", dealTasks}, {"PATCH", dealTasks + "/" + id},
+		{"POST", dealTasks + "/" + id + "/cancel"}, {"GET", "/api/v1/assignments"}, {"GET", "/api/v1/r/deal?assigned_to=me"},
+		{"GET", "/api/v1/aggregate/deal?assigned_to=me"}} {
+		var body any
+		if rt[0] != "GET" {
+			body = map[string]any{"assignees": []any{mgrID}, "note": "dari rumah"}
+		}
+		if r := rep.do(rt[0], rt[1], body); r.Status != 403 || get(r.JSON, "error", "code") != "ip_not_allowed" {
+			t.Fatalf("%s %s at home: %d %s", rt[0], rt[1], r.Status, r.Body)
+		}
+	}
+	repTok.hdr = home
+	if r := repTok.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "rangka_assign", "arguments": map[string]any{"model": "deal", "name": "DEAL-00011", "assignees": []any{mgrID}}}}); r.Status != 403 || r.JSON["error"] != "ip_not_allowed" {
+		t.Fatalf("MCP rangka_assign at home: %d %s", r.Status, r.Body)
+	}
+	// the assignment is untouched; the manager, whose role has no list, works from anywhere
+	mgr.hdr = home
+	if l := tasksOf(t, mgr, ""); len(l["data"].([]any)) != 1 || get(l, "data", 0, "id") != id || get(l, "data", 0, "note") != nil && get(l, "data", 0, "note") != "" {
+		t.Fatalf("manager's tasks: %v", l)
+	}
+	rep.hdr = office
+	rep.must(200, "GET", "/api/v1/assignments", nil)
+}

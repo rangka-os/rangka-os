@@ -16,10 +16,10 @@ func TestTranslationsResolve(t *testing.T) {
 	}
 	en := reg.TranslationTable("en")
 	cases := map[string]string{
-		"Pelanggan":     "Customer",     // a module's
-		"Ringkasan CRM": "CRM overview", // an app's
-		"Telepon":       "Phone number", // the site replaces the module's "Phone"
-		"Kota":          "City",         // pipeline/contacts load before crm: the first unit keeps a text
+		"Pelanggan":                   "Customer",     // a module's
+		"Ringkasan CRM":               "CRM overview", // an app's
+		"Telepon":                     "Phone number", // the site replaces the module's "Phone"
+		"Kota":                        "City",         // pipeline/contacts load before crm: the first unit keeps a text
 		"Catatan untuk {record.name}": "Note for {record.name}",
 	}
 	for id, want := range cases {

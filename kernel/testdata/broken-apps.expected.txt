@@ -43,6 +43,38 @@ crm/models/deal.rk:136:10  error  not_numeric  views/kanban/sum  "value" cannot 
 crm/models/deal.rk:148:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
 crm/models/deal.rk:148:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
 crm/models/deal.rk:9:3  error  compute_cycle  fields/probability/compute  probability → weighted_value → probability
+crm/models/field_checks.rk:7:78  error  heading_key  fields/0/pattern  a heading takes only name, type, label, help, depends_on and hidden; "pattern" has no meaning on it (contract 0111)
+crm/models/field_checks.rk:7:63  error  heading_key  fields/0/required  a heading takes only name, type, label, help, depends_on and hidden; "required" has no meaning on it (contract 0111)
+crm/models/field_checks.rk:8:60  error  password_key  fields/1/default  a password field holds a hash nobody reads back, so it cannot take default (contract 0111)
+crm/models/field_checks.rk:8:80  error  password_key  fields/1/unique  a password field holds a hash nobody reads back, so it cannot take unique (contract 0111)
+crm/models/field_checks.rk:8:101  error  password_key  fields/1/track_changes  a password field holds a hash nobody reads back, so it cannot take track_changes (contract 0111)
+crm/models/field_checks.rk:9:97  error  bad_bound  fields/2/max_length  min_length 9 is above max_length 3 (contract 0111)
+crm/models/field_checks.rk:10:58  error  check_type  fields/3/pattern  pattern checks text; a int field is not a text type (contract 0111)
+crm/models/field_checks.rk:10:73  error  bad_bound  fields/3/min  min of a int field must be a number (contract 0111)
+crm/models/field_checks.rk:11:57  error  check_type  fields/4/min  min needs a number, date or time field; a data field has no bounds (contract 0111)
+crm/models/field_checks.rk:11:71  error  check_type  fields/4/symbology  symbology is for barcode fields; a data field draws no barcode (contract 0111)
+crm/models/field_checks.rk:12:63  error  check_type  fields/5/max_length  max_length checks text; a check field is not a text type (contract 0111)
+crm/models/field_checks.rk:13:65  error  bad_bound  fields/6/max  min 10 is above max 5 (contract 0111)
+crm/models/field_checks.rk:14:53  error  bad_bound  fields/7/min  min of a date field must be a date "YYYY-MM-DD" (contract 0111)
+crm/models/field_checks.rk:14:72  error  bad_bound  fields/7/max  max of a date field must be a date "YYYY-MM-DD" (contract 0111)
+crm/models/field_checks.rk:15:70  error  bad_bound  fields/8/max  min 18:00 is above max 08:00 (contract 0111)
+crm/models/field_checks.rk:16:57  error  bad_bound  fields/9/max  max of a time field must be a time "HH:MM" or "HH:MM:SS" (contract 0111)
+crm/models/field_checks.rk:17:56  error  bad_pattern  fields/10/pattern  pattern `(?i)abc`: (? may only start (?: (no look-around, inline flags or named groups) (contract 0111)
+crm/models/field_checks.rk:18:61  error  bad_pattern  fields/11/pattern  pattern `(a)\1`: \1 is not portable (no back-references, \A \z \Z \G \K \p \P or other escapes) (contract 0111)
+crm/models/field_checks.rk:19:62  error  bad_pattern  fields/12/pattern  pattern `(abc`: it does not compile as a regular expression (contract 0111)
+crm/models/field_checks.rk:20:64  error  check_type  fields/13/max_length  max_length checks text; a richtext field is not a text type (contract 0111)
+crm/models/field_checks.rk:25:19  error  check_type  fields/14/read_only_if  read_only_if is not for a table field: set it on the fields of the child model (contract 0111)
+crm/models/field_checks.rk:26:74  error  no_value_field  fields/15/peek  `field_checks.pin` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:26:74  error  no_value_field  fields/15/peek  `field_checks.h_top` is a heading: it holds no value to read (contract 0111)
+crm/models/field_checks.rk:27:64  error  no_value_field  fields/16/depends_on  `pin` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:27:90  error  unknown_field  fields/16/required_if  `ghost` in `ghost == 1` is not a field
+crm/models/field_checks.rk:27:118  error  no_value_field  fields/16/read_only_if  `h_top` is a heading: it holds no value to read (contract 0111)
+crm/models/field_checks.rk:30:67  error  heading_key  fields/19/required_if  a heading takes only name, type, label, help, depends_on and hidden; "required_if" has no meaning on it (contract 0111)
+crm/models/field_checks.rk:5:14  error  no_value_field  title_field  `pin` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:32:39  error  no_value_field  rules/0/check  `self.pin` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:33:39  error  no_value_field  rules/1/check  `l.secret` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:36:21  error  no_value_field  views/list/columns/1  `pin` is a password field: it holds a hash nobody reads back (contract 0111)
+crm/models/field_checks.rk:36:26  error  no_value_field  views/list/columns/2  `h_top` is a heading: it holds no value to read (contract 0111)
 crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
 crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
 crm/models/history_line.rk:8:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
@@ -126,4 +158,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-109 error(s), 18 warning(s)
+141 error(s), 18 warning(s)

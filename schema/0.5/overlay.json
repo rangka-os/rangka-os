@@ -30,6 +30,61 @@
         "$ref": "model.json#/$defs/label"
       }
     },
+    "checks": {
+      "type": "object",
+      "description": "Checks the company adds to fields of the app model, by field name. An overlay only adds: a key the app's field already sets is check_redefined (contract 0111 §7)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The whole value matches this regular expression (portable subset, contract 0111 §5)"
+          },
+          "min": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Lowest value: a number, \"YYYY-MM-DD\" or \"HH:MM[:SS]\" by the field's type (contract 0111 §5)"
+          },
+          "max": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Highest value, of the same kind as min (contract 0111 §5)"
+          },
+          "min_length": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "At least this many characters (contract 0111 §5)"
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "At most this many characters (contract 0111 §5)"
+          },
+          "message": {
+            "$ref": "model.json#/$defs/label",
+            "description": "Shown when one of the checks fails (contract 0111 §5)"
+          },
+          "required_if": {
+            "$ref": "model.json#/$defs/cel",
+            "description": "When true, the field is required (contract 0111 §5)"
+          },
+          "read_only_if": {
+            "$ref": "model.json#/$defs/cel",
+            "description": "When true on the stored record, a client may not change the field (contract 0111 §6)"
+          }
+        }
+      }
+    },
     "fields": {
       "type": "array",
       "items": {

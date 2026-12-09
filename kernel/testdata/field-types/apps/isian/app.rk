@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Every field type and check of contract 0111, used correctly.
+name: isian
+version: 1.0.0
+title: {id: Isian}
+rangka: '>=0.5'
+summary: {id: App uji tipe isian dan pemeriksaan isian.}
+modules: {formulir: ^1.0}

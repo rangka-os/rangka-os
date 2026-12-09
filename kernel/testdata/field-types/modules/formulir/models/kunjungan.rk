@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Every new field type and every check key of contract 0111.
+name: kunjungan
+label: {id: Kunjungan}
+title_field: kode
+fields:
+  - {name: h_umum, type: heading, label: {id: Umum}, help: {id: Data utama kunjungan}}
+  - name: kode
+    type: data
+    label: {id: Kode}
+    pattern: "KJ-[0-9]{4}"
+    min_length: 7
+    max_length: 7
+    message: {id: "Kode seperti KJ-0001"}
+  - {name: jenis, type: select, label: {id: Jenis}, options: [{value: biasa, label: {id: Biasa}}, {value: perusahaan, label: {id: Perusahaan}}]}
+  - {name: tanggal, type: date, label: {id: Tanggal}, min: "2026-01-01", max: "2030-12-31"}
+  - {name: jam_mulai, type: time, label: {id: Jam mulai}, min: "07:00", max: "21:00:00"}
+  - {name: jam_selesai, type: time, label: {id: Jam selesai}, required_if: "jam_mulai != ''"}
+  - {name: jumlah, type: int, label: {id: Jumlah}, min: 1, max: 500}
+  - {name: diskon, type: percent, label: {id: Diskon}, min: 0, max: 50.5}
+  - {name: email, type: email, label: {id: Email}, max_length: 254, required_if: "jenis == 'perusahaan'"}
+  - {name: situs, type: url, label: {id: Situs}}
+  - {name: pin, type: password, label: {id: PIN kios}, pattern: "[0-9]{6}", message: {id: PIN enam angka}}
+  - {name: h_catatan, type: heading, label: {id: Catatan}, depends_on: "jumlah > 0", hidden: false}
+  - {name: catatan, type: richtext, label: {id: Catatan}, read_only_if: "status == 'Selesai'"}
+  - {name: syarat, type: markdown, label: {id: Syarat}, max_length: 5000}
+  - {name: sku, type: barcode, label: {id: SKU}, symbology: code128, max_length: 80}
+  - {name: tiket, type: barcode, label: {id: Tiket}, symbology: qr}
+  - {name: telepon, type: phone, label: {id: Telepon}}
+  - {name: batas, type: currency, label: {id: Batas}}
+  - {name: hari_bayar, type: int, label: {id: Hari bayar}}
+  - {name: sisa, type: currency, label: {id: Sisa}}
+views:
+  list:
+    columns: [kode, tanggal, jam_mulai, email]
+  form:
+    layout:
+      - section: {id: Kunjungan}
+        fields: [h_umum, kode, jenis, tanggal, jam_mulai, jam_selesai, jumlah, diskon, email, situs, pin]
+      - section: {id: Lainnya}
+        fields: [h_catatan, catatan, syarat, sku, tiket, telepon, batas, hari_bayar, sisa]

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# A company's checks on the app's fields and its own fields with checks (contract 0111 §7).
+model: kunjungan
+fields:
+  - {name: x_h_lain, type: heading, label: {id: Lain-lain}}
+  - {name: x_kode_pos, type: data, label: {id: Kode pos}, pattern: "[0-9]{5}", required_if: "jenis == 'perusahaan'"}
+  - {name: x_kartu, type: barcode, label: {id: Kartu}, symbology: qr}
+checks:
+  telepon: {pattern: "08[0-9]{8,11}", message: {id: Nomor HP diawali 08}}
+  batas: {max: 100000000}
+  hari_bayar: {min: 0, max: 90, read_only_if: "sisa > 0"}
+  situs: {required_if: "jenis == 'perusahaan'", min_length: 10}
+  tanggal: {message: {id: Tanggal di luar rentang}}
+  jam_selesai: {min: "08:00", max: "22:00"}

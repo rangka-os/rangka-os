@@ -410,6 +410,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 		}
 		setOnceCheck(v.rep.add, p, i, f, boolean(m.Raw, "is_child"))
 		onDeleteCheck(v.rep.add, p, i, f, m.Raw)
+		fieldCheckKeys(v.rep.add, p, fmt.Sprintf("fields/%d", i), str(f, "type"), f, nil)
 		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
 			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
 		}
@@ -424,6 +425,8 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 				ps := pyStr(pk)
 				if !union(fieldNames(tm.m), SystemFields)[ps] {
 					v.rep.add("error", p, fmt.Sprintf("fields/%d/peek", i), "unknown_field", fmt.Sprintf(`"%s" is not a field of %s`, ps, to))
+				} else if t := str(fieldMap(tm.m)[ps], "type"); noValueType(t) {
+					v.rep.add("error", p, fmt.Sprintf("fields/%d/peek", i), "no_value_field", noValueMsg(to+"."+ps, t))
 				}
 			}
 		}
@@ -432,7 +435,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 				v.rep.add("error", p, fmt.Sprintf("fields/%d/relative_to", i), "unknown_field", fmt.Sprintf(`"%s" is not a field`, pyStr(rt)))
 			}
 		}
-		for _, key := range []string{"default", "compute", "depends_on"} {
+		for _, key := range []string{"default", "compute", "depends_on", "required_if", "read_only_if"} {
 			if x, ok := f[key]; ok {
 				v.expr(p, fmt.Sprintf("fields/%d/%s", i, key), x, withParent(m, fields, visible), visible)
 				if e, ok := x.(string); ok && randomCodeRe.MatchString(e) {
@@ -446,6 +449,8 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	if tf, ok := m.Raw["title_field"]; ok && tf != nil && tf != "" {
 		if _, ok := fields[pyStr(tf)]; !ok {
 			v.rep.add("error", p, "title_field", "unknown_field", fmt.Sprintf(`"%s" is not a field%s`, pyStr(tf), suggest(pyStr(tf), keys(fields))))
+		} else if t := str(fields[pyStr(tf)], "type"); noValueType(t) {
+			v.rep.add("error", p, "title_field", "no_value_field", noValueMsg(pyStr(tf), t))
 		}
 	}
 	for i, r := range asList(m.Raw["rules"]) {
@@ -535,6 +540,8 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 		cs := pyStr(c)
 		if !known[cs] {
 			v.rep.add("error", p, fmt.Sprintf("views/list/columns/%d", i), "unknown_field", fmt.Sprintf(`"%s" is not a field%s`, cs, suggest(cs, boolKeys(known))))
+		} else if t := str(fields[cs], "type"); noValueType(t) {
+			v.rep.add("error", p, fmt.Sprintf("views/list/columns/%d", i), "no_value_field", noValueMsg(cs, t))
 		}
 	}
 	if kb := asMap(views["kanban"]); kb != nil {
@@ -766,11 +773,17 @@ func (v *validator) exprTo(extra bool, p, where string, x any, fields map[string
 			}
 			continue
 		}
+		if f != nil && noValueType(str(f, "type")) {
+			add("error", p, where, "no_value_field", noValueMsg(r.Head, str(f, "type")))
+			continue
+		}
 		if r.Member != "" && f != nil && str(f, "type") == "link" {
 			if tm, ok := visible[str(f, "to")]; ok {
 				target := union(fieldNames(tm.m), SystemFields)
 				if !target[r.Member] {
 					add("error", p, where, "unknown_field", fmt.Sprintf("`%s.%s`: %s has no field \"%s\"%s", r.Head, r.Member, str(f, "to"), r.Member, suggest(r.Member, boolKeys(target))))
+				} else if t := str(fieldMap(tm.m)[r.Member], "type"); noValueType(t) {
+					add("error", p, where, "no_value_field", noValueMsg(r.Head+"."+r.Member, t))
 				}
 			}
 		}
@@ -789,6 +802,8 @@ func (v *validator) exprTo(extra bool, p, where string, x any, fields map[string
 		target := union(fieldNames(tm.m), SystemFields)
 		if !target[r.Member] {
 			add("error", p, where, "unknown_field", fmt.Sprintf("`%s.%s`: %s has no field \"%s\"%s", r.Var, r.Member, str(f, "of"), r.Member, suggest(r.Member, boolKeys(target))))
+		} else if t := str(fieldMap(tm.m)[r.Member], "type"); noValueType(t) {
+			add("error", p, where, "no_value_field", noValueMsg(r.Var+"."+r.Member, t))
 		}
 	}
 	for _, m := range optionRe.FindAllStringSubmatch(e, -1) {

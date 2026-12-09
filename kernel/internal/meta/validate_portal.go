@@ -6,11 +6,11 @@ import (
 
 // portalRefused are field types a portal page never shows (contract 0073 §2).
 var portalRefused = map[string]bool{"attach": true, "image": true, "json": true, "signature": true, "geo": true,
-	"dynamic_link": true, "table": true, "password": true}
+	"dynamic_link": true, "table": true, "password": true, "richtext": true, "heading": true}
 
 // portalIntakeRefused are the types an intake page refuses beyond portalRefused: a visitor cannot fill them from a
 // public form (contract 0109 §4). Mirrors PORTAL_INTAKE_REFUSED in rangka_validate.py.
-var portalIntakeRefused = map[string]bool{"link": true, "multiselect": true, "daterange": true, "money": true}
+var portalIntakeRefused = map[string]bool{"link": true, "multiselect": true, "daterange": true, "money": true, "markdown": true, "barcode": true}
 
 // validatePortals checks portal page files (contract 0073 "Validation"): the same checks as check_portals in
 // rangka_validate.py.
@@ -387,7 +387,7 @@ func (v *validator) visitor(p *Portal, m *Model, typeErr func(where, name, want,
 }
 
 func portalVisitorType(t string) bool {
-	return t == "data" || t == "text" || t == "small_text" || t == "phone"
+	return t == "data" || t == "text" || t == "small_text" || t == "phone" || t == "email"
 }
 
 // catalogue checks the visitor phone, fulfilment and receipt of a catalogue (contract 0109 §1).

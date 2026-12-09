@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Every validator code of contract 0111 on a model's fields.
+name: field_checks
+label: {id: Pemeriksaan isian}
+title_field: pin
+fields:
+  - {name: h_top, type: heading, label: {id: Atas}, required: true, pattern: "x"}
+  - {name: pin, type: password, label: {id: PIN}, default: "'123456'", unique: true, track_changes: false}
+  - {name: code, type: data, label: {id: Kode}, pattern: "[A-Z]{3}", min_length: 9, max_length: 3}
+  - {name: qty, type: int, label: {id: Jumlah}, pattern: "[0-9]+", min: "5", max: 10}
+  - {name: note, type: data, label: {id: Catatan}, min: 1, symbology: qr}
+  - {name: flag, type: check, label: {id: Tanda}, max_length: 4}
+  - {name: rate, type: float, label: {id: Tarif}, min: 10, max: 5}
+  - {name: day, type: date, label: {id: Hari}, min: "2026-02-30", max: 20260101}
+  - {name: start, type: time, label: {id: Mulai}, min: "18:00", max: "08:00"}
+  - {name: stop, type: time, label: {id: Selesai}, max: "24:00"}
+  - {name: rx, type: data, label: {id: Pola}, pattern: "(?i)abc"}
+  - {name: rx2, type: data, label: {id: Pola dua}, pattern: "(a)\\1"}
+  - {name: rx3, type: data, label: {id: Pola tiga}, pattern: "(abc"}
+  - {name: body, type: richtext, label: {id: Isi}, max_length: 100}
+  - name: lines
+    type: table
+    label: {id: Baris}
+    of: field_check_line
+    read_only_if: "qty > 0"
+  - {name: self, type: link, label: {id: Induk}, to: field_checks, peek: [pin, h_top]}
+  - {name: shown, type: data, label: {id: Tampil}, depends_on: "pin != ''", required_if: "ghost == 1", read_only_if: "h_top == ''"}
+  - {name: amount, type: int, label: {id: Nilai}}
+  - {name: lines2, type: table, label: {id: Baris dua}, of: field_check_line}
+  - {name: head2, type: heading, label: {id: Bawah}, required_if: "qty > 0"}
+rules:
+  - {name: via_link, on: save, check: "self.pin == ''", message: {id: Tidak boleh}}
+  - {name: via_rows, on: save, check: "lines.all(l, l.secret != '')", message: {id: Tidak boleh}}
+views:
+  list:
+    columns: [code, pin, h_top]

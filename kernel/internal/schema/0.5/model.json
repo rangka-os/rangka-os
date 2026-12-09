@@ -658,8 +658,17 @@
             "json",
             "signature",
             "money",
-            "geo"
-          ]
+            "geo",
+            "time",
+            "email",
+            "url",
+            "password",
+            "richtext",
+            "markdown",
+            "barcode",
+            "heading"
+          ],
+          "description": "time: a clock time HH:MM or HH:MM:SS; email, url: checked and normalised by the kernel; password: write-only, stored as a hash, never read back; richtext: a sanitised HTML subset; markdown: formatted text written as Markdown; barcode: the text a Code 128 or QR code carries; heading: no value, a sub-heading in the form (contract 0111)"
         },
         "label": {
           "$ref": "#/$defs/label"
@@ -774,6 +783,55 @@
         "grouping": {
           "type": "boolean",
           "description": "int or float: false writes the number without thousands separators (a year, a code), contract 0074 §4"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Text types: the whole value matches this regular expression (an empty value is not checked). Portable subset only: no look-around, back-references, inline flags, named groups, POSIX classes or repeat counts above 1000 (contract 0111 §5)"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Lowest value: a number for int, float, currency, percent, rating and money; \"YYYY-MM-DD\" for date; \"HH:MM\" or \"HH:MM:SS\" for time (contract 0111 §5)"
+        },
+        "max": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Highest value, of the same kind as min (contract 0111 §5)"
+        },
+        "min_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Text types: at least this many characters (an empty value is not checked; contract 0111 §5)"
+        },
+        "max_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Text types: at most this many characters (contract 0111 §5)"
+        },
+        "message": {
+          "$ref": "#/$defs/label",
+          "description": "Shown when pattern, min_length, max_length, min or max fails, instead of the kernel's default message (contract 0111 §5)"
+        },
+        "required_if": {
+          "$ref": "#/$defs/cel",
+          "description": "When this expression is true, the field is required (contract 0111 §5)"
+        },
+        "read_only_if": {
+          "$ref": "#/$defs/cel",
+          "description": "When this expression is true on the stored record, a client may not change the field; not on a table field (contract 0111 §6)"
+        },
+        "symbology": {
+          "enum": [
+            "code128",
+            "qr"
+          ],
+          "default": "code128",
+          "description": "barcode fields: Code 128 (1 to 80 printable ASCII characters) or a QR code (up to 1,024 characters), contract 0111 §1"
         }
       },
       "additionalProperties": false,

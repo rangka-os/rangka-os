@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# Every validator code of contract 0111 on an overlay's own fields and its checks.
+model: field_checks
+fields:
+  - {name: x_pin, type: password, label: {id: PIN lain}, index: true, in_list: true}
+  - {name: x_head, type: heading, label: {id: Bagian}, pattern: "x"}
+  - {name: x_code, type: data, label: {id: Kode lain}, pattern: "a{,5}", min_length: 4, max_length: 2}
+checks:
+  ghost: {pattern: "x"}
+  code: {pattern: "[0-9]+", max_length: 2}
+  qty: {min: 50}
+  amount: {min: 50, max: 10, min_length: 1}
+  h_top: {required_if: "qty > 0"}
+  body: {required_if: "nobody == 1"}
+  note: {min_length: 2, max_length: 1, required_if: "x_pin != ''"}
+  day: {message: {id: Hari salah}}
+  start: {pattern: "x"}
+  stop: {min: "7:00"}
+  item_text: {max: 3}
+  lines2: {read_only_if: "qty > 0"}
+  shown: {pattern: "(?=x)"}
+views:
+  list:
+    columns: [code, x_pin]

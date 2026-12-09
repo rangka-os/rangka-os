@@ -47,6 +47,225 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
 
 
+# ---- contract 0111: field types and checks on a field (validate_fieldchecks.go, fieldchecks.go)
+
+TEXT_CHECK_TYPES = {"data", "text", "phone", "npwp", "email", "url", "password", "barcode", "markdown"}
+BOUND_TYPES = {"int": "number", "float": "number", "currency": "number", "percent": "number", "rating": "number", "money": "number",
+               "date": "date", "time": "time"}
+CHECK_KEYS = ["pattern", "min", "max", "min_length", "max_length", "message", "required_if", "read_only_if"]
+HEADING_KEYS = {"name", "type", "label", "help", "depends_on", "hidden"}
+PASSWORD_REFUSED = ["default", "compute", "unique", "index", "in_list", "in_filter", "track_changes"]
+MAX_REPEAT = 1000
+_REPEAT_RE = re.compile(r"\{([0-9]*)(,([0-9]*))?\}")
+
+
+def _repeat_too_big(s):
+    return bool(s) and (len(s) > 4 or int(s) > MAX_REPEAT)
+
+
+def pattern_problem(p):
+    """"" when p is inside the portable subset of regular expressions (contract 0111 §5) and compiles as ^(?:p)$;
+    otherwise a short reason (fieldchecks.go PatternProblem: the same scan, the same words)."""
+    n = len(p)
+    in_class = class_start = prev_quant = False
+    i = 0
+    while i < n:
+        c = p[i]
+        if c == "\\":
+            if i + 1 >= n:
+                return "it ends with a lone backslash"
+            d = p[i + 1]
+            if ord(d) >= 0x80:
+                return f"\\{d} is not portable: escape only ASCII punctuation"
+            if d.isascii() and d.isalnum():
+                if d in "dDwWsStnrfv":
+                    pass
+                elif d in "bB":
+                    if in_class:
+                        return f"\\{d} inside [...] is not portable"
+                elif d == "x":
+                    hexd = "0123456789abcdefABCDEF"
+                    if i + 3 >= n or p[i + 2] not in hexd or p[i + 3] not in hexd:
+                        return "\\x needs exactly two hex digits"
+                    i += 2
+                else:
+                    return f"\\{d} is not portable (no back-references, \\A \\z \\Z \\G \\K \\p \\P or other escapes)"
+            i += 2
+            class_start = prev_quant = False
+            continue
+        if in_class:
+            if c == "[" and i + 1 < n and p[i + 1] == ":":
+                return "POSIX classes ([[:...:]]) are not portable"
+            if c == "]" and not class_start:
+                in_class = False
+            class_start = False
+            i += 1
+            continue
+        if c == "[":
+            in_class, class_start, prev_quant = True, True, False
+            i += 1
+            if i < n and p[i] == "^":
+                i += 1
+            continue
+        if c == "(":
+            prev_quant = False
+            if i + 1 < n and p[i + 1] == "?":
+                if i + 2 >= n or p[i + 2] != ":":
+                    return "(? may only start (?: (no look-around, inline flags or named groups)"
+                i += 3
+                continue
+        elif c in "*+?":
+            if c == "+" and prev_quant:
+                return "possessive quantifiers (*+ ++ ?+) are not portable"
+            prev_quant = not (c == "?" and prev_quant)  # a ? after a quantifier makes it lazy
+            i += 1
+            continue
+        elif c == "{":
+            m = _REPEAT_RE.match(p, i)
+            if m:
+                if m.group(1) == "" and m.group(2):
+                    return "{,n} is not portable: write {0,n}"
+                if m.group(1) != "":
+                    if _repeat_too_big(m.group(1)) or _repeat_too_big(m.group(3) or ""):
+                        return f"repeat counts above {MAX_REPEAT} are not portable"
+                    i = m.end()
+                    prev_quant = True
+                    continue
+        prev_quant = False
+        i += 1
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            re.compile("^(?:" + p + ")$")
+    except (re.error, OverflowError, RecursionError):
+        return "it does not compile as a regular expression"
+    return ""
+
+
+def parse_clock(s):
+    """Seconds of a time bound "HH:MM" or "HH:MM:SS" (two digits each), or None (fieldchecks.go ParseClock)."""
+    m = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?", s) if isinstance(s, str) else None
+    if not m:
+        return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0)
+
+
+def parse_day(s):
+    """Whether s is a valid date "YYYY-MM-DD" (fieldchecks.go ParseDay)."""
+    import datetime
+    if not isinstance(s, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s):
+        return False
+    try:
+        datetime.datetime.strptime(s, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def no_value_type(t):
+    """A heading holds nothing and a password only a hash: nothing may read them (contract 0111 §2, §4)."""
+    return t in ("heading", "password")
+
+
+def no_value_msg(ref, t):
+    if t == "heading":
+        return f"`{ref}` is a heading: it holds no value to read (contract 0111)"
+    return f"`{ref}` is a password field: it holds a hash nobody reads back (contract 0111)"
+
+
+def ftype_str(f):
+    t = f.get("type") if isinstance(f, dict) else None
+    return t if isinstance(t, str) else ""
+
+
+def _bound_above(kind, lo, hi):
+    if kind == "number":
+        return is_number(lo) and is_number(hi) and lo > hi
+    if kind == "date":
+        return parse_day(lo) and parse_day(hi) and lo > hi
+    if kind == "time":
+        a, b = parse_clock(lo), parse_clock(hi)
+        return a is not None and b is not None and a > b
+    return False
+
+
+def check_field_keys(rep, p, at, typ, f, app):
+    """The contract 0111 keys of one field (at "fields/<i>", app None) or of an overlay's checks on a field (at
+    "checks/<name>", app the app's field). validate_fieldchecks.go fieldCheckKeys."""
+    if app is None and typ == "heading":
+        for k in sorted(f):
+            if k not in HEADING_KEYS:
+                rep.add("error", p, f"{at}/{k}", "heading_key", f'a heading takes only name, type, label, help, depends_on and hidden; "{k}" has no meaning on it (contract 0111)')
+        return
+    if app is None and typ == "password":
+        for k in PASSWORD_REFUSED:
+            if k in f:
+                rep.add("error", p, f"{at}/{k}", "password_key", f"a password field holds a hash nobody reads back, so it cannot take {k} (contract 0111)")
+
+    def get(k):
+        if k in f:
+            return f[k], True
+        if app is not None and k in app:
+            return app[k], True
+        return None, False
+    bad = set()
+    for k in CHECK_KEYS:
+        if k not in f:
+            continue
+        if app is not None and k in app:
+            rep.add("error", p, f"{at}/{k}", "check_redefined", f"{pystr(app.get('name'))} already sets {k}; an overlay adds checks, it never replaces one (contract 0111)")
+            bad.add(k)
+            continue
+        msg = ""
+        if k in ("pattern", "min_length", "max_length"):
+            if typ not in TEXT_CHECK_TYPES:
+                msg = f"{k} checks text; a {typ} field is not a text type (contract 0111)"
+        elif k in ("min", "max"):
+            if typ not in BOUND_TYPES:
+                msg = f"{k} needs a number, date or time field; a {typ} field has no bounds (contract 0111)"
+        elif k in ("required_if", "read_only_if"):
+            if typ == "heading":
+                msg = f"{k} needs a field with a value; a heading has none (contract 0111)"
+            elif k == "read_only_if" and typ == "table":
+                msg = "read_only_if is not for a table field: set it on the fields of the child model (contract 0111)"
+        if msg:
+            rep.add("error", p, f"{at}/{k}", "check_type", msg)
+            bad.add(k)
+    if "symbology" in f and typ != "barcode":
+        rep.add("error", p, f"{at}/symbology", "check_type", f"symbology is for barcode fields; a {typ} field draws no barcode (contract 0111)")
+    if isinstance(f.get("pattern"), str) and "pattern" not in bad:
+        why = pattern_problem(f["pattern"])
+        if why:
+            rep.add("error", p, f"{at}/pattern", "bad_pattern", f"pattern `{f['pattern']}`: {why} (contract 0111)")
+    kind = BOUND_TYPES.get(typ, "")
+    valid = set()
+    for k in ("min", "max"):
+        if k not in f or k in bad:
+            continue
+        x = f[k]
+        if kind == "number" and not is_number(x):
+            rep.add("error", p, f"{at}/{k}", "bad_bound", f"{k} of a {typ} field must be a number (contract 0111)")
+        elif kind == "date" and not parse_day(x):
+            rep.add("error", p, f"{at}/{k}", "bad_bound", f'{k} of a date field must be a date "YYYY-MM-DD" (contract 0111)')
+        elif kind == "time" and parse_clock(x) is None:
+            rep.add("error", p, f"{at}/{k}", "bad_bound", f'{k} of a time field must be a time "HH:MM" or "HH:MM:SS" (contract 0111)')
+        else:
+            valid.add(k)
+    if kind and valid:
+        (lo, ok_lo), (hi, ok_hi) = get("min"), get("max")
+        if ok_lo and ok_hi and _bound_above(kind, lo, hi):
+            rep.add("error", p, f"{at}/{'max' if 'max' in f else 'min'}", "bad_bound", f"min {pystr(lo)} is above max {pystr(hi)} (contract 0111)")
+    if typ in TEXT_CHECK_TYPES and "min_length" not in bad and "max_length" not in bad and ("min_length" in f or "max_length" in f):
+        (lo, ok_lo), (hi, ok_hi) = get("min_length"), get("max_length")
+        if ok_lo and ok_hi and is_number(lo) and is_number(hi) and lo > hi:
+            rep.add("error", p, f"{at}/{'max_length' if 'max_length' in f else 'min_length'}", "bad_bound", f"min_length {pystr(lo)} is above max_length {pystr(hi)} (contract 0111)")
+
+
 def check_on_delete(rep, p, i, f, model):
     """Contract 0106 §1: on_delete only on a link field; set_null never on a required field; cascade never into a document,
     a child model's rows or a ledger, and set_null never on a ledger (validate.go onDeleteCheck)."""
@@ -767,6 +986,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                         rep.add("error", p, f"fields/{i}/{key}", "unknown_model", f'"{t}" is not a model in this app or its dependencies{suggest(t, visible)}')
                 check_set_once(rep, p, i, f, m.get("is_child") is True)
                 check_on_delete(rep, p, i, f, m)
+                check_field_keys(rep, p, f"fields/{i}", ftype_str(f), f, None)
                 if "track_changes" in f and f.get("type") == "table":
                     rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
@@ -775,9 +995,11 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     tm = visible.get(f.get("to"))
                     if tm and pk not in {x["name"] for x in tm[2].get("fields", [])} | SYSTEM_FIELDS:
                         rep.add("error", p, f"fields/{i}/peek", "unknown_field", f'"{pk}" is not a field of {f["to"]}')
+                    elif tm and no_value_type(field_type_in(tm[2], pk)):
+                        rep.add("error", p, f"fields/{i}/peek", "no_value_field", no_value_msg(f"{f['to']}.{pk}", field_type_in(tm[2], pk)))
                 if f.get("relative_to") and f["relative_to"] not in fields:
                     rep.add("error", p, f"fields/{i}/relative_to", "unknown_field", f'"{f["relative_to"]}" is not a field')
-                for key in ("default", "compute", "depends_on"):
+                for key in ("default", "compute", "depends_on", "required_if", "read_only_if"):
                     if key in f:
                         check_expr(rep, p, f"fields/{i}/{key}", f[key], m, with_parent(mname, m, fields, visible), visible)
                         if isinstance(f[key], str) and re.search(r"\brandom_code\s*\(", f[key]):
@@ -786,6 +1008,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 check_money(rep, p, mname, m, i, f, fields, visible)
             if m.get("title_field") and m["title_field"] not in fields:
                 rep.add("error", p, "title_field", "unknown_field", f'"{m["title_field"]}" is not a field{suggest(m["title_field"], fields)}')
+            elif m.get("title_field") and no_value_type(ftype_str(fields[m["title_field"]])):
+                rep.add("error", p, "title_field", "no_value_field", no_value_msg(m["title_field"], ftype_str(fields[m["title_field"]])))
             for i, r in enumerate(m.get("rules", [])):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, fields, visible)
                 check_edi_model_call(rep, p, f"rules/{i}/check", r.get("check", ""))
@@ -839,6 +1063,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
             for i, c in enumerate(views.get("list", {}).get("columns", [])):
                 if c not in known:
                     rep.add("error", p, f"views/list/columns/{i}", "unknown_field", f'"{c}" is not a field{suggest(c, known)}')
+                elif no_value_type(ftype_str(fields.get(c))):
+                    rep.add("error", p, f"views/list/columns/{i}", "no_value_field", no_value_msg(c, ftype_str(fields.get(c))))
             kb = views.get("kanban")
             if kb:
                 g = fields.get(kb.get("group_by"))
@@ -1045,10 +1271,15 @@ def check_expr(rep, p, where, expr, m, fields, visible):
                     rep.add("error", p, where, "unknown_field", f'`parent.{member}`: {pn} has no field "{member}"{suggest(member, target)}')
                     break
             continue
+        if f and no_value_type(ftype_str(f)):
+            rep.add("error", p, where, "no_value_field", no_value_msg(head, ftype_str(f)))
+            continue
         if member and f and f.get("type") == "link" and f.get("to") in visible:
             target = {x["name"] for x in visible[f["to"]][2].get("fields", [])} | SYSTEM_FIELDS
             if member not in target:
                 rep.add("error", p, where, "unknown_field", f'`{head}.{member}`: {f["to"]} has no field "{member}"{suggest(member, target)}')
+            elif no_value_type(field_type_in(visible[f["to"]][2], member)):
+                rep.add("error", p, where, "no_value_field", no_value_msg(f"{head}.{member}", field_type_in(visible[f["to"]][2], member)))
     check_methods(rep, p, where, expr)
     for var, rng, member in loop_refs(expr):
         f = fields.get(rng)
@@ -1056,10 +1287,21 @@ def check_expr(rep, p, where, expr, m, fields, visible):
             target = {x["name"] for x in visible[f["of"]][2].get("fields", []) if isinstance(x, dict) and "name" in x} | SYSTEM_FIELDS
             if member not in target:
                 rep.add("error", p, where, "unknown_field", f'`{var}.{member}`: {f["of"]} has no field "{member}"{suggest(member, target)}')
+            elif no_value_type(field_type_in(visible[f["of"]][2], member)):
+                rep.add("error", p, where, "no_value_field", no_value_msg(f"{var}.{member}", field_type_in(visible[f["of"]][2], member)))
     for m_ in re.finditer(r"option\(\s*'(\w+)'", expr):
         f = fields.get(m_.group(1))
         if not f or f.get("type") != "select":
             rep.add("error", p, where, "bad_option", f'option() needs a select field; "{m_.group(1)}" is not one')
+
+
+def field_type_in(m, name):
+    """The type of the field name of model m ("" when it has none); the last declaration wins, as fieldMap."""
+    t = ""
+    for x in m.get("fields", []) if isinstance(m.get("fields"), list) else []:
+        if isinstance(x, dict) and "name" in x and x["name"] == name:
+            t = ftype_str(x)
+    return t
 
 
 def check_cycles(rep, p, fields):
@@ -4693,6 +4935,7 @@ def check_overlays(rep, V, apps, allmodels, overlays):
             seen.add(n)
             check_set_once(rep, p, i, f, m.get("is_child") is True)  # an overlay may not unlock what a module may not
             check_on_delete(rep, p, i, f, m)
+            check_field_keys(rep, p, f"fields/{i}", ftype_str(f), f, None)
             for key in ("to", "of"):
                 t = f.get(key)
                 if t and t not in visible:
@@ -4701,11 +4944,26 @@ def check_overlays(rep, V, apps, allmodels, overlays):
                 tm = visible.get(f.get("to"))
                 if tm and pk not in {x["name"] for x in tm[2].get("fields", [])} | SYSTEM_FIELDS:
                     rep.add("error", p, f"fields/{i}/peek", "unknown_field", f'"{pk}" is not a field of {f["to"]}')
+                elif tm and no_value_type(field_type_in(tm[2], pk)):
+                    rep.add("error", p, f"fields/{i}/peek", "no_value_field", no_value_msg(f"{f['to']}.{pk}", field_type_in(tm[2], pk)))
             if f.get("relative_to") and f["relative_to"] not in merged:
                 rep.add("error", p, f"fields/{i}/relative_to", "unknown_field", f'"{f["relative_to"]}" is not a field')
-            for key in ("default", "compute", "depends_on"):
+            for key in ("default", "compute", "depends_on", "required_if", "read_only_if"):
                 if key in f:
                     check_expr(rep, p, f"fields/{i}/{key}", f[key], m, merged, visible)
+        checks = o.get("checks") if isinstance(o.get("checks"), dict) else {}
+        for fn in sorted(checks):  # contract 0111 §7: checks on the app's fields, only added
+            at = f"checks/{fn}"
+            if fn not in merged:
+                rep.add("error", p, at, "unknown_field", f'"{fn}" is not a field of {mn}{suggest(fn, merged)}')
+                continue
+            c = checks[fn]
+            if not isinstance(c, dict):
+                continue
+            check_field_keys(rep, p, at, ftype_str(merged[fn]), c, merged[fn])
+            for key in ("required_if", "read_only_if"):
+                if key in c:
+                    check_expr(rep, p, f"{at}/{key}", c[key], m, merged, visible)
         for i, r in enumerate(o.get("rules", [])):
             if isinstance(r, dict):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, merged, visible)
@@ -4749,6 +5007,8 @@ def check_overlays(rep, V, apps, allmodels, overlays):
                 fn = ad.get("field")
                 if fn not in (merged if view == "form" else known):
                     rep.add("error", p, f"views/{view}/add/{i}", "unknown_field", f'"{fn}" is not a field of {mn}{suggest(fn or "", merged)}')
+                elif view == "list" and no_value_type(ftype_str(merged.get(fn))):
+                    rep.add("error", p, f"views/{view}/add/{i}", "no_value_field", no_value_msg(fn, ftype_str(merged.get(fn))))
                 if ad.get("after") and ad["after"] not in have:
                     rep.add("error", p, f"views/{view}/add/{i}/after", "unknown_field", f'"{ad["after"]}" is not in the {view} view of {mn}')
         check_overlay_options_views(rep, p, mn, o, m, merged, known)
@@ -4801,6 +5061,8 @@ def check_overlay_options_views(rep, p, mn, o, m, merged, known):
     for i, c in enumerate(lst.get("columns", [])):
         if not isinstance(c, str) or c not in known:
             rep.add("error", p, f"views/list/columns/{i}", "unknown_field", f'"{c}" is not a field of {mn}{suggest(c if isinstance(c, str) else "", merged)}')
+        elif no_value_type(ftype_str(merged.get(c))):
+            rep.add("error", p, f"views/list/columns/{i}", "no_value_field", no_value_msg(c, ftype_str(merged.get(c))))
     kcols = (ov.get("kanban") or {}).get("columns", []) if isinstance(ov.get("kanban"), dict) else []
     if not kcols:
         return
@@ -4919,10 +5181,10 @@ PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status
 PORTAL_LINES = {"document": (["columns"], ["item", "qty", "note", "key", "later"]), "order_page": (["item", "qty"], ["columns"]),
                 "catalogue": (["item", "qty"], ["columns", "later"])}
 PORTAL_TEXT = {"data", "text", "small_text"}
-PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password"}
+PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password", "richtext", "heading"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
-PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone"}
-PORTAL_INTAKE_REFUSED = {"link", "multiselect", "daterange", "money"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
+PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone", "email"}
+PORTAL_INTAKE_REFUSED = {"link", "multiselect", "daterange", "money", "markdown", "barcode"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
 
 
 def load_portals(rep, portals, app, root):

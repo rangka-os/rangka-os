@@ -1045,6 +1045,7 @@ func (v *validator) overlays(all map[string]vis) {
 			seen[n] = true
 			setOnceCheck(v.rep.extra, p, i, f, boolean(own.Raw, "is_child")) // an overlay may not unlock what a module may not (audit R3-1)
 			onDeleteCheck(v.rep.extra, p, i, f, own.Raw)
+			fieldCheckKeys(v.rep.extra, p, fmt.Sprintf("fields/%d", i), str(f, "type"), f, nil)
 			for _, key := range []string{"to", "of"} {
 				if t, _ := f[key].(string); t != "" {
 					if _, ok := visible[t]; !ok {
@@ -1056,6 +1057,8 @@ func (v *validator) overlays(all map[string]vis) {
 				to, _ := f["to"].(string)
 				if tm, ok := visible[to]; ok && !union(fieldNames(tm.m), SystemFields)[pyStr(pk)] {
 					v.rep.extra("error", p, fmt.Sprintf("fields/%d/peek", i), "unknown_field", fmt.Sprintf(`"%s" is not a field of %s`, pyStr(pk), to))
+				} else if t := str(fieldMap(tm.m)[pyStr(pk)], "type"); ok && noValueType(t) {
+					v.rep.extra("error", p, fmt.Sprintf("fields/%d/peek", i), "no_value_field", noValueMsg(to+"."+pyStr(pk), t))
 				}
 			}
 			if rt, ok := f["relative_to"]; ok && truthy(rt) {
@@ -1063,9 +1066,29 @@ func (v *validator) overlays(all map[string]vis) {
 					v.rep.extra("error", p, fmt.Sprintf("fields/%d/relative_to", i), "unknown_field", fmt.Sprintf(`"%s" is not a field`, pyStr(rt)))
 				}
 			}
-			for _, key := range []string{"default", "compute", "depends_on"} {
+			for _, key := range []string{"default", "compute", "depends_on", "required_if", "read_only_if"} {
 				if e, ok := f[key]; ok {
 					v.exprTo(true, p, fmt.Sprintf("fields/%d/%s", i, key), e, merged, visible)
+				}
+			}
+		}
+		// checks on the app's fields (contract 0111 §7): only added, never replacing a key the field sets
+		checks := asMap(o["checks"])
+		for _, fn := range sortedKeys(checks) {
+			at := "checks/" + fn
+			af, ok := merged[fn]
+			if !ok {
+				v.rep.extra("error", p, at, "unknown_field", fmt.Sprintf(`"%s" is not a field of %s%s`, fn, mn, suggest(fn, keys(merged))))
+				continue
+			}
+			c := asMap(checks[fn])
+			if c == nil {
+				continue
+			}
+			fieldCheckKeys(v.rep.extra, p, at, str(af, "type"), c, af)
+			for _, key := range []string{"required_if", "read_only_if"} {
+				if e, ok := c[key]; ok {
+					v.exprTo(true, p, at+"/"+key, e, merged, visible)
 				}
 			}
 		}
@@ -1166,6 +1189,8 @@ func (v *validator) overlays(all map[string]vis) {
 				}
 				if !okField {
 					v.rep.extra("error", p, fmt.Sprintf("views/%s/add/%d", view, i), "unknown_field", fmt.Sprintf(`"%s" is not a field of %s%s`, fn, mn, suggest(fn, keys(merged))))
+				} else if t := str(merged[fn], "type"); view == "list" && noValueType(t) {
+					v.rep.extra("error", p, fmt.Sprintf("views/%s/add/%d", view, i), "no_value_field", noValueMsg(fn, t))
 				}
 				if after := pyStrOr(ad["after"]); after != "" && !contains(have, after) {
 					v.rep.extra("error", p, fmt.Sprintf("views/%s/add/%d/after", view, i), "unknown_field", fmt.Sprintf(`"%s" is not in the %s view of %s`, after, view, mn))
@@ -1240,6 +1265,8 @@ func (v *validator) overlayOptionsAndViews(p, mn string, o map[string]any, own *
 	for i, c := range asList(asMap(ov["list"])["columns"]) {
 		if fn := pyStr(c); !known[fn] {
 			v.rep.extra("error", p, fmt.Sprintf("views/list/columns/%d", i), "unknown_field", fmt.Sprintf(`"%s" is not a field of %s%s`, fn, mn, suggest(fn, keys(merged))))
+		} else if t := str(merged[fn], "type"); noValueType(t) {
+			v.rep.extra("error", p, fmt.Sprintf("views/list/columns/%d", i), "no_value_field", noValueMsg(fn, t))
 		}
 	}
 	cols := asList(asMap(ov["kanban"])["columns"])

@@ -49,7 +49,7 @@ validate: build
 # with every consent code), the broken apps copy,
 # the broken apps + broken site (overlays, theme contrast) + broken connectors, and the
 # contract 0001 layout (modules/ + apps/), valid and broken, print formats + letterheads, valid and broken, and
-# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073), valid and broken, connector field mappings (contract 0081), valid and broken, and outbound webhooks (contract 0092), valid and broken.
+# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073), valid and broken, connector field mappings (contract 0081), valid and broken, outbound webhooks (contract 0092), valid and broken, and every field type and check (contract 0111; broken in broken-apps and broken-site).
 # template_error (a template Go's html/template cannot parse) is kernel only: Python has no Go template parser,
 # so the broken print input has no such template.
 compare-python: build
@@ -112,7 +112,8 @@ compare-python: build
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-subdomains" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-unused" \
 	            "testdata/modules-apps/apps --site testdata/webhooks/site" \
-	            "testdata/modules-apps/apps --site testdata/broken-webhooks/site"; do \
+	            "testdata/modules-apps/apps --site testdata/broken-webhooks/site" \
+	            "testdata/field-types/apps --site testdata/field-types/site"; do \
 	  python3 ../tools/rangka_validate.py $$args > $$D/py.txt; \
 	  set -- $$args; a=$$1; shift; $(BIN) validate --apps $$a "$$@" > $$D/go.txt; \
 	  if diff $$D/py.txt $$D/go.txt; then echo "identical ($$(tail -1 $$D/go.txt)): $$args"; else rc=1; fi; \

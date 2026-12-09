@@ -965,6 +965,27 @@ html[data-raka="dock"] .ap-ubah-card { right: calc(var(--raka-dock-w, 400px) + 1
 .ap-bulk-list li span { color: var(--muted); font-size: 13px; }
 .ap-bulk-list li.is-bad span { color: var(--bad); }
 .ap-bulk-list li.is-held span { color: var(--warn); }
+/* list: Ubah langsung and Ubah kolom (contract 0119) */
+.ap-ie-cell { display: flex; align-items: center; width: calc(100% + 12px); min-height: 32px; margin: -6px -6px; padding: 5px; border: 1px dashed var(--line);
+  border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: inherit; cursor: text; }
+.rk-num .ap-ie-cell { justify-content: flex-end; }
+.ap-ie-cell:hover { border-color: var(--line-strong); background: var(--soft); }
+.ap-ie-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ap-ie-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ap-ie-empty { color: var(--faint); }
+.ap-ie-edit { display: grid; gap: 6px; min-width: 220px; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  background: var(--surface); box-shadow: var(--shadow-pop); text-align: left; }
+.ap-ie-edit .rk-field > label, .ap-ie-edit .ap-check label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ap-ie-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.ap-bulk-form { display: grid; gap: 12px; }
+.ap-bulk-result { display: grid; gap: 8px; }
+.ap-bulk-prog { height: 8px; border-radius: var(--r-pill); background: var(--soft); overflow: hidden; }
+.ap-bulk-bar { display: block; height: 100%; background: var(--brand); transition: width .3s ease; }
+.ap-bulk-list li a { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ap-bulk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.ap-bulk-page { max-width: 720px; }
+@media (max-width: 490px) { .ap-bulk-acts .rk-btn, .ap-bulk-form .rk-btn { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .ap-bulk-bar { transition: none; } }
 /* touch: every control on the staff screens is at least 44px high (gloves, moving vehicles, one thumb) */
 .ap-roll .rk-btn, .ap-handover .rk-btn, .ap-clock .rk-btn, .ap-route .rk-btn, .ap-doc-pick .rk-btn { min-height: 44px; }
 .ap-roll-notebtn, .ap-ho-del, .ap-route-back { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }

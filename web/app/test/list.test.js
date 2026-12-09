@@ -98,7 +98,7 @@ test("loadListPrefs drops unknown fields", () => {
   assert.strictEqual(p.sort, "-posting_date", "an unknown sort falls back to views.list.sort");
   assert.strictEqual(p.group, null, "an unknown group is dropped");
   const ok = memStorage({ "rk.list.kopi.sales_invoice": JSON.stringify({ view: "group", sort: "grand_total", columns: ["customer"], group: "status" }) });
-  assert.deepStrictEqual(plain(A.loadListPrefs(ok, "kopi", "sales_invoice", META)), { view: "group", sort: "grand_total", columns: ["customer"], group: "status", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null });
+  assert.deepStrictEqual(plain(A.loadListPrefs(ok, "kopi", "sales_invoice", META)), { view: "group", sort: "grand_total", columns: ["customer"], group: "status", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null, inline: false });
   // kanban is not a view of a model without views.kanban and without a select field
   const kb = memStorage({ "rk.list.kopi.lead": JSON.stringify({ view: "kanban" }) });
   assert.strictEqual(A.loadListPrefs(kb, "kopi", "lead", META).view, "list");
@@ -114,10 +114,20 @@ test("loadListPrefs keeps Ditugaskan ke saya (contract 0113 §8)", () => {
   assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).mine, false);
 });
 
+test("loadListPrefs keeps Ubah langsung (contract 0119 §2)", () => {
+  const A = load();
+  const mem = {};
+  const st = { getItem: (k) => mem[k] || null, setItem: (k, v) => { mem[k] = v; } };
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", columns: ["name"], inline: true });
+  assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).inline, true);
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", columns: ["name"], inline: 1 });
+  assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).inline, false);
+});
+
 test("loadListPrefs falls back to views.default", () => {
   const A = load();
   const empty = memStorage();
-  assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "deal", META)), { view: "kanban", sort: null, columns: ["name", "stage", "value"], group: null, board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null });
+  assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "deal", META)), { view: "kanban", sort: null, columns: ["name", "stage", "value"], group: null, board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null, inline: false });
   assert.strictEqual(A.loadListPrefs(empty, "kopi", "sales_invoice", META).view, "list");
   assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "lead", META).columns), ["name", "lead_name"]);
   // broken JSON, a throwing storage and no storage at all give the defaults too
@@ -133,8 +143,8 @@ test("saveListPrefs writes rk.list.<org>.<model> and loadListPrefs reads it back
   const A = load();
   const st = memStorage();
   A.saveListPrefs(st, "kopi", "deal", { view: "report", sort: "-value", columns: ["name", "value"], group: "stage" });
-  assert.deepStrictEqual(JSON.parse(st.data["rk.list.kopi.deal"]), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null });
-  assert.deepStrictEqual(plain(A.loadListPrefs(st, "kopi", "deal", META)), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null });
+  assert.deepStrictEqual(JSON.parse(st.data["rk.list.kopi.deal"]), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null, inline: false });
+  assert.deepStrictEqual(plain(A.loadListPrefs(st, "kopi", "deal", META)), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null, mine: false, cal: "month", scale: "week", lane: null, inline: false });
   // the saved view picked last ("terakhir dipakai", contract 0102 §8); "" is Semua data
   A.saveListPrefs(st, "kopi", "deal", { view: "list", saved: "vw_1" });
   assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).saved, "vw_1");

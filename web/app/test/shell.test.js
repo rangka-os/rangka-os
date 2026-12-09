@@ -52,6 +52,8 @@ test("parseRoute covers every hash form", () => {
   assert.deepStrictEqual(plain(p("#/pengaturan/tampilan")), { kind: "appearance" });
   assert.deepStrictEqual(plain(p("#/pengaturan/publik")), { kind: "publicPages" });
   assert.deepStrictEqual(plain(p("#/masuk/tautan?t=abc")), { kind: "signinLink" });
+  assert.deepStrictEqual(plain(p("#/ubah-massal/blk_1a2b")), { kind: "bulkEdit", id: "blk_1a2b" }); // contract 0119 §6
+  assert.strictEqual(p("#/ubah-massal").kind, "notfound");
 });
 
 test("Tim (contract 0056 §4): only an owner gets the entry, after Modul dan sambungan", () => {

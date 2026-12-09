@@ -18,7 +18,10 @@
  * - Gantt (gantt.js, contract 0118): when the model has views.gantt; every matching row (at most 500), lanes on
  *   prefs.lane (null: views.gantt.group_by, "": none) and the scale kept as prefs.scale. A saved Gantt view keeps the
  *   lane in group_by.
- * - Daftar: a checkbox column; selected rows show the bulk bar (count and "Hapus pilihan").
+ * - Daftar: a checkbox column; selected rows show the bulk bar (count, "Ajukan", "Ubah kolom", "Pilih semua n yang cocok"
+ *   once the whole page is picked, and "Hapus pilihan"). "Ubah kolom" is RangkaApp.BulkEditDialog (bulkedit.js, contract 0119).
+ * - "Ubah langsung" (Daftar and Laporan, kept in the list's preferences): list-editable cells of draft rows become
+ *   RangkaApp.InlineCell, saved with the form's PATCH; the number links to the record and rows no longer open on click.
  * - Kelompok: group headers (count and the sums of the views.list number columns) from GET /api/v1/aggregate; opening
  *   a group lists its rows (`field == 'v'` added to the filter), 20 at a time with "Muat lagi". The "Lainnya" bucket
  *   past the 50 largest groups cannot be opened. Not offered while a change set is previewed (no preview aggregate).
@@ -258,7 +261,8 @@
       mine: saved.mine === true, // "Ditugaskan ke saya" (contract 0113 §8)
       cal: CAL_MODES.indexOf(saved.cal) >= 0 ? saved.cal : "month", // the calendar's mode (contract 0118 §6)
       scale: GANTT_SCALES.indexOf(saved.scale) >= 0 ? saved.scale : "week", // the Gantt's scale
-      lane: saved.lane === "" || laneFields(meta, model).indexOf(saved.lane) >= 0 ? saved.lane : null // null: views.gantt.group_by
+      lane: saved.lane === "" || laneFields(meta, model).indexOf(saved.lane) >= 0 ? saved.lane : null, // null: views.gantt.group_by
+      inline: saved.inline === true // "Ubah langsung" (contract 0119 §2)
     };
   }
 
@@ -266,7 +270,7 @@
     try {
       if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
         saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true, cal: prefs.cal || "month", scale: prefs.scale || "week",
-        lane: typeof prefs.lane === "string" ? prefs.lane : null }));
+        lane: typeof prefs.lane === "string" ? prefs.lane : null, inline: prefs.inline === true }));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -603,12 +607,23 @@
 
   function ListTable(p) {
     var narrow = useNarrow();
-    if (narrow) return h(ListCards, p);
+    if (narrow) return h(ListCards, p); // phone cards never edit inline (contract 0119 §2, P7)
     return h(WideTable, p);
   }
 
+  /** A list cell while "Ubah langsung" is on (contract 0119 §2): a list-editable column of an editable row is an
+   *  InlineCell; the number is a link to the record (the row itself no longer opens it). */
+  function inlineCell(ie, ctx, m, c, r) {
+    var mm = ctx.meta.models[m], fd = ctx.eng.field(m, c), BE = RA.bulkedit;
+    if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? "Draf baru" : r.name);
+    if (!fd || !RA.InlineCell || !BE.isListEditable(mm, fd) || !BE.rowEditable(mm, r)) return cellFor(m, c, r, ctx);
+    var key = r.name + "|" + c;
+    return h(RA.InlineCell, { key: key, ctx: ctx, model: m, field: fd, rec: r, open: ie.open === key,
+      onOpen: function () { ie.setOpen(key); }, onClose: function () { ie.setOpen(null); }, onSaved: ie.onSaved }, cellFor(m, c, r, ctx));
+  }
+
   function WideTable(p) {
-    var ctx = p.ctx, m = p.model;
+    var ctx = p.ctx, m = p.model, ie = p.inline;
     var cols = tableCols(ctx, m, p.columns, p.sort), sel = p.selected, pick = !!p.onSelect;
     var names = p.rows.map(function (r) { return r.name; });
     var all = pick && names.length > 0 && names.every(function (n) { return sel[n]; }), some = pick && !all && names.some(function (n) { return sel[n]; });
@@ -632,6 +647,11 @@
           })
           : p.rows.map(function (r) {
             var on = pick && !!sel[r.name];
+            if (ie) { // Ubah langsung: cells edit, the number opens the record
+              return h("tr", { key: r.name, className: cx("ap-ie-row", on && "rk-checked") },
+                pick ? h("td", { className: "rk-cb-cell" }, h(R.Checkbox, { checked: on, "aria-label": "Pilih " + r.name, onChange: function () { p.onSelect([r.name], !on); } })) : null,
+                cols.map(function (c) { return h("td", { key: c.key, className: c.numeric ? "rk-num" : undefined }, inlineCell(ie, ctx, m, c.key, r)); }));
+            }
             return h("tr", { key: r.name, tabIndex: 0, className: on ? "rk-checked" : undefined, onClick: function () { open(r); }, onKeyDown: function (e) { if (e.key === "Enter" && e.target === e.currentTarget) open(r); } },
               pick ? h("td", { className: "rk-cb-cell", onClick: stop }, h(R.Checkbox, { checked: on, "aria-label": "Pilih " + r.name, onChange: function () { p.onSelect([r.name], !on); } })) : null,
               cols.map(function (c) { return h("td", { key: c.key, className: c.numeric ? "rk-num" : undefined }, cellFor(m, c.key, r, ctx)); }));
@@ -696,7 +716,7 @@
       var fd = eng.field(m, c), numeric = !!fd && (fd.type === "currency" || eng.numeric(fd));
       return { field: c, label: colLabel(eng, m, c), align: numeric ? "right" : undefined, render: function (v, r) {
         if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? "Draf baru" : r.name);
-        return cellFor(m, c, r, ctx);
+        return p.inline ? inlineCell(p.inline, ctx, m, c, r) : cellFor(m, c, r, ctx);
       } };
     });
     var totals;
@@ -767,8 +787,12 @@
     var sls = useState({}), selected = sls[0], setSelected = sls[1];
     var bbs = useState(false), bulkBusy = bbs[0], setBulkBusy = bbs[1];
     var brs = useState(null), bulkResult = brs[0], setBulkResult = brs[1]; // the last "Ajukan" answer, shown in a dialog
+    var ios = useState(null), inlineOpen = ios[0], setInlineOpen = ios[1]; // the open cell of Ubah langsung, "<name>|<field>"
+    var ams = useState(false), allMatching = ams[0], setAllMatching = ams[1]; // "Pilih semua n yang cocok" (contract 0119 §6)
+    var bes = useState(false), bulkEditing = bes[0], setBulkEditing = bes[1];
     var seq = useRef(0), aseq = useRef(0), gseq = useRef({});
     var filters = useQuickFilters(ctx, m, mm);
+    var narrowList = useNarrow(); // phone cards never edit inline (contract 0119 §2, P7)
     // saved views (views.js, contract 0102): the list the kernel answers, the view on screen and what it adds besides
     // the quick filters (its other rows and its CEL filter)
     var vls = useState(null), vlist = vls[0], setVlist = vls[1];
@@ -845,6 +869,8 @@
     useEffect(function () {
       var mine = ++seq.current;
       setSelected({});
+      setAllMatching(false);
+      setInlineOpen(null);
       if (view === "group") { setLoading(false); return; }
       setLoading(true);
       var timeline = view === "calendar" || view === "gantt", whole = board || view === "tree" || timeline;
@@ -967,6 +993,13 @@
     // rangka.pen: search and "Buat …" in the header; under it the views as tabs, the filters and tools on the right
     var search = h("label", { key: "q", className: "rk-search ap-head-search" }, h(R.Icon, { name: "search" }),
       h("input", { placeholder: "Cari " + lower(label) + "…", value: query, onChange: function (e) { setQuery(e.target.value); }, "aria-label": "Cari" }));
+    // "Ubah langsung" (contract 0119 §2): Daftar and Laporan, when a shown column is list-editable and the person may write
+    var BE = RA.bulkedit;
+    var editCols = BE && !ctx.readOnly && BE.canWrite(mm) ? columns.filter(function (c) { var fd = eng.field(m, c); return !!fd && BE.isListEditable(mm, fd); }) : [];
+    var inlineOn = !!(prefs.inline && editCols.length && (view === "list" || view === "report") && !narrowList);
+    var inline = inlineOn ? { open: inlineOpen, setOpen: setInlineOpen, onSaved: function (rec) {
+      if (rec) setData(function (cur) { return { rows: cur.rows.map(function (r) { return r.name === rec.name ? rec : r; }), total: cur.total }; });
+    } } : null;
     var tools = h("div", { className: "ap-list-tools" },
       ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, "Ditugaskan ke saya") : null,
@@ -992,8 +1025,12 @@
 
     var total = view === "group" ? (agg ? agg.count : 0) : data.total;
     var busy = view === "group" ? !agg && !aggErr : loading;
+    // "Ubah langsung" sits in the header beside search, so the view toolbar keeps one row on a laptop
+    var inlineBtn = editCols.length && (view === "list" || view === "report") && !narrowList ? h(R.Button, { key: "ie", icon: "edit", variant: inlineOn ? "primary" : undefined,
+      className: "ap-list-inline", "aria-pressed": inlineOn ? "true" : "false",
+      onClick: function () { setInlineOpen(null); setPrefs({ inline: !inlineOn }); } }, "Ubah langsung") : null;
     var header = h(R.PageHeader, { title: label, tags: !busy && total ? h("span", { className: "ap-headcount" }, total.toLocaleString("id-ID") + " data") : null,
-      extra: newBtn ? [search, newBtn] : [search] });
+      extra: [inlineBtn, search, newBtn].filter(Boolean) });
     // in Ubah an empty board still shows its columns, so stages can be added and ordered before the first record;
     // a failed aggregate is not an empty list: the group view shows its error and "Coba lagi"
     // the calendar shows its empty period (the range is a filter of its own), never "Belum ada"
@@ -1028,11 +1065,24 @@
         setReload(function (x) { return x + 1; });
       }, function (e) { ctx.toast("bad", "Gagal mengajukan", (e && e.message) || ""); }).then(function () { setBulkBusy(false); });
     }
-    var bulk = view === "list" ? h(R.BulkBar, { count: picked.length },
-      canSubmit ? h(R.Button, { size: "sm", variant: "primary", disabled: !drafts.length || bulkBusy, loading: bulkBusy,
+    // "Ubah kolom" (contract 0119 §6): the picked rows, or every record the list matches once the whole page is picked
+    var canBulkEdit = !!(BE && !ctx.readOnly && BE.canWrite(mm) && BE.listEditableFields(mm).length && RA.BulkEditDialog);
+    var pageAll = data.rows.length > 0 && picked.length === data.rows.length;
+    var matchAll = allMatching && pageAll && data.total > data.rows.length;
+    var bulkCount = matchAll ? data.total : picked.length;
+    var bulkSel = matchAll ? { where: { filter: filter || "", q: dq || "", assignedTo: assignedTo || "" } } : { names: picked.map(function (r) { return r.name; }) };
+    var bulk = view === "list" ? h(R.BulkBar, { count: bulkCount },
+      canSubmit && !matchAll ? h(R.Button, { size: "sm", variant: "primary", disabled: !drafts.length || bulkBusy, loading: bulkBusy,
         title: drafts.length ? undefined : "Yang dipilih sudah diajukan semua",
         onClick: function () { submitPicked(drafts.map(function (r) { return r.name; }), false); } }, drafts.length ? "Ajukan " + drafts.length + " draf" : "Ajukan") : null,
-      h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setSelected({}); } }, "Hapus pilihan")) : null;
+      canBulkEdit ? h(R.Button, { size: "sm", icon: "edit", className: "ap-bulk-edit", onClick: function () { setBulkEditing(true); } }, "Ubah kolom") : null,
+      canBulkEdit && pageAll && data.total > data.rows.length ? (matchAll
+        ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(false); } }, "Pilih halaman ini saja")
+        : h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(true); } }, "Pilih semua " + data.total.toLocaleString("id-ID") + " yang cocok")) : null,
+      h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setSelected({}); setAllMatching(false); } }, "Hapus pilihan")) : null;
+    var bulkEditDialog = bulkEditing && canBulkEdit ? h(RA.BulkEditDialog, { ctx: ctx, model: m, selection: bulkSel, count: bulkCount,
+      onClose: function () { setBulkEditing(false); },
+      onEnded: function () { setSelected({}); setAllMatching(false); setReload(function (x) { return x + 1; }); } }) : null;
     var forceable = bulkResult ? bulkResult.failed.filter(function (f) { return f.force; }) : [];
     var bulkDialog = bulkResult ? h(R.Dialog, { title: "Hasil pengajuan", onClose: function () { if (!bulkBusy) setBulkResult(null); },
       footer: [
@@ -1071,13 +1121,13 @@
         onToggle: toggleGroup, onMore: function (key) { var st = opened[JSON.stringify(key)]; loadGroup(key, st ? st.rows.length : 0); },
         onRetry: function () { setReload(reload + 1); } });
     } else if (view === "report") {
-      body = h(ReportView, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, agg: agg, footer: pager,
+      body = h(ReportView, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, agg: agg, footer: pager, inline: inline,
         onColumns: function (next) { setPrefs({ columns: next }); } });
     } else {
       body = h(ListTable, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, sort: sort, selected: selected, onSelect: onSelect,
-        onSort: function (key) { setSortTo(nextSort(sort, key)); }, footer: pager });
+        onSort: function (key) { setSortTo(nextSort(sort, key)); }, footer: pager, inline: inline });
     }
-    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar, bulk, body), bulkDialog);
+    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar, bulk, body), bulkDialog, bulkEditDialog);
   }
 
   /* ---------------------------------------------------------------- Ubah: list columns as chips (order, hide) */

@@ -1600,6 +1600,109 @@ def test_list_prefs_persist(page, ctx):
     wait_rows(page)
 
 
+def test_list_inline_and_bulk_edit(page, ctx):
+    """Contract 0119: Ubah langsung edits a price in Daftar with the form's PATCH, a refused change keeps the editor open
+    with the kernel's words and Escape returns to the cell; Ubah kolom sets one field on the picked rows as a bulk edit
+    and shows the result. Desktop only: phone cards never edit (P7)."""
+    if ctx.args.width < 1024:
+        return
+    h = Http(ctx.base).login(*ctx.owner)
+    _, body = h.call("GET", "/api/v1/r/item?limit=2&sort=name")
+    first, second = body["data"][0], body["data"][1]
+    try:
+        open_route(page, ctx, "#/r/item")
+        wait_rows(page)
+        toggle = page.get_by_role("button", name="Ubah langsung")
+        toggle.click()
+        page.wait_for_function("() => document.querySelector('.ap-list-inline[aria-pressed=true]')", timeout=5000)
+        # a price, saved with Enter
+        cell = page.get_by_role("button", name="Ubah Harga jual " + first["name"])
+        cell.click()
+        editor = page.get_by_role("group", name="Ubah Harga jual " + first["name"])
+        box = editor.locator("input").first
+        box.fill("27500")
+        with page.expect_response(lambda r: r.request.method == "PATCH" and ("/api/v1/r/item/" + first["name"]) in r.url) as resp:
+            box.press("Enter")
+        assert resp.value.status == 200, f"inline save: {resp.value.status}"
+        editor.wait_for(state="detached", timeout=5000)
+        page.wait_for_function("(n) => document.activeElement && (document.activeElement.getAttribute('aria-label') || '') === 'Ubah Harga jual ' + n", arg=first["name"], timeout=5000)
+        _, rec = h.call("GET", "/api/v1/r/item/" + first["name"])
+        assert rec["rate"] == 27500, f"the price is saved, got {rec.get('rate')}"
+        assert "27.500" in cell.inner_text(), f"the cell shows the new price, got {cell.inner_text()!r}"
+        shot(page, ctx, "list-inline")
+        # a refused change: the kernel's message under the field, the editor stays; Escape goes back to the cell
+        ctx.allow_http(422, r"/api/v1/r/item/")
+        page.get_by_role("button", name="Ubah Nama barang " + first["name"]).click()
+        editor = page.get_by_role("group", name="Ubah Nama barang " + first["name"])
+        editor.locator("input").first.fill("")
+        editor.get_by_role("button", name="Simpan").click()
+        editor.get_by_role("alert").filter(has_text="wajib diisi").wait_for(timeout=5000)
+        editor.locator("input").first.press("Escape")
+        editor.wait_for(state="detached", timeout=5000)
+        _, rec = h.call("GET", "/api/v1/r/item/" + first["name"])
+        assert rec["item_name"] == first["item_name"], "a refused change is not saved"
+        # Ubah kolom on the two picked rows
+        page.get_by_role("checkbox", name="Pilih " + first["name"]).check()
+        page.get_by_role("checkbox", name="Pilih " + second["name"]).check()
+        page.get_by_role("button", name="Ubah kolom").click()
+        dlg = page.get_by_role("dialog")
+        dlg.get_by_label("Kolom").select_option(label="Satuan")
+        dlg.get_by_label("Nilai baru").fill("Dus")
+        dlg.get_by_text("Akan mengubah 2 data.").wait_for(timeout=5000)
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/v1/bulk-edits")) as resp:
+            dlg.get_by_role("button", name="Terapkan").click()
+        assert resp.value.status == 202, f"bulk edit start: {resp.value.status}"
+        dlg.get_by_text("Selesai. 2 diubah").wait_for(timeout=20000)
+        bar = dlg.get_by_role("progressbar")
+        assert bar.get_attribute("aria-valuenow") == "2" and bar.get_attribute("aria-valuemax") == "2", "the progress reached the end"
+        shot(page, ctx, "list-bulk-edit")
+        dlg.locator(".rk-btn-primary", has_text="Tutup").click()
+        for r in (first, second):
+            _, rec = h.call("GET", "/api/v1/r/item/" + r["name"])
+            assert rec["uom"] == "Dus", f"{r['name']} unit: {rec.get('uom')}"
+        page.wait_for_function("() => !document.querySelector('.rk-bulkbar')", timeout=5000)
+        # the result page the notice links to
+        _, lst = h.call("GET", "/api/v1/bulk-edits?model=item")
+        page.evaluate("(h) => { location.hash = h; }", "#/ubah-massal/" + lst["data"][0]["id"])
+        page.get_by_text("Selesai. 2 diubah").wait_for(timeout=10000)
+        page.get_by_role("heading", name="Ubah massal barang").wait_for(timeout=5000)
+        # the preference is kept: Ubah langsung off again
+        page.evaluate("(h) => { location.hash = h; }", "#/r/item")
+        wait_rows(page)
+        page.get_by_role("button", name="Ubah langsung").click()
+        page.wait_for_function("() => document.querySelector('.ap-list-inline[aria-pressed=false]')", timeout=5000)
+    finally:
+        for r in (first, second):
+            h.call("PATCH", "/api/v1/r/item/" + r["name"], {"rate": r.get("rate"), "uom": r.get("uom"), "item_name": r.get("item_name")})
+
+
+def test_bulk_edit_result_page(page, ctx):
+    """Contract 0119 §6: #/ubah-massal/<id> (the notice's link) shows a bulk edit's result with each refused record, at
+    any width; buttons are at least 40px high on a phone."""
+    h = Http(ctx.base).login(*ctx.owner)
+    _, body = h.call("GET", "/api/v1/r/item?limit=1&sort=name")
+    it = body["data"][0]
+    st, b = h.call("POST", "/api/v1/bulk-edits", {"model": "item", "field": "uom", "value": it["uom"], "names": [it["name"], "BRG-9999"]})
+    assert st == 202, f"start: {st} {b}"
+    for _ in range(100):
+        _, b = h.call("GET", "/api/v1/bulk-edits/" + b["id"])
+        if b["state"] in ("done", "cancelled", "failed"):
+            break
+        time.sleep(0.1)
+    assert b["state"] == "done" and b["failed"] == 1, f"result: {b}"
+    open_route(page, ctx, "#/ubah-massal/" + b["id"])
+    page.get_by_text("Selesai. 1 diubah · 1 gagal").wait_for(timeout=10000)
+    fail = page.get_by_role("list", name="Data yang gagal diubah").get_by_role("listitem")
+    assert fail.count() == 1 and "BRG-9999" in fail.first.inner_text(), f"the refused record, got {fail.all_inner_texts()}"
+    btn = page.get_by_role("button", name="Buka daftar barang")
+    assert btn.bounding_box()["height"] >= 40 or ctx.args.width >= 1024, "a 40px button on a phone"
+    shot(page, ctx, "bulk-edit-result")
+    # someone else's bulk edit is not found
+    page.evaluate("(h) => { location.hash = h; }", "#/ubah-massal/blk_tidak_ada")
+    ctx.allow_http(404, r"/api/v1/bulk-edits/blk_tidak_ada")
+    page.get_by_text("Ubah massal ini tidak ditemukan").wait_for(timeout=10000)
+
+
 def view_picker(page):
     """The "Tampilan" picker of the list bar (views.js, contract 0102)."""
     return page.locator(".ap-view-picker .ap-toolmenu > .rk-btn")

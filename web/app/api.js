@@ -573,6 +573,13 @@
     api.assignmentDone = function (model, name, id) { return json("POST", wrec(model, name) + "/assignments/" + enc(id) + "/done", {}); };
     api.assignmentCancel = function (model, name, id) { return json("POST", wrec(model, name) + "/assignments/" + enc(id) + "/cancel", {}); };
     api.assignable = function (model, name, q) { return json("GET", wrec(model, name) + "/assignments/assignable" + qs([["q", q]])); };
+    /* ----- bulk field edit (contract 0119 §5) */
+    /** POST /api/v1/bulk-edits {model, field, value, names | where: {filter, q, assigned_to}} → the bulk edit (202, queued).
+     *  422 field_not_editable / too_many_records / no_records or the value's errors, 409 bulk_edit_busy, 403 session_required. */
+    api.bulkEdit = function (body) { return json("POST", "/api/v1/bulk-edits", body); };
+    /** GET /api/v1/bulk-edits/{id} → {id, model, field, value, state, total, done, updated, failed, skipped, errors, can_cancel}. */
+    api.bulkEditGet = function (id) { return json("GET", "/api/v1/bulk-edits/" + enc(id)); };
+    api.bulkEditCancel = function (id) { return json("POST", "/api/v1/bulk-edits/" + enc(id) + "/cancel", {}); };
     /** GET /api/v1/assignments {state: open|closed, limit, offset} → {data, next, open, overdue}: the caller's own */
     api.myTasks = function (o) { o = o || {}; return json("GET", "/api/v1/assignments" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
 
@@ -694,7 +701,8 @@
     api.setPreview = function (id) { previewing = id || null; };
     api.previewId = function () { return previewing; };
     [ "create", "update", "remove", "submit", "submitMany", "transition", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
-      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose" ].forEach(function (name) {
+      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose", "bulkEdit",
+      "bulkEditCancel" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {
         if (previewing) return Promise.reject(ApiError(405, "preview_read_only", "Pratinjau hanya untuk dilihat"));

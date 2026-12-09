@@ -178,6 +178,12 @@ func TestAuthorizeMatrix(t *testing.T) {
 		}
 	}
 	for act, ok := range e.Allowed(permNobody, "note") {
+		if act == "rename" { // contract 0124 §1: only a model with allow_rename offers it, whatever the grants
+			if ok {
+				t.Error("Allowed(no role, note)[rename] without allow_rename")
+			}
+			continue
+		}
 		if !ok {
 			t.Errorf("Allowed(no role, note)[%s] = false", act)
 		}

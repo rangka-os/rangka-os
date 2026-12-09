@@ -867,6 +867,30 @@ func walkFlowSteps(a *Assessment, p string, steps []any, vars map[string]map[str
 			for _, m := range sortedSet(vars[v]) {
 				flowWrites(a, p, m, st["set"], env, vars)
 			}
+		case st["delete"] != nil: // contract 0117 §2: what it removes, and what its links cascade to, is the flow's choice
+			v, _ := st["delete"].(string)
+			a.raise("high", "company automation "+p+" deletes the record in "+v+" (and what its links cascade to)")
+		case st["run_flow"] != nil: // contract 0117 §4
+			name, _ := st["run_flow"].(string)
+			a.raise("high", "company automation "+p+" runs flow "+name+", whose steps are not assessed with it")
+			if as != "" {
+				delete(vars, as) // what the other flow returns is unknown here: an update of it rates high
+			}
+		case st["set"] != nil: // contract 0117 §3: variables of the run
+			set := meta.AsMap(st["set"])
+			for _, v := range sortedKeysAny(set) {
+				expr, _ := set[v].(string)
+				if src := strings.TrimSpace(expr); len(vars[src]) > 0 {
+					// another name for the same records: later steps that read it are judged as reading those
+					vars[v] = copyVars(map[string]map[string]bool{"": vars[src]})[""]
+					continue
+				}
+				// a value computed from a hidden field carries it to whatever a later step writes it into
+				for _, src := range hiddenReads(expr, vars, "", env) {
+					a.raise("high", fmt.Sprintf("company automation %s copies %s (hidden from some roles) into variable %s", p, src.path, v))
+				}
+				delete(vars, v) // not a record the assessment knows: an update of it rates high
+			}
 		case st["for_each"] != nil:
 			// the runtime gives the loop variable back its earlier value once the loop ends (flows.go for_each), so the
 			// binding before the loop is what a later step reads, whatever the body bound to that name (audit

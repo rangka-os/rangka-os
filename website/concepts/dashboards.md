@@ -23,11 +23,41 @@ widgets:
 | Widget | Key properties |
 | --- | --- |
 | `number` | `aggregate` (count, sum, avg, min, max), `field`, `compact` (Rp 51,1 jt), `good_when` |
-| `chart` | `chart` (bar, line, donut, funnel), `group_by` (select, link, check, date with `grain`, data), `sort: -value`, `limit` |
+| `chart` | `chart` (bar, line, donut, funnel, pie, area, stacked_bar with `stack_by`, heatmap, percent_bar, table), `group_by` (select, link, check, date with `grain`, data; a datetime for heatmap), `sort: -value`, `limit` |
 | `list` | `columns`, `sort`, `limit` |
 | all | `model`, `filter` (CEL), `period` (follows the 7/30/90-day switch and compares with the period before), `span` of 12, `if` |
 
 `GET /api/v1/dashboards/sales_overview?period=30` returns every widget computed; with `cache:` it sets `X-Cache: hit|miss`.
+
+## Chart types
+
+| `chart` | Shows |
+| --- | --- |
+| `bar`, `line` | a value per group; `line` reads as a trend, so group by a date |
+| `donut`, `pie`, `percent_bar` | shares of a total (use `count` or `sum`), with a legend of value and share |
+| `funnel` | stages of a select in option order |
+| `area` | a line with its area filled |
+| `stacked_bar` | one bar per group split by `stack_by` (a select, link, check or data field); at most 8 parts, the rest in `Lainnya` |
+| `heatmap` | day of the week by hour of a datetime `group_by` (or `created_at`), in the site timezone |
+| `table` | the groups as rows: label, value, number of records and share |
+
+## Filters and drill-down
+
+`filters: [date_range, outlet]` adds controls under the dashboard's header ([contract 0122](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0122-dashboard-widgets-filters-and-drill-down.md)):
+
+- **date_range**: a first and last day (inclusive) instead of the 7/30/90 period, for every widget with `period:`. A
+  number compares with the same number of days just before.
+- **outlet**: one outlet. A widget over `outlet` keeps that record; a widget over a model with link fields to `outlet`
+  keeps the records where any of them holds it; other widgets say "Tidak mengikuti saringan outlet".
+
+```yaml
+name: sales_overview
+filters: [date_range, outlet]
+```
+
+`GET /api/v1/dashboards/sales_overview?from=2026-11-01&to=2026-11-15&outlet=OUT-02`. Each widget answers with `drill`,
+the list filter of the records it counted, and each chart point (and stacked part) with its own: clicking a bar, slice,
+segment, point or row, or a number card, opens the list filtered to exactly those records. A heatmap cell has none.
 
 ## Pivots and reports
 

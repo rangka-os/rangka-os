@@ -11,6 +11,7 @@ Read with `SKILL.md`. Facts here follow the kernel's dashboard engine and valida
 | `default_period` | days used when the viewer picks none, default 30 |
 | `roles` | who may open it; omit for everyone who can read its models |
 | `cache` | `5m`, `1h`, …: reuse computed widgets that long (needs `system.cache`); a write drops the cache |
+| `filters` | `date_range`, `outlet`: controls the viewer sets for the whole dashboard (contract 0122) |
 | `widgets` | at least one |
 
 ## Widget keys
@@ -22,7 +23,8 @@ Read with `SKILL.md`. Facts here follow the kernel's dashboard engine and valida
 | `filter` | all | CEL over one record, same dialect as rules: `docstatus == 1 && outstanding > 0` |
 | `period` | all | a `date` or `datetime` field the 7/30/90 choice applies to |
 | `aggregate`, `field` | number, chart | `count` (default) needs no field; `sum`/`avg`/`min`/`max` need a `currency`, `int`, `float` or `percent` field |
-| `chart`, `group_by`, `grain` | chart | `group_by` is a select, link, check, date or data field; `grain` (`day`, `week`, `month`) only with a date |
+| `chart`, `group_by`, `grain` | chart | `chart`: bar, line, donut, funnel, pie, area, stacked_bar, heatmap, percent_bar, table; `group_by` is a select, link, check, date or data field (a datetime or `created_at` for heatmap); `grain` (`day`, `week`, `month`) only with a date |
+| `stack_by` | stacked_bar | required there: a select, link, check or data field; at most 8 series, the rest in `Lainnya` |
 | `sort` | chart, list | list: a field, `-` for descending; chart: `value`/`-value` (aggregate) or `label` |
 | `limit` | chart, list | 1 to 50; a list shows 10 when unset, a chart shows every group |
 | `columns` | list | 1 to 6 fields, required for lists |
@@ -42,6 +44,17 @@ Read with `SKILL.md`. Facts here follow the kernel's dashboard engine and valida
 - Calendar ranges are filters, not periods: this month `posting_date >= truncate(today(), 7) + '-01'`; the next 7 days
   `session_date >= today() && session_date < today() + duration(7)`; aging buckets
   `due_date < today() - duration(30) && due_date >= today() - duration(60)`.
+
+## Filters (contract 0122)
+
+- `date_range` replaces the period with a first and last day, both inclusive, at most 366 days; the comparison window is
+  the same number of days just before. Widgets without `period` ignore it.
+- `outlet` keeps, per widget, the records of the model `outlet` with that name, or the records where any link field to
+  `outlet` holds it (a transfer counts under both outlets). Other models ignore it; the viewer's row scope applies first.
+- A widget lists the filters it ignores in `ignores`; queue widgets ignore both.
+- `drill` on every widget, chart point and stacked part is the list filter of the records counted. A heatmap cell has
+  none (no weekday or hour function in CEL).
+- `period` on a datetime field counts by the record's local date in the site timezone.
 
 ## Charts
 

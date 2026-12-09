@@ -15,7 +15,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_record_versions` | `model`, `name`, `limit?` (1–100), `before?` | The record's change history, newest first, as `GET /api/v1/r/{model}/{name}/versions` (contract 0101); fields hidden from the caller are left out |
 | `rangka_links` | `model`, `name` | What links to a record, per linking model and field, as `GET /api/v1/r/{model}/{name}/links` (contract 0106): counts of records the caller can see, each field's `on_delete` and a filter for `rangka_query` |
 | `rangka_trash` | `model?`, `q?`, `uid?`, `limit?` (1–100), `before?` | Deleted records in Sampah, newest first, as `GET /api/v1/trash`; with `model` and `uid` one entry with its record and file names, as `GET /api/v1/trash/{model}/{uid}` (contract 0104). Only entries the caller could have read; hidden fields left out. Restore and purge are not tools |
-| `rangka_dashboard` | `name`, `period?` | Computed widgets |
+| `rangka_dashboard` | `name`, `period?`, `from?`, `to?`, `outlet?` | Computed widgets, each with `drill` (contract 0122) |
 | `rangka_pivot` | `model`, `rows?`, `cols?`, `values?`, `filter?`, `view?` | A pivot of the model's records as `GET /api/v1/pivot/{model}` (contract 0120): row and column keys, cells and totals; a saved pivot view gives its axes when none is sent |
 | `rangka_report` | `name?`, `params?` | Without `name` the reports the caller may open (`GET /api/v1/reports`); with it the report run as `GET /api/v1/reports/{name}`, `params` as text (contract 0120) |
 | `rangka_system_status` | — | The same as `GET /api/v1/system/status` |

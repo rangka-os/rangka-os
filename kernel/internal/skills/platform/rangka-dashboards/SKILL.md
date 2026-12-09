@@ -11,7 +11,8 @@ stored. Each widget reads **one model**, keeps the records its CEL `filter` acce
 
 - `number`: one aggregate (`count`, `sum`, `avg`, `min`, `max`), with the previous period beside it when `period` is set;
 - `chart`: the aggregate per group (`group_by` a select, link, check, date or data field), drawn as `bar`, `line`,
-  `donut` or `funnel`;
+  `donut`, `funnel`, `pie`, `area`, `stacked_bar` (split by `stack_by`), `percent_bar` or `table`; a `heatmap` groups a
+  datetime by day of the week and hour;
 - `list`: the first rows (max 50) of the filtered, sorted records, up to 6 `columns`.
 
 Schema: `schema/0.5/dashboard.json`. Field reference and edge cases: [widgets-and-aggregates.md](references/widgets-and-aggregates.md).
@@ -32,7 +33,10 @@ widget: [reports.md](references/reports.md).
    checkout read `apps/<app>/dashboards/*.rk` and `<site>/dashboards/*.rk` (a site file replaces the app's).
 2. Compute it. MCP: `rangka_dashboard {name, period}` with `period` in days (7 for "minggu ini", 30 for "bulan
    ini"). The result is per widget: `value`, `prev`, `trend`, `delta` for numbers; `data` (label, value, count) for
-   charts; `rows` and `total` for lists. Over REST: `GET /api/v1/dashboards/{name}?period=7`.
+   charts; `rows` and `total` for lists. Over REST: `GET /api/v1/dashboards/{name}?period=7`. A dashboard with
+   `filters: [date_range, outlet]` also takes `from`, `to` (a calendar range: "1 sampai 15 November") and `outlet`
+   ("cabang Dago saja"); a widget that does not follow one lists it in `ignores`, so say its number covers every
+   outlet. Each widget's `drill` is the list filter of the records it counted: pass it to `rangka_query` to name them.
 3. Say what the number covers, in one line: the period is the **last N days up to today**, not the calendar week or
    month; money widgets count submitted documents only.
 
@@ -85,7 +89,10 @@ vanity count, a monthly-rate average or a many-slice donut just because it was a
 | one figure and whether it got better | `number` with `period` and `good_when` |
 | a trend over time | `chart`, `chart: line` (or `bar`), `group_by` a date field, `grain: week` or `month` |
 | a ranking (per outlet, item, customer) | `chart: bar`, `sort: -value`, `limit: 5` to `10` |
-| parts of a whole, at most 5 groups | `chart: donut` over a select with few options |
+| parts of a whole, at most 5 groups | `chart: donut` or `pie` over a select with few options; `percent_bar` for one share bar |
+| a total split by a second field per period | `chart: stacked_bar`, `group_by` a date with `grain`, `stack_by` a select (count or sum) |
+| busy hours of a shop | `chart: heatmap`, `group_by` a datetime (or `created_at`) |
+| a ranking with exact figures | `chart: table`, `sort: -value` |
 | stages in order (lead → deal → won) | `chart: funnel` over a select whose options are in stage order |
 | records to act on | `list`, `sort` by the most urgent date, 4 to 6 `columns` |
 
@@ -94,6 +101,8 @@ vanity count, a monthly-rate average or a many-slice donut just because it was a
 - `good_when: down` on numbers where less is better (late, overdue, drafts waiting, negative stock); the default is up.
 - `compact: true` on money numbers (`Rp 12,5 jt`); leave it off where the exact rupiah matters (a cash count).
 - `span` is the width on a 12-column grid (default 3): numbers 3, charts 6, lists 6 or 12. Each row adds up to 12.
+- `filters: [date_range, outlet]` on a dashboard whose widgets have `period:` and read models linking `outlet`: the owner
+  picks a range or one outlet, and every bar or slice opens the records it counted.
 - Order: work queues and today's numbers first, then the period numbers, then charts.
 
 ## 5. Get the numbers right
@@ -161,7 +170,10 @@ Two complete, validated examples: [worked-dashboards.md](references/worked-dashb
 | `optional_model` | in an app dashboard, a model of an optional app needs `if: app_installed('<app>')` |
 | `bad_field_type` | aggregate a `currency`/`int`/`float`/`percent` field; `period` needs a date field |
 | `grain_without_date`, `missing_grain` | `grain` only with a date `group_by`; always set it there |
-| `line_without_time` | a line chart needs a date `group_by`; use `bar` for categories |
+| `line_without_time` | a line or area chart needs a date `group_by`; use `bar` for categories |
+| `heatmap_needs_datetime` | a heatmap groups a datetime field (or `created_at`) |
+| `share_aggregate` | donut, pie, percent_bar and stacked_bar show shares: use `count` or `sum` |
+| `no_outlet_model`, `filter_unused` | the outlet filter needs the `outlet` model; a filter no widget follows does nothing |
 | `duplicate_widget` | widget names are unique in a dashboard |
 
 ## 8. Anti-patterns and the fix

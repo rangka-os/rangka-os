@@ -225,7 +225,8 @@
         "retention_days": {
           "type": "integer",
           "minimum": 30,
-          "description": "Days audit entries are kept; older ones are purged hourly. Overrides system.rk audit.retention_days for this site or org (orgs.<id>.config); changing it is high risk"
+          "maximum": 36500,
+          "description": "Days audit entries are kept; older ones are purged hourly. 30 to 36500. Overrides system.rk audit.retention_days for this site or org (orgs.<id>.config); changing it is high risk (contract 0112)"
         }
       }
     },

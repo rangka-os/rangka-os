@@ -234,7 +234,7 @@ func (r *flowRun) mapStep(st map[string]any, i, as string) error {
 	}
 	rec := out.Result.Record
 	if as != "" {
-		r.vars[as] = record(m.Target, rec)
+		r.vars[as] = r.record(m.Target, rec)
 	}
 	line := fmt.Sprintf("%s: map %s: %s %s %s", i, name, out.Action, m.Target, rec["name"])
 	for _, u := range out.Unmapped {

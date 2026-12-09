@@ -141,3 +141,73 @@ func Sanitize(s string) string {
 	}
 	return b.String()
 }
+
+// block elements end a line when Plain turns a value into text.
+var block = map[string]bool{"p": true, "h2": true, "h3": true, "h4": true, "blockquote": true, "pre": true, "ul": true, "ol": true, "li": true}
+
+// Plain is a richtext value as plain text, for a channel that carries no HTML (a WhatsApp or e-mail message, contract
+// 0116 §5): the text of the allow-listed elements unescaped, a paragraph, heading or list item on its own line, a list
+// item led by "- ", a link as its text, what Sanitize drops left out, and runs of blank lines made one.
+func Plain(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(s))
+	var b strings.Builder
+	skip := 0
+	var skipTag string
+	newline := func() {
+		if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			break
+		}
+		tok := z.Token()
+		name := strings.ToLower(tok.Data)
+		if skip > 0 {
+			switch {
+			case tt == xhtml.StartTagToken && name == skipTag:
+				skip++
+			case tt == xhtml.EndTagToken && name == skipTag:
+				skip--
+			}
+			continue
+		}
+		switch tt {
+		case xhtml.TextToken:
+			b.WriteString(tok.Data) // the tokenizer has unescaped it
+		case xhtml.StartTagToken, xhtml.SelfClosingTagToken:
+			switch {
+			case dropped[name]:
+				if tt == xhtml.StartTagToken {
+					skip, skipTag = 1, name
+				}
+			case name == "br":
+				b.WriteByte('\n')
+			case name == "li":
+				newline()
+				b.WriteString("- ")
+			case block[name]:
+				newline()
+			}
+		case xhtml.EndTagToken:
+			if block[name] {
+				newline()
+			}
+		}
+	}
+	lines := strings.Split(b.String(), "\n")
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		l = strings.Join(strings.Fields(l), " ")
+		if l == "" || l == "-" {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}

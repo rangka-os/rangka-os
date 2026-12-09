@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,5 +127,49 @@ func TestMessageOverlayChangeSet(t *testing.T) {
 		"ops": []any{map[string]any{"op": "replace", "path": "custom/message.deal_note.rk", "content": more}}}).JSON
 	if cs["risk"] != "medium" {
 		t.Fatalf("risk %v (%v)", cs["risk"], cs["reasons"])
+	}
+}
+
+// The message routes and the MCP preview sit behind the IP allowlist (contract 0114 §5) like every other route: a
+// sales rep whose role is limited to the office network previews from there and is refused from home.
+func TestIPAllowlistCoversMessages(t *testing.T) {
+	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+	e, owner, _, rep, _ := approvalEnv(t, func(apps, site string) {
+		dir := filepath.Join(apps, "crm", "messages")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "deal_note.rk"), []byte(dealNoteMessage), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	office := http.Header{"X-Forwarded-For": {"10.20.30.40"}}
+	home := http.Header{"X-Forwarded-For": {"203.0.113.7"}}
+	owner.must(200, "PUT", "/api/v1/ip-allowlist", map[string]any{"roles": map[string]any{"sales_rep": []any{"10.20.0.0/16"}}})
+	preview := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "rangka_message_preview", "arguments": map[string]any{"name": "deal_note"}}}
+
+	rep.hdr = office
+	rep.must(200, "GET", "/api/v1/messages", nil)
+	rep.must(200, "POST", "/api/v1/messages/deal_note/preview", map[string]any{})
+	tok := rep.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "agen"}).JSON["token"].(string)
+	repTok := &env{t: t, s: e.s, ts: e.ts, jar: newJar(), token: tok, hdr: office}
+	if r := repTok.must(200, "POST", "/mcp", preview); get(r.JSON, "result", "isError") == true {
+		t.Fatalf("MCP preview at the office: %s", r.Body)
+	}
+
+	rep.hdr = home
+	for _, rt := range [][2]string{{"GET", "/api/v1/messages"}, {"POST", "/api/v1/messages/deal_note/preview"}} {
+		var body any
+		if rt[0] == "POST" {
+			body = map[string]any{"body": "Coba {record.deal_name}"}
+		}
+		if r := rep.do(rt[0], rt[1], body); r.Status != 403 || get(r.JSON, "error", "code") != "ip_not_allowed" {
+			t.Fatalf("%s %s at home: %d %s", rt[0], rt[1], r.Status, r.Body)
+		}
+	}
+	repTok.hdr = home
+	if r := repTok.do("POST", "/mcp", preview); r.Status != 403 || r.JSON["error"] != "ip_not_allowed" {
+		t.Fatalf("MCP rangka_message_preview at home: %d %s", r.Status, r.Body)
 	}
 }

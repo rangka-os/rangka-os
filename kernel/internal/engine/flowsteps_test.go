@@ -371,3 +371,32 @@ func TestFlowRunFlowRefusals(t *testing.T) {
 		t.Fatalf("run_flow of a plain flow = %v, %d memo(s)", err, r.count("memo"))
 	}
 }
+
+// delete: a <model>.changed flow (contract 0116 §1) may not delete the record being saved either; the save fails and
+// nothing changes.
+func TestFlowDeleteStepChangedEventRecord(t *testing.T) {
+	files := map[string]string{}
+	for k, v := range flowStepFiles {
+		if k != "flows/pelanggan_ubah.rk" {
+			files[k] = v
+		}
+	}
+	files["flows/pelanggan_berubah.rk"] = `name: pelanggan_berubah
+label: {id: Pelanggan berubah}
+on: pelanggan.changed
+fields: [keterangan]
+if: event.keterangan == 'hapus'
+steps:
+  - {find: pelanggan, where: "name == event.name", as: p}
+  - {delete: p}
+`
+	r := relSetupWith(t, files)
+	p := r.create(r.owner, "pelanggan", map[string]any{"nama": "Bu Sari"})
+	_, err := r.e.Update(r.ctx, r.owner, "pelanggan", p, map[string]any{"keterangan": "hapus"})
+	if statusCode(err) != "flow_delete_event_record" {
+		t.Fatalf("a changed flow deleting the saved record = %v", err)
+	}
+	if !r.exists("pelanggan", p) {
+		t.Fatal("the record was deleted")
+	}
+}

@@ -617,6 +617,16 @@ func record(model string, rec store.Record) map[string]any {
 	return m
 }
 
+// record is a flow variable holding rec, with its password fields "" (contract 0111 §2): what a flow found or wrote
+// never carries a hash into a message, a notify recipient or a connector call (contract 0116 §4, §6).
+func (r *flowRun) record(model string, rec store.Record) map[string]any {
+	reg := r.registry()
+	if m := reg.Model(model); m != nil && HasSecrets(reg, m) {
+		rec = withoutSecrets(reg, m, rec)
+	}
+	return record(model, rec)
+}
+
 // steps runs a step list; label is the position prefix ("2.then.").
 func (r *flowRun) steps(list []any, label string, start int) error {
 	o, e, a := r.o, r.e, r.a
@@ -700,7 +710,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 					if err != nil || !ok {
 						return false, err
 					}
-					found = append(found, record(mn, rec))
+					found = append(found, r.record(mn, rec))
 					return !all || (limit > 0 && len(found) >= limit), nil
 				})
 			} else {
@@ -730,7 +740,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 					if !ok {
 						continue
 					}
-					found = append(found, record(mn, rec))
+					found = append(found, r.record(mn, rec))
 					if !all || (limit > 0 && len(found) >= limit) {
 						break
 					}
@@ -767,7 +777,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				return fmt.Errorf("step %s create %s: %w", i, mn, err)
 			}
 			if as != "" {
-				r.vars[as] = record(mn, res.Record)
+				r.vars[as] = r.record(mn, res.Record)
 			}
 			r.out.Created = append(r.out.Created, mn+"/"+str(res.Record["name"]))
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: create %s %s", i, mn, res.Record["name"]))
@@ -785,7 +795,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if err != nil {
 				return fmt.Errorf("step %s update %s %s: %w", i, mn, name, err)
 			}
-			r.vars[str(st["update"])] = record(mn, res.Record)
+			r.vars[str(st["update"])] = r.record(mn, res.Record)
 			r.out.Updated = append(r.out.Updated, mn+"/"+name)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: update %s %s", i, mn, name))
 		case st["transition"] != nil:
@@ -1129,7 +1139,7 @@ func (r *flowRun) transitionStep(st map[string]any, i, as string) error {
 		return fmt.Errorf("step %s transition %s %s %s: %w", i, m.Name, name, t.Name, err)
 	}
 	if as != "" {
-		r.vars[as] = record(m.Name, res.Record)
+		r.vars[as] = r.record(m.Name, res.Record)
 	}
 	if len(res.Held) > 0 {
 		r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s held for approval", i, m.Name, name, t.Name))
@@ -1305,14 +1315,7 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		ev := recordEvent(m, before, rec, event)
-		if HasSecrets(reg, m) { // contract 0111 §2: a flow (and what it sends out) never reads a password's hash
-			ev = withoutSecrets(reg, m, ev)
-			ev["record"] = withoutSecrets(reg, m, ev["record"].(map[string]any))
-			if p, ok := ev["before"].(map[string]any); ok {
-				ev["before"] = withoutSecrets(reg, m, p)
-			}
-		}
+		ev := recordEvent(reg, m, before, rec, event)
 		for k, v := range extra {
 			ev[k] = v
 		}

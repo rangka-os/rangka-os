@@ -129,8 +129,12 @@ attach: {print: invoice_standard}                       # e-mail only: the recor
 - `subject` and `body` are a text or a label (`{id, en}`), with `{expr}` placeholders as notice texts have.
 - **Placeholders read the record as `record`**, plus `org` and `tax` (0010 §8) and the CEL functions. A whole
   placeholder that is one field of the record is formatted by the field's type: `currency` and `money` as rupiah
-  (`Rp 1.500.000`), `date` as `10 Desember 2026`, `check` as `Ya` / `Tidak`, `select` as the option's label. Anything
-  else is formatted as notice texts are. A placeholder that cannot be evaluated is left as written.
+  (`Rp 1.500.000`), `date` as `10 Desember 2026`, `check` as `Ya` / `Tidak`, `select` as the option's label, `richtext`
+  as plain text (paragraphs and list items on their own lines, `- ` before an item; 0111 §3), `time` as stored (`08:30`).
+  Anything else is formatted as notice texts are. A `password` or `heading` field (0111) is never rendered: a placeholder
+  reading one is `no_value_field`, and the record a message, a changed flow's `event` and `before`, a flow variable and a
+  link-path recipient read always has a password as `""` (0111 §2). A `changed` flow watching a password still sees its
+  name in `changed` when a new one is set. A placeholder that cannot be evaluated is left as written.
 - `push` and `in_app` messages follow the notice limits: `subject` at most 80 characters, `body` at most 300, counted
   without the placeholders (0066 §2).
 - `attach.print` names a print format (0008) of the message's model; only `email` messages may attach.
@@ -256,6 +260,7 @@ create table if not exists rk_flow_date_runs (
 | `message_and_template` | error | a step has both |
 | `message_channel_mismatch` | error | the step's channel differs from the message's |
 | `message_model_mismatch` | error | the record's model differs from the message's |
+| `no_value_field` | error | a placeholder reads `record.<x>` and `x` is a `password` or `heading` field (0111) |
 
 `name_mismatch`, `unknown_model`, `schema`, `cel_syntax` and `unknown_method` apply to message files as to others.
 

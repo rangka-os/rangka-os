@@ -11,6 +11,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/richtext"
 )
 
 // Message files (contract 0116 §5, §6, §9): rendering a message with a record, and the preview.
@@ -39,13 +40,18 @@ func (e *Engine) messageEnv(reg *meta.Registry, a Actor, rec map[string]any) *ce
 }
 
 // formatField renders a field's value for a message: rupiah for currency and money, an Indonesian long date, Ya/Tidak,
-// an option's label; anything else as notice texts are.
+// an option's label, a richtext value as plain text, nothing for a password or a heading (contract 0111); anything
+// else (a time as HH:MM) as notice texts are.
 func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
 	v := rec[fd.Name]
 	if v == nil {
 		return ""
 	}
 	switch fd.Type {
+	case "password", "heading": // contract 0111 §2, §4: a hash nobody reads back, a heading holds nothing
+		return ""
+	case "richtext": // a message is plain text (an e-mail text part, WhatsApp, a notice): the words without the markup
+		return richtext.Plain(str(v))
 	case "currency", "money":
 		code := ""
 		if cf := str(fd.Raw["currency_field"]); cf != "" {
@@ -126,6 +132,9 @@ func (e *Engine) RenderMessage(reg *meta.Registry, a Actor, msg *meta.Message, r
 		b = body
 	}
 	m := reg.Model(msg.Model)
+	if m != nil && rec != nil && HasSecrets(reg, m) { // contract 0111 §2: a password never reaches a message
+		rec = withoutSecrets(reg, m, rec)
+	}
 	var out RenderedMessage
 	var p []MessageProblem
 	out.Subject, p = e.renderMessageText(reg, a, m, s.Text(), "subject", rec)
@@ -306,6 +315,12 @@ func sampleRecord(m *meta.Model, today string) map[string]any {
 			rec[n] = strings.ToUpper(f.To) + "-0001"
 		case "phone":
 			rec[n] = "+6281234567890"
+		case "time":
+			rec[n] = "09:00"
+		case "richtext":
+			rec[n] = "<p>Contoh " + strings.ToLower(label) + "</p>"
+		case "password", "heading":
+			// no value to show (contract 0111 §2, §4)
 		case "table", "json", "attach", "image", "signature", "geo", "multiselect", "daterange", "dynamic_link":
 			// left out: no sensible one-line sample
 		default:

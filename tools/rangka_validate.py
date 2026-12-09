@@ -3972,6 +3972,21 @@ def model_field_names(allmodels, mn):
     return {f["name"] for f in (m.get("fields") or []) if isinstance(f, dict) and isinstance(f.get("name"), str)} if isinstance(m, dict) else set()
 
 
+def model_no_value_fields(allmodels, mn):
+    """The fields of mn a placeholder may not read (a heading, a password, contract 0111 §2), by name: their type."""
+    if not isinstance(mn, str) or mn not in allmodels:
+        return {}
+    m = allmodels[mn][2]
+    out = {}
+    for f in (m.get("fields") or []) if isinstance(m, dict) else []:
+        if isinstance(f, dict) and isinstance(f.get("name"), str):
+            if no_value_type(ftype_str(f)):
+                out[f["name"]] = ftype_str(f)
+            else:
+                out.pop(f["name"], None)
+    return out
+
+
 def check_flow_trigger(rep, p, f, allmodels):
     """fields:, field: and offset_days: against the flow's on: (contract 0116 §1, §3)."""
     on = f.get("on") if isinstance(f.get("on"), str) else ""
@@ -4026,7 +4041,8 @@ def message_bases(messages):
     return out
 
 
-def check_message_text(rep, p, where, x, fields, mn):
+def check_message_text(rep, p, where, x, fields, mn, allmodels):
+    novalue = model_no_value_fields(allmodels, mn)
     seen = set()
     for t in notice_texts(x):
         for part in NOTICE_EXPR_PART.findall(t):
@@ -4040,6 +4056,8 @@ def check_message_text(rep, p, where, x, fields, mn):
                 if kind == "field":
                     if fields is not None and n not in fields and n not in SYSTEM_FIELDS:
                         rep.add("error", p, where, "message_unknown_field", f'record.{n}: "{n}" is not a field of {mn}{suggest(n, sorted(fields))}')
+                    elif fields is not None and novalue.get(n):  # contract 0111 §2: a password never reaches a message
+                        rep.add("error", p, where, "no_value_field", no_value_msg("record." + n, novalue[n]))
                     continue
                 rep.add("error", p, where, "message_unknown_name", f'"{n}" is not known in a message; read the record as record.<field> (org and tax are the other names)')
 
@@ -4090,7 +4108,7 @@ def check_message(rep, V, allmodels, prints, stem, p, d):
         if fields is None:
             rep.add("error", p, "model", "unknown_model", f'"{mn}" is not a model{suggest(mn, sorted(allmodels))}')
     for k in ("subject", "body"):
-        check_message_text(rep, p, k, d.get(k), fields, mn if isinstance(mn, str) else "")
+        check_message_text(rep, p, k, d.get(k), fields, mn if isinstance(mn, str) else "", allmodels)
     check_message_length(rep, p, d.get("channel"), d.get("subject"), d.get("body"))
     a = d.get("attach")
     if not (isinstance(a, dict) and isinstance(a.get("print"), str)):
@@ -4126,7 +4144,7 @@ def check_message_overlays(rep, V, allmodels, messages, msg_overlays):
         mn = base.get("model")
         fields = model_field_names(allmodels, mn) if isinstance(mn, str) else None
         for k in ("subject", "body"):
-            check_message_text(rep, p, k, o.get(k), fields, mn if isinstance(mn, str) else "")
+            check_message_text(rep, p, k, o.get(k), fields, mn if isinstance(mn, str) else "", allmodels)
         check_message_length(rep, p, base.get("channel"), o.get("subject"), o.get("body"))
 
 

@@ -35,6 +35,8 @@ fields:
     type: int
     label: {id: Tarif PPN}
     default: "tax.pkp ? tax.ppn_rate : 0"
+  - {name: access, type: heading, label: {id: Akses}}
+  - {name: portal_pin, type: password, label: {id: PIN portal}}
 rules:
   - name: value_positive
     on: save

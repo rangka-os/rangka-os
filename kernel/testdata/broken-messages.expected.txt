@@ -27,6 +27,8 @@
 ../modules/pipeline/messages/bad_model.rk:2:7  error  name_mismatch  name  message name "wrong_name" must match the file name "bad_model"
 ../modules/pipeline/messages/bad_model.rk:3:8  error  unknown_model  model  "dael" is not a model; did you mean "deal"?
 ../modules/pipeline/messages/bad_print.rk:6:17  error  unknown_print  attach/print  "deal_quot" is not a print format; did you mean "deal_quote"?
+../modules/pipeline/messages/bad_secret.rk:5:7  error  no_value_field  body  `record.portal_pin` is a password field: it holds a hash nobody reads back (contract 0111)
+../modules/pipeline/messages/bad_secret.rk:5:7  error  no_value_field  body  `record.access` is a heading: it holds no value to read (contract 0111)
 ../modules/pipeline/messages/hello.rk:1:1  error  duplicate_message  (root)  message "hello" is already shipped by contacts; the company changes its text in custom/message.hello.rk, a second unit may not ship it
 ../site/messages/hello.rk:1:1  error  message_shadowed  (root)  a unit ships message "hello"; change its text in custom/message.hello.rk instead
 ../site/custom/message.deal_closing.rk:1:1  error  schema  (root)  Additional properties are not allowed ('color' was unexpected)
@@ -36,4 +38,4 @@
 ../site/custom/message.hello.rk:3:10  error  message_too_long  subject  the subject is 107 characters; in_app messages take a subject of at most 80
 ../site/custom/message.nope.rk:2:10  error  unknown_message  message  "nope" is not a message
 
-37 error(s), 0 warning(s)
+39 error(s), 0 warning(s)

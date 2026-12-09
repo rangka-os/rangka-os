@@ -70,6 +70,27 @@ func modelFieldNames(all map[string]vis, mn string) map[string]bool {
 	return out
 }
 
+// modelNoValueFields maps the fields of model mn that hold no value a placeholder may read (a heading, a password,
+// contract 0111 §2) to their type; nil when mn is not a model.
+func modelNoValueFields(all map[string]vis, mn string) map[string]string {
+	x, ok := all[mn]
+	if !ok {
+		return nil
+	}
+	out := map[string]string{}
+	for _, f := range asList(x.m.Raw["fields"]) {
+		fm := asMap(f)
+		if n, ok := fm["name"].(string); ok {
+			if t := str(fm, "type"); noValueType(t) {
+				out[n] = t
+			} else {
+				delete(out, n)
+			}
+		}
+	}
+	return out
+}
+
 // modelFieldMap maps a model's field names to their definitions (the later of two of one name wins, like fields_of).
 func modelFieldMap(x vis) map[string]map[string]any {
 	out := map[string]map[string]any{}
@@ -131,7 +152,8 @@ func (v *validator) flowTrigger(p string, f map[string]any, all map[string]vis) 
 
 // messageText checks the placeholders of a subject or body (§5): CEL syntax and methods, record.<field> against the
 // model's fields (fields nil: the model is unknown), and no other free name.
-func (v *validator) messageText(p, where string, x any, fields map[string]bool, mn string) {
+func (v *validator) messageText(p, where string, x any, fields map[string]bool, mn string, all map[string]vis) {
+	novalue := modelNoValueFields(all, mn)
 	seen := map[MessageRef]bool{}
 	for _, t := range noticeTexts(x) {
 		for _, part := range noticeExprPart.FindAllString(t, -1) {
@@ -145,6 +167,8 @@ func (v *validator) messageText(p, where string, x any, fields map[string]bool, 
 				if ref.Kind == "field" {
 					if fields != nil && !fields[ref.Name] && !SystemFields[ref.Name] {
 						v.rep.extra("error", p, where, "message_unknown_field", fmt.Sprintf(`record.%s: "%s" is not a field of %s%s`, ref.Name, ref.Name, mn, suggest(ref.Name, keys(fields))))
+					} else if t := novalue[ref.Name]; fields != nil && t != "" { // contract 0111 §2: a password never reaches a message
+						v.rep.extra("error", p, where, "no_value_field", noValueMsg("record."+ref.Name, t))
 					}
 					continue
 				}
@@ -222,7 +246,7 @@ func (v *validator) message(p string, m *Message, all map[string]vis) {
 		}
 	}
 	for _, k := range []string{"subject", "body"} {
-		v.messageText(p, k, d[k], fields, mn)
+		v.messageText(p, k, d[k], fields, mn, all)
 	}
 	v.messageLength(p, d["channel"], d["subject"], d["body"])
 	a := asMap(d["attach"])
@@ -305,7 +329,7 @@ func (v *validator) messageOverlays(all map[string]vis) {
 			fields = modelFieldNames(all, mn)
 		}
 		for _, k := range []string{"subject", "body"} {
-			v.messageText(p, k, o[k], fields, mn)
+			v.messageText(p, k, o[k], fields, mn, all)
 		}
 		v.messageLength(p, bm["channel"], o["subject"], o["body"])
 	}

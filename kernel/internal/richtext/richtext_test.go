@@ -69,3 +69,18 @@ func TestMarkdown(t *testing.T) {
 		}
 	}
 }
+
+func TestPlain(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "",
+		"<p>Halo <strong>kak</strong>,</p><p>terima&nbsp;kasih</p>": "Halo kak,\nterima kasih",
+		"<ul><li>Satu</li><li><em>Dua</em></li><li></li></ul>":      "- Satu\n- Dua",
+		"Baris<br>baru": "Baris\nbaru",
+		`<a href="https://contoh.id">tautan</a> &amp; &lt;b&gt;`: "tautan & <b>",
+		"<p>a</p><script>alert(1)</script><h3>Judul</h3>":        "a\nJudul",
+	} {
+		if got := Plain(in); got != want {
+			t.Errorf("Plain(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

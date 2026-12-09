@@ -22,18 +22,26 @@ import (
 var changedOn = map[string]bool{"updated": true, "submitted": true, "cancelled": true, "transitioned": true}
 
 // recordEvent is the event of a record-event flow (0002 §A.2): the record's fields at top level, then model, name,
-// op, record and before (null when nil).
-func recordEvent(m *meta.Model, before, rec store.Record, op string) map[string]any {
+// op, record and before (null when nil). Password fields are "" in all of them (contract 0111 §2): a flow, and so
+// before, a message or whatever it sends out, never reads a password's hash.
+func recordEvent(reg *meta.Registry, m *meta.Model, before, rec store.Record, op string) map[string]any {
+	secrets := HasSecrets(reg, m)
+	clean := func(r store.Record) map[string]any {
+		if secrets {
+			return withoutSecrets(reg, m, r)
+		}
+		return map[string]any(copyRecord(r))
+	}
 	ev := map[string]any{}
-	for k, v := range rec {
+	for k, v := range clean(rec) {
 		ev[k] = v
 	}
 	var prev any
 	if before != nil {
-		prev = map[string]any(copyRecord(before))
+		prev = clean(before)
 	}
 	ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), op
-	ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+	ev["record"], ev["before"] = clean(rec), prev
 	return ev
 }
 
@@ -119,14 +127,19 @@ func (o *op) changedFlows(m *meta.Model, before, rec store.Record) (ran bool, er
 			o.changedSeen = map[string]bool{}
 		}
 		o.changedSeen[key] = true
-		ev := recordEvent(m, before, rec, "changed")
+		ev := recordEvent(reg, m, before, rec, "changed")
 		list := make([]any, len(fields))
 		for i, x := range fields {
 			list[i] = x
 		}
 		ev["changed"] = list
 		out := newFlowResult(n)
-		if err := o.e.flowIn(o, f, ev, 0, nil, nil, FlowResume{}, out); err != nil {
+		// the record being saved may not be deleted by its own changed flow, as by its updated flow (contract 0117 §2)
+		prevEvent := o.eventRecord
+		o.eventRecord = m.Name + "/" + str(rec["name"])
+		err := o.e.flowIn(o, f, ev, 0, nil, nil, FlowResume{}, out)
+		o.eventRecord = prevEvent
+		if err != nil {
 			return ran, fmt.Errorf("flow %s: %w", n, err)
 		}
 		ran = ran || !out.Skipped
@@ -228,7 +241,7 @@ func (e *Engine) runDateSweep(ctx context.Context, a Actor, flowName string) (*F
 				return notFound("flow " + flowName)
 			}
 			sub = newFlowResult(flowName)
-			return e.flowIn(o, pf, recordEvent(m, nil, rec, "date"), 0, nil, nil, FlowResume{}, sub)
+			return e.flowIn(o, pf, recordEvent(o.registry(), m, nil, rec, "date"), 0, nil, nil, FlowResume{}, sub)
 		})
 		if err != nil {
 			e.Log("flow %s: %s %s: %v", flowName, mn, name, err)
@@ -311,6 +324,7 @@ func (r *flowRun) recipients(target string) []string {
 		rec, err = store.Get(r.o.ctx, r.o.tx, reg, r.a.Org, lm, name)
 		if err == nil {
 			rec = r.e.Output(lm, rec)
+			BlankSecrets(reg, lm, rec) // contract 0111 §2: a password is nobody's address
 		}
 	} else {
 		rec, err = r.e.Get(r.o.ctx, r.a, lm.Name, name)

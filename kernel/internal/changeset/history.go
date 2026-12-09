@@ -121,8 +121,9 @@ func (c retentionChange) where() string {
 }
 
 // assessRetention raises the change set's risk for a lowered retention: high, with the reason that says what is lost.
-func assessRetention(a *Assessment, old, nw map[string]any) {
-	for _, c := range retentionChanges(old, nw, nil) {
+// defs are the defaults system.rk sets (retentionDefaults).
+func assessRetention(a *Assessment, old, nw map[string]any, defs map[string]int) {
+	for _, c := range retentionChanges(old, nw, defs) {
 		if c.To < c.From {
 			a.raise("high", fmt.Sprintf("lowers %s from %d to %d days: %s", c.where(), c.From, c.To, c.lost))
 		}
@@ -141,9 +142,10 @@ func configMap(t *string) map[string]any {
 	return meta.AsMap(d.Data)
 }
 
-// retentionLowered reports whether going from config.rk text from to text to lowers any effective retention.
-func retentionLowered(from, to *string) bool {
-	for _, c := range retentionChanges(configMap(from), configMap(to), nil) {
+// retentionLowered reports whether going from config.rk text from to text to lowers any effective retention, with the
+// defaults system.rk sets (retentionDefaults).
+func retentionLowered(from, to *string, defs map[string]int) bool {
+	for _, c := range retentionChanges(configMap(from), configMap(to), defs) {
 		if c.To < c.From {
 			return true
 		}
@@ -154,18 +156,38 @@ func retentionLowered(from, to *string) bool {
 // auditRetention writes <section>.retention_changed for every scope whose effective retention an applied config.rk
 // change moved (an apply or a revert): who, the scope, old → new.
 func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID string, prev, next *string) error {
-	var defs map[string]int
-	if s.Reg != nil {
-		if reg := s.Reg(); reg != nil {
-			defs = map[string]int{"audit": store.ClampAuditRetention(intOf(reg.SystemConfig("audit.retention_days")))}
-		}
-	}
+	defs := s.retentionDefaults()
 	for _, c := range retentionChanges(configMap(prev), configMap(next), defs) {
 		summary := fmt.Sprintf("%s: %d → %d hari (change set %s)", c.where(), c.From, c.To, csID)
 		data := map[string]any{"scope": c.Scope, "from": c.From, "to": c.To, "changeset": csID, "lowered": c.To < c.From}
 		if err := store.Audit(pg.WithOrg(ctx, ""), s.DB, org, a.ID, c.audit, "config.rk", summary, data); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// retentionDefaults are the retention defaults a system.rk map sets: audit.retention_days (contract 0112 §1) for the
+// audit section. nil when it sets none (the built-in defaults apply).
+func retentionDefaults(system map[string]any) map[string]int {
+	a, _ := meta.AsMap(system)["audit"].(map[string]any)
+	if d := intOf(a["retention_days"]); d > 0 {
+		return map[string]int{"audit": store.ClampAuditRetention(d)}
+	}
+	return nil
+}
+
+// retentionDefaults of the live registry's system.rk.
+func (s *Service) retentionDefaults() map[string]int {
+	if s.Reg == nil {
+		return nil
+	}
+	reg := s.Reg()
+	if reg == nil {
+		return nil
+	}
+	if d := intOf(reg.SystemConfig("audit.retention_days")); d > 0 {
+		return map[string]int{"audit": store.ClampAuditRetention(d)}
 	}
 	return nil
 }

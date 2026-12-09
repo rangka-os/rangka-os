@@ -19,6 +19,7 @@ func (s *Server) runAuditPurgeJob(ctx context.Context, j *jobs.Job) (any, error)
 	if d, ok := ctx.Deadline(); ok {
 		opts.Deadline = d
 	}
+	opts.StartAfter = auditPurgeCursor(ctx, s.DB, j.ID)
 	rep, err := store.PurgeAudit(ctx, s.DB, s.Engine.AuditRetentionDays, opts)
 	if rep.Total > 0 {
 		s.Cfg.Logf("audit: purged %d entries past retention (%d batches, more left: %v)", rep.Total, rep.Batches, rep.More)
@@ -30,5 +31,17 @@ func (s *Server) runAuditPurgeJob(ctx context.Context, j *jobs.Job) (any, error)
 		return nil, err
 	}
 	return map[string]any{"deleted": rep.Total, "batches": rep.Batches, "more": rep.More, "skipped": rep.Skipped,
-		"failed": rep.Failed}, nil
+		"failed": rep.Failed, "resume_after": rep.ResumeAfter}, nil
+}
+
+// auditPurgeCursor is where the last audit purge before job id stopped: the resume_after of the latest completed
+// audit_purge job, "" when it finished or there is none. The next run starts after that org (contract 0112 §4).
+func auditPurgeCursor(ctx context.Context, db pg.Querier, id int64) string {
+	res, err := db.Query(ctx, `select coalesce(result->>'resume_after', '') from rk_jobs
+		where kind = $1 and state = 'completed' and id < $2 order by id desc limit 1`, jobs.AuditPurgeKind, id)
+	if err != nil || len(res.Rows) != 1 {
+		return ""
+	}
+	s, _ := res.Rows[0][0].(string)
+	return s
 }

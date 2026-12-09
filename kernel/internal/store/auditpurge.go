@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strconv"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -24,8 +26,12 @@ const (
 	AuditPurgeBatch = 5000
 	// AuditPurgeMaxBatches bounds the batches of one run (AuditPurgeBatch * this rows); the rest waits for the next run.
 	AuditPurgeMaxBatches = 200
-	// AuditPurgeBudget bounds how long one run deletes before it stops and leaves the rest to the next run.
+	// AuditPurgeBudget bounds how long one run deletes before it stops and leaves the rest to the next run. A batch
+	// never runs past it either: its statement timeout is what is left of the budget.
 	AuditPurgeBudget = 20 * time.Second
+	// auditPurgeStatementTimeout bounds one delete statement; auditPurgeMinBatch is the least budget a batch starts with.
+	auditPurgeStatementTimeout = 15 * time.Second
+	auditPurgeMinBatch         = 200 * time.Millisecond
 )
 
 // auditPurgeLockKey is the advisory lock every batch takes with pg_try_advisory_xact_lock, for its own transaction
@@ -39,6 +45,9 @@ type AuditPurgeOpts struct {
 	Batch      int
 	MaxBatches int
 	Deadline   time.Time // zero = now + AuditPurgeBudget; a later one is cut to that
+	// StartAfter is where the last run stopped (its ResumeAfter): this run starts with the orgs sorted after it and
+	// wraps around, so orgs late in the order are reached even when every run stops at its bound.
+	StartAfter string
 }
 
 // AuditPurgeReport says what one run did.
@@ -52,6 +61,9 @@ type AuditPurgeReport struct {
 	More bool `json:"more,omitempty"`
 	// Failed: orgs whose batch failed (the error text); each is tried again by the next run.
 	Failed map[string]string `json:"failed,omitempty"`
+	// ResumeAfter: the last org this run reached when it stopped at its bound (More); the next run starts after it.
+	// Empty when the run finished.
+	ResumeAfter string `json:"resume_after,omitempty"`
 }
 
 // ClampAuditRetention is the retention the purge applies for a configured value: the default when unset (<= 0),
@@ -97,7 +109,15 @@ var errAuditPurgeBusy = fmt.Errorf("another audit purge is running")
 // AuditRetentionFloorDays, by the database clock), oldest first. Rows another transaction has locked are skipped, so
 // two deletes never wait on each other. errAuditPurgeBusy when another purge holds the lock.
 func purgeAuditBatch(ctx context.Context, db *pg.Pool, org string, days, batch int) (int64, error) {
+	return purgeAuditBatchWithin(ctx, db, org, days, batch, auditPurgeStatementTimeout)
+}
+
+// purgeAuditBatchWithin is purgeAuditBatch whose statement may run for at most timeout (lock waits included).
+func purgeAuditBatchWithin(ctx context.Context, db *pg.Pool, org string, days, batch int, timeout time.Duration) (int64, error) {
 	days = min(days, AuditRetentionMaxDays) // the statement caps it again; this keeps the parameter an int4
+	timeout = max(min(timeout, auditPurgeStatementTimeout), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(ctx, timeout+time.Second) // the server-side timeout fires first
+	defer cancel()
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -111,10 +131,8 @@ func purgeAuditBatch(ctx context.Context, db *pg.Pool, org string, days, batch i
 		return 0, errAuditPurgeBusy
 	}
 	// a batch never queues behind a long lock or runs long itself: it fails, and the next run tries again
-	if _, err := tx.Exec(ctx, "set local lock_timeout = '2s'"); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, "set local statement_timeout = '15s'"); err != nil {
+	if _, err := tx.Query(ctx, "select set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)",
+		strconv.FormatInt(min(timeout, 2*time.Second).Milliseconds(), 10), strconv.FormatInt(timeout.Milliseconds(), 10)); err != nil {
 		return 0, err
 	}
 	del, err := tx.Exec(ctx, `delete from rk_audit where id in (
@@ -129,11 +147,34 @@ func purgeAuditBatch(ctx context.Context, db *pg.Pool, org string, days, batch i
 	return del.RowsAffected(), nil
 }
 
+// auditOrgsDue keeps the orgs that have at least one row older than their retention days[org], sorted: one statement,
+// an index probe per org (rk_audit_org_at_idx), so orgs with nothing to delete cost no batch.
+func auditOrgsDue(ctx context.Context, q pg.Querier, days map[string]int) ([]string, error) {
+	capped := make(map[string]int, len(days))
+	for org, d := range days {
+		capped[org] = min(d, AuditRetentionMaxDays)
+	}
+	res, err := q.Query(ctx, `select o.key from jsonb_each_text($1::jsonb) as o
+		where exists (select 1 from rk_audit a where a.org_id = o.key
+			and a.at < now() - make_interval(days => least(greatest(o.value::int, $2::int), $3::int)))
+		order by o.key`, pg.JSON{V: capped}, AuditRetentionFloorDays, AuditRetentionMaxDays)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		out = append(out, str(r[0]))
+	}
+	return out, nil
+}
+
 // PurgeAudit deletes every org's audit rows older than retention(org) days (clamped by ClampAuditRetention) until no
-// old row is left, MaxBatches ran or Deadline passed. The orgs take turns, one batch each per round, so a large backlog
-// in one org never holds back the others. An error in one org's batch is recorded in Failed and that org is left for
-// the next run; the other orgs go on. Only ctx ending or another purge holding the lock stops the run. Each org that
-// lost rows gets one audit.purged entry with the count, in its own log (never an installation-wide entry naming other
+// old row is left, MaxBatches ran or Deadline passed. Only orgs with something old take part. The orgs take turns,
+// one batch each per round, starting after opts.StartAfter (where the last run stopped) and wrapping around, so a large
+// backlog or a long list of orgs never holds back the ones after it. No batch runs past Deadline: its statement
+// timeout is what is left. An error in one org's batch is recorded in Failed and that org is left for the next run;
+// the other orgs go on. Only ctx ending or another purge holding the lock stops the run early. Each org that lost
+// rows gets one audit.purged entry with the count, in its own log (never an installation-wide entry naming other
 // orgs). ctx must not be limited to one org (pg.WithOrg(ctx, "")).
 func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int, opts AuditPurgeOpts) (AuditPurgeReport, error) {
 	rep := AuditPurgeReport{Deleted: map[string]int64{}}
@@ -146,31 +187,44 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 	if limit := time.Now().Add(AuditPurgeBudget); opts.Deadline.IsZero() || opts.Deadline.After(limit) {
 		opts.Deadline = limit
 	}
-	orgs, err := AuditOrgs(ctx, db)
+	all, err := AuditOrgs(ctx, db)
 	if err != nil {
 		return rep, err
 	}
 	// applied is the retention each org is purged with, read once per run: the summary names that value even when the
 	// configuration changes during the run (the next run uses the new one)
 	applied := map[string]int{}
-	for _, org := range orgs {
+	for _, org := range all {
 		applied[org] = ClampAuditRetention(retention(org))
 	}
+	orgs, err := auditOrgsDue(ctx, db, applied)
+	if err != nil {
+		return rep, err
+	}
+	// start after where the last run stopped, then wrap around
+	i := sort.SearchStrings(orgs, opts.StartAfter)
+	if i < len(orgs) && orgs[i] == opts.StartAfter {
+		i++
+	}
+	pending := append(append([]string(nil), orgs[i:]...), orgs[:i]...)
 	var runErr error
-	pending := append([]string(nil), orgs...)
+	last := ""
 rounds:
 	for len(pending) > 0 {
 		next := pending[:0]
 		for _, org := range pending {
-			if rep.Batches >= opts.MaxBatches || time.Now().After(opts.Deadline) {
+			left := time.Until(opts.Deadline)
+			if rep.Batches >= opts.MaxBatches || left < auditPurgeMinBatch {
 				rep.More = true
+				rep.ResumeAfter = last
 				break rounds
 			}
 			if err := ctx.Err(); err != nil {
 				runErr = err
 				break rounds
 			}
-			n, err := purgeAuditBatch(ctx, db, org, applied[org], opts.Batch)
+			last = org
+			n, err := purgeAuditBatchWithin(ctx, db, org, applied[org], opts.Batch, left)
 			if err == errAuditPurgeBusy {
 				rep.Skipped = true
 				break rounds
@@ -201,7 +255,7 @@ rounds:
 		pending = next
 	}
 	// the summaries are written even when the run stopped early: the rows are gone either way
-	for _, org := range orgs {
+	for _, org := range all {
 		n := rep.Deleted[org]
 		if n == 0 {
 			continue

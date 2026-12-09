@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: kontak
+label: {id: Kontak}
+model: kontak
+source: csv
+header_row: 1
+map:
+  nama: Nama
+  kode: Kode
+  email: Email
+  jam: Jam
+  umur: Umur

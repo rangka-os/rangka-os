@@ -36,6 +36,9 @@ func (e *Engine) Compute(ctx context.Context, a Actor, model string, input map[s
 	defer tx.Rollback(ctx)
 	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}}
 	input = e.dropHidden(a, m, input)
+	if HasSecrets(e.Reg(), m) { // a preview never hashes (contract 0111 §2): its password text is checked, not kept
+		input = withoutSecretInput(e.Reg(), m, input)
+	}
 	rec, issues := e.normalize(m, input, nil, true)
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)

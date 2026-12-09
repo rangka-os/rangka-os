@@ -19,10 +19,14 @@ SAMPLES = {
 }
 TYPE_SAMPLE = {"data": "teks", "text": "teks", "int": 14, "float": 2.5, "currency": 1250000, "percent": 12, "check": False,
                "date": "2026-10-30", "datetime": "2026-10-30T14:30:00+07:00", "phone": "+6281234567890", "npwp": "0123456789012345",
-               "json": {}, "link": "ID-0001"}
+               "json": {}, "link": "ID-0001", "time": "08:30", "email": "nama@contoh.id", "url": "https://tokoku.id",
+               "password": "rahasia", "richtext": "<p><strong>teks</strong></p>", "markdown": "**teks**", "barcode": "899123456789"}
 JSON_TYPE = {"data": "string", "text": "string", "int": "integer", "float": "number", "currency": "integer (rupiah)", "percent": "number",
              "check": "boolean", "select": "string", "multiselect": "string[]", "link": "string (record name)", "table": "object[]",
-             "date": "string (YYYY-MM-DD)", "datetime": "string (RFC 3339)", "phone": "string (E.164)", "npwp": "string (16 digits)", "json": "object"}
+             "date": "string (YYYY-MM-DD)", "datetime": "string (RFC 3339)", "phone": "string (E.164)", "npwp": "string (16 digits)", "json": "object",
+             "time": "string (HH:MM)", "email": "string (e-mail)", "url": "string (http/https URL)",
+             "password": "string (write-only; reads give \"\")", "richtext": "string (sanitised HTML)", "markdown": "string (Markdown)",
+             "barcode": "string"}
 
 
 def naming_pattern(m):
@@ -67,10 +71,12 @@ def build(root, app):
         if not m or m.get("is_child"):
             continue
         name, label = m["name"], m.get("label", {})
+        # a heading is layout only and has no value; a password is write-only, so a read answers "" (contract 0111)
+        m = {**m, "fields": [f for f in m["fields"] if f.get("type") != "heading"]}
         writable = [f for f in m["fields"] if not f.get("compute") and not f.get("read_only")]
         computed = [f for f in m["fields"] if f.get("compute") or f.get("read_only")]
         record = {"name": SAMPLES.get(name) or (naming_pattern(m).split("{")[0] + "00012"),
-                  **{f["name"]: sample(f) for f in m["fields"]}, "created_at": "2026-10-30T09:12:44+07:00", "modified_at": "2026-10-30T09:12:44+07:00"}
+                  **{f["name"]: "" if f.get("type") == "password" else sample(f) for f in m["fields"]}, "created_at": "2026-10-30T09:12:44+07:00", "modified_at": "2026-10-30T09:12:44+07:00"}
         if name == "deal":
             record.update({"probability": 50, "weighted_value": 6250000, "stage": "proposal"})
         body_params = [{"name": f["name"], "type": JSON_TYPE.get(f["type"], f["type"]), "required": bool(f.get("required")),

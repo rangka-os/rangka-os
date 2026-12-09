@@ -64,12 +64,16 @@ type Field struct {
 	Unique, Index             bool
 	Options                   []Option
 	MinRows                   int
+	Checks                    FieldChecks // contract 0111 §5: pattern, bounds, lengths, required_if, read_only_if
 	Raw                       map[string]any
 }
 
 // ValuesTracked reports whether the record history keeps the field's values (contract 0101 §4): false with
 // track_changes: false, whose changes are recorded as changed only.
-func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false }
+func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false && f.Type != "password" }
+
+// IsPassword reports whether the field is a write-only secret (contract 0111 §2): stored as a hash, never answered.
+func (f *Field) IsPassword() bool { return f.Type == "password" }
 
 // OnDelete is what a delete of the record a link field points at does to records that link it through this field
 // (contract 0106 §1): "restrict" (the default), "cascade" or "set_null".
@@ -502,10 +506,13 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		if fm == nil || str(fm, "name") == "" {
 			continue
 		}
+		if str(fm, "type") == "heading" {
+			continue // layout only (contract 0111 §4): no column, no value, not a field of the kernel's model
+		}
 		f := &Field{Name: str(fm, "name"), Type: str(fm, "type"), To: str(fm, "to"), Of: str(fm, "of"), Label: label(fm["label"]),
 			Default: celText(fm["default"]), Compute: celText(fm["compute"]), Depends: celText(fm["depends_on"]),
 			Required: boolean(fm, "required"), ReadOnly: boolean(fm, "read_only"), SetOnce: boolean(fm, "set_once"), Unique: boolean(fm, "unique"),
-			Index: boolean(fm, "index"), MinRows: integer(fm, "min_rows"), Raw: fm}
+			Index: boolean(fm, "index"), MinRows: integer(fm, "min_rows"), Checks: parseChecks(fm), Raw: fm}
 		for _, ov := range asList(fm["options"]) {
 			om := asMap(ov)
 			if om == nil {

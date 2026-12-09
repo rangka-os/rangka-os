@@ -243,6 +243,24 @@ func portalIntakeValue(f *meta.Field, v any) (any, *portalErr) {
 			return bad("Nomor telepon tidak valid. Contoh: 0812 3456 7890.")
 		}
 		return n, nil
+	case "time": // contract 0111 §10
+		t, ok := store.NormalizeTime(str)
+		if !ok {
+			return bad("Jam tidak valid. Contoh: 08:30.")
+		}
+		return t, nil
+	case "email":
+		e, ok := store.NormalizeEmail(str)
+		if !ok {
+			return bad("Alamat email tidak valid.")
+		}
+		return e, nil
+	case "url":
+		u, ok := store.NormalizeURL(str)
+		if !ok {
+			return bad("Alamat web tidak valid. Contoh: https://tokoku.id.")
+		}
+		return u, nil
 	case "data", "text", "npwp", "color":
 		t, perr := portalOpenText(str, f.Type == "text")
 		if perr != nil {

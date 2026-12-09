@@ -64,6 +64,9 @@ func (e *Engine) List(ctx context.Context, a Actor, model string, opts ListOpts)
 		return nil, 0, err
 	}
 	hidden := e.hiddenFields(a, m)
+	if sf := m.Field(strings.TrimPrefix(opts.Sort, "-")); sf != nil && sf.IsPassword() {
+		opts.Sort = "" // contract 0111 §2: the order of password hashes means nothing and tells something
+	}
 	if opts.Sort != "" && !hidden[strings.TrimPrefix(opts.Sort, "-")] { // sorting by a hidden field would reveal its order
 		desc := strings.HasPrefix(opts.Sort, "-")
 		key := strings.TrimPrefix(opts.Sort, "-")
@@ -92,7 +95,7 @@ func (e *Engine) List(ctx context.Context, a Actor, model string, opts ListOpts)
 	if out == nil {
 		out = []store.Record{}
 	}
-	if hidden != nil || hasTable(m) {
+	if hidden != nil || hasTable(m) || HasSecrets(e.Reg(), m) {
 		for _, r := range out {
 			e.Redact(a, m, r)
 		}
@@ -286,7 +289,7 @@ func matchText(m *meta.Model, r store.Record, q string, hidden map[string]bool) 
 			continue
 		}
 		switch f.Type {
-		case "data", "text", "phone", "npwp", "select", "link":
+		case "data", "text", "phone", "npwp", "select", "link", "email", "url", "barcode", "markdown":
 			if strings.Contains(strings.ToLower(str(r[f.Name])), q) {
 				return true
 			}

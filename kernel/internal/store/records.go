@@ -137,6 +137,22 @@ func Coerce(f *meta.Field, v any) (any, error) {
 		}
 	case "geo":
 		return CoerceGeo(f.Name, v)
+	case "time", "email", "url", "barcode", "richtext":
+		var t string
+		switch x := v.(type) {
+		case string:
+			t = x
+		case float64:
+			t = strconv.FormatFloat(x, 'f', -1, 64)
+		case int64:
+			t = strconv.FormatInt(x, 10)
+		case int:
+			t = strconv.Itoa(x)
+		default:
+			return nil, fmt.Errorf("%s: unexpected value %v", f.Name, v)
+		}
+		out, _, err := coerceTyped(f, t)
+		return out, err
 	case "multiselect", "json", "daterange", "table":
 		return v, nil
 	default:

@@ -188,7 +188,7 @@ func models(reg *meta.Registry, imp *meta.Import) (model, lineModel *meta.Model)
 // typedKey lists the field types whose cells are normalised before hashing, so a key does not depend on how
 // a file writes the value (02/11/2026 in CSV, Excel serial 46328 in XLSX; "1.000" or 1000).
 var typedKey = map[string]bool{"int": true, "currency": true, "rating": true, "float": true, "percent": true,
-	"date": true, "datetime": true, "check": true}
+	"date": true, "datetime": true, "check": true, "time": true}
 
 // keyer hashes the key columns of a row: hex SHA-256 of the values joined by "\x1f". A key column that is
 // also mapped as a plain column (map or lines.map, no formula) to a typed field contributes the value Convert

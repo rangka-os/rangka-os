@@ -32,6 +32,9 @@ func baseFuncs(asOf time.Time) template.FuncMap {
 		"taxrate":   TaxRate,
 		"dppfactor": DPPFactor,
 		"qr":        QR,
+		"barcode":   Barcode,
+		"richtext":  RichText,
+		"markdown":  MarkdownHTML,
 		"upper": func(v any) string {
 			if v == nil {
 				return ""

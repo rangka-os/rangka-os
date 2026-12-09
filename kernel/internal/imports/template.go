@@ -138,6 +138,20 @@ func fieldColumn(reg *meta.Registry, f *meta.Field, name string, mv meta.MapValu
 		c.Example, c.Note = today.Format("02/01/2006"), "Tanggal dd/mm/yyyy."
 	case "datetime":
 		c.Example, c.Note = today.Format("02/01/2006")+" 08:30", "Tanggal dan jam: dd/mm/yyyy HH:MM."
+	case "time":
+		c.Example, c.Note = "08:30", "Jam HH:MM (24 jam)."
+	case "email":
+		c.Example, c.Note = "nama@contoh.id", "Alamat email."
+	case "url":
+		c.Example, c.Note = "https://tokoku.id", "Alamat web."
+	case "password":
+		c.Example, c.Note = "", "Disimpan tersembunyi; kosongkan agar tidak berubah."
+	case "richtext":
+		c.Example, c.Note = "<p>Teks</p>", "Teks berformat (HTML sederhana)."
+	case "markdown":
+		c.Example, c.Note = "**Teks** tebal", "Teks berformat Markdown."
+	case "barcode":
+		c.Example, c.Note = "899123456789", "Isi barcode."
 	case "check":
 		c.Example, c.Note = "Ya", "Ya atau Tidak."
 	case "select":

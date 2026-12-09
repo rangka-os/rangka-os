@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 var (
@@ -69,6 +70,22 @@ func Convert(f *meta.Field, column, cell string) (any, string) {
 			return bad(`Kolom "%s" harus tanggal (dd-mm-yyyy atau dd/mm/yyyy), isinya "%s"`)
 		}
 		return d, ""
+	case "time": // contract 0111 §1: 08:30, 8.30, or a spreadsheet's fraction of a day (0,354166…)
+		if t, ok := store.NormalizeTime(cell); ok {
+			return t, ""
+		}
+		if i, frac, ok := parseNumber(cell); ok && (i == "0" || i == "") && frac != "" {
+			if x, err := strconv.ParseFloat("0."+frac, 64); err == nil {
+				secs := int(x*86400 + 0.5)
+				if secs < 86400 {
+					if secs%60 == 0 {
+						return fmt.Sprintf("%02d:%02d", secs/3600, secs/60%60), ""
+					}
+					return fmt.Sprintf("%02d:%02d:%02d", secs/3600, secs/60%60, secs%60), ""
+				}
+			}
+		}
+		return bad(`Kolom "%s" harus jam (HH:MM), isinya "%s"`)
 	case "datetime":
 		d, tm, ok := parseDate(cell, true)
 		if !ok {

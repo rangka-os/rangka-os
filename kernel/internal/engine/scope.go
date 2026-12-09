@@ -151,8 +151,8 @@ func (s *scope) budgetCtx() context.Context {
 
 func (s *scope) lookup(name string) (any, bool) {
 	if f := s.m.Field(name); f != nil {
-		if s.client && f.Type != "table" && s.e.FieldHidden(s.actor, s.m, f) {
-			return store.Zero(f), true // contract 0027: a filter cannot test a field hidden from its caller
+		if s.client && f.Type != "table" && (f.IsPassword() || s.e.FieldHidden(s.actor, s.m, f)) {
+			return store.Zero(f), true // contract 0027: a filter cannot test a field hidden from its caller (nor a password, 0111 §2)
 		}
 		v := s.rec[name]
 		switch f.Type {
@@ -276,10 +276,20 @@ func (s *scope) link(model, name string) *cel.Link {
 	}}
 }
 
-// clientRows is a client filter's view of table field f's rows: fields hidden from the actor read as zero.
+// clientRows is a client filter's view of table field f's rows: fields hidden from the actor, and passwords, read as zero.
 func (s *scope) clientRows(f *meta.Field, l []any) []any {
 	cm := s.e.Reg().Model(f.Of)
 	hidden := s.e.hiddenFields(s.actor, cm)
+	if cm != nil {
+		for _, cf := range cm.Fields {
+			if cf.IsPassword() { // contract 0111 §2: a filter never tests a password's hash
+				if hidden == nil {
+					hidden = map[string]bool{}
+				}
+				hidden[cf.Name] = true
+			}
+		}
+	}
 	if hidden == nil {
 		return l
 	}

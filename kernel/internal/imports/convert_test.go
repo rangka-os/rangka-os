@@ -107,3 +107,15 @@ func TestExcelSerial(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestConvertTime(t *testing.T) {
+	f := &meta.Field{Name: "jam", Type: "time"}
+	for cell, want := range map[string]any{"8.30": "08:30", "08:30:15": "08:30:15", "0,5": "12:00", "0.354166667": "08:30", "0,0000115741": "00:00:01"} {
+		if got, msg := Convert(f, "Jam", cell); got != want || msg != "" {
+			t.Errorf("Convert(%q) = %v %q, want %v", cell, got, msg, want)
+		}
+	}
+	if _, msg := Convert(f, "Jam", "jam 8"); msg != `Kolom "Jam" harus jam (HH:MM), isinya "jam 8"` {
+		t.Errorf("bad time: %q", msg)
+	}
+}

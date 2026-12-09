@@ -184,6 +184,23 @@ func fieldSchema(reg *meta.Registry, f *meta.Field, hide func(*meta.Model, *meta
 		return map[string]any{"type": "string", "format": "date"}
 	case "datetime":
 		return map[string]any{"type": "string", "format": "date-time"}
+	case "time": // contract 0111 §1
+		return map[string]any{"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$", "example": "08:30"}
+	case "email":
+		return map[string]any{"type": "string", "format": "email", "maxLength": 254}
+	case "url":
+		return map[string]any{"type": "string", "format": "uri", "maxLength": 2048}
+	case "password": // write-only: every read answers ""
+		return map[string]any{"type": "string", "format": "password", "writeOnly": true, "maxLength": 72}
+	case "richtext":
+		return map[string]any{"type": "string", "contentMediaType": "text/html", "maxLength": 100000, "description": "HTML; the kernel keeps p br strong b em i u s ul ol li a h2 h3 h4 blockquote code pre"}
+	case "markdown":
+		return map[string]any{"type": "string", "contentMediaType": "text/markdown"}
+	case "barcode":
+		if str, _ := f.Raw["symbology"].(string); str == "qr" {
+			return map[string]any{"type": "string", "maxLength": 1024}
+		}
+		return map[string]any{"type": "string", "maxLength": 80, "pattern": "^[ -~]+$"}
 	case "json", "geo", "daterange":
 		return map[string]any{}
 	case "multiselect":

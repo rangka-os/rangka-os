@@ -74,6 +74,18 @@ func value(f *meta.Field, i int, rng *rand.Rand, day time.Time, fx, gen Fixtures
 		return fmt.Sprintf("Contoh %s %d", label, i), true
 	case "phone":
 		return fmt.Sprintf("0812000000%02d", i), true
+	case "email":
+		return fmt.Sprintf("contoh%d@contoh.id", i), true
+	case "url":
+		return fmt.Sprintf("https://contoh.id/%d", i), true
+	case "time":
+		return fmt.Sprintf("%02d:%02d", 8+i%10, (i*15)%60), true
+	case "barcode":
+		return fmt.Sprintf("899%09d", i), true
+	case "markdown":
+		return fmt.Sprintf("**Contoh** %s %d", label, i), true
+	case "richtext":
+		return fmt.Sprintf("<p><strong>Contoh</strong> %s %d</p>", label, i), true
 	case "int":
 		return bounded(f, int64(1+rng.Intn(20))), true
 	case "float":

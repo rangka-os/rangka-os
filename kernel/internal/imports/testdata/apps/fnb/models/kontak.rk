@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kontak
+label: {id: Kontak}
+naming: KTK-{###}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true}
+  - {name: kode, type: data, label: {id: Kode}, pattern: "[A-Z]{3}[0-9]{2}", message: {id: Kode tiga huruf besar lalu dua angka}}
+  - {name: email, type: email, label: {id: Email}}
+  - {name: jam, type: time, label: {id: Jam}, max: "17:00"}
+  - {name: umur, type: int, label: {id: Umur}, min: 17}

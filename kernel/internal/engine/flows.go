@@ -1243,6 +1243,13 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 		}
 		ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), event
 		ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+		if HasSecrets(reg, m) { // contract 0111 §2: a flow (and what it sends out) never reads a password's hash
+			ev = withoutSecrets(reg, m, ev)
+			ev["record"] = withoutSecrets(reg, m, ev["record"].(map[string]any))
+			if p, ok := prev.(map[string]any); ok {
+				ev["before"] = withoutSecrets(reg, m, p)
+			}
+		}
 		for k, v := range extra {
 			ev[k] = v
 		}

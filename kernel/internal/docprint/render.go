@@ -135,7 +135,7 @@ func fill(doc map[string]any, m *meta.Model, children map[string]*meta.Model) ma
 			out[fd.Name] = rows
 			continue
 		}
-		if _, ok := out[fd.Name]; !ok {
+		if _, ok := out[fd.Name]; !ok || fd.IsPassword() { // contract 0111 §2: a print never shows a password's hash
 			out[fd.Name] = ""
 		}
 	}

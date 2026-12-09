@@ -7,7 +7,7 @@ import (
 )
 
 // applyOverlays merges company overlays (<site>/custom/<model>.rk) onto app models: the overlay's label and field
-// labels replace the app's (0049 §5), fields, rules and approvals are appended, select options are appended, form layout and list columns are replaced before view additions
+// labels replace the app's (0049 §5), fields, rules and approvals are appended, select options are appended, checks are added to the fields they name (0111 §7), form layout and list columns are replaced before view additions
 // are placed after the named field or column, and the kanban column order is set. App files are never changed.
 func (r *Registry) applyOverlays() {
 	for _, st := range sortedKeysM(r.Overlays) {
@@ -75,6 +75,7 @@ func (r *Registry) applyOverlays() {
 			raw["approvals"] = append(asList(raw["approvals"]), deepCopy(extra).([]any)...)
 		}
 		addOptions(fields, asMap(o["options"]))
+		addChecks(fields, asMap(o["checks"]))
 		views := asMap(raw["views"])
 		if views == nil {
 			views = map[string]any{}
@@ -146,6 +147,32 @@ func addOptions(fields []any, options map[string]any) {
 		}
 	}
 }
+
+// addChecks puts an overlay's checks on the fields they name (contract 0111 §7). An overlay only adds: a key the field
+// already sets keeps the app's value (validation reports it as check_redefined).
+func addChecks(fields []any, checks map[string]any) {
+	for _, fn := range sortedKeys(checks) {
+		c := asMap(checks[fn])
+		if c == nil {
+			continue
+		}
+		for _, f := range fields {
+			fm := asMap(f)
+			if fm == nil || pyStr(fm["name"]) != fn || fm["money_of"] != nil {
+				continue
+			}
+			for _, k := range sortedKeys(c) {
+				if _, has := fm[k]; !has && checkKey[k] {
+					fm[k] = deepCopy(c[k])
+				}
+			}
+		}
+	}
+}
+
+// checkKey are the keys an overlay's checks may put on a field (contract 0111 §7).
+var checkKey = map[string]bool{"pattern": true, "min": true, "max": true, "min_length": true, "max_length": true, "message": true,
+	"required_if": true, "read_only_if": true}
 
 func insertAfter(l []any, after string, v any) []any {
 	for i, x := range l {

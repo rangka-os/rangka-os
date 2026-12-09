@@ -54,6 +54,14 @@ func (e *Engine) normalizeIn(reg *meta.Registry, m *meta.Model, input map[string
 		if client && f.ReadOnly {
 			continue // the stored value (base) or the default stays
 		}
+		if f.IsPassword() { // contract 0111 §2: "" keeps the stored hash, null clears, a new value is checked and hashed
+			h, set, is := passwordIn(f, v)
+			issues = append(issues, is...)
+			if set {
+				rec[k] = h
+			}
+			continue
+		}
 		if f.Type == "table" {
 			cm := reg.Models[f.Of]
 			if cm == nil {
@@ -92,6 +100,13 @@ func (e *Engine) normalizeIn(reg *meta.Registry, m *meta.Model, input map[string
 						nr["name"] = n
 					} else if !client {
 						nr["name"] = n
+					}
+					if sr, ok := stored[n]; ok { // a password the row did not send keeps the stored row's hash
+						for _, cf := range cm.Fields {
+							if _, sent := nr[cf.Name]; cf.IsPassword() && !sent {
+								nr[cf.Name] = sr[cf.Name]
+							}
+						}
 					}
 				}
 				issues = append(issues, is...)
@@ -159,8 +174,8 @@ func (o *op) prepare(m *meta.Model, rec store.Record, isNew bool) {
 	}
 }
 
-// check runs rules (on save, or on submit = submit + save rules), required fields, min_rows (submit; a
-// client save checks it in create and update), link targets and select options.
+// check runs rules (on save, or on submit = submit + save rules), required fields, required_if and the field checks
+// of contract 0111 §5, min_rows (submit; a client save checks it in create and update), link targets and select options.
 func (o *op) check(m *meta.Model, rec store.Record, on string) (errs, warns []Issue, err error) {
 	s := o.scope(m, rec)
 	var req []Issue
@@ -174,6 +189,7 @@ func (o *op) check(m *meta.Model, rec store.Record, on string) (errs, warns []Is
 			req = append(req, Issue{Field: f.Name, Code: "required", Message: lbl + " wajib diisi"})
 		}
 	}
+	req = append(req, o.fieldChecks(m, rec, s, "", "")...) // contract 0111 §5: required_if and the value checks
 	if on == "submit" {
 		errs = append(errs, minRows(m, rec, nil)...)
 	}
@@ -375,6 +391,9 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 							Message: fmt.Sprintf("%s baris %d: %s wajib diisi", labelOr(f), i+1, labelOr(cf))})
 					}
 				}
+				rs := o.scope(cm, row)
+				rs.parent = o.scope(m, rec)
+				req = append(req, o.fieldChecks(cm, row, rs, fmt.Sprintf("%s%s.%d.", prefix, f.Name, i), fmt.Sprintf("%s baris %d: ", labelOr(f), i+1))...)
 				errs = append(errs, req...)
 				more, err := o.checkValues(cm, row, fmt.Sprintf("%s%s.%d.", prefix, f.Name, i))
 				if err != nil {
@@ -714,6 +733,9 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 		return nil, conflict("immutable", "Dokumen yang sudah diajukan tidak bisa diubah; batalkan lalu ubah (amend)")
 	}
 	rec, issues := o.e.normalizeIn(o.registry(), m, patch, cur, guard)
+	if guard { // contract 0111 §6: a field whose read_only_if holds on the stored record keeps its value
+		issues = append(issues, o.readOnlyIfChanged(m, cur, rec)...)
+	}
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}

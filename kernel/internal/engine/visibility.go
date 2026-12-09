@@ -105,11 +105,12 @@ func (e *Engine) hiddenFields(a Actor, m *meta.Model) map[string]bool {
 // Redact removes from rec, in place, the fields of m hidden from a, also inside the rows of its table fields, and
 // returns rec. Records leaving the kernel to a caller (Get, List, export, the result of a write) go through it.
 //
-// The row's incarnation id (store.RIDKey) never leaves the kernel. A table field hidden from a goes whole (its rows
+// The row's incarnation id (store.RIDKey) never leaves the kernel, and password fields are "" for every caller. A table field hidden from a goes whole (its rows
 // with it), like any other hidden field.
 func (e *Engine) Redact(a Actor, m *meta.Model, rec store.Record) store.Record {
 	if rec != nil {
 		delete(rec, store.RIDKey)
+		BlankSecrets(e.Reg(), m, rec) // contract 0111 §2: no caller, the owner included, reads a password's hash
 	}
 	if rec == nil || m == nil || unrestricted(a) {
 		return rec

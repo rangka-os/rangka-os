@@ -120,6 +120,8 @@ orgs:
   lock, so while one instance purges another one's run stops at once.
 - Each org that lost entries gets one `audit.purged` entry (by `system`) in its own log with the count and the
   retention applied. The job's own result shows totals only.
+- A kernel that stops in the middle of a run keeps every statement it committed and leaves no half-deleted batch;
+  the rest waits for the next hour's run.
 - A paused scheduler (`rangka scheduler pause`, contract 0070) deletes nothing; the next hour after it resumes
   catches up.
 

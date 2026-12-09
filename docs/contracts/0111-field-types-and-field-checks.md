@@ -216,7 +216,7 @@ Both validators, on a model's fields, on an overlay's own fields and on an overl
 | `bad_bound` | `min` or `max` is not of the field's kind (a number for numbers, a valid `YYYY-MM-DD` for a date, a valid `HH:MM[:SS]` for a time); `min` above `max`; `min_length` above `max_length` |
 | `heading_key` | a `heading` field with a key other than `name type label help depends_on hidden` |
 | `password_key` | a `password` field with `default`, `compute`, `unique`, `index`, `in_list`, `in_filter` or `track_changes` |
-| `no_value_field` | an expression (directly, as `link.field`, or as a row field in a macro), a list column, `title_field` or `peek` reads a `heading` or `password` field |
+| `no_value_field` | an expression (directly, as `link.field`, as `settings.<model>.<field>` of 0112, or as a row field in a macro), a list column, `title_field` or `peek` reads a `heading` or `password` field |
 | `check_redefined` | an overlay's `checks` sets a key the app's field already sets |
 
 `required_if` and `read_only_if` are expressions and get the expression checks (`unknown_field`, `cel_syntax`, …).

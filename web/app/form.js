@@ -819,7 +819,7 @@
       var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
       var condLocked = !ro && !wfLocked && lockedNow(f);
       var fd = !f.required && f.required_if && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
-      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: rec, readOnly: ro || wfLocked || condLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
+      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: rec, saved: !isNew, readOnly: ro || wfLocked || condLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
         lockNote: condLocked ? "Tidak bisa diubah saat ini" : wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
     }

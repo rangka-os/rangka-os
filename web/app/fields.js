@@ -19,7 +19,8 @@
  * with "Disimpan tersembunyi", richtext sanitised again, markdown through RichText, a barcode drawn).
  *
  * Pure helpers (unit-tested in test/fields.test.js): parseNumber, formatNumber, defaultsTouching, fieldIssues (the
- * checks of contract 0111 §5 with the kernel's messages), checkMessage, valueMissing, checkAttrs, timeSeconds, plainValue.
+ * checks of contract 0111 §5 with the kernel's messages), checkMessage, valueMissing, checkAttrs, passwordHint,
+ * timeSeconds, plainValue.
  */
 (function (global) {
   "use strict";
@@ -183,7 +184,15 @@
     return a;
   }
 
+  /** The hint under a password input: "Kosongkan agar tidak berubah" only when a hash is stored to keep. saved is the
+   *  form's word for that (a single model's record before its first save has its name but nothing stored, contracts
+   *  0111 §2, 0112 §5); without it, a record with a name counts as saved. */
+  function passwordHint(rec, saved) {
+    return (saved === undefined ? !!(rec && rec.name) : !!saved) ? "Kosongkan agar tidak berubah" : undefined;
+  }
+
   RA.fieldIssues = fieldIssues;
+  RA.passwordHint = passwordHint;
   RA.checkMessage = checkMessage;
   RA.valueMissing = valueMissing;
   RA.checkAttrs = checkAttrs;
@@ -619,7 +628,7 @@
       case "password":
         // never read back (§2): the field starts empty, and only a typed value is sent (writableBody)
         return h(R.Field, { id: id, label: label, required: f.required, type: "password", autoComplete: "new-password", value: v == null ? "" : String(v),
-          error: p.error, hint: hint || (rec.name ? "Kosongkan agar tidak berubah" : undefined), minLength: ca.minLength, maxLength: ca.maxLength,
+          error: p.error, hint: hint || passwordHint(rec, p.saved), minLength: ca.minLength, maxLength: ca.maxLength,
           onChange: function (e) { set(e.target.value); } });
       case "richtext":
         if (RA.RichTextInput) return h(RA.RichTextInput, { id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });

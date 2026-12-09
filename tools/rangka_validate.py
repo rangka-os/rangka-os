@@ -404,8 +404,8 @@ def check_tree_single(rep, p, mname, m, fields, visible):
 
 
 def check_settings_refs(rep, p, where, expr, fields, visible):
-    """Contract 0112 §6: settings.<model>.<field> names a visible single model and one of its fields (validate_tree.go
-    settingsRefs). A field named settings wins, as at run time."""
+    """Contract 0112 §6: settings.<model>.<field> names a visible single model and one of its fields that holds a value,
+    not a heading or a password (validate_tree.go settingsRefs). A field named settings wins, as at run time."""
     if "settings" in fields:
         return
     s = re.sub(r"'[^']*'", "''", expr)
@@ -421,6 +421,8 @@ def check_settings_refs(rep, p, where, expr, fields, visible):
         target = {x["name"] for x in v[2].get("fields", []) if isinstance(x, dict) and "name" in x} | SYSTEM_FIELDS
         if fn not in target:
             rep.add("error", p, where, "unknown_field", f'`settings.{mn}.{fn}`: {mn} has no field "{fn}"{suggest(fn, target)}')
+        elif no_value_type(field_type_in(v[2], fn)):  # contract 0111 §2, §4: a heading or a password
+            rep.add("error", p, where, "no_value_field", no_value_msg(f"settings.{mn}.{fn}", field_type_in(v[2], fn)))
 
 
 def device_computed(mname, m, visible):

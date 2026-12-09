@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
-# allow_group on links that are not to a tree with a leaf field; settings reads that name no single model or field
+# allow_group on links that are not to a tree with a leaf field; settings reads that name no single model or field, or
+# a heading or a password of one (contract 0111)
 name: g_bad
 label: {id: g_bad}
 fields:
@@ -11,3 +12,5 @@ rules:
   - {name: r2, on: save, check: "nilai <= settings.s_ok.batas_x", message: {id: R2}}
   - {name: r3, on: save, check: "nilai <= settings.g_bad.nilai", message: {id: R3}}
   - {name: r4, on: save, check: "nilai <= settings.s_ok.batas && 'settings.nope.x' != ''", message: {id: R4}}
+  - {name: r5, on: save, check: "settings.s_ok.pin != ''", message: {id: R5}}
+  - {name: r6, on: save, check: "settings.s_ok.h_kunci == ''", message: {id: R6}}

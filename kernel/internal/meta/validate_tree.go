@@ -80,7 +80,8 @@ var settingsRe = regexp.MustCompile(`settings\s*\.\s*([A-Za-z_]\w*)(?:\s*\.\s*([
 var quotedRe = regexp.MustCompile(`'[^']*'`)
 
 // settingsRefs checks settings.<model>.<field> reads (contract 0112 §6): the model is a visible single model and the
-// field one of its fields (rangka_validate.py check_settings_refs). A field named settings wins, as at run time.
+// field one of its fields that holds a value, not a heading or a password (rangka_validate.py check_settings_refs). A
+// field named settings wins, as at run time.
 func settingsRefs(add func(level, path, where, code, msg string), p, where, e string, fields map[string]map[string]any, visible map[string]vis) {
 	if _, isField := fields["settings"]; isField {
 		return
@@ -103,6 +104,8 @@ func settingsRefs(add func(level, path, where, code, msg string), p, where, e st
 		target := union(fieldNames(x.m), SystemFields)
 		if !target[fn] {
 			add("error", p, where, "unknown_field", fmt.Sprintf("`settings.%s.%s`: %s has no field \"%s\"%s", mn, fn, mn, fn, suggest(fn, boolKeys(target))))
+		} else if t := str(fieldMap(x.m)[fn], "type"); noValueType(t) { // contract 0111 §2, §4: a heading or a password
+			add("error", p, where, "no_value_field", noValueMsg("settings."+mn+"."+fn, t))
 		}
 	}
 }

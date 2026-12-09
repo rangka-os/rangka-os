@@ -4,3 +4,5 @@ label: {id: s_ok}
 single: true
 fields:
   - {name: batas, type: currency, label: {id: Batas}}
+  - {name: h_kunci, type: heading, label: {id: Kunci}}
+  - {name: pin, type: password, label: {id: PIN manajer}}

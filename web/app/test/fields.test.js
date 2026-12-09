@@ -208,3 +208,12 @@ test("plainValue: the 0111 types on one line; gridCols drops headings", () => {
   const cols = A.gridCols([{ name: "h", type: "heading" }, { name: "a", type: "data" }], [], true);
   assert.deepStrictEqual(cols.map((c) => c.name), ["a"]);
 });
+
+test("passwordHint: keep-it hint only over a stored hash, not on a single model's record before its first save", () => {
+  const A = load();
+  assert.strictEqual(A.passwordHint({ name: "TOKO-0001" }), "Kosongkan agar tidak berubah");
+  assert.strictEqual(A.passwordHint({}), undefined);
+  // a single (settings) model's record is named after the model before it is saved (contract 0112 §5)
+  assert.strictEqual(A.passwordHint({ name: "kunci_toko" }, false), undefined);
+  assert.strictEqual(A.passwordHint({ name: "kunci_toko" }, true), "Kosongkan agar tidak berubah");
+});

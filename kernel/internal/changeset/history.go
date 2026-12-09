@@ -11,9 +11,10 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
-// Retention settings whose lowering erases data at the next purge: the record history (contract 0101 §10) and Sampah
-// (contract 0104 §7). A change set that lowers one is high risk (the owner approves it), and its apply or revert is
-// audited (history.retention_changed, trash.retention_changed) with the old and new value per scope.
+// Retention settings whose lowering erases data at the next purge: the record history (contract 0101 §10), Sampah
+// (contract 0104 §7) and the audit log (contract 0112). A change set that lowers one is high risk (the owner approves it), and its apply or revert is
+// audited (history.retention_changed, trash.retention_changed, audit.retention_changed) with the old and new value
+// per scope.
 
 // retention is one config.rk retention_days setting.
 type retention struct {
@@ -26,12 +27,19 @@ type retention struct {
 var retentions = []retention{
 	{"history", 3650, 30, "record history older than that is erased at the next purge", "history.retention_changed"},       // engine.historyKeepDays
 	{"trash", 30, 1, "deleted records older than that leave Sampah for good at the next purge", "trash.retention_changed"}, // engine.trashKeepDays
+	// the default is system.rk audit.retention_days when set (auditRetention passes it), else 365; at most 36500
+	{"audit", store.AuditRetentionDefaultDays, store.AuditRetentionFloorDays, "audit entries older than that are deleted at the next hourly purge", "audit.retention_changed"},
 }
 
 // days reads <section>.retention_days of a config map (nil or unset: unset, 0).
 func (r retention) days(cfg any) int {
 	h, _ := meta.AsMap(cfg)[r.section].(map[string]any)
-	switch v := h["retention_days"].(type) {
+	return intOf(h["retention_days"])
+}
+
+// intOf reads a whole number of a parsed .rk value (anything else: 0).
+func intOf(v any) int {
+	switch v := v.(type) {
 	case int:
 		return v
 	case int64:
@@ -42,17 +50,20 @@ func (r retention) days(cfg any) int {
 	return 0
 }
 
-// effective is the retention an org gets: its own value, else the site's, else the default; at least min.
-func (r retention) effective(site, org int) int {
+// effective is the retention an org gets: its own value, else the site's, else def; at least min.
+func (r retention) effective(site, org, def int) int {
 	d := org
-	if d == 0 {
+	if d <= 0 {
 		d = site
 	}
-	if d == 0 {
-		d = r.def
+	if d <= 0 {
+		d = def
 	}
 	if d < r.min {
 		d = r.min
+	}
+	if r.section == "audit" && d > store.AuditRetentionMaxDays {
+		d = store.AuditRetentionMaxDays
 	}
 	return d
 }
@@ -64,8 +75,9 @@ type retentionChange struct {
 	From, To int
 }
 
-// retentionChanges compares the effective retentions of the site and of every org between two config.rk maps.
-func retentionChanges(old, nw map[string]any) []retentionChange {
+// retentionChanges compares the effective retentions of the site and of every org between two config.rk maps. defs
+// overrides a section's default (the audit default comes from system.rk); nil keeps the built-in ones.
+func retentionChanges(old, nw map[string]any, defs map[string]int) []retentionChange {
 	oo, _ := old["orgs"].(map[string]any)
 	no, _ := nw["orgs"].(map[string]any)
 	ids := map[string]bool{}
@@ -82,13 +94,17 @@ func retentionChanges(old, nw map[string]any) []retentionChange {
 	sort.Strings(sorted)
 	var out []retentionChange
 	for _, r := range retentions {
+		def := r.def
+		if d := defs[r.section]; d > 0 {
+			def = d
+		}
 		os, ns := r.days(old), r.days(nw)
-		if f, t := r.effective(os, 0), r.effective(ns, 0); f != t {
+		if f, t := r.effective(os, 0, def), r.effective(ns, 0, def); f != t {
 			out = append(out, retentionChange{r, "", f, t})
 		}
 		for _, id := range sorted {
-			f := r.effective(os, r.days(meta.AsMap(meta.AsMap(oo[id])["config"])))
-			t := r.effective(ns, r.days(meta.AsMap(meta.AsMap(no[id])["config"])))
+			f := r.effective(os, r.days(meta.AsMap(meta.AsMap(oo[id])["config"])), def)
+			t := r.effective(ns, r.days(meta.AsMap(meta.AsMap(no[id])["config"])), def)
 			if f != t {
 				out = append(out, retentionChange{r, id, f, t})
 			}
@@ -106,7 +122,7 @@ func (c retentionChange) where() string {
 
 // assessRetention raises the change set's risk for a lowered retention: high, with the reason that says what is lost.
 func assessRetention(a *Assessment, old, nw map[string]any) {
-	for _, c := range retentionChanges(old, nw) {
+	for _, c := range retentionChanges(old, nw, nil) {
 		if c.To < c.From {
 			a.raise("high", fmt.Sprintf("lowers %s from %d to %d days: %s", c.where(), c.From, c.To, c.lost))
 		}
@@ -127,7 +143,7 @@ func configMap(t *string) map[string]any {
 
 // retentionLowered reports whether going from config.rk text from to text to lowers any effective retention.
 func retentionLowered(from, to *string) bool {
-	for _, c := range retentionChanges(configMap(from), configMap(to)) {
+	for _, c := range retentionChanges(configMap(from), configMap(to), nil) {
 		if c.To < c.From {
 			return true
 		}
@@ -138,7 +154,13 @@ func retentionLowered(from, to *string) bool {
 // auditRetention writes <section>.retention_changed for every scope whose effective retention an applied config.rk
 // change moved (an apply or a revert): who, the scope, old → new.
 func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID string, prev, next *string) error {
-	for _, c := range retentionChanges(configMap(prev), configMap(next)) {
+	var defs map[string]int
+	if s.Reg != nil {
+		if reg := s.Reg(); reg != nil {
+			defs = map[string]int{"audit": store.ClampAuditRetention(intOf(reg.SystemConfig("audit.retention_days")))}
+		}
+	}
+	for _, c := range retentionChanges(configMap(prev), configMap(next), defs) {
 		summary := fmt.Sprintf("%s: %d → %d hari (change set %s)", c.where(), c.From, c.To, csID)
 		data := map[string]any{"scope": c.Scope, "from": c.From, "to": c.To, "changeset": csID, "lowered": c.To < c.From}
 		if err := store.Audit(pg.WithOrg(ctx, ""), s.DB, org, a.ID, c.audit, "config.rk", summary, data); err != nil {

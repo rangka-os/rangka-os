@@ -1488,7 +1488,7 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	}
 	// a revert that lowers the history retention erases history like an apply that lowers it (contract 0101 §10)
 	if prev, ok := cs.previous["config.rk"]; ok {
-		if retentionLowered(current["config.rk"], prev) {
+		if retentionLowered(current["config.rk"], prev, s.retentionDefaults()) {
 			risk = "high"
 		}
 	}

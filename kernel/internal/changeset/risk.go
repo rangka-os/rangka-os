@@ -237,7 +237,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 		case strings.HasPrefix(p, "processes/"): // site process file (contract 0014): a view of the flow, no data or rules
 			a.raise("low", "process ("+p+")")
 		case p == "config.rk":
-			assessConfig(a, old, nw, env.Installed)
+			sys, _ := before("system.rk") // the defaults the retentions fall back to (contract 0112 §5)
+			assessConfig(a, old, nw, env.Installed, retentionDefaults(sys))
 		case p == "features.rk":
 			a.raise("medium", "changes plans (features.rk)")
 		default:
@@ -252,8 +253,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 	return a
 }
 
-func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[string]any) map[string]bool) {
-	assessRetention(a, old, nw) // contracts 0101 §10, 0104 §7: a lower retention erases history or Sampah
+func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[string]any) map[string]bool, defs map[string]int) {
+	assessRetention(a, old, nw, defs) // contracts 0101 §10, 0104 §7: a lower retention erases history or Sampah
 	changed := changedKeys(old, nw)
 	if len(changed) == 0 {
 		a.raise("low", "config.rk unchanged")

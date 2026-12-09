@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: parameter
+label: {id: Parameter salah}
+type: query
+models: [faktur, faktur_baris, barang]
+params:
+  - {name: dari, type: date, default: kemarin}
+  - {name: dari, type: date}
+  - {name: jenis, type: select}
+  - {name: toko, type: link}
+  - {name: gudang, type: link, to: gudang}
+  - {name: batas, type: int, default: 1.5}
+  - {name: aktif, type: check, default: "ya"}
+  - {name: sisa, type: text}
+query: "select f.pelanggan, sum(b.jumlah) as jumlah, count(*) as baris from faktur f join faktur_baris b on b.parent = f.name where f.tanggal >= :dari and f.total > :batas and :aktif and f.pelanggan = :pelanggann group by 1"
+columns:
+  - {name: pelanggan, format: link}
+  - {name: jumlah, format: currency, total: true}
+  - {name: jumlah, format: number}
+  - {name: baris, format: date, total: true}
+  - {name: x, format: link, to: nihil}

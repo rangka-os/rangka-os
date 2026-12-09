@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: nama_lain
+label: {id: Nama lain}
+type: pivot
+model: fakturr
+values: [count]

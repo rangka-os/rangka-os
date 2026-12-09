@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/report.json",
+  "title": "Rangka report",
+  "description": "A report: reports/<name>.rk in a module, an app or the site (contract 0120). A pivot report groups one model's records into rows and columns with totals; a query report runs one read-only SQL statement over the models it lists, with typed parameters and column formats. Both are evaluated as the viewer: read grants, row scope and field visibility.",
+  "type": "object",
+  "required": ["name", "label", "type"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "name": {"$ref": "model.json#/$defs/name"},
+    "label": {"$ref": "model.json#/$defs/label"},
+    "description": {"$ref": "model.json#/$defs/description"},
+    "type": {
+      "enum": ["pivot", "query"],
+      "description": "pivot: rows, columns and values over one model's records; query: one SELECT over the listed models"
+    },
+    "roles": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"$ref": "model.json#/$defs/name"},
+      "description": "Roles that can open it (the owner always can). Omit for everyone who may read its models."
+    },
+    "model": {"$ref": "model.json#/$defs/name", "description": "pivot: the model whose records are grouped"},
+    "filter": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "pivot: CEL over one record; only matching records count (the list's filter dialect)"
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {"$ref": "#/$defs/axis"},
+      "description": "pivot: the fields whose values make the rows, outermost first"
+    },
+    "columns": {
+      "description": "pivot: the fields whose values make the columns. query: the columns the statement returns, in order, with their formats",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/axis"},
+          {"$ref": "#/$defs/column"}
+        ]
+      }
+    },
+    "values": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "pattern": "^(count|(sum|avg|min|max):[a-z][a-z0-9_]{0,62})$"
+      },
+      "description": "pivot: count, or sum|avg|min|max:<number field>, as GET /aggregate's fn"
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {"$ref": "model.json#/$defs/name"},
+      "description": "query: the models the statement reads, each under its own name (a child model too)"
+    },
+    "params": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"$ref": "#/$defs/param"},
+      "description": "query: the :name parameters the viewer fills in"
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16384,
+      "description": "query: one SELECT (or WITH ... SELECT) with :name parameters, no comment, no second statement, no write"
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "pivot"}}, "required": ["type"]},
+      "then": {
+        "required": ["model", "values"],
+        "properties": {"columns": {"items": {"$ref": "#/$defs/axis"}, "maxItems": 2}},
+        "not": {"anyOf": [{"required": ["models"]}, {"required": ["params"]}, {"required": ["query"]}]}
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "query"}}, "required": ["type"]},
+      "then": {
+        "required": ["models", "query", "columns"],
+        "properties": {"columns": {"items": {"$ref": "#/$defs/column"}, "minItems": 1}},
+        "not": {"anyOf": [{"required": ["model"]}, {"required": ["filter"]}, {"required": ["rows"]}, {"required": ["values"]}]}
+      }
+    }
+  ],
+  "$defs": {
+    "axis": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,62}(:(day|week|month|quarter|year))?$",
+      "description": "A field, or a date field with its grain (posting_date:month)"
+    },
+    "column": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "model.json#/$defs/name", "description": "The statement's output column"},
+        "label": {"$ref": "model.json#/$defs/label"},
+        "format": {
+          "enum": ["text", "int", "number", "currency", "percent", "date", "datetime", "check", "link"],
+          "default": "text",
+          "description": "How the value is shown: currency as Rp 1.250.000, a link as the linked record's title"
+        },
+        "to": {"$ref": "model.json#/$defs/name", "description": "format link: the model the value names a record of"},
+        "total": {"type": "boolean", "description": "Show the column's sum under the rows (int, number, currency)"}
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "model.json#/$defs/name"},
+        "label": {"$ref": "model.json#/$defs/label"},
+        "type": {
+          "enum": ["text", "int", "number", "currency", "date", "check", "select", "link"],
+          "description": "The value's type; the kernel binds it as that SQL type, never joined into the text"
+        },
+        "required": {"type": "boolean"},
+        "default": {
+          "type": ["string", "number", "boolean"],
+          "description": "The value when the viewer gives none; for a date also today, month_start or year_start"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {"$ref": "model.json#/$defs/option"},
+          "description": "type select: the values the viewer picks from"
+        },
+        "to": {"$ref": "model.json#/$defs/name", "description": "type link: the model the value names a record of"}
+      }
+    }
+  }
+}

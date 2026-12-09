@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+name: toko
+version: 1.0.0
+title: {id: Toko}
+summary: {id: App uji laporan.}
+rangka: '>=0.5'
+modules: {jual: ^1.0, kedua: ^1.0}
+menu:
+  - group: {id: Penjualan}
+    items: [faktur, pelanggan]

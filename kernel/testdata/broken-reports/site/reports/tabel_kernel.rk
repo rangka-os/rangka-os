@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: tabel_kernel
+label: {id: Tabel kernel}
+type: query
+models: [faktur]
+query: select email from public.rk_users
+columns: [{name: email}]

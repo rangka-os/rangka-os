@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: umur_piutang
+label: {id: Umur piutang, en: Receivables aging}
+description: {id: "Sisa tagihan faktur yang sudah diajukan per pelanggan, dikelompokkan menurut lama lewat jatuh tempo."}
+type: query
+models: [sales_invoice]
+params:
+  - name: per_tanggal
+    label: {id: Per tanggal}
+    type: date
+    required: true
+    default: today
+  - name: pelanggan
+    label: {id: Pelanggan}
+    type: link
+    to: customer
+query: |
+  select i.customer,
+         sum(case when :per_tanggal - i.due_date <= 0 then i.grand_total - coalesce(i.paid_amount, 0) else 0 end) as belum_jatuh_tempo,
+         sum(case when :per_tanggal - i.due_date between 1 and 30 then i.grand_total - coalesce(i.paid_amount, 0) else 0 end) as hari_1_30,
+         sum(case when :per_tanggal - i.due_date between 31 and 60 then i.grand_total - coalesce(i.paid_amount, 0) else 0 end) as hari_31_60,
+         sum(case when :per_tanggal - i.due_date between 61 and 90 then i.grand_total - coalesce(i.paid_amount, 0) else 0 end) as hari_61_90,
+         sum(case when :per_tanggal - i.due_date > 90 then i.grand_total - coalesce(i.paid_amount, 0) else 0 end) as lebih_90,
+         sum(i.grand_total - coalesce(i.paid_amount, 0)) as total
+  from sales_invoice i
+  where i.docstatus = 1
+    and i.posting_date <= :per_tanggal
+    and i.grand_total - coalesce(i.paid_amount, 0) > 0
+    and (:pelanggan is null or i.customer = :pelanggan)
+  group by i.customer
+  order by total desc, i.customer
+columns:
+  - {name: customer, label: {id: Pelanggan}, format: link, to: customer}
+  - {name: belum_jatuh_tempo, label: {id: Belum jatuh tempo}, format: currency, total: true}
+  - {name: hari_1_30, label: {id: 1-30 hari}, format: currency, total: true}
+  - {name: hari_31_60, label: {id: 31-60 hari}, format: currency, total: true}
+  - {name: hari_61_90, label: {id: 61-90 hari}, format: currency, total: true}
+  - {name: lebih_90, label: {id: Lebih dari 90 hari}, format: currency, total: true}
+  - {name: total, label: {id: Total piutang}, format: currency, total: true}

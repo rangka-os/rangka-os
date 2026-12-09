@@ -1,0 +1,37 @@
+../modules/kedua/reports/penjualan.rk:1:1  error  duplicate_report  (root)  report "penjualan" is already shipped by jual; a site file reports/penjualan.rk may replace it, a second unit may not
+../site/reports/anak.rk:5:8  error  report_child_model  model  faktur_baris is a child model: its rows are read through their parent; report on the parent or write a query report
+../site/reports/bentuk.rk:1:1  error  schema  (root)  {'name': 'bentuk', 'label': {'id': 'Bentuk salah'}, 'type': 'pivot', 'model': 'faktur', 'values': ['median:total'], 'query': 'select 1'} should not be valid …
+../site/reports/bentuk.rk:6:10  error  schema  values/0  'median:total' does not match '^(count|(sum|avg|min|max):[a-z][a-z0-9_]{0,62})$'
+../site/reports/lintas.rk:6:8  error  report_query  query  the statement is not allowed: the name r_faktur is a model's table: name the model itself: a report reads only the models it lists (contract 0120 §3)
+../site/reports/parameter.rk:5:32  error  unknown_model  models/2  "barang" is not a model
+../site/reports/parameter.rk:7:39  error  report_param_default  params/0/default  default of "dari" is not a date (YYYY-MM-DD, today, month_start or year_start)
+../site/reports/parameter.rk:8:12  error  report_param_duplicate  params/1/name  parameter "dari" is declared twice
+../site/reports/parameter.rk:9:5  error  report_param_options  params/2  select parameter "jenis" needs options
+../site/reports/parameter.rk:10:5  error  report_param_link  params/3  link parameter "toko" needs to: (the model it names a record of)
+../site/reports/parameter.rk:11:36  error  unknown_model  params/4/to  "gudang" is not a model
+../site/reports/parameter.rk:12:39  error  report_param_default  params/5/default  default of "batas" is not a whole number
+../site/reports/parameter.rk:13:41  error  report_param_default  params/6/default  default of "aktif" is not true or false
+../site/reports/parameter.rk:15:8  error  report_param_unknown  query  :pelanggann is not a declared parameter
+../site/reports/parameter.rk:9:5  warn   report_param_unused  params/2  parameter "jenis" is not used by the statement
+../site/reports/parameter.rk:10:5  warn   report_param_unused  params/3  parameter "toko" is not used by the statement
+../site/reports/parameter.rk:11:5  warn   report_param_unused  params/4  parameter "gudang" is not used by the statement
+../site/reports/parameter.rk:14:5  warn   report_param_unused  params/7  parameter "sisa" is not used by the statement
+../site/reports/parameter.rk:17:5  error  report_column_link  columns/0  link column "pelanggan" needs to: (the model it names a record of)
+../site/reports/parameter.rk:19:12  error  report_column_duplicate  columns/2/name  column "jumlah" is listed twice
+../site/reports/parameter.rk:20:40  error  report_column_total  columns/3/total  column "baris" is date: only an int, number or currency column has a total
+../site/reports/parameter.rk:21:33  error  unknown_model  columns/4/to  "nihil" is not a model
+../site/reports/salah_nama.rk:2:7  error  name_mismatch  name  report name "nama_lain" must match the file name "salah_nama"
+../site/reports/salah_nama.rk:5:8  error  unknown_model  model  "fakturr" is not a model; did you mean "faktur"?
+../site/reports/sumbu.rk:7:7  error  schema  rows  ['kota', 'catatan', 'label_harga', 'pelanggan:month'] is too long
+../site/reports/sumbu.rk:6:9  error  cel_syntax  filter  unbalanced parentheses in `total > (1`
+../site/reports/sumbu.rk:7:8  error  unknown_field  rows/0  "kota" is not a field of faktur
+../site/reports/sumbu.rk:7:14  error  report_axis_type  rows/1  "catatan" is a text field: rows and columns group by a select, link, yes/no, number, date or short text (data) field
+../site/reports/sumbu.rk:7:23  error  report_axis_type  rows/2  "label_harga" is a json field: rows and columns group by a select, link, yes/no, number, date or short text (data) field
+../site/reports/sumbu.rk:7:36  error  report_grain  rows/3  "pelanggan" is a link field: a grain (:month) is only for a date field
+../site/reports/sumbu.rk:8:20  error  report_axis_duplicate  columns/1  "tanggal" is already used at columns/0
+../site/reports/sumbu.rk:9:10  error  report_value_type  values/0  sum needs a number field (currency, int, float, percent); "catatan" is text
+../site/reports/sumbu.rk:9:23  error  unknown_field  values/1  "nihil" is not a field of faktur
+../site/reports/tabel_kernel.rk:6:8  error  report_query  query  the statement is not allowed: a schema-qualified name (public.rk_users): a report reads its models by their plain names (contract 0120 §3)
+../site/reports/ubah_data.rk:6:8  error  report_query  query  the statement is not allowed: the word DELETE is not allowed (writes, locks, INTO and session changes): quote a column with that name (contract 0120 §3)
+
+31 error(s), 4 warning(s)

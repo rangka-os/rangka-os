@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: lintas
+label: {id: Tabel model langsung}
+type: query
+models: [faktur]
+query: select name from r_faktur
+columns: [{name: name}]

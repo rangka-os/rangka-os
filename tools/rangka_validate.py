@@ -2953,7 +2953,7 @@ def check_db_query(sql):
             if u in SQL_DENIED_WORDS:
                 return f"the word {u} is not allowed (writes, locks, INTO and session changes): quote a column with that name", None
             if _sql_call_follows(s, j) and _sql_denied_func(u):
-                return f"the function {u} is not allowed", None
+                return f"the function {u.encode('latin-1').decode('utf-8', 'replace')} is not allowed", None
             if prev_word == "NEXT" and u == "VALUE":
                 return "NEXT VALUE FOR (a sequence) is not allowed", None
             if u == "SELECT":
@@ -2985,6 +2985,121 @@ def check_db_query(sql):
     for x in params:
         if x not in names:
             names.append(x)
+    return None, names
+
+
+# Query reports (contract 0120 section 3): twin of kernel internal/sqlcheck.CheckReport.
+REPORT_DENIED_FUNCS = {"CURRENT_SETTING", "CURRVAL", "LASTVAL", "INET_SERVER_ADDR", "INET_SERVER_PORT", "INET_CLIENT_ADDR",
+                       "INET_CLIENT_PORT", "VERSION"}
+REPORT_SCHEMAS = {"public", "information_schema"}
+
+
+def reserved_report_name(lower):
+    if lower.startswith("pg_") or lower == "information_schema":
+        return "is the database's own"
+    if lower.startswith("rk_"):
+        return "is a kernel table"
+    if lower.startswith("r_"):
+        return "is a model's table: name the model itself"
+    return ""
+
+
+def _report_tokens(s):
+    """(kind, text) tokens of a statement check_db_query accepted: w word, q quoted name, . dot, o other."""
+    out, n, i = [], len(s), 0
+    while i < n:
+        c = s[i]
+        if c in " \t\n\r\f\v":
+            i += 1
+        elif c == "'":
+            j = i + 1
+            while j < n:
+                if s[j] == "'":
+                    if j + 1 < n and s[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(("o", ""))
+            i = j + 1
+        elif c in "\"`":
+            j, b = i + 1, []
+            while j < n:
+                if s[j] == c:
+                    if j + 1 < n and s[j + 1] == c:
+                        b.append(c)
+                        j += 2
+                        continue
+                    break
+                b.append(s[j])
+                j += 1
+            out.append(("q", "".join(b)))
+            i = j + 1
+        elif c == ":" and i + 1 < n and s[i + 1] == ":":
+            out.append(("o", ""))
+            i += 2
+        elif c == ":" and i + 1 < n and _sql_word_start(s[i + 1]) and ord(s[i + 1]) < 0x80:
+            j = i + 1
+            while j < n and _sql_word_char(s[j]) and ord(s[j]) < 0x80:
+                j += 1
+            out.append(("o", ""))
+            i = j
+        elif _sql_word_start(c):
+            j = i
+            while j < n and _sql_word_char(s[j]):
+                j += 1
+            out.append(("w", s[i:j]))
+            i = j
+        elif "0" <= c <= "9":
+            j = i
+            while j < n and (_sql_word_char(s[j]) or s[j] == "."):
+                j += 1
+            out.append(("o", ""))
+            i = j
+        elif c == ".":
+            out.append((".", ""))
+            i += 1
+        else:
+            out.append(("o", c))
+            i += 1
+    return out
+
+
+def _ascii_lower(w):
+    return "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in w)
+
+
+def _ascii_upper(w):
+    return "".join(ch.upper() if "a" <= ch <= "z" else ch for ch in w)
+
+
+def check_report_query(sql):
+    """(reason, None) for a refused report statement, else (None, [parameter names in order of first appearance])."""
+    reason, names = check_db_query(sql)
+    if reason:
+        return reason, None
+    toks = _report_tokens(sql.encode("utf-8").decode("latin-1"))
+
+    def is_name(t):
+        return t[0] in ("w", "q")
+
+    def disp(t):
+        return t[1].encode("latin-1").decode("utf-8", "replace")
+
+    for i, t in enumerate(toks):
+        if not is_name(t):
+            continue
+        lower = _ascii_lower(t[1])
+        why = reserved_report_name(lower)
+        if why:
+            return f"the name {disp(t)} {why}: a report reads only the models it lists", None
+        if t[0] == "w" and i + 1 < len(toks) and toks[i + 1] == ("o", "(") and _ascii_upper(t[1]) in REPORT_DENIED_FUNCS:
+            return f"the function {_ascii_upper(t[1])} is not allowed in a report", None
+        if i + 2 < len(toks) and toks[i + 1][0] == "." and is_name(toks[i + 2]):
+            if i + 4 < len(toks) and toks[i + 3][0] == "." and is_name(toks[i + 4]):
+                return f"a three-part name ({disp(t)}.{disp(toks[i + 2])}.{disp(toks[i + 4])}): a report reads its models by their plain names", None
+            if lower in REPORT_SCHEMAS:
+                return f"a schema-qualified name ({disp(t)}.{disp(toks[i + 2])}): a report reads its models by their plain names", None
     return None, names
 
 
@@ -3601,7 +3716,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     conn_origin, conn_dup = {}, set()  # where each connector came from: "shared" directory or "site"
     app_overlays = {}  # <site>/custom/app.<app>.rk by app name (contract 0049)
     app_imports, site_imports, prints, letterheads, processes, screens = [], [], [], {}, [], []
-    portals, mappings = [], []
+    portals, mappings, reports = [], [], []
     messages, msg_overlays = [], {}  # contract 0116 §5, §7
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
@@ -3624,6 +3739,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_portals(rep, portals, name, a["dir"])
         load_mappings(rep, mappings, name, a["dir"])
         load_messages(rep, messages, name, a["dir"])
+        load_reports(rep, reports, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3663,6 +3779,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                 letterheads[org] = (p, d)
         load_mappings(rep, mappings, "", site)
         load_messages(rep, messages, "", site)
+        load_reports(rep, reports, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -3776,6 +3893,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_portals(rep, V, apps, allmodels, only, portals, prints)
     check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
     check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site)  # contract 0116 §5, §7
+    check_reports(rep, V, allmodels, only, reports)
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -7101,6 +7219,202 @@ def check_mapping_step(rep, p, w, st, mappings, on):
         rep.add("error", p, f"{w}/map", "mapping_source_mismatch", f'mapping {name} reads {source} but this flow runs on {on or "no connector trigger"}; add from: or use a mapping of that trigger')
 
 
+
+# ---------- reports (contract 0120); mirrors kernel/internal/meta/reports.go
+REPORT_AXIS_TYPES = {"data", "int", "check", "select", "link", "date", "datetime", "rating", "email", "phone", "npwp", "barcode", "time"}
+REPORT_VALUE_TYPES = {"currency", "int", "float", "percent"}
+REPORT_DATE_DEFAULTS = ("today", "month_start", "year_start")
+ISO_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def load_reports(rep, reports, app, root):
+    """Report files (contract 0120) in <root>/reports of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "reports")):
+        d = rep.load(p)
+        if d is not None:
+            reports.append((app, st, p, d))
+
+
+def report_system_axis(m, name):
+    if name in ("created_at", "modified_at"):
+        return "datetime"
+    if name == "created_by":
+        return "data"
+    if name in ("status", "docstatus") and isinstance(m, dict) and m.get("is_submittable") is True:
+        return "data"
+    return None
+
+
+def report_default_problem(typ, d, options):
+    is_bool = isinstance(d, bool)
+    if typ == "int":
+        return "" if (isinstance(d, int) and not is_bool) or (isinstance(d, float) and d.is_integer() and abs(d) < 1e15) else "is not a whole number"
+    if typ in ("number", "currency"):
+        return "" if isinstance(d, (int, float)) and not is_bool else "is not a number"
+    if typ == "check":
+        return "" if is_bool else "is not true or false"
+    if typ == "date":
+        return "" if isinstance(d, str) and (d in REPORT_DATE_DEFAULTS or ISO_DATE.match(d)) else "is not a date (YYYY-MM-DD, today, month_start or year_start)"
+    if typ == "select":
+        s = d if isinstance(d, str) else ""
+        for o in options:
+            if isinstance(o, dict) and isinstance(o.get("value"), str) and o["value"] == s and s != "":
+                return ""
+        return "is not one of the options"
+    return "" if isinstance(d, str) else "is not text"
+
+
+def check_reports(rep, V, allmodels, only, reports):
+    seen = {}
+    for app, stem, p, d in reports:
+        first, dup = None, False
+        if app != "":
+            dup = stem in seen
+            first = seen.get(stem)
+            if not dup:
+                seen[stem] = app
+        if only and app not in only:
+            continue
+        if dup:
+            rep.add("error", p, "(root)", "duplicate_report", f'report "{stem}" is already shipped by {first}; a site file reports/{stem}.rk may replace it, a second unit may not')
+            continue
+        check_report(rep, V, allmodels, stem, p, d)
+
+
+def check_report(rep, V, allmodels, stem, p, d):
+    schema_errors(rep, V, "report", p, d)
+    if not isinstance(d, dict):
+        return
+    if d.get("name") != stem:
+        rep.add("error", p, "name", "name_mismatch", f'report name "{d.get("name")}" must match the file name "{stem}"')
+    if d.get("type") == "pivot":
+        check_pivot_report(rep, allmodels, p, d)
+    elif d.get("type") == "query":
+        check_query_report(rep, allmodels, p, d)
+
+
+def _lst(x):
+    return x if isinstance(x, list) else []
+
+
+def check_pivot_report(rep, allmodels, p, d):
+    model = d.get("model")
+    if not isinstance(model, str):
+        return
+    if model not in allmodels:
+        rep.add("error", p, "model", "unknown_model", f'"{model}" is not a model{suggest(model, sorted(allmodels))}')
+        return
+    m = allmodels[model][2]
+    if isinstance(m, dict) and m.get("is_child") is True:
+        rep.add("error", p, "model", "report_child_model", f"{model} is a child model: its rows are read through their parent; report on the parent or write a query report")
+        return
+    parens(rep, p, "filter", d.get("filter"))
+    fmap = {}
+    for f in _lst(m.get("fields") if isinstance(m, dict) else None):
+        if isinstance(f, dict) and "name" in f:
+            fmap[str(f["name"])] = f
+    used = {}
+    for key in ("rows", "columns"):
+        for i, a in enumerate(_lst(d.get(key))):
+            if not isinstance(a, str):
+                continue
+            w = f"{key}/{i}"
+            name, _, grain = a.partition(":")
+            if name in fmap:
+                typ = fmap[name].get("type") if isinstance(fmap[name].get("type"), str) else ""
+            elif report_system_axis(m, name):
+                typ = report_system_axis(m, name)
+            else:
+                rep.add("error", p, w, "unknown_field", f'"{name}" is not a field of {model}')
+                continue
+            if typ not in REPORT_AXIS_TYPES:
+                rep.add("error", p, w, "report_axis_type", f'"{name}" is a {typ} field: rows and columns group by a select, link, yes/no, number, date or short text (data) field')
+                continue
+            if grain and typ not in ("date", "datetime"):
+                rep.add("error", p, w, "report_grain", f'"{name}" is a {typ} field: a grain (:{grain}) is only for a date field')
+            if name in used:
+                rep.add("error", p, w, "report_axis_duplicate", f'"{name}" is already used at {used[name]}')
+                continue
+            used[name] = w
+    for i, x in enumerate(_lst(d.get("values"))):
+        if not isinstance(x, str):
+            continue
+        kind, sep, field = x.partition(":")
+        if not sep or kind == "count":
+            continue
+        w = f"values/{i}"
+        if field not in fmap:
+            rep.add("error", p, w, "unknown_field", f'"{field}" is not a field of {model}')
+            continue
+        t = fmap[field].get("type") if isinstance(fmap[field].get("type"), str) else ""
+        if t not in REPORT_VALUE_TYPES:
+            rep.add("error", p, w, "report_value_type", f'{kind} needs a number field (currency, int, float, percent); "{field}" is {t}')
+
+
+def check_query_report(rep, allmodels, p, d):
+    for i, m in enumerate(_lst(d.get("models"))):
+        if isinstance(m, str) and m not in allmodels:
+            rep.add("error", p, f"models/{i}", "unknown_model", f'"{m}" is not a model{suggest(m, sorted(allmodels))}')
+    declared, order, at = set(), [], {}
+    for i, x in enumerate(_lst(d.get("params"))):
+        pm = x if isinstance(x, dict) else {}
+        name = pm.get("name")
+        if not isinstance(name, str):
+            continue
+        w = f"params/{i}"
+        if name in declared:
+            rep.add("error", p, w + "/name", "report_param_duplicate", f'parameter "{name}" is declared twice')
+            continue
+        declared.add(name)
+        order.append(name)
+        at[name] = i
+        typ = pm.get("type") if isinstance(pm.get("type"), str) else ""
+        if typ == "select" and not _lst(pm.get("options")):
+            rep.add("error", p, w, "report_param_options", f'select parameter "{name}" needs options')
+        elif typ == "link":
+            to = pm.get("to")
+            if not isinstance(to, str):
+                rep.add("error", p, w, "report_param_link", f'link parameter "{name}" needs to: (the model it names a record of)')
+            elif to not in allmodels:
+                rep.add("error", p, w + "/to", "unknown_model", f'"{to}" is not a model{suggest(to, sorted(allmodels))}')
+        if pm.get("default") is not None:
+            why = report_default_problem(typ, pm["default"], _lst(pm.get("options")))
+            if why:
+                rep.add("error", p, w + "/default", "report_param_default", f'default of "{name}" {why}')
+    q = d.get("query")
+    if isinstance(q, str):
+        reason, used = check_report_query(q)
+        if reason:
+            rep.add("error", p, "query", "report_query", f"the statement is not allowed: {reason} (contract 0120 \u00a73)")
+        else:
+            for n in used:
+                if n not in declared:
+                    rep.add("error", p, "query", "report_param_unknown", f":{n} is not a declared parameter{suggest(n, order)}")
+            for n in order:
+                if n not in used:
+                    rep.add("warn", p, f"params/{at[n]}", "report_param_unused", f'parameter "{n}" is not used by the statement')
+    cols = set()
+    for i, x in enumerate(_lst(d.get("columns"))):
+        cm = x if isinstance(x, dict) else {}
+        name = cm.get("name")
+        if not isinstance(name, str):
+            continue
+        w = f"columns/{i}"
+        if name in cols:
+            rep.add("error", p, w + "/name", "report_column_duplicate", f'column "{name}" is listed twice')
+            continue
+        cols.add(name)
+        fmt_ = cm.get("format") if isinstance(cm.get("format"), str) and cm.get("format") else "text"
+        if fmt_ == "link":
+            to = cm.get("to")
+            if not isinstance(to, str):
+                rep.add("error", p, w, "report_column_link", f'link column "{name}" needs to: (the model it names a record of)')
+            elif to not in allmodels:
+                rep.add("error", p, w + "/to", "unknown_model", f'"{to}" is not a model{suggest(to, sorted(allmodels))}')
+        if cm.get("total") is True and fmt_ not in ("int", "number", "currency"):
+            rep.add("error", p, w + "/total", "report_column_total", f'column "{name}" is {fmt_}: only an int, number or currency column has a total')
+
+
 if __name__ == "__main__":
     args, opts = [], {"--site": None, "--connectors": None, "--modules": None}
     it = iter(sys.argv[1:])
@@ -7116,3 +7430,4 @@ if __name__ == "__main__":
         # contract 0004: package units live in the package cache, which this validator does not read
         print("note: the site has a rangka.lock; package units are not checked here (models they provide may show as unknown); run `rangka validate` for the full check", file=sys.stderr)
     sys.exit(1 if validate(root, set(args[1:]) or None, opts["--site"], opts["--connectors"], opts["--modules"]).print() else 0)
+

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: penjualan_bulanan
+label: {id: Penjualan per bulan, en: Sales per month}
+description: {id: Total faktur yang sudah diajukan per pelanggan dan bulan.}
+type: pivot
+model: sales_invoice
+filter: docstatus == 1
+rows: [customer]
+columns: [posting_date:month]
+values: [sum:grand_total, count]

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: bentuk
+label: {id: Bentuk salah}
+type: pivot
+model: faktur
+values: [median:total]
+query: select 1

@@ -24,30 +24,32 @@ type Registry struct {
 	Site             *Site
 	Installed        map[string]bool // config.apps (else the plan's apps, else every app)
 	Docs             map[string]*rk.Doc
-	Roles            map[string]*rk.Doc  // by role name
-	Connectors       map[string]*rk.Doc  // by connector name (directory)
-	Overlays         map[string]*rk.Doc  // <site>/custom/<model>.rk by file stem
-	AppOverlays      map[string]*rk.Doc  // <site>/custom/app.<app>.rk by app name: the company's menu words (0049)
-	Prints           map[string]*Print   // print formats by name; a site format replaces an app's one
-	Processes        map[string]*Process // processes by name (contract 0014); a site process replaces a unit's one
-	Screens          map[string]*Screen  // work screens by name (contract 0030); the first unit that ships a name keeps it
-	Portals          map[string]*Portal  // portal pages by name (contract 0073); the first unit that ships a name keeps it
-	Mappings         map[string]*Mapping // connector field mappings by name (contract 0081); a site mapping replaces a unit's one
-	Messages         map[string]*Message // message files by name (contract 0116 §5); the first unit keeps a name, then the site
-	MessageOverlays  map[string]*rk.Doc  // <site>/custom/message.<name>.rk by message name: the company's words (0116 §7)
-	Orgs             map[string]*OrgDoc  // config.rk orgs: by org id
+	Roles            map[string]*rk.Doc    // by role name
+	Connectors       map[string]*rk.Doc    // by connector name (directory)
+	Overlays         map[string]*rk.Doc    // <site>/custom/<model>.rk by file stem
+	AppOverlays      map[string]*rk.Doc    // <site>/custom/app.<app>.rk by app name: the company's menu words (0049)
+	Prints           map[string]*Print     // print formats by name; a site format replaces an app's one
+	Processes        map[string]*Process   // processes by name (contract 0014); a site process replaces a unit's one
+	Screens          map[string]*Screen    // work screens by name (contract 0030); the first unit that ships a name keeps it
+	Portals          map[string]*Portal    // portal pages by name (contract 0073); the first unit that ships a name keeps it
+	Mappings         map[string]*Mapping   // connector field mappings by name (contract 0081); a site mapping replaces a unit's one
+	Messages         map[string]*Message   // message files by name (contract 0116 §5); the first unit keeps a name, then the site
+	MessageOverlays  map[string]*rk.Doc    // <site>/custom/message.<name>.rk by message name: the company's words (0116 §7)
+	Reports          map[string]*ReportDef // reports by name (contract 0120); a site report replaces a unit's one
+	Orgs             map[string]*OrgDoc    // config.rk orgs: by org id
 	ConnectorsDir    string
 	connectorFiles   map[string]string // connector name -> absolute path of the loaded file
 	connectorShared  map[string]bool   // connector names found in the shared connectors directory
 	connectorSite    map[string]bool   // connector names found in <site>/connectors (the site copy wins)
 	connectorDup     map[string]bool   // names found in both places: duplicate_connector
 	order            []string
-	printFiles       []*Print   // every loaded print file, apps first (validation)
-	processFiles     []*Process // every loaded process file, units first (validation)
-	screenFiles      []*Screen  // every loaded screen file, in unit order (validation)
-	portalFiles      []*Portal  // every loaded portal page file, in unit order (validation)
-	mappingFiles     []*Mapping // every loaded mapping file, units first, then the site (validation)
-	messageFiles     []*Message // every loaded message file, units first, then the site (validation)
+	printFiles       []*Print     // every loaded print file, apps first (validation)
+	processFiles     []*Process   // every loaded process file, units first (validation)
+	screenFiles      []*Screen    // every loaded screen file, in unit order (validation)
+	portalFiles      []*Portal    // every loaded portal page file, in unit order (validation)
+	mappingFiles     []*Mapping   // every loaded mapping file, units first, then the site (validation)
+	messageFiles     []*Message   // every loaded message file, units first, then the site (validation)
+	reportFiles      []*ReportDef // every loaded report file, units first, then the site (validation)
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
@@ -325,6 +327,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadPortals(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadMappings(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadMessages(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadReports(ld, a.Name, a.Dir, a.Prefix+"/")
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -374,6 +377,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 	r.resolveProcesses()
 	r.resolveMappings()
 	r.resolveMessages()
+	r.resolveReports()
 	return r
 }
 
@@ -519,6 +523,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	loadLetterheads(dir, ld, s, r)
 	r.loadMappings(ld, "", dir, "")
 	r.loadMessages(ld, "", dir, "")
+	r.loadReports(ld, "", dir, "")
 	return s
 }
 

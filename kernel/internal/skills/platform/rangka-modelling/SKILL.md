@@ -184,6 +184,10 @@ record that others link to is a person's decision; you never propose deletes (`a
   `index` do nothing on them. When something must be unique, make it a company model field.
 - Labels: `{id: ..., en: ...}`, the owner's Indonesian words in sentence case (`Tanggal kembali`, not `TGL_KMBL`).
   Option values are lower-case snake_case (`pkwt`), labels carry the words.
+- English for many labels at once goes in `translations/en.rk` (contract 0125), keyed by the Indonesian text
+  (`Pelanggan: Customer`), not into every `{id}`. A company's file is `<site>/translations/en.rk` (low risk); keep each
+  text's `{placeholders}` in its translation (`translation_placeholders`). `rangka translations missing` lists what has
+  no English yet.
 - Rule names describe the condition (`amount_positive`, `period_first_day`).
 - First line of every file: `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json`
   (`overlay.json` for `custom/`).

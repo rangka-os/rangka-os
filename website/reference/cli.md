@@ -41,6 +41,7 @@ rangka purge <name> --confirm <name> | purge --changeset <id>
 rangka packages list [--json] | verify [--refresh-signatures] | fetch [--all] [name@version ...] | gc [--all]
 rangka package build <srcdir> [--out <dir>] | package sign <file.rkpkg> --key-file <file> --key-id <id>
 rangka catalogue [--json] [--apps <dir>] [--site <dir>] [--modules <dir>] [--connectors <dir>]
+rangka translations missing [--json] [--strict] [--apps <dir>] [--site <dir>] [--modules <dir>]
 rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,"GET /path"]
                 [--server <url>] [--max 25] [--list] [-o <connectors dir>]
 rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [--apps <dir>] [dir ...]
@@ -80,6 +81,13 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `skills list` / `install` / `pack` / `check` | The [skills for AI agents](/skills/). `list` shows them; `install` copies them into `.claude/skills/` (or `--harness agents`, or `--to <dir>`); `pack --out` writes the release zip and refuses a failing skill; `check [dir ...]` lints skill folders. |
 | `connector new` / `test` / `pack` | The connector SDK ([contract 0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md)): scaffold a connector folder, check its fixtures with the kernel's own code and show the requests it would send, and pack it into a deterministic archive. See [Connector SDK](#connector-sdk). |
 | `numbering set` | Once at go-live, makes `<next>` the number a series issues next for an org, so Rangka continues the client's own numbering. It applies to the current period in the site timezone, or to `--period` (`2026` for a yearly series, `2026-11` for a monthly one). It exits 1 instead of lowering a counter, reissuing an existing number or going below the series `start`, and prints the next number. Missing arguments exit 2. See [Number series](/concepts/models#number-series). |
+
+## Translations
+
+`rangka translations missing [--json] [--strict]` lists the Indonesian texts of the installed apps, modules and the
+site that have no English yet: neither their own `en:` nor an entry in a `translations/en.rk`, each with the files that
+use it ([contract 0125](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0125-person-language-timezone-and-translations.md)).
+`--strict` exits 1 when something is missing. The web app's own strings have `python3 tools/i18n_report.py --strict`.
 
 ## Packages
 

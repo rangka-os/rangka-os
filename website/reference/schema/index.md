@@ -32,3 +32,4 @@ Every kind of `.rk` file, generated from `schema/0.5`.
 | [system.rk](./system) | `<site>/system.rk` | Layer 2: which backend capabilities are on and which driver serves each |
 | [template.rk](./template) | `templates/<name>/template.rk (0.4, deprecated: now apps/<app>/app.rk)` | A starting point for a new installation: the apps to install, connectors, roles, fixtures and onboarding questions. |
 | [theme.rk](./theme) | `<site>/themes/<name>.rk` | Layer 6: colours, type and density for an installation or one organisation |
+| [translation.rk](./translation) | `modules/<module>/translations/<language>.rk, apps/<app>/translations/<language>.rk or <site>/translations/<language>.rk` | The English words for a unit's or the company's Indonesian texts (contract 0125 §4): translations/&lt;language&gt;.rk in a module, an app or the site |

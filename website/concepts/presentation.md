@@ -79,3 +79,30 @@ A page is a tree of **UI blocks** — `page_header`, `list`, `board`, `form`, `d
 component; its props come from the metadata. Reference: [layout.rk](/reference/schema/layout).
 
 Templates ship in `rangka-os/templates/themes` and `templates/layouts`.
+
+## Language and time zone
+
+Every text is written in Bahasa Indonesia first; English is a translation of it
+([contract 0125](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0125-person-language-timezone-and-translations.md)).
+`config.locale` names the business's language and `config.timezone` its zone. Each person may pick their own in
+**Pengaturan › Bahasa dan zona waktu** (or follow the business): the app's menus and buttons, the labels, notices and
+the kernel's mail to them switch language, and times (a comment, history, a datetime field) show in their zone. The
+business's day (`today()`, due dates, date flows, numbering) stays in `config.timezone`; money and numbers keep
+`Rp 1.250.000` in every language; WhatsApp to customers and prints keep the business's language.
+
+A label reads its own `en:` first. For the rest, a module, an app or the site ships a translation file keyed by the
+Indonesian text, so one line translates every label with those words:
+
+```yaml
+# translations/en.rk
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/translation.json
+language: en
+texts:
+  Pelanggan: Customer
+  Sudah masuk: Checked in
+  'Tagihan {record.name} jatuh tempo {record.due_date}': 'Invoice {record.name} is due on {record.due_date}'
+```
+
+The site's file wins over a unit's; a translation must keep its text's placeholders (`translation_placeholders`). A
+site translation file is a low-risk change set. To see what is left, run `rangka translations missing` or open the
+owner's report on the Bahasa page (`GET /api/v1/translations/missing`).

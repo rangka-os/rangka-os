@@ -9,7 +9,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_meta` | — | The same as `GET /api/v1/meta` |
 | `rangka_get_file` | `path` | `{path, kind, layer, text, parsed}` |
 | `rangka_query` | `model`, `filter?`, `sort?`, `limit?` (1–500), `view?`, `descendants_of?`, `ancestors_of?` | Records; `view` applies a saved view as `GET /api/v1/r/{model}?view=` does (contract 0102), and the answer names it; on a tree model `descendants_of` / `ancestors_of` keep a subtree or a record's ancestors (contract 0112) |
-| `rangka_message_preview` | `name`, `record?`, `subject?`, `body?` | A message file rendered with a sample record, as `POST /api/v1/messages/{name}/preview` (contract 0116): `subject` and `body` try other words without saving them. Read only |
+| `rangka_message_preview` | `name`, `record?`, `subject?`, `body?`, `language?` | A message file rendered with a sample record, as `POST /api/v1/messages/{name}/preview` (contract 0116): `subject` and `body` try other words without saving them; `language` (`id`, `en`) renders a reader's words (contract 0125). Read only |
 | `rangka_views` | `model` | The saved views of the model the caller sees, and their default, as `GET /api/v1/views/{model}` (contract 0102) |
 | `rangka_get_record` | `model`, `name` | One record |
 | `rangka_record_versions` | `model`, `name`, `limit?` (1–100), `before?` | The record's change history, newest first, as `GET /api/v1/r/{model}/{name}/versions` (contract 0101); fields hidden from the caller are left out |

@@ -307,7 +307,24 @@ Messages a `notify` step sends ([contract 0116](https://github.com/rangka-os/ran
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/messages` | `{data: [{name, label, model, channel, subject, body, attach, app, overridden, path, base_subject?, base_body?}]}`: the installed messages whose model the caller may read, with the company's words when it has some (`overridden`); `path` is the file Ubah writes. `/meta` carries the same list as `messages` |
-| POST | `/messages/{name}/preview` | `{record?, subject?, body?}` → `{message, channel, model, record, sample, subject, body, problems: [{part, expr, error}]}`. The record named (read with the caller's rights), else the newest the caller can read, else a made-up one (`sample: true`); `subject` and `body` (a text or `{id, en}`, at most 4000 characters) replace the texts for this preview only. Needs `read` on the model (403); nothing is sent, stored or audited |
+| POST | `/messages/{name}/preview` | `{record?, subject?, body?, language?}` → `{message, channel, model, record, sample, subject, body, language, problems: [{part, expr, error}]}`; `language` (`id` or `en`, contract 0125) renders the words a reader of that language gets, the business's language by default. The record named (read with the caller's rights), else the newest the caller can read, else a made-up one (`sample: true`); `subject` and `body` (a text or `{id, en}`, at most 4000 characters) replace the texts for this preview only. Needs `read` on the model (403); nothing is sent, stored or audited |
+
+### Language, time zone and translations
+
+A person's own language and time zone, and the labels that have no English yet
+([contract 0125](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0125-person-language-timezone-and-translations.md)).
+Notices, push, the kernel's mail and a notify step's e-mail to a member are written in that member's language and
+zone; WhatsApp, the host event and prints keep the business's (`config.locale`, `config.timezone`).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me/locale` | `{language, timezone, personal: {language, timezone}, business: {language, timezone}, languages: [{code, name}]}`: the effective pair, the person's own choice (`null` follows the business) and the business's |
+| PUT | `/me/locale` | `{language: "id"\|"en"\|null, timezone: "<IANA zone>"\|null}`; no approval. 400 `bad_language`, `bad_timezone`, `bad_request`. Answers as GET; the person's other tabs get event `locale` |
+| DELETE | `/me/locale` | follow the business again; 204 |
+| GET | `/translations/missing?language=en` | owner: `{language, missing: [{text, where}], count, translated, files, site_file}`, the Indonesian texts of the installed apps, modules and the site with neither their own `en:` nor a `translations/en.rk` entry |
+
+`/meta` carries `locale` (as GET `/me/locale`) and `translations`: the translation files' texts for the person's
+language (`{}` for Indonesian).
 
 ### Push devices
 

@@ -170,7 +170,7 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 	layout := s.layout(reg)
 	out := map[string]any{
 		"apps": apps, "modules": modules, "models": models, "dashboards": dashboards, "flows": flows, "imports": imports, "roles": roles,
-		"screens": screens, "work": work,
+		"screens": screens, "work": work, "messages": e.Messages(ctx, a), // messages: contract 0116 §9
 		"connectors": connectorsMeta(reg), "site": siteMeta(reg),
 		"theme": s.theme(reg), "layout": layout, "menu": defaultMenu(reg, layout),
 		"installed": reg.AppOrder(), "org": a.Org, "portals": s.portalNav(a),

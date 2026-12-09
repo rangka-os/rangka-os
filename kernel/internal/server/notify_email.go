@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/mail"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -35,7 +36,8 @@ func (s *Server) runNotifyEmailJob(ctx context.Context, j *jobs.Job) (any, error
 		s.Cfg.Logf("notify[email/log] %s: %s (%s)", to, text, why)
 		return map[string]any{"driver": "log", "to": to}, nil
 	}
-	err := s.sendNotifyEmail(ctx, cfg, to, subject, text)
+	files, skipped := s.notifyAttachments(ctx, j)
+	err := s.sendNotifyEmail(ctx, cfg, to, subject, text, files)
 	if err != nil {
 		permanent := mail.Permanent(err)
 		if permanent || j.Attempt >= j.MaxAttempts {
@@ -49,14 +51,40 @@ func (s *Server) runNotifyEmailJob(ctx context.Context, j *jobs.Job) (any, error
 		}
 		return nil, err
 	}
-	if err := store.Audit(ctx, s.DB, j.Org, actor, "notify.email.sent", "flow/"+flow, "mail to "+to+": "+subject,
-		map[string]any{"job": j.ID, "to": to, "attempt": j.Attempt}); err != nil {
+	data := map[string]any{"job": j.ID, "to": to, "attempt": j.Attempt}
+	if len(files) > 0 {
+		data["attachment"] = files[0].Filename
+	}
+	if skipped != "" {
+		data["attachment_skipped"] = skipped
+	}
+	if err := store.Audit(ctx, s.DB, j.Org, actor, "notify.email.sent", "flow/"+flow, "mail to "+to+": "+subject, data); err != nil {
 		s.Cfg.Logf("notify: audit: %v", err)
 	}
 	return map[string]any{"driver": "smtp", "to": to}, nil
 }
 
-func (s *Server) sendNotifyEmail(ctx context.Context, cfg map[string]any, to, subject, text string) error {
+// notifyAttachments renders the print format a message attaches (contract 0116 §5, the job's attach arg) as the job's
+// actor. A PDF that cannot be made (no Chromium, the record gone, a failed require check) does not stop the mail: it
+// goes without the file, and skipped says why.
+func (s *Server) notifyAttachments(ctx context.Context, j *jobs.Job) (files []mail.Attachment, skipped string) {
+	at := meta.AsMap(j.Args["attach"])
+	if at == nil || s.API == nil {
+		return nil, ""
+	}
+	a := engine.JobActor(j.Org, j.Args["actor"])
+	if a.System {
+		a.Roles = append([]string{"system"}, a.Roles...)
+	}
+	body, name, err := s.API.PrintPDF(ctx, a, meta.Str(at, "model"), meta.Str(at, "name"), meta.Str(at, "print"))
+	if err != nil {
+		s.Cfg.Logf("notify: attachment %s %s/%s: %v", meta.Str(at, "print"), meta.Str(at, "model"), meta.Str(at, "name"), err)
+		return nil, err.Error()
+	}
+	return []mail.Attachment{{Filename: name, ContentType: "application/pdf", Data: body}}, ""
+}
+
+func (s *Server) sendNotifyEmail(ctx context.Context, cfg map[string]any, to, subject, text string, files []mail.Attachment) error {
 	srv, cred, from, err := mail.NotifyConfig(cfg, func(v string) (string, bool) { return s.API.Secrets.Resolve(ctx, v, "notify.email") })
 	if err != nil {
 		return err
@@ -73,7 +101,7 @@ func (s *Server) sendNotifyEmail(ctx context.Context, cfg map[string]any, to, su
 	rand.Read(id)
 	domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
 	raw, err := mail.Build(&mail.Outgoing{From: from, To: rcpt, Subject: subject, Text: text, Date: now,
-		MessageID: hex.EncodeToString(id) + "@" + domain})
+		MessageID: hex.EncodeToString(id) + "@" + domain, Attachments: files})
 	if err != nil {
 		return fmt.Errorf("%w: %v", mail.ErrConfig, err)
 	}

@@ -296,6 +296,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/actions/{action}", a(s.idempotent(s.runAction)))
 	// guarded record routes: the guard checks the permission, then the stream's handler runs
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/print", s.recordGuard("print", s.printRecord))
+	// message files (contract 0116 §9)
+	mux.HandleFunc("GET /api/v1/messages", a(s.listMessages))
+	mux.HandleFunc("POST /api/v1/messages/{name}/preview", a(s.previewMessage))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/attachments", s.recordGuard("read", s.listAttachments))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/versions", a(s.listVersions))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/links", a(s.recordLinks)) // contract 0106 §7

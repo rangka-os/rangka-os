@@ -16,7 +16,8 @@ func Layer(path string) int {
 		return 2
 	case strings.HasPrefix(path, "connectors/"):
 		return 3
-	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/"):
+	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/") ||
+		strings.HasPrefix(path, "messages/"):
 		return 4
 	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
@@ -101,6 +102,8 @@ type Env struct {
 	// Mapping is an installed connector field mapping's file by name (the site's when it replaces a unit's), and
 	// UnitMapping the unit's own file of that name, without the site override (contract 0081 §4). Either may be nil.
 	Mapping, UnitMapping func(name string) map[string]any
+	// Message is an installed message file's data by name (contract 0116 §8), nil when unknown. May be nil.
+	Message func(name string) map[string]any
 
 	after func(path string) (map[string]any, bool) // the files after the change set, set by AssessWith
 }
@@ -136,6 +139,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			if !reflect.DeepEqual(normalize(old["menu_labels"]), normalize(nw["menu_labels"])) || !existed {
 				a.raise("low", "changes menu labels of "+p)
 			}
+		case isMessageOverlay(p): // the company's words for a message (contract 0116 §8)
+			assessMessageOverlay(a, p, old, nw, env)
 		case strings.HasPrefix(p, "custom/"):
 			name := strings.TrimSuffix(strings.TrimPrefix(p, "custom/"), ".rk")
 			var target map[string]any
@@ -203,6 +208,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
 			a.raise("medium", "connector field mapping "+p)
 			assessMapping(a, p, nw, env)
+		case strings.HasPrefix(p, "messages/"): // a company message (contract 0116 §8): text that leaves the kernel
+			a.raise("medium", "company message "+p)
 		case strings.HasPrefix(p, "dashboards/"):
 			a.raise("low", "site dashboard ("+p+")")
 		case strings.HasPrefix(p, "themes/") || strings.HasPrefix(p, "layouts/"):

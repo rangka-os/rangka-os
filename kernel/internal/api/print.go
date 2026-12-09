@@ -372,6 +372,18 @@ func refusePartial(w http.ResponseWriter, f *meta.Print, missing map[string]int)
 // refuseInvalid checks every related row against its list's require checks (contract 0029 §4) and, when one
 // fails, writes 422 export_invalid with the problems in list order and returns true. A check that errors fails.
 func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, c *caller, f *meta.Print, rec store.Record, related map[string][]map[string]any) bool {
+	problems := s.invalidRows(ctx, c.actor, f, rec, related)
+	if len(problems) == 0 {
+		return false
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{"code": "export_invalid",
+		"message": "Data belum lengkap untuk file ini. Perbaiki dokumen di daftar lalu unduh lagi.", "problems": problems}})
+	return true
+}
+
+// invalidRows lists the related rows that fail their list's require checks (contract 0029 §4), in list order, at most
+// maxProblems. A check that errors fails.
+func (s *Server) invalidRows(ctx context.Context, a engine.Actor, f *meta.Print, rec store.Record, related map[string][]map[string]any) []any {
 	vars := map[string]any{"doc": map[string]any(rec)}
 	var problems []any
 	keys := make([]string, 0, len(f.Related))
@@ -386,7 +398,7 @@ func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, c *ca
 		}
 		for _, row := range related[key] {
 			for _, q := range rel.Require {
-				ok, err := s.Engine.Holds(ctx, c.actor, rel.Model, row, q.Check, vars)
+				ok, err := s.Engine.Holds(ctx, a, rel.Model, row, q.Check, vars)
 				if err != nil {
 					s.logf("print %s: require on %s/%v: %v", f.Name, rel.Model, row["name"], err)
 				}
@@ -396,12 +408,60 @@ func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, c *ca
 			}
 		}
 	}
-	if len(problems) == 0 {
-		return false
+	return problems
+}
+
+// PrintPDF renders a record's print format as a PDF for a mail attachment (contract 0116 §5): the record read and
+// print-authorized as a, its related lists and require checks as for GET /print?as=pdf, counted in pdf_month like a
+// download, and audited as record.print. It answers the PDF and its file name.
+func (s *Server) PrintPDF(ctx context.Context, a engine.Actor, model, name, format string) ([]byte, string, error) {
+	reg := s.Engine.Reg()
+	m := reg.Model(model)
+	f := printFormat(reg, model, format)
+	if m == nil || f == nil || f.Output == "xml" {
+		return nil, "", fmt.Errorf("print: no PDF format %q for %s", format, model)
 	}
-	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{"code": "export_invalid",
-		"message": "Data belum lengkap untuk file ini. Perbaiki dokumen di daftar lalu unduh lagi.", "problems": problems}})
-	return true
+	rec, err := s.Engine.GetFor(ctx, a, model, name, "print")
+	if err != nil {
+		return nil, "", err
+	}
+	related, truncated, _, err := s.printRelated(ctx, a, f, rec, false)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(s.invalidRows(ctx, a, f, rec, related)) > 0 {
+		return nil, "", fmt.Errorf("print: %s %s fails the require checks of %s", model, name, f.Name)
+	}
+	children := map[string]*meta.Model{}
+	for _, fd := range m.Fields {
+		if fd.Type == "table" {
+			children[fd.Of] = reg.Model(fd.Of)
+		}
+	}
+	page, err := docprint.Render(docprint.Input{
+		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, a, m, rec), Related: related, RelatedTruncated: truncated,
+		Letterhead: reg.Letterhead(a.Org), Org: printOrg(reg, a.Org),
+		Tax: reg.TaxSettings(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
+		Children: children,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if docprint.FindChromium() == "" {
+		return nil, "", docprint.ErrNoChromium
+	}
+	if err := s.takePDF(ctx, reg); err != nil {
+		return nil, "", err
+	}
+	body, err := docprint.PDF(ctx, page)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := store.Audit(ctx, s.DB, a.Org, a.ID, "record.print", model+"/"+name, f.Name+" (pdf, mail)",
+		map[string]any{"format": f.Name, "as": "pdf", "via": "notify_email"}); err != nil {
+		s.logf("print: audit %s/%s: %v", model, name, err)
+	}
+	return body, pdfFilename(name), nil
 }
 
 // printXML serves an output: xml format (contract 0029 §5): print and export grants, related rows the caller may

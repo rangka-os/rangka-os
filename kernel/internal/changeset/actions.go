@@ -325,7 +325,8 @@ func (s *Service) moduleOf(name string) string {
 
 // assessEnv is what AssessWith may look up besides the files.
 func (s *Service) assessEnv() Env {
-	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest, Used: s.usedConnectors, Mapping: s.installedMapping, UnitMapping: s.unitMapping}
+	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest, Used: s.usedConnectors, Mapping: s.installedMapping, UnitMapping: s.unitMapping,
+		Message: s.installedMessage}
 }
 
 // usedConnectors are the connectors the live site uses (UsedConnectors, wired to api.InstalledConnectors).
@@ -357,6 +358,17 @@ func (s *Service) installedMapping(name string) map[string]any {
 		return nil
 	}
 	if m := s.Reg().Mappings[name]; m != nil {
+		return m.Raw
+	}
+	return nil
+}
+
+// installedMessage is the data of the message file of that name the registry resolved (contract 0116 §8).
+func (s *Service) installedMessage(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if m := s.Reg().Messages[name]; m != nil {
 		return m.Raw
 	}
 	return nil
@@ -641,7 +653,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 		p.Migrations = []string{}
 	}
 	for _, op := range cs.Ops {
-		if !strings.Contains(op.Path, "/models/") && !strings.HasPrefix(op.Path, "models/") && !strings.HasPrefix(op.Path, "custom/") || isAppOverlay(op.Path) {
+		if !strings.Contains(op.Path, "/models/") && !strings.HasPrefix(op.Path, "models/") && !strings.HasPrefix(op.Path, "custom/") || isAppOverlay(op.Path) || isMessageOverlay(op.Path) {
 			continue
 		}
 		model := strings.TrimSuffix(filepath.Base(op.Path), ".rk")

@@ -15,6 +15,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
@@ -172,6 +173,8 @@ func TestPermissionMatrix(t *testing.T) {
 		}
 		defer res.Body.Close()
 		time.Sleep(100 * time.Millisecond)
+		// an installation-wide job (the hourly audit purge, rangka-os#418) is not streamed to a person signed in to an org
+		e.s.Hub.Publish(store.Event{Type: "job", ID: "999999", Kind: "audit_purge", State: "running"})
 		m := cookies["manager"]
 		m.must(200, "PATCH", "/api/v1/r/voucher/V2", map[string]any{"amount": 25000})
 		m.must(200, "PATCH", "/api/v1/r/voucher/V1", map[string]any{"amount": 110000})

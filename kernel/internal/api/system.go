@@ -124,6 +124,7 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	}
 	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen, "two_factor": s.Auth.TwoFactorMode(),
 		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach,
+		"ip_allowlist": true, // contract 0114 §6: the feature, never an organisation's list
 		// contract 0099 §3: requests arrived with forwarding headers while RANGKA_TRUSTED_PROXIES is empty
 		"untrusted_forwarding": s.proxies.untrusted.Load()}
 	apps := []any{}
@@ -380,6 +381,11 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	open, err := s.openSessions(r.Context(), res.Rows)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	out := []any{}
 	for _, row := range res.Rows {
 		var seen any
@@ -387,9 +393,18 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, c *caller) 
 			seen = t.UTC().Format(time.RFC3339)
 		}
 		out = append(out, map[string]any{"id": row[0], "email": row[1], "name": row[2], "roles": []any{row[3]}, "two_factor": tf[row[0].(int64)],
-			"locked": locked[row[1].(string)], "status": "active", "last_seen_at": seen, "record": row[4]})
+			"locked": locked[row[1].(string)], "status": "active", "last_seen_at": seen, "record": row[4], "sessions": open[row[0].(int64)]})
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
+}
+
+// openSessions counts the full sessions open now of member rows whose first column is the user id (contract 0114 §3).
+func (s *Server) openSessions(ctx context.Context, rows [][]any) (map[int64]int, error) {
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r[0].(int64))
+	}
+	return s.Auth.OpenSessionCounts(ctx, ids)
 }
 
 // memberSecurity reads, for member rows whose first column is the user id and second the email, which accounts have

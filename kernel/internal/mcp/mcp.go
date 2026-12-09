@@ -95,9 +95,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	caller, err := h.Resolve(r)
 	if err != nil && h.Forbidden != nil && h.Forbidden(err) {
+		code := "scope_limited"
+		var coded interface{ Code() string }
+		if errors.As(err, &coded) { // e.g. ip_not_allowed (contract 0114 §5.2)
+			code = coded.Code()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": "scope_limited", "message": err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": code, "message": err.Error()})
 		return
 	}
 	if err != nil || caller == nil {

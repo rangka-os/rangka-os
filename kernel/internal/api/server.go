@@ -223,6 +223,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			writeError(w, http.StatusUnauthorized, "device_revoked", auth.DeviceRevokedMessage)
 			return
 		}
+		var na *auth.ErrIPNotAllowed
+		if errors.As(err, &na) { // contract 0114 §5.2: the role is limited to other addresses here
+			writeIPNotAllowed(w, na)
+			return
+		}
 		var ns *auth.ErrNeedsSecondStep
 		if errors.As(err, &ns) { // contract 0100 §4: the session now waits for its second step
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}})
@@ -338,7 +343,10 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusConflict, "realtime_poll", "Server ini tidak mengirim kabar langsung; muat ulang secara berkala.")
 			return
 		}
-		s.Hub.ServeSSE(w, r, c.actor.Org, s.eventAllow(r.Context(), c.actor))
+		// the stream ends when its session or token does, or its address stops being allowed (contract 0114 §4)
+		p, ip := c.p, s.ClientIP(r)
+		cred := realtime.Credential{Session: p.Session, Token: p.TokenID, Alive: func(ctx context.Context) bool { return s.Auth.StillValid(ctx, p, ip) }}
+		s.Hub.ServeSSE(w, r, c.actor.Org, s.eventAllow(r.Context(), c.actor), cred)
 	}))
 	// the person's inbox of kernel notices (contract 0066 §4.1)
 	mux.HandleFunc("GET /api/v1/notices", a(s.listNotices))
@@ -475,6 +483,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/me/two-factor/recovery-codes", a(s.renewRecoveryCodes))
 	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
 	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
+	s.sessionRoutes(mux, a) // contract 0114
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/two-factor", a(s.resetMemberTwoFactor))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/lock", a(s.unlockMember))
 	mux.HandleFunc("POST /api/v1/edge/register", s.registerEdge)
@@ -524,8 +533,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/jwks", s.Auth.JWKS)
 	// MCP
 	mcpHandler := &mcp.Handler{
-		Version:   s.Version,
-		Forbidden: func(err error) bool { return errors.Is(err, errKeyLimited) }, // an integration key: 403, not 401 (contract 0106 §4)
+		Version: s.Version,
+		// an integration key outside its scopes (contract 0106 §4) and an address outside the role's allowlist (contract
+		// 0114 §5.2): 403, not 401
+		Forbidden: func(err error) bool {
+			var na *auth.ErrIPNotAllowed
+			return errors.Is(err, errKeyLimited) || errors.As(err, &na)
+		},
 		Resolve: func(r *http.Request) (*mcp.Caller, error) {
 			p, err := s.principal(r)
 			// a cashier's PIN session (contract 0058 §2) does not reach MCP: it answers like no credential

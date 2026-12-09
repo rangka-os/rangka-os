@@ -246,7 +246,13 @@ func (s *Server) getSecurity(w http.ResponseWriter, r *http.Request, c *caller) 
 	}
 	hasPw := len(res.Rows) > 0 && res.Rows[0][0].(bool)
 	b := s.Auth.Breach != nil && s.Auth.Breach() != nil
-	writeJSON(w, 200, map[string]any{"two_factor": tf, "password": map[string]any{"min_length": s.Auth.MinPasswordLength(), "can_change": hasPw, "breached_check": b}})
+	restricted, err := s.Auth.Restricted(r.Context(), c.p.User)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"two_factor": tf, "password": map[string]any{"min_length": s.Auth.MinPasswordLength(), "can_change": hasPw, "breached_check": b},
+		"network": map[string]any{"restricted": restricted, "address": s.ClientIP(r)}}) // contract 0114 §6
 }
 
 // DELETE /api/v1/me/two-factor {code}: turns two-factor off (403 two_factor_required when the person must use it).

@@ -61,6 +61,11 @@ func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, c *caller) {
 		fail(w, err)
 		return
 	}
+	open, err := s.openSessions(r.Context(), res.Rows)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	members := []map[string]any{}
 	for _, row := range res.Rows {
 		access := "pending"
@@ -68,7 +73,8 @@ func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, c *caller) {
 			access = "active"
 		}
 		members = append(members, map[string]any{"user_id": row[0], "email": row[1], "full_name": row[2], "role": row[3],
-			"outlets": textList(row[4]), "record": row[5], "access": access, "two_factor": tf[row[0].(int64)], "locked": locked[row[1].(string)]})
+			"outlets": textList(row[4]), "record": row[5], "access": access, "two_factor": tf[row[0].(int64)], "locked": locked[row[1].(string)],
+			"sessions": open[row[0].(int64)]})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"managed_by": s.teamManagedBy(), "members": members})
 }

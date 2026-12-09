@@ -45,6 +45,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 func signInError(w http.ResponseWriter, err error) bool {
 	var pd *auth.ErrPasswordDisabled
 	var tm *auth.ErrTooManyAttempts
+	var na *auth.ErrIPNotAllowed
 	switch {
 	case err == nil:
 		return false
@@ -53,6 +54,8 @@ func signInError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusTooManyRequests, "too_many_attempts", err.Error())
 	case errors.Is(err, auth.ErrBadLogin):
 		writeError(w, 401, "bad_login", err.Error())
+	case errors.As(err, &na): // contract 0114 §5.2
+		writeIPNotAllowed(w, na)
 	case errors.Is(err, auth.ErrNoMembership):
 		writeError(w, 403, "no_membership", err.Error())
 	case errors.As(err, &pd):
@@ -72,6 +75,8 @@ func signInError(w http.ResponseWriter, err error) bool {
 // writeSignIn answers a sign-in: a full session sets its cookie (and rk_known) and answers {user}; a pending one
 // (contract 0100 §4) sets the pending cookie and answers {step}. extra is merged into a full answer.
 func writeSignIn(w http.ResponseWriter, r *http.Request, a *auth.Service, res *auth.SignInResult, extra map[string]any) {
+	// where the session was opened from, also a pending one (contract 0114 §1)
+	a.NoteSession(r.Context(), res.Token, a.RequestIP(r), r.UserAgent())
 	if res.Step != "" {
 		http.SetCookie(w, a.SessionCookie(res.Token, int(auth.PendingTTL.Seconds())))
 		writeJSON(w, 200, map[string]any{"step": res.Step, "expires_in": int(auth.PendingTTL.Seconds())})
@@ -158,9 +163,13 @@ func (s *Server) switchOrg(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, 401, "unauthenticated", auth.ErrUnauthenticated.Error())
 		return
 	}
-	u, err := s.Auth.SwitchOrg(r.Context(), ck.Value, body.Org)
+	u, err := s.Auth.SwitchOrgFrom(r.Context(), ck.Value, body.Org, s.ClientIP(r))
 	var pd *auth.ErrPasswordDisabled
+	var na *auth.ErrIPNotAllowed
 	switch {
+	case errors.As(err, &na): // contract 0114 §5.2
+		writeIPNotAllowed(w, na)
+		return
 	case errors.Is(err, auth.ErrNoMembership):
 		fail(w, engine.Denied("org", "switch"))
 		return

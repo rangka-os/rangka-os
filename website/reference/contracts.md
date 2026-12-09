@@ -72,6 +72,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md) | Session management and IP allowlist | as built |
 | [0116](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0116-notification-rules-and-message-files.md) | Notification rules (value changed, days before or after a date, recipients) and message files | implemented |
 | [0118](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0118-calendar-and-gantt-views.md) | Calendar and Gantt views | implemented |
+| [0119](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0119-inline-and-bulk-edit.md) | Inline list editing and bulk field edit | implemented |
 
 The base contract (v0) follows.
 

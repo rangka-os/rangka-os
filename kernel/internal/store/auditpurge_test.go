@@ -173,7 +173,7 @@ func TestPurgeAuditFloor(t *testing.T) {
 	}
 	addAudit(t, db, "raw", 10, 2)
 	addAudit(t, db, "raw", 31, 1)
-	if n, err := purgeAuditBatch(ctx, db, "raw", 1, 100); err != nil || n != 1 {
+	if n, err := purgeAuditBatch(ctx, db, "raw", 1, 100, &auditTrace{}); err != nil || n != 1 {
 		t.Fatalf("the statement keeps 30 days even when asked for 1: %d %v", n, err)
 	}
 	for in, want := range map[int]int{-1: 365, 0: 365, 1: 30, 29: 30, 30: 30, 90: 90, 3650: 3650, 36500: 36500, 36501: 36500, 99999999: 36500} {
@@ -441,7 +441,7 @@ func TestPurgeAuditHugeRetention(t *testing.T) {
 		if a, b := auditCount(t, db, "a", ""), auditCount(t, db, "b", ""); a != 10 || b != 0 {
 			t.Fatalf("retention %d: a keeps %d (want 10), b keeps %d (want 0)", huge, a, b)
 		}
-		if n, err := purgeAuditBatch(ctx, db, "a", huge, 100); err != nil || n != 0 {
+		if n, err := purgeAuditBatch(ctx, db, "a", huge, 100, &auditTrace{}); err != nil || n != 0 {
 			t.Fatalf("the statement caps the retention itself: %d %v", n, err)
 		}
 	}
@@ -734,14 +734,34 @@ func TestPurgeAuditLockedTableEndsInBudget(t *testing.T) {
 	}
 }
 
-// rangka-os#418 audit R3 F17: a lock taken on rk_audit after the last batch blocks the audit.purged entries; the run
-// gives them auditPurgeSummaryTimeout and then reports that the entry is missing, with the deleted count intact.
-func TestPurgeAuditLockedSummaryEndsInBudget(t *testing.T) {
+// purgedEntries maps each org to the deleted counts of its audit.purged entries.
+func purgedEntries(t *testing.T, db *pg.Pool) map[string][]int64 {
+	t.Helper()
+	res, err := db.Query(context.Background(), `select org_id, (data->>'deleted')::bigint from rk_audit
+		where kind = 'audit.purged' order by org_id, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]int64{}
+	for _, r := range res.Rows {
+		out[r[0].(string)] = append(out[r[0].(string)], r[1].(int64))
+	}
+	return out
+}
+
+// rangka-os#418 audit R3 F17 / R4 F20: a SHARE lock on rk_audit taken after the first batch (CREATE INDEX, a
+// migration) blocks every later batch. The run ends within its budget, the orgs it could not reach are named in
+// failed, and the org that lost rows before the lock has its audit.purged entry: it was written with the delete.
+func TestPurgeAuditLockMidRunKeepsTraces(t *testing.T) {
 	ctx := pg.WithOrg(context.Background(), "")
 	db, _ := auditDB(t, 4)
 	addAudit(t, db, "a", 400, 10)
+	addAudit(t, db, "b", 400, 10)
 	var tx *pg.Tx
-	auditPurgeAfterBatch = func(int) {
+	auditPurgeAfterBatch = func(n int) {
+		if n != 1 {
+			return
+		}
 		var err error
 		if tx, err = db.Begin(context.Background()); err != nil {
 			t.Error(err)
@@ -753,18 +773,89 @@ func TestPurgeAuditLockedSummaryEndsInBudget(t *testing.T) {
 	}
 	defer func() { auditPurgeAfterBatch = nil }()
 	t0 := time.Now()
-	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{})
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 5, Deadline: time.Now().Add(3 * time.Second)})
 	took := time.Since(t0)
 	if tx != nil {
 		tx.Rollback(context.Background())
 	}
-	if err == nil || !strings.Contains(err.Error(), "audit.purged") {
-		t.Fatalf("report %+v, err %v; want an error naming the audit.purged entry", rep, err)
+	if err != nil || took > 4*time.Second {
+		t.Fatalf("report %+v, err %v after %v; want the run to end in its 3 s budget", rep, err, took)
 	}
-	if took > auditPurgeSummaryTimeout+time.Second {
-		t.Fatalf("the run took %v", took)
+	if rep.Total != 5 || rep.Deleted["a"] != 5 || len(rep.Failed) == 0 {
+		t.Fatalf("report %+v: want 5 rows of a, then failures behind the lock", rep)
 	}
-	if rep.Total != 10 || auditCount(t, db, "a", "") != 0 {
-		t.Fatalf("report %+v, %d left", rep, auditCount(t, db, "a", ""))
+	got := purgedEntries(t, db)
+	if len(got) != 1 || len(got["a"]) != 1 || got["a"][0] != 5 || auditCount(t, db, "a", "") != 5 {
+		t.Fatalf("entries %v, %d rows of a left: want one entry for a saying 5", got, auditCount(t, db, "a", ""))
+	}
+}
+
+// rangka-os#418 audit R4 F20: every audit.purged insert is slow (a loaded database). Before, the entries were written
+// after the run within 2 s and the late orgs got none; now each entry is written with its org's delete, so every org
+// that lost rows has an entry with exactly the rows it lost, however the run ends.
+func TestPurgeAuditSlowTraceEveryOrgTraced(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	var orgs []string
+	for i := 0; i < 200; i++ {
+		orgs = append(orgs, fmt.Sprintf("org%03d", i))
+	}
+	if _, err := db.Exec(context.Background(), `insert into rk_audit (at, org_id, actor, kind, target, summary)
+		select now() - interval '400 days', o, 'u1', 'record.updated', 't', 'e'
+		from jsonb_array_elements_text($1::jsonb) o, generate_series(1, 3)`, pg.JSON{V: orgs}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(context.Background(), `create function rk_test_slow_purged() returns trigger language plpgsql as $$
+		begin if new.kind = 'audit.purged' then perform pg_sleep(0.015); end if; return new; end $$;
+		create trigger rk_test_slow_purged before insert on rk_audit for each row execute function rk_test_slow_purged()`); err != nil {
+		t.Fatal(err)
+	}
+	for run := 0; run < 5; run++ {
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Deadline: time.Now().Add(2 * time.Second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.More {
+			break
+		}
+	}
+	got := purgedEntries(t, db)
+	for _, o := range orgs {
+		lost := 3 - auditCount(t, db, o, "")
+		var traced int64
+		for _, n := range got[o] {
+			traced += n
+		}
+		if traced != lost {
+			t.Errorf("org %s lost %d rows, its audit.purged entries say %d", o, lost, traced)
+		}
+	}
+	if n := auditCount(t, db, "org199", ""); n != 0 {
+		t.Errorf("org199 still has %d old rows after the runs", n)
+	}
+}
+
+// rangka-os#418 audit R4 F20: one run, several batches of the same org: one audit.purged entry whose count grows with
+// every committed batch.
+func TestPurgeAuditOneTracePerOrgPerRun(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 23)
+	var seen []int64
+	auditPurgeAfterBatch = func(int) {
+		if e := purgedEntries(t, db)["a"]; len(e) == 1 {
+			seen = append(seen, e[0])
+		}
+	}
+	defer func() { auditPurgeAfterBatch = nil }()
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 10})
+	if err != nil || rep.Total != 23 || rep.Batches != 3 {
+		t.Fatalf("report %+v, err %v", rep, err)
+	}
+	if fmt.Sprint(seen) != "[10 20 23]" {
+		t.Fatalf("entry count after each batch %v, want [10 20 23]", seen)
+	}
+	if got := purgedEntries(t, db); len(got["a"]) != 1 {
+		t.Fatalf("entries %v, want one for the run", got)
 	}
 }

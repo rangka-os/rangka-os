@@ -68,16 +68,14 @@ func storeErr(err error) error {
 // boundToken is the token this instance obtained and the account it was obtained for (contract 0084 §3).
 type boundToken struct{ token, account string }
 
-// tokenAccount fingerprints what a token belongs to: every auth field of the connector but the ones the kernel writes
-// (access_token, expires_at) and the refresh token, which rotates by itself. A change of tenant, host, client, secret
-// or key changes it, so the token obtained for the old values is due at once. Kept in memory only, as a hash.
+// tokenAccount fingerprints what a token belongs to (contract 0084 §3 with 0082 §5): the account fields of contract
+// 0082 (host fields and the non-secret fields token_url names), the client (client_id, client_secret), the keys
+// (the assertion key and key id, the token_sign key) and every other auth field the token request names. A change of
+// tenant, host, client, secret or key changes it, so the token obtained for the old values is due at once; a field the
+// token request does not use (a mail server's port) leaves the token alone. Kept in memory only, as a hash.
 func (rt *Runtime) tokenAccount(ctx context.Context, org, connector string, c map[string]any) (string, error) {
 	h := sha256.New()
-	for _, x := range meta.AsList(meta.AsMap(c["auth"])["fields"]) {
-		n := meta.Str(meta.AsMap(x), "name")
-		if n == "" || n == "access_token" || n == "expires_at" || n == "refresh_token" {
-			continue
-		}
+	for _, n := range tokenFields(c) {
 		v, ok, err := rt.authValue(ctx, org, connector, n)
 		if err != nil {
 			return "", err
@@ -94,6 +92,61 @@ func (rt *Runtime) tokenAccount(ctx context.Context, org, connector string, c ma
 		fmt.Fprintf(h, "settings.%d:%s=%d:%s;", len(n), n, len(v), v)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// tokenFields lists, sorted and once each, the declared auth fields a token belongs to (tokenAccount): never the ones
+// the kernel writes (access_token, expires_at) nor the refresh token, which rotates by itself.
+func tokenFields(c map[string]any) []string {
+	auth := meta.AsMap(c["auth"])
+	declared := map[string]bool{}
+	for _, x := range meta.AsList(auth["fields"]) {
+		if n := meta.Str(meta.AsMap(x), "name"); n != "" {
+			declared[n] = true
+		}
+	}
+	seen := map[string]bool{}
+	add := func(n string) {
+		n = strings.TrimPrefix(strings.TrimSpace(n), "auth.")
+		if declared[n] && n != "access_token" && n != "expires_at" && n != "refresh_token" {
+			seen[n] = true
+		}
+	}
+	for _, n := range meta.AccountFields(c) {
+		add(n)
+	}
+	add("client_id")
+	add("client_secret")
+	add(meta.Str(meta.AsMap(auth["assertion"]), "key"))
+	add(meta.Str(meta.AsMap(auth["assertion"]), "key_id"))
+	add(meta.Str(meta.AsMap(auth["token_sign"]), "key"))
+	var walk func(x any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case string:
+			for _, m := range placeholder.FindAllStringSubmatch(t, -1) {
+				if n, ok := strings.CutPrefix(m[1], "auth."); ok {
+					add(n)
+				}
+			}
+		case map[string]any:
+			for _, v := range t {
+				walk(v)
+			}
+		case []any:
+			for _, v := range t {
+				walk(v)
+			}
+		}
+	}
+	for _, k := range []string{"token_url", "scope", "audience", "resource", "token_params", "token_headers", "token_sign", "assertion"} {
+		walk(auth[k])
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // tokenSettings lists, sorted and once each, the {settings.x} the token request uses: token_url, scope, audience,

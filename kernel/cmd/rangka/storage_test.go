@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,4 +310,46 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// TestPreMigrateBackupReadsS3: with the s3 driver the production backup before `rangka migrate` archives the
+// attachment blobs from the bucket. Before, it looked only in the files dir and refused with missing blobs.
+func TestPreMigrateBackupReadsS3(t *testing.T) {
+	url := testdb.New(t)
+	srv := s3test.New(t, "files", "backups")
+	setS3(t, srv)
+	ctx := context.Background()
+	db, err := pg.NewPool(ctx, url, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(ctx, "create table rk_orgs (id text primary key, sandbox boolean not null default false); create table rk_attachments (id text primary key, org_id text, sha256 text)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, installationDDL); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("lampiran di bucket")
+	sum := fmt.Sprintf("%x", sha256.Sum256(body))
+	srv.SetObject("files", "files/kopi-senja/"+sum[:2]+"/"+sum, body)
+	if _, err := db.Exec(ctx, "insert into rk_attachments values ('att_1', 'kopi-senja', $1)", sum); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	apps := filepath.Join(dir, "apps")
+	os.MkdirAll(apps, 0o755)
+	t.Setenv("RANGKA_ENV", "production")
+	t.Setenv("RANGKA_BACKUP_DIR", filepath.Join(dir, "backups"))
+	c := &common{apps: apps, db: url}
+	steps := []store.Step{{SQL: "select 1"}}
+	// the files dir is empty: only the bucket has the blob
+	t.Setenv("RANGKA_FILES_DRIVER", "s3")
+	if err := preBackup(db, c, nil, filepath.Join(dir, "files"))(ctx, steps); err != nil {
+		t.Fatalf("s3 driver: %v", err)
+	}
+	t.Setenv("RANGKA_FILES_DRIVER", "")
+	if err := preBackup(db, c, nil, filepath.Join(dir, "files"))(ctx, steps); err == nil {
+		t.Fatal("local driver with the blob only in the bucket: backup succeeded")
+	}
 }

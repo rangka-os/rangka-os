@@ -224,7 +224,12 @@ func cmdSeed(args []string) int {
 // filesDir is --files-dir ($RANGKA_FILES_DIR), resolved like serve.
 func preBackup(db *pg.Pool, c *common, reg *meta.Registry, filesDir string) func(context.Context, []store.Step) error {
 	files := backup.FilesDir(reg, filesDir) // the directory serve uses
+	// with the s3 driver the blobs are in the bucket, not the files dir (contract 0097 §6)
+	blobs, err := blobStore(reg, c.db)
+	if err != nil {
+		return func(context.Context, []store.Step) error { return fmt.Errorf("backup: attachments store: %w", err) }
+	}
 	return server.PreMigrateBackup(db, backup.Options{SiteDir: c.site, AppsDir: c.apps, ModulesDir: c.modulesDir(), ConnectorsDir: c.connectorsDir(),
-		FilesDir: files, Version: Version},
+		FilesDir: files, Blobs: blobs, Version: Version},
 		server.BackupDir(c.site))
 }

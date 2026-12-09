@@ -10,6 +10,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/notices"
@@ -30,6 +31,9 @@ type Tools struct {
 	Planner *packages.Planner
 	// Engine runs no flows here: it holds the registry, the hook names and the notices a proposal raises.
 	Engine *engine.Engine
+	// Blobs is the attachments store a purge backup reads when it is not the files directory (the s3 driver,
+	// contract 0097 §6); nil = the files directory. The CLI sets it before running a command.
+	Blobs  files.Store
 	reload sync.Mutex
 }
 
@@ -74,7 +78,7 @@ func NewTools(ctx context.Context, cfg Config) (*Tools, error) {
 		Schemas: cfg.Schemas, Reg: e.Reg, Reload: t.Reload, Now: cfg.Now,
 		Packages: cfg.sitePackages, RequestOnly: cfg.RequestOnly, KernelVersion: cfg.Version,
 		Hooks:  func(name string) bool { _, ok := e.Hooks[name]; return ok },
-		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg(), nil) }, BackupDir(cfg.SiteDir))}
+		Backup: PurgeBackup(db, func() backup.Options { return cfg.backupOptions(e.Reg(), t.Blobs) }, BackupDir(cfg.SiteDir))}
 	// as serve: a proposed change set tells the owner and its approvers (never its author), contract 0066 as built
 	t.Changes.OnProposed = func(ctx context.Context, cs *changeset.ChangeSet, a changeset.Actor) {
 		e.NoticeChangesetProposed(ctx, cs.Org, engine.ChangesetNotice{ID: cs.ID, Title: cs.Title, Risk: cs.Risk, Source: cs.Source,

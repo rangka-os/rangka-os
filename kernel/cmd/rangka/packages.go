@@ -160,6 +160,10 @@ func (pa *pkgArgs) withTools(f func(ctx context.Context, tl *server.Tools) (int,
 	if pkgHTTPClient != nil {
 		tl.Planner.Sources.Client = pkgHTTPClient
 	}
+	// a purge backs up first: with the s3 driver the attachment blobs are read from the bucket (contract 0097 §6)
+	if tl.Blobs, err = blobStore(tl.Reg(), cfg.DatabaseURL); err != nil {
+		return 1, err
+	}
 	return f(ctx, tl)
 }
 

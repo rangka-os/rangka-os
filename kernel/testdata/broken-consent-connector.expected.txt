@@ -1,3 +1,5 @@
+../../broken-consent-connector/connectors/consent_bad/connector.rk:15:14  warn   token_url_host_undeclared  auth/token_url  auth.token_url host "token.example.net" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)
+../../broken-consent-connector/connectors/consent_bad/connector.rk:27:7  error  oauth2_field_not_secret  auth/fields/2  auth field "client_secret" of an oauth2 connector must be secret: true: the kernel sends and stores it as a credential (contract 0017 §8, 0082 §5)
 ../../broken-consent-connector/connectors/consent_bad/connector.rk:18:20  error  oauth_consent_invalid  auth/consent/authorize_url  auth.consent.authorize_url has a query string or fragment: put parameters in auth.consent.params (contract 0090 §1)
 ../../broken-consent-connector/connectors/consent_bad/connector.rk:18:20  error  oauth_consent_placeholder  auth/consent/authorize_url  auth.consent.authorize_url has a placeholder in its host: write the vendor's host (contract 0090 §1)
 ../../broken-consent-connector/connectors/consent_bad/connector.rk:18:20  error  oauth_consent_placeholder  auth/consent/authorize_url  auth.consent.authorize_url placeholder {auth.access_token} must be {auth.<field>} of a declared auth field that is not secret (contract 0090 §1)
@@ -24,4 +26,4 @@
 ../../broken-consent-connector/site/system.rk:11:16  error  platform_env  oauth_apps/zoho/client_id  oauth_apps.zoho.client_id reads ${RANGKA_ZOHO_ID}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
 ../../broken-consent-connector/site/system.rk:12:20  error  platform_env  oauth_apps/zoho/client_secret  oauth_apps.zoho.client_secret reads ${RANGKA_OAUTH_APP_ZOHO_CLIENT_SECRET}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
 
-23 error(s), 2 warning(s)
+24 error(s), 3 warning(s)

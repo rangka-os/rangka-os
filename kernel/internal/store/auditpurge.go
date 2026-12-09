@@ -32,8 +32,6 @@ const (
 	// auditPurgeStatementTimeout bounds one delete statement; auditPurgeMinBatch is the least budget a batch starts with.
 	auditPurgeStatementTimeout = 15 * time.Second
 	auditPurgeMinBatch         = 200 * time.Millisecond
-	// auditPurgeSummaryTimeout bounds writing all audit.purged entries of a run, after its last batch.
-	auditPurgeSummaryTimeout = 2 * time.Second
 )
 
 // auditPurgeLockKey is the advisory lock every batch takes with pg_try_advisory_xact_lock, for its own transaction
@@ -110,15 +108,24 @@ var auditPurgeAfterBatch func(batches int)
 // errAuditPurgeBusy: another purge holds the lock.
 var errAuditPurgeBusy = fmt.Errorf("another audit purge is running")
 
-// purgeAuditBatch deletes, in its own short transaction, up to batch of org's rows older than days (never fewer than
-// AuditRetentionFloorDays, by the database clock), oldest first. Rows another transaction has locked are skipped, so
-// two deletes never wait on each other. errAuditPurgeBusy when another purge holds the lock.
-func purgeAuditBatch(ctx context.Context, db *pg.Pool, org string, days, batch int) (int64, error) {
-	return purgeAuditBatchWithin(ctx, db, org, days, batch, auditPurgeStatementTimeout)
+// auditTrace is the audit.purged entry of one org in one run: written by the org's first batch that deletes, and
+// brought up to date by each later one, always in the batch's own transaction. id and deleted change only after that
+// transaction commits.
+type auditTrace struct {
+	id      int64
+	deleted int64
 }
 
-// purgeAuditBatchWithin is purgeAuditBatch whose statement may run for at most timeout (lock waits included).
-func purgeAuditBatchWithin(ctx context.Context, db *pg.Pool, org string, days, batch int, timeout time.Duration) (int64, error) {
+// purgeAuditBatch deletes, in its own short transaction, up to batch of org's rows older than days (never fewer than
+// AuditRetentionFloorDays, by the database clock), oldest first, and records the count in tr's audit.purged entry in
+// the same transaction: no delete commits without its trace. Rows another transaction has locked are skipped, so two
+// deletes never wait on each other. errAuditPurgeBusy when another purge holds the lock.
+func purgeAuditBatch(ctx context.Context, db *pg.Pool, org string, days, batch int, tr *auditTrace) (int64, error) {
+	return purgeAuditBatchWithin(ctx, db, org, days, batch, auditPurgeStatementTimeout, tr)
+}
+
+// purgeAuditBatchWithin is purgeAuditBatch whose statements may run for at most timeout (lock waits included).
+func purgeAuditBatchWithin(ctx context.Context, db *pg.Pool, org string, days, batch int, timeout time.Duration, tr *auditTrace) (int64, error) {
 	days = min(days, AuditRetentionMaxDays) // the statement caps it again; this keeps the parameter an int4
 	timeout = max(min(timeout, auditPurgeStatementTimeout), 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(ctx, timeout+time.Second) // the server-side timeout fires first
@@ -146,10 +153,38 @@ func purgeAuditBatchWithin(ctx context.Context, db *pg.Pool, org string, days, b
 	if err != nil {
 		return 0, err
 	}
+	n := del.RowsAffected()
+	if n == 0 {
+		return 0, tx.Commit(ctx)
+	}
+	total := tr.deleted + n
+	shown := ClampAuditRetention(days)
+	summary := fmt.Sprintf("%d entri audit lebih lama dari %d hari dihapus", total, shown)
+	data := pg.JSON{V: map[string]any{"deleted": total, "retention_days": shown}}
+	id := tr.id
+	if id != 0 {
+		up, err := tx.Query(ctx, `update rk_audit set summary = $2, data = $3 where id = $1 and kind = 'audit.purged' returning id`,
+			id, summary, data)
+		if err != nil {
+			return 0, err
+		}
+		if len(up.Rows) != 1 { // the entry is gone (never expected): write a new one with the run's count so far
+			id = 0
+		}
+	}
+	if id == 0 {
+		ins, err := tx.Query(ctx, `insert into rk_audit (org_id, actor, kind, target, summary, data)
+			values ($1, 'system', 'audit.purged', 'rk_audit', $2, $3) returning id`, org, summary, data)
+		if err != nil {
+			return 0, err
+		}
+		id = ins.Rows[0][0].(int64)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
-	return del.RowsAffected(), nil
+	tr.id, tr.deleted = id, total
+	return n, nil
 }
 
 // auditOrgsDue keeps the orgs that have at least one row older than their retention days[org], in byte order
@@ -179,7 +214,8 @@ func auditOrgsDue(ctx context.Context, q pg.Querier, days map[string]int) ([]str
 // one batch each per round, starting after opts.StartAfter (where the last run stopped) and wrapping around, so a large
 // backlog or a long list of orgs never holds back the ones after it. Orgs are taken in byte order, the order
 // sort.SearchStrings expects. Choosing the orgs and every batch end by Deadline (a batch's statement timeout is what is
-// left); the audit.purged entries then get auditPurgeSummaryTimeout. An error in one org's batch is recorded in Failed and that org is left for the next run;
+// left). Each org that lost rows has one audit.purged entry for the run, kept up to date in the transaction of every
+// batch that deletes, so a run stopped at any point leaves no deleted row untraced. An error in one org's batch is recorded in Failed and that org is left for the next run;
 // the other orgs go on. Only ctx ending or another purge holding the lock stops the run early. Each org that lost
 // rows gets one audit.purged entry with the count, in its own log (never an installation-wide entry naming other
 // orgs). ctx must not be limited to one org (pg.WithOrg(ctx, "")).
@@ -202,8 +238,11 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 	// choosing the orgs runs within the budget too: a lock on rk_audit (DDL) ends the run at its deadline
 	sel, cancel := context.WithDeadline(ctx, opts.Deadline)
 	defer cancel()
+	// a run that ends before it deleted anything keeps the cursor where it was
+	rep.ResumeAfter = opts.StartAfter
 	all, err := AuditOrgs(sel, db)
 	if err != nil {
+		rep.More = true
 		return rep, fmt.Errorf("audit purge: listing orgs: %w", err)
 	}
 	// applied is the retention each org is purged with, read once per run: the summary names that value even when the
@@ -214,6 +253,7 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 	}
 	orgs, err := auditOrgsDue(sel, db, applied)
 	if err != nil {
+		rep.More = true
 		return rep, fmt.Errorf("audit purge: listing orgs with old entries: %w", err)
 	}
 	// start after where the last run stopped, then wrap around
@@ -222,8 +262,10 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 		i++
 	}
 	pending := append(append([]string(nil), orgs[i:]...), orgs[:i]...)
+	rep.ResumeAfter = ""
+	traces := map[string]*auditTrace{}
 	var runErr error
-	last := ""
+	last := "" // the last org whose batch ended (committed or failed)
 rounds:
 	for len(pending) > 0 {
 		next := pending[:0]
@@ -236,25 +278,33 @@ rounds:
 			}
 			if err := ctx.Err(); err != nil {
 				runErr = err
+				rep.More, rep.ResumeAfter = true, last
 				break rounds
 			}
-			last = org
-			n, err := purgeAuditBatchWithin(ctx, db, org, applied[org], opts.Batch, left)
+			tr := traces[org]
+			if tr == nil {
+				tr = &auditTrace{}
+				traces[org] = tr
+			}
+			n, err := purgeAuditBatchWithin(ctx, db, org, applied[org], opts.Batch, left, tr)
 			if err == errAuditPurgeBusy {
 				rep.Skipped = true
 				break rounds
 			}
 			if err != nil {
-				if ctx.Err() != nil { // the batch failed because the run is stopping
+				if ctx.Err() != nil { // the batch failed (rolled back) because the run is stopping
 					runErr = ctx.Err()
+					rep.More, rep.ResumeAfter = true, last
 					break rounds
 				}
+				last = org
 				if rep.Failed == nil {
 					rep.Failed = map[string]string{}
 				}
 				rep.Failed[org] = err.Error()
 				continue // this org waits for the next run; the others go on
 			}
+			last = org
 			rep.Batches++
 			if auditPurgeAfterBatch != nil {
 				auditPurgeAfterBatch(rep.Batches)
@@ -268,22 +318,6 @@ rounds:
 			}
 		}
 		pending = next
-	}
-	// the summaries are written even when the run stopped early: the rows are gone either way. They get
-	// auditPurgeSummaryTimeout together, so a lock on rk_audit cannot hold the run past its budget plus that.
-	sum, cancelSum := context.WithTimeout(context.WithoutCancel(ctx), auditPurgeSummaryTimeout)
-	defer cancelSum()
-	for _, org := range all {
-		n := rep.Deleted[org]
-		if n == 0 {
-			continue
-		}
-		days := applied[org]
-		summary := fmt.Sprintf("%d entri audit lebih lama dari %d hari dihapus", n, days)
-		if err := Audit(sum, db, org, "system", "audit.purged", "rk_audit", summary,
-			map[string]any{"deleted": n, "retention_days": days}); err != nil && runErr == nil {
-			runErr = fmt.Errorf("audit purge: writing the audit.purged entry of org %q: %w", org, err)
-		}
 	}
 	return rep, runErr
 }

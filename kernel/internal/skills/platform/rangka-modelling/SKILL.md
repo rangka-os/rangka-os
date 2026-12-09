@@ -163,11 +163,16 @@ Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max
 | One to many, owned | `type: table, of: x_<child>`; the child has `is_child: true` | Child models take no `naming` and no `is_submittable` |
 | Read a field of a linked record | `compute: enrollment.student.student_name` | Links chain |
 | Show a linked card on the form | `peek: [field, ...]` (max 6) | |
-| One of several models | `type: dynamic_link` | In the schema, not used by any shipped module: avoid it; use one `link` per target |
+| One of several models | `type: dynamic_link, model_field: <select field>` | Not used by any shipped module: prefer one `link` per target. When used, give `model_field` (the field holding the target model) so a rename or merge follows it (contract 0124) |
 | Many to many | `type: multilink, to: x_tag` | A list of names in a join table (contract 0115); `tags.has('kopi')` in filters. With data of its own (qty, role): a child model with a `link` |
 | Trees | not in the schema yet (docs: Relations → Planned) | A `parent` link to the same model; the kernel does not check cycles yet |
 
-A company model may link to every installed model; a catalogue model never links to a company model. Deleting a
+A company model may link to every installed model; a catalogue model never links to a company model.
+
+**Renaming and merging records (contract 0124).** Record names never change unless the model says `allow_rename: true`
+(masters such as customers, suppliers, items) and a role holds `rename`. A merge of two duplicates also needs `delete`
+and waits for the owner when submitted documents link the duplicate. Never set it on child, single, `append_only` or
+`naming_on: device` models (`rename_not_allowed`), and never on documents just to fix a typo in a number. Deleting a
 record that others link to is a person's decision; you never propose deletes (`ai_forbidden_path`).
 
 ## 7. Naming

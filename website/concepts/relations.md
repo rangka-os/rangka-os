@@ -7,7 +7,7 @@ Models connect to each other, inside one module and across modules.
 | Many to one | `type: link, to: customer` | Invoice → customer, deal → customer |
 | Many to many | `type: multilink, to: item_tag` | A product's tags, the outlets a staff member serves |
 | One to many, owned by the parent | `type: table, of: sales_invoice_item` (the child has `is_child: true`) | Invoice → its line items |
-| To one of several models | `type: dynamic_link` | Supported in schema and tables; not yet used by the shipped apps |
+| To one of several models | `type: dynamic_link, model_field: ref_model` | `model_field` names the `select` or `data` field holding the target model; not yet used by the shipped apps |
 | Read through a relation | CEL `customer.payment_days` | Due date from the customer's payment terms |
 | Peek at the related record | `peek: [outstanding, payment_days]` on the link field | Customer card on the invoice form |
 
@@ -85,3 +85,28 @@ These are designed but not built yet (see [roadmap](/roadmap)):
 
 - **Trees**: a link to the same model, with cycle checks, for categories and chart of accounts.
 - **Relations through events**: "invoice paid → update the deal" as a flow instead of a direct link.
+
+## Renaming and merging a record
+
+A model with `allow_rename: true` lets people with the `rename` permission give a record a new name, or merge a
+duplicate into the record it duplicates (contract 0124). Every model is numbered, so a model opts in explicitly:
+
+```yaml
+name: customer
+allow_rename: true
+permissions:
+  - {role: admin, read: true, write: true, delete: true, rename: true}
+```
+
+- **Rename** (`POST /api/v1/r/customer/CUST-0012/rename` `{"name": "PT-SINAR"}`, or **Ganti nama** in the form's ⋯
+  menu): the record keeps its uid, history and timeline; link fields of every model, child rows, multilinks, dynamic
+  links with a `model_field`, comments, assignments, attachments, approval requests, notices, portal links and the
+  links stored in Sampah all follow in one transaction. The history shows "mengganti nama dari A menjadi B" and the
+  audit `record.renamed` with both names.
+- **Merge** (`{"name": "CUST-0003", "merge": true}`, or Gabungkan in the dialog): everything that pointed at the
+  duplicate now points at the survivor, and the duplicate goes to Sampah. It needs `rename` on both records and
+  `delete` on the duplicate. When a submitted or cancelled document links the duplicate, a merge by anyone but the
+  owner waits for the owner's approval in Persetujuan. Documents themselves (submittable models) are never merged. In
+  a tree the duplicate's children move under the survivor.
+- Number series are not touched, and a dynamic link without `model_field` is never rewritten.
+

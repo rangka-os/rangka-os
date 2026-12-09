@@ -14,6 +14,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | PUT | `/r/{model}` | A single (settings) model's record: created on the first save (201), updated after (200) ([below](#trees-and-settings)) |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
+| POST | `/r/{model}/{name}/rename` | `{name, merge?}` on a model with `allow_rename`: the record under its new name, every link, comment, assignment and attachment following ([Renaming and merging](/concepts/relations#renaming-and-merging-a-record)). With `merge: true` the record is merged into the existing record `name` and deleted into Sampah → 200 with that record; 202 when the merge rewrites submitted documents and waits for the owner. 409 `rename_not_allowed`, `name_taken`, `merge_submittable`; 422 for a bad name |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
 | GET | `/r/{model}/{name}/links` | What [links to the record](#links-and-on_delete): per linking model and field, how many records the caller can see → `{data: [{model, model_label, field, field_label, count, more, on_delete, filter}]}` |
@@ -25,7 +26,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | GET | `/pivot/{model}` | `?rows=a,b:month&cols=c&values=count,sum:<field>&filter=&q=&view=` → a [pivot](#pivots-and-reports) of the rows the list matches |
 | GET | `/reports` · `/reports/{name}` | The [reports](#pivots-and-reports) the caller may open; one run, `?p.<param>=<value>` for a query report |
 | GET | `/export/pivot/{model}` · `/export/reports/{name}` | The same as a file: `format=csv` (default), `xlsx`, `html` or `pdf` (501 `pdf_unavailable` without Chromium). Needs an `export` grant without `if:` on every model read |
-| (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
+| (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/rename`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
 | POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
@@ -424,6 +425,7 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | `PATCH`, `actions/{action}`, any other lifecycle verb | `write` |
 | `DELETE` | `delete` |
 | `submit`, `cancel`, `amend` | the same name |
+| `rename` | `rename` on the record (and `write` row scope); a merge also `rename` on the target and `delete` on the record |
 | `GET /r/{model}/{name}/print` | `print` |
 | `GET` attachments of a record | `read` |
 | `GET` versions of a record | `read` |
@@ -447,7 +449,7 @@ A single record the caller may not read answers 403 too, never 404; the print an
 are not counted in `total`.
 
 `GET /meta` adds `models.<name>.can`, an object with a boolean per action (`read`, `create`, `write`, `delete`,
-`submit`, `cancel`, `amend`, `export`, `import`, `print`, `customize`) for the caller. A conditional grant reads as
+`submit`, `cancel`, `amend`, `export`, `import`, `print`, `customize`, `rename`) for the caller (`rename` is false on a model without `allow_rename`). A conditional grant reads as
 `true`; the record check still applies. Clients such as the web app and the Console can use it to hide actions the caller may not take.
 
 Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`; everything else

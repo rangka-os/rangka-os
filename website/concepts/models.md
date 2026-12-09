@@ -92,6 +92,9 @@ Full rules: [contract 0013](https://github.com/rangka-os/rangka-os/blob/main/doc
 "changed"); on the model it turns the history off for that model.
 On a model, `trash: false` makes deletes permanent instead of moving the record to
 [Sampah](/concepts/documents#sampah-restoring-a-deleted-record).
+`allow_rename: true` lets people with the `rename` permission rename a record and merge duplicates
+([Renaming and merging](/concepts/relations#renaming-and-merging-a-record)); not on child, single, `append_only` or
+`naming_on: device` models.
 
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends
 is dropped and the default or the stored value stays. A table's `min_rows` is checked when a client saves the

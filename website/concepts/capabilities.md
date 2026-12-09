@@ -92,7 +92,8 @@ Every write, change-set transition, sign-in and connector call is written to the
 `/system/status` and the connector status read it. `audit.enabled` is kept only so older `system.rk` files stay
 valid; the validator accepts `true` and refuses `false`. Leave it out.
 
-Entries are kept for `audit.retention_days` and then deleted:
+Entries are kept for `audit.retention_days` and then deleted
+([contract 0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-audit-retention.md)):
 
 ```yaml
 # system.rk: the installation's default, and the retention of installation-wide entries
@@ -110,20 +111,29 @@ orgs:
   `audit.retention_days`, else `system.rk` `audit.retention_days`, else 365 days. Installation-wide entries (no org)
   follow `system.rk` only.
 - Nothing younger than 30 days is ever deleted: the validator refuses a smaller value, and the purge applies at least
-  30 days whatever it reads.
+  30 days whatever it reads. The longest retention is 36500 days (a hundred years); the validator refuses more.
+- Changing the effective retention of the site or an org is audited as `audit.retention_changed` (who, old → new).
 - Changing `config.audit` (of the site or an org) is a high-risk change set, so only the owner applies it; Zafdoz
   may not propose it (`403 ai_forbidden_path`). `system.rk` is high risk already.
 - The scheduler queues one installation-wide `audit_purge` job per hour, once across every kernel instance (a unique
   key per hour). The job deletes the oldest entries first, 5000 rows per statement in its own short transaction
   (rows another transaction holds are skipped), at most 200 statements or 20 seconds per run; a larger backlog goes
-  down run after run without holding requests or locking the table. Every statement takes a Postgres advisory
-  lock, so while one instance purges another one's run stops at once.
+  down run after run without holding requests or locking the table. The orgs take turns, one statement each, so a
+  large backlog in one org does not hold back the others. Every statement takes a Postgres advisory lock for its own
+  transaction: two statements never delete at the same time, and a run whose statement finds the lock taken stops.
+  Two runs can still take turns between statements, which is harmless.
+- An org whose statement fails is logged and named in the job's result (`failed`); it is tried again next hour, and
+  the other orgs go on.
 - Each org that lost entries gets one `audit.purged` entry (by `system`) in its own log with the count and the
-  retention applied. The job's own result shows totals only.
+  retention applied. The job's own result shows totals only, and it is the operator's: an org's job list and event
+  stream do not show it.
 - A kernel that stops in the middle of a run keeps every statement it committed and leaves no half-deleted batch;
   the rest waits for the next hour's run.
 - A paused scheduler (`rangka scheduler pause`, contract 0070) deletes nothing; the next hour after it resumes
   catches up.
+- **Upgrading:** an installation without `audit.retention_days` keeps 365 days, so the first hour after upgrading to a
+  kernel with the purge deletes every entry older than 365 days for good. Set `audit.retention_days` before upgrading
+  to keep more.
 
 ## v0 status
 

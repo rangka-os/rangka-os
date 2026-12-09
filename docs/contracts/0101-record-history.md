@@ -10,7 +10,8 @@ models; nothing breaks without it) · Builds on: 0007 (approvals), 0010 (row sco
 
 - Every record write leaves one audit entry `record.<op>` (`engine/engine.go` `event`) with a summary such as
   `penjualan JUAL-00012 updated`. Nobody can tell who changed a price or a quantity, or what it was before.
-- `system.rk` `audit.retention_days` is in the schema, but nothing purges `rk_audit` (it grows forever).
+- `system.rk` `audit.retention_days` is in the schema, but nothing purges `rk_audit` (it grows forever). Amended:
+  contract 0112 (rangka-os#418) now purges it hourly by `audit.retention_days`.
 - Records live in `r_<model>` tables under row-level security per org (`rk_org_ok`), and a save rewrites the child rows
   of a document (delete then insert, row `name` kept when the client sends it).
 
@@ -296,8 +297,9 @@ Fields with `hidden: true` are left out, as on the form.
   that is erased at the next purge". Every applied change of the effective value is audited as
   `history.retention_changed` (who, the scope, old → new, the change set). A revert counts the same: reverting a change
   set lowers the retention when it restores a lower value, which makes the revert `high` (the owner only) and audited.
-- Not `audit.retention_days`: that key is installation-wide (`system.rk`, an admin change) and its 365-day default is
-  too short for business records; Indonesian tax law asks for ten years of bookkeeping, hence the default.
+- Not `audit.retention_days`: that key governs the audit log (contract 0112, settable per site and org since then),
+  and its 365-day default is too short for business records; Indonesian tax law asks for ten years of bookkeeping,
+  hence the default.
 - A deleted record keeps its versions (with the final `deleted` one) until the retention purges them: #350 restores
   from Sampah and the history must still be there.
 

@@ -143,6 +143,19 @@ test("edge transport: posts the job to rangka-edge on loopback with the print to
   assert.deepStrictEqual(plain(evs.map((e) => [e.kind, e.actor, e.payload.name, e.payload.transport])), [["print.done", "12", "STRK-BTR-K1-2611-00042", "edge"]]);
 });
 
+test("edge request: the record carries qr and qr_label, empty when the job has none", () => {
+  const P = load().printerPure;
+  const s = P.normalizeSettings({ transport: "edge", edgeToken: "tok" });
+  const none = JSON.parse(P.edgeRequest(s, { job_id: "S-1:receipt", doc: { name: "S-1" } }).init.body);
+  assert.strictEqual(none.record.qr, "");
+  assert.strictEqual(none.record.qr_label, "");
+  const qris = "00020101021226590013ID.CO.QRIS.WWW0118936000000000000000303UMI51440014ID.CO.QRIS.WWW5204581253033605802ID5910RANGKA TES6007JAKARTA6304ABCD";
+  const body = JSON.parse(P.edgeRequest(s, { job_id: "S-1:receipt", doc: { name: "S-1" }, qr: qris, qr_label: "Scan QRIS untuk bayar" }).init.body);
+  assert.strictEqual(body.record.qr, qris);
+  assert.strictEqual(body.record.qr_label, "Scan QRIS untuk bayar");
+  assert.strictEqual(body.name, "S-1");
+});
+
 test("a failed print rejects with the reason and queues print.failed; without a token rangka-edge is not called", async () => {
   const A = await pairedApp();
   let called = 0;

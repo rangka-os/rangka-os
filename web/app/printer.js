@@ -69,14 +69,15 @@
   /** The print job id: the sale's name and the layout, plus "copy-<n>" for a reprint (rangka-edge prints an id once). */
   function jobId(name, layout, copyN) { return String(name) + ":" + (layout || "receipt") + (copyN ? ":copy-" + copyN : ""); }
 
-  /** The rangka-edge print request (contract 0045 §1). */
+  /** The rangka-edge print request (contract 0045 §1). qr is a code rangka-edge prints after the payments (a QRIS
+   *  payload to pay a bill) with qr_label above it; both "" when the job has none. */
   function edgeRequest(settings, job) {
     return {
       url: settings.edgeUrl + "/v1/print",
       init: { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + settings.edgeToken },
         body: JSON.stringify({ job_id: job.job_id, model: job.model || "pos_sale", name: job.doc && job.doc.name, layout: job.layout || "receipt",
           record: { doc: job.doc, header: job.header || {}, outlet_name: job.outlet_name || "", cashier: job.cashier || "", time: job.time || "",
-            table: job.table || "", drawer: !!job.drawer }, copy: !!job.copy }) }
+            table: job.table || "", drawer: !!job.drawer, qr: job.qr || "", qr_label: job.qr_label || "" }, copy: !!job.copy }) }
     };
   }
 

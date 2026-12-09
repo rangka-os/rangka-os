@@ -170,6 +170,8 @@ fields:
 - Dashboard widgets that roll up a tree (they can filter with `descendant_of()`).
 - Migrating rangka-apps' `*_setting` models to `single: true` (follow-up issue in rangka-apps, #342 scope 3).
 - Settings on paired devices (§6).
+- Shared saved views whose filter reads `settings` or calls `descendant_of()` / `ancestor_of()`: such a filter is not
+  traceable under 0102 §4.4, so it stays personal (a person's own view may use it).
 
 ## Consequences
 

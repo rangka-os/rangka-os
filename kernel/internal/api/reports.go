@@ -444,6 +444,13 @@ func (s *Server) exportPivot(w http.ResponseWriter, r *http.Request, c *caller) 
 		writeError(w, http.StatusNotFound, "not_found", "Model "+model+" tidak ada")
 		return
 	}
+	if !s.Engine.Can(r.Context(), c.actor, model, "read", nil) {
+		fail(w, s.Engine.Deny(model, "read"))
+		return
+	}
+	if s.exportDenied(w, c, model) {
+		return
+	}
 	opts, spec, ok := s.pivotQuery(w, r, c)
 	if !ok {
 		return
@@ -451,9 +458,6 @@ func (s *Server) exportPivot(w http.ResponseWriter, r *http.Request, c *caller) 
 	res, err := s.Engine.Pivot(r.Context(), c.actor, model, opts, spec)
 	if err != nil {
 		fail(w, err)
-		return
-	}
-	if s.exportDenied(w, c, model) {
 		return
 	}
 	title := "Pivot " + m.Label.Text()
@@ -472,7 +476,7 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller)
 		writeError(w, http.StatusBadRequest, "bad_request", "format harus csv, xlsx, html atau pdf")
 		return
 	}
-	rep, res, err := s.reportResult(r, c)
+	rep, err := s.Engine.Report(c.actor, r.PathValue("name"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -481,6 +485,11 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller)
 		if s.exportDenied(w, c, m) {
 			return
 		}
+	}
+	rep, res, err := s.reportResult(r, c)
+	if err != nil {
+		fail(w, err)
+		return
 	}
 	title := rep.Label.Text()
 	if title == "" {

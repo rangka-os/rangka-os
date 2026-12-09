@@ -45,7 +45,7 @@ func TestMigrateIdempotentAndAddsColumns(t *testing.T) {
 			creates++
 		}
 	}
-	if creates != 10 || res.Files != 19 { // user_outlet (contract 0056) adds a table and a file
+	if creates != 10 || res.Files != 21 { // user_outlet (contract 0056) adds a table and a file; the sales reports (contract 0120) two files
 		t.Fatalf("first migrate: %d tables, %d files", creates, res.Files)
 	}
 	if !strings.Contains(strings.Join(res.Statements, "\n"), `create unique index if not exists "r_lead_phone_uniq"`) ||

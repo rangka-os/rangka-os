@@ -11,6 +11,15 @@ func TestListEditable(t *testing.T) {
 			t.Errorf("%s: %v", typ, !want)
 		}
 	}
+	// a multilink is set by a bulk edit but never in a cell; password, richtext, markdown and heading by neither
+	for typ, want := range map[string]bool{"multilink": true, "data": true, "password": false, "richtext": false, "markdown": false, "heading": false, "table": false} {
+		if BulkEditableType(typ) != want {
+			t.Errorf("bulk %s: %v", typ, !want)
+		}
+	}
+	if ListEditableType("multilink") || ListEditableType("markdown") {
+		t.Error("a multilink or markdown field is edited in a list cell")
+	}
 	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1.000", 1234567: "1.234.567"} {
 		if got := thousands(n); got != want {
 			t.Errorf("thousands(%d) = %q", n, got)

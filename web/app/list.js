@@ -1066,7 +1066,7 @@
       }, function (e) { ctx.toast("bad", "Gagal mengajukan", (e && e.message) || ""); }).then(function () { setBulkBusy(false); });
     }
     // "Ubah kolom" (contract 0119 §6): the picked rows, or every record the list matches once the whole page is picked
-    var canBulkEdit = !!(BE && !ctx.readOnly && BE.canWrite(mm) && BE.listEditableFields(mm).length && RA.BulkEditDialog);
+    var canBulkEdit = !!(BE && !ctx.readOnly && BE.canWrite(mm) && BE.bulkEditableFields(mm).length && RA.BulkEditDialog);
     var pageAll = data.rows.length > 0 && picked.length === data.rows.length;
     var matchAll = allMatching && pageAll && data.total > data.rows.length;
     var bulkCount = matchAll ? data.total : picked.length;

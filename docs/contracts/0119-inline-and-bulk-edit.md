@@ -241,6 +241,19 @@ None. The MCP surface writes records only through transitions (0107 §6); a bulk
     behind one bulk edit.
 11. **A notice when it ends**, mail off: a long edit can be left running; the inbox links back to the result.
 12. **No MCP tool** (§7).
+13. **Beside the field types of 0111, multilink (0115) and trees (0112)** (settled when the branches met):
+    - `password`, `richtext`, `markdown` and `heading` stay out of both inline and bulk edits and are refused up front
+      (`field_not_editable`): a password is write-only and never shown in a list or set from one, a formatted body is
+      the form's job, and a heading holds no value. The save path would take richtext and markdown, but one body
+      pasted into many records is not a list job.
+    - A `multilink` is **bulk-editable but never inline**: Ubah kolom picks the names in the form's picker and the bulk
+      edit replaces each record's whole list (not "add a tag"), through the same `UpdateDraft` save, so the join
+      table, the 100-name limit, the link targets (checked once up front) and the history behave as on the form.
+      `required` on a multilink refuses an empty list up front. Kernel `engine.BulkEditableType`, web
+      `bulkedit.js` `isBulkEditable`.
+    - A tree's parent link is list-editable like any link; every record's move runs the save's tree checks: a parent
+      that is not a group is refused once up front (`tree_parent_not_group`, record-independent), and a move under the
+      record itself or its own descendant fails that record alone with `tree_cycle`.
 
 ## Not in this contract
 
@@ -265,6 +278,9 @@ None. The MCP surface writes records only through transitions (0107 §6); a bulk
   cancel; a job that gives up; someone else's bulk edit is 404; the finished and cancelled notices; the starter demoted
   and removed mid-way; an inline PATCH refused by `read_only_if`; the IP allowlist (0114) on every route.
 - Engine unit (`internal/engine/bulkedit_test.go`): list-editable types and fields.
+- Kernel (DB, `internal/server/bulkedit_glue_test.go`): password, richtext, markdown and heading refused up front; a
+  multilink replaced on every record and an unknown name refused up front; a tree parent bulk edit with one record
+  failing `tree_cycle` and a leaf parent refused up front.
 - Backup (`internal/backup/bulkedit_test.go`): org archives carry `rk_bulk_edits`.
 - Web (`web/app/test/bulkedit.test.js`): list-editable fields from meta, the editable-cell rule, the error text of a
   refused save, the result summary, the request body of a selection and of "all matching"; Playwright

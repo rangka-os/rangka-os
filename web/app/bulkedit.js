@@ -11,7 +11,7 @@
  *
  * RangkaApp.BulkEditPage({route}) — #/ubah-massal/<id>, the same result on a page (the notice links here).
  *
- * Pure helpers (test/bulkedit.test.js): isListEditable, listEditableFields, rowEditable, canWrite, saveErrorText,
+ * Pure helpers (test/bulkedit.test.js): isListEditable, listEditableFields, isBulkEditable, bulkEditableFields, rowEditable, canWrite, saveErrorText,
  * bulkBody, bulkSummary, bulkProgress, bulkEnded, bulkErrorText, bulkHash.
  */
 (function (global) {
@@ -22,6 +22,9 @@
   // the field types a list edits in place (contract 0119 §1), as the kernel's engine.ListEditableType
   var EDIT_TYPES = { data: 1, text: 1, int: 1, float: 1, currency: 1, percent: 1, rating: 1, check: 1, select: 1, link: 1, date: 1, datetime: 1,
     time: 1, phone: 1, npwp: 1, email: 1, url: 1, barcode: 1, color: 1 };
+  // set by Ubah kolom but never in a cell, as engine.BulkEditableType: a multilink (contract 0115) is picked in the
+  // form's picker and replaces the whole list. password, richtext, markdown and heading are in neither.
+  var BULK_ONLY_TYPES = { multilink: 1 };
 
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v == null ? "" : String(v)); }
   function enc(s) { return encodeURIComponent(s); }
@@ -35,7 +38,14 @@
   /** Whether field f (as GET /meta describes it to this person) can be edited from a list (§1). /meta leaves out a field
    *  hidden from the person and marks read_only_for as read_only, so this is the kernel's rule as seen from here. */
   function isListEditable(mm, f) {
-    if (!canWrite(mm) || !f || f.name === "name" || !EDIT_TYPES[f.type]) return false;
+    return !!f && !!EDIT_TYPES[f.type] && editableFromList(mm, f);
+  }
+  /** Whether Ubah kolom may set field f: a list-editable field, or a multilink under the same rules. */
+  function isBulkEditable(mm, f) {
+    return !!f && !!(EDIT_TYPES[f.type] || BULK_ONLY_TYPES[f.type]) && editableFromList(mm, f);
+  }
+  function editableFromList(mm, f) {
+    if (!canWrite(mm) || f.name === "name") return false;
     if (f.compute || f.read_only) return false;
     return !(mm.workflow && mm.workflow.field === f.name);
   }
@@ -43,6 +53,10 @@
   /** The list-editable fields of a model, in field order. */
   function listEditableFields(mm) {
     return ((mm && mm.fields) || []).filter(function (f) { return isListEditable(mm, f); });
+  }
+  /** The fields Ubah kolom offers, in field order. */
+  function bulkEditableFields(mm) {
+    return ((mm && mm.fields) || []).filter(function (f) { return isBulkEditable(mm, f); });
   }
 
   /** A record a list may edit: a draft of a submittable model, any record of another (§1). */
@@ -102,7 +116,7 @@
 
   function bulkHash(id) { return "#/ubah-massal/" + enc(id); }
 
-  RA.bulkedit = { isListEditable: isListEditable, listEditableFields: listEditableFields, rowEditable: rowEditable, canWrite: canWrite,
+  RA.bulkedit = { isListEditable: isListEditable, listEditableFields: listEditableFields, isBulkEditable: isBulkEditable, bulkEditableFields: bulkEditableFields, rowEditable: rowEditable, canWrite: canWrite,
     saveErrorText: saveErrorText, bulkBody: bulkBody, bulkSummary: bulkSummary, bulkProgress: bulkProgress, bulkEnded: bulkEnded,
     bulkErrorText: bulkErrorText, bulkHash: bulkHash, EDIT_TYPES: EDIT_TYPES };
 
@@ -203,7 +217,7 @@
   /* ---------------------------------------------------------------- Ubah kolom */
   function BulkEditDialog(p) {
     var ctx = p.ctx, api = ctx.api, mm = ctx.meta.models[p.model] || {};
-    var fields = listEditableFields(mm);
+    var fields = bulkEditableFields(mm);
     var fs = useState(fields.length ? fields[0].name : ""), fname = fs[0], setFname = fs[1];
     var vs = useState(undefined), value = vs[0], setValue = vs[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];

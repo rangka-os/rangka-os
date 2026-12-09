@@ -40,8 +40,17 @@ var listEditableTypes = map[string]bool{"data": true, "text": true, "int": true,
 	"rating": true, "check": true, "select": true, "link": true, "date": true, "datetime": true, "time": true, "phone": true,
 	"npwp": true, "email": true, "url": true, "barcode": true, "color": true}
 
+// bulkOnlyTypes are set by a bulk edit but never edited in a list cell: a multilink (contract 0115) is picked in the
+// form's picker in the Ubah kolom dialog and the bulk edit replaces the whole list, through the same save as a PATCH.
+// password, richtext, markdown and heading stay out of both (refused up front as field_not_editable): a password is
+// never shown or set from a list, a formatted body belongs to the form, a heading holds no value.
+var bulkOnlyTypes = map[string]bool{"multilink": true}
+
 // ListEditableType reports whether a field of type t can be edited from a list.
 func ListEditableType(t string) bool { return listEditableTypes[t] }
+
+// BulkEditableType reports whether a bulk edit may set a field of type t: the list-editable types and multilink.
+func BulkEditableType(t string) bool { return listEditableTypes[t] || bulkOnlyTypes[t] }
 
 // listEditableModel reports whether a list may edit records of m at all: a document model, not single, not a ledger.
 func listEditableModel(m *meta.Model) bool {
@@ -51,7 +60,17 @@ func listEditableModel(m *meta.Model) bool {
 // ListEditable reports whether a may edit field f of m from a list (§1): its type, no compute, not read-only (for
 // everyone or for a's roles), not hidden from a, not the workflow field. The model's write grant is checked apart.
 func (e *Engine) ListEditable(a Actor, m *meta.Model, f *meta.Field) bool {
-	if !listEditableModel(m) || f == nil || f.Name == "name" || f.MoneyOf() != "" || !listEditableTypes[f.Type] {
+	return f != nil && listEditableTypes[f.Type] && e.editableFromList(a, m, f)
+}
+
+// BulkEditable reports whether a bulk edit by a may set field f of m: ListEditable, or a multilink under the same rules.
+func (e *Engine) BulkEditable(a Actor, m *meta.Model, f *meta.Field) bool {
+	return f != nil && BulkEditableType(f.Type) && e.editableFromList(a, m, f)
+}
+
+// editableFromList is the part of ListEditable that is not the type.
+func (e *Engine) editableFromList(a Actor, m *meta.Model, f *meta.Field) bool {
+	if !listEditableModel(m) || f.Name == "name" || f.MoneyOf() != "" {
 		return false
 	}
 	if f.Compute != "" || f.ReadOnly || f.Name == workflowField(m) {
@@ -151,7 +170,7 @@ func (e *Engine) StartBulkEdit(ctx context.Context, a Actor, via string, in Bulk
 	if f != nil && e.FieldHidden(a, m, f) {
 		f = nil // described like a field that does not exist (contract 0027)
 	}
-	if f == nil || !e.ListEditable(a, m, f) {
+	if f == nil || !e.BulkEditable(a, m, f) {
 		return nil, bulkNotEditable(f, in.Field)
 	}
 	if e.Queue == nil {
@@ -265,7 +284,7 @@ func (o *op) bulkValueCheck(m *meta.Model, f *meta.Field, value any) error {
 	keep(issues)
 	if len(errs) == 0 {
 		v := rec[f.Name]
-		if f.Required && missing(v) {
+		if f.Required && (missing(v) || f.Type == "multilink" && len(store.MultilinkNames(v)) == 0) {
 			errs = append(errs, Issue{Field: f.Name, Code: "required", Message: labelOr(f) + " wajib diisi"})
 		}
 		if s, ok := v.(string); ok {

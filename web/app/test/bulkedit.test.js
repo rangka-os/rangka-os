@@ -21,6 +21,14 @@ const item = {
   workflow: { field: "tahap" },
 };
 
+test("Ubah kolom also sets a multilink; password, richtext, markdown and heading are in neither list (0119 x 0111, 0115)", () => {
+  const mm = { can: { write: true }, fields: [{ name: "judul", type: "data" }, { name: "tags", type: "multilink", to: "tag" }, { name: "pin", type: "password" },
+    { name: "isi", type: "richtext" }, { name: "catatan", type: "markdown" }, { name: "bagian", type: "heading" }, { name: "label", type: "multilink", to: "tag", read_only: true }] };
+  assert.deepStrictEqual(B.listEditableFields(mm).map((f) => f.name), ["judul"], "a multilink is never edited in a cell");
+  assert.deepStrictEqual(B.bulkEditableFields(mm).map((f) => f.name), ["judul", "tags"]);
+  assert.strictEqual(B.isBulkEditable({ ...mm, can: { write: false } }, mm.fields[1]), false);
+});
+
 test("list-editable fields follow the kernel's rule (contract 0119 §1)", () => {
   assert.deepStrictEqual(B.listEditableFields(item).map((f) => f.name), ["item_name", "rate", "aktif", "pelanggan", "tanggal", "jam"]);
   assert.strictEqual(B.isListEditable(item, { name: "name", type: "data" }), false);

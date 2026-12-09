@@ -142,7 +142,7 @@ func (e *Engine) treeOnly(ctx context.Context, a Actor, m *meta.Model, opts List
 	if anchor == "" {
 		anchor, desc = opts.AncestorsOf, false
 	}
-	if _, ok, err := e.readableLinkErr(ctx, a, e.RowScope(a), m.Name, anchor, nil); err != nil {
+	if _, ok, err := e.readableLinkErr(ctx, a, e.RowScope(a), m.Name, anchor, map[string]map[string]any{}); err != nil {
 		return nil, err
 	} else if !ok {
 		return map[string]bool{}, nil

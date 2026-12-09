@@ -238,6 +238,32 @@ assistant's are inbox only), and once a due date has passed the kernel tells the
 (`kernel.assignment.overdue`). A submit moves a record's assignments to its number; a delete removes them; a member who
 leaves has their open ones cancelled.
 
+## Bulk edit
+
+Set one field to one value on up to 1,000 records as a queued job (contract 0119). Inline editing in a list is the
+form's own `PATCH /r/{model}/{name}` with one key; nothing else is needed for it.
+
+A field can be bulk edited when it is list-editable for you: a field of type `data text int float currency percent
+rating check select link date datetime time phone npwp email url barcode color`, without `compute`, not `read_only`,
+not `read_only_for` your roles, not hidden from you and not the model's workflow field, on a document model (not a
+child, `single` or `append_only` model) that grants you `write`. Only drafts are edited: a submitted record answers
+`not_draft`. Each record goes through its own save, so rules, `required_if`, `read_only_if`, the workflow state's edit
+rights, row scope and the `if:` of the write grant decide per record, and a refused record does not stop the others.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/bulk-edits` | `{model, field, value, names: [name]}` or `{model, field, value, where: {filter?, q?, assigned_to?}}` (the drafts the list matches) → 202 the bulk edit, `Location: /api/v1/bulk-edits/{id}`. The value is checked once first (type, `pattern`, lengths, `min`/`max`, `required`, link target, option): 422 with `errors`. 400 `bad_request` (both or neither of `names` and `where`); 403 `session_required` (a token, device or the assistant: only a person signed in to the app), `permission_denied`; 404 `not_found` (model); 409 `bulk_edit_busy` (one queued or running per person, three per organisation); 413 `too_long` (over 256 KB); 422 `field_not_editable`, `too_many_records` (over 1,000), `no_records` |
+| GET | `/bulk-edits` | `?model=&limit=20` → `{data: [bulk edit]}`, your own, newest first, without `errors` |
+| GET | `/bulk-edits/{id}` | → the bulk edit; someone else's (the owner's too) is 404 |
+| POST | `/bulk-edits/{id}/cancel` | → the bulk edit, `cancelled`: no record after the current one is edited, the rest count as `skipped`. 409 `finished` once it ended |
+
+A bulk edit is `{id, model, field, value, state: queued|running|done|cancelled|failed, total, done, updated, failed,
+skipped, errors: [{name, status, code, message, issues?}], created_at, started_at, finished_at, can_cancel}`. Each entry
+of `errors` is the status and code the record's `PATCH` would have answered (`validation` with the save's `issues` for a
+422). It runs as you, with your role as it is when each 20-second slice starts; if you leave the team the rest fails with
+`not_member`. History versions carry `via: job`. When it ends you get the notice `kernel.bulk_edit.finished` (mail off by
+default), linking to `/app/#/ubah-massal/<id>`.
+
 ## Approvals
 
 Document approvals (contract 0007). A `submit`, `cancel` or action that matches an approval policy does not run; it
@@ -265,7 +291,7 @@ can read its record and who work at its outlet. Session or token of the person; 
 | GET | `/notices/prefs` | `{mail: {available, managed_by: kernel\|host}, kinds: [{kind, label, severity, mail}]}`: whether a kind also goes to the person's email |
 | PUT | `/notices/prefs` | `{kinds: {<kind>: true\|false}}` (`*` for every kind) → the prefs. 409 `managed_by_host` when a host runs the kernel (it keeps the choices) |
 
-`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `app.<module>.<notice or flow>` or `site.<flow>`;
+`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `kernel.assignment.assigned`, `kernel.assignment.overdue`, `kernel.bulk_edit.finished`, `app.<module>.<notice or flow>` or `site.<flow>`;
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 

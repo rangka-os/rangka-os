@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# date_mismatch on a gantt, depends_on a data field
+name: g_mismatch
+label: {id: Gantt campur}
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}}
+  - {name: mulai, type: datetime, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+views:
+  gantt: {start: mulai, end: selesai, depends_on: tugas}

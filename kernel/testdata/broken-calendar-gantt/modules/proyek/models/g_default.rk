@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# no_view: default gantt without views.gantt (its own calendar is fine)
+name: g_default
+label: {id: Tanpa Gantt}
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}}
+  - {name: mulai, type: datetime, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+views:
+  default: gantt
+  calendar: {start: mulai}

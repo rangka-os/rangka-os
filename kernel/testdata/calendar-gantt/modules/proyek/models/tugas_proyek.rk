@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# project tasks on a timeline: lanes per project, progress and a predecessor
+name: tugas_proyek
+label: {id: Tugas proyek}
+title_field: tugas
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}, required: true, in_list: true}
+  - {name: proyek, type: select, label: {id: Proyek}, options: [{value: renovasi, label: {id: Renovasi}}, {value: cabang, label: {id: Cabang baru}}]}
+  - {name: mulai, type: date, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+  - {name: kemajuan, type: percent, label: {id: Kemajuan}}
+  - {name: setelah, type: link, to: tugas_proyek, label: {id: Setelah}}
+views:
+  default: gantt
+  gantt: {start: mulai, end: selesai, title: tugas, progress: kemajuan, depends_on: setelah, group_by: proyek}
+  calendar: {start: mulai, end: selesai}

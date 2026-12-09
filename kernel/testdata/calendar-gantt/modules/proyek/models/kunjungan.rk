@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# no views.calendar: the calendar is implicit on the first visible date field (tanggal, not the hidden dibuat)
+name: kunjungan
+label: {id: Kunjungan}
+title_field: tujuan
+fields:
+  - {name: dibuat, type: date, label: {id: Dibuat}, hidden: true}
+  - {name: tujuan, type: data, label: {id: Tujuan}, required: true}
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+views:
+  default: calendar

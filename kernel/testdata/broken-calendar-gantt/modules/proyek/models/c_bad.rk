@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# not_date on start (so no date_mismatch with the datetime end), unknown title, bad_color_by
+name: c_bad
+label: {id: Kalender rusak}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+  - {name: hari, type: date, label: {id: Hari}}
+  - {name: jam, type: datetime, label: {id: Jam}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+views:
+  calendar: {start: judul, end: jam, title: judl, color_by: catatan}

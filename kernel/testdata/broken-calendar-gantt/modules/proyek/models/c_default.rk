@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# no_view: default calendar with no views.calendar and only a hidden date field
+name: c_default
+label: {id: Tanpa tanggal}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+  - {name: dibuat, type: date, label: {id: Dibuat}, hidden: true}
+views:
+  default: calendar

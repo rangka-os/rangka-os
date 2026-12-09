@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Valid calendar and Gantt views (contract 0118).
+name: jadwal
+version: 1.0.0
+title: {id: Jadwal}
+rangka: '>=0.5'
+summary: {id: App uji kalender dan Gantt yang benar.}
+home: {model: janji_temu, view: calendar}
+modules: {proyek: ^1.0}

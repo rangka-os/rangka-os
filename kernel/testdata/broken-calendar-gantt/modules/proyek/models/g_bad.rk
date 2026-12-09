@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# unknown start, not_date end, not_numeric progress, bad_depends_on, bad_group_by
+name: g_bad
+label: {id: Gantt rusak}
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}}
+  - {name: mulai, type: date, label: {id: Mulai}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - {name: jumlah, type: currency, label: {id: Jumlah}}
+  - {name: induk, type: link, to: c_bad, label: {id: Induk}}
+views:
+  gantt: {start: mulia, end: catatan, title: tugas, progress: jumlah, depends_on: induk, group_by: catatan}

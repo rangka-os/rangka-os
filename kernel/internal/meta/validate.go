@@ -577,6 +577,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			}
 		}
 	}
+	validateCalGantt(v.rep.add, p, m, fields)
 	placed := map[string]bool{}
 	for i, sv := range asList(asMap(views["form"])["layout"]) {
 		s := asMap(sv)

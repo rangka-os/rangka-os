@@ -1,0 +1,15 @@
+../modules/proyek/models/c_bad.rk:11:21  error  not_date  views/calendar/start  "judul" is data; calendar dates need a date or datetime field
+../modules/proyek/models/c_bad.rk:11:45  error  unknown_field  views/calendar/title  "judl" is not a field; did you mean "judul"?
+../modules/proyek/models/c_bad.rk:11:61  error  bad_color_by  views/calendar/color_by  colours come from a select, link or check field; "catatan" is text
+../modules/proyek/models/c_default.rk:9:12  warn   no_view  views/default  views.default is calendar but the model has no views.calendar and no visible date or datetime field; the list opens instead
+../modules/proyek/models/c_mismatch.rk:10:32  error  date_mismatch  views/calendar/end  start "hari" is date and end "jam" is datetime; use two fields of one type
+../modules/proyek/models/g_bad.rk:12:18  error  unknown_field  views/gantt/start  "mulia" is not a field; did you mean "mulai"?
+../modules/proyek/models/g_bad.rk:12:30  error  not_date  views/gantt/end  "catatan" is text; gantt dates need a date or datetime field
+../modules/proyek/models/g_bad.rk:12:63  error  not_numeric  views/gantt/progress  "jumlah" is currency; progress needs an int, float or percent field (0 to 100)
+../modules/proyek/models/g_bad.rk:12:83  error  bad_depends_on  views/gantt/depends_on  "induk" must be a link field to g_bad (the task this one waits for)
+../modules/proyek/models/g_bad.rk:12:100  error  bad_group_by  views/gantt/group_by  gantt lanes need a select, link or check field; "catatan" is text
+../modules/proyek/models/g_default.rk:10:12  warn   no_view  views/default  views.default is gantt but the model has no views.gantt; the list opens instead
+../modules/proyek/models/g_mismatch.rk:10:30  error  date_mismatch  views/gantt/end  start "mulai" is datetime and end "selesai" is date; use two fields of one type
+../modules/proyek/models/g_mismatch.rk:10:51  error  bad_depends_on  views/gantt/depends_on  "tugas" must be a link field to g_mismatch (the task this one waits for)
+
+11 error(s), 2 warning(s)

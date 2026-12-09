@@ -396,6 +396,69 @@ SINGLE_CONFLICTS = ("is_child", "is_submittable", "append_only", "tree", "workfl
 TREE_FUNCTIONS = {"descendant_of", "ancestor_of"}
 
 
+def implicit_calendar_field(m):
+    """Contract 0118 §1: the first visible (not hidden) date or datetime field in field order, or "" (validate_calgantt.go)."""
+    for f in m.get("fields", []) or []:
+        if not isinstance(f, dict) or f.get("hidden") is True:
+            continue
+        if f.get("type") in ("date", "datetime"):
+            return pystr(f.get("name"))
+    return ""
+
+
+def check_cal_gantt(rep, p, mname, m, fields):
+    """Contract 0118 §3: views.calendar, views.gantt and a views.default naming them (validate_calgantt.go)."""
+    views = m.get("views")
+    if not isinstance(views, dict):
+        return
+
+    def field(where, v, k):
+        if k not in v:
+            return None
+        n = pystr(v[k])
+        f = fields.get(n)
+        if f is None:
+            rep.add("error", p, f"{where}/{k}", "unknown_field", f'"{n}" is not a field{suggest(n, fields)}')
+            return None
+        return f
+
+    def dates(where, view, v):
+        start, end = field(where, v, "start"), field(where, v, "end")
+        for k, f in (("start", start), ("end", end)):
+            if f is not None and f.get("type") not in ("date", "datetime"):
+                rep.add("error", p, f"{where}/{k}", "not_date", f'"{pystr(f.get("name"))}" is {pystr(f.get("type"))}; {view} dates need a date or datetime field')
+        if start is not None and end is not None and start.get("type") in ("date", "datetime") and end.get("type") in ("date", "datetime") and start.get("type") != end.get("type"):
+            rep.add("error", p, f"{where}/end", "date_mismatch",
+                    f'start "{pystr(start.get("name"))}" is {pystr(start.get("type"))} and end "{pystr(end.get("name"))}" is {pystr(end.get("type"))}; use two fields of one type')
+
+    grouping = ("select", "link", "check")
+    c = views.get("calendar")
+    if isinstance(c, dict):
+        dates("views/calendar", "calendar", c)
+        field("views/calendar", c, "title")
+        f = field("views/calendar", c, "color_by")
+        if f is not None and f.get("type") not in grouping:
+            rep.add("error", p, "views/calendar/color_by", "bad_color_by", f'colours come from a select, link or check field; "{pystr(f.get("name"))}" is {pystr(f.get("type"))}')
+    g = views.get("gantt")
+    if isinstance(g, dict):
+        dates("views/gantt", "gantt", g)
+        field("views/gantt", g, "title")
+        f = field("views/gantt", g, "progress")
+        if f is not None and f.get("type") not in ("int", "float", "percent"):
+            rep.add("error", p, "views/gantt/progress", "not_numeric", f'"{pystr(f.get("name"))}" is {pystr(f.get("type"))}; progress needs an int, float or percent field (0 to 100)')
+        f = field("views/gantt", g, "depends_on")
+        if f is not None and (f.get("type") != "link" or f.get("to") != mname):
+            rep.add("error", p, "views/gantt/depends_on", "bad_depends_on", f'"{pystr(f.get("name"))}" must be a link field to {mname} (the task this one waits for)')
+        f = field("views/gantt", g, "group_by")
+        if f is not None and f.get("type") not in grouping:
+            rep.add("error", p, "views/gantt/group_by", "bad_group_by", f'gantt lanes need a select, link or check field; "{pystr(f.get("name"))}" is {pystr(f.get("type"))}')
+    d = views.get("default")
+    if d == "gantt" and not isinstance(g, dict):
+        rep.add("warn", p, "views/default", "no_view", "views.default is gantt but the model has no views.gantt; the list opens instead")
+    elif d == "calendar" and not isinstance(c, dict) and implicit_calendar_field(m) == "":
+        rep.add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no visible date or datetime field; the list opens instead")
+
+
 def check_tree_single(rep, p, mname, m, fields, visible):
     """Contract 0112 §1, §3, §5: a model's tree: and single: keys and its fields' allow_group (validate_tree.go)."""
     if "tree" in m:
@@ -1203,6 +1266,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                         rep.add("error", p, "views/kanban", "unknown_field", f'"{v}" is not a field{suggest(v, known)}')
                 if kb.get("sum") in fields and fields[kb["sum"]].get("type") not in ("currency", "int", "float"):
                     rep.add("error", p, "views/kanban/sum", "not_numeric", f'"{kb["sum"]}" cannot be summed')
+            check_cal_gantt(rep, p, mname, m, fields)
             placed = set()
             for i, s in enumerate(views.get("form", {}).get("layout", [])):
                 names = list(s.get("fields", [])) + [n for col in s.get("columns", []) for n in col]

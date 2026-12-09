@@ -427,6 +427,7 @@
             "list",
             "kanban",
             "calendar",
+            "gantt",
             "report"
           ]
         },
@@ -476,6 +477,57 @@
               "maxItems": 5
             },
             "sum": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "additionalProperties": false
+        },
+        "calendar": {
+          "type": "object",
+          "required": [
+            "start"
+          ],
+          "description": "The calendar view (contract 0118 §1): start is a date or datetime field, end an optional field of the same type, title the field on the event (default the model's title), color_by a select, link or check field whose values share a colour. Without views.calendar a model with a visible date or datetime field gets a calendar on the first one.",
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/name"
+            },
+            "end": {
+              "$ref": "#/$defs/name"
+            },
+            "title": {
+              "$ref": "#/$defs/name"
+            },
+            "color_by": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "additionalProperties": false
+        },
+        "gantt": {
+          "type": "object",
+          "required": [
+            "start",
+            "end"
+          ],
+          "description": "The Gantt (timeline) view (contract 0118 §2): start and end are two date or two datetime fields, title the field on the bar, progress an int, float or percent field (0-100), depends_on a link field to this same model (the task this one waits for), group_by a select, link or check field whose values make the lanes.",
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/name"
+            },
+            "end": {
+              "$ref": "#/$defs/name"
+            },
+            "title": {
+              "$ref": "#/$defs/name"
+            },
+            "progress": {
+              "$ref": "#/$defs/name"
+            },
+            "depends_on": {
+              "$ref": "#/$defs/name"
+            },
+            "group_by": {
               "$ref": "#/$defs/name"
             }
           },

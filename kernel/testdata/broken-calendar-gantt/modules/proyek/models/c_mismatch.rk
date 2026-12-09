@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# date_mismatch: a date start and a datetime end
+name: c_mismatch
+label: {id: Kalender campur}
+fields:
+  - {name: hari, type: date, label: {id: Hari}}
+  - {name: jam, type: datetime, label: {id: Jam}}
+  - {name: warna, type: select, label: {id: Warna}, options: [{value: a, label: {id: A}}]}
+views:
+  calendar: {start: hari, end: jam, color_by: warna}

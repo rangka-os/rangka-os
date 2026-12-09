@@ -173,6 +173,7 @@
             "list",
             "kanban",
             "calendar",
+            "gantt",
             "report"
           ]
         },

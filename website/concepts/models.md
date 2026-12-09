@@ -24,7 +24,7 @@ fields:
 | Numbers | `int`, `float`, `currency` (rupiah, no decimals), `money` (any currency, see below), `percent`, `rating`, `duration` |
 | Choice | `check`, `select`, `multiselect` |
 | Dates | `date`, `datetime`, `daterange`, `time` (`HH:MM` or `HH:MM:SS`) |
-| Relations | `link`, `dynamic_link`, `table` (child rows) — see [Relations](./relations) |
+| Relations | `link`, `multilink` (many to many), `dynamic_link`, `table` (child rows) — see [Relations](./relations) |
 | Files | `attach`, `image`, `signature` (an `image` or `signature` holds the id of an image attachment of the same record) |
 | Place | `geo` (`{lat, lng, accuracy_m, at}`; `distance_m(a, b)` in expressions). A text, date, link, geo, image or signature field of the document may say `set_once: true`: a client fills it once, never rewrites it |
 | Other | `json`; `heading` (no value: a sub-heading in the form) |

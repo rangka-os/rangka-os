@@ -30,7 +30,7 @@ Pre-releases `v0.5.0-alpha.*` are on GitHub Releases and npm (`next` tag). Not r
 1. Swap the remaining stand-ins (chi, cel-go, River, jsonschema, yaml.v3), one library at a time.
 2. Connector runtime (contract 0002) and connector secrets (0017); WhatsApp → lead first, then QRIS.
 3. Delivery drivers: email and push for `notify`; S3 for files; Valkey for cache and realtime.
-4. Relations: related lists, `on_delete`, many-to-many, trees.
+4. Relations: related lists and trees (`on_delete` and many-to-many shipped: contracts 0106, 0115).
 5. Edge agent for outlet devices and offline sync (contracts 0003, 0006).
 6. Rangka AI on a real model; Rangka Cloud onboarding.
 7. Passkeys, two-factor, single sign-on with Omilo; scheduled backups.

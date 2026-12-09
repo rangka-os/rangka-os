@@ -8,7 +8,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). A single (settings) model answers its one record instead of a list |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). A single (settings) model answers its one record instead of a list. A `multilink` filters with `tags.has('kopi')` or `tags.has_any(['kopi', 'promo'])` and is written as a list of names (contract 0115) |
 | GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>&rollup=1` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)); `rollup=1` rolls the groups up a tree |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
 | PUT | `/r/{model}` | A single (settings) model's record: created on the first save (201), updated after (200) ([below](#trees-and-settings)) |
@@ -162,7 +162,7 @@ not metadata: no change set. A personal view is its owner's alone; `owner` and `
 
 A view in an answer carries `mine`, `can_edit`, `usable`, `problems: [{code, field?, message}]` and `default_for`, as
 the caller sees it: columns, sort, group and board on fields hidden from them or gone are left out. `filter_rows` are
-`{field, op, value}` with `op` `in` / `not_in` (a list), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` or `contains`; they
+`{field, op, value}` with `op` `in` / `not_in` (a list), `has_any` (a list, on a `multilink`: contract 0115), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` or `contains`; they
 compile to clauses joined with `&&`, and-ed with `filter`. Limits: 50 views per person and model, 200 shared per
 model, names up to 80 characters, 20 rows with text values up to 1,000 characters, the filter the view runs (rows
 included) up to 4,096 characters and compiling, page size up to 200. A save refuses (422 `unknown_field`, the same

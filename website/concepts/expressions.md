@@ -21,6 +21,7 @@ if: app_installed('invoicing')
 | `distance_m(a, b)` | Metres between two `geo` positions (`{lat, lng}`), `1e9` when either has none (a radius check fails without a position) |
 | `epoch(t)`, `timestamp(n)` | Datetime (or date, midnight UTC) to whole Unix seconds, and back to an RFC 3339 UTC datetime; null stays null (poll cursors) |
 | `round(x)`, `max(…)`, `min(…)`, `size(x)`, `sum(list)`, `list.map(x, expr)`, `list.map(x, cond, expr)`, `list.filter(x, cond)`, `list.all(x, cond)`, `list.exists(x, cond)`, `list.exists_one(x, cond)`, `list.sum()`, `list.join(sep)` | Numbers and lists. `join` writes the items as text with `sep` between them (`users.map(u, u.full_name).join(', ')`). `x` is a loop variable bound only inside the macro: `items.all(l, l.qty > 0)` |
+| `list.has(x)`, `list.has_any(xs)` | Whether the list holds `x`, or any of `xs`: the filters of a `multilink` (`tags.has('kopi')`, `tags.has_any(['kopi', 'promo'])`); a null list holds nothing ([contract 0115](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0115-many-to-many-fields.md)) |
 | `int(x)`, `double(x)`, `string(x)` | Conversions |
 | `option('field', 'attr')` | An attribute of the selected option of a select field (e.g. `probability`) |
 | `app_installed('invoicing')` | Whether a module or app is installed |

@@ -46,6 +46,8 @@ type ListOpts struct {
 	Offset   int
 	Q        string // text search over text fields
 	Children bool
+	// AssignedTo "me" keeps only the records with an open assignment of the caller (contract 0113 §7); "" = all
+	AssignedTo string
 }
 
 // List returns matching records the actor may read and the total before paging. Records outside the actor's
@@ -133,6 +135,18 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		}
 		prog = p
 	}
+	var mine map[string]bool // assigned_to=me (contract 0113 §7)
+	switch opts.AssignedTo {
+	case "":
+	case "me":
+		got, err := e.assignedTo(ctx, a, m)
+		if err != nil {
+			return nil, err
+		}
+		mine = got
+	default:
+		return nil, badRequest("assigned_to: only me")
+	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")
 	all, err := store.All(ctx, e.DB, e.Reg(), a.Org, m, children)
 	if err != nil {
@@ -154,6 +168,9 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 			if err := ctx.Err(); err != nil { // the request is gone or past its deadline
 				return nil, requestCancelled()
 			}
+		}
+		if mine != nil && !mine[str(r["name"])] {
+			continue
 		}
 		if !rs.Visible(m, r) {
 			continue

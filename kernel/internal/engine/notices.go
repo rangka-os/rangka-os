@@ -242,7 +242,7 @@ func (o *op) noticeMembers() ([]noticeMember, error) {
 
 // noticeBudget is the per-minute budget a kind counts against (0066 §3, 0103 §5).
 func noticeBudget(kind string) string {
-	if kind == CommentNoticeKind {
+	if kind == CommentNoticeKind || kind == AssignedNoticeKind { // person-to-person notices (contract 0113 §5)
 		return store.NoticeBudgetMention
 	}
 	return store.NoticeBudgetSystem
@@ -778,6 +778,8 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		"kernel.approval.requested":          {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
 		"kernel.approval.decided":            {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
 		CommentNoticeKind:                    {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
+		AssignedNoticeKind:                   {Kind: AssignedNoticeKind, Label: "Tugas baru untukmu", Severity: "info", Mail: true},
+		OverdueNoticeKind:                    {Kind: OverdueNoticeKind, Label: "Tugas lewat tenggat", Severity: "warn", Mail: true},
 		ConnectorNeedsAuthKind:               {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
 		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
 		"kernel.webhook.declaration_changed": {Kind: "kernel.webhook.declaration_changed", Label: "Deklarasi webhook keluar berubah", Severity: "high", Mail: true},

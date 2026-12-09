@@ -798,6 +798,36 @@ alter table rk_comments enable row level security;
 alter table rk_comments force row level security;
 drop policy if exists rk_org on rk_comments;
 create policy rk_org on rk_comments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- assignments on records (contract 0113): one row per assignee, keyed by the record's current name like rk_comments (a
+-- submit moves them, a record delete removes them). assignee is the rk_users id (not called user_id: a backup would
+-- narrow it to current members); assigned_by and closed_by are actor ids. At most one open assignment per person and
+-- record. RLS like the model tables.
+create table if not exists rk_assignments (
+  id           text primary key,              -- asg_<random>
+  org_id       text not null,
+  model        text not null,
+  record       text not null,
+  assignee     bigint not null,
+  assigned_by  text not null,
+  by_kind      text not null default 'user',  -- user | assistant
+  due_on       date,
+  note         text not null default '',
+  state        text not null default 'open',  -- open | done | cancelled
+  created_at   timestamptz not null default now(),
+  closed_at    timestamptz,
+  closed_by    text not null default '',
+  overdue_told boolean not null default false, -- the overdue notice for the current due_on went out (0113 §5)
+  seq          bigserial
+);
+create unique index if not exists rk_assignments_open_uq on rk_assignments (org_id, model, record, assignee) where state = 'open';
+create index if not exists rk_assignments_mine_idx on rk_assignments (org_id, assignee, state, due_on);
+create index if not exists rk_assignments_record_idx on rk_assignments (org_id, model, record, seq desc);
+create index if not exists rk_assignments_by_idx on rk_assignments (org_id, assigned_by, created_at desc);
+create index if not exists rk_assignments_overdue_idx on rk_assignments (due_on) where state = 'open' and not overdue_told;
+alter table rk_assignments enable row level security;
+alter table rk_assignments force row level security;
+drop policy if exists rk_org on rk_assignments;
+create policy rk_org on rk_assignments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 
 -- the record timeline (contract 0105): every source is read as one ordered index scan of a record incarnation (rid,
 -- r_<model>._rid), newest first. Approvals, attachments and notices get the uid on insert; rows from before it are

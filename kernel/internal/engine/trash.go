@@ -27,6 +27,7 @@ import (
 var deleteSteps = []func(o *op, m *meta.Model, cur store.Record) error{
 	(*op).binRecord,
 	(*op).deleteComments,
+	(*op).deleteAssignments,
 	(*op).stampDeletedRID,
 }
 

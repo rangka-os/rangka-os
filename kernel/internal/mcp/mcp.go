@@ -280,7 +280,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -332,12 +332,22 @@ func tools() []any {
 		map[string]any{"name": "rangka_changeset_status", "title": "Change set status", "description": "The change set with its status and history.", "inputSchema": obj(map[string]any{"id": strp("change set id")}, "id"), "annotations": ro},
 		map[string]any{"name": "rangka_approvals_list", "title": "List approvals", "description": "Document approval requests of this organisation, newest first, each with can_decide for the caller. Filter by state (pending, approved, rejected, void), model and record name.",
 			"inputSchema": obj(map[string]any{"state": map[string]any{"enum": []string{"pending", "approved", "rejected", "void"}}, "model": strp("model name"), "name": strp("record name")}), "annotations": ro},
-		map[string]any{"name": "rangka_notices", "title": "My notices", "description": "The caller's own inbox of kernel notices (contract 0066): newest 50 with kind, severity, title, text, link and read, plus the unread count. Read only. The only tool that raises a notice is rangka_comment_add, when its body mentions a member (contract 0103).",
+		map[string]any{"name": "rangka_notices", "title": "My notices", "description": "The caller's own inbox of kernel notices (contract 0066): newest 50 with kind, severity, title, text, link and read, plus the unread count. Read only. The tools that raise a notice are rangka_comment_add, when its body mentions a member (contract 0103), and rangka_assign, which tells each new assignee (contract 0113).",
 			"inputSchema": obj(map[string]any{"unread": map[string]any{"type": "boolean", "description": "only unread notices"}}), "annotations": ro},
 		map[string]any{"name": "rangka_comments", "title": "Comments on a record", "description": "The record's newest 50 comments (contract 0103), newest first, each with author {id, name, kind}, body (markdown subset; mentions as @[Name](user:<id>)), edited, deleted, can_edit and can_delete; next is the id to pass as before for older ones. Needs read permission on the record.",
 			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "before": strp("comment id: list comments older than it")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_comment_add", "title": "Add a comment", "description": "Add a comment to a record the caller may read (contract 0103). body: up to 4000 characters of **bold**, *italic*, `code`, [text](https://…), - lists. Mention a member with @[Name](user:<id>) (ids from rangka_comments mentions or the people the user names); a member who cannot read the record is refused, and each mentioned member gets an in-app notice. Comments the embedded assistant adds show as the assistant's; their mentions are inbox only (no e-mail), carry no links in the excerpt, and are limited to 5 an hour per organisation, so mention people only when the user asks for it.",
 			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "body": strp("the comment")}, "model", "name", "body"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
+		map[string]any{"name": "rangka_tasks", "title": "My tasks", "description": "Tugas saya (contract 0113): the caller's own assignments, newest 50 of state open (overdue first, then by due date) or closed, each with model, record, title, assignee, assigned_by, due_on, overdue, note, state, can_done, can_cancel and can_edit, plus the counts open and overdue. Read only.",
+			"inputSchema": obj(map[string]any{"state": map[string]any{"enum": []string{"open", "closed"}}}), "annotations": ro},
+		map[string]any{"name": "rangka_assign", "title": "Assign a record", "description": "Hand a record the caller may read to members who may read it (contract 0113): assignees are 1 to 10 member ids (from rangka_comments mentions or the people the user names), due_on an optional YYYY-MM-DD not before today, note up to 500 characters of plain text. One open assignment per person and record; someone who already has one gets it back unchanged. Each new assignee gets an in-app notice. Assignments the embedded assistant makes show as the assistant's, are inbox only and are limited to 5 an hour per organisation, so assign only when the user asks for it.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"),
+				"assignees": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "member user ids"},
+				"due_on":    strp("due date, YYYY-MM-DD"), "note": strp("what to do, plain text")}, "model", "name", "assignees"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
+		map[string]any{"name": "rangka_task_done", "title": "Mark a task done", "description": "Mark an open assignment done (contract 0113): the assignee, the person who assigned it or the owner may. id is the assignment id (asg_…) from rangka_tasks.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "id": strp("assignment id")}, "model", "name", "id"),
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
 		map[string]any{"name": "rangka_catalogue", "title": "Catalogue", "description": "Every app, module and connector this site can use, with state (installed, available, not_in_plan); per app the installed modules it shares and the modules it adds. Read it before naming an app (contract 0035).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_packages", "title": "App packages", "description": "Installed and detached app packages (version, source, signing key, cache check, rows kept), the updates the index offers (major when the config range must move) and the index line (GET /api/v1/packages, contract 0004). Read only: no tool plans, refreshes or purges packages; the owner does that in the Console.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -537,6 +547,21 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return e.ListComments(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), 50, sarg(args, "before"))
 	case "rangka_comment_add":
 		return e.AddComment(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "body"), engine.CommentOpts{Assistant: c.Change.Assistant})
+	case "rangka_tasks":
+		return e.MyTasks(ctx, c.Actor, sarg(args, "state"), 50, 0)
+	case "rangka_assign":
+		in := engine.AssignInput{DueOn: sarg(args, "due_on"), Note: sarg(args, "note")}
+		list, _ := args["assignees"].([]any)
+		for _, v := range list {
+			n, ok := v.(float64)
+			if !ok || n != float64(int64(n)) {
+				return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "assignees must be member ids (integers)"}
+			}
+			in.Assignees = append(in.Assignees, int64(n))
+		}
+		return e.Assign(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), in, engine.AssignOpts{Assistant: c.Change.Assistant})
+	case "rangka_task_done":
+		return e.CloseAssignment(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "id"), true)
 	case "rangka_transitions":
 		list, err := e.Transitions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
 		if err != nil {

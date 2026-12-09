@@ -845,7 +845,8 @@ func (s *Server) expireSandboxes(ctx context.Context) {
 }
 
 // noticeChores audits the notices the per-minute cap dropped (once per minute, contract 0066 §3), prunes the
-// inbox past 90 days (§4.1) and sweeps expired OAuth consent states (contract 0090 §4). rangka serve runs it every minute; request-only kernels in tick.
+// inbox past 90 days (§4.1), tells assignees of passed due dates (contract 0113 §5) and sweeps expired OAuth consent
+// states (contract 0090 §4). rangka serve runs it every minute; request-only kernels in tick.
 func (s *Server) noticeChores(ctx context.Context) {
 	ctx = pg.WithOrg(ctx, "")
 	now := s.Engine.Now()
@@ -854,6 +855,12 @@ func (s *Server) noticeChores(ctx context.Context) {
 	}
 	if err := store.PruneNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: prune: %v", err)
+	}
+	// assignments past their due date tell their assignee once (contract 0113 §5)
+	if n, err := s.Engine.OverdueAssignments(ctx); err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("assignments: overdue notices: %v", err)
+	} else if n > 0 {
+		s.Cfg.Logf("assignments: %d overdue", n)
 	}
 	// paired devices silent while a shift was open or events waited (contract 0058 §11)
 	if n, err := store.RaiseOfflineDevices(ctx, s.DB, now); err != nil && ctx.Err() == nil {

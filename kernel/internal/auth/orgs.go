@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -96,6 +97,10 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	}
 	// and their personal saved views: a later member with the same address must not find them (contract 0102 §2)
 	if err := store.DeleteMemberViews(ctx, q, org, userID); err != nil {
+		return err
+	}
+	// their open assignments there are cancelled: nobody is left waiting on a person who is gone (contract 0113 §6)
+	if err := store.CancelMemberAssignments(ctx, q, org, userID, time.Now()); err != nil {
 		return err
 	}
 	// and so does their inbox there (contract 0066 §4.1)

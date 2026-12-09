@@ -33,7 +33,7 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
-	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q")}, false)
+	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to")}, false)
 	if !ok {
 		return
 	}
@@ -50,7 +50,8 @@ func listOptsOf(r *http.Request) engine.ListOpts {
 	q := r.URL.Query()
 	return engine.ListOpts{
 		Filter: q.Get("filter"), Sort: q.Get("sort"), Limit: intParam(r, "limit", 50), Offset: intParam(r, "offset", 0), Q: q.Get("q"),
-		Children: q.Get("children") == "1" || q.Get("children") == "true",
+		Children:   q.Get("children") == "1" || q.Get("children") == "true",
+		AssignedTo: q.Get("assigned_to"), // contract 0113 §7
 	}
 }
 

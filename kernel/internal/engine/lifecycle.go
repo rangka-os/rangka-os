@@ -1071,6 +1071,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6
 			return nil, err
 		}
+		if err := store.RenameRecordAssignments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0113 §6
+			return nil, err
+		}
 		held, err := o.heldReferrers(m.Name, name, newName)
 		if err != nil {
 			return nil, err

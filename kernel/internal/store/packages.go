@@ -218,12 +218,12 @@ func checkStepRegistry(reg *meta.Registry, unit string, s meta.DataStep) error {
 }
 
 // modelKeyed are the kernel tables whose rows name a model in their model column (attachments, approvals, portal
-// links, record history, Sampah entries, comments, saved views and their role defaults): rename_model moves those rows
+// links, record history, Sampah entries, comments, assignments, saved views and their role defaults): rename_model moves those rows
 // with the table, and a purge deletes them. Other kernel rows that mention a model keep the old name on purpose:
 // rk_audit (the audit log), rk_idempotency and rk_flow_keys (short-lived dedupe keys of <model>/<name>), rk_notices
 // (links already sent).
 var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links", "rk_record_versions", "rk_deleted_records",
-	"rk_comments", "rk_views", "rk_view_defaults"}
+	"rk_comments", "rk_assignments", "rk_views", "rk_view_defaults"}
 
 // DataStepSQL is the forward and reverse SQL of one step and its risk (medium), compiled against the live schema and
 // the desired tables (Tables of the version being installed). A step whose source is not in the live schema (a fresh

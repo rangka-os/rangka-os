@@ -239,6 +239,8 @@ actions:
 `, nil)
 	res := run(t, dir, TestOptions{})
 	wantFailures(t, res,
+		// the validator also refuses verify.equals naming no auth field (contract 0086 §7)
+		`validate: connector.rk:17:39 verify_field triggers/0/verify/equals: verify.equals "auth.nope" is not an auth field`,
 		"action get_item: input.ghost is not declared",
 		"trigger paid: verify reads auth.nope, not declared",
 		"trigger paid: no fixture",

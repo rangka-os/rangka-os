@@ -67,10 +67,8 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
 - **Every statement is bounded.** Choosing the orgs (the org list and the probe for old entries) ends at the run's
   deadline too: a lock on `rk_audit` (an `ACCESS EXCLUSIVE` lock only comes from DDL) ends the run at its budget with
   an error naming the step, and nothing is deleted. Reading the resume point (below) gets at most 2 s; past that the
-  run starts from the first org. The `audit.purged` entries are written after the last batch, all within 2 s; an entry
-  that cannot be written fails the job with an error naming the org (its rows are gone, the count is in the job's
-  result). A run therefore takes at most its budget, plus 2 s for the resume point before it and 2 s for the entries
-  after it.
+  run starts from the first org. The `audit.purged` entry (§5) is written inside each batch's transaction, under the
+  same timeouts. A run therefore takes at most its budget, plus 2 s for the resume point before it.
 - **Turns.** The orgs take turns, one statement each per round, so a large backlog in one org never holds back the
   others within a run.
 - **Resume.** A run that stops at its bound names the last org it reached (`resume_after` in the job's result). The
@@ -78,8 +76,9 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
   failing org, are reached within a bounded number of runs even when every run stops at its bound.
   - The order is byte order of the org ids (`collate "C"`), whatever collation the database uses: org ids may hold
     `-`, `_` and digits, which a linguistic collation (ICU, glibc `en_US`) sorts differently.
-  - The resume point comes from the last *completed* `audit_purge` job. Failed, cancelled and killed runs never move
-    it; the next run uses the one before them.
+  - The resume point comes from the last *completed* `audit_purge` job. Every run that ends completes (below); a
+    run that stopped on an error keeps the resume point it started with, or names the last org it reached. Cancelled
+    and killed runs never move it; the next run uses the one before them.
   - A run that is `skipped` (another purge held the lock) completes with no `resume_after`, so the run after it
     starts from the first org. That costs at most one rotation for the orgs late in the order.
   - A run that finished (`more` false) leaves no `resume_after` either: the next run starts from the first org.
@@ -89,17 +88,24 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
   (each statement deletes only old rows and skips locked ones), and the hourly unique key makes it rare.
 - **Errors.** A failed statement for one org (other than the run stopping), a timeout included, is logged with the
   org, named in the job's result under `failed`, and that org waits for the next run; the other orgs go on. An org
-  that fails every run is retried every hour; nothing escalates it beyond the log line.
-- **Stopping.** Each statement commits on its own. A kernel that stops in the middle of a run keeps every statement it
-  committed and leaves no half-deleted batch; the rest waits for the next run.
-- The job's result has totals only: `{"deleted", "batches", "more", "skipped", "failed", "resume_after"}`.
+  that fails every run is retried every hour; nothing escalates it beyond the log line. A run that stops on an error
+  (choosing the orgs timed out, the kernel stopping) still completes: the error goes to the log and to `error` in the
+  job's result, next to the counts of what it deleted before.
+- **Stopping.** Each batch commits on its own, with its trace. A kernel that stops in the middle of a run keeps every
+  batch it committed, each counted in its org's `audit.purged` entry, and leaves no half-deleted batch; the rest waits
+  for the next run.
+- The job's result: `{"deleted", "orgs", "batches", "more", "skipped", "failed", "resume_after"}`, plus `"error"`
+  when the run stopped on one. `orgs` maps each org that lost entries to its count, `failed` each failed org to its
+  error. It is installation-wide and names orgs, which is why no org sees the job (§6).
 
 ### 5. Traces
 
 - **`audit.purged`.** Each org that lost entries in a run gets one entry, actor `system`, in its own log (never an
   installation-wide entry naming other orgs), with `{"deleted": n, "retention_days": d}`, where `d` is the retention
-  the run applied (read once per org at the start of the run). It is written even when the run stopped early. It ages
-  out with the org's own retention like any entry.
+  the run applied (read once per org at the start of the run). The entry is inserted in the transaction of the org's
+  first batch that deletes, and each later batch of the run updates `n` (and the summary) in its own transaction, so a
+  delete never commits without its trace and `n` is always exactly what the run has deleted so far, however the run
+  ends. Its `at` is the time of that first batch. It ages out with the org's own retention like any entry.
 - **`audit.retention_changed`.** Changing `config.audit` (of the site or of an org) is a `high`-risk change set
   (0045): only the owner applies it, and Zafdoz may not propose it (`403 ai_forbidden_path`). Every applied change of
   an effective value is audited as `audit.retention_changed` (who, the scope, old → new, the change set), as

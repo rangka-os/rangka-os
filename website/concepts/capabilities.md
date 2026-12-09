@@ -130,11 +130,12 @@ orgs:
   Two runs can still take turns between statements, which is harmless.
 - An org whose statement fails is logged and named in the job's result (`failed`); it is tried again next hour, and
   the other orgs go on.
-- Each org that lost entries gets one `audit.purged` entry (by `system`) in its own log with the count and the
-  retention applied. The job's own result shows totals only, and it is the operator's: an org's job list and event
-  stream do not show it.
-- A kernel that stops in the middle of a run keeps every statement it committed and leaves no half-deleted batch;
-  the rest waits for the next hour's run.
+- Each org that lost entries gets one `audit.purged` entry (by `system`) per run in its own log with the count and
+  the retention applied. The entry is written in the same transaction as the delete and kept up to date by each later
+  batch, so no entry is ever deleted without its trace. The job's own result has the count per org and the errors,
+  and it is the operator's: an org's job list and event stream do not show it.
+- A kernel that stops in the middle of a run keeps every batch it committed, each counted in its org's entry, and
+  leaves no half-deleted batch; the rest waits for the next hour's run.
 - A paused scheduler (`rangka scheduler pause`, contract 0070) deletes nothing; the next hour after it resumes
   catches up.
 - **Upgrading:** an installation without `audit.retention_days` keeps 365 days, so the first hour after upgrading to a

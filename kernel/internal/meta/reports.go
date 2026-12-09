@@ -271,6 +271,10 @@ func (v *validator) pivotReport(x *ReportDef, all map[string]vis) {
 		v.rep.extra("error", p, "model", "report_child_model", fmt.Sprintf(`%s is a child model: its rows are read through their parent; report on the parent or write a query report`, model))
 		return
 	}
+	if mv.m.Raw["single"] == true {
+		v.rep.extra("error", p, "model", "report_single_model", fmt.Sprintf(`%s is a single (settings) model: it holds one record, so there is nothing to pivot; read it in a query report (contract 0112)`, model))
+		return
+	}
 	v.parens(p, "filter", raw["filter"])
 	fmap := fieldMap(mv.m)
 	used := map[string]string{}

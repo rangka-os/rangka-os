@@ -2,6 +2,9 @@
 ../site/reports/anak.rk:5:8  error  report_child_model  model  faktur_baris is a child model: its rows are read through their parent; report on the parent or write a query report
 ../site/reports/bentuk.rk:1:1  error  schema  (root)  {'name': 'bentuk', 'label': {'id': 'Bentuk salah'}, 'type': 'pivot', 'model': 'faktur', 'values': ['median:total'], 'query': 'select 1'} should not be valid …
 ../site/reports/bentuk.rk:6:10  error  schema  values/0  'median:total' does not match '^(count|(sum|avg|min|max):[a-z][a-z0-9_]{0,62})$'
+../site/reports/kontak_pivot.rk:6:8  error  report_axis_type  rows/0  "kenalan" is a multilink field: rows and columns group by a select, link, yes/no, number, date or short text (data) field
+../site/reports/kontak_pivot.rk:6:17  error  report_axis_type  rows/1  "kunci" is a password field: rows and columns group by a select, link, yes/no, number, date or short text (data) field
+../site/reports/kontak_pivot.rk:7:11  error  report_axis_type  columns/0  "bagian" is a heading field: rows and columns group by a select, link, yes/no, number, date or short text (data) field
 ../site/reports/lintas.rk:6:8  error  report_query  query  the statement is not allowed: the name r_faktur is a model's table: name the model itself: a report reads only the models it lists (contract 0120 §3)
 ../site/reports/parameter.rk:5:32  error  unknown_model  models/2  "barang" is not a model
 ../site/reports/parameter.rk:7:39  error  report_param_default  params/0/default  default of "dari" is not a date (YYYY-MM-DD, today, month_start or year_start)
@@ -22,6 +25,7 @@
 ../site/reports/parameter.rk:21:33  error  unknown_model  columns/4/to  "nihil" is not a model
 ../site/reports/salah_nama.rk:2:7  error  name_mismatch  name  report name "nama_lain" must match the file name "salah_nama"
 ../site/reports/salah_nama.rk:5:8  error  unknown_model  model  "fakturr" is not a model; did you mean "faktur"?
+../site/reports/setelan_pivot.rk:5:8  error  report_single_model  model  setelan is a single (settings) model: it holds one record, so there is nothing to pivot; read it in a query report (contract 0112)
 ../site/reports/sumbu.rk:7:7  error  schema  rows  ['kota', 'catatan', 'label_harga', 'pelanggan:month'] is too long
 ../site/reports/sumbu.rk:6:9  error  cel_syntax  filter  unbalanced parentheses in `total > (1`
 ../site/reports/sumbu.rk:7:8  error  unknown_field  rows/0  "kota" is not a field of faktur
@@ -34,4 +38,4 @@
 ../site/reports/tabel_kernel.rk:6:8  error  report_query  query  the statement is not allowed: a schema-qualified name (public.rk_users): a report reads its models by their plain names (contract 0120 §3)
 ../site/reports/ubah_data.rk:6:8  error  report_query  query  the statement is not allowed: the word DELETE is not allowed (writes, locks, INTO and session changes): quote a column with that name (contract 0120 §3)
 
-31 error(s), 4 warning(s)
+35 error(s), 4 warning(s)

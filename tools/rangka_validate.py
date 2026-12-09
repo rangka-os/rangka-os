@@ -7308,6 +7308,9 @@ def check_pivot_report(rep, allmodels, p, d):
     if isinstance(m, dict) and m.get("is_child") is True:
         rep.add("error", p, "model", "report_child_model", f"{model} is a child model: its rows are read through their parent; report on the parent or write a query report")
         return
+    if isinstance(m, dict) and m.get("single") is True:
+        rep.add("error", p, "model", "report_single_model", f"{model} is a single (settings) model: it holds one record, so there is nothing to pivot; read it in a query report (contract 0112)")
+        return
     parens(rep, p, "filter", d.get("filter"))
     fmap = {}
     for f in _lst(m.get("fields") if isinstance(m, dict) else None):

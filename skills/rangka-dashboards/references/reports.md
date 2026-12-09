@@ -21,12 +21,14 @@ roles: [finance]                # optional: who may open it (the owner always ma
 
 - Any person can also build a pivot on a list ("Pivot" tab) and save it as a view: a pivot report is for a table the
   business should have from day one.
+- Never an axis: a `multilink` (filter by it instead), `password` or `heading`. A tree link groups flat (no roll-up;
+  that is the Kelompok view). A single (settings) model is not pivoted (`report_single_model`).
 - Change-set risk: **low**.
 
 ## Query report: a read-only SELECT over the models it lists
 
 For tables that join models (aging, margin per item). The statement reads each listed model under its own name; the
-kernel runs it read-only as the person who opens it (their organisation, row scope, hidden fields read as null),
+kernel runs it read-only as the person who opens it (their organisation, row scope, hidden fields read as null; a password or multilink field is no column),
 with a 10 s limit and at most 10,000 rows.
 
 ```yaml

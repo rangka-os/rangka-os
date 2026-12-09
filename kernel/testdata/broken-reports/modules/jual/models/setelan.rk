@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a single (settings) model: one record, nothing to pivot (contract 0120 x 0112)
+name: setelan
+label: {id: Setelan}
+single: true
+fields:
+  - {name: target, type: currency, label: {id: Target}}

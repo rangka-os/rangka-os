@@ -259,6 +259,22 @@ rows under read, so a conditional export grant cannot export it.
    open is simply not listed, and the validators check each file on its own.
 9. **Limits:** 3 row axes, 2 column axes, 6 values, 500 × 60 keys, 20 parameters, 20 models, 10,000 rows, 10 s per
    statement, 16 KB of SQL.
+10. **Beside field types (0111), trees and single models (0112) and multilinks (0115)** (settled when the branches
+    met):
+    - **A multilink is never a pivot axis or value** (400 in the pivot, `report_axis_type` in the validators, refused
+      in a saved pivot view). Exploding a row once per linked name would make the totals stop adding up to the list's
+      count, and a row with no name would fall in "(kosong)"; filter by it instead (`tags.has(…)`). In a query report a
+      multilink is not a column of its model's view (its values live in a join table, and `r_` names are refused).
+    - **`password` is never selectable**: not an axis or value, and not even a column of a query report's view (a
+      statement naming it fails with `report_failed`). **`heading`** has no column at all. `richtext` and `markdown`
+      are text columns of the view (not axes).
+    - **A tree link groups flat**: a pivot row per linked record, with no roll-up of a parent's subtree (rows,
+      columns and cells would each need the tree walk). The roll-up is the Kelompok view and
+      `GET /aggregate/{model}?group=<link>&rollup=1` (0112 §4).
+    - **A single model is not pivoted** (400; the validators' `report_single_model`): it holds one record. A query
+      report may list it and reads its one row (a target or a rate beside the data).
+    - **Saved views:** `view_type` `pivot` sits beside `tree`, `calendar` and `gantt`; a pivot view keeps `pivot`, a
+      Gantt view its lane in `group_by`, a tree view nothing more.
 
 ## Consequences
 
@@ -289,6 +305,10 @@ rows under read, so a conditional export grant cannot export it.
   a write inside the statement refused by the read-only transaction, another organisation's rows never returned (also
   through a plain role with row-level security), the timeout.
 - Views: a pivot view's checks, dropping hidden axes for a viewer, applying it.
+- With other contracts (`internal/server/reports_glue_test.go`): multilink, password and heading axes refused, a
+  single model's pivot refused, a pivot by a tree link flat, a query report reading a single model and a richtext, a
+  statement naming a password or a multilink failing, pivot and tree views on one tree model; validators:
+  `kontak_pivot` and `setelan_pivot` in `testdata/broken-reports`.
 - REST: every route with its permissions, exports (CSV, XLSX, HTML; PDF when Chromium is present), meta `reports`.
 - Change sets: layers and risk of `reports/` paths.
 - Web: node tests for the pivot and report helpers; Playwright: build a pivot from a list, save it as a view, run the

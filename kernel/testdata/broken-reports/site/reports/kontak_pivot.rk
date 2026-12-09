@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+name: kontak_pivot
+label: {id: Kontak}
+type: pivot
+model: kontak
+rows: [kenalan, kunci]
+columns: [bagian]
+values: [count]

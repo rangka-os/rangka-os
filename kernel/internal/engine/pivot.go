@@ -122,6 +122,9 @@ func (e *Engine) checkPivot(a Actor, m *meta.Model, spec PivotSpec) ([]pivotAxis
 	if m.IsChild {
 		return nil, nil, badRequest(m.Name + " rows are read through their parent document")
 	}
+	if m.Single { // one record per organisation (contract 0112 §5): nothing to group; a query report reads it
+		return nil, nil, badRequest(m.Name + " is a single (settings) model: it holds one record, so there is nothing to pivot")
+	}
 	switch {
 	case len(spec.Rows) > meta.ReportMaxRows:
 		return nil, nil, badRequest(fmt.Sprintf("rows: at most %d", meta.ReportMaxRows))

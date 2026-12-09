@@ -123,3 +123,31 @@ test("a multilink quick filter saves as a has_any row and comes back as the same
   const other = A.viewState({ filter_rows: [{ field: "tags", op: "in", value: ["kopi"] }] }, filters, {});
   assert.deepStrictEqual(JSON.parse(JSON.stringify(other.fval)), {});
 });
+
+test("view types side by side: a Gantt keeps its lane, a pivot its axes, a tree nothing more (0118, 0120, 0112)", () => {
+  const A = load();
+  const base = { filter_rows: [], columns: [], filter: "", sort: "", board: "" };
+  const g = plain(A.viewState({ ...base, view_type: "gantt", group_by: "tim" }, [], {}));
+  assert.strictEqual(g.prefs.view, "gantt");
+  assert.strictEqual(g.prefs.lane, "tim");
+  assert.strictEqual(g.prefs.group, null, "a Gantt's group_by is its lane, not a group");
+  assert.strictEqual(g.prefs.pivot, null);
+  const pv = { rows: ["wilayah"], cols: [], values: ["sum:nilai"] };
+  const p = plain(A.viewState({ ...base, view_type: "pivot", pivot: pv }, [], {}));
+  assert.deepStrictEqual(p.prefs.pivot, pv);
+  assert.strictEqual(p.prefs.lane, undefined);
+  const t = plain(A.viewState({ ...base, view_type: "tree" }, [], {}));
+  assert.strictEqual(t.prefs.view, "tree");
+  assert.strictEqual(t.prefs.pivot, null);
+  // and back: only the pivot body carries pivot, only the Gantt and the group view fill group_by
+  const gb = A.viewBody({ view: "gantt", lane: "tim", columns: [] }, {}, [], null);
+  assert.strictEqual(gb.group_by, "tim");
+  assert.strictEqual(gb.pivot, undefined);
+  const pb = A.viewBody({ view: "pivot", pivot: pv, columns: [] }, {}, [], null);
+  assert.deepStrictEqual(plain(pb.pivot), pv);
+  assert.strictEqual(pb.group_by, "");
+  const tb = A.viewBody({ view: "tree", columns: [] }, {}, [], null);
+  assert.strictEqual(tb.view_type, "tree");
+  assert.strictEqual(tb.group_by, "");
+  assert.strictEqual(tb.pivot, undefined);
+});

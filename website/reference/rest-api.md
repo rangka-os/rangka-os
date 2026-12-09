@@ -392,7 +392,8 @@ data, int, date, …, `status`, `created_at`); a date takes a grain: `posting_da
 
 `cells[i][j]` is `null` where no row falls. At most 500 row keys and 60 column keys (`truncated: true` past them; totals
 still count every row). An axis or value on a field hidden from the caller is 403 `field_hidden`; a bad axis, grain
-or value 400. A saved view with `view_type: pivot` keeps `pivot: {rows, cols, values}` ([saved views](#saved-views));
+or value 400 (a `multilink`, `password` or `heading` is never an axis; a tree link groups flat, without roll-up; a
+single model is not pivoted). A query report's view of a model has no `password` or `multilink` column. A saved view with `view_type: pivot` keeps `pivot: {rows, cols, values}` ([saved views](#saved-views));
 `?view=` applies its filter and, when the request sends none, its axes.
 
 **Reports.** `reports/<name>.rk` files ([report.rk](/reference/schema/report)) are pivots or query reports.

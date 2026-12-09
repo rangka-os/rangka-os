@@ -42,7 +42,7 @@ func TestReportValidatorCodes(t *testing.T) {
 	}
 	var missing []string
 	for _, c := range []string{"schema", "name_mismatch", "duplicate_report", "unknown_model", "unknown_field", "cel_syntax",
-		"report_child_model", "report_axis_type", "report_grain", "report_axis_duplicate", "report_value_type", "report_query",
+		"report_child_model", "report_single_model", "report_axis_type", "report_grain", "report_axis_duplicate", "report_value_type", "report_query",
 		"report_param_duplicate", "report_param_options", "report_param_link", "report_param_default", "report_param_unknown",
 		"report_param_unused", "report_column_duplicate", "report_column_link", "report_column_total"} {
 		if !seen[c] {

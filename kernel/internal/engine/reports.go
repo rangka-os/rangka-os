@@ -306,8 +306,10 @@ func (e *Engine) reportView(a Actor, m *meta.Model, schema string, rs *RowScope,
 		typ := store.ColumnType(f)
 		switch {
 		case typ == "":
-			continue // a table field: its rows are the child model's view
-		case f.IsPassword() || hidden[f.Name]:
+			continue // a table field (its rows are the child model's view) or a multilink (its join table is no view, contract 0115)
+		case f.IsPassword():
+			continue // a password is never read back (contract 0111 §2), not even as a null column a statement could name
+		case hidden[f.Name]:
 			cols = append(cols, col("null::"+typ, f.Name))
 		case store.IsColumn(f):
 			cols = append(cols, col("t."+pg.QuoteIdent(f.Name), f.Name))

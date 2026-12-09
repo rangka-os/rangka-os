@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"regexp"
 	"sort"
 	"strconv"
@@ -397,12 +398,19 @@ func (o *op) commentNotices(m *meta.Model, name string, c *store.Comment, notify
 		mail := true
 		opt.mail = &mail
 	}
+	local := func(l locale.Locale) (string, string) { // contract 0125 §3: the words around the comment, not the comment
+		a := map[string]string{"author": author, "name": name}
+		if c.AuthorKind == "assistant" {
+			return locale.T(l.Language(), "Asisten (atas nama {author}) menyebutmu di {name}", a), text
+		}
+		return locale.T(l.Language(), "{author} menyebutmu di {name}", a), text
+	}
 	grown := append([]int64{}, c.Notified...)
 	for _, mb := range notify {
 		sent, err := o.emit(NoticeEvent{
 			ID: CommentNoticeKind + ":" + c.ID + ":" + itoa(mb.user), Kind: CommentNoticeKind, Severity: "info",
 			To:    NoticeTo{Emails: []string{mb.email}},
-			Title: title, Text: text,
+			Title: title, Text: text, Local: local,
 			Link: "/app/#/r/" + m.Name + "/" + name, Data: map[string]any{"model": m.Name, "name": name, "comment": c.ID},
 		}, opt)
 		if err != nil {

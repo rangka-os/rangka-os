@@ -190,7 +190,8 @@ func (s *Service) NoticeSessionsEnded(ctx context.Context, userID int64, by stri
 	s.Notify(context.WithoutCancel(ctx), Notice{UserID: userID, Kind: "kernel.auth.sessions_ended",
 		ID:    "kernel.auth.sessions_ended:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(s.now().Unix(), 10),
 		Title: "Semua sesimu diakhiri",
-		Text:  "Semua sesimu diakhiri oleh " + by + ". Masuk lagi dengan kata sandimu. Kalau kamu tidak memintanya, hubungi pemilik usaha."})
+		Text:  "Semua sesimu diakhiri oleh " + by + ". Masuk lagi dengan kata sandimu. Kalau kamu tidak memintanya, hubungi pemilik usaha.",
+		Local: fixedNotice("Semua sesimu diakhiri", "Semua sesimu diakhiri oleh {by}. Masuk lagi dengan kata sandimu. Kalau kamu tidak memintanya, hubungi pemilik usaha.", map[string]string{"by": by})})
 }
 
 // OpenSessionCounts answers how many full sessions each account has open now (GET /api/v1/team sessions).

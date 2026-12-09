@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"time"
+
 	"context"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"regexp"
 	"sort"
 	"strings"
@@ -27,9 +30,10 @@ type MessageProblem struct {
 // wholeField is a placeholder that is one field of the record: formatted by the field's type.
 var wholeField = regexp.MustCompile(`^\s*record\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 
-// messageEnv is the CEL environment of a message's placeholders: record, plus the globals (org, tax).
-func (e *Engine) messageEnv(reg *meta.Registry, a Actor, rec map[string]any) *cel.Env {
-	return &cel.Env{Today: e.Today, Now: e.Now, Loc: e.Location(), Apps: reg.IsInstalled, Vars: func(n string) (any, bool) {
+// messageEnv is the CEL environment of a message's placeholders: record, plus the globals (org, tax). loc is the
+// reader's time zone (contract 0125 §3): clock() reads it; today() stays the business's day.
+func (e *Engine) messageEnv(reg *meta.Registry, a Actor, rec map[string]any, loc *time.Location) *cel.Env {
+	return &cel.Env{Today: e.Today, Now: e.Now, Loc: loc, Apps: reg.IsInstalled, Vars: func(n string) (any, bool) {
 		if n == "record" {
 			return rec, true
 		}
@@ -40,10 +44,11 @@ func (e *Engine) messageEnv(reg *meta.Registry, a Actor, rec map[string]any) *ce
 	}}
 }
 
-// formatField renders a field's value for a message: rupiah for currency and money, an Indonesian long date, Ya/Tidak,
-// an option's label, a richtext value as plain text, nothing for a password or a heading (contract 0111); anything
+// formatField renders a field's value for a message in locale l (contract 0125 §3): rupiah for currency and money (the
+// same notation in every language), a long date in l's language, a datetime in l's zone, Ya/Tidak (Yes/No), an option's
+// label in l's language, a richtext value as plain text, nothing for a password or a heading (contract 0111); anything
 // else (a time as HH:MM) as notice texts are.
-func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
+func formatField(reg *meta.Registry, l locale.Locale, m *meta.Model, fd *meta.Field, rec map[string]any) string {
 	v := rec[fd.Name]
 	if v == nil {
 		return ""
@@ -64,20 +69,29 @@ func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
 			return s
 		}
 	case "date":
-		if s := docprint.Date(v, "long"); s != "" {
-			return s
+		if l.Language() == locale.ID {
+			if s := docprint.Date(v, "long"); s != "" {
+				return s
+			}
+		} else if t, ok := locale.ParseInstant(v); ok {
+			return locale.Date(l.Language(), t, true)
+		} else if s := str(v); len(s) >= 10 {
+			if t, err := time.Parse("2006-01-02", s[:10]); err == nil {
+				return locale.Date(l.Language(), t, true)
+			}
+		}
+	case "datetime":
+		if t, ok := locale.ParseInstant(v); ok {
+			return locale.DateTime(l.Language(), t, l.Zone())
 		}
 	case "check":
 		if b, ok := v.(bool); ok {
-			if b {
-				return "Ya"
-			}
-			return "Tidak"
+			return locale.YesNo(l.Language(), b)
 		}
 	case "select":
 		for _, o := range fd.Options {
 			if o.Value == str(v) {
-				if t := o.Label.Text(); t != "" {
+				if t := reg.In(l.Language(), o.Label); t != "" {
 					return t
 				}
 			}
@@ -88,8 +102,8 @@ func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
 
 // renderMessageText replaces the {expr} parts of tmpl, reading the record as record (m is its model, nil when
 // unknown). A part that fails stays as written and is reported.
-func (e *Engine) renderMessageText(reg *meta.Registry, a Actor, m *meta.Model, tmpl, part string, rec map[string]any) (string, []MessageProblem) {
-	env := e.messageEnv(reg, a, rec)
+func (e *Engine) renderMessageText(reg *meta.Registry, l locale.Locale, a Actor, m *meta.Model, tmpl, part string, rec map[string]any) (string, []MessageProblem) {
+	env := e.messageEnv(reg, a, rec, l.Zone())
 	var sb strings.Builder
 	var probs []MessageProblem
 	for {
@@ -106,7 +120,7 @@ func (e *Engine) renderMessageText(reg *meta.Registry, a Actor, m *meta.Model, t
 		sb.WriteString(tmpl[:i])
 		expr := tmpl[i+1 : i+j]
 		if mt := wholeField.FindStringSubmatch(expr); mt != nil && m != nil && m.Field(mt[1]) != nil {
-			sb.WriteString(formatField(m, m.Field(mt[1]), rec))
+			sb.WriteString(formatField(reg, l, m, m.Field(mt[1]), rec))
 		} else if v, err := cel.Eval(expr, env); err != nil {
 			sb.WriteString(tmpl[i : i+j+1])
 			probs = append(probs, MessageProblem{Part: part, Expr: expr, Error: err.Error()})
@@ -124,9 +138,15 @@ type RenderedMessage struct {
 	Problems      []MessageProblem
 }
 
-// RenderMessage renders msg's subject and body (the company overlay's words when it has some, §7) with rec. subject and
-// body, when not nil, replace the texts (a preview of unsaved words).
+// RenderMessage renders msg's subject and body (the company overlay's words when it has some, §7) with rec, in the
+// business's language and time zone. subject and body, when not nil, replace the texts (a preview of unsaved words).
 func (e *Engine) RenderMessage(reg *meta.Registry, a Actor, msg *meta.Message, rec map[string]any, subject, body meta.Label) RenderedMessage {
+	return e.RenderMessageIn(reg, e.BusinessLocale(), a, msg, rec, subject, body)
+}
+
+// RenderMessageIn is RenderMessage in locale l (contract 0125 §3): the texts' l language (their en:, else a
+// translation file, else Indonesian), whole-field placeholders formatted for l.
+func (e *Engine) RenderMessageIn(reg *meta.Registry, l locale.Locale, a Actor, msg *meta.Message, rec map[string]any, subject, body meta.Label) RenderedMessage {
 	s, b, _ := reg.MessageTexts(msg)
 	if subject != nil {
 		s = subject
@@ -140,9 +160,9 @@ func (e *Engine) RenderMessage(reg *meta.Registry, a Actor, msg *meta.Message, r
 	}
 	var out RenderedMessage
 	var p []MessageProblem
-	out.Subject, p = e.renderMessageText(reg, a, m, s.Text(), "subject", rec)
+	out.Subject, p = e.renderMessageText(reg, l, a, m, reg.In(l.Language(), s), "subject", rec)
 	out.Problems = append(out.Problems, p...)
-	out.Body, p = e.renderMessageText(reg, a, m, b.Text(), "body", rec)
+	out.Body, p = e.renderMessageText(reg, l, a, m, reg.In(l.Language(), b), "body", rec)
 	out.Problems = append(out.Problems, p...)
 	return out
 }
@@ -211,6 +231,8 @@ type MessagePreviewInput struct {
 	Record  string
 	Subject meta.Label
 	Body    meta.Label
+	// Language renders the preview in that language (contract 0125 §3); "" is the business's
+	Language string
 }
 
 // MessagePreview is its answer.
@@ -223,6 +245,7 @@ type MessagePreview struct {
 	Subject  string           `json:"subject"`
 	Body     string           `json:"body"`
 	Problems []MessageProblem `json:"problems"`
+	Language string           `json:"language"`
 }
 
 // maxPreviewText bounds a preview's subject and body overrides (§9).
@@ -270,9 +293,13 @@ func (e *Engine) PreviewMessage(ctx context.Context, a Actor, name string, in Me
 			rec, sample = sampleRecord(m, e.Today()), true
 		}
 	}
-	out := e.RenderMessage(reg, a, msg, rec, in.Subject, in.Body)
+	l := e.BusinessLocale()
+	if lang := locale.Lang(in.Language); lang != "" {
+		l.Lang = lang
+	}
+	out := e.RenderMessageIn(reg, l, a, msg, rec, in.Subject, in.Body)
 	p := &MessagePreview{Message: msg.Name, Channel: msg.Channel, Model: m.Name, Sample: sample, Subject: out.Subject, Body: out.Body,
-		Problems: out.Problems}
+		Problems: out.Problems, Language: l.Language()}
 	if p.Problems == nil {
 		p.Problems = []MessageProblem{}
 	}

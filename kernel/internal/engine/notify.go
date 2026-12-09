@@ -22,7 +22,7 @@ const NotifyEmailJob = "notify_email"
 // mail: members of the organisation only (contract 0066 §1.3, §2: never an address outside it), found by role
 // (notify: owner), by e-mail address, or by their user record (a variable holding the record). Targets that match no
 // member are counted in Dropped. Without the smtp driver, or without a queue, n is left on the log driver.
-func (r *flowRun) notifyEmail(n *Notification, attach map[string]any) error {
+func (r *flowRun) notifyEmail(n *Notification, attach map[string]any, texts *localTexts) error {
 	n.Driver = "log"
 	if r.e.Queue == nil {
 		return nil
@@ -36,15 +36,25 @@ func (r *flowRun) notifyEmail(n *Notification, attach map[string]any) error {
 		return err
 	}
 	n.Driver, n.Dropped = "smtp", dropped
-	subject := n.Subject // a message's subject (contract 0116 §6), else the flow's label
-	if subject == "" {
-		subject = r.f.Label.Text()
+	// each member's mail in their language and zone (contract 0125 §3)
+	locs, err := store.UserLocalesByEmail(o.ctx, o.tx, addrs)
+	if err != nil {
+		return err
 	}
-	if subject == "" {
-		subject = r.f.Name
-	}
+	biz := r.e.BusinessLocale()
 	for _, to := range addrs {
-		args := map[string]any{"to": to, "subject": subject, "text": n.Text, "flow": r.f.Name, "actor": map[string]any{"id": a.ID}}
+		l := r.e.EffectiveLocale(locs[to])
+		subject, text := n.Subject, n.Text // a message's subject (contract 0116 §6), else the flow's label
+		if texts != nil && l.Key() != biz.Key() {
+			subject, text = texts.get(l)
+		}
+		if subject == "" {
+			subject = r.registry().In(l.Language(), r.f.Label)
+		}
+		if subject == "" {
+			subject = r.f.Name
+		}
+		args := map[string]any{"to": to, "subject": subject, "text": text, "flow": r.f.Name, "actor": map[string]any{"id": a.ID}}
 		if attach != nil {
 			// the PDF is rendered when the job runs, as the flow's actor (who may print the record)
 			args["actor"], args["attach"] = a.JobArgs(), attach

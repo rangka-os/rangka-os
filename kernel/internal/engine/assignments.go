@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"strconv"
 	"strings"
 	"time"
@@ -339,9 +340,18 @@ func (o *op) assignRate(adding int, assistant bool) error {
 
 // assignNoticeText is the text of a notice: the due date in words and the note, else lead.
 func assignNoticeText(due, note, lead string, noLinks bool) string {
+	return assignNoticeTextIn(locale.ID, due, note, lead, noLinks)
+}
+
+// assignNoticeTextIn is assignNoticeText in a language (contract 0125 §3): lead translated, the date in that language.
+func assignNoticeTextIn(lang, due, note, lead string, noLinks bool) string {
 	var parts []string
 	if due != "" {
-		parts = append(parts, lead+" "+AssignDueText(due)+".")
+		d := due
+		if t, err := time.Parse("2006-01-02", due); err == nil {
+			d = locale.Date(lang, t, false)
+		}
+		parts = append(parts, locale.T(lang, lead, nil)+" "+d+".")
 	}
 	if note != "" {
 		parts = append(parts, note)
@@ -367,9 +377,21 @@ func (o *op) assignedNotice(m *meta.Model, name string, r *store.Assignment, to 
 	if text == "" {
 		text = "Buka " + name + " untuk melihat tugasnya."
 	}
+	local := func(l locale.Locale) (string, string) {
+		lang, a := l.Language(), map[string]string{"by": by, "name": name}
+		t := locale.T(lang, "{by} menugaskanmu di {name}", a)
+		if r.ByKind == "assistant" {
+			t = locale.T(lang, "Asisten (atas nama {by}) menugaskanmu di {name}", a)
+		}
+		x := assignNoticeTextIn(lang, r.DueOn, r.Note, "Tenggat", r.ByKind == "assistant")
+		if x == "" {
+			x = locale.T(lang, "Buka {name} untuk melihat tugasnya.", a)
+		}
+		return t, x
+	}
 	return o.notice(NoticeEvent{
 		ID: AssignedNoticeKind + ":" + r.ID, Kind: AssignedNoticeKind, Severity: "info",
-		To: NoticeTo{Emails: []string{to.email}}, Title: title, Text: text,
+		To: NoticeTo{Emails: []string{to.email}}, Title: title, Text: text, Local: local,
 		Link: "/app/#/r/" + m.Name + "/" + name, Data: map[string]any{"model": m.Name, "name": name, "assignment": r.ID},
 	}, opt)
 }
@@ -800,6 +822,10 @@ func (e *Engine) OverdueAssignments(ctx context.Context) (int, error) {
 						ID: OverdueNoticeKind + ":" + r.ID + ":" + r.DueOn, Kind: OverdueNoticeKind, Severity: "warn",
 						To: NoticeTo{Emails: []string{mb.email}}, Title: "Tugas di " + r.Record + " lewat tenggat",
 						Text: assignNoticeText(r.DueOn, r.Note, "Tenggatnya", r.ByKind == "assistant"),
+						Local: func(l locale.Locale) (string, string) {
+							return locale.T(l.Language(), "Tugas di {record} lewat tenggat", map[string]string{"record": r.Record}),
+								assignNoticeTextIn(l.Language(), r.DueOn, r.Note, "Tenggatnya", r.ByKind == "assistant")
+						},
 						Link: "/app/#/r/" + m.Name + "/" + r.Record, Data: map[string]any{"model": m.Name, "name": r.Record, "assignment": r.ID},
 					}, noticeOpts{record: &noticeRecord{model: m.Name, name: r.Record}, noMail: r.ByKind == "assistant"}); err != nil {
 						return err

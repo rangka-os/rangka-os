@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"net/http"
 	"strconv"
 	"strings"
@@ -837,22 +838,46 @@ func (s *Service) noticeEnabled(ctx context.Context, userID int64, email, ip str
 	if s.Notify == nil {
 		return
 	}
-	at := s.now().UTC().Format("2006-01-02 15:04") + " UTC"
+	now := s.now()
+	at := now.UTC().Format("2006-01-02 15:04") + " UTC"
 	where := ""
 	if ip != "" {
 		where = " dari alamat " + ip
 	}
 	id := "kernel.auth.two_factor_enabled:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(s.now().Unix(), 10)
 	ctx = context.WithoutCancel(ctx)
+	// contract 0125 §3: the time in the reader's zone and language
+	args := func(l locale.Locale, name string) map[string]string {
+		a := map[string]string{"at": locale.DateTime(l.Language(), now, l.Zone()), "name": name, "ip": ip}
+		return a
+	}
+	enabled := func(owners bool, name string) func(locale.Locale) (string, string) {
+		return func(l locale.Locale) (string, string) {
+			lang, a := l.Language(), args(l, name)
+			text := "Verifikasi dua langkah untuk akunmu diaktifkan pada {at}. Kalau bukan kamu, hubungi pemilik usaha sekarang."
+			if ip != "" {
+				text = "Verifikasi dua langkah untuk akunmu diaktifkan pada {at} dari alamat {ip}. Kalau bukan kamu, hubungi pemilik usaha sekarang."
+			}
+			title := "Verifikasi dua langkah diaktifkan"
+			if owners {
+				title, text = "Pemilik lain mengaktifkan verifikasi dua langkah", "{name} mengaktifkan verifikasi dua langkah pada {at}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim."
+				if ip != "" {
+					text = "{name} mengaktifkan verifikasi dua langkah pada {at} dari alamat {ip}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim."
+				}
+			}
+			return locale.T(lang, title, a), locale.T(lang, text, a)
+		}
+	}
 	s.Notify(ctx, Notice{UserID: userID, Kind: "kernel.auth.two_factor_enabled", ID: id, Title: "Verifikasi dua langkah diaktifkan",
-		Text: "Verifikasi dua langkah untuk akunmu diaktifkan pada " + at + where + ". Kalau bukan kamu, hubungi pemilik usaha sekarang."})
+		Text:  "Verifikasi dua langkah untuk akunmu diaktifkan pada " + at + where + ". Kalau bukan kamu, hubungi pemilik usaha sekarang.",
+		Local: enabled(false, "")})
 	name := email
 	if res, err := s.DB.Query(ctx, "select full_name from rk_users where id = $1", userID); err == nil && len(res.Rows) > 0 && strings.TrimSpace(res.Rows[0][0].(string)) != "" {
 		name = strings.TrimSpace(res.Rows[0][0].(string))
 	}
 	s.Notify(ctx, Notice{UserID: userID, Owners: true, Kind: "kernel.auth.two_factor_enabled", ID: id + ":owners", Title: "Pemilik lain mengaktifkan verifikasi dua langkah",
 		Text: name + " mengaktifkan verifikasi dua langkah pada " + at + where + ". Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.",
-		Link: "/app/#/pengaturan/tim"})
+		Link: "/app/#/pengaturan/tim", Local: enabled(true, name)})
 }
 
 // MarkSessionTwoFactor records on the full session of cookie that it passed a second step: its person just confirmed
@@ -961,7 +986,8 @@ func (s *Service) NoticeTwoFactorReset(ctx context.Context, userID int64, by str
 	s.Notify(context.WithoutCancel(ctx), Notice{UserID: userID, Kind: "kernel.auth.two_factor_reset",
 		ID:    "kernel.auth.two_factor_reset:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(s.now().Unix(), 10),
 		Title: "Verifikasi dua langkahmu direset",
-		Text:  "Verifikasi dua langkahmu direset oleh " + by + ". Kalau kamu tidak memintanya, hubungi pemilik usaha."})
+		Text:  "Verifikasi dua langkahmu direset oleh " + by + ". Kalau kamu tidak memintanya, hubungi pemilik usaha.",
+		Local: fixedNotice("Verifikasi dua langkahmu direset", "Verifikasi dua langkahmu direset oleh {by}. Kalau kamu tidak memintanya, hubungi pemilik usaha.", map[string]string{"by": by})})
 }
 
 // TwoFactorStatus is what Pengaturan → Keamanan shows (GET /api/v1/me/security).

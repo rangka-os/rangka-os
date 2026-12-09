@@ -57,6 +57,8 @@ Usage:
     (for package authors: build an unsigned .rkpkg, sign it with an ed25519 key file readable only by its owner)
   rangka catalogue [--json] [--apps <dir>] [--site <dir>]
     (apps, modules and connectors with their state for the site; per app what it shares and adds, contract 0035)
+  rangka translations missing [--json] [--strict] [--apps <dir>] [--site <dir>]
+    (the labels of the installed apps and the site that have no English yet, contract 0125)
   rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,...] [--server <url>] [--max 25] [--list] [-o <dir>]
     (drafts a connector.rk from an OpenAPI 3.0/3.1 document, contract 0078; review it, then the owner tests it)
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
@@ -123,6 +125,8 @@ func main() {
 		code = cmdScheduler(os.Args[2:])
 	case "sandbox":
 		code = cmdSandbox(os.Args[2:])
+	case "translations":
+		code = cmdTranslations(os.Args[2:])
 	case "catalogue":
 		code = cmdCatalogue(os.Args[2:])
 	case "install":

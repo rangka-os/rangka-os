@@ -24,6 +24,7 @@ func (s *Server) getMeta(w http.ResponseWriter, r *http.Request, c *caller) {
 	if th, ok := m["theme"].(map[string]any); ok {
 		s.metaTheme(r.Context(), s.Engine.Reg(), th, c.p.User.ID)
 	}
+	s.metaLocale(r.Context(), m, s.Engine.Reg(), c.p.User.ID) // contract 0125 §2, §4
 	writeJSON(w, 200, m)
 }
 

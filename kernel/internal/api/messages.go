@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"net/http"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
@@ -14,7 +15,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, c *caller)
 	writeJSON(w, http.StatusOK, map[string]any{"data": s.Engine.Messages(r.Context(), c.actor)})
 }
 
-// previewMessage is POST /messages/{name}/preview: {record?, subject?, body?} → the message rendered with a sample
+// previewMessage is POST /messages/{name}/preview: {record?, subject?, body?, language?} → the message rendered with a sample
 // record. subject and body are a text or a label ({id, en}); nothing is sent, stored or audited.
 func (s *Server) previewMessage(w http.ResponseWriter, r *http.Request, c *caller) {
 	body, ok := readObject(w, r)
@@ -31,6 +32,13 @@ func (s *Server) previewMessage(w http.ResponseWriter, r *http.Request, c *calle
 				return
 			}
 			in.Record = name
+		case "language": // contract 0125 §3: preview the words a reader of that language gets
+			lang, isStr := v.(string)
+			if v != nil && (!isStr || locale.Lang(lang) == "" || len(lang) > 8) {
+				writeError(w, http.StatusBadRequest, "bad_request", "language harus id atau en")
+				return
+			}
+			in.Language = lang
 		case "subject", "body":
 			l := meta.MessageText(v)
 			if v != nil && l == nil {

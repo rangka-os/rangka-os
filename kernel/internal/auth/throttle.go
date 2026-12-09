@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -362,7 +363,8 @@ func (s *Service) failed(ctx context.Context, res *reservation) {
 			uid := res.Rows[0][0].(int64)
 			s.Notify(ctx, Notice{UserID: uid, Kind: "kernel.auth.locked", ID: "kernel.auth.locked:" + strconv.FormatInt(uid, 10) + ":" + strconv.FormatInt(s.now().Unix()/3600, 10),
 				Title: "Akunmu dikunci sementara",
-				Text:  "Ada beberapa percobaan masuk yang gagal ke akunmu. Kalau itu bukan kamu, ganti kata sandimu dan aktifkan verifikasi dua langkah."})
+				Text:  "Ada beberapa percobaan masuk yang gagal ke akunmu. Kalau itu bukan kamu, ganti kata sandimu dan aktifkan verifikasi dua langkah.",
+				Local: fixedNotice("Akunmu dikunci sementara", "Ada beberapa percobaan masuk yang gagal ke akunmu. Kalau itu bukan kamu, ganti kata sandimu dan aktifkan verifikasi dua langkah.", nil)})
 		}()
 	}
 }
@@ -375,6 +377,15 @@ type Notice struct {
 	Title, Text, Link string
 	// Owners sends it instead to the other owners of every organisation where UserID is an owner.
 	Owners bool
+	// Local writes Title and Text in a reader's language and time zone (contract 0125 §3); nil keeps them for everyone.
+	Local func(locale.Locale) (title, text string)
+}
+
+// fixedNotice is the Local of a notice whose words are kernel strings with {name} arguments (locale.T).
+func fixedNotice(title, text string, args map[string]string) func(locale.Locale) (string, string) {
+	return func(l locale.Locale) (string, string) {
+		return locale.T(l.Language(), title, args), locale.T(l.Language(), text, args)
+	}
 }
 
 // UnlockAccount clears the account key and every pair key of email (owner unlock, rangka user unlock); it reports

@@ -398,10 +398,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 			link = "/app/#/pengaturan/keamanan"
 		}
 		if n.Owners {
-			e.NoticeOwners(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link)
+			e.NoticeOwners(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link, n.Local)
 			return
 		}
-		e.NoticeAccount(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link)
+		e.NoticeAccount(ctx, n.UserID, n.Kind, n.ID, n.Title, n.Text, link, n.Local)
 	}
 	// contract 0100 §3: a code mailed before a first enrolment, when the kernel mails itself (notify.email smtp)
 	s.Auth.MailCode = func(ctx context.Context, to, subject, body string) error {

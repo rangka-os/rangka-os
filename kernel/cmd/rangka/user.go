@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"io"
 	"os"
 	"strings"
@@ -415,7 +416,11 @@ func runUserSecurity(ctx context.Context, pool *pg.Pool, ua *userArgs) error {
 	}
 	engine.New(pool, reg).NoticeAccount(ctx, id, "kernel.auth.two_factor_reset",
 		fmt.Sprintf("kernel.auth.two_factor_reset:%d:%d", id, time.Now().Unix()), "Verifikasi dua langkahmu direset",
-		"Verifikasi dua langkahmu direset oleh operator server. Kalau kamu tidak memintanya, hubungi pemilik usaha.", "/app/#/pengaturan/keamanan")
+		"Verifikasi dua langkahmu direset oleh operator server. Kalau kamu tidak memintanya, hubungi pemilik usaha.", "/app/#/pengaturan/keamanan",
+		func(l locale.Locale) (string, string) { // contract 0125 §3
+			return locale.T(l.Language(), "Verifikasi dua langkahmu direset", nil),
+				locale.T(l.Language(), "Verifikasi dua langkahmu direset oleh operator server. Kalau kamu tidak memintanya, hubungi pemilik usaha.", nil)
+		})
 	fmt.Fprintf(userOut, "notice sent\n")
 	return nil
 }

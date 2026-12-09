@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +47,10 @@ type NoticeEvent struct {
 	Link     string         `json:"link"`
 	Data     map[string]any `json:"data"`
 	At       string         `json:"at"`
+	// Local writes the title and text in a locale (contract 0125 §3): each member reads the notice in their language
+	// and time zone. Nil keeps Title and Text for everyone. When set, Title and Text become the business's version
+	// (the host event's).
+	Local func(locale.Locale) (title, text string) `json:"-"`
 }
 
 // NoticeConfig is how this kernel delivers notices beyond its inbox.
@@ -269,6 +275,11 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	if ev.At == "" {
 		ev.At = e.Now().UTC().Format(time.RFC3339)
 	}
+	var local *localTexts
+	if ev.Local != nil {
+		local = &localTexts{fn: ev.Local}
+		ev.Title, ev.Text = local.get(e.BusinessLocale())
+	}
 	ev.normalize()
 	members, err := o.noticeMembers()
 	if err != nil {
@@ -335,6 +346,16 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 		named[x] = true
 	}
 	at, _ := time.Parse(time.RFC3339, ev.At)
+	var locales map[int64]store.UserLocale
+	if local != nil {
+		ids := make([]int64, 0, len(members))
+		for _, m := range members {
+			ids = append(ids, m.user)
+		}
+		if locales, err = store.UserLocales(o.ctx, o.tx, ids); err != nil {
+			return 0, err
+		}
+	}
 	for _, m := range members {
 		if except[m.email] {
 			continue
@@ -352,7 +373,12 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 				continue
 			}
 		}
-		n := store.Notice{Kind: ev.Kind, Severity: ev.Severity, Title: ev.Title, Text: ev.Text, Link: ev.Link, Data: ev.Data, At: at}
+		mev := ev // the member's own words (contract 0125 §3)
+		if local != nil {
+			mev.Title, mev.Text = local.get(e.EffectiveLocale(locales[m.user]))
+			mev.normalize()
+		}
+		n := store.Notice{Kind: ev.Kind, Severity: ev.Severity, Title: mev.Title, Text: mev.Text, Link: ev.Link, Data: ev.Data, At: at}
 		if recModel != nil && !recModel.IsChild { // the record's incarnation: the timeline lists the notice there (contract 0105 §2)
 			n.RID = str(rec[store.RIDKey])
 		}
@@ -369,11 +395,11 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 			return sent, err
 		}
 		if !opt.noMail {
-			if err := o.noticeMail(ev, m, opt.mail); err != nil {
+			if err := o.noticeMail(mev, m, opt.mail); err != nil {
 				return sent, err
 			}
 		}
-		if err := o.noticePush(ev, m, opt.push); err != nil {
+		if err := o.noticePush(mev, m, opt.push); err != nil {
 			return sent, err
 		}
 	}
@@ -480,6 +506,21 @@ func (o *op) approvalNotices(ap *store.Approval, kind string) error {
 		}
 	}
 	data := map[string]any{"model": ap.Model, "name": ap.Name, "approval": ap.ID}
+	reg := o.registry()
+	// the request's words in a locale (contract 0125 §3): its label in that language, the record name as it is
+	args := func(who string) func(locale.Locale) map[string]string {
+		return func(l locale.Locale) map[string]string {
+			label := reg.In(l.Language(), meta.LabelOf(map[string]any{"id": str(ap.Label["id"]), "en": str(ap.Label["en"])}))
+			if label == "" {
+				label = ap.Policy
+			}
+			w := ap.Name
+			if w == "" {
+				w = label
+			}
+			return map[string]string{"what": w, "label": label, "who": who, "reason": ap.Reason}
+		}
+	}
 	switch {
 	case kind == "approval.requested" && ap.State == "pending":
 		roles := append([]string{}, ap.Approvers...)
@@ -488,13 +529,17 @@ func (o *op) approvalNotices(ap *store.Approval, kind string) error {
 			To:    NoticeTo{Owner: true, Roles: roles},
 			Title: what + " menunggu persetujuanmu", Text: approvalLabel(ap) + " · diajukan oleh " + o.memberName(ap.RequestedBy),
 			Link: "/app/#/approvals", Data: data,
+			Local: kernelNotice("{what} menunggu persetujuanmu", "{label} · diajukan oleh {who}", args(o.memberName(ap.RequestedBy))),
 		}, noticeOpts{record: rec, except: []string{ap.RequestedBy}})
 	case (kind == "approval.approved" || kind == "approval.rejected") && ap.DecidedBy != "" && !strings.EqualFold(ap.DecidedBy, ap.RequestedBy):
+		by := o.memberName(ap.DecidedBy)
 		ev := NoticeEvent{ID: "kernel.approval.decided:" + ap.ID, Kind: "kernel.approval.decided", Severity: "info",
 			To: NoticeTo{Emails: []string{ap.RequestedBy}}, Title: what + " disetujui",
-			Text: approvalLabel(ap) + " · oleh " + o.memberName(ap.DecidedBy), Link: "/app/#/approvals", Data: data}
+			Text: approvalLabel(ap) + " · oleh " + by, Link: "/app/#/approvals", Data: data,
+			Local: kernelNotice("{what} disetujui", "{label} · oleh {who}", args(by))}
 		if kind == "approval.rejected" {
 			ev.Severity, ev.Title = "warn", what+" ditolak: "+ap.Reason
+			ev.Local = kernelNotice("{what} ditolak: {reason}", "{label} · oleh {who}", args(by))
 		}
 		if !isFlowApproval(ap) && ap.Model != "" && ap.Name != "" {
 			ev.Link = "/app/#/r/" + ap.Model + "/" + ap.Name
@@ -536,10 +581,19 @@ func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) 
 		return nil // keys that never worked are not news (§8)
 	}
 	label := connector
+	var clabel meta.Label
 	if c := e.Reg().Connectors[connector]; c != nil {
-		if l := meta.LabelOf(meta.AsMap(c.Data)["label"]).Text(); l != "" {
+		clabel = meta.LabelOf(meta.AsMap(c.Data)["label"])
+		if l := clabel.Text(); l != "" {
 			label = l
 		}
+	}
+	reg := e.Reg()
+	connArgs := func(l locale.Locale) map[string]string {
+		if s := reg.In(l.Language(), clabel); s != "" {
+			return map[string]string{"label": s}
+		}
+		return map[string]string{"label": connector}
 	}
 	err = e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
 		return o.notice(NoticeEvent{
@@ -547,6 +601,7 @@ func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) 
 			To:    NoticeTo{Owner: true},
 			Title: label + " perlu disambung ulang", Text: "Panggilan ke " + label + " ditolak karena kuncinya tidak berlaku lagi.",
 			Link: "/console/#/connectors", Data: map[string]any{"connector": connector},
+			Local: kernelNotice("{label} perlu disambung ulang", "Panggilan ke {label} ditolak karena kuncinya tidak berlaku lagi.", connArgs),
 		}, noticeOpts{})
 	})
 	if err == nil {
@@ -582,7 +637,7 @@ func (m *dayMemo) mark(day, key string) {
 // of the flow. A role target (or owner) tells that role; a target that resolved to field values tells the members
 // those values name (their email or their user record), and other values are dropped and counted (dropped). The
 // step's title, record, outlet and id keys apply to both.
-func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string, push *pushTally) (dropped int, err error) {
+func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string, push *pushTally, texts *localTexts) (dropped int, err error) {
 	reg := r.registry()
 	kind := r.noticeKind()
 	decl := r.noticeDecl(str(st["notice"]))
@@ -621,7 +676,7 @@ func (r *flowRun) flowNotice(st map[string]any, index, target string, values []s
 			}
 		}
 	}
-	severity, title := "info", ""
+	severity := "info"
 	if decl != nil {
 		if NoticeSeverities[str(decl["severity"])] {
 			severity = str(decl["severity"])
@@ -641,26 +696,44 @@ func (r *flowRun) flowNotice(st map[string]any, index, target string, values []s
 			}
 			to.Roles = r.e.rolesThatCan(reg, cands, str(can["model"]), str(can["action"]))
 		}
-		title = meta.LabelOf(decl["label"]).Text()
 	}
 	if !to.Owner && len(to.Roles) == 0 && len(to.Emails) == 0 {
 		return dropped, nil
 	}
-	switch t := st["title"].(type) {
-	case string:
-		title = cel.Interpolate(t, r.env())
-	case map[string]any:
-		title = cel.Interpolate(meta.LabelOf(t).Text(), r.env())
+	// the title in a reader's language (contract 0125 §3): the step's title:, else the message's subject, else the
+	// notice declaration's label, else the flow's label
+	titleIn := func(lang, subject string) string {
+		title := ""
+		if decl != nil {
+			title = reg.In(lang, meta.LabelOf(decl["label"]))
+		}
+		switch t := st["title"].(type) {
+		case string:
+			title = cel.Interpolate(reg.TranslateText(lang, t), r.env())
+		case map[string]any:
+			title = cel.Interpolate(reg.In(lang, meta.LabelOf(t)), r.env())
+		}
+		if st["title"] == nil && subject != "" {
+			title = subject
+		}
+		if strings.TrimSpace(title) == "" {
+			if title = reg.In(lang, r.f.Label); title == "" {
+				title = r.f.Name
+			}
+		}
+		return title
 	}
-	if st["title"] == nil && r.msgSubject != "" {
-		title = r.msgSubject
-	}
-	if strings.TrimSpace(title) == "" {
-		if title = r.f.Label.Text(); title == "" {
-			title = r.f.Name
+	biz := r.e.BusinessLocale()
+	ev := NoticeEvent{Kind: kind, Severity: severity, To: to, Title: titleIn(biz.Language(), r.msgSubject), Text: text}
+	if texts != nil {
+		ev.Local = func(l locale.Locale) (string, string) {
+			if l.Key() == biz.Key() { // the step already rendered the business's words
+				return titleIn(l.Language(), r.msgSubject), text
+			}
+			subject, body := texts.get(l)
+			return titleIn(l.Language(), subject), body
 		}
 	}
-	ev := NoticeEvent{Kind: kind, Severity: severity, To: to, Title: title, Text: text}
 	opt := noticeOpts{mail: channelMail(str(st["channel"])), push: push}
 	if v := str(st["record"]); v != "" { // the record the notice is about: its link and who may read it
 		rec := meta.AsMap(r.vars[v])
@@ -904,6 +977,9 @@ func (e *Engine) NoticeChangesetProposed(ctx context.Context, org string, c Chan
 	if c.Source == "ai" {
 		who = "Raka mengusulkan perubahan"
 	}
+	csArgs := func(l locale.Locale) map[string]string {
+		return map[string]string{"who": locale.T(l.Language(), who, nil), "title": c.Title}
+	}
 	roles := []string{}
 	for _, r := range c.Approvers {
 		if r != "owner" {
@@ -915,7 +991,8 @@ func (e *Engine) NoticeChangesetProposed(ctx context.Context, org string, c Chan
 			ID: "kernel.changeset.proposed:" + c.ID, Kind: "kernel.changeset.proposed", Severity: sev,
 			To:    NoticeTo{Owner: true, Roles: roles},
 			Title: "Perubahan sistem menunggu keputusanmu", Text: who + ": " + c.Title,
-			Link: "/app/#/approvals?tab=sistem", Data: map[string]any{"changeset": c.ID, "risk": c.Risk, "source": c.Source},
+			Local: kernelNotice("Perubahan sistem menunggu keputusanmu", "{who}: {title}", csArgs),
+			Link:  "/app/#/approvals?tab=sistem", Data: map[string]any{"changeset": c.ID, "risk": c.Risk, "source": c.Source},
 		}, noticeOpts{except: []string{c.Author}})
 	})
 	if err != nil {
@@ -955,20 +1032,27 @@ func (e *Engine) NoticeExceptionDigest(ctx context.Context, org string, now time
 			counts[k]++
 		}
 		sort.Strings(order)
-		total, parts, by := 0, []string{}, map[string]any{}
+		total, by := 0, map[string]any{}
 		for _, k := range order {
 			total += counts[k]
-			w := exceptionWords[k]
-			if w == "" {
-				w = "lainnya"
-			}
-			parts = append(parts, fmt.Sprintf("%d %s", counts[k], w))
 			by[k] = counts[k]
 		}
+		digest := func(l locale.Locale) (string, string) {
+			parts := []string{}
+			for _, k := range order {
+				w := exceptionWords[k]
+				if w == "" {
+					w = "lainnya"
+				}
+				parts = append(parts, fmt.Sprintf("%d %s", counts[k], locale.T(l.Language(), w, nil)))
+			}
+			return locale.T(l.Language(), "{n} pengecualian baru", map[string]string{"n": strconv.Itoa(total)}), strings.Join(parts, ", ")
+		}
+		title, text := digest(e.BusinessLocale())
 		if err := o.notice(NoticeEvent{
 			ID: id, Kind: kind, Severity: "warn",
 			To:    NoticeTo{Owner: true, Roles: []string{"head_office"}},
-			Title: fmt.Sprintf("%d pengecualian baru", total), Text: strings.Join(parts, ", "),
+			Title: title, Text: text, Local: digest,
 			Link: "/app/", Data: map[string]any{"count": total, "kinds": by}, At: now.Format(time.RFC3339),
 		}, noticeOpts{}); err != nil {
 			return err
@@ -1000,7 +1084,7 @@ func (e *Engine) ExceptionDigestDue(ctx context.Context, org string, now time.Ti
 
 // NoticeAccount raises a kernel.auth.* notice (contracts 0099 §5, 0100 §7) to one person, in every organisation they
 // belong to, severity high (so it is mailed when the kernel mails). It never fails its caller: errors are logged.
-func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, title, text, link string) {
+func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, title, text, link string, local func(locale.Locale) (string, string)) {
 	res, err := e.DB.Query(pg.WithOrg(ctx, ""), `select m.org_id, u.email from rk_members m join rk_users u on u.id = m.user_id
 		where m.user_id = $1 order by m.org_id`, userID)
 	if err != nil {
@@ -1011,7 +1095,7 @@ func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, titl
 		org, email := str(r[0]), str(r[1])
 		err := e.run(pg.WithOrg(ctx, org), Actor{Org: org, ID: "system", System: true}, func(o *op) error {
 			return o.notice(NoticeEvent{ID: id, Kind: kind, Severity: "high", To: NoticeTo{Emails: []string{email}},
-				Title: title, Text: text, Link: link}, noticeOpts{})
+				Title: title, Text: text, Link: link, Local: local}, noticeOpts{})
 		})
 		if err != nil {
 			e.Log("notice: %s %s: %v", kind, id, err)
@@ -1021,7 +1105,7 @@ func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, titl
 
 // NoticeOwners raises a kernel.auth.* notice to the other owners of every organisation where userID is an owner
 // (contract 0100 §3: an owner turned two-factor on), severity high. It never fails its caller: errors are logged.
-func (e *Engine) NoticeOwners(ctx context.Context, userID int64, kind, id, title, text, link string) {
+func (e *Engine) NoticeOwners(ctx context.Context, userID int64, kind, id, title, text, link string, local func(locale.Locale) (string, string)) {
 	res, err := e.DB.Query(pg.WithOrg(ctx, ""), `select m.org_id, u.email from rk_members m join rk_users u on u.id = m.user_id
 		where m.user_id = $1 and m.role = 'owner' order by m.org_id`, userID)
 	if err != nil {
@@ -1032,7 +1116,7 @@ func (e *Engine) NoticeOwners(ctx context.Context, userID int64, kind, id, title
 		org, email := str(r[0]), str(r[1])
 		err := e.run(pg.WithOrg(ctx, org), Actor{Org: org, ID: "system", System: true}, func(o *op) error {
 			return o.notice(NoticeEvent{ID: id, Kind: kind, Severity: "high", To: NoticeTo{Owner: true},
-				Title: title, Text: text, Link: link}, noticeOpts{except: []string{email}})
+				Title: title, Text: text, Link: link, Local: local}, noticeOpts{except: []string{email}})
 		})
 		if err != nil {
 			e.Log("notice: %s %s: %v", kind, id, err)

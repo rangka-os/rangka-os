@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"net/http"
 	"strconv"
 	"time"
@@ -271,7 +272,11 @@ func (s *Server) pauseForBacklog(ctx context.Context, org, webhook, id, label st
 	}
 	ev := engine.NoticeEvent{ID: "kernel.webhook.disabled:" + webhook + ":backlog:" + s.Engine.Now().UTC().Format("20060102T150405"), Kind: "kernel.webhook.disabled",
 		Severity: "high", To: engine.NoticeTo{Owner: true}, Title: "Webhook " + label + " dijeda", Text: msg, Link: "/console/#/webhooks/" + webhook,
-		Data: map[string]any{"webhook": webhook, "reason": "backlog"}}
+		Data: map[string]any{"webhook": webhook, "reason": "backlog"},
+		Local: func(l locale.Locale) (string, string) { // contract 0125 §3
+			a := map[string]string{"label": label, "n": strconv.Itoa(webhookBacklogCap)}
+			return locale.T(l.Language(), "Webhook {label} dijeda", a), locale.T(l.Language(), "Lebih dari {n} pengiriman menunggu. Webhook dijeda; naikkan batas per menit atau periksa penerima, lalu nyalakan lagi dan kirim ulang yang dilewati.", a)
+		}}
 	if err := s.Engine.KernelNotice(ctx, org, ev); err != nil {
 		s.Cfg.Logf("webhooks: notice for %s: %v", webhook, err)
 	}
@@ -318,7 +323,10 @@ func (s *Server) checkDeclaredWebhooks(ctx context.Context, org string) {
 		}
 		ev := engine.NoticeEvent{ID: "kernel.webhook.declaration_changed:" + id + ":" + mark[:min(len(mark), 16)], Kind: "kernel.webhook.declaration_changed",
 			Severity: "high", To: engine.NoticeTo{Owner: true}, Title: "Webhook " + label + " perlu dikonfirmasi ulang", Text: text,
-			Link: "/console/#/webhooks/" + id, Data: map[string]any{"webhook": id}}
+			Link: "/console/#/webhooks/" + id, Data: map[string]any{"webhook": id},
+			Local: func(l locale.Locale) (string, string) {
+				return locale.T(l.Language(), "Webhook {label} perlu dikonfirmasi ulang", map[string]string{"label": label}), text
+			}}
 		if err := s.Engine.KernelNotice(ctx, o, ev); err != nil {
 			s.Cfg.Logf("webhooks: notice for %s: %v", id, err)
 		}
@@ -366,7 +374,11 @@ func (s *Server) webhookOutcome(ctx context.Context, org, webhook, label, status
 	}
 	ev := engine.NoticeEvent{ID: "kernel.webhook.disabled:" + webhook + ":" + s.Engine.Now().UTC().Format("20060102T150405"), Kind: "kernel.webhook.disabled",
 		Severity: "high", To: engine.NoticeTo{Owner: true}, Title: "Webhook " + label + " dimatikan", Text: msg, Link: "/console/#/webhooks/" + webhook,
-		Data: map[string]any{"webhook": webhook, "failures": n}}
+		Data: map[string]any{"webhook": webhook, "failures": n},
+		Local: func(l locale.Locale) (string, string) {
+			a := map[string]string{"label": label, "n": strconv.Itoa(n)}
+			return locale.T(l.Language(), "Webhook {label} dimatikan", a), locale.T(l.Language(), "{n} pengiriman berturut-turut gagal. Periksa alamat penerima lalu nyalakan lagi.", a)
+		}}
 	if err := s.Engine.KernelNotice(ctx, org, ev); err != nil {
 		s.Cfg.Logf("webhooks: notice for %s: %v", webhook, err) // the disable stands; the audit entry records it
 	}

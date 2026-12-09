@@ -320,8 +320,9 @@ func tools() []any {
 			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
 			"view": strp("saved view id (vw_…)"), "descendants_of": strp("tree models: a record name; keeps the records below it"),
 			"ancestors_of": strp("tree models: a record name; keeps the records above it")}, "model"), "annotations": ro},
-		map[string]any{"name": "rangka_message_preview", "title": "Preview a message", "description": "Render a message file (messages/<name>.rk, contract 0116) with a sample record: the record named, else the newest record of its model the caller can read, else a made-up one (sample: true). subject and body, when given, replace the message's texts for this preview only (text with {record.<field>} placeholders), so a proposed wording can be seen before a change set. Answers subject, body and problems (placeholders that failed). Sends and stores nothing. The installed messages are in rangka_meta messages.",
-			"inputSchema": obj(map[string]any{"name": strp("message name"), "record": strp("record name (optional)"), "subject": strp("subject text to try (optional)"), "body": strp("body text to try (optional)")}, "name"), "annotations": ro},
+		map[string]any{"name": "rangka_message_preview", "title": "Preview a message", "description": "Render a message file (messages/<name>.rk, contract 0116) with a sample record: the record named, else the newest record of its model the caller can read, else a made-up one (sample: true). subject and body, when given, replace the message's texts for this preview only (text with {record.<field>} placeholders), so a proposed wording can be seen before a change set. Answers subject, body, language and problems (placeholders that failed). Sends and stores nothing. The installed messages are in rangka_meta messages.",
+			"inputSchema": obj(map[string]any{"name": strp("message name"), "record": strp("record name (optional)"), "subject": strp("subject text to try (optional)"), "body": strp("body text to try (optional)"),
+				"language": map[string]any{"type": "string", "enum": []string{"id", "en"}, "description": "render in this language (optional; the business's by default, contract 0125)"}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_views", "title": "Saved views", "description": "The saved views of a model the caller sees (contract 0102): their own and the team's, each with filter, filter_rows, columns, sort, group_by, view_type, usable and problems, plus the caller's default view. Apply one with rangka_query view.",
 			"inputSchema": obj(map[string]any{"model": strp("model name")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows. A single (settings) model's record is named after the model (contract 0112).", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
@@ -638,7 +639,8 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_task_done":
 		return e.CloseAssignment(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "id"), true)
 	case "rangka_message_preview":
-		in := engine.MessagePreviewInput{Record: sarg(args, "record"), Subject: meta.MessageText(args["subject"]), Body: meta.MessageText(args["body"])}
+		in := engine.MessagePreviewInput{Record: sarg(args, "record"), Subject: meta.MessageText(args["subject"]), Body: meta.MessageText(args["body"]),
+			Language: sarg(args, "language")}
 		return e.PreviewMessage(ctx, c.Actor, sarg(args, "name"), in)
 	case "rangka_transitions":
 		list, err := e.Transitions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))

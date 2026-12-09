@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"math"
 	"slices"
 	"sort"
@@ -819,23 +820,34 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if ch == "" {
 				ch = "email"
 			}
-			text := ""
-			if msg != nil {
-				text = rendered.Body
-			} else {
+			// the step's subject and text in a locale (contract 0125 §3): members read their language and zone; the
+			// business's version is what WhatsApp, the audit and the log carry
+			texts := &localTexts{fn: func(l locale.Locale) (string, string) {
+				if msg != nil {
+					rm := e.RenderMessageIn(r.registry(), l, a, msg, r.messageRecord(st), nil, nil)
+					return rm.Subject, rm.Body
+				}
 				switch t := st["template"].(type) {
 				case string:
-					text = cel.Interpolate(t, r.env())
+					return "", cel.Interpolate(r.registry().TranslateText(l.Language(), t), r.env())
 				case map[string]any:
-					text = cel.Interpolate(meta.LabelOf(t).Text(), r.env())
+					return "", cel.Interpolate(r.registry().In(l.Language(), meta.LabelOf(t)), r.env())
 				}
+				return "", ""
+			}}
+			var subject, text string
+			if msg != nil { // stepMessage rendered the business's words
+				subject, text = rendered.Subject, rendered.Body
+				texts.memo = map[string][2]string{e.BusinessLocale().Key(): {subject, text}}
+			} else {
+				subject, text = texts.get(e.BusinessLocale())
 			}
 			n := Notification{Channel: ch, To: to, Recipients: r.recipients(to), Text: text, Driver: "log"}
 			if msg != nil {
-				n.Message, n.Subject = msg.Name, rendered.Subject
+				n.Message, n.Subject = msg.Name, subject
 			}
 			if ch == "email" {
-				if err := r.notifyEmail(&n, r.attachment(msg, st)); err != nil {
+				if err := r.notifyEmail(&n, r.attachment(msg, st), texts); err != nil {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
@@ -850,7 +862,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			// the message's subject is the notice's title unless the step has title: (contract 0116 §6)
 			r.msgSubject = n.Subject
-			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text, push) // contract 0066 §1.3
+			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text, push, texts) // contract 0066 §1.3
 			r.msgSubject = ""
 			if err != nil {
 				return fmt.Errorf("step %s notify: %w", i, err)

@@ -530,6 +530,15 @@ create table if not exists rk_user_appearance (
   updated_at timestamptz not null default now()
 );
 
+-- the person's own language and time zone (contract 0125 §2): null = follow the business (config.locale,
+-- config.timezone). Per person, not per organisation, like rk_user_appearance.
+create table if not exists rk_user_locale (
+  user_id    bigint primary key references rk_users(id) on delete cascade,
+  language   text check (language in ('id', 'en')),
+  timezone   text check (length(timezone) <= 64),
+  updated_at timestamptz not null default now()
+);
+
 -- kernel notices (contract 0066 §4.1): the inbox, one row per recipient of an event; event_id is the event's id
 -- (§2), the kernel's and the host's dedupe key. Pruned after 90 days. RLS like the model tables.
 create table if not exists rk_notices (

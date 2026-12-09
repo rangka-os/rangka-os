@@ -1,0 +1,68 @@
+package locale
+
+// english holds the kernel's own strings in English, keyed by the Indonesian source exactly as the kernel writes it
+// (contract 0125 §3). {name} placeholders are filled after the lookup, so both sides keep the same names.
+var english = map[string]string{
+	// approvals (contract 0066 §5)
+	"{what} menunggu persetujuanmu": "{what} is waiting for your approval",
+	"{label} · diajukan oleh {who}": "{label} · requested by {who}",
+	"{what} disetujui":              "{what} approved",
+	"{what} ditolak: {reason}":      "{what} rejected: {reason}",
+	"{label} · oleh {who}":          "{label} · by {who}",
+
+	// connectors (contract 0080 §8)
+	"{label} perlu disambung ulang":                                    "{label} needs to be reconnected",
+	"Panggilan ke {label} ditolak karena kuncinya tidak berlaku lagi.": "A call to {label} was refused because its keys are no longer valid.",
+
+	// change sets
+	"Perubahan sistem menunggu keputusanmu": "A system change is waiting for your decision",
+	"{who}: {title}":                        "{who}: {title}",
+	"Perubahan baru":                        "New change",
+	"Raka mengusulkan perubahan":            "Raka proposes a change",
+
+	// exceptions (contract 0058 §10)
+	"{n} pengecualian baru":           "{n} new exceptions",
+	"harga kasir beda":                "till price differs",
+	"stok minus":                      "negative stock",
+	"nomor perangkat loncat":          "device number skipped",
+	"aturan dilewati":                 "rule overridden",
+	"perangkat kasir tidak terhubung": "till device offline",
+	"lainnya":                         "other",
+
+	// comments and assignments (contracts 0103, 0113)
+	"{author} menyebutmu di {name}":                     "{author} mentioned you on {name}",
+	"Asisten (atas nama {author}) menyebutmu di {name}": "The assistant (for {author}) mentioned you on {name}",
+	"{by} menugaskanmu di {name}":                       "{by} assigned you on {name}",
+	"Asisten (atas nama {by}) menugaskanmu di {name}":   "The assistant (for {by}) assigned you on {name}",
+	"Buka {name} untuk melihat tugasnya.":               "Open {name} to see the task.",
+	"Tugas di {record} lewat tenggat":                   "The task on {record} is overdue",
+	"Tenggat":                                           "Due",
+	"Tenggatnya":                                        "It was due",
+
+	// account notices (contracts 0099 §5, 0100 §7, 0114)
+	"Akunmu dikunci sementara": "Your account is locked for a while",
+	"Ada beberapa percobaan masuk yang gagal ke akunmu. Kalau itu bukan kamu, ganti kata sandimu dan aktifkan verifikasi dua langkah.": "There were several failed sign-in attempts on your account. If that was not you, change your password and turn on two-step verification.",
+	"Semua sesimu diakhiri": "All your sessions were ended",
+	"Semua sesimu diakhiri oleh {by}. Masuk lagi dengan kata sandimu. Kalau kamu tidak memintanya, hubungi pemilik usaha.": "All your sessions were ended by {by}. Sign in again with your password. If you did not ask for this, contact the business owner.",
+	"Verifikasi dua langkah diaktifkan": "Two-step verification turned on",
+	"Verifikasi dua langkah untuk akunmu diaktifkan pada {at}. Kalau bukan kamu, hubungi pemilik usaha sekarang.":                           "Two-step verification was turned on for your account on {at}. If that was not you, contact the business owner now.",
+	"Verifikasi dua langkah untuk akunmu diaktifkan pada {at} dari alamat {ip}. Kalau bukan kamu, hubungi pemilik usaha sekarang.":          "Two-step verification was turned on for your account on {at} from address {ip}. If that was not you, contact the business owner now.",
+	"Pemilik lain mengaktifkan verifikasi dua langkah":                                                                                      "Another owner turned on two-step verification",
+	"{name} mengaktifkan verifikasi dua langkah pada {at}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.":                  "{name} turned on two-step verification on {at}. If this looks wrong, reset their two-step verification in Team.",
+	"{name} mengaktifkan verifikasi dua langkah pada {at} dari alamat {ip}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.": "{name} turned on two-step verification on {at} from address {ip}. If this looks wrong, reset their two-step verification in Team.",
+	"Verifikasi dua langkahmu direset": "Your two-step verification was reset",
+	"Verifikasi dua langkahmu direset oleh {by}. Kalau kamu tidak memintanya, hubungi pemilik usaha.": "Your two-step verification was reset by {by}. If you did not ask for this, contact the business owner.",
+
+	"Verifikasi dua langkahmu direset oleh operator server. Kalau kamu tidak memintanya, hubungi pemilik usaha.": "Your two-step verification was reset by the server operator. If you did not ask for this, contact the business owner.",
+
+	// outbound webhooks (contract 0092 §8)
+	"Webhook {label} dijeda":                   "Webhook {label} paused",
+	"Webhook {label} dimatikan":                "Webhook {label} turned off",
+	"Webhook {label} perlu dikonfirmasi ulang": "Webhook {label} needs to be confirmed again",
+	"Lebih dari {n} pengiriman menunggu. Webhook dijeda; naikkan batas per menit atau periksa penerima, lalu nyalakan lagi dan kirim ulang yang dilewati.": "More than {n} deliveries are waiting. The webhook is paused; raise the per-minute limit or check the receiver, then turn it on again and resend the skipped ones.",
+	"{n} pengiriman berturut-turut gagal. Periksa alamat penerima lalu nyalakan lagi.":                                                                     "{n} deliveries in a row failed. Check the receiver's address, then turn it on again.",
+
+	// message and notice values (contract 0116 §5)
+	"Ya":    "Yes",
+	"Tidak": "No",
+}

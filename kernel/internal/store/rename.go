@@ -85,9 +85,16 @@ func TrashLinking(ctx context.Context, q pg.Querier, org string, models []string
 	if len(models) == 0 {
 		return nil, nil
 	}
-	needle, _ := json.Marshal(from)
+	// the name as jsonb prints a string: quoted, with <, > and & as they are (json.Marshal would escape them)
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(from); err != nil {
+		return nil, err
+	}
+	needle := strings.TrimSuffix(buf.String(), "\n")
 	res, err := q.Query(ctx, `select id, model, record::text from rk_deleted_records
-		where org_id = $1 and model = any($2) and strpos(record::text, $3) > 0 order by id for update`, org, pg.Array(models), string(needle))
+		where org_id = $1 and model = any($2) and strpos(record::text, $3) > 0 order by id for update`, org, pg.Array(models), needle)
 	if err != nil {
 		return nil, err
 	}

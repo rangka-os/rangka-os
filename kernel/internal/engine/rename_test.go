@@ -61,6 +61,12 @@ fields:
   - {name: tentang, type: dynamic_link, label: {id: Tentang}, model_field: jenis}
   - {name: bebas, type: dynamic_link, label: {id: Bebas}}
 `,
+	"crm/models/rn_profile.rk": memoHeader + `name: rn_profile
+label: {id: Profil uji}
+naming: PF-{###}
+fields:
+  - {name: pelanggan, type: link, to: rn_cust, label: {id: Pelanggan}, unique: true}
+`,
 	"crm/models/rn_cat.rk": memoHeader + `name: rn_cat
 label: {id: Kategori uji}
 naming: KT-{###}
@@ -260,6 +266,31 @@ func TestRenameRewritesEveryReference(t *testing.T) {
 	if d, _ := audit[0].Data.(map[string]any); d["was"] != c1 {
 		t.Fatalf("audit data %v", audit[0].Data)
 	}
+	// a name with characters JSON may escape still finds the Sampah entries that link it
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_cust", "PT-SINAR", "SINAR & <CO>", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_cust", "SINAR & <CO>", "SINAR-CO", false); err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal([]byte(str(f.one("select record::text from rk_deleted_records where org_id = $1 and name = $2", org, gone))), &binned)
+	if binned["pelanggan"] != "SINAR-CO" {
+		t.Fatalf("Sampah entry after renames through an escaped name: %v", binned["pelanggan"])
+	}
+}
+
+// TestMergeUniqueLink: a unique link field that holds both records cannot keep both after a merge: 409 link_unique and
+// nothing changes.
+func TestMergeUniqueLink(t *testing.T) {
+	f := rnSetup(t)
+	keep := f.create("rn_cust", map[string]any{"nama": "A"})
+	dup := f.create("rn_cust", map[string]any{"nama": "B"})
+	f.create("rn_profile", map[string]any{"pelanggan": keep})
+	f.create("rn_profile", map[string]any{"pelanggan": dup})
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_cust", dup, keep, true); rnCode(err) != "link_unique" {
+		t.Fatalf("unique link: %v", err)
+	}
+	f.get("rn_cust", dup)
 }
 
 // TestRenameRefusals: without allow_rename, a bad or taken name, the same name, without the grant (or outside its if:)

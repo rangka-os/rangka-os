@@ -67,6 +67,7 @@ of #416), idempotent with `Idempotency-Key` like the other lifecycle verbs.
 | 409 `rename_not_allowed` | the model has no `allow_rename: true`, or is a child, single or append-only model |
 | 409 `name_taken` | a record already has the new name and `merge` is not set: "Nama X sudah dipakai record lain" (with "Pilih Gabungkan untuk menyatukan keduanya" when the model can merge) |
 | 409 `merge_submittable` | `merge` on a submittable model: documents are never merged, only masters |
+| 409 `link_unique` | a `unique` link field would hold the new name twice (a merge of two customers that each have the one profile such a field allows): nothing changes; the person changes one of them first |
 | 409 `busy` | a lock was not granted within the delete's lock timeout (a long write holds a referrer) |
 | 422 `validation` | the new name is empty, longer than 140 characters, has a `/`, a control character or leading or trailing spaces, starts with `DRAFT-` (submit's reserved prefix), or equals the current name; and the tree rules of §6 |
 
@@ -225,7 +226,8 @@ After the move the target's subtree is re-pathed, and a result deeper than 64 le
   taken name, with a bad name. A merge moves everything to the target (multilink dedupe, assignment collision),
   deletes the source into Sampah with a `merged` version, holds for the owner when a submitted document links the
   source and runs on approval, runs at once for the owner, refuses submittable models; tree merges move children,
-  re-path and refuse `tree_cycle` and `tree_parent_not_group`.
+  re-path and refuse `tree_cycle`, `tree_parent_not_group` and `tree_group_posting`; a unique link field refuses a
+  merge with `link_unique`; a name JSON would escape (`&`, `<`) still finds the Sampah entries that link it.
 - REST (`internal/server/rename_test.go`, DB): the route's answers 200, 202 (and the owner's approval running it), 400,
   403, 404, 409 and 422, and `/meta` `allow_rename` and `can.rename`.
 - Web app: node tests for `api.rename`, the dialog's helpers (`renameOffered`, `renameNameError`, `renameNote`,

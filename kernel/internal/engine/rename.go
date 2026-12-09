@@ -185,6 +185,10 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 		}
 	}
 	if err := store.RenameRecordLinks(ctx, tx, reg, org, m.Name, from, to); err != nil {
+		var pe *pg.Error
+		if errors.As(err, &pe) && pe.Code == "23505" { // a unique link field already holds the new name elsewhere
+			return conflict("link_unique", "Tidak bisa: sebuah isian unik di record lain sudah menautkan "+to+", jadi tautan ke "+from+" tidak bisa ikut pindah. Ubah dulu salah satunya.")
+		}
 		return err
 	}
 	if err := store.RenameFlowKeyDocs(ctx, tx, org, m.Name, from, to); err != nil {

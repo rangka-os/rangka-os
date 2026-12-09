@@ -103,7 +103,7 @@
   }
 
   /* ---------------------------------------------------------------- list views and per-person settings */
-  var VIEWS = ["list", "tree", "kanban", "calendar", "gantt", "group", "report"];
+  var VIEWS = ["list", "tree", "kanban", "calendar", "gantt", "group", "report", "pivot"];
   var CAL_MODES = ["month", "week", "day"], GANTT_SCALES = ["day", "week", "month"];
   var TREE_LIMIT = 1000; // the tree view loads every record at once (contract 0112 §7), up to this many
   var NUMBER_TYPES = { currency: 1, int: 1, float: 1, percent: 1 }; // money (Decimal) is not summable (contract 0018)
@@ -178,7 +178,7 @@
   function availableViews(meta, model) {
     var has = boardFields(meta, model).length > 0, tree = !!(RA.treeSpec && RA.treeSpec(modelOf(meta, model)));
     var cal = !!calSpec(meta, model), gantt = !!ganttOf(meta, model);
-    return VIEWS.filter(function (x) { return (x !== "kanban" || has) && (x !== "tree" || tree) && (x !== "calendar" || cal) && (x !== "gantt" || gantt); });
+    return VIEWS.filter(function (x) { return (x !== "kanban" || has) && (x !== "tree" || tree) && (x !== "calendar" || cal) && (x !== "gantt" || gantt) && (x !== "pivot" || !!RA.PivotView); });
   }
 
   /** Fields the Gantt can make lanes of: select, link and check fields (contract 0118 §2). */
@@ -262,7 +262,8 @@
       cal: CAL_MODES.indexOf(saved.cal) >= 0 ? saved.cal : "month", // the calendar's mode (contract 0118 §6)
       scale: GANTT_SCALES.indexOf(saved.scale) >= 0 ? saved.scale : "week", // the Gantt's scale
       lane: saved.lane === "" || laneFields(meta, model).indexOf(saved.lane) >= 0 ? saved.lane : null, // null: views.gantt.group_by
-      inline: saved.inline === true // "Ubah langsung" (contract 0119 §2)
+      inline: saved.inline === true, // "Ubah langsung" (contract 0119 §2)
+      pivot: saved.pivot && typeof saved.pivot === "object" && RA.cleanPivot ? RA.cleanPivot(mm, saved.pivot) : null // contract 0120 §10
     };
   }
 
@@ -270,7 +271,7 @@
     try {
       if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
         saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true, cal: prefs.cal || "month", scale: prefs.scale || "week",
-        lane: typeof prefs.lane === "string" ? prefs.lane : null, inline: prefs.inline === true }));
+        lane: typeof prefs.lane === "string" ? prefs.lane : null, inline: prefs.inline === true, pivot: prefs.pivot || null }));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -744,7 +745,7 @@
     return h(ListBody, { key: m + "|" + rf, ctx: ctx, model: m, routeFilter: rf, routeNote: (p.route && p.route.ket) || "" });
   }
 
-  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", calendar: "Kalender", gantt: "Gantt", group: "Kelompok", report: "Laporan" };
+  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", calendar: "Kalender", gantt: "Gantt", group: "Kelompok", report: "Laporan", pivot: "Pivot" };
   var VIEW_ICON = { calendar: "calendar", gantt: "time" };
   function localStore() { try { return global.localStorage; } catch (e) { return null; } }
   function andFilter(a, b) { return a && b ? "(" + a + ") && " + b : a || b; }
@@ -857,7 +858,9 @@
       }, function () { if (!dead) setVlist({ data: [], default: null, can_share: false }); });
       return function () { dead = true; };
     }, [m, ctx.me && ctx.me.org]);
-    function currentView() { return RA.viewBody(prefs, fval, filters, vbase); }
+    // the pivot on screen (contract 0120 §10): the person's, else a first one for the model
+    var pivotNow = RA.cleanPivot ? RA.cleanPivot(mm, prefs.pivot || RA.pivotDefaults(mm)) : null;
+    function currentView() { return RA.viewBody(Object.assign({}, prefs, { pivot: pivotNow }), fval, filters, vbase); }
     var viewDirty = !!(picked && vbase && RA.sameView && !RA.sameView(currentView(), vbase.body));
 
     useEffect(function () {
@@ -871,7 +874,7 @@
       setSelected({});
       setAllMatching(false);
       setInlineOpen(null);
-      if (view === "group") { setLoading(false); return; }
+      if (view === "group" || view === "pivot") { setLoading(false); return; }
       setLoading(true);
       var timeline = view === "calendar" || view === "gantt", whole = board || view === "tree" || timeline;
       ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, calClause) || undefined, sort: whole ? (view === "calendar" ? cspec.start : undefined) : sortParam(sort),
@@ -1006,8 +1009,8 @@
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: "Kelompok: " + (lane ? colLabel(eng, m, lane) : "tidak ada"), items: laneItems }) : null,
-      board || view === "tree" || view === "calendar" || view === "gantt" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board || view === "tree" || view === "calendar" || view === "gantt" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
     var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
@@ -1120,6 +1123,9 @@
       body = h(GroupView, { ctx: ctx, model: m, field: gfield, agg: agg, error: aggErr, columns: columns, opened: opened,
         onToggle: toggleGroup, onMore: function (key) { var st = opened[JSON.stringify(key)]; loadGroup(key, st ? st.rows.length : 0); },
         onRetry: function () { setReload(reload + 1); } });
+    } else if (view === "pivot" && RA.PivotView) {
+      body = h(RA.PivotView, { ctx: ctx, model: m, pivot: pivotNow, q: dq, filter: filter, assignedTo: assignedTo, reload: reload,
+        onChange: function (next) { setPrefs({ pivot: next }); } });
     } else if (view === "report") {
       body = h(ReportView, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, agg: agg, footer: pager, inline: inline,
         onColumns: function (next) { setPrefs({ columns: next }); } });

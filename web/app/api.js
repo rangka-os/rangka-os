@@ -432,6 +432,47 @@
       return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")], ["assigned_to", o.assignedTo],
         ["rollup", o.rollup ? 1 : null], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf]]));
     };
+    /* ----- pivots and reports (contract 0120); no preview variant: they resolve null while a change set is previewed */
+    function pivotPairs(o) {
+      return [["rows", (o.rows || []).join(",")], ["cols", (o.cols || []).join(",")], ["values", (o.values || []).join(",")], ["q", o.q],
+        ["filter", o.filter], ["view", o.view], ["assigned_to", o.assignedTo]];
+    }
+    function reportPairs(o) {
+      var out = [["filter", o.filter], ["q", o.q]];
+      Object.keys(o.params || {}).forEach(function (k) { if (o.params[k] != null && o.params[k] !== "") out.push(["p." + k, o.params[k]]); });
+      return out;
+    }
+    /** GET /api/v1/pivot/{model} {rows, cols, values, q, filter, view} → {row_keys, col_keys, cells, row_totals, col_totals, total, count, truncated}. */
+    api.pivot = function (model, o) {
+      if (previewing) return Promise.resolve(null);
+      return json("GET", "/api/v1/pivot/" + enc(model) + qs(pivotPairs(o || {})));
+    };
+    /** GET /api/v1/reports → {data: [report]} the caller may open. */
+    api.reports = function () {
+      if (previewing) return Promise.resolve({ data: [] });
+      return json("GET", "/api/v1/reports");
+    };
+    /** GET /api/v1/reports/{name} {params, filter, q} → a query report's {columns, rows, labels, totals, params} or
+     *  {type: "pivot", pivot}. */
+    api.report = function (name, o) { return json("GET", "/api/v1/reports/" + enc(name) + qs(reportPairs(o || {}))); };
+    /** A pivot's or a report's file (format csv, xlsx, pdf) → {blob, filename}; 501 pdf_unavailable without Chromium. */
+    function exportFile(path, format) {
+      return raw("GET", path).then(function (res) {
+        if (res.status === 501) return failure(res).then(function (e) { throw ApiError(501, "pdf_unavailable", e.message, e.body); });
+        if (res.status < 200 || res.status >= 300) return failure(res).then(function (e) { throw e; });
+        var m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+        return res.blob().then(function (b) { return { blob: b, filename: m ? m[1] : "laporan." + format }; });
+      });
+    }
+    api.exportPivot = function (model, o, format, sep) {
+      return exportFile("/api/v1/export/pivot/" + enc(model) + qs(pivotPairs(o || {}).concat([["format", format], ["sep", sep]])), format);
+    };
+    api.exportReport = function (name, o, format, sep) {
+      return exportFile("/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", format], ["sep", sep]])), format);
+    };
+    /** The printable page of a pivot or report (format=html), for "Cetak" when the server has no PDF. */
+    api.pivotPageUrl = function (model, o) { return "/api/v1/export/pivot/" + enc(model) + qs(pivotPairs(o || {}).concat([["format", "html"]])); };
+    api.reportPageUrl = function (name, o) { return "/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", "html"]])); };
     /** GET /api/v1/screens/{name} (contract 0030) → {name, screen, set}: set: evaluated for the caller now. */
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };
     api.dashboard = function (name, period) { return json("GET", root() + "/dashboards/" + enc(name) + qs([["period", period]])); };

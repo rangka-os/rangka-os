@@ -1785,6 +1785,66 @@ def test_saved_views(page, ctx):
         h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])
 
 
+def test_pivot_and_reports(page, ctx):
+    """Contract 0120 §10 at the person's width: the list's Pivot view groups invoices by customer and month with totals,
+    Baris changes to Outlet, the pivot is saved as a view and comes back from the picker; Laporan lists the demo
+    catalogue's reports and the aging report runs with a date parameter, its totals line and Unduh."""
+    h = Http(ctx.base).login(*ctx.owner)
+    open_route(page, ctx, "#/r/sales_invoice")
+    wait_rows(page)
+    switch_view(page, "Pivot")
+    table = page.locator("table.ap-pivot")
+    table.wait_for(timeout=10000)
+    head = table.locator("thead").inner_text()
+    assert "Pelanggan" in head and "Total" in head, head
+    assert table.locator("tfoot").get_by_text("Total", exact=True).count() == 1, "the totals line"
+    assert "Rp" in table.locator("tbody").inner_text(), "rupiah sums"
+    box = page.locator(".ap-pivot-wrap").bounding_box()
+    assert box and box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width + 1, f"the pivot scrolls inside the screen: {box}"
+    page.get_by_label("Baris", exact=True).select_option(label="Outlet")
+    page.wait_for_function("() => /Outlet/.test((document.querySelector('table.ap-pivot thead') || {}).innerText || '')", timeout=10000)
+    shot(page, ctx, "pivot-list")
+    page.locator(".ap-pivot-dl .ap-toolmenu > .rk-btn").click()
+    pop = page.locator(".ap-pivot-dl .ap-toolmenu-pop")
+    assert pop.get_by_text("Excel (.xlsx)", exact=True).count() == 1 and pop.get_by_text("PDF", exact=True).count() == 1
+    page.keyboard.press("Escape")
+    pick_menu(page, "Simpan tampilan\u2026")
+    dlg = page.locator(".ap-view-dialog")
+    dlg.get_by_label("Nama tampilan").fill("Pivot per outlet")
+    dlg.get_by_role("button", name="Simpan", exact=True).click()
+    dlg.wait_for(state="detached", timeout=5000)
+    _, vs = h.call("GET", "/api/v1/views/sales_invoice")
+    v = next(x for x in vs["data"] if x["name"] == "Pivot per outlet")
+    try:
+        assert v["view_type"] == "pivot" and v["pivot"]["rows"] == ["outlet"] and v["pivot"]["cols"] == ["posting_date:month"], v
+        pick_menu(page, "Semua data")
+        switch_view(page, "Daftar")
+        wait_rows(page)
+        pick_menu(page, "Pivot per outlet")
+        page.wait_for_function("() => /Outlet/.test((document.querySelector('table.ap-pivot thead') || {}).innerText || '')", timeout=10000)
+    finally:
+        h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])
+    # Laporan: the reports the person may open, then the aging report with a parameter
+    open_nav(page)
+    page.locator(".rk-side").get_by_role("link", name="Laporan", exact=True).click()
+    page.locator(".ap-report-list").wait_for(timeout=10000)
+    page.get_by_role("link", name=re.compile("Umur piutang")).click()
+    page.wait_for_function("() => location.hash.indexOf('#/laporan/umur_piutang') === 0", timeout=5000)
+    by_label(page, "Per tanggal").fill("2027-12-31")
+    page.get_by_role("button", name="Tampilkan", exact=True).click()
+    page.wait_for_function("() => /2027-12-31/.test(location.hash)", timeout=5000)
+    rt = page.locator("table.ap-report-table")
+    rt.wait_for(timeout=10000)
+    assert "Belum jatuh tempo" in rt.locator("thead").inner_text()
+    assert rt.locator("tfoot").get_by_text("Total", exact=True).count() == 1 and "Rp" in rt.locator("tfoot").inner_text()
+    shot(page, ctx, "report-aging")
+    _, r = h.call("GET", "/api/v1/reports/umur_piutang?p.per_tanggal=2027-12-31")
+    assert rt.locator("tbody tr").count() == len(r["rows"]), (rt.locator("tbody tr").count(), len(r["rows"]))
+    # the pivot report opens on its own
+    page.evaluate("(h) => { location.hash = h; }", "#/laporan/penjualan_bulanan")
+    page.locator("table.ap-pivot").wait_for(timeout=10000)
+
+
 def test_forbidden_list(page, ctx):
     ctx.allow_http(403, r"/api/v1/r/deal")
     page.route(re.compile(r".*/api/v1/r/deal(\?.*)?$"), lambda route: _json(route, 403, {"error": {"code": "permission_denied", "message": "Peran kamu tidak boleh membaca peluang"}}))

@@ -32,7 +32,7 @@ test("rowsCEL compiles rows as the kernel does", () => {
 test("viewState: quick-filter rows become the selection, the rest and the CEL go besides", () => {
   const A = load();
   const st = plain(A.viewState(VIEW, FILTERS, { columns: ["name"], sort: "-posting_date" }));
-  assert.deepStrictEqual(st.prefs, { view: "report", sort: "-grand_total", columns: ["name", "customer", "grand_total"], group: null, board: null });
+  assert.deepStrictEqual(st.prefs, { view: "report", sort: "-grand_total", columns: ["name", "customer", "grand_total"], group: null, board: null, pivot: null });
   assert.deepStrictEqual(st.fval, { __status: ["overdue", "partly"], outlet: ["OUT-01"] });
   assert.deepStrictEqual(st.extraRows, [{ field: "grand_total", op: "gt", value: 1000000 }]);
   assert.strictEqual(st.extra, "(grand_total > 1000000) && (days_between(due_date, today()) > 30)");

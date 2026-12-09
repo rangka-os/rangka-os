@@ -68,6 +68,12 @@
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
+    if (parts[0] === "laporan" && parts.length === 1) return { kind: "reports" }; // contract 0120 §10
+    if (parts[0] === "laporan" && parts.length === 2) { // #/laporan/<name>?p.<param>=<value>
+      var rp = {}, rqs = String(hash || "").split("?")[1] || "";
+      rqs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 2 && kv.slice(0, 2) === "p.") rp[dec(kv.slice(2, i))] = dec(kv.slice(i + 1).replace(/\+/g, " ")); });
+      return { kind: "reports", report: parts[1], params: rp };
+    }
     if (parts[0] === "w" && parts.length === 2) { // #/w/<screen>?stop=<model>/<name>&doc=<name> (contract 0030 §3)
       var q = {}, qs = String(hash || "").split("?")[1] || "";
       qs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 0 && /^(stop|doc)$/.test(kv.slice(0, i))) q[kv.slice(0, i)] = dec(kv.slice(i + 1)); });
@@ -339,6 +345,7 @@
         return { id: "import/" + k, label: L(l) || k, icon: "download" };
       }).sort(function (a, b) { return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; }) };
     }
+    if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: "Laporan", icon: "chart" }); // contract 0120 §10
     if (features.trash) more.push({ id: "sampah", label: "Sampah", icon: "delete" }); // contract 0104 §10
     return { more: more, imports: imports };
   }
@@ -544,6 +551,7 @@
       case "import": return "import/" + route.import;
       case "trash": return "sampah";
       case "tasks": return "tugas";
+      case "reports": return "laporan";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
@@ -880,7 +888,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -894,6 +902,7 @@
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
     if (route.kind === "trash") return !!(features && features.trash);
     if (route.kind === "tasks") return !!(features && features.tasks);
+    if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
     return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
   }

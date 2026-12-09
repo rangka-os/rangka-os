@@ -72,7 +72,7 @@
     });
     return {
       prefs: Object.assign({ view: v.view_type || "list", sort: v.sort || base.sort || null, columns: v.columns && v.columns.length ? v.columns.slice() : (base.columns || []),
-        group: v.view_type === "gantt" ? null : v.group_by || null, board: v.board || null },
+        group: v.view_type === "gantt" ? null : v.group_by || null, board: v.board || null, pivot: v.view_type === "pivot" && v.pivot ? v.pivot : null },
         // a Gantt view keeps its lane in group_by; empty means the model's views.gantt.group_by (contract 0118 §7)
         v.view_type === "gantt" ? { lane: v.group_by || null } : {}),
       fval: fval, extraRows: extraRows, filter: v.filter || "", extra: andFilter(rowsCEL(extraRows), v.filter || "")
@@ -89,13 +89,22 @@
       if (v.length) rows.push({ field: f.field || f.key, op: f.multi ? "has_any" : "in", value: v.slice() });
     });
     var group = prefs.view === "group" ? prefs.group || "" : prefs.view === "gantt" ? prefs.lane || "" : "";
-    return { view_type: prefs.view || "list", sort: prefs.sort || "", columns: (prefs.columns || []).slice(), group_by: group,
+    var body = { view_type: prefs.view || "list", sort: prefs.sort || "", columns: (prefs.columns || []).slice(), group_by: group,
       board: prefs.view === "kanban" ? prefs.board || "" : "", filter_rows: rows.concat(base ? base.extraRows || [] : []), filter: base ? base.filter || "" : "" };
+    if (prefs.view === "pivot") body.pivot = pivotOf(prefs.pivot); // contract 0120 §4
+    return body;
+  }
+
+  /** The pivot a view keeps (contract 0120 §4): rows, cols and values as lists. */
+  function pivotOf(p) {
+    p = p || {};
+    return { rows: (p.rows || []).slice(), cols: (p.cols || []).slice(), values: (p.values && p.values.length ? p.values : ["count"]).slice() };
   }
 
   function norm(b) {
     var rows = (b.filter_rows || []).map(function (r) { return JSON.stringify([r.field, r.op, Array.isArray(r.value) ? r.value.slice().sort() : r.value]); }).sort();
-    return JSON.stringify([b.view_type, b.sort || "", b.columns || [], b.group_by || "", b.board || "", rows, b.filter || ""]);
+    var pv = b.view_type === "pivot" && b.pivot ? [b.pivot.rows || [], b.pivot.cols || [], b.pivot.values || []] : null;
+    return JSON.stringify([b.view_type, b.sort || "", b.columns || [], b.group_by || "", b.board || "", rows, b.filter || "", pv]);
   }
   /** True when two view bodies show the same list (row order and value order ignored). */
   function sameView(a, b) { return !!a && !!b && norm(a) === norm(b); }

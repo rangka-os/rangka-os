@@ -60,6 +60,7 @@
     "gantt.js",
     "list.js",
     "views.js",
+    "pivot.js",
     "fields.js",
     "fieldtypes.js",
     "workflow.js",

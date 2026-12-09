@@ -1988,3 +1988,41 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
 .ap-gantt-links path.late { stroke: var(--bad); stroke-dasharray: 4 3; }
 .ap-gantt-links marker path { fill: var(--ink-2); stroke: none; }
 .ap-gantt-links marker.late path { fill: var(--bad); }
+
+/* ---------------------------------------------------------------- pivot and reports (contract 0120 §10) */
+.ap-pivot-view { display: flex; flex-direction: column; gap: 12px; }
+.ap-pivot-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.ap-pivot-axis { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+.ap-pivot-axis > * { min-width: 140px; }
+.ap-pivot-values { min-width: 220px; }
+.ap-pivot-dl { margin-left: auto; }
+.ap-pivot-note { margin: 0; color: var(--muted); font-size: var(--font-size-sm); }
+.ap-pivot-wrap { overflow: auto; max-height: 70vh; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg); }
+.ap-pivot-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ap-pivot { border-collapse: separate; border-spacing: 0; width: 100%; font-family: var(--font-sans); color: var(--ink); }
+.ap-pivot th, .ap-pivot td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.ap-pivot thead th { position: sticky; top: 0; z-index: 2; background: var(--soft); color: var(--ink-2); font-weight: 600; }
+.ap-pivot thead tr + tr th { top: 37px; }
+.ap-pivot tbody th { position: sticky; left: 0; z-index: 1; background: var(--surface); font-weight: 500; }
+.ap-pivot .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ap-pivot .is-total, .ap-pivot tfoot td, .ap-pivot tfoot th { font-weight: 600; background: var(--soft); }
+.ap-pivot tfoot th, .ap-pivot tfoot td { position: sticky; bottom: 0; border-top: 1px solid var(--line-strong); border-bottom: 0; }
+.ap-pivot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.ap-report-page { display: flex; flex-direction: column; gap: 12px; }
+.ap-report-desc { margin: 0; color: var(--muted); }
+.ap-report-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.ap-report-form > * { min-width: 180px; }
+.ap-report-go { min-width: 0; }
+.ap-report-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ap-report-item { display: flex; gap: 12px; align-items: flex-start; padding: 16px; min-height: var(--touch); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg); color: var(--ink); text-decoration: none; }
+.ap-report-item:hover { border-color: var(--brand); }
+.ap-report-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ap-report-item b { display: block; }
+.ap-report-item-d { display: block; color: var(--muted); font-size: var(--font-size-sm); margin-top: 2px; }
+@media (max-width: 767px) {
+  .ap-pivot-axis, .ap-report-form > * { flex: 1 1 100%; }
+  .ap-pivot-axis > * { flex: 1 1 0; min-width: 0; }
+  .ap-pivot-dl { margin-left: 0; }
+  .ap-pivot-wrap { max-height: none; }
+}

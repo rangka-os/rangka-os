@@ -2512,7 +2512,7 @@ def check_webhook_signature(rep, p, where, sg, kind):
                 rep.add("error", p, f"{where}/{k}", "verify_message", f'unknown placeholder "{ph}" in {k} (contract 0086 §3)')
             elif ph == "{form.sorted}" and kind != "form":
                 rep.add("error", p, f"{where}/{k}", "verify_message", "{form.sorted} needs body: form (contract 0086 §3)")
-            elif ph.startswith("{body.") and ph != "{body.raw}" and kind in ("text", "none"):
+            elif ph.startswith("{body.") and ph != "{body.raw}" and kind in ("text", "none", "edi"):
                 rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} reads a field: body: {kind} has none (contract 0086 §3)")
             elif ph == "{signature}" and k != "replay":
                 rep.add("error", p, f"{where}/{k}", "verify_message", "{signature} is for replay only (contract 0086 §4)")

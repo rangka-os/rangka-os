@@ -114,7 +114,7 @@ func (v *validator) hookSignature(d *rk.Doc, where string, sg map[string]any, ki
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", fmt.Sprintf(`unknown placeholder "%s" in %s (contract 0086 §3)`, ph, k))
 			case ph == "{form.sorted}" && kind != "form":
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", "{form.sorted} needs body: form (contract 0086 §3)")
-			case strings.HasPrefix(ph, "{body.") && ph != "{body.raw}" && (kind == "text" || kind == "none"):
+			case strings.HasPrefix(ph, "{body.") && ph != "{body.raw}" && (kind == "text" || kind == "none" || kind == "edi"):
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", fmt.Sprintf("%s reads a field: body: %s has none (contract 0086 §3)", ph, kind))
 			case ph == "{signature}" && k != "replay":
 				v.rep.extra("error", d.Path, where+"/"+k, "verify_message", "{signature} is for replay only (contract 0086 §4)")

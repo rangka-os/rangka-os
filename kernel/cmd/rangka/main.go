@@ -31,6 +31,8 @@ Usage:
   rangka user two-factor-reset <email> [--db <url>]
     (removes an account's two-factor sign-in and ends its sessions, contract 0100)
     (the email may also be --email <e>; the password comes from RANGKA_USER_PASSWORD or --password, new accounts or --reset-password only)
+  rangka ip-allowlist show|clear --org <id> [--role <role>] [--db <url>]
+    (shows or removes an organisation's IP allowlist per role, so an owner locked out can sign in again, contract 0114)
   rangka numbering set <org> <series> <next> [--period 2026|2026-11] [--apps <dir>] [--site <dir>] [--db <url>]
     (once at go-live: continue the client's own numbering; never lowers a counter or reissues a name)
   rangka plan show|set <plan>|clear [--note "..."] [--apps <dir>] [--site <dir>] [--db <url>]
@@ -103,6 +105,8 @@ func main() {
 		code = cmdSeed(os.Args[2:])
 	case "user":
 		code = cmdUser(os.Args[2:])
+	case "ip-allowlist":
+		code = cmdIPAllowlist(os.Args[2:])
 	case "plan":
 		code = cmdPlan(os.Args[2:])
 	case "numbering":

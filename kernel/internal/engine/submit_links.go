@@ -19,14 +19,21 @@ type heldRef struct {
 	ids  []string
 }
 
-// linksTo reports whether rm links model from a field (x_ custom links included) or from a child row.
+// linksTo reports whether rm links model from a field (x_ custom links included), from a child row or through a
+// dynamic link that says its model (which may be any model, contract 0124 §1).
 func linksTo(reg *meta.Registry, rm *meta.Model, model string) bool {
+	if len(store.DynamicLinks(rm)) > 0 {
+		return true
+	}
 	for _, f := range rm.Fields {
 		switch {
 		case (f.Type == "link" || f.Type == "multilink") && f.To == model:
 			return true
 		case f.Type == "table":
 			if cm := reg.Model(f.Of); cm != nil {
+				if len(store.DynamicLinks(cm)) > 0 {
+					return true
+				}
 				for _, cf := range cm.Fields {
 					if cf.Type == "link" && cf.To == model {
 						return true
@@ -36,6 +43,13 @@ func linksTo(reg *meta.Registry, rm *meta.Model, model string) bool {
 		}
 	}
 	return false
+}
+
+// dynamicHolds reports whether dynamic link f of a row (or record) holds record from of model: its model field names
+// model and its value is from (contract 0124 §4).
+func dynamicHolds(f *meta.Field, row map[string]any, model, from string) bool {
+	mf := f.ModelField()
+	return mf != "" && str(row[mf]) == model && str(row[f.Name]) == from
 }
 
 // heldReferrers finds the records linking the draft from of model that have live requests made for their current
@@ -138,6 +152,10 @@ func renameLinksIn(reg *meta.Registry, rm *meta.Model, rec store.Record, model, 
 			if l, ok := renameInList(rec[f.Name], from, to); ok {
 				rec[f.Name], changed = l, true
 			}
+		case f.Type == "dynamic_link":
+			if dynamicHolds(f, rec, model, from) {
+				rec[f.Name], changed = to, true
+			}
 		case f.Type == "table":
 			cm := reg.Model(f.Of)
 			if cm == nil {
@@ -145,7 +163,7 @@ func renameLinksIn(reg *meta.Registry, rm *meta.Model, rec store.Record, model, 
 			}
 			for _, row := range rows(rec[f.Name]) {
 				for _, cf := range cm.Fields {
-					if cf.Type == "link" && cf.To == model && str(row[cf.Name]) == from {
+					if (cf.Type == "link" && cf.To == model && str(row[cf.Name]) == from) || (cf.Type == "dynamic_link" && dynamicHolds(cf, row, model, from)) {
 						row[cf.Name], changed = to, true
 					}
 				}
@@ -190,6 +208,10 @@ func (o *op) forgetLinks(model, from, to string) {
 				if l, ok := renameInList(out[f.Name], from, to); ok {
 					out[f.Name] = l
 				}
+			case f.Type == "dynamic_link":
+				if dynamicHolds(f, out, model, from) {
+					out[f.Name] = to
+				}
 			case f.Type == "table":
 				cm := reg.Model(f.Of)
 				if cm == nil {
@@ -198,7 +220,7 @@ func (o *op) forgetLinks(model, from, to string) {
 				l, _ := out[f.Name].([]any)
 				for _, row := range rows(l) {
 					for _, cf := range cm.Fields {
-						if cf.Type == "link" && cf.To == model && str(row[cf.Name]) == from {
+						if (cf.Type == "link" && cf.To == model && str(row[cf.Name]) == from) || (cf.Type == "dynamic_link" && dynamicHolds(cf, row, model, from)) {
 							row[cf.Name] = to
 						}
 					}

@@ -90,6 +90,15 @@ type changeSet struct {
 	Transition *transitionChange `json:"transition,omitempty"`
 	// By names what wrote a version outside a unit of work: "workflow migration" for a state migration (0107 §8)
 	By string `json:"by,omitempty"`
+	// Merge is set on the versions a merge wrote (contract 0124 §4): From on the target, Into on the source
+	Merge *MergeNote `json:"merge,omitempty"`
+}
+
+// MergeNote is the merge a version records (contract 0124 §4): the target's version names the record merged into
+// it (From), the source's last version the record it was merged into (Into).
+type MergeNote struct {
+	From string `json:"from,omitempty"`
+	Into string `json:"into,omitempty"`
 }
 
 // transitionChange is the workflow transition a version records: its name and the states it left and entered.
@@ -361,6 +370,11 @@ func ridOf(before, after store.Record) string {
 // version records one store write of document m (contract 0101 §2). before is nil for a create, after nil for a
 // delete. Nothing is recorded for a model that opts out, or outside a unit of work that keeps history.
 func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
+	o.versionNote(m, opName, before, after, nil)
+}
+
+// versionNote is version with the merge a version records (contract 0124 §4), nil for any other write.
+func (o *op) versionNote(m *meta.Model, opName string, before, after store.Record, merge *MergeNote) {
 	if o.hist == nil || m == nil || !m.TrackChanges || m.IsChild {
 		return
 	}
@@ -385,6 +399,7 @@ func (o *op) version(m *meta.Model, opName string, before, after store.Record) {
 	if opName == "updated" && cs.empty() {
 		return // a save that changed nothing the history keeps
 	}
+	cs.Merge = merge
 	name := ""
 	if after != nil {
 		name = str(after["name"])
@@ -470,6 +485,8 @@ type VersionItem struct {
 	Transition *VersionTransition `json:"transition,omitempty"`
 	// By is "workflow migration" on the entry a state migration wrote (contract 0107 §8), "" otherwise
 	By string `json:"by,omitempty"`
+	// Merge names the other record of a merge on a merged version (contract 0124 §4), nil otherwise
+	Merge *MergeNote `json:"merge,omitempty"`
 }
 
 // versionTransition is a stored transition entry as a sees it: nil when the workflow field is hidden from a.
@@ -784,6 +801,7 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 	}
 	item.Transition = versionTransition(e, a, m, cs.Transition)
 	item.By = cs.By
+	item.Merge = cs.Merge
 	if v.Op == "updated" && len(item.Fields) == 0 && len(item.Tables) == 0 {
 		return item, false
 	}

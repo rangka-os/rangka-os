@@ -287,6 +287,12 @@ func webhookCatalogue(reg *meta.Registry) map[string]any {
 		if m.IsSubmittable {
 			ops = []string{"created", "updated", "submitted", "cancelled", "deleted"}
 		}
+		if m.AllowRename() { // contract 0124 §3, §5
+			ops = append(ops, "renamed")
+			if !m.IsSubmittable {
+				ops = append(ops, "merged")
+			}
+		}
 		label := m.Label.Text()
 		if label == "" {
 			label = n

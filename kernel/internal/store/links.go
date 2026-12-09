@@ -10,7 +10,8 @@ import (
 )
 
 // RenameRecordLinks points every link to record from of model at to: link fields of installed models (child
-// models included) and company custom link fields (x_*, kept in the x column). Submit uses it when a draft
+// models included), company custom link fields (x_*, kept in the x column), multilink join tables and dynamic links
+// whose model field names model (contract 0124 §4). Submit uses it when a draft
 // (DRAFT-xxx) gets its final name, so a record that linked the draft keeps pointing at the same document.
 // Only the link value changes; the linking records are not saved again (no hooks, flows or modified_at).
 func RenameRecordLinks(ctx context.Context, q pg.Querier, reg *meta.Registry, org, model, from, to string) error {
@@ -51,6 +52,17 @@ func RenameRecordLinks(ctx context.Context, q pg.Querier, reg *meta.Registry, or
 			sql := fmt.Sprintf("update %s set x = jsonb_set(x, $4::text[], to_jsonb($3::text)) where org_id = $1 and x->>$5 = $2", tn)
 			if _, err := q.Exec(ctx, sql, org, from, to, []string{f}, f); err != nil {
 				return fmt.Errorf("rename links in %s.%s: %w", rm.Name, f, err)
+			}
+		}
+		for _, f := range DynamicLinks(rm) { // contract 0124 §4: a dynamic link whose model field names model
+			v, mv := fieldExpr(f), fieldExpr(rm.Field(f.ModelField()))
+			set := pg.QuoteIdent(f.Name) + " = $3"
+			if strings.HasPrefix(f.Name, "x_") {
+				set = fmt.Sprintf("x = jsonb_set(x, %s, to_jsonb($3::text))", pg.QuoteLiteral("{"+f.Name+"}"))
+			}
+			sql := fmt.Sprintf("update %s set %s where org_id = $1 and %s = $2 and %s = $4", tn, set, v, mv)
+			if _, err := q.Exec(ctx, sql, org, from, to, model); err != nil {
+				return fmt.Errorf("rename links in %s.%s: %w", rm.Name, f.Name, err)
 			}
 		}
 		if rm.IsChild {
@@ -106,6 +118,9 @@ func RecordsLinking(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 				w = append(w, pg.QuoteIdent(f.Name)+" = $2")
 			}
 		}
+		for _, f := range DynamicLinks(m) {
+			w = append(w, fmt.Sprintf("(%s = $2 and %s = %s)", fieldExpr(f), fieldExpr(m.Field(f.ModelField())), pg.QuoteLiteral(model)))
+		}
 		return w
 	}
 	if w := where(rm); len(w) > 0 {
@@ -141,4 +156,24 @@ func RecordsLinking(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 		}
 	}
 	return out, nil
+}
+
+// DynamicLinks are m's dynamic_link fields that say which model they point at (a model_field of m, contract 0124 §1):
+// the ones a rename or a merge can follow.
+func DynamicLinks(m *meta.Model) []*meta.Field {
+	var out []*meta.Field
+	for _, f := range m.Fields {
+		if mf := f.ModelField(); mf != "" && m.Field(mf) != nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// fieldExpr is the SQL text of field f's value in its table: its column, or its key in x for a company custom field.
+func fieldExpr(f *meta.Field) string {
+	if strings.HasPrefix(f.Name, "x_") || !IsColumn(f) {
+		return "x->>" + pg.QuoteLiteral(f.Name)
+	}
+	return pg.QuoteIdent(f.Name)
 }

@@ -267,6 +267,8 @@ type op struct {
 	// attachments the caller removes after the commit
 	cascadeOf string
 	unbinned  []RecordRef
+	// mergeInto maps <model>/<name> of a merge's source to its target while the merge deletes it (contract 0124 §5)
+	mergeInto map[string]string
 	// inTransition is set while a workflow transition writes its own record (contract 0107 §3): the write passes
 	// the workflow field lock and the per-state edit rights
 	inTransition bool
@@ -487,8 +489,17 @@ func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error
 	}
 	summary := fmt.Sprintf("%s %s %s", m.Name, rec["name"], opName)
 	var data any
+	if (opName == "renamed" || opName == "merged") && was != "" { // contract 0124 §3, §5: the old and the new name
+		summary += " from " + was
+		data = map[string]any{"was": was}
+	}
 	if t, ok := occurredFrom(o.ctx); ok { // contract 0030 §7: when the user pressed the button (a queued write)
-		data = map[string]any{"occurred_at": t.UTC().Format(time.RFC3339)}
+		dm, _ := data.(map[string]any)
+		if dm == nil {
+			dm = map[string]any{}
+		}
+		dm["occurred_at"] = t.UTC().Format(time.RFC3339)
+		data = dm
 	}
 	if d := o.actor.Device; d != nil && deviceWriteOf(o.ctx) != nil { // contract 0058 §10: audited "via device K1"
 		m, _ := data.(map[string]any)

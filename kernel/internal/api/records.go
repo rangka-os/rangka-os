@@ -288,6 +288,22 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 	case "transition":
 		s.transitionRecord(w, r, c)
 		return
+	case "rename": // contract 0124 §2: {name, merge?}
+		body, ok := readObject(w, r)
+		if !ok {
+			return
+		}
+		to, isStr := body["name"].(string)
+		if !isStr {
+			writeError(w, http.StatusBadRequest, "bad_request", "name is required: the record's new name")
+			return
+		}
+		merge, isBool := body["merge"].(bool)
+		if v, present := body["merge"]; present && v != nil && !isBool {
+			writeError(w, http.StatusBadRequest, "bad_request", "merge must be true or false")
+			return
+		}
+		res, err = s.Engine.Rename(r.Context(), c.actor, model, name, to, merge)
 	case "cancel":
 		res, err = s.Engine.Cancel(r.Context(), c.actor, model, name)
 	case "amend":
@@ -297,7 +313,7 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 			return
 		}
 	default:
-		writeError(w, 404, "not_found", "unknown operation "+r.PathValue("verb")+" (submit, cancel, amend, actions/<name>)")
+		writeError(w, 404, "not_found", "unknown operation "+r.PathValue("verb")+" (submit, cancel, amend, rename, actions/<name>)")
 		return
 	}
 	if err != nil {

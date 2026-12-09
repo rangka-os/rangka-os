@@ -1016,7 +1016,11 @@ func (o *op) deleteRecord(model, name string) error {
 	if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 		return err
 	}
-	o.version(m, "deleted", cur, nil)
+	if into := o.mergeInto[m.Name+"/"+name]; into != "" { // a merge's source (contract 0124 §5): why it went
+		o.versionNote(m, "merged", cur, nil, &MergeNote{Into: into})
+	} else {
+		o.version(m, "deleted", cur, nil)
+	}
 	if err := o.voidApprovals(m.Name, name, ""); err != nil {
 		return err
 	}

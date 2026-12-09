@@ -681,7 +681,7 @@ func (e *Engine) Approve(ctx context.Context, a Actor, id string) (*Decision, er
 		if err != nil || !ran {
 			return err
 		}
-		if n := str(d.Record["name"]); n != "" { // submit renamed the record (and its requests)
+		if n := str(d.Record["name"]); n != "" && ap.Verb != "merge" { // submit renamed the record (and its requests); a merge answers its target
 			ap.Name, d.Approval.Name = n, n
 		}
 		// the verb ran: requests of the same verb with other args can no longer run on this record state
@@ -757,6 +757,16 @@ func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) 
 			return false, err
 		}
 		if len(res.Held) > 0 {
+			return false, nil
+		}
+		d.Record = res.Record
+	case ap.Verb == "merge": // contract 0124 §5: the owner approved a merge that rewrites submitted documents
+		into, _ := ap.Args["into"].(string)
+		res, err := ro.rename(ap.Model, ap.Name, into, true)
+		if err != nil {
+			return false, err
+		}
+		if res.Held {
 			return false, nil
 		}
 		d.Record = res.Record

@@ -2196,8 +2196,11 @@ def test_invoice_create_submit(page, ctx):
     main_area(page).locator(".rk-steps [aria-current=step]", has_text="Diajukan").wait_for(timeout=5000)
     assert main_area(page).locator(".rk-pagehead .rk-chip", has_text="Diajukan").count() == 1, "status chip Diajukan"
     assert main_area(page).locator(".rk-pagehead h1", has_text=number).count() == 1, "the header shows the number"
-    editable = main_area(page).locator("input:not(.ap-att-input), textarea, select, [role=combobox]")  # the attachments file input is not a form field
+    # the record's fields: not the attachments file input, and not the comments composer (ap-cm-input, a combobox
+    # textarea), which stays open on a submitted document by design (contract 0103)
+    editable = main_area(page).locator("input:not(.ap-att-input):not(.ap-cm-input), textarea:not(.ap-cm-input), select, [role=combobox]:not(.ap-cm-input)")
     assert editable.count() == 0, f"no editable input on a submitted invoice, found {editable.count()}"
+    assert main_area(page).locator(".ap-cm-input").count() <= 1, "the comments composer is the only input left"
     st, rec = h.call("GET", "/api/v1/r/sales_invoice/" + number)
     assert st == 200 and rec["docstatus"] == 1 and grand_total(page) == rupiah(rec["grand_total"]), f"submitted record {st} {rec}"
     ctx.mock_state["invoice"] = number

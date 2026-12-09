@@ -138,6 +138,15 @@ crm/flows/lead_guarded_find.rk:35:9  warn   conditional_as_unguarded  steps/8/if
 crm/flows/no_trigger.rk:1:1  warn   never_runs  (root)  a flow needs on: (an event) or schedule: (cron)
 crm/flows/no_trigger.rk:4:12  error  unknown_connector  steps/0/call  "nowhere" is not a connector
 crm/flows/orders_poll.rk:4:5  warn   poll_action_missing  on  poll trigger leaky.orders_no_action names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)
+crm/flows/sub_steps_bad.rk:9:5  error  schema  steps/4  {'set': {'event': '1'}} is not valid under any of the given schemas
+crm/flows/sub_steps_bad.rk:6:16  error  run_flow_unknown  steps/1/run_flow  "sub_keyd" is not a flow; did you mean "sub_keyed"?
+crm/flows/sub_steps_bad.rk:7:16  error  run_flow_idempotency  steps/2/run_flow  flow sub_keyed has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)
+crm/flows/sub_steps_bad.rk:8:16  error  run_flow_pause  steps/3/run_flow  flow sub_waits waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)
+crm/flows/sub_steps_bad.rk:8:53  error  cel_syntax  steps/3/with/n  unbalanced parentheses in `size(l.name`
+crm/flows/sub_steps_bad.rk:10:19  error  cel_syntax  steps/5/set/total  unbalanced parentheses in `(1 + 2`
+crm/flows/sub_steps_bad.rk:12:14  error  cel_syntax  steps/7/return  unbalanced parentheses in `size(k`
+crm/flows/sub_steps_bad.rk:13:16  error  run_flow_event  steps/8/run_flow  flow orders_poll starts on leaky.orders_no_action; run_flow runs only flows without on:, so an event a flow wrote is never taken for one the kernel or a connector saw (contract 0117 §4)
+crm/flows/sub_waits.rk:4:16  error  run_flow_pause  steps/0/run_flow  flow sub_pause_inner waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)
 sales/imports/bad_import.rk:11:10  error  not_a_table  lines/field  "notes" is not a table field of sales_invoice
 sales/imports/bad_import.rk:7:9  error  unknown_field  map/nope  "nope" is not a field of sales_invoice
 sales/imports/bad_import.rk:8:13  error  cel_syntax  map/customer  unbalanced parentheses in `lower(name`
@@ -500,4 +509,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-464 error(s), 37 warning(s)
+473 error(s), 37 warning(s)

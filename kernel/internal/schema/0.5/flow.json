@@ -501,6 +501,144 @@
         },
         {
           "type": "object",
+          "title": "delete",
+          "description": "Delete the record a variable holds, as a delete by hand would (contract 0117 §2): into Sampah when its model keeps a bin (contract 0104), its links' on_delete applied (contract 0106). The variable is null afterwards",
+          "required": [
+            "delete"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "delete": {
+              "$ref": "model.json#/$defs/name",
+              "description": "Variable holding the record to delete"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "set",
+          "description": "Keep values in variables of this run (contract 0117 §3): each expression sees the variables as they were before the step",
+          "required": [
+            "set"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "set": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 50,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "not": {
+                  "enum": [
+                    "event"
+                  ]
+                }
+              },
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "description": "variable → CEL expression (a number, true/false or null is kept as written)"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "run_flow",
+          "description": "Run another flow's steps now, in this run's transaction and as its actor (contract 0117 §4). The other flow sees only with: as its event, and gives back what its return step says. At most 5 levels deep; the other flow has no on: and may not wait, ask for approval or have idempotency",
+          "required": [
+            "run_flow"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "run_flow": {
+              "$ref": "model.json#/$defs/name",
+              "description": "The flow to run (flows/<name>.rk), one without on:"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "with": {
+              "type": "object",
+              "maxProperties": 100,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "description": "key → CEL expression: the other flow's event"
+            },
+            "as": {
+              "$ref": "model.json#/$defs/name",
+              "description": "Variable that holds what the other flow returns (null when it returns nothing or its if: is false)"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "return",
+          "description": "End this flow here (contract 0117 §5); the steps after it do not run. In a flow run by run_flow, the value goes back to the caller's as:",
+          "required": [
+            "return"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "return": {
+              "oneOf": [
+                {
+                  "$ref": "model.json#/$defs/cel",
+                  "description": "The value given back"
+                },
+                {
+                  "type": "object",
+                  "maxProperties": 100,
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "description": "key → CEL expression: an object given back"
+                },
+                {
+                  "type": "null",
+                  "description": "End without a value"
+                }
+              ]
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            }
+          }
+        },
+        {
+          "type": "object",
           "title": "approve",
           "description": "Wait for approval before the flow goes on",
           "required": [

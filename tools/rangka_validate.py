@@ -1538,9 +1538,9 @@ def money_declared(c):
 
 def money_by_flow(connector, flows, sensitive, mapping_target=None):
     """A flow with on: <connector>.<trigger> or a call: <connector>.<action> step that creates or updates a model
-    for which sensitive(model) holds. An update counts when its variable was bound (find, find_all, create, for_each
-    over such a variable) to such a model earlier in the flow (an update of an unbound variable fails closed and
-    counts); the doc of a record event is the on model. A map: step writes its mapping's target (mapping_target by name;
+    for which sensitive(model) holds. An update or delete counts when its variable was bound (find, find_all, create,
+    for_each over such a variable, set from such a variable) to such a model earlier in the flow (one of an unbound
+    variable fails closed and counts); a run_flow step fails closed; the doc of a record event is the on model. A map: step writes its mapping's target (mapping_target by name;
     unknown fails closed). Twin of meta.MoneyByFlow."""
     prefix = connector + "."
     for f in flows:
@@ -1578,10 +1578,22 @@ def money_by_flow(connector, flows, sensitive, mapping_target=None):
                     else:
                         st["written"].append(target)
                         bind(as_, target)
-                if isinstance(s.get("update"), str) and s["update"]:
-                    if not st["vars"].get(s["update"]):
-                        st["unresolved"] = True
-                    st["written"].extend(sorted(st["vars"].get(s["update"], ())))
+                # a delete (contract 0117 §2) writes the record its variable holds, as an update does
+                for k in ("update", "delete"):
+                    if isinstance(s.get(k), str) and s[k]:
+                        if not st["vars"].get(s[k]):
+                            st["unresolved"] = True
+                        st["written"].extend(sorted(st["vars"].get(s[k], ())))
+                # set: {v: w} with a bare variable w: v holds what w holds (contract 0117 §3)
+                if s.get("create") is None and s.get("update") is None and isinstance(s.get("set"), dict):
+                    for v in sorted(s["set"]):
+                        src = s["set"][v] if isinstance(s["set"][v], str) else ""
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", src):
+                            for m in sorted(st["vars"].get(src, ())):
+                                bind(v, m)
+                # run_flow (contract 0117 §4): the other flow's writes are not followed here, so it fails closed
+                if isinstance(s.get("run_flow"), str) and s["run_flow"]:
+                    st["unresolved"] = True
                 for k in ("then", "else", "do"):
                     walk(s.get(k))
 
@@ -3575,6 +3587,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_module_notices(rep, apps, allmodels, only)  # contract 0066 §1.1
     check_limit_scopes(rep, apps, allmodels, only)  # contract 0057 §5
     # flows
+    called = called_flows(flows)  # contract 0117 §4: a flow only run_flow runs needs no on: or schedule:
     for fname in sorted(flows):
         app, p, f = flows[fname]
         if only and app not in only:
@@ -3582,7 +3595,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         schema_errors(rep, V, "flow", p, f)
         if f.get("name") != fname:
             rep.add("error", p, "name", "name_mismatch", f'flow name "{f.get("name")}" must match the file name "{fname}"')
-        if not f.get("on") and not f.get("schedule"):
+        if not f.get("on") and not f.get("schedule") and fname not in called:
             rep.add("warn", p, "(root)", "never_runs", "a flow needs on: (an event) or schedule: (cron)")
         conditional_as(rep, p, f.get("steps"))
         on = f.get("on")
@@ -3600,7 +3613,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                          for t in conns[head][1].get("triggers", [])):
                     rep.add("warn", p, "on", "poll_action_missing", f'poll trigger {on} names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)')
         parens(rep, p, "if", f.get("if"))
-        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "")
+        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "", flows)
         check_flow_notices(rep, p, app, f, apps, allmodels)  # contract 0066 §1.2, §6
 
     # imports
@@ -3863,7 +3876,7 @@ def check_transition_step(rep, p, at, tr, allmodels):
         rep.add("error", p, f"{at}/to", "workflow_step_unknown", f'no auto transition of {mn} goes to "{to}"')
 
 
-def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
+def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows=None):
     if not isinstance(steps, list):
         return
     for i, st in enumerate(steps):
@@ -3890,6 +3903,8 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
             elif act not in [x.get("name") for x in conns[cn][1].get("actions", [])]:
                 rep.add("error", p, f"{w}/call", "unknown_action", f'connector {cn} has no action "{act}"')
         check_mapping_step(rep, p, w, st, mappings or {}, on)  # contract 0081 §3
+        if isinstance(st.get("run_flow"), str):
+            check_run_flow_step(rep, p, f"{w}/run_flow", st["run_flow"], flows or {})
         for k in ("where", "if", "for_each", "from"):
             parens(rep, p, f"{w}/{k}", st.get(k))
         if isinstance(st.get("approve"), dict):
@@ -3900,8 +3915,14 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
         if isinstance(st.get("values"), dict):  # an emit step (contract 0092 §6)
             for fk in sorted(st["values"]):
                 parens(rep, p, f"{w}/values/{fk}", st["values"][fk])
+        for k in ("with", "return"):  # run_flow and return steps (contract 0117 §4, §5)
+            if isinstance(st.get(k), dict):
+                for fk in sorted(st[k]):
+                    parens(rep, p, f"{w}/{k}/{fk}", st[k][fk])
+            elif k == "return":
+                parens(rep, p, f"{w}/return", st.get(k))
         for k in ("then", "else", "do"):
-            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on)
+            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on, flows)
         if isinstance(st.get("do"), list):
             no_pause(rep, p, f"{w}/do", st["do"])
 
@@ -4075,6 +4096,58 @@ def check_flow_notices(rep, p, app, f, apps, allmodels):
             for k in ("then", "else", "do"):
                 walk(f"{w}/{k}", st.get(k))
     walk("steps", f.get("steps"))
+
+
+def check_run_flow_step(rep, p, at, name, flows):
+    """a run_flow: step (contract 0117 §4): the flow exists, has no on: and no idempotency:, and never waits or asks for
+    approval, itself or through a flow it runs; mirrors validate_ext.go runFlowStep."""
+    if name not in flows:
+        rep.add("error", p, at, "run_flow_unknown", f'"{name}" is not a flow{suggest(name, sorted(flows))}')
+        return
+    on = flows[name][2].get("on")
+    if isinstance(on, str) and on:
+        rep.add("error", p, at, "run_flow_event", f"flow {name} starts on {on}; run_flow runs only flows without on:, so an event a flow wrote is never taken for one the kernel or a connector saw (contract 0117 §4)")
+    if flows[name][2].get("idempotency"):
+        rep.add("error", p, at, "run_flow_idempotency", f"flow {name} has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)")
+    if flow_pauses(flows, name, set()):
+        rep.add("error", p, at, "run_flow_pause", f"flow {name} waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)")
+
+
+def flow_pauses(flows, name, seen):
+    if name not in flows or name in seen:
+        return False
+    seen.add(name)
+    return steps_pause(flows[name][2].get("steps"), flows, seen)
+
+
+def steps_pause(steps, flows, seen):
+    for st in steps if isinstance(steps, list) else []:
+        if not isinstance(st, dict):
+            continue
+        if "wait" in st or "approve" in st:
+            return True
+        if any(steps_pause(st.get(k), flows, seen) for k in ("then", "else", "do")):
+            return True
+        if isinstance(st.get("run_flow"), str) and flow_pauses(flows, st["run_flow"], seen):
+            return True
+    return False
+
+
+def called_flows(flows):
+    """the flows some flow's run_flow: step names, nested steps included."""
+    out = set()
+
+    def walk(steps):
+        for st in steps if isinstance(steps, list) else []:
+            if not isinstance(st, dict):
+                continue
+            if isinstance(st.get("run_flow"), str):
+                out.add(st["run_flow"])
+            for k in ("then", "else", "do"):
+                walk(st.get(k))
+    for fname in flows:
+        walk(flows[fname][2].get("steps"))
+    return out
 
 
 def no_pause(rep, p, at, steps):

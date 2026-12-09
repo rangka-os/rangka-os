@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: sub_steps_bad
+on: lead.created
+steps:
+  - {find: lead, where: "name == event.name", as: l}
+  - {run_flow: sub_keyd}
+  - {run_flow: sub_keyed, as: k}
+  - {run_flow: sub_waits, with: {lead: "l.name", n: "size(l.name"}}
+  - {set: {event: "1"}}
+  - {set: {total: "(1 + 2", nama: l.name}}
+  - {delete: l, if: "l != null"}
+  - {return: "size(k"}
+  - {run_flow: orders_poll}

@@ -57,10 +57,11 @@ func MoneyDeclared(c map[string]any) bool {
 }
 
 // MoneyByFlow is the flow part of the rule: a flow with `on: <connector>.<trigger>` or a `call: <connector>.<action>`
-// step that creates or updates a model for which sensitive returns true. An update names a variable; it counts when
-// the variable was bound (find, find_all, create, or for_each over such a variable) to such a model earlier in the same
-// flow. An update of a variable
-// the flow does not bind to a model fails closed: it counts (a draft cannot lose the label, contract 0033 §4).
+// step that creates or updates a model for which sensitive returns true. An update (or a delete, contract 0117 §2)
+// names a variable; it counts when the variable was bound (find, find_all, create, for_each over such a variable, or a
+// set: from such a variable) to such a model earlier in the same flow. One of a variable the flow does not bind to a
+// model fails closed: it counts (a draft cannot lose the label, contract 0033 §4). So does a run_flow step: the other
+// flow's writes are not followed.
 // A map: step (contract 0081) writes its mapping's target, which mappingTarget resolves by name ("" when unknown: it
 // fails closed like an unbound update); mappingTarget may be nil.
 func MoneyByFlow(connector string, flows []map[string]any, sensitive func(model string) bool, mappingTarget func(name string) string) bool {
@@ -143,7 +144,12 @@ func (w *flowMoney) walk(steps []any) {
 				w.bind(as, target)
 			}
 		}
-		if v, _ := st["update"].(string); v != "" {
+		// a delete (contract 0117 §2) writes the record its variable holds, as an update does
+		for _, k := range []string{"update", "delete"} {
+			v, _ := st[k].(string)
+			if v == "" {
+				continue
+			}
 			if len(w.vars[v]) == 0 {
 				w.unresolved = true
 			}
@@ -153,6 +159,20 @@ func (w *flowMoney) walk(steps []any) {
 			}
 			sort.Strings(ms)
 			w.written = append(w.written, ms...)
+		}
+		// set: {v: w} with a bare variable w: v holds what w holds (contract 0117 §3)
+		if set, ok := st["set"].(map[string]any); ok && st["create"] == nil && st["update"] == nil {
+			for _, v := range sortedKeys(set) {
+				if src, _ := set[v].(string); bareIdent(src) {
+					for m := range w.vars[src] {
+						w.bind(v, m)
+					}
+				}
+			}
+		}
+		// run_flow (contract 0117 §4): the other flow's writes are not followed here, so it fails closed
+		if rf, _ := st["run_flow"].(string); rf != "" {
+			w.unresolved = true
 		}
 		for _, k := range []string{"then", "else", "do"} {
 			w.walk(AsList(st[k]))

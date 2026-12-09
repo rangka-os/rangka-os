@@ -93,8 +93,9 @@ func (v *validator) withOverlayFields(m *Model, name string) *Model {
 func (v *validator) more() {
 	all := v.allModels()
 	conns := v.reg.Connectors
-	v.moduleNotices(all) // contract 0066 §1.1
-	v.limitScopes(all)   // contract 0057 §5
+	v.moduleNotices(all)               // contract 0066 §1.1
+	v.limitScopes(all)                 // contract 0057 §5
+	called := calledFlows(v.reg.Flows) // contract 0117 §4: a flow only run_flow runs needs no on: or schedule:
 	for _, fn := range sortedKeysM(v.reg.Flows) {
 		f := v.reg.Flows[fn]
 		if v.skip(f.App) {
@@ -105,7 +106,7 @@ func (v *validator) more() {
 		if got, ok := f.Raw["name"].(string); !ok || got != fn {
 			v.rep.extra("error", p, "name", "name_mismatch", fmt.Sprintf(`flow name "%s" must match the file name "%s"`, pyStr(f.Raw["name"]), fn))
 		}
-		if !truthy(f.Raw["on"]) && !truthy(f.Raw["schedule"]) {
+		if !truthy(f.Raw["on"]) && !truthy(f.Raw["schedule"]) && !called[fn] {
 			v.rep.extra("warn", p, "(root)", "never_runs", "a flow needs on: (an event) or schedule: (cron)")
 		}
 		v.conditionalAs(p, f.Raw["steps"])
@@ -315,6 +316,9 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 			}
 		}
 		v.mappingStep(p, w, st) // contract 0081 §3
+		if rf, ok := st["run_flow"].(string); ok {
+			v.runFlowStep(p, w+"/run_flow", rf)
+		}
 		for _, k := range []string{"where", "if", "for_each", "from"} {
 			v.parens(p, w+"/"+k, st[k])
 		}
@@ -329,6 +333,15 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 		if vals, ok := st["values"].(map[string]any); ok { // an emit step (contract 0092 §6)
 			for _, fk := range sortedKeys(vals) {
 				v.parens(p, w+"/values/"+fk, vals[fk])
+			}
+		}
+		for _, k := range []string{"with", "return"} { // run_flow and return steps (contract 0117 §4, §5)
+			if m, ok := st[k].(map[string]any); ok {
+				for _, fk := range sortedKeys(m) {
+					v.parens(p, w+"/"+k+"/"+fk, m[fk])
+				}
+			} else if k == "return" {
+				v.parens(p, w+"/return", st[k])
 			}
 		}
 		for _, k := range []string{"then", "else", "do"} {
@@ -374,6 +387,83 @@ func (v *validator) transitionStep(p, at string, tr map[string]any, all map[stri
 			v.rep.extra("error", p, at+"/to", "workflow_step_unknown", fmt.Sprintf(`no auto transition of %s goes to "%s"`, mn, to))
 		}
 	}
+}
+
+// runFlowStep checks a flow's run_flow: step (contract 0117 §4): the flow exists, has no on: and no idempotency:, and
+// never waits or asks for approval, itself or through a flow it runs.
+func (v *validator) runFlowStep(p, at, name string) {
+	f := v.reg.Flows[name]
+	if f == nil {
+		v.rep.extra("error", p, at, "run_flow_unknown", fmt.Sprintf(`"%s" is not a flow%s`, name, suggest(name, keys(v.reg.Flows))))
+		return
+	}
+	if on, ok := f.Raw["on"].(string); ok && on != "" {
+		v.rep.extra("error", p, at, "run_flow_event", fmt.Sprintf("flow %s starts on %s; run_flow runs only flows without on:, so an event a flow wrote is never taken for one the kernel or a connector saw (contract 0117 §4)", name, on))
+	}
+	if truthy(f.Raw["idempotency"]) {
+		v.rep.extra("error", p, at, "run_flow_idempotency", fmt.Sprintf("flow %s has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)", name))
+	}
+	if flowPauses(v.reg.Flows, name, map[string]bool{}) {
+		v.rep.extra("error", p, at, "run_flow_pause", fmt.Sprintf("flow %s waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)", name))
+	}
+}
+
+// flowPauses reports whether flow name has a wait or approve step anywhere, or runs a flow that has (seen stops a
+// flow that runs itself).
+func flowPauses(flows map[string]*Flow, name string, seen map[string]bool) bool {
+	f := flows[name]
+	if f == nil || seen[name] {
+		return false
+	}
+	seen[name] = true
+	return stepsPause(f.Raw["steps"], flows, seen)
+}
+
+func stepsPause(steps any, flows map[string]*Flow, seen map[string]bool) bool {
+	for _, sv := range asList(steps) {
+		st, ok := sv.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range []string{"wait", "approve"} {
+			if _, has := st[k]; has {
+				return true
+			}
+		}
+		for _, k := range []string{"then", "else", "do"} {
+			if stepsPause(st[k], flows, seen) {
+				return true
+			}
+		}
+		if rf, ok := st["run_flow"].(string); ok && flowPauses(flows, rf, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// calledFlows is the set of flows some flow's run_flow: step names, nested steps included.
+func calledFlows(flows map[string]*Flow) map[string]bool {
+	out := map[string]bool{}
+	var walk func(steps any)
+	walk = func(steps any) {
+		for _, sv := range asList(steps) {
+			st, ok := sv.(map[string]any)
+			if !ok {
+				continue
+			}
+			if rf, ok := st["run_flow"].(string); ok {
+				out[rf] = true
+			}
+			for _, k := range []string{"then", "else", "do"} {
+				walk(st[k])
+			}
+		}
+	}
+	for _, f := range flows {
+		walk(f.Raw["steps"])
+	}
+	return out
 }
 
 // noPause reports wait and approve steps anywhere under a for_each's do: (contract 0031): the loop runs in one

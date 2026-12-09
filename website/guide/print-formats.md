@@ -40,7 +40,7 @@ the base styles.
 
 Start from a reference layout in [`templates/print/`](https://github.com/rangka-os/rangka-os/tree/main/templates/print)
 (quotation, invoice, purchase order, statement) and adapt it. That folder lists the field names each layout reads.
-Guard nested values with `{{with}}`: a field that is present but empty stops the render when you reach into it.
+Guard nested values with <code v-pre>{{with}}</code>: a field that is present but empty stops the render when you reach into it.
 
 For a statement of account, add `related:` to load other records for the template, for example the customer's
 open invoices (`filter: docstatus == 1 && grand_total > paid_amount`). They arrive as `.Related.invoices`, cut at
@@ -114,10 +114,10 @@ organisation listed in `orgs:` that has no `letterheads/<id>.rk`.
 | `taxrate doc tax` | `number (taxrate .Doc .Tax)` | the PPN rate: the record's `ppn_rate`, else `tax_rate`, else the org's config (a stored 0 counts) |
 | `dppfactor doc tax` | `dppfactor .Doc .Tax` | the DPP factor (`11/12`), empty when it is exactly 1 |
 | `upper s` | | upper case |
-| `qr s` | `<img src="{{qr .Doc.code}}">` | a PNG `data:` URI of the QR code (error correction M); `""` for empty text or over 1,024 characters |
-| `barcode s` | `<img src="{{barcode .Doc.sku}}">` | a PNG `data:` URI of the Code 128 barcode; `""` when the value is not 1 to 80 printable ASCII characters |
-| `richtext v` | `{{richtext .Doc.profile}}` | a `richtext` field as HTML, sanitised again (contract 0111 §3) |
-| `markdown v` | `{{markdown .Doc.terms}}` | a `markdown` field as HTML: the text escaped first, then headings, emphasis, code, lists, quotes and http(s)/mailto links |
+| `qr s` | <code v-pre>&lt;img src="{{qr .Doc.code}}"&gt;</code> | a PNG `data:` URI of the QR code (error correction M); `""` for empty text or over 1,024 characters |
+| `barcode s` | <code v-pre>&lt;img src="{{barcode .Doc.sku}}"&gt;</code> | a PNG `data:` URI of the Code 128 barcode; `""` when the value is not 1 to 80 printable ASCII characters |
+| `richtext v` | <code v-pre>{{richtext .Doc.profile}}</code> | a `richtext` field as HTML, sanitised again (contract 0111 §3) |
+| `markdown v` | <code v-pre>{{markdown .Doc.terms}}</code> | a `markdown` field as HTML: the text escaped first, then headings, emphasis, code, lists, quotes and http(s)/mailto links |
 
 A `password` field always prints as `""`.
 

@@ -335,3 +335,90 @@ func TestPurgeAuditLargeBacklog(t *testing.T) {
 		t.Fatalf("the recent rows are kept: %d", n)
 	}
 }
+
+// The retention changes while a run is going (an owner lowers or raises audit.retention_days): each org is purged
+// with the value read when the run reached it, its audit.purged entry names that value, and the next run applies the
+// new one.
+func TestPurgeAuditRetentionChangesMidRun(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 100, 30) // past 90, within 365
+	addAudit(t, db, "a", 400, 30) // past both
+	addAudit(t, db, "a", 10, 5)
+
+	var mu sync.Mutex
+	days := 365
+	calls := 0
+	ret := func(string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		d := days
+		days = 90 // the configuration changes right after the run read it
+		return d
+	}
+	rep, err := PurgeAudit(ctx, db, ret, AuditPurgeOpts{Batch: 10})
+	if err != nil || rep.Total != 30 || rep.More {
+		t.Fatalf("first run: %+v %v, want the 30 rows past 365 days", rep, err)
+	}
+	if calls != 1 {
+		t.Fatalf("the retention is read once per org and run, read %d times", calls)
+	}
+	list, err := ListAudit(ctx, db, AuditFilter{Orgs: []string{"a"}, Org: "a", Kind: "audit.purged"})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("purge entry: %v %v", list, err)
+	}
+	if d, _ := list[0].Data.(map[string]any); d["retention_days"] != int64(365) || d["deleted"] != int64(30) {
+		t.Fatalf("the entry names the retention the run applied (365), got %+v", list[0].Data)
+	}
+	rep, err = PurgeAudit(ctx, db, ret, AuditPurgeOpts{Batch: 10})
+	if err != nil || rep.Total != 30 {
+		t.Fatalf("second run with the lowered retention: %+v %v, want the 30 rows past 90 days", rep, err)
+	}
+	if n := auditCount(t, db, "a", ""); n != 5 {
+		t.Fatalf("%d rows left, want the 5 recent ones", n)
+	}
+}
+
+// A kernel stopped in the middle of a purge (its context cancelled between or during batches) loses nothing it already
+// committed and leaves no half-deleted batch: the rows it deleted are gone and counted in an audit.purged entry, the
+// rest are untouched, the lock is free, and the next run finishes the job.
+func TestPurgeAuditStoppedMidRun(t *testing.T) {
+	base := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 5000)
+	addAudit(t, db, "a", 1, 7)
+
+	ctx, cancel := context.WithCancel(base)
+	defer cancel()
+	ret := func(string) int { return 0 }
+	auditPurgeAfterBatch = func(n int) {
+		if n == 3 {
+			cancel() // the kernel stops after the third batch committed
+		}
+	}
+	defer func() { auditPurgeAfterBatch = nil }()
+	rep, err := PurgeAudit(ctx, db, ret, AuditPurgeOpts{Batch: 100, MaxBatches: 1000})
+	batches := rep.Batches
+	if err == nil {
+		t.Fatalf("a stopped run reports the stop: %+v", rep)
+	}
+	left := auditCount(t, db, "a", "")
+	if rep.Total == 0 || left != 5007-rep.Total {
+		t.Fatalf("stopped after %d batches: report says %d deleted, %d rows left of 5007", batches, rep.Total, left)
+	}
+	if batches != 3 || rep.Total != 300 {
+		t.Fatalf("only the 3 committed batches count: %+v", rep)
+	}
+	if n := auditCount(t, db, "a", "audit.purged"); n != 1 {
+		t.Fatalf("the stopped run still records what it deleted: %d entries", n)
+	}
+	// the next run (the restarted kernel) takes the lock and finishes
+	rep2, err := PurgeAudit(base, db, ret, AuditPurgeOpts{})
+	if err != nil || rep2.Skipped || rep.Total+rep2.Total != 5000 {
+		t.Fatalf("next run: %+v %v, want the remaining %d rows", rep2, err, 5000-rep.Total)
+	}
+	if n := auditCount(t, db, "a", ""); n != 7 {
+		t.Fatalf("%d rows left, want the 7 recent ones", n)
+	}
+}

@@ -77,6 +77,9 @@ func AuditOrgs(ctx context.Context, q pg.Querier) ([]string, error) {
 	return out, nil
 }
 
+// auditPurgeAfterBatch, when set (tests only), is called after each committed batch with the run's batch count.
+var auditPurgeAfterBatch func(batches int)
+
 // errAuditPurgeBusy: another purge holds the lock.
 var errAuditPurgeBusy = fmt.Errorf("another audit purge is running")
 
@@ -135,9 +138,13 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 		return rep, err
 	}
 	var runErr error
+	// applied is the retention each org was purged with: the summary names that value even when the configuration
+	// changed during the run (the next run uses the new one)
+	applied := map[string]int{}
 orgs:
 	for _, org := range orgs {
 		days := ClampAuditRetention(retention(org))
+		applied[org] = days
 		for {
 			if rep.Batches >= opts.MaxBatches || time.Now().After(opts.Deadline) {
 				rep.More = true
@@ -157,6 +164,9 @@ orgs:
 				break orgs
 			}
 			rep.Batches++
+			if auditPurgeAfterBatch != nil {
+				auditPurgeAfterBatch(rep.Batches)
+			}
 			if n > 0 {
 				rep.Deleted[org] += n
 				rep.Total += n
@@ -172,7 +182,7 @@ orgs:
 		if n == 0 {
 			continue
 		}
-		days := ClampAuditRetention(retention(org))
+		days := applied[org]
 		summary := fmt.Sprintf("%d entri audit lebih lama dari %d hari dihapus", n, days)
 		if err := Audit(context.WithoutCancel(ctx), db, org, "system", "audit.purged", "rk_audit", summary,
 			map[string]any{"deleted": n, "retention_days": days}); err != nil && runErr == nil {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
@@ -54,5 +55,41 @@ func TestAuditPurgeTickOncePerHour(t *testing.T) {
 	a.auditPurgeTick(ctx, hour.Add(185*time.Minute), PauseState{})
 	if n := count(); n != 3 {
 		t.Fatalf("after the pause: %d jobs, want 3", n)
+	}
+}
+
+// The installation-wide audit_purge job is not in an org's job list and cannot be read by an org, as its events are
+// not in an org's event stream (contract 0112 §6, auditor finding F5).
+func TestInstallationJobHiddenFromOrgs(t *testing.T) {
+	ctx := context.Background()
+	db, err := pg.NewPool(ctx, testdb.New(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, store.SystemSQL()); err != nil {
+		t.Fatal(err)
+	}
+	q := New(db, 1, 1)
+	inst, err := q.Enqueue(ctx, nil, AuditPurgeKind, "", nil, engine.EnqueueOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := q.Enqueue(ctx, nil, "flow", "kedai", nil, engine.EnqueueOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := q.List(ctx, "kedai", "", ListFilter{})
+	if err != nil || len(list) != 1 || list[0]["id"] != own {
+		t.Fatalf("kedai's job list: %v %v, want only its own job %d", list, err, own)
+	}
+	if j, err := q.Get(ctx, "kedai", "", inst); err != nil || j != nil {
+		t.Fatalf("kedai reads the installation job: %v %v", j, err)
+	}
+	if j, err := q.Get(ctx, "kedai", "", own); err != nil || j == nil {
+		t.Fatalf("kedai reads its own job: %v %v", j, err)
+	}
+	if list, _, err := q.List(ctx, "", "", ListFilter{}); err != nil || len(list) != 1 || list[0]["id"] != inst {
+		t.Fatalf("the installation's list: %v %v", list, err)
 	}
 }

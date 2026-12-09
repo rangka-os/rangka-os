@@ -526,7 +526,7 @@ func TestJobOfOtherOrg404(t *testing.T) {
 	e.must(200, "GET", "/api/v1/system/jobs/"+id, nil)
 	e.must(200, "POST", "/auth/org", map[string]any{"org": "pt_beta"})
 	e.must(404, "GET", "/api/v1/system/jobs/"+id, nil)
-	e.must(200, "GET", "/api/v1/system/jobs/"+sys, nil) // installation-wide jobs show in every org, like the list
+	e.must(404, "GET", "/api/v1/system/jobs/"+sys, nil) // installation-wide jobs are the operator's (contract 0112 §6)
 	beta := &env{t: t, s: e.s, ts: e.ts, apps: e.apps, site: e.site}
 	beta.jar, _ = cookiejar.New(nil)
 	beta.loginAs("beta@example.test")

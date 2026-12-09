@@ -457,8 +457,9 @@ type ListFilter struct {
 // ErrBadFilter is a filter value the list does not know.
 var ErrBadFilter = errors.New("bad job filter")
 
-// List returns recent jobs of org (and installation-wide ones) matching f, newest first, and the id to pass as Before
-// for the next page (0 at the end). A non-empty actor keeps only jobs whose args.actor.id is that actor (members
+// List returns recent jobs of org matching f, newest first, and the id to pass as Before for the next page (0 at the
+// end). Installation-wide jobs (org "", the hourly audit_purge) are the operator's: an org's list shows them only when
+// org is "" itself (contract 0112 §6). A non-empty actor keeps only jobs whose args.actor.id is that actor (members
 // with a row scope see only what they queued).
 func (q *Queue) List(ctx context.Context, org, actor string, f ListFilter) ([]map[string]any, int64, error) {
 	if f.State != "" && !slices.Contains(States, f.State) {
@@ -481,7 +482,7 @@ func (q *Queue) List(ctx context.Context, org, actor string, f ListFilter) ([]ma
 	if !f.Since.IsZero() {
 		since = f.Since
 	}
-	res, err := q.DB.Query(ctx, `select `+jobCols+` from rk_jobs where ($1 = '' or state = $1) and (org_id = $2 or org_id = '')
+	res, err := q.DB.Query(ctx, `select `+jobCols+` from rk_jobs where ($1 = '' or state = $1) and org_id = $2
 		and ($4 = '' or args->'actor'->>'id' = $4) and ($5 = '' or kind = $5) and ($6 = '' or queue = $6)
 		and ($7 = '' or request_id = $7) and ($8 = 0 or id < $8) and ($9::timestamptz is null or created_at >= $9)
 		and ($10 = '' or id::text like $10 or lower(kind) like $10 or lower(coalesce(errors->-1->>'error', '')) like $10)
@@ -501,14 +502,14 @@ func (q *Queue) List(ctx context.Context, org, actor string, f ListFilter) ([]ma
 	return out, next, nil
 }
 
-// Facets are the counts per state and the kinds and queues of org's jobs (and installation-wide ones), for the job
+// Facets are the counts per state and the kinds and queues of org's own jobs (as List), for the job
 // monitor's filters; actor as in List.
 func (q *Queue) Facets(ctx context.Context, org, actor string) (counts map[string]int64, kinds, queues []string, err error) {
 	counts = map[string]int64{}
 	for _, s := range States {
 		counts[s] = 0
 	}
-	res, err := q.DB.Query(ctx, `select state, kind, queue, count(*) from rk_jobs where (org_id = $1 or org_id = '')
+	res, err := q.DB.Query(ctx, `select state, kind, queue, count(*) from rk_jobs where org_id = $1
 		and ($2 = '' or args->'actor'->>'id' = $2) group by state, kind, queue`, org, actor)
 	if err != nil {
 		return nil, nil, nil, err
@@ -533,7 +534,7 @@ func (q *Queue) Facets(ctx context.Context, org, actor string) (counts map[strin
 
 // Get returns one job when List(org, actor) would show it, with every attempt's error, else nil.
 func (q *Queue) Get(ctx context.Context, org, actor string, id int64) (map[string]any, error) {
-	res, err := q.DB.Query(ctx, "select "+jobCols+` from rk_jobs where id = $1 and (org_id = $2 or org_id = '')
+	res, err := q.DB.Query(ctx, "select "+jobCols+` from rk_jobs where id = $1 and org_id = $2
 		and ($3 = '' or args->'actor'->>'id' = $3)`, id, org, actor)
 	if err != nil || len(res.Rows) == 0 {
 		return nil, err

@@ -43,7 +43,7 @@ func TestAuditSettings(t *testing.T) {
 		}
 		return out
 	}
-	ok := site(t, "audit: {enabled: true, retention_days: 30}\n",
+	ok := site(t, "audit: {enabled: true, retention_days: 36500}\n",
 		"audit: {retention_days: 90}\norgs:\n  kedai:\n    name: Kedai\n    config: {audit: {retention_days: 730}}\n")
 	if p := problems(ok); len(p) != 0 {
 		t.Fatalf("valid audit settings: %v", p)
@@ -53,6 +53,15 @@ func TestAuditSettings(t *testing.T) {
 	got := strings.Join(problems(bad), "\n")
 	for _, want := range []string{"system.rk audit/enabled", "system.rk audit/retention_days", "config.rk audit/retention_days",
 		"config.rk audit schema", "config.rk orgs/kedai/config/audit/retention_days"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no problem at %q in:\n%s", want, got)
+		}
+	}
+	// at most 36500 days at every level (contract 0112 §2): a larger value would overflow the purge's cutoff
+	huge := site(t, "audit: {retention_days: 36501}\n",
+		"audit: {retention_days: 99999999}\norgs:\n  kedai:\n    name: Kedai\n    config: {audit: {retention_days: 3000000000}}\n")
+	got = strings.Join(problems(huge), "\n")
+	for _, want := range []string{"system.rk audit/retention_days", "config.rk audit/retention_days", "config.rk orgs/kedai/config/audit/retention_days"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no problem at %q in:\n%s", want, got)
 		}

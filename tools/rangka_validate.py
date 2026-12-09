@@ -1819,10 +1819,6 @@ def host_template(r):
     return "{auth." + r["field"] + "}" + r["tail"] + "." + r["suffix"]
 
 
-def host_template_declared(host, rules):
-    return any(r["field"] and not r["code"] and host_template(r) == host for r in rules)
-
-
 def host_names(hosts):
     return ", ".join(h["pattern"] if isinstance(h, dict) and isinstance(h.get("pattern"), str) else pystr(h) for h in hosts)
 
@@ -1874,11 +1870,13 @@ def check_account_hosts(rep, p, cn, c):
     secret = [n for n, f in fields.items() if f.get("secret") is True]
     if any("{auth." + n + "}" in token_url for n in secret):
         rep.add("error", p, "auth/token_url", "secret_misplaced", "auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)")
-    # a templated host must be one of the patterns; a fixed host (a tenant in the path) one of the fixed hosts when
-    # hosts: is declared, as the refresh checks it (contract 0033 section 2)
+    # a templated authority (the port included) needs hosts:, and the kernel holds the rendered host to them at send
+    # time: an account host pattern, or a fixed host a {auth.x} renders to (contract 0084 section 1, as for action
+    # URLs); a fixed host (a tenant in the path) must be one of the fixed hosts when hosts: is declared, as the refresh
+    # checks it (contract 0033 section 2)
     host = url_host(token_url)
-    ok = hosts is not None and host_template_declared(host, usable)
-    if "{" not in host:
+    ok = hosts is not None
+    if "{" not in url_authority(token_url):
         ok = hosts is None or any(r["fixed"] == host for r in usable)
     if not ok:
         rep.add("error", p, "auth/token_url", "secret_host_undeclared", f'auth.token_url sends the client secret and refresh token to {host}, which is not in hosts ({host_names(hosts or [])}) (contract 0017 §5, 0082 §1)')

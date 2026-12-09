@@ -81,11 +81,13 @@ func (v *validator) accountHosts(cn string, d *rk.Doc, c map[string]any) {
 	if carriesSecret(tokenURL, secret) {
 		v.rep.extra("error", d.Path, "auth/token_url", "secret_misplaced", `auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)`)
 	}
-	// a templated host must be one of the patterns; a fixed host (a tenant in the path) one of the fixed hosts when
+	// a templated authority (a placeholder anywhere between :// and the path, the port included) needs hosts:, and the
+	// kernel holds the rendered host to them at send time: an account host pattern, or a fixed host a {auth.x} renders
+	// to (contract 0084 §1, as for action URLs); a fixed host (a tenant in the path) must be one of the fixed hosts when
 	// hosts: is declared, as the refresh checks it (contract 0033 §2)
 	host := URLHost(tokenURL)
-	ok := declared && hostTemplateDeclared(host, usable)
-	if !strings.Contains(host, "{") {
+	ok := declared
+	if !strings.Contains(URLAuthority(tokenURL), "{") {
 		ok = !declared
 		for _, r := range usable {
 			ok = ok || r.Fixed == host
@@ -94,16 +96,6 @@ func (v *validator) accountHosts(cn string, d *rk.Doc, c map[string]any) {
 	if !ok {
 		v.rep.extra("error", d.Path, "auth/token_url", "secret_host_undeclared", fmt.Sprintf(`auth.token_url sends the client secret and refresh token to %s, which is not in hosts (%s) (contract 0017 §5, 0082 §1)`, host, hostNames(hosts)))
 	}
-}
-
-// hostTemplateDeclared reports whether a URL's templated host is exactly one of the declared patterns.
-func hostTemplateDeclared(host string, rules []HostRule) bool {
-	for _, r := range rules {
-		if r.Field != "" && r.Template() == host {
-			return true
-		}
-	}
-	return false
 }
 
 // hostNames lists hosts: as the reports print it.

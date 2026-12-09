@@ -246,6 +246,8 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_bad/connector.rk:20:20  error  sign_key_not_secret  auth/assertion/key  auth.assertion.key "client_id" must name a secret auth field (contract 0084 §2)
 ../broken-connectors/oauth_bad/connector.rk:19:21  error  sign_key_not_secret  auth/token_sign/key  auth.token_sign.key "client_id" must name a secret auth field (contract 0084 §1)
 ../broken-connectors/oauth_bad/connector.rk:19:15  error  private_key_sent  auth/token_sign  auth.assertion.key "client_id" is a private key and is never sent: remove {auth.client_id} (contract 0084 §2)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_misplaced  auth/token_url  auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to {auth.region}.example.com, which is not in hosts () (contract 0017 §5, 0082 §1)
 ../broken-connectors/oauth_jwt_bad/connector.rk:19:10  error  schema  auth/assertion/ttl  7200 is greater than the maximum of 3600
 ../broken-connectors/oauth_jwt_bad/connector.rk:18:10  error  oauth2_placeholder  auth/assertion/iss  auth.assertion.iss: "{auth.other_secret}" is a secret field, which may not go there (contract 0084 §1)
 ../broken-connectors/oauth_jwt_bad/connector.rk:17:13  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "kid_field" names no auth field (contract 0084 §2)
@@ -256,6 +258,7 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_kid_bad/connector.rk:14:36  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "sa_key" is a secret field: the kid is sent in the JWT header (contract 0084 §2)
 ../broken-connectors/oauth_kid_bad/connector.rk:15:9  error  private_key_sent  auth/sign  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
 ../broken-connectors/oauth_port_bad/connector.rk:11:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.port}" is in the host: declare hosts: (contract 0084 §1)
+../broken-connectors/oauth_port_bad/connector.rk:11:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.vendor.example, which is not in hosts () (contract 0017 §5, 0082 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:10:10  error  oauth2_grant_invalid  auth/grant  auth.grant is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:11:10  error  oauth2_grant_invalid  auth/scope  auth.scope is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/sign_off_bad/connector.rk:14:11  error  sign_invalid  actions/0/sign  action "ping" sets sign: false, but the connector has no auth.sign (contract 0087)
@@ -378,4 +381,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-346 error(s), 33 warning(s)
+349 error(s), 33 warning(s)

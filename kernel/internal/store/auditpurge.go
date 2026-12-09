@@ -32,6 +32,8 @@ const (
 	// auditPurgeStatementTimeout bounds one delete statement; auditPurgeMinBatch is the least budget a batch starts with.
 	auditPurgeStatementTimeout = 15 * time.Second
 	auditPurgeMinBatch         = 200 * time.Millisecond
+	// auditPurgeSummaryTimeout bounds writing all audit.purged entries of a run, after its last batch.
+	auditPurgeSummaryTimeout = 2 * time.Second
 )
 
 // auditPurgeLockKey is the advisory lock every batch takes with pg_try_advisory_xact_lock, for its own transaction
@@ -175,8 +177,9 @@ func auditOrgsDue(ctx context.Context, q pg.Querier, days map[string]int) ([]str
 // PurgeAudit deletes every org's audit rows older than retention(org) days (clamped by ClampAuditRetention) until no
 // old row is left, MaxBatches ran or Deadline passed. Only orgs with something old take part. The orgs take turns,
 // one batch each per round, starting after opts.StartAfter (where the last run stopped) and wrapping around, so a large
-// backlog or a long list of orgs never holds back the ones after it. No batch runs past Deadline: its statement
-// timeout is what is left. An error in one org's batch is recorded in Failed and that org is left for the next run;
+// backlog or a long list of orgs never holds back the ones after it. Orgs are taken in byte order, the order
+// sort.SearchStrings expects. Choosing the orgs and every batch end by Deadline (a batch's statement timeout is what is
+// left); the audit.purged entries then get auditPurgeSummaryTimeout. An error in one org's batch is recorded in Failed and that org is left for the next run;
 // the other orgs go on. Only ctx ending or another purge holding the lock stops the run early. Each org that lost
 // rows gets one audit.purged entry with the count, in its own log (never an installation-wide entry naming other
 // orgs). ctx must not be limited to one org (pg.WithOrg(ctx, "")).
@@ -191,9 +194,17 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 	if limit := time.Now().Add(AuditPurgeBudget); opts.Deadline.IsZero() || opts.Deadline.After(limit) {
 		opts.Deadline = limit
 	}
-	all, err := AuditOrgs(ctx, db)
+	if time.Until(opts.Deadline) < auditPurgeMinBatch { // no budget left: nothing is read, the cursor stays
+		rep.More = true
+		rep.ResumeAfter = opts.StartAfter
+		return rep, nil
+	}
+	// choosing the orgs runs within the budget too: a lock on rk_audit (DDL) ends the run at its deadline
+	sel, cancel := context.WithDeadline(ctx, opts.Deadline)
+	defer cancel()
+	all, err := AuditOrgs(sel, db)
 	if err != nil {
-		return rep, err
+		return rep, fmt.Errorf("audit purge: listing orgs: %w", err)
 	}
 	// applied is the retention each org is purged with, read once per run: the summary names that value even when the
 	// configuration changes during the run (the next run uses the new one)
@@ -201,9 +212,9 @@ func PurgeAudit(ctx context.Context, db *pg.Pool, retention func(org string) int
 	for _, org := range all {
 		applied[org] = ClampAuditRetention(retention(org))
 	}
-	orgs, err := auditOrgsDue(ctx, db, applied)
+	orgs, err := auditOrgsDue(sel, db, applied)
 	if err != nil {
-		return rep, err
+		return rep, fmt.Errorf("audit purge: listing orgs with old entries: %w", err)
 	}
 	// start after where the last run stopped, then wrap around
 	i := sort.SearchStrings(orgs, opts.StartAfter)
@@ -258,7 +269,10 @@ rounds:
 		}
 		pending = next
 	}
-	// the summaries are written even when the run stopped early: the rows are gone either way
+	// the summaries are written even when the run stopped early: the rows are gone either way. They get
+	// auditPurgeSummaryTimeout together, so a lock on rk_audit cannot hold the run past its budget plus that.
+	sum, cancelSum := context.WithTimeout(context.WithoutCancel(ctx), auditPurgeSummaryTimeout)
+	defer cancelSum()
 	for _, org := range all {
 		n := rep.Deleted[org]
 		if n == 0 {
@@ -266,9 +280,9 @@ rounds:
 		}
 		days := applied[org]
 		summary := fmt.Sprintf("%d entri audit lebih lama dari %d hari dihapus", n, days)
-		if err := Audit(context.WithoutCancel(ctx), db, org, "system", "audit.purged", "rk_audit", summary,
+		if err := Audit(sum, db, org, "system", "audit.purged", "rk_audit", summary,
 			map[string]any{"deleted": n, "retention_days": days}); err != nil && runErr == nil {
-			runErr = err
+			runErr = fmt.Errorf("audit purge: writing the audit.purged entry of org %q: %w", org, err)
 		}
 	}
 	return rep, runErr

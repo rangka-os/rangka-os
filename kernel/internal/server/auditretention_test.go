@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 )
@@ -64,5 +65,24 @@ func TestAuditPurgeCursor(t *testing.T) {
 	add("completed", `{"more": false}`)
 	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "" {
 		t.Fatalf("after a run that finished: %q", c)
+	}
+	// audit R3 F17: a lock on rk_jobs costs the run its resume point, not its budget
+	add("completed", `{"more": true, "resume_after": "warung"}`)
+	tx, err := e.s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "lock table rk_jobs in access exclusive mode"); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	c := auditPurgeCursor(ctx, e.s.DB, 1<<40)
+	if took := time.Since(t0); c != "" || took > auditPurgeCursorTimeout+time.Second {
+		t.Fatalf("locked rk_jobs: cursor %q after %v", c, took)
+	}
+	tx.Rollback(ctx)
+	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "warung" {
+		t.Fatalf("after the lock: %q", c)
 	}
 }

@@ -700,3 +700,71 @@ func TestPurgeAuditCollationShortRuns(t *testing.T) {
 		t.Fatalf("%d of %d orgs purged fewer than twice in 45 runs of 20 batches: %v", len(never), len(orgs), never)
 	}
 }
+
+// rangka-os#418 audit R3 F17: another session holds an ACCESS EXCLUSIVE lock on rk_audit (DDL). The run ends at its
+// deadline, says why, and deletes nothing; once the lock is gone the next run purges as usual.
+func TestPurgeAuditLockedTableEndsInBudget(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 10)
+	addAudit(t, db, "b", 400, 10)
+	tx, err := db.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), "lock table rk_audit in access exclusive mode"); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Deadline: time.Now().Add(1500 * time.Millisecond)})
+	took := time.Since(t0)
+	tx.Rollback(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "listing orgs") {
+		t.Fatalf("locked table: report %+v, err %v; want an error naming the org listing", rep, err)
+	}
+	if took > 2500*time.Millisecond {
+		t.Fatalf("locked table: the run took %v, past its 1.5 s budget", took)
+	}
+	if rep.Total != 0 {
+		t.Fatalf("locked table: deleted %d", rep.Total)
+	}
+	rep, err = PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{})
+	if err != nil || rep.Total != 20 {
+		t.Fatalf("after the lock: report %+v, err %v", rep, err)
+	}
+}
+
+// rangka-os#418 audit R3 F17: a lock taken on rk_audit after the last batch blocks the audit.purged entries; the run
+// gives them auditPurgeSummaryTimeout and then reports that the entry is missing, with the deleted count intact.
+func TestPurgeAuditLockedSummaryEndsInBudget(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 10)
+	var tx *pg.Tx
+	auditPurgeAfterBatch = func(int) {
+		var err error
+		if tx, err = db.Begin(context.Background()); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := tx.Exec(context.Background(), "lock table rk_audit in share mode"); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { auditPurgeAfterBatch = nil }()
+	t0 := time.Now()
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{})
+	took := time.Since(t0)
+	if tx != nil {
+		tx.Rollback(context.Background())
+	}
+	if err == nil || !strings.Contains(err.Error(), "audit.purged") {
+		t.Fatalf("report %+v, err %v; want an error naming the audit.purged entry", rep, err)
+	}
+	if took > auditPurgeSummaryTimeout+time.Second {
+		t.Fatalf("the run took %v", took)
+	}
+	if rep.Total != 10 || auditCount(t, db, "a", "") != 0 {
+		t.Fatalf("report %+v, %d left", rep, auditCount(t, db, "a", ""))
+	}
+}

@@ -81,6 +81,13 @@ refused unless the field says `allow_group: true` (a budget per account group). 
 per business named after the model; it has no `naming`, `is_submittable`, `tree` or `workflow` (`single_conflict`), and
 its menu entry opens straight to the form.
 
+**Calendar and Gantt (contract 0118).** Records with a date get the Kalender view on their first visible `date` or
+`datetime` field (not submittable documents); `views.calendar: {start, end?, title?, color_by?}` picks the field, adds
+an end and colours (a select, link or check field). Appointments, bookings and visits want it. Project tasks, production steps and rentals want
+`views.gantt: {start, end, title?, progress?, depends_on?, group_by?}`: two dates of one type, progress an int, float
+or percent field, `depends_on` a link to the same model, `group_by` a select, link or check field. Dragging saves an
+ordinary update, so make a date `read_only` or computed when people must not move it.
+
 **Aggregates.** A document and its lines are saved, submitted and cancelled as one unit. Put a rule that spans lines
 on the parent (`scores.map(s, ...).sum() == 0`). Never make lines their own top-level model that the user must keep in
 step with the header.

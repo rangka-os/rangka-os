@@ -116,6 +116,31 @@ The web app offers the board (Papan) on any model with a writable, visible `sele
 without `views.kanban`: its columns are that field's options, and people pick the field per person when there is more
 than one. `views.kanban` sets the default field, the card, the sum and the column order.
 
+### Calendar and Gantt
+
+```yaml
+views:
+  default: calendar            # or gantt
+  calendar: {start: starts_at, end: ends_at, title: customer, color_by: service}
+  gantt: {start: start_date, end: end_date, title: task_name, progress: done_pct, depends_on: after_task, group_by: project}
+```
+
+- **Kalender** shows records by day: Bulan, Minggu and Hari (a time grid for `datetime` fields). `start` is a `date` or
+  `datetime` field and `end` an optional field of the same type; `title` defaults to the model's title; `color_by` (a
+  `select`, `link` or `check` field) colours the events, a select option's `tone` first. A model without
+  `views.calendar` still gets a calendar on its first visible `date` or `datetime` field, unless it is a submittable
+  document (its dates are for the books; declare `views.calendar` on a document that is scheduled).
+- **Gantt** draws a bar from `start` to `end` (two `date` or two `datetime` fields), the `progress` (an `int`, `float`
+  or `percent` field, 0 to 100) filled, an arrow from the task named by `depends_on` (a `link` to the same model), and
+  lanes per value of `group_by` (a `select`, `link` or `check` field). There is no Gantt without `views.gantt`.
+- Dragging an event or a bar, stretching a bar's edge, or "Ubah jadwal" saves the new dates with an ordinary update, so
+  permissions, row scope, rules and workflows apply as on the form. The views are read only for people who may not
+  write the model, when a date field is `read_only` or computed, and (the Gantt) on phones.
+- Both can be saved as views (`view_type` `calendar` or `gantt`; a Gantt view keeps its lane in `group_by`). The
+  validators check the keys (`not_date`, `date_mismatch`, `bad_color_by`, `not_numeric`, `bad_depends_on`,
+  `bad_group_by`, and the warning `no_view` for a `views.default` the model cannot open). Full rules:
+  [contract 0118](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0118-calendar-and-gantt-views.md).
+
 ## Trees
 
 A hierarchy (chart of accounts, item categories, locations, org units) declares its parent link

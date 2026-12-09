@@ -155,7 +155,7 @@ not metadata: no change set. A personal view is its owner's alone; `owner` and `
 | --- | --- | --- |
 | GET | `/views/{model}` | `{data: [view], default: id\|null, can_share}`: the caller's own views first, then the shared views they see; `default` is the first of their roles' defaults they can use. Needs `read` on the model |
 | GET | `/views/{model}/{id}` | One view as the caller sees it; 404 `view_not_found` for a view they cannot see |
-| POST | `/views/{model}` | `{name, view_type?, filter?, filter_rows?, columns?, sort?, group_by?, board?, page_size?, shared_with?}` → 201 the view, plus `warnings` (`field_hidden_for_role`, `model_hidden_for_role`) when a role it is shared with cannot use it |
+| POST | `/views/{model}` | `{name, view_type?, filter?, filter_rows?, columns?, sort?, group_by?, board?, page_size?, shared_with?}` → 201 the view, plus `warnings` (`field_hidden_for_role`, `model_hidden_for_role`) when a role it is shared with cannot use it. `view_type` is `list`, `kanban`, `calendar`, `gantt`, `group` or `report` (a `gantt` view keeps its lane field in `group_by`, contract 0118) |
 | PATCH | `/views/{model}/{id}` | Any keys above → 200. A personal view by its owner; a shared one, and any sharing, by `owner` or `head_office` (403 `view_share_forbidden`, `view_forbidden`) |
 | DELETE | `/views/{model}/{id}` | 204; the view's role defaults go with it |
 | PUT · DELETE | `/views/{model}/defaults/{role}` | `{view: id}` makes it the role's default (the view must be shared with the role: 422 `not_shared_with_role`); DELETE clears it. `owner` and `head_office` only |

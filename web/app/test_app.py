@@ -2246,6 +2246,67 @@ def test_link_hides_inactive(page, ctx):
         f"the picker filters active: {[u for m, u in reqs if '/r/item' in u]}"
 
 
+def test_multilink_tag_and_filter(page, ctx):
+    """Many-to-many (contract 0115): tag an item with two labels in one field of its form, see them as tags in the item
+    list, and filter the list by label (one label: has, two: has_any). The temp catalogue gives item a tags multilink to
+    item_tag (enable_item_tags)."""
+    h = Http(ctx.base).login(*ctx.owner)
+    stamp = str(int(time.time() * 1000))[-6:]
+    tags = {}
+    for word in ("Kopi", "Promo"):
+        st, rec = h.call("POST", "/api/v1/r/item_tag", {"tag_name": f"{word} {stamp}"})
+        assert st == 201, f"create label {st} {rec}"
+        tags[word] = rec["name"]
+    items = {}
+    for word in ("Arabika", "Gula"):
+        st, rec = h.call("POST", "/api/v1/r/item", {"item_name": f"{word} {stamp}", "uom": "Pcs", "rate": 1000})
+        assert st == 201, f"create item {st} {rec}"
+        items[word] = rec["name"]
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/item/" + items["Arabika"])
+    wait_form(page, "Simpan")
+    field = page.locator('.ap-ml[data-field="tags"]')
+    field.locator(".rk-select-btn").click()
+    for word in ("Kopi", "Promo"):
+        opt = field.locator("[role=option]", has_text=f"{word} {stamp}")
+        opt.wait_for(timeout=10000)
+        opt.click()
+    page.keyboard.press("Escape")
+    assert field.locator(".rk-tag").count() == 2, "both labels show in the field"
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    for _ in range(200):
+        st, rec = h.call("GET", "/api/v1/r/item/" + items["Arabika"])
+        if rec.get("tags"):
+            break
+        page.wait_for_timeout(50)
+    assert rec["tags"] == [tags["Kopi"], tags["Promo"]], f"saved labels {rec.get('tags')!r}"
+    st, rec = h.call("PATCH", "/api/v1/r/item/" + items["Gula"], {"tags": [tags["Promo"]]})
+    assert st == 200 and rec["tags"] == [tags["Promo"]], f"label by API {st} {rec}"
+
+    page.evaluate("(h) => { location.hash = h; }", "#/r/item")
+    wait_rows(page)
+    bar = page.locator(".rk-filterbar")
+    bar.get_by_role("button", name="Label").click()
+    n_req = len(reqs)
+    page.locator(".rk-fopt", has_text=f"Kopi {stamp}").click()
+    page.wait_for_function("(t) => [...document.querySelectorAll('.rk-table tbody tr, .ap-lc-item')].length === 1 && document.body.innerText.includes(t)",
+                           arg=f"Arabika {stamp}", timeout=10000)
+    assert any(f"filter=tags.has('{tags['Kopi']}')" in u for m, u in reqs[n_req:]), f"one label sends has(), saw {reqs[n_req:]}"
+    row = table_rows(page).first
+    assert f"Arabika {stamp}" in row.inner_text(), "the tagged item is the one row"
+    if page.locator(".rk-table tbody tr").count():  # a phone card shows only the first columns (cardSlots)
+        chips = row.locator(".ap-ml-tag").all_inner_texts()
+        assert sorted(chips) == sorted([f"Kopi {stamp}", f"Promo {stamp}"]), f"the row shows its labels as tags, got {chips}"
+    n_req = len(reqs)
+    if not page.locator(".rk-fopt", has_text=f"Promo {stamp}").count():
+        bar.get_by_role("button", name="Label").click()
+    page.locator(".rk-fopt", has_text=f"Promo {stamp}").click()
+    page.wait_for_function("(t) => [...document.querySelectorAll('.rk-table tbody tr:not([aria-hidden]), .ap-lc-item:not([aria-hidden])')].length === 2", timeout=10000)
+    assert any(f"filter=tags.has_any(['{tags['Kopi']}', '{tags['Promo']}'])" in u for m, u in reqs[n_req:]), f"two labels send has_any(), saw {reqs[n_req:]}"
+    texts = " ".join(table_rows(page).all_inner_texts())
+    assert f"Arabika {stamp}" in texts and f"Gula {stamp}" in texts, f"both tagged items show: {texts}"
+
+
 def test_double_submit_sends_one_request(page, ctx):
     posts = []
     page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and re.search(r"/api/v1/r/lead$", r.url) else None)
@@ -4579,6 +4640,27 @@ def enable_item_active(apps):
         f.write(text.rstrip("\n") + "\n  - name: active\n    type: check\n    label: {id: Aktif}\n    default: 'true'\n")
 
 
+ITEM_TAG_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: item_tag
+label: {id: Label barang}
+naming: TAG-{####}
+title_field: tag_name
+fields:
+  - {name: tag_name, type: data, label: {id: Nama label}, required: true, in_list: true}
+"""
+
+
+def enable_item_tags(apps):
+    """Give the temp catalogue's item a tags multilink to a new item_tag model (many-to-many, contract 0115)."""
+    with open(os.path.join(apps, "core", "models", "item_tag.rk"), "w") as f:
+        f.write(ITEM_TAG_RK)
+    p = os.path.join(apps, "core", "models", "item.rk")
+    with open(p) as f:
+        text = f.read()
+    with open(p, "w") as f:
+        f.write(text.rstrip("\n") + "\n  - name: tags\n    type: multilink\n    to: item_tag\n    label: {id: Label}\n    in_list: true\n    on_delete: set_null\n")
+
+
 def enable_import_def(site):
     """When the kernel knows the `import` kind (S7: schema/0.5/import.json), give the temp site the import the scenarios
     use, so they run live; otherwise they run on mock_feature('imports'). Returns True when written."""
@@ -6505,6 +6587,7 @@ def main():
         use_side_only(SITE)
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
+        enable_item_tags(APPS)
         enable_workflow(APPS)
         enable_field_types(APPS)
         enable_tree_single(APPS)

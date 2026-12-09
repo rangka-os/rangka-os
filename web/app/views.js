@@ -47,13 +47,14 @@
         var c = r.field + " in [" + (r.value || []).map(lit).join(", ") + "]";
         return r.op === "not_in" ? "!(" + c + ")" : c;
       }
+      if (r.op === "has_any") return r.field + ".has_any([" + (r.value || []).map(lit).join(", ") + "])"; // a multilink (contract 0115)
       if (r.op === "contains") return r.field + ".contains(" + lit(r.value) + ")";
       return r.field + " " + (OPS[r.op] || "==") + " " + lit(r.value);
     }).join(" && ");
   }
 
-  function quickKeyOf(filters, field) {
-    var f = (filters || []).filter(function (x) { return (x.field || x.key) === field; })[0];
+  function quickKeyOf(filters, field, op) {
+    var f = (filters || []).filter(function (x) { return (x.field || x.key) === field && !!x.multi === (op === "has_any"); })[0];
     return f ? f.key : null;
   }
 
@@ -64,7 +65,7 @@
     base = base || {};
     var fval = {}, extraRows = [];
     (v.filter_rows || []).forEach(function (r) {
-      var k = r.op === "in" && Array.isArray(r.value) ? quickKeyOf(filters, r.field) : null;
+      var k = (r.op === "in" || r.op === "has_any") && Array.isArray(r.value) ? quickKeyOf(filters, r.field, r.op) : null;
       if (k && !fval[k]) fval[k] = r.value.slice();
       else extraRows.push(r);
     });
@@ -75,13 +76,14 @@
     };
   }
 
-  /** What is on screen → the body of POST/PATCH /views: the quick filters as `in` rows (in the order of `filters`), then
+  /** What is on screen → the body of POST/PATCH /views: the quick filters as `in` rows (`has_any` for a multilink) in the
+   *  order of `filters`, then
    *  the rows and filter the picked view had that are not quick filters (base: a viewState). */
   function viewBody(prefs, fval, filters, base) {
     var rows = [];
     (filters || []).forEach(function (f) {
       var v = (fval || {})[f.key] || [];
-      if (v.length) rows.push({ field: f.field || f.key, op: "in", value: v.slice() });
+      if (v.length) rows.push({ field: f.field || f.key, op: f.multi ? "has_any" : "in", value: v.slice() });
     });
     return { view_type: prefs.view || "list", sort: prefs.sort || "", columns: (prefs.columns || []).slice(), group_by: prefs.view === "group" ? prefs.group || "" : "",
       board: prefs.view === "kanban" ? prefs.board || "" : "", filter_rows: rows.concat(base ? base.extraRows || [] : []), filter: base ? base.filter || "" : "" };

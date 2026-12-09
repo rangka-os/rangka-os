@@ -127,6 +127,7 @@
       return typeof v === "number" ? v !== 0 : !!v;
     }
     if (t === "table" || t === "multiselect" || t === "json" || t === "daterange" || t === "geo") return v;
+    if (t === "multilink") return Array.isArray(v) ? v.map(celString) : v == null ? [] : undefined;
     if (t === "date") return typeof v === "string" ? (v.length >= 10 ? v.slice(0, 10) : v) : undefined;
     if (typeof v === "object") return undefined;
     return celString(v);
@@ -135,7 +136,7 @@
   function zeroOf(t) {
     if (NUMERIC[t]) return 0;
     if (t === "check") return false;
-    if (t === "table" || t === "multiselect") return [];
+    if (t === "table" || t === "multiselect" || t === "multilink") return [];
     if (t === "json" || t === "daterange" || t === "geo" || t === "heading") return null; // a heading has no value (0111 §4)
     return "";
   }
@@ -191,6 +192,9 @@
         if (e.method === "contains") return str.indexOf(String(sa[0])) >= 0;
       }
       if (e.method === "contains") { var ca = ev(e.args[0], scope); return (raw || []).some(function (x) { return equal(x, ca); }); }
+      // a multilink's filters (contract 0115 §4), on any list: has(x) is one item, has_any(xs) is any of xs
+      if (e.method === "has") { var ha = ev(e.args[0], scope); return (raw || []).some(function (x) { return equal(x, ha); }); }
+      if (e.method === "has_any") { var hs = ev(e.args[0], scope) || []; return (raw || []).some(function (x) { return hs.some(function (y) { return equal(x, y); }); }); }
       if (e.method === "size") return (raw || []).length;
       if (e.method === "join") { var sep = e.args.length ? String(ev(e.args[0], scope)) : ""; return (raw || []).map(celString).join(sep); }
       var on = raw || [];

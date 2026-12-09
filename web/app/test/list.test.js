@@ -28,6 +28,16 @@ test("buildFilter joins one clause per filter with &&, skips empty selections, m
     "status in ['paid', 'overdue'] && stage in ['won']");
 });
 
+test("a multilink quick filter matches with has / has_any (contract 0115 §4)", () => {
+  const A = load();
+  assert.strictEqual(A.hasClause("tags", ["kopi"]), "tags.has('kopi')");
+  assert.strictEqual(A.hasClause("tags", ["kopi", "O'Neil"]), "tags.has_any(['kopi', 'O\\'Neil'])");
+  const filters = [{ key: "stage" }, { key: "tags", multi: true }];
+  assert.strictEqual(A.buildFilter({ stage: ["won"], tags: ["kopi"] }, filters), "stage in ['won'] && tags.has('kopi')");
+  assert.strictEqual(A.buildFilter({ tags: ["kopi", "promo"] }, filters), "tags.has_any(['kopi', 'promo'])");
+  assert.strictEqual(A.buildFilter({ tags: [] }, filters), "");
+});
+
 test("sort helpers: parse, format, toggle", () => {
   const A = load();
   assert.strictEqual(A.parseSort(undefined), null);

@@ -91,6 +91,7 @@
           var o2 = (f.options || []).filter(function (y) { return y.value === x; })[0];
           return o2 ? L(o2.label) || String(x) : String(x);
         }).join(", ") || "kosong";
+      case "multilink": return [].concat(v).map(String).join(", ") || "kosong"; // record names (contract 0115 §7)
       case "currency": return API && API.rupiah ? API.rupiah(v) : "Rp " + number(v);
       case "date": return API && API.tanggal ? API.tanggal(v) : String(v);
       case "datetime": return historyTime(v);

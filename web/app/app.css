@@ -1813,3 +1813,7 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-tree-row { padding-inline-start: calc(4px + var(--d, 0) * 12px); }
   .ap-tree-acts { width: 100%; justify-content: flex-end; }
 }
+/* multilink (contract 0115): the linked records as tags, wrapping on a phone */
+.ap-ml-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; vertical-align: middle; }
+.ap-ml-tag { padding: 0 6px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); text-decoration: none; }
+a.ap-ml-tag:hover { color: var(--ink); text-decoration: underline; }

@@ -228,6 +228,7 @@
     var pv = plainValue(f, v);
     if (pv != null) return pv;
     if (f && f.type === "link" && v != null && v !== "") return String(ctx.cache.title(f.to, v) || v);
+    if (f && f.type === "multilink") return multilinkNames(v).map(function (n) { return String(ctx.cache.title(f.to, n) || n); }).join(", ");
     if (f && f.type === "select" && v != null && v !== "") {
       var o = (f.options || []).filter(function (x) { return x.value === v; })[0];
       return o ? String(L(o.label)) : String(v);
@@ -252,6 +253,18 @@
   }
   var PLAIN_TYPES = { richtext: 1, markdown: 1, time: 1, email: 1, url: 1, barcode: 1 };
   RA.plainValue = plainValue;
+  /** A multilink value (contract 0115) as its record names: a list, or one text of names separated by commas. */
+  function multilinkNames(v) {
+    if (v == null || v === "") return [];
+    var l = Array.isArray(v) ? v : String(v).split(",");
+    var seen = {}, out = [];
+    l.forEach(function (x) {
+      var n = String(x && typeof x === "object" ? x.name || "" : x).trim();
+      if (n && !seen[n]) { seen[n] = true; out.push(n); }
+    });
+    return out;
+  }
+  RA.multilinkNames = multilinkNames;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -273,6 +286,7 @@
     // a password is never read back (contract 0111 §2): the form only says one is kept
     if (f.type === "password") return h("span", { className: "ap-pw" }, h("span", { "aria-hidden": "true" }, "••••••"), h("small", { className: "ap-pw-note" }, "Disimpan tersembunyi"));
     if (f.type === "heading") return "";
+    if (f.type === "multilink") return multilinkChips(ctx, f, v, true);
     if (v == null || v === "") return f.type === "currency" ? API.rupiah(0) : "—";
     switch (f.type) {
       case "email": return h("a", { href: "mailto:" + String(v), className: "ap-work-link" }, String(v));
@@ -302,6 +316,46 @@
     }
   }
   RA.fieldText = fieldText;
+
+  /** A multilink's records as chips (titles), "—" when it holds none. With links, each chip opens its record when the
+   *  caller may read the model (as a link field's text does). */
+  function multilinkChips(ctx, f, v, links) {
+    var names = multilinkNames(v);
+    if (!names.length) return "—";
+    var to = (ctx.meta.models || {})[f.to], open = links && to && !(to.can && to.can.read === false);
+    return h("span", { className: "ap-ml-chips" }, names.map(function (n) {
+      var t = String(ctx.cache.title(f.to, n) || n);
+      return open ? h("a", { key: n, className: "rk-tag ap-ml-tag", href: "#/r/" + f.to + "/" + enc(n) }, t) : h("span", { key: n, className: "rk-tag ap-ml-tag" }, t);
+    }));
+  }
+  RA.multilinkChips = multilinkChips;
+
+  /* ---------------------------------------------------------------- multilink field (contract 0115): pick several records */
+  var MULTI_LIMIT = 200;
+  function MultiLinkInput(p) {
+    var ctx = p.ctx, f = p.field, to = f.to, tm = (ctx.meta.models || {})[to];
+    var rs = useState(null), recs = rs[0], setRecs = rs[1]; // null until the first page of the target model answers
+    useEffect(function () {
+      var dead = false;
+      ctx.api.list(to, { filter: pickFilter(ctx, to), limit: MULTI_LIMIT }).then(function (r) {
+        if (dead) return;
+        (r.data || []).forEach(function (x) { ctx.cache.put(to, x); });
+        setRecs(r.data || []);
+      }, function () { if (!dead) setRecs([]); });
+      return function () { dead = true; };
+    }, [to]);
+    var names = multilinkNames(p.value);
+    var opts = (recs || []).map(function (x) { return { value: x.name, label: ctx.eng.title(to, x) || String(x.name), hint: ctx.eng.title(to, x) && ctx.eng.title(to, x) !== x.name ? x.name : undefined }; });
+    names.forEach(function (n) { // a value outside the first page (or switched off) keeps showing
+      if (!opts.some(function (o) { return o.value === n; })) opts.push({ value: n, label: String(ctx.cache.title(to, n) || n) });
+    });
+    var noun = tm ? L(tm.label).toLowerCase() : to;
+    return h("div", { className: cx("ap-fw ap-ml", p.error && "rk-field-error"), id: p.id, "data-field": f.name },
+      h(R.MultiSelect, { key: recs ? "ok" : "wait", label: p.label, value: names, options: opts,
+        placeholder: recs ? "Pilih " + noun + "…" : "Memuat " + noun + "…",
+        onChange: function (v) { p.onChange(v); } }),
+      p.error || p.hint ? h("span", { className: "rk-field-hint", role: p.error ? "alert" : undefined }, p.error || p.hint) : null);
+  }
 
 
   /* ---------------------------------------------------------------- inputs that keep the typed text while focused */
@@ -643,6 +697,8 @@
         break;
       case "link":
         return h(LinkInput, { ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, filter: p.linkFilter, onChange: set });
+      case "multilink":
+        return h(MultiLinkInput, { ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });
       case "date":
         return h(R.DatePicker, { key: id + "|" + (v || ""), id: id, label: label, value: v || undefined, today: ctx.meta.today, error: p.error, hint: hint,
           relativeTo: f.relative_to ? rec[f.relative_to] : undefined,

@@ -56,12 +56,19 @@
   /** inClause("status", ["paid","draft"]) → "status in ['paid','draft']". */
   function inClause(field, values) { return field + " in [" + values.map(celQuote).join(", ") + "]"; }
 
-  /** Quick-filter selection → one CEL string. filters: [{key, field}] (field defaults to key); sel: {key: [values]}. */
+  /** hasClause("tags", ["kopi"]) → "tags.has('kopi')", several → "tags.has_any(['kopi', 'promo'])": a multilink's filter
+   *  (contract 0115 §4). */
+  function hasClause(field, values) {
+    return values.length === 1 ? field + ".has(" + celQuote(values[0]) + ")" : field + ".has_any([" + values.map(celQuote).join(", ") + "])";
+  }
+
+  /** Quick-filter selection → one CEL string. filters: [{key, field, multi}] (field defaults to key; multi: a multilink,
+   *  matched with has/has_any); sel: {key: [values]}. */
   function buildFilter(sel, filters) {
     var parts = [];
     (filters || []).forEach(function (f) {
       var v = (sel || {})[f.key] || [];
-      if (v.length) parts.push(inClause(f.field || f.key, v));
+      if (v.length) parts.push(f.multi ? hasClause(f.field || f.key, v) : inClause(f.field || f.key, v));
     });
     return parts.join(" && ");
   }
@@ -296,6 +303,7 @@
   RA.celQuote = celQuote;
   RA.inClause = inClause;
   RA.buildFilter = buildFilter;
+  RA.hasClause = hasClause;
   RA.sortParam = sortParam;
   RA.parseSort = parseSort;
   RA.nextSort = nextSort;
@@ -350,6 +358,7 @@
     if (fd.type === "check") return v ? h(R.Icon, { name: "check", label: "Ya" }) : h("span", { style: { color: "var(--faint)" } }, "—");
     if (fd.type === "link" && fd.to === "user") { var t = ctx.cache.title("user", v); return h("span", { className: "pv-user" }, h(R.Avatar, { name: t, size: 20 }), t); }
     if (fd.type === "link") return ctx.cache.title(fd.to, v);
+    if (fd.type === "multilink") return !RA.multilinkNames(v).length ? "" : RA.multilinkChips ? RA.multilinkChips(ctx, fd, v, false) : RA.multilinkNames(v).join(", ");
     if (fd.type === "currency") return h(R.Amount, { value: v });
     if (fd.type === "date") return global.RangkaAppAPI.tanggal(v);
     if (fd.type === "percent") return fmtNum(v) + "%";
@@ -379,8 +388,8 @@
       setExtra({});
       var links = [];
       (mm.fields || []).forEach(function (f) {
-        if (links.length >= 3 || f.type !== "link" || !(ctx.meta.models || {})[f.to]) return;
-        if (f.to === "user" || f.in_list) links.push(f);
+        if (links.length >= 3 || (f.type !== "link" && f.type !== "multilink") || !(ctx.meta.models || {})[f.to]) return;
+        if (f.to === "user" || f.in_list || f.in_filter) links.push(f);
       });
       links.forEach(function (f) {
         ctx.api.list(f.to, { limit: 100 }).then(function (r) {
@@ -404,6 +413,8 @@
         }) });
       } else if (f.type === "link" && extra[f.name] && extra[f.name].length) {
         out.push({ key: f.name, label: L(f.label), options: extra[f.name] });
+      } else if (f.type === "multilink" && extra[f.name] && extra[f.name].length) {
+        out.push({ key: f.name, label: L(f.label), options: extra[f.name], multi: true });
       }
     });
     if (mm.is_submittable) {

@@ -217,3 +217,12 @@ test("passwordHint: keep-it hint only over a stored hash, not on a single model'
   assert.strictEqual(A.passwordHint({ name: "kunci_toko" }, false), undefined);
   assert.strictEqual(A.passwordHint({ name: "kunci_toko" }, true), "Kosongkan agar tidak berubah");
 });
+
+test("multilinkNames reads a multilink value: a list or a comma text, trimmed, without blanks or repeats (contract 0115)", () => {
+  const A = load();
+  assert.deepStrictEqual([...A.multilinkNames(["kopi", " promo ", "kopi", ""])], ["kopi", "promo"]);
+  assert.deepStrictEqual([...A.multilinkNames("kopi, promo,,teh")], ["kopi", "promo", "teh"]);
+  assert.deepStrictEqual([...A.multilinkNames([{ name: "kopi" }])], ["kopi"]);
+  assert.deepStrictEqual([...A.multilinkNames(null)], []);
+  assert.deepStrictEqual([...A.multilinkNames("")], []);
+});

@@ -109,3 +109,17 @@ test("rowsCEL quotes every value as the kernel does: newlines, tabs, control cha
   assert.strictEqual(A.rowsCEL([{ field: "n", op: "in", value: ["O'Neil", "a\\b", "Ñoño 中文 😀"] }]), "n in ['O\\'Neil', 'a\\\\b', 'Ñoño 中文 😀']");
   assert.ok(!/[\n\r]/.test(A.rowsCEL([{ field: "n", op: "contains", value: "1\n2\r3" }])), "a literal never spans lines");
 });
+
+test("a multilink quick filter saves as a has_any row and comes back as the same quick filter (contract 0115)", () => {
+  const A = load();
+  assert.strictEqual(A.rowsCEL([{ field: "tags", op: "has_any", value: ["kopi", "O'Neil"] }]), "tags.has_any(['kopi', 'O\\'Neil'])");
+  const filters = [{ key: "stage" }, { key: "tags", multi: true }];
+  const body = A.viewBody({ view: "list" }, { stage: ["won"], tags: ["kopi", "promo"] }, filters, null);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(body.filter_rows)), [{ field: "stage", op: "in", value: ["won"] }, { field: "tags", op: "has_any", value: ["kopi", "promo"] }]);
+  const st = A.viewState({ filter_rows: body.filter_rows }, filters, {});
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(st.fval)), { stage: ["won"], tags: ["kopi", "promo"] });
+  assert.strictEqual(st.extra, "");
+  // an `in` row on a multilink is not its quick filter: it stays an extra row
+  const other = A.viewState({ filter_rows: [{ field: "tags", op: "in", value: ["kopi"] }] }, filters, {});
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(other.fval)), {});
+});

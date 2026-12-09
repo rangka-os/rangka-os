@@ -19,18 +19,19 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
-  var CONN_STATE = { available: ["default", "Belum dipasang"], needs_auth: ["warn", "Perlu kunci"], untested: ["new", "Belum diuji"],
-    ready: ["ok", "Siap"], error: ["bad", "Gangguan"], host_unavailable: ["default", "Tidak tersedia di sini"] };
-  var HOST_MARK = "◆ Disediakan Rangka Cloud";
+  var CONN_STATE = { available: ["default", T("Belum dipasang")], needs_auth: ["warn", T("Perlu kunci")], untested: ["new", T("Belum diuji")],
+    ready: ["ok", T("Siap")], error: ["bad", T("Gangguan")], host_unavailable: ["default", T("Tidak tersedia di sini")] };
+  var HOST_MARK = T("◆ Disediakan Rangka Cloud");
 
   /** A host connector (contract 0063 §2): Rangka Cloud provides its keys. */
   function isHost(c) { return !!c && c.provided_by === "host"; }
   /** The status word of a connector; a host connector waiting for its keys says "Menunggu Rangka Cloud". */
   function connStatus(c) {
-    if (isHost(c) && c.state === "needs_auth") return ["warn", "Menunggu Rangka Cloud"];
+    if (isHost(c) && c.state === "needs_auth") return ["warn", T("Menunggu Rangka Cloud")];
     return CONN_STATE[c.state] || ["default", c.state];
   }
   /** Whether a card shows under the filter (all, on, off): a host connector this kernel does not serve only under Semua. */
@@ -42,21 +43,22 @@
   /** The tier marker of a card: [tone, words], or null for community (the default). */
   function tierMark(c) {
     if (!c) return null;
-    if (c.tier === "verified") return ["ok", "Diuji tim Rangka"];
-    if (c.tier === "unofficial") return ["warn", "Tidak resmi"];
+    if (c.tier === "verified") return ["ok", T("Diuji tim Rangka")];
+    if (c.tier === "unofficial") return ["warn", T("Tidak resmi")];
     return null;
   }
   var MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
   /** YYYY-MM-DD as "20 November 2026"; anything else as it is. */
   function idDate(v) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+    if (m && MONTHS[+m[2] - 1] && global.RangkaI18n) return global.RangkaI18n.date(v, true); // contract 0125 §6
     return m && MONTHS[+m[2] - 1] ? +m[3] + " " + MONTHS[+m[2] - 1] + " " + m[1] : v;
   }
   /** The detail row of the tier, in plain words. */
   function tierText(c) {
     if (c.tier === "verified") return "Diuji langsung oleh tim Rangka" + (c.verified_at ? " pada " + idDate(c.verified_at) : "");
-    if (c.tier === "unofficial") return "Memakai API tidak resmi";
-    return "Belum diuji langsung oleh tim Rangka";
+    if (c.tier === "unofficial") return T("Memakai API tidak resmi");
+    return T("Belum diuji langsung oleh tim Rangka");
   }
   /** The active environment's words: its label, else its name, with "(tanpa transaksi nyata)" for a test environment. */
   function envText(c, L) {
@@ -68,7 +70,7 @@
   /** The warning of an unofficial connector: its reason, the ban sentence unless the reason already says so, and
    *  who approves installing it. */
   function unofficialText(c, L) {
-    var reason = (L ? L(c.risk && c.risk.reason) : "") || "Penyedianya tidak mengizinkan cara ini.";
+    var reason = (L ? L(c.risk && c.risk.reason) : "") || T("Penyedianya tidak mengizinkan cara ini.");
     if (!/[.!?]$/.test(reason)) reason += ".";
     var ban = /blokir|ban(ned)?\b/i.test(reason) ? "" : " Nomor atau akun usaha bisa diblokir oleh penyedianya.";
     return reason + ban + " Pemasangannya perlu persetujuan pemilik usaha.";
@@ -88,13 +90,13 @@
 
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v || ""); }
 
-  var CATEGORIES = [["sales", "Penjualan"], ["purchasing", "Pembelian"], ["stock", "Stok"], ["finance", "Keuangan"], ["tax", "Pajak"],
-    ["people", "Orang"], ["operations", "Operasional"], ["messaging", "Pesan"], ["payments", "Pembayaran"], ["marketplace", "Marketplace"], ["other", "Lainnya"]];
+  var CATEGORIES = [["sales", T("Penjualan")], ["purchasing", T("Pembelian")], ["stock", T("Stok")], ["finance", T("Keuangan")], ["tax", T("Pajak")],
+    ["people", T("Orang")], ["operations", T("Operasional")], ["messaging", T("Pesan")], ["payments", T("Pembayaran")], ["marketplace", T("Marketplace")], ["other", T("Lainnya")]];
   /** The status word of a module or app (§6): Terpasang, Belum dipasang, Tidak termasuk paket. */
   function unitStatus(u) {
-    if (u.installed) return ["ok", "Terpasang"];
-    if (u.in_plan === false) return ["warn", "Tidak termasuk paket"];
-    return ["default", "Belum dipasang"];
+    if (u.installed) return ["ok", T("Terpasang")];
+    if (u.in_plan === false) return ["warn", T("Tidak termasuk paket")];
+    return ["default", T("Belum dipasang")];
   }
 
   /** One line in plain words: the summary, else the model labels a module adds ("Menambah: Pelanggan, Pemasok"). */
@@ -129,22 +131,22 @@
     var x = p.item, conn = p.tab === "sambungan", st = conn ? connStatus(x) : unitStatus(x), rows = [];
     var host = conn && isHost(x);
     if (conn) {
-      if (host) rows.push(["Layanan", HOST_MARK]);
-      if (x.vendor) rows.push(["Penyedia", x.vendor]);
-      rows.push(["Status uji", tierText(x)]);
-      if (envText(x, L)) rows.push(["Lingkungan", envText(x, L)]);
-      rows.push(["Mengirim data ke", (x.hosts || []).length ? x.hosts.join(", ") : "Belum tercatat"]);
-      rows.push(["Dipakai oleh", (x.used_by || []).length ? x.used_by.length + " alur kerja" : "Belum dipakai"]);
-      if (x.money) rows.push(["Uang", "Menyentuh pembayaran atau saldo"]);
+      if (host) rows.push([T("Layanan"), HOST_MARK]);
+      if (x.vendor) rows.push([T("Penyedia"), x.vendor]);
+      rows.push([T("Status uji"), tierText(x)]);
+      if (envText(x, L)) rows.push([T("Lingkungan"), envText(x, L)]);
+      rows.push([T("Mengirim data ke"), (x.hosts || []).length ? x.hosts.join(", ") : T("Belum tercatat")]);
+      rows.push([T("Dipakai oleh"), (x.used_by || []).length ? x.used_by.length + " alur kerja" : T("Belum dipakai")]);
+      if (x.money) rows.push([T("Uang"), T("Menyentuh pembayaran atau saldo")]);
       var keys = (x.auth || []).map(function (f) { return (L(f.label) || f.name) + (f.set ? " (terisi)" : " (belum)"); });
-      if (host) rows.push(["Kunci", "Diisi oleh Rangka Cloud"]);
-      else rows.push(["Kunci", keys.length ? keys.join(", ") : "Tidak perlu kunci"]);
+      if (host) rows.push([T("Kunci"), T("Diisi oleh Rangka Cloud")]);
+      else rows.push([T("Kunci"), keys.length ? keys.join(", ") : T("Tidak perlu kunci")]);
     } else {
       var models = (x.models || []).map(function (m) { return L(m.label) || m.name; });
-      rows.push(["Menambah", models.length ? models.join(", ") : "Tidak menambah data baru"]);
-      rows.push(["Butuh", (x.requires || []).length ? nameList(x.requires, p.byName) : "Tidak butuh yang lain"]);
-      rows.push(["Dipakai oleh", (x.required_by || []).length ? nameList(x.required_by, p.byName) : "Tidak ada"]);
-      if (x.in_plan === false) rows.push(["Paket", "Tidak termasuk paket " + (x.plan || "kamu")]);
+      rows.push([T("Menambah"), models.length ? models.join(", ") : T("Tidak menambah data baru")]);
+      rows.push([T("Butuh"), (x.requires || []).length ? nameList(x.requires, p.byName) : T("Tidak butuh yang lain")]);
+      rows.push([T("Dipakai oleh"), (x.required_by || []).length ? nameList(x.required_by, p.byName) : T("Tidak ada")]);
+      if (x.in_plan === false) rows.push([T("Paket"), "Tidak termasuk paket " + (x.plan || "kamu")]);
     }
     // Pasang / Lepas (contract 0036 §4): the kernel builds the change set; the shell's change-set card takes it from there
     var bs = useState(null), busy = bs[0], setBusy = bs[1];
@@ -155,31 +157,31 @@
       setBusy(kind); setErr(null);
       var body = kind === "add" ? { add: [x.name] } : { remove: [x.name] };
       p.ctx.api.catalogueChange(body).then(function (cs) { setBusy(null); p.onProposed(cs); },
-        function (e) { setBusy(null); setErr((e && e.message) || "Perubahan tidak bisa diusulkan"); });
+        function (e) { setBusy(null); setErr((e && e.message) || T("Perubahan tidak bisa diusulkan")); });
     }
     var actions = null;
     if (!conn && p.ctx.showChangeSet && !p.ctx.readOnly) { // no change while offline or previewing a change set
       if (!x.installed && x.in_plan !== false) {
-        actions = h(R.Button, { variant: "primary", icon: "add", loading: busy === "add", disabled: !!busy, onClick: function () { act("add"); } }, "Pasang");
+        actions = h(R.Button, { variant: "primary", icon: "add", loading: busy === "add", disabled: !!busy, onClick: function () { act("add"); } }, T("Pasang"));
       } else if (removable) {
-        actions = h(R.Button, { loading: busy === "remove", disabled: !!busy, onClick: function () { act("remove"); } }, "Lepas");
+        actions = h(R.Button, { loading: busy === "remove", disabled: !!busy, onClick: function () { act("remove"); } }, T("Lepas"));
       } else if (x.installed) {
-        actions = h("p", { className: "ap-muted" }, "Terpasang karena dibutuhkan " + (nameList(x.required_by || [], p.byName) || "bagian lain") + ".");
+        actions = h("p", { className: "ap-muted" }, "Terpasang karena dibutuhkan " + (nameList(x.required_by || [], p.byName) || T("bagian lain")) + ".");
       }
     }
     return h(R.Drawer, { title: titleOf(x), subtitle: summaryOf(x), icon: conn ? "plug" : "apps", onClose: p.onClose,
       headerActions: h(R.Lozenge, { tone: st[0] }, st[1]) },
-      conn && x.tier === "unofficial" ? h(R.DrawerSection, null, h(R.Alert, { tone: "warn", title: "Sambungan tidak resmi" },
+      conn && x.tier === "unofficial" ? h(R.DrawerSection, null, h(R.Alert, { tone: "warn", title: T("Sambungan tidak resmi") },
         unofficialText(x, L))) : null,
       h(R.DrawerSection, null, h(R.Descriptions, { column: 1, items: rows })),
       actions ? h(R.DrawerSection, null, err ? h(R.Alert, { tone: "bad", title: err }) : null,
         h("div", { className: "ap-cat-acts" }, actions),
-        !x.installed || removable ? h("p", { className: "ap-muted" }, "Perubahan ini jadi usulan yang perlu disetujui dulu sebelum berlaku.") : null) : null,
+        !x.installed || removable ? h("p", { className: "ap-muted" }, T("Perubahan ini jadi usulan yang perlu disetujui dulu sebelum berlaku.")) : null) : null,
       conn && x.state === "needs_auth" ? h(R.DrawerSection, null, h("p", { className: "ap-muted" }, host
-        ? "Menunggu Rangka Cloud mengisi kuncinya. Kamu tidak perlu mengisi apa pun."
-        : "Kunci diatur oleh pemilik usaha. Mengisi kunci dari sini menyusul.")) : null,
+        ? T("Menunggu Rangka Cloud mengisi kuncinya. Kamu tidak perlu mengisi apa pun.")
+        : T("Kunci diatur oleh pemilik usaha. Mengisi kunci dari sini menyusul."))) : null,
       conn && x.state === "host_unavailable" ? h(R.DrawerSection, null, h("p", { className: "ap-muted" },
-        "Layanan ini disediakan Rangka Cloud dan hanya bisa dipakai di usaha yang berjalan di Rangka Cloud.")) : null,
+        T("Layanan ini disediakan Rangka Cloud dan hanya bisa dipakai di usaha yang berjalan di Rangka Cloud."))) : null,
       h(R.DrawerSection, null, h("p", { className: "ap-cat-tech" }, (conn ? "Konektor " : x.kind === "module" ? "Modul " : "App ") + x.name + (x.version ? " · versi " + x.version : ""))));
   }
 
@@ -196,20 +198,20 @@
         function (e) { if (live) set({ loading: false, data: null, error: e }); });
       return function () { live = false; };
     }, [ctx.meta]); // an applied change set reloads meta: read the catalogue again
-    if (s.error && s.error.status === 403) return h(React.Fragment, null, h(R.PageHeader, { title: "Modul dan sambungan" }), h(RA.ForbiddenState || "div", { what: "Modul dan sambungan" }));
+    if (s.error && s.error.status === 403) return h(React.Fragment, null, h(R.PageHeader, { title: T("Modul dan sambungan") }), h(RA.ForbiddenState || "div", { what: T("Modul dan sambungan") }));
 
     var d = s.data || {}, units = (d.modules || []).concat(d.apps || []), conns = d.connectors || [];
     var byName = {};
     units.forEach(function (u) { byName[u.name] = u; });
     var items = tab === "modul" ? units : conns;
     var shown = items.filter(function (x) { return matches(x, q) && shownBy(x, filter); });
-    var tabs = [{ value: "modul", label: "Modul", count: s.data ? units.length : undefined }, { value: "sambungan", label: "Sambungan", count: s.data ? conns.length : undefined }];
+    var tabs = [{ value: "modul", label: T("Modul"), count: s.data ? units.length : undefined }, { value: "sambungan", label: T("Sambungan"), count: s.data ? conns.length : undefined }];
     var cur = open && items.filter(function (x) { return x.name === open; })[0];
 
     var body;
-    if (s.error) body = h(R.Alert, { tone: "bad", title: "Katalog tidak bisa dimuat" }, s.error.message);
+    if (s.error) body = h(R.Alert, { tone: "bad", title: T("Katalog tidak bisa dimuat") }, s.error.message);
     else if (s.loading) body = h(R.Skeleton, { lines: 4 });
-    else if (!shown.length) body = h(R.EmptyState, { title: q ? "Tidak ada yang cocok dengan “" + q + "”" : tab === "modul" ? "Belum ada modul di sini" : "Belum ada sambungan di sini" });
+    else if (!shown.length) body = h(R.EmptyState, { title: q ? "Tidak ada yang cocok dengan “" + q + "”" : tab === "modul" ? T("Belum ada modul di sini") : T("Belum ada sambungan di sini") });
     else body = CATEGORIES.map(function (c) {
       var list = shown.filter(function (x) { return (x.category || "other") === c[0]; });
       if (!list.length) return null;
@@ -220,15 +222,15 @@
     });
 
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Modul dan sambungan",
+      h(R.PageHeader, { title: T("Modul dan sambungan"),
         tabs: h(R.Tabs, { tabs: tabs, value: tab, onChange: function (v) { setTab(v); setOpen(null); } }) }),
       h("div", { className: "rk-shell-content" },
-        h("p", { className: "ap-muted" }, tab === "modul" ? "Bagian usaha yang bisa kamu pakai di Rangka, sudah dipasang atau belum." : "Layanan lain yang bisa disambungkan ke Rangka, seperti WhatsApp atau pembayaran."),
+        h("p", { className: "ap-muted" }, tab === "modul" ? T("Bagian usaha yang bisa kamu pakai di Rangka, sudah dipasang atau belum.") : T("Layanan lain yang bisa disambungkan ke Rangka, seperti WhatsApp atau pembayaran.")),
         h("div", { className: "ap-cat-tools" },
-          h("input", { type: "search", className: "ap-cat-search", placeholder: tab === "modul" ? "Cari modul" : "Cari sambungan", "aria-label": tab === "modul" ? "Cari modul" : "Cari sambungan", value: q,
+          h("input", { type: "search", className: "ap-cat-search", placeholder: tab === "modul" ? T("Cari modul") : T("Cari sambungan"), "aria-label": tab === "modul" ? T("Cari modul") : T("Cari sambungan"), value: q,
             onChange: function (e) { setQ(e.target.value); } }),
-          h(R.Segmented, { key: tab, label: "Saring", value: filter, onChange: setFilter,
-            options: [{ value: "all", label: "Semua" }, { value: "on", label: "Terpasang" }, { value: "off", label: "Belum dipasang" }] })),
+          h(R.Segmented, { key: tab, label: T("Saring"), value: filter, onChange: setFilter,
+            options: [{ value: "all", label: T("Semua") }, { value: "on", label: T("Terpasang") }, { value: "off", label: T("Belum dipasang") }] })),
         body),
       cur ? h(Detail, { key: cur.name, item: cur, tab: tab, byName: byName, ctx: ctx, onClose: function () { setOpen(null); },
         onProposed: function (cs) { setOpen(null); ctx.showChangeSet(cs); } }) : null);

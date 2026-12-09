@@ -38,6 +38,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -80,7 +81,7 @@
   function appName(manifest) {
     var m = manifest && typeof manifest === "object" ? manifest : {};
     var n = typeof m.short_name === "string" && m.short_name.trim() ? m.short_name : m.name;
-    return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : "Rangka";
+    return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : T("Rangka");
   }
 
   /** The applicationServerKey bytes of a base64url VAPID public key (null when it is not 65 bytes). */
@@ -112,10 +113,10 @@
   /** What the person sees for this device in their list: "Chrome di Android", "Safari di iPhone", "Firefox di Windows". */
   function deviceLabel(ua) {
     ua = String(ua || "");
-    var b = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" :
-      /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
-    var o = /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Windows/.test(ua) ? "Windows" :
-      /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+    var b = /Edg\//.test(ua) ? T("Edge") : /SamsungBrowser/.test(ua) ? T("Samsung Internet") : /OPR\//.test(ua) ? T("Opera") :
+      /Firefox\//.test(ua) ? T("Firefox") : /Chrome\//.test(ua) ? T("Chrome") : /Safari\//.test(ua) ? T("Safari") : T("Browser");
+    var o = /Android/.test(ua) ? T("Android") : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Windows/.test(ua) ? T("Windows") :
+      /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? T("Linux") : "";
     return o ? b + " di " + o : b;
   }
 
@@ -131,7 +132,7 @@
   var waiting = null;  // the new worker waiting to take over
   var listeners = { update: null, change: null };
   var reloading = false;
-  var appTitle = "Rangka";
+  var appTitle = T("Rangka");
 
   /** Reads the manifest the page links (the deployment may have branded it) and names the app after it: iOS takes
    *  the home-screen name from apple-mobile-web-app-title when the person adds the page, not from the manifest. */

@@ -16,6 +16,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -212,11 +213,11 @@
 
   /* ---------------------------------------------------------------- richtext editor */
   var TOOLS = [
-    { cmd: "bold", label: "Tebal", glyph: "B", key: "b" },
-    { cmd: "italic", label: "Miring", glyph: "I", key: "i" },
-    { cmd: "insertUnorderedList", label: "Daftar", icon: "list" },
-    { cmd: "insertOrderedList", label: "Daftar bernomor", glyph: "1." },
-    { cmd: "link", label: "Tautan", icon: "link" }
+    { cmd: "bold", label: T("Tebal"), glyph: "B", key: "b" },
+    { cmd: "italic", label: T("Miring"), glyph: "I", key: "i" },
+    { cmd: "insertUnorderedList", label: T("Daftar"), icon: "list" },
+    { cmd: "insertOrderedList", label: T("Daftar bernomor"), glyph: "1." },
+    { cmd: "link", label: T("Tautan"), icon: "link" }
   ];
 
   function RichTextInput(p) {
@@ -302,11 +303,11 @@
               t.icon ? h(R.Icon, { name: t.icon }) : h("span", { className: "ap-rte-glyph ap-rte-" + t.cmd, "aria-hidden": "true" }, t.glyph));
           })),
         linkText != null ? h("form", { className: "ap-rte-link", onSubmit: applyLink },
-          h(R.Field, { id: p.id + "-link", label: "Alamat tautan", value: linkText, type: "url", inputMode: "url", autoFocus: true, placeholder: "https://",
+          h(R.Field, { id: p.id + "-link", label: T("Alamat tautan"), value: linkText, type: "url", inputMode: "url", autoFocus: true, placeholder: "https://",
             autoComplete: "off", onChange: function (e) { setLinkText(e.target.value); },
             onKeyDown: function (e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setLinkText(null); restoreRange(); } } }),
-          h(R.Button, { size: "sm", type: "submit", disabled: !String(linkText).trim() }, "Pasang"),
-          h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setLinkText(null); restoreRange(); } }, "Batal")) : null,
+          h(R.Button, { size: "sm", type: "submit", disabled: !String(linkText).trim() }, T("Pasang")),
+          h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setLinkText(null); restoreRange(); } }, T("Batal"))) : null,
         h("div", { ref: ref, id: p.id, className: "ap-rte-area ap-rt", contentEditable: true, suppressContentEditableWarning: true,
           role: "textbox", "aria-multiline": "true", "aria-labelledby": labelId, "aria-describedby": describedBy,
           "aria-required": p.required ? "true" : undefined, "aria-invalid": p.error ? "true" : undefined, tabIndex: 0,
@@ -322,20 +323,20 @@
     return h("div", { className: cx("rk-field ap-md", p.error && "rk-field-error") },
       h("div", { className: "ap-md-head" },
         h("label", { htmlFor: p.id }, p.label, p.required ? h("span", { className: "rk-req", "aria-hidden": "true" }, "*") : null),
-        h(R.Segmented, { label: "Tampilan " + p.label, value: mode, options: [{ value: "tulis", label: "Tulis" }, { value: "pratinjau", label: "Pratinjau" }], onChange: setMode })),
+        h(R.Segmented, { label: "Tampilan " + p.label, value: mode, options: [{ value: "tulis", label: T("Tulis") }, { value: "pratinjau", label: T("Pratinjau") }], onChange: setMode })),
       mode === "tulis"
         ? h("textarea", { id: p.id, value: v, rows: 6, minLength: p.minLength, maxLength: p.maxLength, "aria-required": p.required ? "true" : undefined,
           "aria-invalid": p.error ? "true" : undefined, "aria-describedby": p.error || p.hint ? hintId : undefined,
           onChange: function (e) { p.onChange(e.target.value); } })
         : h("div", { className: "ap-md-preview", id: p.id, role: "region", "aria-label": "Pratinjau " + p.label },
-          v.trim() ? h(R.RichText, { text: v }) : h("p", { className: "ap-muted" }, "Belum ada isi")),
+          v.trim() ? h(R.RichText, { text: v }) : h("p", { className: "ap-muted" }, T("Belum ada isi"))),
       p.error || p.hint ? h("span", { className: "rk-field-hint", id: hintId }, p.error || p.hint) : null);
   }
 
   /* ---------------------------------------------------------------- barcodes */
   function Code128Svg(p) {
     var b = code128Bars(p.value);
-    if (!b) return h("p", { className: "ap-muted ap-bc-bad" }, "Kode ini tidak bisa digambar sebagai barcode");
+    if (!b) return h("p", { className: "ap-muted ap-bc-bad" }, T("Kode ini tidak bisa digambar sebagai barcode"));
     return h("svg", { className: "ap-bc-svg", viewBox: "0 0 " + b.width + " 40", preserveAspectRatio: "none", role: "img",
       "aria-label": "Barcode " + p.value, "data-symbology": "code128", shapeRendering: "crispEdges" },
       h("rect", { x: 0, y: 0, width: b.width, height: 40, fill: "#fff" }),
@@ -351,7 +352,7 @@
       if (qrCache[v]) { setMx(qrCache[v]); return undefined; }
       var dead = false;
       setMx(null); setFailed(false);
-      var load = RA.scan && RA.scan.loadZxing ? RA.scan.loadZxing() : Promise.reject(new Error("no zxing"));
+      var load = RA.scan && RA.scan.loadZxing ? RA.scan.loadZxing() : Promise.reject(new Error(T("no zxing")));
       load.then(function (Z) {
         var hints = new global.Map();
         hints.set(Z.EncodeHintType.CHARACTER_SET, "UTF-8");
@@ -363,8 +364,8 @@
       }).then(null, function () { if (!dead) setFailed(true); });
       return function () { dead = true; };
     }, [v]);
-    if (failed) return h("p", { className: "ap-muted ap-bc-bad" }, "Kode QR belum bisa digambar");
-    if (!mx) return h("span", { className: "ap-bc-wait", role: "status" }, "Menggambar kode QR…");
+    if (failed) return h("p", { className: "ap-muted ap-bc-bad" }, T("Kode QR belum bisa digambar"));
+    if (!mx) return h("span", { className: "ap-bc-wait", role: "status" }, T("Menggambar kode QR…"));
     return h("svg", { className: "ap-qr-svg", viewBox: "0 0 " + mx.n + " " + mx.n, role: "img", "aria-label": "Kode QR " + v, "data-symbology": "qr", shapeRendering: "crispEdges" },
       h("rect", { x: 0, y: 0, width: mx.n, height: mx.n, fill: "#fff" }), h("path", { fill: "#000", d: mx.d }));
   }
@@ -383,7 +384,7 @@
       h("div", { className: "ap-bci-row" },
         h(R.Field, { id: p.id, label: p.label, required: p.required, value: v, error: p.error, hint: p.error ? undefined : p.hint, autoComplete: "off",
           minLength: p.minLength, maxLength: p.maxLength, onChange: function (e) { p.onChange(e.target.value); } }),
-        RA.Scanner ? h(R.Button, { className: "ap-bci-scan", "aria-label": "Pindai " + p.label, onClick: function () { setScanning(true); } }, "Pindai") : null),
+        RA.Scanner ? h(R.Button, { className: "ap-bci-scan", "aria-label": "Pindai " + p.label, onClick: function () { setScanning(true); } }, T("Pindai")) : null),
       v.trim() ? h(BarcodeView, { value: v.trim(), symbology: p.symbology }) : null,
       scanning ? h(RA.Scanner, { title: "Pindai " + p.label, onClose: function () { setScanning(false); },
         onCode: function (code) { setScanning(false); p.onChange(code); } }) : null);

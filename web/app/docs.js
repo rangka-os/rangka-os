@@ -21,30 +21,31 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var MAX_BYTES = 20 * 1024 * 1024;
-  var TOO_LARGE = "Ukuran file maksimal 20 MB";
+  var TOO_LARGE = T("Ukuran file maksimal 20 MB");
 
   /* ================================================================ pure helpers */
 
   /** null when the file may be uploaded, else the message to show (nothing is sent). */
   function checkFile(file) {
-    if (!file) return "Pilih file untuk diunggah";
+    if (!file) return T("Pilih file untuk diunggah");
     if (file.size > MAX_BYTES) return TOO_LARGE;
-    if (file.size === 0) return "File kosong tidak bisa diunggah";
+    if (file.size === 0) return T("File kosong tidak bisa diunggah");
     return null;
   }
 
   /** A failed upload/delete/list → the text for the user. */
   function uploadError(e) {
     e = e || {};
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
     if (e.status === 413 || e.code === "too_large") return TOO_LARGE;
-    if (e.status === 409 && e.code === "submitted") return "Dokumen yang sudah diajukan tidak bisa diubah lampirannya.";
-    if (e.status === 403) return "Kamu tidak punya akses untuk mengubah lampiran dokumen ini.";
-    if (e.status === 404) return "Lampiran atau dokumennya sudah tidak ada.";
-    return e.message || "Permintaan gagal";
+    if (e.status === 409 && e.code === "submitted") return T("Dokumen yang sudah diajukan tidak bisa diubah lampirannya.");
+    if (e.status === 403) return T("Kamu tidak punya akses untuk mengubah lampiran dokumen ini.");
+    if (e.status === 404) return T("Lampiran atau dokumennya sudah tidak ada.");
+    return e.message || T("Permintaan gagal");
   }
 
   /** "image" (raster, shown as a thumbnail), "pdf" or "file" (anything else; the server sends it as a download). */
@@ -58,19 +59,19 @@
   /** A failed print/PDF request → {tone, title, body} for a toast. */
   function printError(e) {
     e = e || {};
-    if (e.status === 0) return { tone: "bad", title: "Tidak bisa terhubung ke server. Coba lagi." };
-    if (e.status === 401) return { tone: "bad", title: "Sesi kamu sudah berakhir", body: "Masuk lagi, lalu cetak ulang." };
-    if (e.status === 403) return { tone: "bad", title: "Kamu tidak punya izin mencetak dokumen ini" };
-    if (e.status === 404) return { tone: "bad", title: "Dokumen tidak ditemukan", body: "Mungkin sudah dihapus atau tidak bisa kamu buka." };
-    if (e.code === "pdf_failed") return { tone: "bad", title: "PDF gagal dibuat", body: e.message };
-    return { tone: "bad", title: "Dokumen tidak bisa dicetak", body: e.message };
+    if (e.status === 0) return { tone: "bad", title: T("Tidak bisa terhubung ke server. Coba lagi.") };
+    if (e.status === 401) return { tone: "bad", title: T("Sesi kamu sudah berakhir"), body: T("Masuk lagi, lalu cetak ulang.") };
+    if (e.status === 403) return { tone: "bad", title: T("Kamu tidak punya izin mencetak dokumen ini") };
+    if (e.status === 404) return { tone: "bad", title: T("Dokumen tidak ditemukan"), body: T("Mungkin sudah dihapus atau tidak bisa kamu buka.") };
+    if (e.code === "pdf_failed") return { tone: "bad", title: T("PDF gagal dibuat"), body: e.message };
+    return { tone: "bad", title: T("Dokumen tidak bisa dicetak"), body: e.message };
   }
 
   function formatLabel(f) {
     var l = f && f.label;
     if (l && typeof l === "object") l = l.id || l.en || Object.keys(l).map(function (k) { return l[k]; })[0];
     if (l) return String(l);
-    var s = String((f && f.name) || "Cetak").replace(/[-_]+/g, " ").trim();
+    var s = String((f && f.name) || T("Cetak")).replace(/[-_]+/g, " ").trim();
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
@@ -95,9 +96,9 @@
     if (!w) return null;
     try { w.opener = null; } catch (e) { /* ignore */ }
     try {
-      w.document.title = "Menyiapkan dokumen…";
+      w.document.title = T("Menyiapkan dokumen…");
       w.document.body.style.cssText = "font:14px system-ui,sans-serif;color:#44403C;padding:24px";
-      w.document.body.textContent = "Menyiapkan dokumen…";
+      w.document.body.textContent = T("Menyiapkan dokumen…");
     } catch (e) { /* ignore */ }
     return w;
   }
@@ -163,7 +164,7 @@
       setOpen(false);
       if (busyRef.current) return;
       var w = blankTab();
-      if (!w) { ctx.toast("warn", "Browser memblokir tab baru", "Izinkan pop-up untuk situs ini, lalu tekan Cetak lagi."); return; }
+      if (!w) { ctx.toast("warn", T("Browser memblokir tab baru"), T("Izinkan pop-up untuk situs ini, lalu tekan Cetak lagi.")); return; }
       start("print");
       var url = ctx.api.printUrl(p.model, name, { format: fmtParam(f), as: "html" });
       ctx.api.printCheck(p.model, name, fmtParam(f)).then(function () {
@@ -230,7 +231,7 @@
     });
     var problemsDialog = problems ? h(R.Dialog, { key: "problems", variant: "confirm", icon: "download",
       title: "Belum bisa membuat " + formatLabel(problems.format),
-      confirmLabel: "Mengerti", cancelLabel: "Tutup",
+      confirmLabel: T("Mengerti"), cancelLabel: T("Tutup"),
       onClose: function () { setProblems(null); }, onConfirm: function () { setProblems(null); } },
       h("p", null, problems.message),
       h("ul", { className: "ap-problems" }, problems.list.map(function (x, i) {
@@ -238,24 +239,24 @@
       }))) : null;
     if (!formats.length) return h(React.Fragment, null, fileBtns, problemsDialog);
     var printBtn = formats.length === 1
-      ? h(R.Button, { key: "print", icon: "print", disabled: disabled, loading: busy === "print", onClick: function () { printHtml(formats[0]); } }, "Cetak")
+      ? h(R.Button, { key: "print", icon: "print", disabled: disabled, loading: busy === "print", onClick: function () { printHtml(formats[0]); } }, T("Cetak"))
       : h("span", { key: "print", className: "ap-printmenu", ref: wrap },
-        h(R.Button, { icon: "print", disabled: disabled, loading: busy === "print", "aria-haspopup": "menu", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } }, "Cetak"),
+        h(R.Button, { icon: "print", disabled: disabled, loading: busy === "print", "aria-haspopup": "menu", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } }, T("Cetak")),
         open ? h("div", { className: "ap-printmenu-pop" }, h(R.Menu, { onClose: function () { setOpen(false); },
           items: formats.map(function (f) { return { label: formatLabel(f) + (f.paper ? " · " + String(f.paper).toUpperCase() : ""), icon: "print", onSelect: function () { printHtml(f); } }; }) })) : null);
 
     return h(React.Fragment, null, printBtn,
-      h(R.Button, { key: "pdf", icon: "download", variant: p.primary ? "primary" : undefined, disabled: disabled, loading: busy === "pdf", onClick: pdf }, "Unduh PDF"),
+      h(R.Button, { key: "pdf", icon: "download", variant: p.primary ? "primary" : undefined, disabled: disabled, loading: busy === "pdf", onClick: pdf }, T("Unduh PDF")),
       fileBtns, problemsDialog,
       fallback ? h(R.Dialog, { key: "fallback", variant: "confirm", icon: "print",
-        title: fallback.code === "pdf_failed" ? "PDF gagal dibuat di server" : "PDF belum tersedia di server ini",
-        confirmLabel: "Cetak dari browser", cancelLabel: "Tutup",
+        title: fallback.code === "pdf_failed" ? T("PDF gagal dibuat di server") : T("PDF belum tersedia di server ini"),
+        confirmLabel: T("Cetak dari browser"), cancelLabel: T("Tutup"),
         onClose: function () { setFallback(null); },
         onConfirm: function () { var f = fallback.format; setFallback(null); printHtml(f, true); } },
         fallback.code === "pdf_failed" && fallback.message ? h("p", null, fallback.message) : null,
         h("p", null, (fallback.code === "pdf_failed" ? "Kamu tetap bisa mencetak dari browser. " : "Server ini belum bisa membuat PDF. ") +
           "Buka dokumen versi cetak, lalu di jendela cetak browser pilih ",
-          h("b", null, "Simpan sebagai PDF"), " atau printer kamu.")) : null);
+          h("b", null, T("Simpan sebagai PDF")), " atau printer kamu.")) : null);
   }
 
   /* ---------------------------------------------------------------- attachments */
@@ -324,7 +325,7 @@
         });
       }, Promise.resolve()).then(function () {
         stop();
-        ctx.toast("ok", done.length === 1 ? "Lampiran ditambahkan" : done.length + " lampiran ditambahkan", done.length === 1 ? done[0].filename : undefined);
+        ctx.toast("ok", done.length === 1 ? T("Lampiran ditambahkan") : done.length + " lampiran ditambahkan", done.length === 1 ? done[0].filename : undefined);
       }, function (e) {
         stop();
         if (API.isFilesOff(e)) { setOff(true); if (p.onOff) p.onOff(); return; }
@@ -338,7 +339,7 @@
         stop();
         setConfirmDel(null);
         setItems(function (cur) { return (cur || []).filter(function (x) { return x.id !== item.id; }); });
-        ctx.toast("ok", "Lampiran dihapus", item.filename);
+        ctx.toast("ok", T("Lampiran dihapus"), item.filename);
       }, function (e) {
         stop();
         setConfirmDel(null);
@@ -361,17 +362,17 @@
       onDragLeave: function () { setDrag(false); },
       onDrop: onDrop
     },
-      h("input", { ref: input, type: "file", multiple: true, className: "ap-att-input", "aria-label": "Pilih file lampiran", tabIndex: -1,
+      h("input", { ref: input, type: "file", multiple: true, className: "ap-att-input", "aria-label": T("Pilih file lampiran"), tabIndex: -1,
         disabled: !!busy, onChange: function (e) { var fs = e.target.files; upload(fs); e.target.value = ""; } }),
-      h(R.Button, { icon: "add", disabled: !!busy, loading: uploading, onClick: function () { if (input.current) input.current.click(); } }, "Pilih file"),
-      h("span", { className: "ap-muted" }, "atau tarik file ke sini. Maksimal 20 MB per file.")) : null;
+      h(R.Button, { icon: "add", disabled: !!busy, loading: uploading, onClick: function () { if (input.current) input.current.click(); } }, T("Pilih file")),
+      h("span", { className: "ap-muted" }, T("atau tarik file ke sini. Maksimal 20 MB per file."))) : null;
 
     var body;
-    if (err && err.status === 403) body = h("p", { className: "ap-muted" }, "Kamu tidak punya akses ke lampiran dokumen ini.");
-    else if (err) body = h(R.Alert, { tone: "bad", title: "Lampiran tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, err.status === 0 ? "Server tidak terjangkau." : err.message);
+    if (err && err.status === 403) body = h("p", { className: "ap-muted" }, T("Kamu tidak punya akses ke lampiran dokumen ini."));
+    else if (err) body = h(R.Alert, { tone: "bad", title: T("Lampiran tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, err.status === 0 ? T("Server tidak terjangkau.") : err.message);
     else if (!items) body = h(R.Skeleton, { variant: "card", height: 56 });
-    else if (!list.length) body = h("p", { className: "ap-muted ap-att-empty" }, "Belum ada lampiran.");
-    else body = h("ul", { className: "ap-att-list", "aria-label": "Daftar lampiran" }, list.map(function (a) {
+    else if (!list.length) body = h("p", { className: "ap-muted ap-att-empty" }, T("Belum ada lampiran."));
+    else body = h("ul", { className: "ap-att-list", "aria-label": T("Daftar lampiran") }, list.map(function (a) {
       var url = ctx.api.attachmentUrl(a.id);
       return h("li", { key: a.id, className: "ap-att-row", "data-name": a.filename },
         h("a", { className: "ap-att-open", href: url, target: "_blank", rel: "noopener", "aria-label": "Buka " + a.filename }, h(Thumb, { item: a, src: url })),
@@ -387,7 +388,7 @@
       // panel: the form's side panel gives the section its title; else a card of its own
       p.panel ? h("div", { className: "ap-att ap-att-panel" }, inner)
         : h(R.Card, { title: "Lampiran" + (items && items.length ? " (" + items.length + ")" : ""), className: "ap-att" }, inner),
-      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus lampiran?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: T("Hapus lampiran?"), confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),
         onClose: function () { if (!busyRef.current) setConfirmDel(null); }, onConfirm: function () { remove(confirmDel); } },
         confirmDel.filename + " dihapus dari dokumen ini.") : null);
   }

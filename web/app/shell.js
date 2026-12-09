@@ -25,12 +25,14 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
   /* ================================================================ pure helpers */
 
   function L(v) {
+    if (global.RangkaI18n) return global.RangkaI18n.L(v); // the person's language (contract 0125 §6)
     if (v == null) return "";
     if (typeof v === "object") return v.id || v.en || Object.keys(v).map(function (k) { return v[k]; })[0] || "";
     return String(v);
@@ -61,6 +63,7 @@
     if (parts[0] === "pengaturan" && parts[1] === "publik" && parts.length === 2) return { kind: "publicPages" }; // contract 0109 §7
     if (parts[0] === "pengaturan" && parts[1] === "notifikasi" && parts.length === 2) return { kind: "noticePrefs" }; // contract 0066 §4.1
     if (parts[0] === "pengaturan" && parts[1] === "keamanan" && parts.length === 2) return { kind: "security" }; // contracts 0099, 0100
+    if (parts[0] === "pengaturan" && parts[1] === "bahasa" && parts.length === 2) return { kind: "language" }; // contract 0125 §6
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
@@ -110,8 +113,8 @@
       var to = String((t && t.to) || ""), k = to.slice(0, to.indexOf(":")), n = to.slice(to.indexOf(":") + 1), x = null;
       if (k === "model" && models[n]) x = { id: "r/" + n, label: L(models[n].label) || n, icon: models[n].icon || "invoice" };
       else if (k === "dashboard" && dashes[n]) x = { id: "d/" + n, label: L(dashes[n].label) || n, icon: "dashboard" };
-      else if (to === "page:approvals" && approver !== false) x = { id: "approvals", label: "Setujui", icon: "check", approvals: true };
-      else if (to === "page:search") x = { id: null, label: "Cari", icon: "search", search: true };
+      else if (to === "page:approvals" && approver !== false) x = { id: "approvals", label: T("Setujui"), icon: "check", approvals: true };
+      else if (to === "page:search") x = { id: null, label: T("Cari"), icon: "search", search: true };
       if (!x) return;
       if (t.label) x.label = L(t.label);
       if (t.icon) x.icon = t.icon;
@@ -232,7 +235,7 @@
         if (dashes[d]) dashItems.push({ id: "d/" + d, label: L(dashes[d].label) || d, icon: "dashboard" });
       });
     });
-    if (dashItems.length) groups.push({ label: "Dasbor", items: dashItems });
+    if (dashItems.length) groups.push({ label: T("Dasbor"), items: dashItems });
     (meta.apps || []).forEach(function (a) {
       (a.menu || []).forEach(function (g) {
         // a model the caller may not read (can.read false in /meta) is left out of the menu
@@ -291,7 +294,7 @@
   }
   function withWork(meta, groups) {
     var items = workItems(meta);
-    return items.length ? [{ label: "Kerja", items: items }].concat(groups) : groups;
+    return items.length ? [{ label: T("Kerja"), items: items }].concat(groups) : groups;
   }
 
   /** The work shell (contract 0030 §3): no sidebar, the home screen full screen and a bottom bar. For a user whose
@@ -327,26 +330,26 @@
   function featureNav(meta, features, counts) {
     var more = [], imports = null;
     // Tugas saya (contract 0113 §8): the person's open assignments as its badge
-    if (features.tasks) more.push({ id: "tugas", label: "Tugas saya", icon: "list", count: counts.tasks > 0 ? counts.tasks : undefined });
-    if (features.approvals) more.push({ id: "approvals", label: "Persetujuan", icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
-    if (features.processes) more.push({ id: "proses", label: "Proses bisnis", icon: "time" });
-    if (features.catalogue) more.push({ id: "pengaturan/katalog", label: "Modul dan sambungan", icon: "apps" });
+    if (features.tasks) more.push({ id: "tugas", label: T("Tugas saya"), icon: "list", count: counts.tasks > 0 ? counts.tasks : undefined });
+    if (features.approvals) more.push({ id: "approvals", label: T("Persetujuan"), icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
+    if (features.processes) more.push({ id: "proses", label: T("Proses bisnis"), icon: "time" });
+    if (features.catalogue) more.push({ id: "pengaturan/katalog", label: T("Modul dan sambungan"), icon: "apps" });
     // Tim (contract 0056 §4): the kernel answers its routes for the owner alone
-    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tim", label: "Tim", icon: "team" });
+    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tim", label: T("Tim"), icon: "team" });
     // Tampilan (contract 0067 §8): the owner's business theme; everyone else reaches their own part from the account menu
-    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: "Tampilan", icon: "palette" });
+    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: T("Tampilan"), icon: "palette" });
     // Halaman publik (contract 0109 §7): shown when the member may share at least one open page
-    if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: "Halaman publik", icon: "globe" });
+    if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: T("Halaman publik"), icon: "globe" });
     var imps = features.imports ? Object.keys(meta.imports || {}) : [];
-    if (imps.length === 1) more.push({ id: "import/" + imps[0], label: "Impor data", icon: "download" });
+    if (imps.length === 1) more.push({ id: "import/" + imps[0], label: T("Impor data"), icon: "download" });
     if (imps.length > 1) {
-      imports = { label: "Impor data", items: imps.map(function (k) {
+      imports = { label: T("Impor data"), items: imps.map(function (k) {
         var l = (meta.imports[k] || {}).label;
         return { id: "import/" + k, label: L(l) || k, icon: "download" };
       }).sort(function (a, b) { return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; }) };
     }
-    if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: "Laporan", icon: "chart" }); // contract 0120 §10
-    if (features.trash) more.push({ id: "sampah", label: "Sampah", icon: "delete" }); // contract 0104 §10
+    if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: T("Laporan"), icon: "chart" }); // contract 0120 §10
+    if (features.trash) more.push({ id: "sampah", label: T("Sampah"), icon: "delete" }); // contract 0104 §10
     return { more: more, imports: imports };
   }
 
@@ -363,7 +366,7 @@
       if (groups.length) groups[0] = { label: groups[0].label, items: groups[0].items.concat(approvals) };
       else groups.push({ label: null, items: approvals });
     }
-    if (rest.length) groups.push({ label: "Lainnya", items: rest });
+    if (rest.length) groups.push({ label: T("Lainnya"), items: rest });
     if (f.imports) groups.push(f.imports);
     return groups;
   }
@@ -393,7 +396,7 @@
   function mulaiEntry(ob) {
     var steps = (ob && ob.steps) || [], done = steps.filter(function (x) { return x.state === "done"; }).length;
     if (!steps.length || ob.hidden) return null;
-    return { id: "mulai", label: "Mulai di sini", icon: "star", count: done + "/" + steps.length };
+    return { id: "mulai", label: T("Mulai di sini"), icon: "star", count: done + "/" + steps.length };
   }
   /** Whether this person sets the business up (Mulai di sini is their checklist): the owner, the one role that may hide
    *  it (contract 0053 §3) and invite the team (0056 §4). A meta without the user's roles (an older kernel) keeps the
@@ -410,7 +413,7 @@
     var groups = withWork(meta, navFromLayout(meta) || appGroups(meta)), f = featureNav(meta, features || {}, counts || {});
     if (f.imports) groups.push(f.imports);
     var mulai = canSetUp(meta) ? mulaiEntry(ob) : null;
-    return { pinned: [{ id: "home", label: "Beranda", icon: "home" }].concat(mulai ? [mulai] : [], f.more), groups: groups };
+    return { pinned: [{ id: "home", label: T("Beranda"), icon: "home" }].concat(mulai ? [mulai] : [], f.more), groups: groups };
   }
 
   /** layout.shell → the shell drawn: top-nav when named, side-only otherwise (side, pos and portal until they exist).
@@ -431,7 +434,7 @@
   /* Contract 0067: the theme the person sees (meta.theme.effective: their own pick, else the business theme) is
    * applied on top of the base look as inline custom properties on <html>, one per overridden token, for the mode in
    * use. Tokens a theme leaves alone keep the stylesheet's (Rangka or Juragan) values. */
-  var FONT_FAMILIES = { inter: "Inter", "plus-jakarta-sans": "Plus Jakarta Sans", "nunito-sans": "Nunito Sans", "ibm-plex-sans": "IBM Plex Sans", "source-serif-4": "Source Serif 4" };
+  var FONT_FAMILIES = { inter: T("Inter"), "plus-jakarta-sans": T("Plus Jakarta Sans"), "nunito-sans": T("Nunito Sans"), "ibm-plex-sans": T("IBM Plex Sans"), "source-serif-4": T("Source Serif 4") };
   function effectiveTheme(meta) { var t = meta && meta.theme; return (t && t.effective) || t || {}; }
   /** {"--token": value} for the effective theme in light or dark: overridden tokens, the focus rings built from focus,
    *  and the font stacks of bundled fonts. overrides (optional) replaces the theme's own, e.g. a theme being tried. */
@@ -516,26 +519,26 @@
       pages.push({ id: it.id, label: it.label, sub: sub || undefined, icon: it.icon, hash: it.id === "home" ? homeHash(meta) || "#/" : "#/" + it.id });
     }
     (nav.pinned || []).forEach(function (it) { add(it, ""); });
-    (navTop(meta) || []).forEach(function (it) { add(it, "Menu atas"); });
+    (navTop(meta) || []).forEach(function (it) { add(it, T("Menu atas")); });
     (nav.groups || []).forEach(function (g) { flatNav(g.items).forEach(function (it) { add(it, it.parent ? g.label + " · " + it.parent : g.label); }); });
-    if (pages.length) out.push({ label: "Halaman", items: pages });
+    if (pages.length) out.push({ label: T("Halaman"), items: pages });
     var create = ((meta.layout && meta.layout.nav && meta.layout.nav.create) || []).filter(function (m) {
       return models[m] && !(models[m].can && models[m].can.create === false);
     });
     if (create.length && !readOnly) {
-      out.push({ label: "Buat baru", items: create.map(function (m) {
+      out.push({ label: T("Buat baru"), items: create.map(function (m) {
         return { id: "new/" + m, label: "Buat " + lowerFirst(L(models[m].label) || m), icon: "add", hash: "#/r/" + m + "/new" };
       }) });
     }
     if (found && found.length) {
-      out.push({ label: "Data", filter: false, items: found.map(function (r) {
+      out.push({ label: T("Data"), filter: false, items: found.map(function (r) {
         var title = String(r.title || r.name), kind = L((models[r.model] || {}).label) || r.model;
         return { id: "rec/" + r.model + "/" + r.name, label: title, sub: title === String(r.name) ? kind : kind + " · " + r.name,
           icon: (models[r.model] || {}).icon || "invoice", hash: recHash(r.model, r.name) };
       }) });
     }
     // unfiltered: whatever is typed stays visible here and becomes the question in the ask bar
-    if (meta.features && meta.features.ai === true) out.push({ label: "Tanya Zafdoz", filter: false, items: [{ id: "ask", label: "Tanya Zafdoz", sub: "AI", icon: "spark", hash: null }] });
+    if (meta.features && meta.features.ai === true) out.push({ label: T("Tanya Zafdoz"), filter: false, items: [{ id: "ask", label: T("Tanya Zafdoz"), sub: "AI", icon: "spark", hash: null }] });
     return out;
   }
 
@@ -558,6 +561,7 @@
       case "publicPages": return "pengaturan/publik";
       case "noticePrefs": return "pengaturan/notifikasi";
       case "security": return "pengaturan/keamanan";
+      case "language": return "pengaturan/bahasa";
       case "mulai": return "mulai";
       case "work": return home && home === "#/w/" + route.screen ? "home" : "w/" + route.screen;
       default: return null;
@@ -604,6 +608,13 @@
   function lastSeen(iso, now) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return "";
+    var I = global.RangkaI18n;
+    if (I) { // in the person's zone and language (contract 0125 §6)
+      var yd = new Date(now.getTime() - 86400000);
+      if (I.dayOf(d) === I.dayOf(now)) return T("hari ini {time}", { time: I.time(d) });
+      if (I.dayOf(d) === I.dayOf(yd)) return T("kemarin {time}", { time: I.time(d) });
+      return I.dateTime(d);
+    }
     var hm = (d.getHours() < 10 ? "0" : "") + d.getHours() + "." + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
     var day = function (x) { return x.getFullYear() + "-" + x.getMonth() + "-" + x.getDate(); };
     var y = new Date(now.getTime()); y.setDate(y.getDate() - 1);
@@ -619,18 +630,18 @@
    */
   function accountSections(o) {
     var out = [];
-    if (o.propose) out.push({ heading: "Mode", items: [
-      { key: "mode:pakai", icon: "eye", label: "Pakai", on: !o.ubah },
-      { key: "mode:ubah", icon: "edit", label: "Ubah tampilan dan data", on: !!o.ubah }] });
+    if (o.propose) out.push({ heading: T("Mode"), items: [
+      { key: "mode:pakai", icon: "eye", label: T("Pakai"), on: !o.ubah },
+      { key: "mode:ubah", icon: "edit", label: T("Ubah tampilan dan data"), on: !!o.ubah }] });
     var app = (o.pwa || []).map(function (k) {
-      return k === "update" ? { key: "app:update", icon: "download", label: "Muat versi baru" }
-        : k === "install" ? { key: "app:install", icon: "phone", label: "Pasang aplikasi" }
-        : k === "push" ? { key: "app:push", icon: "bell", label: "Nyalakan notifikasi" }
-        : k === "push-off" ? { key: "app:push-off", icon: "bell", label: "Matikan notifikasi" }
-        : k === "push-blocked" ? { key: "app:push-blocked", icon: "bell", label: "Notifikasi diblokir" }
-        : { key: "app:ios", icon: "phone", label: "Pasang di layar utama" };
+      return k === "update" ? { key: "app:update", icon: "download", label: T("Muat versi baru") }
+        : k === "install" ? { key: "app:install", icon: "phone", label: T("Pasang aplikasi") }
+        : k === "push" ? { key: "app:push", icon: "bell", label: T("Nyalakan notifikasi") }
+        : k === "push-off" ? { key: "app:push-off", icon: "bell", label: T("Matikan notifikasi") }
+        : k === "push-blocked" ? { key: "app:push-blocked", icon: "bell", label: T("Notifikasi diblokir") }
+        : { key: "app:ios", icon: "phone", label: T("Pasang di layar utama") };
     });
-    if (app.length) out.push({ heading: "Aplikasi", items: app });
+    if (app.length) out.push({ heading: T("Aplikasi"), items: app });
     return out;
   }
 
@@ -673,9 +684,9 @@
     var st = err && err.status;
     // the role is limited to other addresses in this organisation (contract 0114 §5.2): signing out lets the person
     // enter another organisation of theirs, or come back from the office network
-    if (st === 403 && err.code === "ip_not_allowed") return { title: "Jaringan ini tidak diizinkan", body: err.message, signOut: true };
-    if (st && st < 500 && err.message) return { title: "Usahamu belum bisa dibuka", body: err.message };
-    return { title: "Usahamu belum bisa dibuka", body: "Sistem sedang sibuk atau ada gangguan sebentar. Catatanmu aman. Tunggu sebentar, lalu coba lagi." };
+    if (st === 403 && err.code === "ip_not_allowed") return { title: T("Jaringan ini tidak diizinkan"), body: err.message, signOut: true };
+    if (st && st < 500 && err.message) return { title: T("Usahamu belum bisa dibuka"), body: err.message };
+    return { title: T("Usahamu belum bisa dibuka"), body: T("Sistem sedang sibuk atau ada gangguan sebentar. Catatanmu aman. Tunggu sebentar, lalu coba lagi.") };
   }
   RA.bootErrorText = bootErrorText;
 
@@ -806,16 +817,16 @@
         if (step && p.onStep) p.onStep(step, email); else p.onDone();
       }, function (x) {
         setBusy(false);
-        setErr(x.status === 401 ? "Email atau kata sandi salah" : x.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : x.message);
+        setErr(x.status === 401 ? T("Email atau kata sandi salah") : x.status === 0 ? T("Tidak bisa terhubung ke server. Coba lagi.") : x.message);
       });
     }
     return h("form", { className: "ap-signin-form", onSubmit: go, noValidate: true },
       err ? h(R.Alert, { tone: "bad", title: err }) : null,
-      h(R.Field, { id: p.idPrefix + "-email", label: "Email", type: "email", value: email, autoComplete: "username", autoFocus: !p.email, required: true,
+      h(R.Field, { id: p.idPrefix + "-email", label: T("Email"), type: "email", value: email, autoComplete: "username", autoFocus: !p.email, required: true,
         onChange: function (e) { setEmail(e.target.value); } }),
-      h(R.Field, { id: p.idPrefix + "-password", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password", autoFocus: !!p.email, required: true,
+      h(R.Field, { id: p.idPrefix + "-password", label: T("Kata sandi"), type: "password", value: pw, autoComplete: "current-password", autoFocus: !!p.email, required: true,
         onChange: function (e) { setPw(e.target.value); } }),
-      h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, "Masuk"));
+      h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, T("Masuk")));
   }
 
   /** Where an upstream sign-in returns to: the page the person is on (the hash stays on this side). */
@@ -849,12 +860,12 @@
       return function () { live = false; global.clearTimeout(timer); };
     }, []);
     if (step && step.step === "two_factor" && RA.TwoFactorStep) {
-      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Verifikasi dua langkah"),
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, T("Verifikasi dua langkah")),
         h(RA.TwoFactorStep, { api: api, idPrefix: p.idPrefix, onDone: function () { p.onDone(); }, onRestart: restart }));
     }
     if (step && step.step === "two_factor_enrol" && RA.TwoFactorEnrol) {
-      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Aktifkan verifikasi dua langkah"),
-        h("p", { className: "ap-muted" }, "Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja."),
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, T("Aktifkan verifikasi dua langkah")),
+        h("p", { className: "ap-muted" }, T("Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja.")),
         h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", onDone: function () { p.onDone(); }, onCancel: restart }));
     }
     if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
@@ -866,32 +877,32 @@
     }));
     var showForm = prov.password === true || (prov.password === "owners" && ownerForm);
     var ownerLink = prov.password === "owners" && !ownerForm
-      ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setOwnerForm(true); } }, "Masuk sebagai pemilik") : null;
+      ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setOwnerForm(true); } }, T("Masuk sebagai pemilik")) : null;
     return h("div", { className: "ap-signin-options" }, buttons,
       buttons.length && showForm ? h("div", { className: "ap-signin-or", role: "separator" }, "atau") : null,
       showForm ? form : null, ownerLink);
   }
 
   function SignInScreen(p) {
-    return h("div", { className: "ap-signin" }, h(R.AuthLayout, { title: "Masuk ke akunmu", subtitle: "Pakai email dan kata sandi akunmu.",
-      footer: [h("span", { key: "id" }, "Rangka ID")] },
+    return h("div", { className: "ap-signin" }, h(R.AuthLayout, { title: T("Masuk ke akunmu"), subtitle: T("Pakai email dan kata sandi akunmu."),
+      footer: [h("span", { key: "id" }, T("Rangka ID"))] },
       h(SignInOptions, { idPrefix: "ap-signin", onDone: p.onDone, initialStep: p.step || null })));
   }
 
   function SignInDialog(p) {
     return h(React.Fragment, null, h("div", { className: "rk-scrim ap-signin-scrim" }),
       h("div", { className: "rk-dialog ap-signin-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "ap-expired-t" },
-        h("div", { className: "rk-dialog-head" }, h("h2", { id: "ap-expired-t" }, p.step ? "Lanjutkan dengan verifikasi dua langkah" : "Sesi kamu berakhir")),
+        h("div", { className: "rk-dialog-head" }, h("h2", { id: "ap-expired-t" }, p.step ? T("Lanjutkan dengan verifikasi dua langkah") : T("Sesi kamu berakhir"))),
         h("div", { className: "rk-dialog-main" },
-          h("p", { className: "ap-muted" }, "Masuk lagi untuk melanjutkan. Halaman dan isian yang belum disimpan tetap ada."),
+          h("p", { className: "ap-muted" }, T("Masuk lagi untuk melanjutkan. Halaman dan isian yang belum disimpan tetap ada.")),
           h(SignInOptions, { idPrefix: "ap-expired", email: p.email, onDone: p.onDone, initialStep: p.step || null }))));
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
-    return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
+    return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
   }
 
   function routeKnown(route, meta, features) {
@@ -904,15 +915,15 @@
     if (route.kind === "tasks") return !!(features && features.tasks);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "mulai";
   }
 
   function Page(p) {
     var route = p.route, meta = p.meta;
     if (route.kind === "home") return null;
-    if (route.kind === "notfound" || !routeKnown(route, meta, p.features)) return h(Placeholder, { title: "Halaman tidak ditemukan", home: p.home }, "Alamat ini tidak cocok dengan halaman mana pun.");
+    if (route.kind === "notfound" || !routeKnown(route, meta, p.features)) return h(Placeholder, { title: T("Halaman tidak ditemukan"), home: p.home }, T("Alamat ini tidak cocok dengan halaman mana pun."));
     var View = RA[VIEWS[route.kind]];
-    if (typeof View !== "function") return h(Placeholder, { title: "Halaman ini belum tersedia", home: p.home }, "Bagian ini sedang disiapkan.");
+    if (typeof View !== "function") return h(Placeholder, { title: T("Halaman ini belum tersedia"), home: p.home }, T("Bagian ini sedang disiapkan."));
     return h(View, { route: route, readOnly: !!p.readOnly });
   }
 
@@ -924,7 +935,7 @@
     var rs = useState(null), renaming = rs[0], setRenaming = rs[1]; // {g, text}
     var escRef = useRef(false); // Escape: the blur that follows cancels instead of saving
     function itemOf(it) {
-      if (it && Array.isArray(it.items)) return { id: null, label: (L(it.label) || "Sub-menu") + " (" + it.items.length + ")", icon: it.icon || "list" }; // moved and hidden as one
+      if (it && Array.isArray(it.items)) return { id: null, label: (L(it.label) || T("Sub-menu")) + " (" + it.items.length + ")", icon: it.icon || "list" }; // moved and hidden as one
       var to = String((it && it.to) || ""), k = to.slice(0, to.indexOf(":")), n = to.slice(to.indexOf(":") + 1);
       if (k === "model") return { id: "r/" + n, label: L(it.label) || L((models[n] || {}).label) || n, icon: it.icon || (models[n] || {}).icon || "invoice" };
       if (k === "dashboard") return { id: "d/" + n, label: L(it.label) || L((dashes[n] || {}).label) || n, icon: it.icon || "dashboard" };
@@ -968,31 +979,31 @@
       p.switcher // side-only: the same business switcher as the Sidebar, so theme, apps, org and Keluar stay reachable
         ? h("button", { type: "button", className: "rk-side-head rk-side-switch", onClick: p.switcher.onClick },
           h("span", { className: "rk-side-mark", "aria-hidden": "true" }),
-          h("span", { className: "g" }, h("b", null, p.switcher.title), h("small", null, "Ubah menu")), h(R.Icon, { name: "updown" }))
+          h("span", { className: "g" }, h("b", null, p.switcher.title), h("small", null, T("Ubah menu"))), h(R.Icon, { name: "updown" }))
         : h("div", { className: "rk-side-head" }, h("span", { className: "tile", style: { background: "var(--brand)" } }, h(R.Icon, { name: "store" })),
-          h("span", { className: "g" }, h("b", null, p.name), h("small", null, "Ubah menu"))),
+          h("span", { className: "g" }, h("b", null, p.name), h("small", null, T("Ubah menu")))),
       h("nav", null, side.map(function (g, gi) {
         var items = g.items || [];
         var label = L(g.group);
         return h("div", { key: gi, className: "rk-navgroup ap-ubah-navgroup" },
           renaming && renaming.g === gi
-            ? h("input", { className: "ap-ubah-rename", "aria-label": "Nama grup", value: renaming.text, autoFocus: true,
+            ? h("input", { className: "ap-ubah-rename", "aria-label": T("Nama grup"), value: renaming.text, autoFocus: true,
               onChange: function (e) { setRenaming({ g: gi, text: e.target.value }); }, onBlur: rename,
               onKeyDown: function (e) { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { escRef.current = true; e.target.blur(); } } })
-            : h("button", { type: "button", className: "ap-ubah-group", disabled: dis, title: "Ganti nama grup", onClick: function () { setRenaming({ g: gi, text: label }); } },
-              label || "Tanpa nama", h(R.Icon, { name: "edit" })),
+            : h("button", { type: "button", className: "ap-ubah-group", disabled: dis, title: T("Ganti nama grup"), onClick: function () { setRenaming({ g: gi, text: label }); } },
+              label || T("Tanpa nama"), h(R.Icon, { name: "edit" })),
           items.map(function (it, i) {
             var x = itemOf(it);
             return h("div", { key: i, className: "ap-ubah-navitem" + (x.id && x.id === p.current ? " on" : "") },
               h("a", { href: x.id ? "#/" + x.id : "#", className: "rk-navlink", "aria-current": x.id && x.id === p.current ? "page" : undefined,
                 onClick: function (e) { e.preventDefault(); if (x.id) p.onNavigate(x.id); } }, h(R.Icon, { name: x.icon }), h("span", { className: "l", title: x.label }, x.label)),
               h("span", { className: "ap-ubah-tools" },
-                h(R.IconButton, { icon: "arrowup", label: "Naik", disabled: dis || i === 0, onClick: function () { moveItem(gi, i, -1); } }),
-                h(R.IconButton, { icon: "arrowdown", label: "Turun", disabled: dis || i === items.length - 1, onClick: function () { moveItem(gi, i, 1); } }),
-                h(R.IconButton, { icon: "eye", label: "Sembunyikan", disabled: dis, onClick: function () { hide(gi, i); } })));
+                h(R.IconButton, { icon: "arrowup", label: T("Naik"), disabled: dis || i === 0, onClick: function () { moveItem(gi, i, -1); } }),
+                h(R.IconButton, { icon: "arrowdown", label: T("Turun"), disabled: dis || i === items.length - 1, onClick: function () { moveItem(gi, i, 1); } }),
+                h(R.IconButton, { icon: "eye", label: T("Sembunyikan"), disabled: dis, onClick: function () { hide(gi, i); } })));
           }));
       }),
-      h("div", { className: "ap-ubah-navadd" }, h(R.Button, { icon: "add", disabled: dis, onClick: function () { setAdding(true); } }, "Tambah tabel")),
+      h("div", { className: "ap-ubah-navadd" }, h(R.Button, { icon: "add", disabled: dis, onClick: function () { setAdding(true); } }, T("Tambah tabel"))),
       more.map(function (g) {
         return h("div", { key: "m" + g.label, className: "rk-navgroup" }, h("p", null, g.label), g.items.map(function (it) {
           return h("a", { key: it.id, href: "#/" + it.id, className: "rk-navlink", "aria-current": it.id === p.current ? "page" : undefined,
@@ -1032,7 +1043,7 @@
         return Object.assign({}, it, { onSelect: function (q) { if (it.hash) RA.navigate(it.hash); else if (p.onAsk) p.onAsk(q); } });
       }) };
     });
-    return h(R.CommandMenu, { groups: groups, ask: false, onQuery: onQuery, placeholder: "Cari halaman atau data, atau buat baru…", onClose: p.onClose });
+    return h(R.CommandMenu, { groups: groups, ask: false, onQuery: onQuery, placeholder: T("Cari halaman atau data, atau buat baru…"), onClose: p.onClose });
   }
 
   /* ---------------------------------------------------------------- the business switcher's menu */
@@ -1123,16 +1134,23 @@
     useEffect(function () {
       boot.cacheListener.fn = function () { setCacheRev(function (x) { return x + 1; }); };
       onExpired = function (step) { setExpired(function (prev) { return RA.nextExpired ? RA.nextExpired(prev, step) : step || true; }); };
-      onBlocked = function (msg) { setBlocked(msg || "Peranmu di usaha ini hanya bisa dipakai dari jaringan yang diizinkan pemilik usaha."); };
+      onBlocked = function (msg) { setBlocked(msg || T("Peranmu di usaha ini hanya bisa dipakai dari jaringan yang diizinkan pemilik usaha.")); };
       // the kernel ended the event stream: its session ended, perhaps from another device (contract 0114 §4)
       var offEnd = RA.events && RA.events.onEnd ? RA.events.onEnd(function () {
         if (RA.readCache) RA.readCache.clear();
         if (onExpired) onExpired("");
       }) : null;
       toastImpl = toast;
+      // the person changed their language or zone in another tab (event locale, contract 0125 §2): load it everywhere
+      var offLocale = RA.events && RA.events.on ? RA.events.on("locale", function () {
+        api.meta().then(function (m) {
+          var I = global.RangkaI18n, l = (m && m.locale) || {};
+          if (I && (l.language !== I.language() || (l.timezone || "") !== I.timeZone())) { I.set(l, m.translations); global.location.reload(); }
+        }, function () {});
+      }) : null;
       // ?preview=<id> that could not be opened (403, 404, 409 preview_permissions …): say why, the live app is shown
-      if (boot.previewErr) toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError ? RA.ubahError(boot.previewErr) : boot.previewErr.message);
-      return function () { onExpired = null; onBlocked = null; if (offEnd) offEnd(); toastImpl = null; boot.cacheListener.fn = null; };
+      if (boot.previewErr) toast("bad", T("Pratinjau tidak bisa dibuka"), RA.ubahError ? RA.ubahError(boot.previewErr) : boot.previewErr.message);
+      return function () { onExpired = null; onBlocked = null; if (offEnd) offEnd(); if (offLocale) offLocale(); toastImpl = null; boot.cacheListener.fn = null; };
     }, []);
 
     // pages from the device copy (readcache.js): show its time; when the server answers again, load the view afresh
@@ -1154,7 +1172,7 @@
         api: api, // push from this kernel when the page is not framed by Rangka Cloud (contract 0098 §5)
         onChange: setPwa,
         onUpdate: function () {
-          toast("info", "Versi baru tersedia", "Muat ulang untuk memakainya.", { action: "Muat ulang", onAction: RA.pwa.applyUpdate });
+          toast("info", T("Versi baru tersedia"), T("Muat ulang untuk memakainya."), { action: "Muat ulang", onAction: RA.pwa.applyUpdate });
         }
       });
     }, []);
@@ -1279,8 +1297,8 @@
      *  member's own work, from the sidebar as drawn (the work shell: its bottom bar or rail). */
     function kenalanDef() {
       var ws = workShell(meta) && !ubahOn && !previewCs;
-      var groups = ws ? [{ label: "Kerja", items: workItems(meta).slice(0, 5) }] : sideNav(meta, features, { approvals: approvalCount, tasks: taskCount }, obPrev.current).groups;
-      return { id: "kenalan", eyebrow: "Kenalan", steps: RA.kenalanSteps({ company: companyName, mulai: !!(RA.mulaiEntry && RA.mulaiEntry(obPrev.current)),
+      var groups = ws ? [{ label: T("Kerja"), items: workItems(meta).slice(0, 5) }] : sideNav(meta, features, { approvals: approvalCount, tasks: taskCount }, obPrev.current).groups;
+      return { id: "kenalan", eyebrow: T("Kenalan"), steps: RA.kenalanSteps({ company: companyName, mulai: !!(RA.mulaiEntry && RA.mulaiEntry(obPrev.current)),
         meta: meta, groups: groups, raka: !ws && !!(meta.features && meta.features.ai === true && RA.AssistantRoot && aiKey),
         approvals: !!(features && features.approvals),
         drawer: drawerNav && !ws ? function (open) { setNavOpen(open); return new Promise(function (r) { global.setTimeout(r, 220); }); } : null }) };
@@ -1310,6 +1328,7 @@
      *  (for example a theme pick made while this reload ran) that a later reload will confirm. */
     function reloadMeta(who, o) {
       return api.meta().then(function (m) {
+        if (global.RangkaI18n && m && m.locale) global.RangkaI18n.set(m.locale, m.translations);
         if (o && o.stale && o.stale()) return m;
         var e = global.RangkaEngine.create(m, cacheRef.current.lookup);
         cacheRef.current.setEngine(e);
@@ -1389,8 +1408,8 @@
       }, function (e) {
         setSwitching(false);
         if (e && e.status === 401) return;
-        var fallback = e && e.status === 403 ? "Kamu bukan anggota organisasi ini." : e && e.code === "org_fixed" ? "Sesi ini terikat ke satu organisasi. Masuk lewat browser untuk pindah." : "";
-        toast("bad", "Tidak bisa pindah organisasi", (e && e.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : e && e.message) || fallback);
+        var fallback = e && e.status === 403 ? T("Kamu bukan anggota organisasi ini.") : e && e.code === "org_fixed" ? T("Sesi ini terikat ke satu organisasi. Masuk lewat browser untuk pindah.") : "";
+        toast("bad", T("Tidak bisa pindah organisasi"), (e && e.status === 0 ? T("Tidak bisa terhubung ke server. Coba lagi.") : e && e.message) || fallback);
       });
     }
 
@@ -1427,17 +1446,17 @@
       exclusive(function () {
         return api.csVerb(cs.id, "revert").then(function (done) {
           RA.postChangeset("reverted", done || cs);
-          return refresh().then(function () { toast("info", "Perubahan dibatalkan", cs.title); },
-            function () { toast("info", "Perubahan dibatalkan", cs.title + " · Muat ulang halaman untuk melihat hasilnya."); });
+          return refresh().then(function () { toast("info", T("Perubahan dibatalkan"), cs.title); },
+            function () { toast("info", T("Perubahan dibatalkan"), cs.title + " · Muat ulang halaman untuk melihat hasilnya."); });
         });
-      }).then(null, function (e) { if (e && e.code !== "busy") toast("bad", "Perubahan tidak bisa dibatalkan", RA.ubahError(e)); });
+      }).then(null, function (e) { if (e && e.code !== "busy") toast("bad", T("Perubahan tidak bisa dibatalkan"), RA.ubahError(e)); });
     }
     /** After an apply: reload and toast with Urungkan. A failed reload does not turn the apply into a failure. */
     function applied(cs) {
       RA.postChangeset("applied", cs);
       var undoAct = { action: "Urungkan", onAction: function () { undo(cs); } };
-      return refresh().then(function () { toast("ok", "Perubahan diterapkan", cs.title, undoAct); },
-        function () { toast("ok", "Perubahan diterapkan", cs.title + " · Muat ulang halaman untuk melihat hasilnya.", undoAct); });
+      return refresh().then(function () { toast("ok", T("Perubahan diterapkan"), cs.title, undoAct); },
+        function () { toast("ok", T("Perubahan diterapkan"), cs.title + " · Muat ulang halaman untuk melihat hasilnya.", undoAct); });
     }
     /** Propose, and apply when low risk and the caller approves; else open the card. Rejects on a kernel error. */
     function runInner(change) {
@@ -1457,7 +1476,7 @@
       return exclusive(function () { return RA.menuFiles(api).then(function (f) { return runInner(build(f)); }); });
     }
     /** For buttons without a dialog: a failure becomes a toast (a click while busy is ignored). */
-    function quiet(p) { return p.then(null, function (e) { if (e && e.code !== "busy") toast("bad", "Perubahan gagal", RA.ubahError(e)); }); }
+    function quiet(p) { return p.then(null, function (e) { if (e && e.code !== "busy") toast("bad", T("Perubahan gagal"), RA.ubahError(e)); }); }
     function enterPreview(cs) {
       api.setPreview(cs.id);
       return reloadMeta().then(function () {
@@ -1465,14 +1484,14 @@
       }).then(null, function (e) {
         // back to the live metadata: no preview meta on screen without the banner
         api.setPreview(null);
-        return reloadMeta().then(null, function () {}).then(function () { toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError(e)); });
+        return reloadMeta().then(null, function () {}).then(function () { toast("bad", T("Pratinjau tidak bisa dibuka"), RA.ubahError(e)); });
       });
     }
     function exitPreview() {
       api.setPreview(null);
       setPreviewCs(null);
       setQuery({ preview: null });
-      return refresh().then(null, function (e) { toast("bad", "Aplikasi tidak bisa dimuat ulang", RA.ubahError(e)); });
+      return refresh().then(null, function (e) { toast("bad", T("Aplikasi tidak bisa dimuat ulang"), RA.ubahError(e)); });
     }
     function applyCs(cs) {
       return exclusive(function () {
@@ -1489,11 +1508,11 @@
     function rejectCs(cs) {
       return api.csVerb(cs.id, "reject").then(function () {
         setCard(null);
-        toast("info", "Perubahan ditolak", cs.title);
+        toast("info", T("Perubahan ditolak"), cs.title);
         if (previewCs && previewCs.id === cs.id) exitPreview();
       });
     }
-    function openCs(id) { api.changeset(id).then(function (cs) { setCard({ cs: cs }); }, function (e) { toast("bad", "Change set tidak bisa dibuka", RA.ubahError(e)); }); }
+    function openCs(id) { api.changeset(id).then(function (cs) { setCard({ cs: cs }); }, function (e) { toast("bad", T("Change set tidak bisa dibuka"), RA.ubahError(e)); }); }
     /** After a failed action in the card: show the change set as it is now (an approve may have gone through). */
     function reloadCs(id) { return api.changeset(id).then(function (cs) { setCard(function (c) { return c && c.cs && c.cs.id === id ? { cs: cs } : c; }); }, function () {}); }
     function toggleUbah(on) { setUbah(on); setQuery({ ubah: on }); }
@@ -1530,7 +1549,7 @@
     var roleText = ((me && me.roles) || []).map(function (r) { return L(((meta.roles || {})[r] || {}).label) || r; }).join(", ");
     var companies = features.orgs && orgs.length > 1 ? orgs.map(function (o) { return o.name || o.id; }) : [companyName];
     function goApp(a) { var h2 = homeHash({ apps: installed.filter(function (x) { return x.name === a.id; }) }); if (h2) RA.navigate(h2); }
-    function help() { toast("info", "Bantuan", "Hubungi pemilik usaha atau admin kalau kamu butuh akses ke halaman lain."); }
+    function help() { toast("info", T("Bantuan"), T("Hubungi pemilik usaha atau admin kalau kamu butuh akses ke halaman lain.")); }
     function account(k) {
       if (k === "mode:pakai" || k === "mode:ubah") {
         // on a phone the menu sits in the drawer: close it so the Ubah bar and the page are in view
@@ -1538,14 +1557,14 @@
         if ((k === "mode:ubah") !== ubah) toggleUbah(k === "mode:ubah");
       }
       else if (k === "app:update") RA.pwa.applyUpdate();
-      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", RA.pwa.name() + " terpasang", "Buka dari layar utama HP-mu."); });
+      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", RA.pwa.name() + " terpasang", T("Buka dari layar utama HP-mu.")); });
       else if (k === "app:push") RA.pwa.push.enable().then(function (r) {
-        if (r === "on") toast("ok", "Notifikasi menyala", "Kabar penting sampai ke HP-mu, walau aplikasi ditutup.");
-        else if (r === "blocked") toast("info", "Notifikasi diblokir", "Izinkan notifikasi untuk situs ini di pengaturan browser, lalu coba lagi.");
+        if (r === "on") toast("ok", T("Notifikasi menyala"), T("Kabar penting sampai ke HP-mu, walau aplikasi ditutup."));
+        else if (r === "blocked") toast("info", T("Notifikasi diblokir"), T("Izinkan notifikasi untuk situs ini di pengaturan browser, lalu coba lagi."));
       });
-      else if (k === "app:push-off") RA.pwa.push.disable().then(function (r) { if (r === "off") toast("info", "Notifikasi dimatikan", "Kamu tetap bisa melihat kabar di lonceng."); });
-      else if (k === "app:push-blocked") toast("info", "Notifikasi diblokir", "Izinkan notifikasi untuk situs ini di pengaturan browser, lalu nyalakan lagi dari menu ini.");
-      else if (k === "app:ios") toast("info", "Pasang di iPhone atau iPad", "Di Safari, ketuk Bagikan lalu Tambahkan ke Layar Utama.");
+      else if (k === "app:push-off") RA.pwa.push.disable().then(function (r) { if (r === "off") toast("info", T("Notifikasi dimatikan"), T("Kamu tetap bisa melihat kabar di lonceng.")); });
+      else if (k === "app:push-blocked") toast("info", T("Notifikasi diblokir"), T("Izinkan notifikasi untuk situs ini di pengaturan browser, lalu nyalakan lagi dari menu ini."));
+      else if (k === "app:ios") toast("info", T("Pasang di iPhone atau iPad"), T("Di Safari, ketuk Bagikan lalu Tambahkan ke Layar Utama."));
       else if (k.indexOf("theme:") === 0) {
         var mode = k.slice(6), mine = meta && meta.theme && meta.theme.personal;
         setThemePick(mode); writeThemePick(mode);
@@ -1561,10 +1580,11 @@
       else if (k === "appearance") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/tampilan"); }
       else if (k === "noticePrefs") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/notifikasi"); }
       else if (k === "security") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/keamanan"); }
+      else if (k === "language") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/bahasa"); }
       else if (k === "tour") { setNavOpen(false); replayTour(); }
       else if (k === "logout" || k === "switch") logout();
       else if (k.indexOf("co:") === 0) { if (features.orgs) switchOrg(orgByLabel(orgs, k.slice(3))); }
-      else toast("info", "Belum tersedia", "Profil dan keamanan akun diatur di Rangka ID.");
+      else toast("info", T("Belum tersedia"), T("Profil dan keamanan akun diatur di Rangka ID."));
     }
     function onNavigate(id) { RA.navigate(id === "home" ? home || "#/" : "#/" + id); setNavOpen(false); setRailOpen(false); }
     function openCmd() { setSwitchAt(null); setNavOpen(false); setCmdOpen(true); }
@@ -1583,17 +1603,17 @@
     }
     /** "Lihat pratinjau" opens the change set's preview (?preview=<id>, the same as the Ubah card's Pratinjau). */
     function aiPreview(id) {
-      api.changeset(id).then(enterPreview, function (e) { toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError ? RA.ubahError(e) : e.message); });
+      api.changeset(id).then(enterPreview, function (e) { toast("bad", T("Pratinjau tidak bisa dibuka"), RA.ubahError ? RA.ubahError(e) : e.message); });
     }
     /** "Buka di Ubah": Ubah on (?ubah=1) with the change set's card open. */
     function aiOpenUbah(id) {
-      if (!cs8.propose) { toast("info", "Tidak bisa membuka Ubah", "Kamu tidak punya akses untuk mengubah aplikasi. Minta pemilik usaha meninjau perubahan ini."); return; }
+      if (!cs8.propose) { toast("info", T("Tidak bisa membuka Ubah"), T("Kamu tidak punya akses untuk mengubah aplikasi. Minta pemilik usaha meninjau perubahan ini.")); return; }
       (previewCs ? exitPreview() : Promise.resolve()).then(function () { toggleUbah(true); openCs(id); });
     }
     function askButton(iconOnly) {
       if (!aiOn) return null;
-      return iconOnly ? h(R.IconButton, { key: "ask", icon: "spark", label: "Tanya Zafdoz", className: "ap-ask", onClick: function () { askRaka(); } })
-        : h(R.Button, { key: "ask", variant: "quiet", icon: "spark", className: "ap-ask", onClick: function () { askRaka(); } }, "Tanya Zafdoz");
+      return iconOnly ? h(R.IconButton, { key: "ask", icon: "spark", label: T("Tanya Zafdoz"), className: "ap-ask", onClick: function () { askRaka(); } })
+        : h(R.Button, { key: "ask", variant: "quiet", icon: "spark", className: "ap-ask", onClick: function () { askRaka(); } }, T("Tanya Zafdoz"));
     }
     /** The sidebar footer: Tanya Zafdoz, then the Pakai / Ubah toggle (not on a phone, where it sits in the top bar). */
     function sideFooter(iconOnly, toggle) {
@@ -1612,11 +1632,12 @@
     /** The account menu in a top bar (TopNav's avatar): accountExtra() plus what the side switcher's menu used to carry
      *  alone, so nothing is lost when the switcher shrinks to the business: Tema dan tampilan, Notifikasi, Ulangi tur. */
     function topAccountExtra() {
-      return accountExtra().concat([{ heading: "Pengaturan", items: [
-        { key: "appearance", icon: "palette", label: "Tema dan tampilan" },
-        { key: "noticePrefs", icon: "bell", label: "Notifikasi" },
-        { key: "security", icon: "shield", label: "Keamanan" }] }],
-        RA.tour ? [{ heading: "Bantuan", items: [{ key: "tour", icon: "map", label: "Ulangi tur" }] }] : []);
+      return accountExtra().concat([{ heading: T("Pengaturan"), items: [
+        { key: "appearance", icon: "palette", label: T("Tema dan tampilan") },
+        { key: "language", icon: "globe", label: T("Bahasa dan zona waktu") },
+        { key: "noticePrefs", icon: "bell", label: T("Notifikasi") },
+        { key: "security", icon: "shield", label: T("Keamanan") }] }],
+        RA.tour ? [{ heading: T("Bantuan"), items: [{ key: "tour", icon: "map", label: T("Ulangi tur") }] }] : []);
     }
 
     /** The switcher's menu. Beside a top bar (side-only from tablet up, contract 0065) it is the business switcher
@@ -1626,27 +1647,28 @@
     function switcherItems(full) {
       var items = [];
       if (!full && topBar) {
-        return [{ heading: "Perusahaan" }].concat(companies.map(function (c) {
+        return [{ heading: T("Perusahaan") }].concat(companies.map(function (c) {
           return { label: c, icon: "building", checked: c === companyName, onSelect: function () { account("co:" + c); } };
         }));
       }
-      if (installed.length) items = items.concat([{ heading: "Beralih ke" }], installed.map(function (a) {
+      if (installed.length) items = items.concat([{ heading: T("Beralih ke") }], installed.map(function (a) {
         return { label: L(a.title) || a.name, icon: "apps", onSelect: function () { goApp({ id: a.name }); } };
       }), ["-"]);
-      items = items.concat([{ heading: "Perusahaan" }], companies.map(function (c) {
+      items = items.concat([{ heading: T("Perusahaan") }], companies.map(function (c) {
         return { label: c, icon: "building", checked: c === companyName, onSelect: function () { account("co:" + c); } };
-      }), ["-", { heading: "Tema" }], [["light", "sun", "Terang"], ["dark", "moon", "Gelap"], ["system", "settings", "Ikuti sistem"]].map(function (t) {
+      }), ["-", { heading: T("Tema") }], [["light", "sun", T("Terang")], ["dark", "moon", T("Gelap")], ["system", "settings", T("Ikuti sistem")]].map(function (t) {
         return { label: t[2], icon: t[1], checked: theme === t[0], onSelect: function () { account("theme:" + t[0]); } };
-      }), [{ label: "Tema dan tampilan", icon: "palette", onSelect: function () { account("appearance"); } },
-        { label: "Notifikasi", icon: "bell", onSelect: function () { account("noticePrefs"); } },
-        { label: "Keamanan", icon: "shield", onSelect: function () { account("security"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
+      }), [{ label: T("Tema dan tampilan"), icon: "palette", onSelect: function () { account("appearance"); } },
+        { label: T("Bahasa dan zona waktu"), icon: "globe", onSelect: function () { account("language"); } },
+        { label: T("Notifikasi"), icon: "bell", onSelect: function () { account("noticePrefs"); } },
+        { label: T("Keamanan"), icon: "shield", onSelect: function () { account("security"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
         return [{ heading: g.heading }].concat(g.items.map(function (it) {
           return { label: it.label, icon: it.icon, checked: it.on, onSelect: function () { account(it.key); } };
         }), ["-"]);
-      })), [{ label: "Bantuan", icon: "help", onSelect: help }].concat(RA.tour ? [{ label: "Ulangi tur", icon: "map", onSelect: replayTour }] : [], ["-"]), [ { heading: (me && (me.name || me.email)) || "Akun" },
-        { label: "Profil", icon: "user", onSelect: function () { account("profile"); } },
-        { label: "Ganti akun", icon: "switch", onSelect: function () { account("switch"); } },
-        { label: "Keluar", icon: "logout", onSelect: function () { account("logout"); } }]);
+      })), [{ label: T("Bantuan"), icon: "help", onSelect: help }].concat(RA.tour ? [{ label: T("Ulangi tur"), icon: "map", onSelect: replayTour }] : [], ["-"]), [ { heading: (me && (me.name || me.email)) || T("Akun") },
+        { label: T("Profil"), icon: "user", onSelect: function () { account("profile"); } },
+        { label: T("Ganti akun"), icon: "switch", onSelect: function () { account("switch"); } },
+        { label: T("Keluar"), icon: "logout", onSelect: function () { account("logout"); } }]);
       return items;
     }
 
@@ -1683,7 +1705,7 @@
     } else {
       side = h(R.Sidebar, {
         switcher: switcher,
-        search: { label: "Cari", onOpen: openCmd },
+        search: { label: T("Cari"), onOpen: openCmd },
         pinned: sideNavItems.pinned, groups: sideNavItems.groups, current: navId(route, home || "#/"), onNavigate: onNavigate,
         collapsed: narrow, float: floating, onToggleCollapse: drawerNav ? undefined : toggleCollapsed,
         footer: sideFooter(narrow, null)
@@ -1694,12 +1716,12 @@
     var top = kind !== "top-nav" ? null : h(R.TopNav, {
       product: { name: name, icon: "store", color: "var(--brand)" }, items: topNav.items, current: topNav.current, onNavigate: onNavigate,
       createLabel: false, theme: theme,
-      searchPlaceholder: "Cari", currentApp: openApp ? openApp.name : null,
+      searchPlaceholder: T("Cari"), currentApp: openApp ? openApp.name : null,
       apps: installed.map(function (a) { return { id: a.name, name: L(a.title) || a.name, desc: (a.menu || []).map(function (g) { return L(g.group); }).join(", "), icon: appIcon(a), color: "var(--primary)" }; }),
       user: { name: (me && me.name) || "", email: me && me.email, company: companyName, companies: companies },
       // a phone with layout tabs opens the menu from its last tab: no second menu button in the top bar
       actions: phone && resp.phone === "tabs" && tabLinks(meta, resp.tabs, route, home, approver).length ? null
-        : h(R.IconButton, { icon: "menu", label: "Buka navigasi", className: "ap-menu-btn", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }),
+        : h(R.IconButton, { icon: "menu", label: T("Buka navigasi"), className: "ap-menu-btn", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }),
       accountExtra: topAccountExtra(),
       onHome: function () { if (home) RA.navigate(home); },
       onSwitch: goApp, onSearch: openCmd, onHelp: help, onAccount: account,
@@ -1714,7 +1736,7 @@
     var deskTop = !deskNav ? null : h("div", { className: cx("ap-dtop", !installed.length && "ap-dtop-noapps") }, h(R.TopNav, {
       product: { name: companyName, icon: "store", color: "var(--brand)" },
       items: deskNav.items, current: deskNav.current, onNavigate: onNavigate,
-      createLabel: false, theme: theme, searchPlaceholder: "Cari", currentApp: openApp ? openApp.name : null,
+      createLabel: false, theme: theme, searchPlaceholder: T("Cari"), currentApp: openApp ? openApp.name : null,
       apps: installed.map(function (a) { return { id: a.name, name: L(a.title) || a.name, desc: (a.menu || []).map(function (g) { return L(g.group); }).join(", "), icon: appIcon(a), color: "var(--primary)" }; }),
       user: { name: (me && me.name) || "", email: me && me.email, company: companyName, companies: companies },
       accountExtra: topAccountExtra(),
@@ -1724,31 +1746,31 @@
     }));
     // side-only on a phone: a 48px bar with the menu button; the sidebar opens as a drawer
     var phoneBar = kind === "top-nav" ? null : h("header", { className: "ap-mhead" },
-      h(R.IconButton, { icon: "menu", label: "Buka navigasi", className: "ap-menu-btn", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }),
+      h(R.IconButton, { icon: "menu", label: T("Buka navigasi"), className: "ap-menu-btn", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }),
       h("b", { className: "ap-mhead-t" }, companyName),
-      h(R.IconButton, { icon: "search", label: "Cari", onClick: openCmd }),
-      notices ? h(R.IconButton, { icon: "bell", label: "Notifikasi", className: "ap-bell", dot: notices.unread, "aria-expanded": notices.open,
+      h(R.IconButton, { icon: "search", label: T("Cari"), onClick: openCmd }),
+      notices ? h(R.IconButton, { icon: "bell", label: T("Notifikasi"), className: "ap-bell", dot: notices.unread, "aria-expanded": notices.open,
         onClick: function () { notices.toggle(); } }) : null);
-    var noticePanel = notices && notices.open ? h(RA.NoticePanel, { state: notices, settingsHref: "#/pengaturan/notifikasi", settingsLabel: "Atur notifikasi", onClose: function () { notices.setOpen(false); } }) : null;
+    var noticePanel = notices && notices.open ? h(RA.NoticePanel, { state: notices, settingsHref: "#/pengaturan/notifikasi", settingsLabel: T("Atur notifikasi"), onClose: function () { notices.setOpen(false); } }) : null;
 
     // phone (desain arah E, P7): a bottom tab bar for the three things an owner does most; Menu opens the drawer
     var onHome = route.kind === "dash" && home && ("#/d/" + route.dash) === home;
     var layoutTabs = phone && resp.phone === "tabs" ? tabLinks(meta, resp.tabs, route, home, approver) : [];
-    var tabBar = layoutTabs.length ? h("nav", { className: "ap-tabbar ap-tabbar-layout", "aria-label": "Navigasi bawah", style: { gridTemplateColumns: "repeat(" + (layoutTabs.length + 1) + ", 1fr)" } },
+    var tabBar = layoutTabs.length ? h("nav", { className: "ap-tabbar ap-tabbar-layout", "aria-label": T("Navigasi bawah"), style: { gridTemplateColumns: "repeat(" + (layoutTabs.length + 1) + ", 1fr)" } },
       layoutTabs.map(function (t) {
         return t.search ? h("button", { key: "search", type: "button", onClick: openCmd }, h(R.Icon, { name: t.icon }), h("span", null, t.label))
           : h("a", { key: t.href, href: t.href, "aria-current": t.current ? "page" : undefined }, h(R.Icon, { name: t.icon }), h("span", null, t.label),
             t.approvals && approvalCount > 0 ? h("i", { className: "ap-tabbar-n" }, approvalCount) : null);
       }),
-      h("button", { type: "button", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }, h(R.Icon, { name: "menu" }), h("span", null, "Menu")))
-    : phone && kind !== "top-nav" && global.document.documentElement.getAttribute("data-brand") === "juragan" ? h("nav", { className: "ap-tabbar", "aria-label": "Navigasi bawah",
+      h("button", { type: "button", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }, h(R.Icon, { name: "menu" }), h("span", null, T("Menu"))))
+    : phone && kind !== "top-nav" && global.document.documentElement.getAttribute("data-brand") === "juragan" ? h("nav", { className: "ap-tabbar", "aria-label": T("Navigasi bawah"),
         style: approver ? undefined : { gridTemplateColumns: "repeat(3, 1fr)" } },
-      h("a", { href: home || "#/", "aria-current": onHome ? "page" : undefined }, h(R.Icon, { name: "home" }), h("span", null, "Beranda")),
+      h("a", { href: home || "#/", "aria-current": onHome ? "page" : undefined }, h(R.Icon, { name: "home" }), h("span", null, T("Beranda"))),
       // Setujui only for a person who decides something (staff who approve nothing reach Persetujuan from the menu)
-      approver ? h("a", { href: "#/approvals", "aria-current": route.kind === "approvals" ? "page" : undefined }, h(R.Icon, { name: "check" }), h("span", null, "Setujui"),
+      approver ? h("a", { href: "#/approvals", "aria-current": route.kind === "approvals" ? "page" : undefined }, h(R.Icon, { name: "check" }), h("span", null, T("Setujui")),
         approvalCount > 0 ? h("i", { className: "ap-tabbar-n" }, approvalCount) : null) : null,
-      h("button", { type: "button", onClick: openCmd }, h(R.Icon, { name: "search" }), h("span", null, "Cari")),
-      h("button", { type: "button", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }, h(R.Icon, { name: "menu" }), h("span", null, "Menu"))) : null;
+      h("button", { type: "button", onClick: openCmd }, h(R.Icon, { name: "search" }), h("span", null, T("Cari"))),
+      h("button", { type: "button", "aria-expanded": navOpen, onClick: function () { setNavOpen(!navOpen); } }, h(R.Icon, { name: "menu" }), h("span", null, T("Menu")))) : null;
 
     var toaster = h(R.Toaster, { float: true }, toasts.map(function (t) {
       return h(R.Toast, { key: t.id, tone: t.tone, title: t.title, action: t.action, onAction: t.onAction ? function () { dropToast(t.id); t.onAction(); } : undefined,
@@ -1762,15 +1784,15 @@
       var work = h("div", { className: "rk-shell ap-shell ap-workshell" },
         h("header", { className: "ap-whead" },
           h("b", { className: "ap-whead-t" }, companyName),
-          h(R.IconButton, { icon: "user", label: "Akun", className: "ap-wacct", onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: Math.max(8, r.right - 260), bottom: r.bottom }); } })),
+          h(R.IconButton, { icon: "user", label: T("Akun"), className: "ap-wacct", onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: Math.max(8, r.right - 260), bottom: r.bottom }); } })),
         h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev }, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: false })),
-        navOpen ? h("div", { className: "ap-wmore", role: "dialog", "aria-label": "Lainnya" },
+        navOpen ? h("div", { className: "ap-wmore", role: "dialog", "aria-label": T("Lainnya") },
           h("div", { className: "ap-nav-scrim", onClick: function () { setNavOpen(false); } }),
           h("ul", null, wb.more.map(function (it) {
             return h("li", { key: it.id }, h("a", { href: "#/" + it.id, "aria-current": it.id === here ? "page" : undefined, onClick: function () { setNavOpen(false); } },
               h(R.Icon, { name: it.icon || "invoice" }), h("span", null, it.label), it.count ? h("i", { className: "ap-tabbar-n" }, it.count) : null));
           }))) : null,
-        h("nav", { className: "ap-workbar", "aria-label": "Layar kerja", style: { gridTemplateColumns: "repeat(" + (wb.items.length + (wb.more.length ? 1 : 0)) + ", 1fr)" } },
+        h("nav", { className: "ap-workbar", "aria-label": T("Layar kerja"), style: { gridTemplateColumns: "repeat(" + (wb.items.length + (wb.more.length ? 1 : 0)) + ", 1fr)" } },
           // tablet and desktop: the rail carries the business tile on top and the connection and account at the bottom
           // (the 48px header is hidden there); a phone keeps the header and the bottom bar
           h("span", { className: "ap-wbrand", title: companyName, "aria-hidden": "true" }, String(companyName || "R").trim().charAt(0).toUpperCase()),
@@ -1780,11 +1802,11 @@
               qn > 0 ? h("i", { className: "ap-tabbar-n", "aria-label": qn + " baru" }, qn > 99 ? "99+" : qn) : null);
           }),
           wb.more.length ? h("button", { type: "button", "aria-expanded": navOpen, "aria-current": moreHere ? "page" : undefined, onClick: function () { setNavOpen(!navOpen); } },
-            h(R.Icon, { name: "menu" }), h("span", null, "Lainnya"), approvalCount > 0 ? h("i", { className: "ap-tabbar-n" }, approvalCount) : null) : null),
+            h(R.Icon, { name: "menu" }), h("span", null, T("Lainnya")), approvalCount > 0 ? h("i", { className: "ap-tabbar-n" }, approvalCount) : null) : null),
         // the rail's foot (tablet and desktop): connection and account, outside the work screens' nav
         h("div", { className: "ap-wfoot" },
-            h("span", { className: "ap-wsync" + (offline ? " off" : ""), role: "status" }, offline ? "Offline" : "Online"),
-            h("button", { type: "button", className: "ap-wme", "aria-label": "Akun", title: (me && me.email) || "Akun",
+            h("span", { className: "ap-wsync" + (offline ? " off" : ""), role: "status" }, offline ? T("Offline") : T("Online")),
+            h("button", { type: "button", className: "ap-wme", "aria-label": T("Akun"), title: (me && me.email) || T("Akun"),
               onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: r.right + 8, top: r.bottom, up: true }); } },
               String((me && (me.name || me.email)) || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join("").toUpperCase())),
 
@@ -1831,16 +1853,16 @@
     // the button stands below the alert as a normal design-system button (Alert actions are link-styled)
     return h("div", { className: "ap-splash", role: "alert" }, h(R.Alert, { tone: "bad", title: t.title }, t.body),
       h("div", { className: "ap-splash-acts" },
-        h(R.Button, { variant: "primary", onClick: p.onRetry }, "Coba lagi"),
-        t.signOut ? h(R.Button, { onClick: function () { api.logout().then(p.onRetry, p.onRetry); } }, "Keluar") : null));
+        h(R.Button, { variant: "primary", onClick: p.onRetry }, T("Coba lagi")),
+        t.signOut ? h(R.Button, { onClick: function () { api.logout().then(p.onRetry, p.onRetry); } }, T("Keluar")) : null));
   }
 
   /** A request answered 403 ip_not_allowed (contract 0114 §5.2): the person moved off the network their role is
    *  limited to. Coba lagi reloads (back on the office network); Keluar ends this session. */
   function BlockedDialog(p) {
-    return h(R.Dialog, { title: "Jaringan ini tidak diizinkan", onClose: p.onClose, footer: [
-      h(R.Button, { key: "out", onClick: function () { api.logout().then(function () { global.location.reload(); }, function () { global.location.reload(); }); } }, "Keluar"),
-      h(R.Button, { key: "again", variant: "primary", onClick: function () { global.location.reload(); } }, "Coba lagi")] },
+    return h(R.Dialog, { title: T("Jaringan ini tidak diizinkan"), onClose: p.onClose, footer: [
+      h(R.Button, { key: "out", onClick: function () { api.logout().then(function () { global.location.reload(); }, function () { global.location.reload(); }); } }, T("Keluar")),
+      h(R.Button, { key: "again", variant: "primary", onClick: function () { global.location.reload(); } }, T("Coba lagi"))] },
       h("p", { "data-blocked": "1" }, p.message));
   }
   /** Whatever breaks while drawing the app shows BootError instead of an empty page (React unmounts everything on
@@ -1881,6 +1903,7 @@
           return null;
         });
         return pv.then(function (pm) { return pm || api.meta(); }).then(function (meta) {
+          if (global.RangkaI18n) global.RangkaI18n.set(meta.locale, meta.translations); // contract 0125 §6
           var listener = { fn: null };
           var cache = makeCache(function () { if (listener.fn) listener.fn(); });
           var eng = global.RangkaEngine.create(meta, cache.lookup);
@@ -1912,7 +1935,7 @@
     // no connection at start (the installed app opened from the home screen without signal): try again by itself
     // as soon as the phone is back online
     var noNet = phase === "error" && err && err.status === 0;
-    var nameS = useState(RA.pwa ? RA.pwa.name() : "Rangka"), appName = nameS[0], setAppName = nameS[1];
+    var nameS = useState(RA.pwa ? RA.pwa.name() : T("Rangka")), appName = nameS[0], setAppName = nameS[1];
     useEffect(function () { // the brand name read from the manifest after this screen first drew (pwa.js)
       function onName() { if (RA.pwa) setAppName(RA.pwa.name()); }
       global.addEventListener("rangka:appname", onName);
@@ -1928,11 +1951,11 @@
     if (phase === "link") return h(RA.SignInLinkPage, { api: api, token: RA.linkToken(global.location.hash), onDone: leaveLink, onSignIn: leaveLink });
     if (phase === "signin") return h(SignInScreen, { onDone: start, step: bootStep });
     if (phase === "error" && noNet) {
-      return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: "Belum ada koneksi" },
-        appName + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
+      return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: T("Belum ada koneksi") },
+        appName + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, T("Coba lagi")));
     }
     if (phase === "error") return h(BootError, { err: err, onRetry: start });
-    if (phase !== "ready") return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Memuat" }), h("span", null, "Memuat…"));
+    if (phase !== "ready") return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: T("Memuat") }), h("span", null, T("Memuat…")));
     return h(App, { boot: boot, me: me, setMe: setMe, onSignedOut: function () {
       if (RA.clearAiStorage) RA.clearAiStorage(); // Zafdoz's conversations stay with the person who signed out
       setBoot(null); setMe(null); setPhase("signin");

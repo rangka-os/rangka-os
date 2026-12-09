@@ -28,6 +28,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -300,8 +301,8 @@
         RA.outbox.cache.put(cacheKey, data);
       }, function (e) {
         if (my !== seq.current) return;
-        if (!RA.outboxRetryable(e)) { setErr(e.message || "Gagal memuat"); return; }
-        return RA.outbox.cache.get(cacheKey).then(function (c) { if (c) { setRows(c.value); setStale(c.at); } else setErr("Belum ada koneksi."); });
+        if (!RA.outboxRetryable(e)) { setErr(e.message || T("Gagal memuat")); return; }
+        return RA.outbox.cache.get(cacheKey).then(function (c) { if (c) { setRows(c.value); setStale(c.at); } else setErr(T("Belum ada koneksi.")); });
       });
     }
     useEffect(function () {
@@ -321,7 +322,7 @@
           var failed = mine.filter(function (j) { return j.state === "failed"; });
           if (!failed.length) return;
           var other = failed.filter(function (j) { return !/perangkat lain/.test(j.error || ""); })[0];
-          setNote(failed.length + " perubahan dari perangkat ini tidak terkirim: " + (other ? other.error : "kartunya sudah diubah di perangkat lain") + ". Daftar dimuat ulang.");
+          setNote(failed.length + " perubahan dari perangkat ini tidak terkirim: " + (other ? other.error : T("kartunya sudah diubah di perangkat lain")) + ". Daftar dimuat ulang.");
           return Promise.all(failed.map(function (j) { return RA.outbox.dismiss(j.id); })).then(load);
         }, function () { return null; });
       }
@@ -365,7 +366,7 @@
         return load();
       }, function (e) {
         if (!RA.outboxRetryable(e)) delete keysRef.current[slot]; // kept for a retry that may have reached the server
-        setNote(e && e.code === "precondition_failed" ? "Kartu ini sudah diubah di perangkat lain; daftar dimuat ulang." : (e && e.message) || "Langkah gagal");
+        setNote(e && e.code === "precondition_failed" ? "Kartu ini sudah diubah di perangkat lain; daftar dimuat ulang." : (e && e.message) || T("Langkah gagal"));
         return load();
       }).then(function () {
         delete busyRef.current[rec.name];
@@ -383,7 +384,7 @@
       if (u.parts) return undoRows(u);
       // only when nobody changed the card since this screen's step
       ctx.api.update(src.model, u.name, Object.assign({}, u.before, { _if: u.after })).then(load, function (e) {
-        setNote(e && e.code === "precondition_failed" ? "Tidak bisa diurungkan: kartu sudah diubah di perangkat lain." : (e && e.message) || "Tidak bisa diurungkan");
+        setNote(e && e.code === "precondition_failed" ? T("Tidak bisa diurungkan: kartu sudah diubah di perangkat lain.") : (e && e.message) || T("Tidak bisa diurungkan"));
         return load();
       });
     }
@@ -420,7 +421,7 @@
         var queued = res.filter(function (x) { return x && x.queued; }).length;
         if (bad) {
           var e = bad.error;
-          setNote(e && e.code === "precondition_failed" ? "Kartu ini sudah diubah di perangkat lain; daftar dimuat ulang." : (e && e.message) || "Langkah gagal");
+          setNote(e && e.code === "precondition_failed" ? "Kartu ini sudah diubah di perangkat lain; daftar dimuat ulang." : (e && e.message) || T("Langkah gagal"));
         } else if (!queued) setUndo({ parts: parts, label: label, t: Date.now() });
         return queued ? null : load();
       }).then(function () {
@@ -434,7 +435,7 @@
         var rec = byName[part.name] || part.rec;
         return rec ? ctx.api.update(src.model, rec.name, undoPatch(rec, card.lines, part.before, part.after, guard)) : null;
       })).then(load, function (e) {
-        setNote(e && e.code === "precondition_failed" ? "Tidak bisa diurungkan: kartu sudah diubah di perangkat lain." : (e && e.message) || "Tidak bisa diurungkan");
+        setNote(e && e.code === "precondition_failed" ? T("Tidak bisa diurungkan: kartu sudah diubah di perangkat lain.") : (e && e.message) || T("Tidak bisa diurungkan"));
         return load();
       });
     }
@@ -446,7 +447,7 @@
     }
 
     if (err && !rows) return h("div", { className: "ap-work-err", role: "alert" }, err);
-    if (!rows) return h("p", { className: "ap-work-loading" }, "Memuat…");
+    if (!rows) return h("p", { className: "ap-work-loading" }, T("Memuat…"));
     var by = q.columns && q.columns.by ? fieldOf(mm, q.columns.by) : null;
     var cols = columnsOf(rows, q.columns);
 
@@ -469,17 +470,17 @@
     var board = !(q.steps && q.steps.length);
     return h("div", { className: "ap-queue" + (board ? " ap-queue-board" : "") },
       sounds && muted ? h("div", { className: "ap-work-note ap-queue-sound", role: "status" }, "Suara tiket baru masih mati di perangkat ini. ",
-        h("button", { type: "button", className: "ap-work-link", onClick: unmute }, "Nyalakan suara")) : null,
+        h("button", { type: "button", className: "ap-work-link", onClick: unmute }, T("Nyalakan suara"))) : null,
       stale ? h("p", { className: "ap-work-note" }, "Belum ada koneksi. Data terakhir " + new Date(stale).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + ".") : null,
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
-      note ? h("div", { className: "ap-work-err", role: "alert" }, note, " ", h("button", { type: "button", className: "ap-work-link", onClick: function () { setNote(""); } }, "Tutup")) : null,
+      note ? h("div", { className: "ap-work-err", role: "alert" }, note, " ", h("button", { type: "button", className: "ap-work-link", onClick: function () { setNote(""); } }, T("Tutup"))) : null,
       undo ? h("div", { className: "ap-work-note ap-queue-undo", role: "status" }, rec0(undo) + " ",
-        h("button", { type: "button", className: "ap-work-link", onClick: doUndo }, "Urungkan")) : null,
+        h("button", { type: "button", className: "ap-work-link", onClick: doUndo }, T("Urungkan"))) : null,
       h("div", { className: "ap-queue-cols", style: { gridTemplateColumns: "repeat(" + cols.length + ", minmax(240px, 1fr))" } }, cols.map(function (c) {
         var head = c.value == null ? null : by && by.type === "select" ? text(mm, by.name, c.value) : String(c.value);
         return h("section", { key: String(c.value), className: "ap-queue-col", "aria-label": head || L(s.label) },
           head ? h("h2", null, head, h("span", null, c.rows.length)) : null,
-          c.rows.length ? c.rows.map(Card) : h("p", { className: "ap-work-loading" }, "Kosong"));
+          c.rows.length ? c.rows.map(Card) : h("p", { className: "ap-work-loading" }, T("Kosong")));
       })));
 
     /* ---------------------------------------------------------------- rows (contract 0077) */
@@ -587,13 +588,13 @@
           t.when ? function (row) { return holds(t.when, row, {}); } : null,
           t.held ? function (row) { return !!row[t.held]; } : null,
           t.split ? function (row) { return text(lineModel, t.split, row[t.split]); } : null);
-        return h("aside", { className: "ap-qtotals", "aria-label": "Total item" },
-          h("h2", null, "Total item"),
+        return h("aside", { className: "ap-qtotals", "aria-label": T("Total item") },
+          h("h2", null, T("Total item")),
           list.length ? list.map(function (x) {
             var parts = x.split.map(function (p0) { return p0[1] + " " + p0[0]; });
             if (x.held) parts.push("+" + x.held + " ditahan");
             return h("div", { key: x.key, className: "ap-qtot" }, h("b", null, x.n), h("span", null, x.key), parts.length ? h("small", null, parts.join(" · ")) : null);
-          }) : h("p", { className: "ap-work-loading" }, "Kosong"));
+          }) : h("p", { className: "ap-work-loading" }, T("Kosong")));
       }
 
       function Recall() {
@@ -608,7 +609,7 @@
               writeRows([{ rec: rec, pick: function (r) { return holds(rc.when, r, rec); } }], rc.set, L(rc.label), rec.name);
               setRecallOpen(false);
             } }, L(rc.label)) : null);
-        }) : h("p", { className: "ap-work-loading" }, "Belum ada yang selesai."));
+        }) : h("p", { className: "ap-work-loading" }, T("Belum ada yang selesai.")));
       }
 
       // columns (contract 0077): a group sits in the column of its least advanced record
@@ -624,19 +625,19 @@
         var head = text(mm, colBy.name, v);
         return h("section", { key: v, className: "ap-queue-col", "aria-label": head },
           h("h2", null, head, h("span", null, inCol.length)),
-          inCol.length ? inCol.map(Group) : h("p", { className: "ap-work-loading" }, "Kosong"));
-      })) : h("div", { className: "ap-qcards" }, groups.length ? groups.map(Group) : h("p", { className: "ap-work-loading" }, "Belum ada pesanan."));
+          inCol.length ? inCol.map(Group) : h("p", { className: "ap-work-loading" }, T("Kosong")));
+      })) : h("div", { className: "ap-qcards" }, groups.length ? groups.map(Group) : h("p", { className: "ap-work-loading" }, T("Belum ada pesanan.")));
       return h("div", { className: "ap-queue ap-queue-rows" + (q.group_by ? " ap-queue-grouped" : "") + (boardOnly ? " ap-queue-board" : "") },
         sounds && muted ? h("div", { className: "ap-work-note ap-queue-sound", role: "status" }, "Suara pesanan baru masih mati di perangkat ini. ",
-          h("button", { type: "button", className: "ap-work-link", onClick: unmute }, "Nyalakan suara")) : null,
+          h("button", { type: "button", className: "ap-work-link", onClick: unmute }, T("Nyalakan suara"))) : null,
         stale ? h("p", { className: "ap-work-note" }, "Belum ada koneksi. Data terakhir " + new Date(stale).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + "; ketukan disimpan dan dikirim saat online.") : null,
         queuedN && !stale ? h("p", { className: "ap-work-note" }, queuedN + " perubahan menunggu dikirim.") : null,
         err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
-        note ? h("div", { className: "ap-work-err", role: "alert" }, note, " ", h("button", { type: "button", className: "ap-work-link", onClick: function () { setNote(""); } }, "Tutup")) : null,
-        q.choose && choices.length > 1 || (q.choose && chosen) ? h("div", { className: "ap-qchoose", role: "group", "aria-label": "Tampilkan" },
+        note ? h("div", { className: "ap-work-err", role: "alert" }, note, " ", h("button", { type: "button", className: "ap-work-link", onClick: function () { setNote(""); } }, T("Tutup"))) : null,
+        q.choose && choices.length > 1 || (q.choose && chosen) ? h("div", { className: "ap-qchoose", role: "group", "aria-label": T("Tampilkan") },
           [""].concat(choices).map(function (v) {
             return h("button", { key: v || "all", type: "button", className: "ap-qtoggle", "aria-pressed": chosen === v,
-              onClick: function () { choose(v); } }, v ? text(mm, q.choose, v) : "Semua");
+              onClick: function () { choose(v); } }, v ? text(mm, q.choose, v) : T("Semua"));
           })) : null,
         boardOnly ? null : h("div", { className: "ap-qbar" },
           countOrder.map(function (k) { return h("span", { key: k }, h("b", null, counts[k]), " " + k.toLowerCase()); }),
@@ -644,12 +645,12 @@
           hint ? h("span", { className: "ap-qbar-hint" }, hint) : null,
           h("span", { className: "ap-qbar-grow" }),
           q.recall ? h("button", { type: "button", className: "ap-qtoggle", "aria-pressed": recallOpen, onClick: function () { setRecallOpen(!recallOpen); } }, "Baru selesai (" + recallRows.length + ")") : null,
-          q.totals ? h("button", { type: "button", className: "ap-qtoggle", "aria-pressed": totalsOpen, onClick: function () { setTotalsOpen(!totalsOpen); } }, "Total item") : null),
+          q.totals ? h("button", { type: "button", className: "ap-qtoggle", "aria-pressed": totalsOpen, onClick: function () { setTotalsOpen(!totalsOpen); } }, T("Total item")) : null),
         h("div", { className: "ap-qbody" + (totalsOpen && q.totals && !recallOpen ? " ap-qbody-side" : "") },
           recallOpen ? Recall() : cardsView,
           totalsOpen && q.totals && !recallOpen ? Totals() : null),
         undo ? h("div", { className: "ap-qsnack", role: "status" }, h("span", null, rec0(undo)),
-          h("button", { type: "button", onClick: doUndo }, "Urungkan")) : null);
+          h("button", { type: "button", onClick: doUndo }, T("Urungkan"))) : null);
     }
 
     function rec0(u) { return u.parts ? u.label : u.label + " · " + u.name; }

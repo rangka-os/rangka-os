@@ -19,6 +19,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -69,60 +70,60 @@
 
   /** The word and tone for a two-factor state from GET /api/v1/me/security. */
   function twoFactorLabel(tf) {
-    if (!tf || tf.available === false) return { text: "Tidak dipakai di usaha ini", tone: "default" };
-    if (tf.enabled) return { text: "Aktif", tone: "ok" };
-    if (tf.required) return { text: "Wajib, belum aktif", tone: "bad" };
-    return { text: "Belum aktif", tone: "default" };
+    if (!tf || tf.available === false) return { text: T("Tidak dipakai di usaha ini"), tone: "default" };
+    if (tf.enabled) return { text: T("Aktif"), tone: "ok" };
+    if (tf.required) return { text: T("Wajib, belum aktif"), tone: "bad" };
+    return { text: T("Belum aktif"), tone: "default" };
   }
 
   /** The message to show for a failed sign-in or code. */
   function loginErrorText(e) {
     if (!e) return "";
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    if (e.status === 401 && e.code === "bad_login") return "Email atau kata sandi salah";
-    return e.message || "Permintaan gagal. Coba lagi.";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    if (e.status === 401 && e.code === "bad_login") return T("Email atau kata sandi salah");
+    return e.message || T("Permintaan gagal. Coba lagi.");
   }
 
   /** The first problem with a new password before it is sent ("" when none): length, and the two copies equal. */
   function passwordProblem(pw, again, min) {
     min = min || 12;
     if (Array.from(String(pw || "")).length < min) return "Kata sandi minimal " + min + " karakter.";
-    if (again !== undefined && pw !== again) return "Kedua kata sandi tidak sama.";
+    if (again !== undefined && pw !== again) return T("Kedua kata sandi tidak sama.");
     return "";
   }
 
   /* ----- sessions and the IP allowlist (contract 0114) */
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var METHODS = { password: "kata sandi", link: "tautan masuk", upstream: "akun organisasi", saml: "SSO", pin: "PIN kasir" };
+  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir") };
 
   /** What a session runs on, from GET /api/v1/me/sessions: "Chrome di Android", the paired device of a PIN session,
    *  a system session, or "Perangkat tidak dikenal". */
   function sessionDeviceText(si) {
     if (!si) return "";
     if (si.device) return "Perangkat kasir " + (si.device.name || si.device.id);
-    if (si.system) return "Sesi sistem";
+    if (si.system) return T("Sesi sistem");
     var b = si.browser || "", o = si.os || "";
     if (b && o) return b + " di " + o;
-    return b || o || "Perangkat tidak dikenal";
+    return b || o || T("Perangkat tidak dikenal");
   }
 
-  /** "27 Okt 2026" in the browser's time zone. */
-  function shortDate(d) { return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear(); }
+  /** "27 Okt 2026" in the person's time zone and language (the browser's zone without i18n.js). */
+  function shortDate(d) { return global.RangkaI18n ? global.RangkaI18n.day(d) : d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear(); }
 
   /** When a session was last used, in words: "Sedang dipakai" (this one), "Belum selesai masuk" (pending),
    *  "Aktif baru saja", "Aktif 5 menit lalu", "Aktif 3 jam lalu", "Aktif 27 Okt 2026". now is a Date (tests). */
   function sessionSeenText(si, now) {
     if (!si) return "";
-    if (si.current) return "Sedang dipakai";
-    if (si.pending) return "Belum selesai masuk";
+    if (si.current) return T("Sedang dipakai");
+    if (si.pending) return T("Belum selesai masuk");
     var at = new Date(si.last_seen_at || si.created_at || 0), n = now instanceof Date ? now : new Date();
     var min = Math.floor((n.getTime() - at.getTime()) / 60000);
     if (isNaN(min)) return "";
-    if (min < 2) return "Aktif baru saja";
-    if (min < 60) return "Aktif " + min + " menit lalu";
-    if (min < 24 * 60) return "Aktif " + Math.floor(min / 60) + " jam lalu";
-    return "Aktif " + shortDate(at);
+    if (min < 2) return T("Aktif baru saja");
+    if (min < 60) return T("Aktif {n} menit lalu", { n: min });
+    if (min < 24 * 60) return T("Aktif {n} jam lalu", { n: Math.floor(min / 60) });
+    return T("Aktif {date}", { date: shortDate(at) });
   }
 
   /** The small line under a session: address, last use, how it was opened, and the organisation when the account
@@ -166,8 +167,8 @@
   /** The message for a refused allowlist save (422 bad_ip_range / unknown_role / too_many_ranges, 409 lockout). */
   function allowlistErrorText(e) {
     if (!e) return "";
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    return e.message || "Daftar tidak bisa disimpan. Coba lagi.";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    return e.message || T("Daftar tidak bisa disimpan. Coba lagi.");
   }
 
   RA.sessionDeviceText = sessionDeviceText;
@@ -204,24 +205,24 @@
     var expired = err && err.code === "two_factor_expired";
     function go(e) {
       if (e) e.preventDefault();
-      if (busy || !codeKind(code)) { setErr({ message: recovery ? "Kode pemulihan 16 huruf dan angka." : "Kode 6 angka dari aplikasi autentikator." }); return; }
+      if (busy || !codeKind(code)) { setErr({ message: recovery ? T("Kode pemulihan 16 huruf dan angka.") : T("Kode 6 angka dari aplikasi autentikator.") }); return; }
       setBusy(true);
       setErr(null);
       p.api.verifyTwoFactor(code).then(function (b) { setBusy(false); p.onDone(b); }, function (x) { setBusy(false); setCode(""); setErr(x); });
     }
     var id = p.idPrefix + "-otp";
     return h("form", { className: "ap-signin-form ap-twofactor", onSubmit: go, noValidate: true },
-      h("p", { className: "ap-muted" }, recovery ? "Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah."
-        : "Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka."),
+      h("p", { className: "ap-muted" }, recovery ? T("Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah.")
+        : T("Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka.")),
       err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null,
-      expired ? h(R.Button, { variant: "primary", size: "lg", onClick: p.onRestart }, "Masuk lagi") : h(React.Fragment, null,
-        h(R.Field, { id: id, label: recovery ? "Kode pemulihan" : "Kode verifikasi", value: code, autoFocus: true, required: true,
+      expired ? h(R.Button, { variant: "primary", size: "lg", onClick: p.onRestart }, T("Masuk lagi")) : h(React.Fragment, null,
+        h(R.Field, { id: id, label: recovery ? T("Kode pemulihan") : T("Kode verifikasi"), value: code, autoFocus: true, required: true,
           inputMode: recovery ? "text" : "numeric", autoComplete: "one-time-code", maxLength: recovery ? 24 : 7,
           onChange: function (e) { setCode(e.target.value); } }),
-        h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, "Lanjut"),
+        h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, T("Lanjut")),
         h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setRecovery(!recovery); setCode(""); setErr(null); } },
-          recovery ? "Pakai kode dari aplikasi" : "Pakai kode pemulihan"),
-        p.onRestart ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onRestart }, "Kembali") : null));
+          recovery ? T("Pakai kode dari aplikasi") : T("Pakai kode pemulihan")),
+        p.onRestart ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onRestart }, T("Kembali")) : null));
   }
 
   /** The recovery codes, shown once: copy, download, and a confirm that they are kept. p.codes, p.email, p.onDone. */
@@ -230,18 +231,18 @@
     var text = recoveryText(p.codes, p.email);
     function copy() {
       var c = global.navigator && global.navigator.clipboard;
-      if (c && c.writeText) c.writeText(text).then(function () { if (p.toast) p.toast("ok", "Kode pemulihan disalin"); }, function () {});
+      if (c && c.writeText) c.writeText(text).then(function () { if (p.toast) p.toast("ok", T("Kode pemulihan disalin")); }, function () {});
     }
     var href = "data:text/plain;charset=utf-8," + encodeURIComponent(text);
     return h("div", { className: "ap-twofactor ap-recovery" },
-      h(R.Alert, { tone: "warn", title: "Simpan kode pemulihan ini" },
-        "Kalau HP-mu hilang, satu kode ini bisa dipakai sekali untuk masuk. Kode tidak akan ditampilkan lagi."),
-      h("ol", { className: "ap-recovery-codes", "aria-label": "Kode pemulihan" }, (p.codes || []).map(function (c) { return h("li", { key: c }, h("code", null, c)); })),
+      h(R.Alert, { tone: "warn", title: T("Simpan kode pemulihan ini") },
+        T("Kalau HP-mu hilang, satu kode ini bisa dipakai sekali untuk masuk. Kode tidak akan ditampilkan lagi.")),
+      h("ol", { className: "ap-recovery-codes", "aria-label": T("Kode pemulihan") }, (p.codes || []).map(function (c) { return h("li", { key: c }, h("code", null, c)); })),
       h("div", { className: "ap-recovery-actions" },
-        h(R.Button, { onClick: copy }, "Salin"),
-        h("a", { className: "rk-btn", href: href, download: "kode-pemulihan-rangka.txt" }, "Unduh")),
-      h(R.Checkbox, { id: (p.idPrefix || "ap") + "-kept", label: "Saya sudah menyimpan kode ini", checked: kept, onChange: function (e) { setKept(!!(e && e.target ? e.target.checked : e)); } }),
-      h(R.Button, { variant: "primary", size: "lg", disabled: !kept, onClick: function () { p.onDone(); } }, "Selesai"));
+        h(R.Button, { onClick: copy }, T("Salin")),
+        h("a", { className: "rk-btn", href: href, download: "kode-pemulihan-rangka.txt" }, T("Unduh"))),
+      h(R.Checkbox, { id: (p.idPrefix || "ap") + "-kept", label: T("Saya sudah menyimpan kode ini"), checked: kept, onChange: function (e) { setKept(!!(e && e.target ? e.target.checked : e)); } }),
+      h(R.Button, { variant: "primary", size: "lg", disabled: !kept, onClick: function () { p.onDone(); } }, T("Selesai")));
   }
 
   /**
@@ -280,7 +281,7 @@
     function confirm(e) {
       if (e) e.preventDefault();
       if (busy) return;
-      if (codeKind(code) !== "totp") { setErr({ message: "Masukkan 6 angka dari aplikasi autentikator." }); return; }
+      if (codeKind(code) !== "totp") { setErr({ message: T("Masukkan 6 angka dari aplikasi autentikator.") }); return; }
       setBusy(true);
       setErr(null);
       p.api.confirmTwoFactor(code).then(function (b) { setBusy(false); setResult(b); setStep("codes"); }, function (x) { setBusy(false); setCode(""); setErr(x); });
@@ -289,12 +290,12 @@
     var alert = err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null;
     if (step === "password") {
       return h("form", { className: "ap-twofactor", onSubmit: function (e) { e.preventDefault(); if (!busy) begin(pw); }, noValidate: true },
-        h("p", { className: "ap-muted" }, "Masukkan kata sandimu untuk mulai."), alert,
-        h(R.Field, { id: id + "-pw", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password", autoFocus: true, required: true,
+        h("p", { className: "ap-muted" }, T("Masukkan kata sandimu untuk mulai.")), alert,
+        h(R.Field, { id: id + "-pw", label: T("Kata sandi"), type: "password", value: pw, autoComplete: "current-password", autoFocus: true, required: true,
           onChange: function (e) { setPw(e.target.value); } }),
         h("div", { className: "ap-recovery-actions" },
-          h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !pw }, "Lanjut"),
-          p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Batal") : null));
+          h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !pw }, T("Lanjut")),
+          p.onCancel ? h(R.Button, { onClick: p.onCancel }, T("Batal")) : null));
     }
     if (step === "proof" && proof) {
       var mail = proof.kind === "email_code";
@@ -306,33 +307,33 @@
         begin(undefined, extra);
       } },
         h("p", { className: "ap-muted" }, mail ? "Kami mengirim kode 6 angka ke " + (proof.to || "emailmu") + ". Masukkan kode itu untuk mulai."
-          : "Verifikasi dua langkahmu baru direset. Masukkan kode aktivasi yang diberikan pemilik usaha atau operator."),
+          : T("Verifikasi dua langkahmu baru direset. Masukkan kode aktivasi yang diberikan pemilik usaha atau operator.")),
         alert,
-        h(R.Field, { id: id + "-proof", label: mail ? "Kode dari email" : "Kode aktivasi", value: proofCode, autoFocus: true, required: true,
+        h(R.Field, { id: id + "-proof", label: mail ? T("Kode dari email") : T("Kode aktivasi"), value: proofCode, autoFocus: true, required: true,
           inputMode: mail ? "numeric" : "text", autoComplete: "one-time-code", onChange: function (e) { setProofCode(e.target.value); } }),
         h("div", { className: "ap-recovery-actions" },
-          h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !proofCode.trim() }, "Lanjut"),
-          mail ? h(R.Button, { onClick: function () { begin(); }, disabled: busy }, "Kirim ulang") : null,
-          p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Batal") : null));
+          h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !proofCode.trim() }, T("Lanjut")),
+          mail ? h(R.Button, { onClick: function () { begin(); }, disabled: busy }, T("Kirim ulang")) : null,
+          p.onCancel ? h(R.Button, { onClick: p.onCancel }, T("Batal")) : null));
     }
     if (step === "start") return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
-    if (step === "failed") return h("div", { className: "ap-twofactor" }, alert, p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Kembali") : null);
+    if (step === "failed") return h("div", { className: "ap-twofactor" }, alert, p.onCancel ? h(R.Button, { onClick: p.onCancel }, T("Kembali")) : null);
     if (step === "codes") {
       return h(RecoveryCodes, { codes: (result && result.recovery_codes) || [], email: p.email, idPrefix: id, toast: p.toast, onDone: function () { p.onDone(result); } });
     }
     return h("form", { className: "ap-twofactor", onSubmit: confirm, noValidate: true },
       h("ol", { className: "ap-enrol-steps" },
-        h("li", null, "Pasang aplikasi autentikator di HP-mu (misalnya aplikasi bawaan pengelola kata sandi, atau aplikasi autentikator lain)."),
-        h("li", null, "Pindai kode QR ini, atau ketik kuncinya."),
-        h("li", null, "Masukkan 6 angka yang muncul.")),
-      enrol && enrol.qr ? h("img", { className: "ap-enrol-qr", src: enrol.qr, width: 180, height: 180, alt: "Kode QR untuk aplikasi autentikator" }) : null,
+        h("li", null, T("Pasang aplikasi autentikator di HP-mu (misalnya aplikasi bawaan pengelola kata sandi, atau aplikasi autentikator lain).")),
+        h("li", null, T("Pindai kode QR ini, atau ketik kuncinya.")),
+        h("li", null, T("Masukkan 6 angka yang muncul."))),
+      enrol && enrol.qr ? h("img", { className: "ap-enrol-qr", src: enrol.qr, width: 180, height: 180, alt: T("Kode QR untuk aplikasi autentikator") }) : null,
       enrol ? h("p", { className: "ap-enrol-secret" }, "Kunci: ", h("code", { "data-secret": enrol.secret }, secretGroups(enrol.secret))) : null,
       alert,
-      h(R.Field, { id: id + "-code", label: "Kode verifikasi", value: code, inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7, required: true,
+      h(R.Field, { id: id + "-code", label: T("Kode verifikasi"), value: code, inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7, required: true,
         onChange: function (e) { setCode(e.target.value); } }),
       h("div", { className: "ap-recovery-actions" },
-        h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy }, "Aktifkan"),
-        p.onCancel ? h(R.Button, { onClick: p.onCancel }, "Batal") : null));
+        h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy }, T("Aktifkan")),
+        p.onCancel ? h(R.Button, { onClick: p.onCancel }, T("Batal")) : null));
   }
 
   /** Asks for a current TOTP code, then runs act(code). p.title, p.label, p.danger, p.act, p.onClose. */
@@ -342,16 +343,16 @@
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
     function go() {
       if (busy) return;
-      if (codeKind(code) !== "totp") { setErr({ message: "Masukkan 6 angka dari aplikasi autentikator." }); return; }
+      if (codeKind(code) !== "totp") { setErr({ message: T("Masukkan 6 angka dari aplikasi autentikator.") }); return; }
       setBusy(true);
       setErr(null);
       p.act(code).then(function () { setBusy(false); }, function (x) { setBusy(false); setCode(""); setErr(x); });
     }
     return h(R.Dialog, { title: p.title, onClose: function () { if (!busy) p.onClose(); }, footer: [
-      h(R.Button, { key: "c", onClick: p.onClose, disabled: busy }, "Batal"),
+      h(R.Button, { key: "c", onClick: p.onClose, disabled: busy }, T("Batal")),
       h(R.Button, { key: "g", variant: p.danger ? "danger" : "primary", onClick: go, loading: busy, disabled: busy }, p.label)] },
       err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null,
-      h(R.Field, { id: "ap-sec-dialog-code", label: "Kode dari aplikasi autentikator", value: code, inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7,
+      h(R.Field, { id: "ap-sec-dialog-code", label: T("Kode dari aplikasi autentikator"), value: code, inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7,
         autoFocus: true, onChange: function (e) { setCode(e.target.value); } }));
   }
 
@@ -371,21 +372,21 @@
       setErr(null);
       p.api.changePassword(cur, next).then(function () {
         setBusy(false); setCur(""); setNext(""); setAgain("");
-        p.toast("ok", "Kata sandi diganti", "Sesi di perangkat lain sudah keluar.");
+        p.toast("ok", T("Kata sandi diganti"), T("Sesi di perangkat lain sudah keluar."));
       }, function (x) { setBusy(false); setErr(x); });
     }
     if (!p.sec.password || !p.sec.password.can_change) {
-      return h(R.Card, { title: "Kata sandi", className: "ap-security-card" },
-        h("p", { className: "ap-muted" }, "Akunmu masuk lewat penyedia akun organisasi, jadi tidak punya kata sandi di sini."));
+      return h(R.Card, { title: T("Kata sandi"), className: "ap-security-card" },
+        h("p", { className: "ap-muted" }, T("Akunmu masuk lewat penyedia akun organisasi, jadi tidak punya kata sandi di sini.")));
     }
-    return h(R.Card, { title: "Kata sandi", className: "ap-security-card" },
+    return h(R.Card, { title: T("Kata sandi"), className: "ap-security-card" },
       h("form", { className: "ap-security-form", onSubmit: go, noValidate: true },
         err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null,
-        h(R.Field, { id: "ap-sec-cur", label: "Kata sandi sekarang", type: "password", value: cur, autoComplete: "current-password", onChange: function (e) { setCur(e.target.value); } }),
-        h(R.Field, { id: "ap-sec-new", label: "Kata sandi baru", type: "password", value: next, autoComplete: "new-password", hint: "Minimal " + min + " karakter.",
+        h(R.Field, { id: "ap-sec-cur", label: T("Kata sandi sekarang"), type: "password", value: cur, autoComplete: "current-password", onChange: function (e) { setCur(e.target.value); } }),
+        h(R.Field, { id: "ap-sec-new", label: T("Kata sandi baru"), type: "password", value: next, autoComplete: "new-password", hint: "Minimal " + min + " karakter.",
           onChange: function (e) { setNext(e.target.value); } }),
-        h(R.Field, { id: "ap-sec-again", label: "Ulangi kata sandi baru", type: "password", value: again, autoComplete: "new-password", onChange: function (e) { setAgain(e.target.value); } }),
-        h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !cur || !next }, "Ganti kata sandi"))));
+        h(R.Field, { id: "ap-sec-again", label: T("Ulangi kata sandi baru"), type: "password", value: again, autoComplete: "new-password", onChange: function (e) { setAgain(e.target.value); } }),
+        h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !cur || !next }, T("Ganti kata sandi")))));
   }
 
   /** Sesi aktif: every session of the account, ending one, the others, or all (contract 0114 §2). */
@@ -403,48 +404,48 @@
       p.api.endSession(si.id).then(function () {
         setBusy("");
         if (si.current) { global.location.reload(); return; }
-        p.toast("ok", "Sesi diakhiri", sessionDeviceText(si) + " harus masuk lagi.");
+        p.toast("ok", T("Sesi diakhiri"), sessionDeviceText(si) + " harus masuk lagi.");
         load();
-      }, function (e) { setBusy(""); p.toast("bad", "Sesi tidak bisa diakhiri", loginErrorText(e)); load(); });
+      }, function (e) { setBusy(""); p.toast("bad", T("Sesi tidak bisa diakhiri"), loginErrorText(e)); load(); });
     }
     function endOthers() {
       if (busy) return;
       setBusy("others");
       p.api.endOtherSessions().then(function (b) {
         setBusy("");
-        p.toast("ok", (b && b.ended) ? b.ended + " sesi lain diakhiri" : "Tidak ada sesi lain", "Perangkat ini tetap masuk.");
+        p.toast("ok", (b && b.ended) ? b.ended + " sesi lain diakhiri" : T("Tidak ada sesi lain"), T("Perangkat ini tetap masuk."));
         load();
-      }, function (e) { setBusy(""); p.toast("bad", "Sesi tidak bisa diakhiri", loginErrorText(e)); });
+      }, function (e) { setBusy(""); p.toast("bad", T("Sesi tidak bisa diakhiri"), loginErrorText(e)); });
     }
     var now = new Date(), many = sessionsManyOrgs(s.list);
     var others = s.list.filter(function (si) { return !si.current; }).length;
     var body;
     if (s.loading) body = h(R.Spinner, null);
-    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar sesi tidak bisa dimuat" }, loginErrorText(s.error));
-    else body = h("ul", { className: "ap-sessions", "aria-label": "Sesi aktif" }, s.list.map(function (si) {
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: T("Daftar sesi tidak bisa dimuat") }, loginErrorText(s.error));
+    else body = h("ul", { className: "ap-sessions", "aria-label": T("Sesi aktif") }, s.list.map(function (si) {
       var dev = sessionDeviceText(si);
       return h("li", { key: si.id, className: "ap-session", "data-session": si.id },
         h("div", { className: "ap-session-who" },
           h("span", { className: "ap-session-dev" }, h("b", null, dev),
-            si.current ? h(R.Lozenge, { tone: "ok" }, "Perangkat ini") : null,
-            si.pending ? h(R.Lozenge, { tone: "warn" }, "Menunggu kode") : null),
+            si.current ? h(R.Lozenge, { tone: "ok" }, T("Perangkat ini")) : null,
+            si.pending ? h(R.Lozenge, { tone: "warn" }, T("Menunggu kode")) : null),
           h("span", { className: "ap-muted" }, sessionMetaText(si, now, many))),
         h(R.Button, { size: "sm", variant: si.current ? "default" : "quiet", loading: busy === si.id, disabled: !!busy,
-          "aria-label": (si.current ? "Keluar dari " : "Akhiri sesi ") + dev, onClick: function () { end(si); } }, si.current ? "Keluar" : "Akhiri"));
+          "aria-label": (si.current ? "Keluar dari " : "Akhiri sesi ") + dev, onClick: function () { end(si); } }, si.current ? T("Keluar") : T("Akhiri")));
     }));
-    return h(R.Card, { title: "Sesi aktif", className: "ap-security-card" },
+    return h(R.Card, { title: T("Sesi aktif"), className: "ap-security-card" },
       h("p", { className: "ap-muted" }, "Tempat akunmu sedang masuk. Akhiri sesi yang tidak kamu kenal, misalnya HP yang hilang; perangkat itu harus masuk lagi dengan kata sandi."),
       body,
       h("div", { className: "ap-recovery-actions" },
-        h(R.Button, { onClick: endOthers, loading: busy === "others", disabled: !!busy || !others }, "Akhiri semua sesi lain"),
+        h(R.Button, { onClick: endOthers, loading: busy === "others", disabled: !!busy || !others }, T("Akhiri semua sesi lain")),
         h(R.Button, { variant: "quiet", disabled: !!busy, onClick: function () {
-          p.api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { p.toast("bad", "Tidak bisa keluar", loginErrorText(e)); });
-        } }, "Keluar dari semua perangkat")),
-      h("p", { className: "ap-muted" }, "Keluar dari semua perangkat juga mengakhiri sesi ini dan melupakan browser yang sudah dikenal. Token API yang sudah dibuat tetap berlaku."));
+          p.api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { p.toast("bad", T("Tidak bisa keluar"), loginErrorText(e)); });
+        } }, T("Keluar dari semua perangkat"))),
+      h("p", { className: "ap-muted" }, T("Keluar dari semua perangkat juga mengakhiri sesi ini dan melupakan browser yang sudah dikenal. Token API yang sudah dibuat tetap berlaku.")));
   }
 
   function roleName(meta, role) {
-    if (role === "owner") return "Pemilik";
+    if (role === "owner") return T("Pemilik");
     var d = ((meta && meta.roles) || {})[role], l = d && d.label;
     if (l && typeof l === "object") l = RA.L ? RA.L(l) : l.id || l.en;
     return l || role;
@@ -472,36 +473,36 @@
       setErr(null);
       p.api.setIPAllowlist(allowlistBody(draft)).then(function (v) {
         setBusy(false); show(v);
-        p.toast("ok", "Jaringan yang diizinkan disimpan", "Berlaku sekarang untuk semua sesi.");
+        p.toast("ok", T("Jaringan yang diizinkan disimpan"), T("Berlaku sekarang untuk semua sesi."));
       }, function (x) { setBusy(false); setErr(x); });
     }
     var body;
     if (s.loading) body = h(R.Spinner, null);
-    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar tidak bisa dimuat" }, allowlistErrorText(s.error));
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: T("Daftar tidak bisa dimuat") }, allowlistErrorText(s.error));
     else body = h("form", { className: "ap-security-form ap-network-form", onSubmit: save, noValidate: true },
-      h("p", { className: "ap-muted" }, "Alamatmu sekarang: ", h("code", { "data-address": s.view.address }, s.view.address || "tidak diketahui")),
+      h("p", { className: "ap-muted" }, "Alamatmu sekarang: ", h("code", { "data-address": s.view.address }, s.view.address || T("tidak diketahui"))),
       err ? h(R.Alert, { tone: "bad", title: allowlistErrorText(err) }) : null,
-      limited.length ? null : h("p", { className: "ap-muted" }, "Belum ada batasan: semua peran bisa dipakai dari mana saja."),
+      limited.length ? null : h("p", { className: "ap-muted" }, T("Belum ada batasan: semua peran bisa dipakai dari mana saja.")),
       limited.map(function (r) {
         return h("div", { key: r, className: "ap-network-role" },
           h(R.Textarea, { id: "ap-net-" + r, label: roleName(p.meta, r), rows: 3, value: draft[r], spellCheck: false,
-            hint: "Satu alamat atau rentang per baris, misalnya 203.0.113.7 atau 10.0.0.0/8.",
+            hint: T("Satu alamat atau rentang per baris, misalnya 203.0.113.7 atau 10.0.0.0/8."),
             onChange: function (ev) { var v = ev.target.value; setDraft(function (d) { var n = Object.assign({}, d); n[r] = v; return n; }); } }),
           h(R.Button, { size: "sm", variant: "quiet", "aria-label": "Hapus batasan " + roleName(p.meta, r),
-            onClick: function () { setDraft(function (d) { var n = Object.assign({}, d); delete n[r]; return n; }); } }, "Hapus batasan"));
+            onClick: function () { setDraft(function (d) { var n = Object.assign({}, d); delete n[r]; return n; }); } }, T("Hapus batasan")));
       }),
       free.length ? h("div", { className: "ap-network-add" },
-        h(R.NativeSelect, { id: "ap-net-add", label: "Batasi peran", value: adding, onChange: function (ev) { setAdding(ev.target.value); },
-          options: [{ value: "", label: "Pilih peran" }].concat(free.map(function (r) { return { value: r, label: roleName(p.meta, r) }; })) }),
+        h(R.NativeSelect, { id: "ap-net-add", label: T("Batasi peran"), value: adding, onChange: function (ev) { setAdding(ev.target.value); },
+          options: [{ value: "", label: T("Pilih peran") }].concat(free.map(function (r) { return { value: r, label: roleName(p.meta, r) }; })) }),
         h(R.Button, { disabled: !adding, onClick: function () {
           if (!adding) return;
           var r = adding;
           setDraft(function (d) { var n = Object.assign({}, d); n[r] = r === "owner" && s.view.address ? s.view.address : ""; return n; });
           setAdding("");
-        } }, "Tambah")) : null,
-      h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy }, "Simpan")));
-    return h(R.Card, { title: "Jaringan yang diizinkan", className: "ap-security-card" },
-      h("p", { className: "ap-muted" }, "Batasi peran tertentu supaya hanya bisa dipakai dari jaringan kantor. Orang dengan peran itu ditolak dari alamat lain, termasuk lewat token API. Peran tanpa batasan bisa dipakai dari mana saja."),
+        } }, T("Tambah"))) : null,
+      h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy }, T("Simpan"))));
+    return h(R.Card, { title: T("Jaringan yang diizinkan"), className: "ap-security-card" },
+      h("p", { className: "ap-muted" }, T("Batasi peran tertentu supaya hanya bisa dipakai dari jaringan kantor. Orang dengan peran itu ditolak dari alamat lain, termasuk lewat token API. Peran tanpa batasan bisa dipakai dari mana saja.")),
       body);
   }
 
@@ -516,39 +517,39 @@
     }
     useEffect(function () { load(); }, []);
     var me = ctx.me || {};
-    var head = h(R.PageHeader, { title: "Keamanan", subTitle: "Cara kamu masuk ke Rangka" });
+    var head = h(R.PageHeader, { title: T("Keamanan"), subTitle: T("Cara kamu masuk ke Rangka") });
     function page(children) { return h(React.Fragment, null, head, h("div", { className: "rk-shell-content ap-security" }, children)); }
     if (s.loading) return page(h(R.Spinner, null));
-    if (s.error) return page(h(R.Alert, { tone: "bad", title: "Tidak bisa memuat pengaturan keamanan" }, loginErrorText(s.error)));
+    if (s.error) return page(h(R.Alert, { tone: "bad", title: T("Tidak bisa memuat pengaturan keamanan") }, loginErrorText(s.error)));
     var sec = s.data || {}, tf = sec.two_factor || {}, lab = twoFactorLabel(tf);
     var body;
     if (mode === "enrol") {
       body = h(TwoFactorEnrol, { api: api, needsPassword: true, email: me.email, idPrefix: "ap-sec-enrol", toast: ctx.toast,
-        onCancel: function () { setMode(""); }, onDone: function () { setMode(""); ctx.toast("ok", "Verifikasi dua langkah aktif"); load(); } });
+        onCancel: function () { setMode(""); }, onDone: function () { setMode(""); ctx.toast("ok", T("Verifikasi dua langkah aktif")); load(); } });
     } else if (newCodes) {
       body = h(RecoveryCodes, { codes: newCodes, email: me.email, idPrefix: "ap-sec-codes", toast: ctx.toast, onDone: function () { setNewCodes(null); load(); } });
     } else {
       body = h(React.Fragment, null,
-        h("p", { className: "ap-muted" }, tf.enabled ? "Setiap kali masuk dengan kata sandi, Rangka juga meminta kode dari aplikasi autentikator di HP-mu."
+        h("p", { className: "ap-muted" }, tf.enabled ? T("Setiap kali masuk dengan kata sandi, Rangka juga meminta kode dari aplikasi autentikator di HP-mu.")
           : tf.required ? "Peranmu wajib memakai verifikasi dua langkah. Aktifkan sekarang; kalau belum, Rangka memintanya waktu kamu masuk lagi."
-          : "Tambahkan kode dari HP-mu setiap kali masuk dengan kata sandi, supaya akunmu tetap aman walau kata sandinya bocor."),
+          : T("Tambahkan kode dari HP-mu setiap kali masuk dengan kata sandi, supaya akunmu tetap aman walau kata sandinya bocor.")),
         tf.enabled ? h("p", { className: "ap-muted" }, "Sisa kode pemulihan: " + (tf.recovery_left || 0) + " dari 10.") : null,
         tf.available === false ? null : h("div", { className: "ap-recovery-actions" },
-          !tf.enabled ? h(R.Button, { variant: "primary", onClick: function () { setMode("enrol"); } }, "Aktifkan") : null,
-          tf.enabled ? h(R.Button, { onClick: function () { setMode("codes"); } }, "Buat kode pemulihan baru") : null,
-          tf.enabled && !tf.required ? h(R.Button, { variant: "danger", onClick: function () { setMode("off"); } }, "Matikan") : null));
+          !tf.enabled ? h(R.Button, { variant: "primary", onClick: function () { setMode("enrol"); } }, T("Aktifkan")) : null,
+          tf.enabled ? h(R.Button, { onClick: function () { setMode("codes"); } }, T("Buat kode pemulihan baru")) : null,
+          tf.enabled && !tf.required ? h(R.Button, { variant: "danger", onClick: function () { setMode("off"); } }, T("Matikan")) : null));
     }
     return page([
-      h(R.Card, { key: "tf", title: "Verifikasi dua langkah", className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
+      h(R.Card, { key: "tf", title: T("Verifikasi dua langkah"), className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
         h("div", { className: "ap-twofactor" }, body)),
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
       h(SessionsCard, { key: "sessions", api: api, toast: ctx.toast }),
-      sec.network && sec.network.restricted ? h(R.Alert, { key: "net", tone: "info", title: "Peranmu dibatasi ke jaringan tertentu" },
-        "Pemilik usaha mengizinkan peranmu hanya dari alamat tertentu. Alamatmu sekarang: " + (sec.network.address || "tidak diketahui") + ".") : null,
+      sec.network && sec.network.restricted ? h(R.Alert, { key: "net", tone: "info", title: T("Peranmu dibatasi ke jaringan tertentu") },
+        "Pemilik usaha mengizinkan peranmu hanya dari alamat tertentu. Alamatmu sekarang: " + (sec.network.address || T("tidak diketahui")) + ".") : null,
       (me.roles || []).indexOf("owner") >= 0 && api.ipAllowlist ? h(NetworkCard, { key: "network", api: api, meta: ctx.meta, toast: ctx.toast }) : null,
-      mode === "off" ? h(CodeDialog, { key: "off", title: "Matikan verifikasi dua langkah?", label: "Matikan", danger: true, onClose: function () { setMode(""); },
-        act: function (code) { return api.disableTwoFactor(code).then(function () { setMode(""); ctx.toast("ok", "Verifikasi dua langkah dimatikan"); load(); }); } }) : null,
-      mode === "codes" ? h(CodeDialog, { key: "codes", title: "Buat kode pemulihan baru?", label: "Buat kode baru", onClose: function () { setMode(""); },
+      mode === "off" ? h(CodeDialog, { key: "off", title: T("Matikan verifikasi dua langkah?"), label: T("Matikan"), danger: true, onClose: function () { setMode(""); },
+        act: function (code) { return api.disableTwoFactor(code).then(function () { setMode(""); ctx.toast("ok", T("Verifikasi dua langkah dimatikan")); load(); }); } }) : null,
+      mode === "codes" ? h(CodeDialog, { key: "codes", title: T("Buat kode pemulihan baru?"), label: T("Buat kode baru"), onClose: function () { setMode(""); },
         act: function (code) { return api.renewRecoveryCodes(code).then(function (b) { setMode(""); setNewCodes((b && b.recovery_codes) || []); }); } }) : null]);
   }
 

@@ -20,6 +20,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -132,7 +133,7 @@
   function viewReason(v) {
     if (!v || v.usable) return "";
     var p = (v.problems || []).filter(function (x) { return x.code !== "field_missing" || !v.usable; })[0];
-    return p ? p.message : "Tampilan ini tidak bisa dipakai.";
+    return p ? p.message : T("Tampilan ini tidak bisa dipakai.");
   }
 
   /** The picker's two sections: [{heading, views}] for "Tampilan saya" and "Tampilan tim", empty ones left out. */
@@ -141,8 +142,8 @@
     var mine = data.filter(function (v) { return v.mine && !(v.shared_with || []).length; });
     var team = data.filter(function (v) { return (v.shared_with || []).length; });
     var out = [];
-    if (mine.length) out.push({ heading: "Tampilan saya", views: mine });
-    if (team.length) out.push({ heading: "Tampilan tim", views: team });
+    if (mine.length) out.push({ heading: T("Tampilan saya"), views: mine });
+    if (team.length) out.push({ heading: T("Tampilan tim"), views: team });
     return out;
   }
 
@@ -173,20 +174,20 @@
 
   function errorMessage(e) {
     var first = e && e.body && Array.isArray(e.body.errors) && e.body.errors[0];
-    return (first && first.message) || (e && e.message) || "Permintaan gagal";
+    return (first && first.message) || (e && e.message) || T("Permintaan gagal");
   }
 
   /** Sharing: "Semua anggota" or some roles. value: shared_with. */
   function ShareField(p) {
     var all = p.value.indexOf("*") >= 0;
     function toggle(r) { p.onChange(p.value.indexOf(r) >= 0 ? p.value.filter(function (x) { return x !== r; }) : p.value.filter(function (x) { return x !== "*"; }).concat([r])); }
-    return h("fieldset", { className: "ap-view-share" }, h("legend", null, "Bagikan ke"),
-      h(R.Checkbox, { id: "ap-view-share-all", label: "Semua anggota", checked: all, disabled: p.disabled, onChange: function () { p.onChange(all ? [] : ["*"]); } }),
+    return h("fieldset", { className: "ap-view-share" }, h("legend", null, T("Bagikan ke")),
+      h(R.Checkbox, { id: "ap-view-share-all", label: T("Semua anggota"), checked: all, disabled: p.disabled, onChange: function () { p.onChange(all ? [] : ["*"]); } }),
       p.roles.map(function (r) {
         return h(R.Checkbox, { key: r.value, id: "ap-view-share-" + r.value, label: r.label, checked: all || p.value.indexOf(r.value) >= 0, disabled: p.disabled || all,
           onChange: function () { toggle(r.value); } });
       }),
-      h("p", { className: "ap-view-hint" }, p.value.length ? "Setiap orang tetap hanya melihat data yang boleh dia lihat." : "Tidak dibagikan: hanya kamu yang melihatnya."));
+      h("p", { className: "ap-view-hint" }, p.value.length ? T("Setiap orang tetap hanya melihat data yang boleh dia lihat.") : T("Tidak dibagikan: hanya kamu yang melihatnya.")));
   }
 
   /** "Simpan tampilan" and "Ganti nama": a name, and for a view manager the roles it is shared with. */
@@ -198,17 +199,17 @@
     function go(e) {
       if (e && e.preventDefault) e.preventDefault();
       if (busy) return;
-      if (!name.trim()) { setErr("Beri nama tampilan ini."); return; }
+      if (!name.trim()) { setErr(T("Beri nama tampilan ini.")); return; }
       setBusy(true);
       setErr("");
       p.onSave(name.trim(), shared).then(function () { setBusy(false); }, function (x) { setBusy(false); setErr(errorMessage(x)); });
     }
     return h(R.Dialog, { title: p.title, className: "ap-view-dialog", onClose: function () { if (!busy) p.onClose(); }, footer: [
-      h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, "Batal"),
+      h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, T("Batal")),
       h(R.Button, { key: "o", variant: "primary", loading: busy, disabled: busy, onClick: go }, p.confirmLabel)] },
       h("form", { className: "ap-view-form", onSubmit: go, noValidate: true },
         err ? h(R.Alert, { tone: "bad", title: err }) : null,
-        h(R.Field, { id: "ap-view-name", label: "Nama tampilan", value: name, maxLength: 80, autoComplete: "off", autoFocus: true, required: true,
+        h(R.Field, { id: "ap-view-name", label: T("Nama tampilan"), value: name, maxLength: 80, autoComplete: "off", autoFocus: true, required: true,
           placeholder: "mis. Piutang > 30 hari", onChange: function (e) { setName(e.target.value); } }),
         p.canShare ? h(ShareField, { roles: p.roles, value: shared, disabled: busy, onChange: setShared }) : null));
   }
@@ -231,22 +232,22 @@
       });
       Promise.all(calls).then(function () { setBusy(false); p.onDone(); }, function (x) { setBusy(false); setErr(errorMessage(x)); });
     }
-    return h(R.Dialog, { title: "Jadikan bawaan untuk peran", className: "ap-view-dialog", onClose: function () { if (!busy) p.onClose(); }, footer: [
-      h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, "Batal"),
-      h(R.Button, { key: "o", variant: "primary", loading: busy, disabled: busy || !roles.length, onClick: go }, "Simpan")] },
+    return h(R.Dialog, { title: T("Jadikan bawaan untuk peran"), className: "ap-view-dialog", onClose: function () { if (!busy) p.onClose(); }, footer: [
+      h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, T("Batal")),
+      h(R.Button, { key: "o", variant: "primary", loading: busy, disabled: busy || !roles.length, onClick: go }, T("Simpan"))] },
       err ? h(R.Alert, { tone: "bad", title: err }) : null,
       roles.length ? h("fieldset", { className: "ap-view-share" }, h("legend", null, "“" + v.name + "” terbuka lebih dulu untuk"),
         roles.map(function (r) {
           return h(R.Checkbox, { key: r.value, id: "ap-view-def-" + r.value, label: r.label, checked: on.indexOf(r.value) >= 0, disabled: busy,
             onChange: function () { setOn(on.indexOf(r.value) >= 0 ? on.filter(function (x) { return x !== r.value; }) : on.concat([r.value])); } });
-        })) : h("p", null, "Bagikan tampilan ini ke sebuah peran dulu."));
+        })) : h("p", null, T("Bagikan tampilan ini ke sebuah peran dulu.")));
   }
 
   function ViewPicker(p) {
     var ctx = p.ctx, list = p.list, picked = p.picked, ro = !!p.readOnly;
     var ds = useState(null), dlg = ds[0], setDlg = ds[1];
     var roles = shareRoles(ctx.meta), canShare = !!(list && list.can_share);
-    var label = picked ? picked.name + (p.dirty ? " (diubah)" : "") : "Semua data";
+    var label = picked ? picked.name + (p.dirty ? " (diubah)" : "") : T("Semua data");
 
     function items() {
       var out = [];
@@ -259,33 +260,33 @@
         });
       });
       if (out.length) out.push("-");
-      out.push({ label: "Semua data", checked: !picked, onSelect: function () { p.onPick(null); } });
+      out.push({ label: T("Semua data"), checked: !picked, onSelect: function () { p.onPick(null); } });
       if (ro || !list) return out;
-      out.push("-", { label: "Simpan tampilan…", icon: "add", onSelect: function () { setDlg({ kind: "new" }); } });
+      out.push("-", { label: T("Simpan tampilan…"), icon: "add", onSelect: function () { setDlg({ kind: "new" }); } });
       if (picked && picked.can_edit) {
-        out.push({ label: "Simpan perubahan", icon: "check", disabled: !p.dirty, onSelect: function () { saveChanges(); } },
-          { label: canShare ? "Ganti nama dan bagikan…" : "Ganti nama…", icon: "edit", onSelect: function () { setDlg({ kind: "rename" }); } });
-        if (canShare && (picked.shared_with || []).length) out.push({ label: "Jadikan bawaan untuk peran…", icon: "team", onSelect: function () { setDlg({ kind: "default" }); } });
-        out.push({ label: "Hapus tampilan", icon: "delete", danger: true, onSelect: function () { setDlg({ kind: "delete" }); } });
+        out.push({ label: T("Simpan perubahan"), icon: "check", disabled: !p.dirty, onSelect: function () { saveChanges(); } },
+          { label: canShare ? T("Ganti nama dan bagikan…") : T("Ganti nama…"), icon: "edit", onSelect: function () { setDlg({ kind: "rename" }); } });
+        if (canShare && (picked.shared_with || []).length) out.push({ label: T("Jadikan bawaan untuk peran…"), icon: "team", onSelect: function () { setDlg({ kind: "default" }); } });
+        out.push({ label: T("Hapus tampilan"), icon: "delete", danger: true, onSelect: function () { setDlg({ kind: "delete" }); } });
       }
       return out;
     }
     function warn(v) { (v && v.warnings || []).forEach(function (w) { ctx.toast("warn", w.message); }); }
     function saveChanges() {
       ctx.api.updateView(p.model, picked.id, p.current()).then(function (v) { warn(v); ctx.toast("ok", "Tampilan “" + v.name + "” disimpan"); p.onSaved(v); },
-        function (e) { ctx.toast("bad", "Tampilan tidak bisa disimpan", errorMessage(e)); });
+        function (e) { ctx.toast("bad", T("Tampilan tidak bisa disimpan"), errorMessage(e)); });
     }
 
     var dialog = null;
     if (dlg && dlg.kind === "new") {
-      dialog = h(NameDialog, { title: "Simpan tampilan", confirmLabel: "Simpan", roles: roles, canShare: canShare, shared: [], onClose: function () { setDlg(null); },
+      dialog = h(NameDialog, { title: T("Simpan tampilan"), confirmLabel: T("Simpan"), roles: roles, canShare: canShare, shared: [], onClose: function () { setDlg(null); },
         onSave: function (name, shared) {
           return ctx.api.createView(p.model, Object.assign({ name: name, shared_with: shared }, p.current())).then(function (v) {
             warn(v); setDlg(null); ctx.toast("ok", "Tampilan “" + v.name + "” disimpan"); p.onSaved(v);
           });
         } });
     } else if (dlg && dlg.kind === "rename" && picked) {
-      dialog = h(NameDialog, { title: "Ganti nama tampilan", confirmLabel: "Simpan", name: picked.name, roles: roles, canShare: canShare, shared: (picked.shared_with || []).slice(),
+      dialog = h(NameDialog, { title: T("Ganti nama tampilan"), confirmLabel: T("Simpan"), name: picked.name, roles: roles, canShare: canShare, shared: (picked.shared_with || []).slice(),
         onClose: function () { setDlg(null); },
         onSave: function (name, shared) {
           var body = { name: name };
@@ -294,14 +295,14 @@
         } });
     } else if (dlg && dlg.kind === "default" && picked) {
       dialog = h(DefaultDialog, { ctx: ctx, model: p.model, view: picked, roles: roles, onClose: function () { setDlg(null); },
-        onDone: function () { setDlg(null); ctx.toast("ok", "Tampilan bawaan disimpan"); p.onRefresh(); } });
+        onDone: function () { setDlg(null); ctx.toast("ok", T("Tampilan bawaan disimpan")); p.onRefresh(); } });
     } else if (dlg && dlg.kind === "delete" && picked) {
-      dialog = h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus tampilan “" + picked.name + "”?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+      dialog = h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus tampilan “" + picked.name + "”?", confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),
         onClose: function () { setDlg(null); },
         onConfirm: function () {
-          ctx.api.deleteView(p.model, picked.id).then(function () { setDlg(null); ctx.toast("ok", "Tampilan dihapus"); p.onDeleted(picked); },
-            function (e) { setDlg(null); ctx.toast("bad", "Tampilan tidak bisa dihapus", errorMessage(e)); });
-        } }, (picked.shared_with || []).length ? "Tampilan ini juga hilang untuk tim yang memakainya." : "Datanya tidak ikut terhapus.");
+          ctx.api.deleteView(p.model, picked.id).then(function () { setDlg(null); ctx.toast("ok", T("Tampilan dihapus")); p.onDeleted(picked); },
+            function (e) { setDlg(null); ctx.toast("bad", T("Tampilan tidak bisa dihapus"), errorMessage(e)); });
+        } }, (picked.shared_with || []).length ? T("Tampilan ini juga hilang untuk tim yang memakainya.") : T("Datanya tidak ikut terhapus."));
     }
     var Menu = RA.ToolMenu;
     return h(React.Fragment, null,

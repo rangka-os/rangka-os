@@ -17,6 +17,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -52,10 +53,10 @@
   /** Words for a GeolocationPositionError (code 1 denied, 2 unavailable, 3 timeout) or a missing API. */
   function geoError(e) {
     var c = e && e.code;
-    if (c === 1) return "Izin lokasi ditolak. Buka pengaturan browser, izinkan lokasi untuk situs ini, lalu coba lagi.";
-    if (c === 3) return "Lokasi belum didapat (waktu habis). Pindah ke tempat terbuka lalu coba lagi.";
-    if (c === 2) return "Lokasi tidak tersedia. Nyalakan GPS lalu coba lagi.";
-    return "Perangkat ini tidak bisa membaca lokasi.";
+    if (c === 1) return T("Izin lokasi ditolak. Buka pengaturan browser, izinkan lokasi untuk situs ini, lalu coba lagi.");
+    if (c === 3) return T("Lokasi belum didapat (waktu habis). Pindah ke tempat terbuka lalu coba lagi.");
+    if (c === 2) return T("Lokasi tidak tersedia. Nyalakan GPS lalu coba lagi.");
+    return T("Perangkat ini tidak bisa membaca lokasi.");
   }
 
   /** Metres as words: "120 m", "1,4 km". */
@@ -161,15 +162,15 @@
       drawn.current = false; setHas(false);
     }
     function save() { ref.current.toBlob(function (b) { p.onDone(b); }, "image/png"); }
-    return h(R.Dialog, { title: p.title || "Tanda tangan", onClose: p.onCancel,
+    return h(R.Dialog, { title: p.title || T("Tanda tangan"), onClose: p.onCancel,
       footer: [
-        h(R.Button, { key: "u", variant: "quiet", disabled: !has || p.busy, onClick: clear }, "Ulangi"),
-        h(R.Button, { key: "s", variant: "primary", disabled: !has || p.busy, loading: p.busy, onClick: save }, "Simpan tanda tangan")
+        h(R.Button, { key: "u", variant: "quiet", disabled: !has || p.busy, onClick: clear }, T("Ulangi")),
+        h(R.Button, { key: "s", variant: "primary", disabled: !has || p.busy, loading: p.busy, onClick: save }, T("Simpan tanda tangan"))
       ] },
       p.by ? h("p", { className: "ap-sig-by" }, p.by) : null,
-      h("canvas", { ref: ref, className: "ap-sig-pad", role: "img", "aria-label": "Area tanda tangan", style: { touchAction: "none" },
+      h("canvas", { ref: ref, className: "ap-sig-pad", role: "img", "aria-label": T("Area tanda tangan"), style: { touchAction: "none" },
         onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerLeave: up, onPointerCancel: up }),
-      h("p", { className: "ap-sig-hint" }, has ? "Tekan Simpan kalau sudah benar." : "Tanda tangan dengan jari di kotak putih."));
+      h("p", { className: "ap-sig-hint" }, has ? T("Tekan Simpan kalau sudah benar.") : T("Tanda tangan dengan jari di kotak putih.")));
   }
   RA.SignaturePad = SignaturePad;
 
@@ -181,7 +182,7 @@
   }
   RA.AttachmentImage = AttachmentImage;
 
-  function errText(e) { return (e && e.message) || "Gagal. Coba lagi."; }
+  function errText(e) { return (e && e.message) || T("Gagal. Coba lagi."); }
 
   /* ---------------------------------------------------------------- field editors (forms) */
   function GeoInput(p) {
@@ -193,10 +194,10 @@
     return h("div", { className: "rk-field ap-media-field" + (p.error || err ? " rk-field-error" : "") },
       h("label", { htmlFor: p.id }, p.label),
       h("div", { className: "ap-media-row" },
-        h("span", { className: isGeo(v) ? "ap-geo" : "ap-muted" }, isGeo(v) ? geoText(v) : "Belum ada lokasi"),
-        isGeo(v) ? h("a", { className: "ap-work-link", href: mapsUrl(v), target: "_blank", rel: "noopener" }, "Peta") : null,
-        h(R.Button, { id: p.id, size: "sm", disabled: busy, loading: busy, onClick: take }, isGeo(v) ? "Ambil ulang" : "Ambil lokasi"),
-        isGeo(v) ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { p.onChange(null); } }, "Hapus") : null),
+        h("span", { className: isGeo(v) ? "ap-geo" : "ap-muted" }, isGeo(v) ? geoText(v) : T("Belum ada lokasi")),
+        isGeo(v) ? h("a", { className: "ap-work-link", href: mapsUrl(v), target: "_blank", rel: "noopener" }, T("Peta")) : null,
+        h(R.Button, { id: p.id, size: "sm", disabled: busy, loading: busy, onClick: take }, isGeo(v) ? T("Ambil ulang") : T("Ambil lokasi")),
+        isGeo(v) ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { p.onChange(null); } }, T("Hapus")) : null),
       p.error || err || p.hint ? h("span", { className: "rk-field-hint" }, p.error || err || p.hint) : null);
   }
 
@@ -218,10 +219,10 @@
       h("label", { htmlFor: p.id }, p.label),
       p.value ? h(AttachmentImage, { id: p.value, className: sig ? "ap-att-sig" : "ap-att-img", alt: p.label }) : null,
       h("div", { className: "ap-media-row" },
-        !saved ? h("span", { className: "ap-muted" }, "Simpan dulu, lalu " + (sig ? "minta tanda tangan." : "ambil foto."))
+        !saved ? h("span", { className: "ap-muted" }, "Simpan dulu, lalu " + (sig ? T("minta tanda tangan.") : "ambil foto."))
           : h(R.Button, { id: p.id, size: "sm", disabled: busy, loading: busy && !pad, onClick: take },
-            p.value ? (sig ? "Tanda tangan ulang" : "Ganti foto") : (sig ? "Minta tanda tangan" : "Ambil foto")),
-        p.value && saved ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { p.onChange(""); } }, "Kosongkan") : null),
+            p.value ? (sig ? T("Tanda tangan ulang") : T("Ganti foto")) : (sig ? T("Minta tanda tangan") : T("Ambil foto"))),
+        p.value && saved ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { p.onChange(""); } }, T("Kosongkan")) : null),
       p.error || err || p.hint ? h("span", { className: "rk-field-hint" }, p.error || err || p.hint) : null,
       pad ? h(SignaturePad, { busy: busy, by: p.by, onCancel: function () { if (!busy) setPad(false); }, onDone: function (b) { put(b, "tanda-tangan.png"); } }) : null);
   }

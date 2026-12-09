@@ -9,6 +9,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -89,12 +90,12 @@
     values = values || {};
     d.fields.forEach(function (n) {
       if (n in values) vals[n] = values[n];
-      if (d.require.indexOf(n) >= 0 && blank(values[n])) { errors[n] = "Wajib diisi"; bad = true; }
+      if (d.require.indexOf(n) >= 0 && blank(values[n])) { errors[n] = T("Wajib diisi"); bad = true; }
     });
     return bad ? { errors: errors } : { body: { transition: t.name, values: vals } };
   }
 
-  var MOVED = "Tahapnya sudah berubah, data dimuat ulang.";
+  var MOVED = T("Tahapnya sudah berubah, data dimuat ulang.");
 
   /** What the form does with a failed transition: "reload" (409 state_changed, or 404: the record moved on or is gone,
    *  leave: true on a 404 when the reload finds nothing), "show" (the server's own message), "none" (401: the shell
@@ -104,7 +105,7 @@
     if (e.status === 401) return { kind: "none", message: "", leave: false };
     if (e.status === 404) return { kind: "reload", message: MOVED, leave: true };
     if (e.status === 409 && e.code === "state_changed") return { kind: "reload", message: MOVED, leave: false };
-    return { kind: "show", message: e.message || "Perpindahan tahap gagal", leave: false };
+    return { kind: "show", message: e.message || T("Perpindahan tahap gagal"), leave: false };
   }
 
   RA.stateOf = stateOf;

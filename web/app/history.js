@@ -11,6 +11,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var API = global.RangkaAppAPI;
@@ -36,8 +37,8 @@
   /** Who wrote it: the member's email, or "Sistem" for the kernel (schedules, kernel-started flows, syncs). */
   function historyWho(v) {
     v = v || {};
-    if (v.actor_kind === "system" || !v.actor || v.actor === "system" || /^flow:/.test(v.actor)) return "Sistem";
-    if (v.actor_kind === "guest") return "Tamu (halaman pesan)";
+    if (v.actor_kind === "system" || !v.actor || v.actor === "system" || /^flow:/.test(v.actor)) return T("Sistem");
+    if (v.actor_kind === "guest") return T("Tamu (halaman pesan)");
     return v.actor;
   }
 
@@ -48,16 +49,16 @@
     var out = [];
     switch (v.via) {
       case "api":
-        if (v.actor_kind === "token") out.push("lewat token API");
-        else if (v.actor_kind === "assistant") out.push("lewat asisten");
+        if (v.actor_kind === "token") out.push(T("lewat token API"));
+        else if (v.actor_kind === "assistant") out.push(T("lewat asisten"));
         break;
-      case "mcp": out.push("lewat MCP"); break;
-      case "import": out.push("lewat impor"); break;
-      case "device": out.push(v.device ? "dari perangkat " + v.device : "dari perangkat"); break;
-      case "portal": out.push("dari halaman pesan"); break;
+      case "mcp": out.push(T("lewat MCP")); break;
+      case "import": out.push(T("lewat impor")); break;
+      case "device": out.push(v.device ? "dari perangkat " + v.device : T("dari perangkat")); break;
+      case "portal": out.push(T("dari halaman pesan")); break;
       case "schedule": out.push("terjadwal"); break;
-      case "job": out.push("dari antrean"); break;
-      case "connector": out.push("dari konektor"); break;
+      case "job": out.push(T("dari antrean")); break;
+      case "connector": out.push(T("dari konektor")); break;
     }
     if (v.via !== "device" && v.device) out.push("di perangkat " + v.device);
     if (v.flow) {
@@ -71,10 +72,12 @@
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
-  /** "29 Nov 2026 10.12" in the browser's time zone; the raw text when it is not a date. */
+  /** "29 Nov 2026 10.12" in the person's time zone and language (contract 0125 §6; the browser's zone without
+   *  i18n.js); the raw text when it is not a date. */
   function historyTime(iso) {
     var d = new Date(iso);
     if (!iso || isNaN(d.getTime())) return iso ? String(iso) : "";
+    if (global.RangkaI18n) return global.RangkaI18n.dateTime(d);
     var hh = ("0" + d.getHours()).slice(-2), mm = ("0" + d.getMinutes()).slice(-2);
     return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear() + " " + hh + "." + mm;
   }
@@ -88,7 +91,7 @@
 
   /** One stored value as text for field f (f may be missing: a field the model dropped). Empty reads "kosong". */
   function historyText(f, v) {
-    if (f && f.type === "check") return v ? "Ya" : "Tidak";
+    if (f && f.type === "check") return v ? T("Ya") : T("Tidak");
     if (v == null || v === "") return "kosong";
     if (!f) return typeof v === "object" ? JSON.stringify(v) : String(v);
     switch (f.type) {
@@ -207,17 +210,17 @@
 
   function historyError(e) {
     e = e || {};
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    if (e.status === 403) return "Kamu tidak punya akses ke riwayat catatan ini.";
-    if (e.status === 404) return "Catatannya sudah tidak ada.";
-    return e.message || "Riwayat tidak bisa dimuat";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    if (e.status === 403) return T("Kamu tidak punya akses ke riwayat catatan ini.");
+    if (e.status === 404) return T("Catatannya sudah tidak ada.");
+    return e.message || T("Riwayat tidak bisa dimuat");
   }
 
   function Line(p) {
     var x = p.x;
     return h("li", { className: "ap-hist-line" },
       h("span", { className: "ap-hist-label" }, x.label),
-      x.changed ? h("span", { className: "ap-hist-muted" }, "diubah (nilai tidak disimpan)")
+      x.changed ? h("span", { className: "ap-hist-muted" }, T("diubah (nilai tidak disimpan)"))
         : h("span", { className: "ap-hist-val" },
           "from" in x ? h(React.Fragment, null, h("s", null, x.from), h("span", { "aria-hidden": "true" }, " → "), h("span", { className: "rk-sr" }, " menjadi ")) : null,
           h("b", null, x.to), x.truncated ? h("span", { className: "ap-hist-muted" }, " … (dipotong)") : null));
@@ -239,7 +242,7 @@
           h("div", { className: "ap-hist-rowtitle" }, r.title),
           (r.fields || r.values || []).length ? h("ul", { className: "ap-hist-lines" }, (r.fields || r.values).map(function (x, j) { return h(Line, { key: j, x: x }); })) : null);
       }),
-      v.truncated && !e.fields.some(function (x) { return x.truncated; }) ? h("p", { className: "ap-hist-muted" }, "Sebagian perubahan terlalu panjang dan tidak disimpan utuh.") : null);
+      v.truncated && !e.fields.some(function (x) { return x.truncated; }) ? h("p", { className: "ap-hist-muted" }, T("Sebagian perubahan terlalu panjang dan tidak disimpan utuh.")) : null);
   }
 
   function RecordHistory(p) {
@@ -257,15 +260,15 @@
       });
     }
     useEffect(function () { load(null); }, [p.model, p.name, p.rev]);
-    if (s.items === null && !s.error) return h("div", { className: "ap-hist" }, h(R.Skeleton, { lines: 4 }), h("span", { className: "rk-sr", role: "status" }, "Memuat riwayat…"));
-    return h("section", { className: "ap-hist", "aria-label": "Riwayat perubahan" },
-      s.error ? h(R.Alert, { tone: "bad", title: s.error }, h(R.Button, { size: "sm", onClick: function () { load(null); } }, "Coba lagi")) : null,
+    if (s.items === null && !s.error) return h("div", { className: "ap-hist" }, h(R.Skeleton, { lines: 4 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat riwayat…")));
+    return h("section", { className: "ap-hist", "aria-label": T("Riwayat perubahan") },
+      s.error ? h(R.Alert, { tone: "bad", title: s.error }, h(R.Button, { size: "sm", onClick: function () { load(null); } }, T("Coba lagi"))) : null,
       // an empty page with next (the server stopped at its read bound): older changes may still come
-      historyView(s.items, s.next) === "empty" ? h(R.EmptyState, { title: "Belum ada riwayat perubahan." },
-        "Setiap simpan, ajukan, dan batal dicatat di sini: siapa, kapan, dan nilai sebelum dan sesudahnya.") : null,
-      historyView(s.items, s.next) === "more" ? h("p", { className: "ap-hist-muted" }, "Belum ada perubahan yang bisa kamu lihat di bagian ini.") : null,
+      historyView(s.items, s.next) === "empty" ? h(R.EmptyState, { title: T("Belum ada riwayat perubahan.") },
+        T("Setiap simpan, ajukan, dan batal dicatat di sini: siapa, kapan, dan nilai sebelum dan sesudahnya.")) : null,
+      historyView(s.items, s.next) === "more" ? h("p", { className: "ap-hist-muted" }, T("Belum ada perubahan yang bisa kamu lihat di bagian ini.")) : null,
       s.items && s.items.length ? h("ol", { className: "ap-hist-list" }, s.items.map(function (v) { return h(Item, { key: v.id, v: v, ctx: ctx, model: p.model }); })) : null,
-      s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih lama")) : null);
+      s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? T("Memuat…") : T("Muat lebih lama"))) : null);
   }
 
   RA.RecordHistory = RecordHistory;

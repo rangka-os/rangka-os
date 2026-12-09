@@ -27,13 +27,14 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
   /* ================================================================ pure helpers */
 
   var OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-  var OSM_ATTRIBUTION = "© OpenStreetMap contributors";
+  var OSM_ATTRIBUTION = T("© OpenStreetMap contributors");
   var TONES = ["ink", "brand", "ok", "warn", "bad", "info", "kind-1", "kind-2", "kind-3", "kind-4", "kind-5", "kind-6"];
 
   /** /meta `maps` → the settings the browser needs, with the contract 0072 §2 defaults filled in (the same rules as
@@ -164,7 +165,7 @@
       var s = doc.createElement("script");
       s.src = src; s.async = false;
       s.onload = function () { resolve(); };
-      s.onerror = function () { reject(new Error("Peta tidak termuat (koneksi?)")); };
+      s.onerror = function () { reject(new Error(T("Peta tidak termuat (koneksi?)"))); };
       doc.head.appendChild(s);
     });
   }
@@ -180,7 +181,7 @@
     leafletP = (global.L ? Promise.resolve() : addScript("vendor/leaflet.min.js"))
       .then(function () { return global.L.MarkerClusterGroup ? null : addScript("vendor/leaflet.markercluster.min.js"); })
       .then(function () {
-        if (!global.L || !global.L.MarkerClusterGroup) throw new Error("Peta tidak termuat");
+        if (!global.L || !global.L.MarkerClusterGroup) throw new Error(T("Peta tidak termuat"));
         return global.L;
       }, function (e) { leafletP = null; throw e; });
     return leafletP;
@@ -235,7 +236,7 @@
         var still = reducedMotion();
         var map = L.map(box.current, { zoomControl: false, attributionControl: false, keyboard: true, maxZoom: s.maxZoom,
           zoomAnimation: !still, fadeAnimation: !still, markerZoomAnimation: !still, inertia: !still });
-        L.control.zoom({ position: "topright", zoomInTitle: "Perbesar", zoomOutTitle: "Perkecil" }).addTo(map);
+        L.control.zoom({ position: "topright", zoomInTitle: T("Perbesar"), zoomOutTitle: T("Perkecil") }).addTo(map);
         // attribution always visible: the source's own words (escaped: Leaflet writes it as HTML), no Leaflet prefix flag
         L.control.attribution({ position: "bottomright", prefix: false }).addAttribution(escapeHtml(s.attribution)).addTo(map);
         L.tileLayer(s.url, { maxZoom: s.maxZoom, subdomains: s.subdomains.length ? s.subdomains : "abc" }).addTo(map);
@@ -255,7 +256,7 @@
         if (p.me) {
           var Me = L.Control.extend({ options: { position: "topright" }, onAdd: function () {
             var b = L.DomUtil.create("button", "ap-map-me");
-            b.type = "button"; b.title = "Posisi saya"; b.setAttribute("aria-label", "Posisi saya");
+            b.type = "button"; b.title = T("Posisi saya"); b.setAttribute("aria-label", "Posisi saya");
             b.innerHTML = "<span aria-hidden=\"true\"></span>";
             L.DomEvent.disableClickPropagation(b);
             L.DomEvent.on(b, "click", function () {
@@ -313,7 +314,7 @@
         L.circle([g.lat, g.lng], { radius: g.accuracy_m, className: "ap-map-accuracy", interactive: false }).addTo(grp);
       }
       L.marker([g.lat, g.lng], { icon: L.divIcon({ className: "ap-map-medot", iconSize: [16, 16] }), keyboard: false,
-        interactive: false, title: "Posisi saya" }).addTo(grp);
+        interactive: false, title: T("Posisi saya") }).addTo(grp);
       grp.addTo(map);
       meRef.current = grp;
     }
@@ -345,7 +346,7 @@
         layer.addLayer(mk);
       });
       d.add.forEach(function (m) {
-        var mk = L.marker([m.lat, m.lng], { icon: pinIcon(L, m), keyboard: true, title: m.title || "", alt: m.title || "Titik",
+        var mk = L.marker([m.lat, m.lng], { icon: pinIcon(L, m), keyboard: true, title: m.title || "", alt: m.title || T("Titik"),
           riseOnHover: true });
         mk.bindPopup(popupHtml(m), { closeButton: true, autoPan: !reducedMotion() });
         pins[String(m.id)] = mk;
@@ -394,16 +395,16 @@
     var height = p.height || 280;
     if (off) {
       return h("div", { className: "ap-map ap-map-off", style: { height: height }, role: "note" },
-        s.enabled ? "Sumber peta vektor belum didukung di aplikasi ini." : "Peta dimatikan untuk usaha ini.");
+        s.enabled ? T("Sumber peta vektor belum didukung di aplikasi ini.") : T("Peta dimatikan untuk usaha ini."));
     }
     var legend = (p.legend || []).filter(function (l) { return l && l.label; });
     return h("div", { className: "ap-map-wrap", style: { height: height } },
-      h("div", { ref: box, className: "ap-map", role: "region", "aria-label": p.label || "Peta", "data-state": status }),
-      legend.length ? h("ul", { className: "ap-map-legend", "aria-label": "Keterangan warna" }, legend.map(function (l) {
+      h("div", { ref: box, className: "ap-map", role: "region", "aria-label": p.label || T("Peta"), "data-state": status }),
+      legend.length ? h("ul", { className: "ap-map-legend", "aria-label": T("Keterangan warna") }, legend.map(function (l) {
         return h("li", { key: l.label }, h("span", { className: "ap-map-legend-dot " + toneClass(l.tone), "aria-hidden": "true" }), l.label);
       })) : null,
-      status === "loading" ? h("div", { className: "ap-map-note", "aria-live": "polite" }, "Memuat peta…") : null,
-      status === "error" ? h("div", { className: "ap-map-note", role: "alert" }, "Peta tidak termuat. Periksa koneksi lalu buka lagi.") : null);
+      status === "loading" ? h("div", { className: "ap-map-note", "aria-live": "polite" }, T("Memuat peta…")) : null,
+      status === "error" ? h("div", { className: "ap-map-note", role: "alert" }, T("Peta tidak termuat. Periksa koneksi lalu buka lagi.")) : null);
   }
   RA.MapView = MapView;
 
@@ -415,7 +416,7 @@
     // width × height box. Tiles are placed from the centre, so the pin stays centred at any rendered width.
     var fluid = !!p.fluid, w = fluid ? p.maxWidth || 960 : p.width || 160, ht = p.height || 96;
     var box = fluid ? { width: "100%", maxWidth: w, height: ht } : { width: w, height: ht };
-    return h("span", { className: "ap-map-thumb", style: box, role: "img", "aria-label": p.label || "Peta lokasi", title: s.attribution },
+    return h("span", { className: "ap-map-thumb", style: box, role: "img", "aria-label": p.label || T("Peta lokasi"), title: s.attribution },
       thumbPlan(s, p.lat, p.lng, z, w, ht).map(function (tl) {
         return h("img", { key: tl.src, src: tl.src, alt: "", loading: "lazy", decoding: "async", draggable: false, width: 256, height: 256,
           style: { left: "calc(50% + " + (tl.left - Math.round(w / 2)) + "px)", top: "calc(50% + " + (tl.top - Math.round(ht / 2)) + "px)" } });

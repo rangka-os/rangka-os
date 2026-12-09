@@ -16,6 +16,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -33,7 +34,7 @@
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || String(v || ""); }
   function msg(e) {
     var b = (e && e.body) || {}, l = b.errors || [];
-    return l.length ? l.map(function (x) { return x.message; }).join(" · ") : (e && e.message) || "Gagal. Coba lagi.";
+    return l.length ? l.map(function (x) { return x.message; }).join(" · ") : (e && e.message) || T("Gagal. Coba lagi.");
   }
   function fieldOf(m, n) { return ((m && m.fields) || []).filter(function (f) { return f.name === n; })[0] || null; }
   function hhmm(iso) { var d = new Date(iso); return isNaN(d) ? "" : ("0" + d.getHours()).slice(-2) + "." + ("0" + d.getMinutes()).slice(-2); }
@@ -57,7 +58,7 @@
         var d = (r && r.data) || []; setRows(d); setStale(null); RA.outbox.cache.put(cacheKey, d);
       }, function (e) {
         if (!RA.outboxRetryable(e)) { setRows([]); setErr(msg(e)); return; }
-        return RA.outbox.cache.get(cacheKey).then(function (c) { if (c) { setRows(c.value); setStale(c.at); } else { setRows([]); setErr("Belum ada koneksi."); } });
+        return RA.outbox.cache.get(cacheKey).then(function (c) { if (c) { setRows(c.value); setStale(c.at); } else { setRows([]); setErr(T("Belum ada koneksi.")); } });
       });
     }
     function locate() {
@@ -78,7 +79,7 @@
 
     function checkIn() {
       if (busy || !vi) return;
-      if (vi.photo && !photo) { setErr("Ambil foto dulu."); return; }
+      if (vi.photo && !photo) { setErr(T("Ambil foto dulu.")); return; }
       setBusy("visit"); setErr("");
       var r = open.row;
       (vi.location ? locate() : Promise.resolve(null)).then(function (g) {
@@ -99,7 +100,7 @@
         var at = new Date().toISOString(), v = Object.assign({}, visited); v[r.name] = at; setVisited(v);
         if (photo) global.URL.revokeObjectURL(photo.url);
         setPhoto(null);
-        ctx.toast(res && res.queued ? "info" : "ok", res && res.queued ? "Check-in menunggu koneksi" : "Check-in tercatat", title(r) + " · " + hhmm(at));
+        ctx.toast(res && res.queued ? "info" : "ok", res && res.queued ? T("Check-in menunggu koneksi") : T("Check-in tercatat"), title(r) + " · " + hhmm(at));
       }, function (e) {
         if (!RA.outboxRetryable(e)) pending.current = null;
         setErr(RA.outboxRetryable(e) ? "Belum terkirim (koneksi). Tekan lagi; tidak akan tercatat dua kali." : msg(e));
@@ -116,24 +117,24 @@
         function (e) { setErr(msg(e)); }).then(function () { setBusy(""); });
     }
 
-    if (!rows) return h("p", { className: "ap-work-loading" }, "Memuat…");
+    if (!rows) return h("p", { className: "ap-work-loading" }, T("Memuat…"));
     var list = stopsWithDistance(rows, st.location, pos);
     var done = Object.keys(visited).length;
 
     if (open) {
       var r = open.row, m = st.location ? RA.distanceM(pos, r[st.location]) : -1, here = st.location && RA.isGeo(r[st.location]);
       return h("div", { className: "ap-route" },
-        h("button", { type: "button", className: "ap-work-link ap-route-back", onClick: function () { setOpen(null); setErr(""); } }, "‹ Semua tujuan"),
+        h("button", { type: "button", className: "ap-work-link ap-route-back", onClick: function () { setOpen(null); setErr(""); } }, T("‹ Semua tujuan")),
         h("section", { className: "ap-route-stop" },
           h("h2", null, title(r)),
           st.subtitle ? h("p", { className: "ap-route-sub" }, text(r, st.subtitle)) : null,
           st.address && r[st.address] ? h("p", { className: "ap-route-addr" }, r[st.address]) : null,
-          here ? h("p", { className: "ap-route-dist" }, m >= 0 ? RA.metres(m) + " dari posisimu · " : "", h("a", { href: RA.mapsUrl(r[st.location]), target: "_blank", rel: "noopener" }, "Buka peta")) : null,
+          here ? h("p", { className: "ap-route-dist" }, m >= 0 ? RA.metres(m) + " dari posisimu · " : "", h("a", { href: RA.mapsUrl(r[st.location]), target: "_blank", rel: "noopener" }, T("Buka peta"))) : null,
           visited[r.name] ? h("p", { className: "ap-route-ok", role: "status" }, "Sudah check-in " + hhmm(visited[r.name])) : null),
         vi && !visited[r.name] ? h("section", { className: "ap-route-visit" },
-          vi.photo ? h("div", { className: "ap-clock-photo" }, photo ? h("img", { src: photo.url, alt: "Foto kunjungan" }) : null,
-            h(R.Button, { onClick: function () { RA.media.snap().then(function (x) { if (x) setPhoto(x); }); } }, photo ? "Ambil ulang foto" : "Ambil foto")) : null,
-          h(R.Button, { variant: "primary", size: "lg", disabled: !!busy || !open.sets, loading: busy === "visit", onClick: checkIn }, "Check-in di sini")) : null,
+          vi.photo ? h("div", { className: "ap-clock-photo" }, photo ? h("img", { src: photo.url, alt: T("Foto kunjungan") }) : null,
+            h(R.Button, { onClick: function () { RA.media.snap().then(function (x) { if (x) setPhoto(x); }); } }, photo ? T("Ambil ulang foto") : T("Ambil foto"))) : null,
+          h(R.Button, { variant: "primary", size: "lg", disabled: !!busy || !open.sets, loading: busy === "visit", onClick: checkIn }, T("Check-in di sini"))) : null,
         err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
         h("div", { className: "ap-route-acts" }, acts.map(function (a, i) {
           return h(R.Button, { key: i, size: "lg", disabled: !!busy || !open.sets && !a.screen, loading: busy === "act" + i, onClick: function () { act(a, i); } }, L(a.label));
@@ -144,7 +145,7 @@
       stale ? h("p", { className: "ap-work-note" }, "Belum ada koneksi. Daftar dari data terakhir " + hhmm(stale) + ".") : null,
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
       rows.length ? h("p", { className: "ap-route-count" }, rows.length + " tujuan" + (done ? " · " + done + " sudah dikunjungi" : "")) : null,
-      !rows.length && !err ? h(R.EmptyState, { title: "Tidak ada tujuan hari ini" }, "Daftar akan muncul di sini kalau ada yang perlu dikunjungi.") :
+      !rows.length && !err ? h(R.EmptyState, { title: T("Tidak ada tujuan hari ini") }, T("Daftar akan muncul di sini kalau ada yang perlu dikunjungi.")) :
         h("ol", { className: "ap-route-list" }, list.map(function (x, i) {
           var r = x.row;
           return h("li", { key: r.name }, h("button", { type: "button", className: "ap-route-item" + (visited[r.name] ? " is-done" : ""), onClick: function () { openStop(r); } },
@@ -152,7 +153,7 @@
             h("span", { className: "ap-route-main" }, h("b", null, title(r)),
               st.subtitle ? h("span", null, text(r, st.subtitle)) : null,
               st.address && r[st.address] ? h("small", null, r[st.address]) : null),
-            h("span", { className: "ap-route-side" }, visited[r.name] ? "Selesai" : x.m >= 0 ? RA.metres(x.m) : "")));
+            h("span", { className: "ap-route-side" }, visited[r.name] ? T("Selesai") : x.m >= 0 ? RA.metres(x.m) : "")));
         })));
   }
   RA.workRenderers = RA.workRenderers || {};

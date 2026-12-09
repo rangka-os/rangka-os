@@ -1,6 +1,7 @@
 /* @ds-bundle: {"format":4,"namespace":"Rangka","components":[{"name":"Button"},{"name":"Icon"},{"name":"StatusChip"},{"name":"Amount"},{"name":"Field"},{"name":"Segmented"},{"name":"StatCard"},{"name":"DataTable"},{"name":"DocumentHeader"},{"name":"PosKeypad"},{"name":"Zafdoz"},{"name":"Table"},{"name":"Pagination"},{"name":"Dialog"},{"name":"Drawer"},{"name":"CommandMenu"},{"name":"ContextMenu"},{"name":"Sidebar"},{"name":"Topbar"},{"name":"Tabs"},{"name":"Alert"},{"name":"Toast"},{"name":"Form"},{"name":"Select"},{"name":"MultiSelect"},{"name":"ChatComposer"},{"name":"Avatar"},{"name":"ImagePreview"},{"name":"EmptyState"},{"name":"LinkField"},{"name":"ChildTable"},{"name":"DatePicker"},{"name":"DateRangePicker"},{"name":"AppShell"},{"name":"PageHeader"},{"name":"Card"},{"name":"Descriptions"},{"name":"Steps"},{"name":"Lozenge"},{"name":"Badge"},{"name":"TopNav"},{"name":"AppSwitcher"},{"name":"AccountMenu"},{"name":"Spinner"},{"name":"Skeleton"},{"name":"FilterBar"},{"name":"FilterBuilder"},{"name":"SettingsLayout"},{"name":"SettingsSection"},{"name":"SettingsRow"},{"name":"NumberCard"},{"name":"Chart"},{"name":"ChartCard"},{"name":"ListCard"},{"name":"DashGrid"},{"name":"Sparkline"},{"name":"ViewSwitcher"},{"name":"BulkBar"},{"name":"GroupList"},{"name":"ReportTable"},{"name":"DocPanel"},{"name":"Logo"},{"name":"AuthLayout"},{"name":"AskBar"},{"name":"ChatDrawer"},{"name":"RakaLauncher"},{"name":"RichText"},{"name":"Diagram"},{"name":"DiagramViewer"},{"name":"OfferCompare"}]} */
 (function () {
   var React = window.React, h = React.createElement;
+  function T(s, v) { var i = window.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
   function omit(o, keys) { var r = {}; for (var k in o) if (keys.indexOf(k) < 0) r[k] = o[k]; return r; }
 
@@ -116,9 +117,9 @@
 
   /* Document statuses map to pill tones. Words always shown: colour never carries the meaning alone. */
   var STATUS = {
-    draft: ["draft", "Draf", null], submitted: ["info", "Diajukan", null], paid: ["ok", "Lunas", null],
-    partly: ["warn", "Dibayar sebagian", null], overdue: ["bad", "Jatuh tempo", null], cancelled: ["cancelled", "Dibatalkan", null],
-    syncing: ["info", "Menyinkronkan", null], instock: ["ok", "Tersedia", null], lowstock: ["warn", "Stok menipis", null], outstock: ["bad", "Habis", null], new: ["new", "Baru", null]
+    draft: ["draft", T("Draf"), null], submitted: ["info", T("Diajukan"), null], paid: ["ok", T("Lunas"), null],
+    partly: ["warn", T("Dibayar sebagian"), null], overdue: ["bad", T("Jatuh tempo"), null], cancelled: ["cancelled", T("Dibatalkan"), null],
+    syncing: ["info", T("Menyinkronkan"), null], instock: ["ok", T("Tersedia"), null], lowstock: ["warn", T("Stok menipis"), null], outstock: ["bad", T("Habis"), null], new: ["new", T("Baru"), null]
   };
   function StatusChip(p) {
     var s = STATUS[p.status] || ["", p.status, null];
@@ -190,18 +191,18 @@
      Submitted documents are immutable: the only ways forward are Cancel and Amend. */
   function DocumentHeader(p) {
     var s = p.status, acts;
-    if (s === "draft") acts = [h(Button, { key: "d" }, "Hapus draf"), h(Button, { key: "s", variant: "primary", icon: "check" }, "Ajukan")];
-    else if (s === "cancelled") acts = [h(Button, { key: "a", icon: "amend", variant: "primary" }, "Ubah (amend)")];
-    else acts = [h(Button, { key: "p", icon: "print" }, "Cetak"), h(Button, { key: "c", variant: "danger" }, "Batalkan"), h(Button, { key: "a", icon: "amend" }, "Ubah (amend)")];
+    if (s === "draft") acts = [h(Button, { key: "d" }, T("Hapus draf")), h(Button, { key: "s", variant: "primary", icon: "check" }, T("Ajukan"))];
+    else if (s === "cancelled") acts = [h(Button, { key: "a", icon: "amend", variant: "primary" }, T("Ubah (amend)"))];
+    else acts = [h(Button, { key: "p", icon: "print" }, T("Cetak")), h(Button, { key: "c", variant: "danger" }, T("Batalkan")), h(Button, { key: "a", icon: "amend" }, T("Ubah (amend)"))];
     var paid = s === "paid", cancelled = s === "cancelled";
-    var steps = [{ title: "Draf" }, { title: "Diajukan" }, cancelled ? { title: "Dibatalkan" } : { title: paid ? "Lunas" : s === "partly" ? "Dibayar sebagian" : "Lunas" }];
+    var steps = [{ title: T("Draf") }, { title: T("Diajukan") }, cancelled ? { title: T("Dibatalkan") } : { title: paid ? T("Lunas") : s === "partly" ? T("Dibayar sebagian") : T("Lunas") }];
     var cur = s === "draft" ? 0 : (paid || cancelled) ? 2 : 1;
     return h("header", { className: "rk-doc" },
       h("div", { className: "rk-doc-top" },
         h("div", { className: "rk-doc-title" }, h("h1", null, p.title), h(StatusChip, { status: s }), h("span", { className: "rk-doc-no" }, p.number)),
         h("div", { className: "rk-doc-acts" }, acts)),
       p.steps === false ? null : h(Steps, { size: "small", current: cur, status: cancelled ? "error" : s === "overdue" ? "error" : undefined, items: steps }),
-      s !== "draft" && s !== "cancelled" ? h("div", { className: "rk-doc-lock" }, h(Icon, { name: "lock" }), "Sudah diajukan, isi tidak bisa diubah. Batalkan atau buat amandemen.") : null);
+      s !== "draft" && s !== "cancelled" ? h("div", { className: "rk-doc-lock" }, h(Icon, { name: "lock" }), T("Sudah diajukan, isi tidak bisa diubah. Batalkan atau buat amandemen.")) : null);
   }
 
   function PosKeypad(p) {
@@ -210,13 +211,13 @@
     var keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "000", "0", "⌫"];
     return h("div", { className: "rk-pos" },
       h("div", { className: "rk-pos-top" },
-        h("span", { className: cx("rk-pos-sync", p.offline && "offline") }, p.offline ? "Offline · " + (p.queued || 0) + " transaksi antre" : "Online"),
-        h(Button, { variant: "quiet", size: "sm", onClick: function () { press("C"); } }, "Hapus")),
-      h("div", { className: "rk-pos-total", "aria-live": "polite" }, h("small", null, "Total"), h("b", null, formatRupiah(Number(v || 0)))),
+        h("span", { className: cx("rk-pos-sync", p.offline && "offline") }, p.offline ? "Offline · " + (p.queued || 0) + " transaksi antre" : T("Online")),
+        h(Button, { variant: "quiet", size: "sm", onClick: function () { press("C"); } }, T("Hapus"))),
+      h("div", { className: "rk-pos-total", "aria-live": "polite" }, h("small", null, T("Total")), h("b", null, formatRupiah(Number(v || 0)))),
       h("div", { className: "rk-pos-keys" }, keys.map(function (k) {
-        return h("button", { key: k, type: "button", "aria-label": k === "⌫" ? "Hapus satu angka" : undefined, onClick: function () { press(k); } }, k);
+        return h("button", { key: k, type: "button", "aria-label": k === "⌫" ? T("Hapus satu angka") : undefined, onClick: function () { press(k); } }, k);
       })),
-      h("button", { type: "button", className: "rk-pos-pay" }, p.payIcon === null ? null : h(Icon, { name: p.payIcon || "qris" }), p.payLabel || "Bayar QRIS"));
+      h("button", { type: "button", className: "rk-pos-pay" }, p.payIcon === null ? null : h(Icon, { name: p.payIcon || "qris" }), p.payLabel || T("Bayar QRIS")));
   }
 
   /* Zafdoz, the Rangka AI agent ("Lampu status", 20 Nov 2026; matches the zafdoz.ai logo): an Ink head (256-unit grid)
@@ -244,8 +245,8 @@
   var RAKA_ON = {};
   RAKA_WORK.forEach(function (s) { RAKA_STATES[s] = 1; RAKA_ON[s] = 1; });
   var RAKA_REACTIONS = ["lompat", "angguk", "geleng", "kaget", "ide", "dadah", "kedip", "lihat", "pusing"];
-  var RAKA_SAY = { mikir: "sedang berpikir", ngetik: "sedang menulis", cari: "sedang mencari", baca: "sedang membaca", kerja: "sedang bekerja",
-    nyusun: "sedang menyusun", muter: "sedang memproses", sinkron: "sedang menyinkronkan", tidur: "sedang istirahat", gagal: "ada yang gagal" };
+  var RAKA_SAY = { mikir: T("sedang berpikir"), ngetik: T("sedang menulis"), cari: T("sedang mencari"), baca: T("sedang membaca"), kerja: T("sedang bekerja"),
+    nyusun: T("sedang menyusun"), muter: T("sedang memproses"), sinkron: T("sedang menyinkronkan"), tidur: T("sedang istirahat"), gagal: T("ada yang gagal") };
   function rakaState(s) { return RAKA_STATES[s] ? s : "netral"; }
   /** The working state for a step label ("Membaca berkasmu", "Menyusun usulan…"); "muter" when nothing matches. */
   function rakaMood(label) {
@@ -273,7 +274,7 @@
       for (var i = 0; i < 3; i++) s.fx.push({ x: 200 + i * 19, y: 52 - 12 * Math.max(0, Math.sin(RAKA_TAU * (p - i * .16))), s: 13, on: true });
     } },
     cari: { dur: 2600, fn: function (s, p) {
-      var T = [[-10, -4], [-10, -4], [10, -7], [10, -7], [4, 8], [-7, 5]], k = T[Math.floor(p * T.length) % T.length];
+      var TILT = [[-10, -4], [-10, -4], [10, -7], [10, -7], [4, 8], [-7, 5]], k = TILT[Math.floor(p * TILT.length) % TILT.length];
       s.ring = "on"; s.ti.s = .85; s.look = { x: k[0], y: k[1] }; s.L.h = s.R.h = 32; s.head.r = k[0] * .35;
     } },
     baca: { dur: 1200, fn: function (s, p) { s.ring = "on"; s.look = { x: Math.sin(RAKA_TAU * p) * 12, y: 2 }; s.L.h = s.R.h = 16; s.head.r = Math.sin(RAKA_TAU * p) * 1.2; } },
@@ -591,7 +592,7 @@
     var pool = [];
     for (var i = 0; i < 12; i++) pool.push(h("rect", { key: "r" + i, "data-rk": "fr", className: "rk-mascot-fx", width: 1, height: 1, rx: .14, display: "none" }));
     for (var j = 0; j < 3; j++) pool.push(h("path", { key: "z" + j, "data-rk": "fz", d: RAKA_Z, fill: "currentColor", display: "none" }));
-    var label = p.title === "" ? undefined : (p.title || "Zafdoz") + (RAKA_SAY[s] ? ", " + RAKA_SAY[s] : "");
+    var label = p.title === "" ? undefined : (p.title || T("Zafdoz")) + (RAKA_SAY[s] ? ", " + RAKA_SAY[s] : "");
     var svg = h("svg", { ref: svgRef, className: cx("rk-mascot", live && "live", playful && live && "playful"), viewBox: "20 4 224 224", width: size, height: size, "data-state": s,
       role: label ? "img" : undefined, "aria-label": label, "aria-hidden": label ? undefined : "true", onClick: live ? poke : undefined, onPointerDown: live ? down : undefined },
       h("defs", null, h("mask", { id: id, maskUnits: "userSpaceOnUse", x: -64, y: -64, width: 384, height: 384 },
@@ -603,7 +604,7 @@
       h("rect", { "data-rk": "ti", className: "rk-mascot-titik", x: 206, y: 32, width: 30, height: 30, rx: 4, fill: "currentColor",
         "data-on": RAKA_ON[s] ? "" : undefined, "data-bad": s === "gagal" ? "" : undefined }));
     if (!p.withName) return svg;
-    return h("span", { className: "rk-brand" }, svg, h("span", null, h("b", null, "Rangka"), p.company ? h("small", null, p.company) : null));
+    return h("span", { className: "rk-brand" }, svg, h("span", null, h("b", null, T("Rangka")), p.company ? h("small", null, p.company) : null));
   }
 
   /* ================================================================ v2: reusable components */
@@ -671,7 +672,7 @@
     var opts = p.options.filter(function (o) { return !q || (o.label + " " + (o.hint || "")).toLowerCase().indexOf(q.toLowerCase()) >= 0; });
     return h("div", { className: "rk-pop", role: "presentation" },
       p.searchable === false ? null : h("div", { className: "rk-pop-search" }, h(Icon, { name: "search" }),
-        h("input", { autoFocus: true, placeholder: p.searchPlaceholder || "Cari…", value: q, onChange: function (e) { setQ(e.target.value); }, "aria-label": "Cari pilihan" })),
+        h("input", { autoFocus: true, placeholder: p.searchPlaceholder || T("Cari…"), value: q, onChange: function (e) { setQ(e.target.value); }, "aria-label": T("Cari pilihan") })),
       h("div", { role: "listbox", "aria-multiselectable": p.multi ? "true" : undefined, style: { maxHeight: "232px", overflowY: "auto" } },
         opts.length ? opts.map(function (o) {
           var sel = p.isSelected(o.value);
@@ -680,7 +681,7 @@
             o.icon ? h(Icon, { name: o.icon }) : null,
             h("span", { className: "t" }, o.label, o.hint ? h("small", null, o.hint) : null),
             !p.multi && sel ? h(Icon, { name: "check", className: "rk-check-mark" }) : null);
-        }) : h("div", { className: "rk-cmd-empty" }, "Tidak ada yang cocok")));
+        }) : h("div", { className: "rk-cmd-empty" }, T("Tidak ada yang cocok"))));
   }
   function Select(p) {
     var st = useState(p.value), v = st[0], set = st[1], os = useState(!!p.defaultOpen), open = os[0], setOpen = os[1], ref = useRef(null);
@@ -689,7 +690,7 @@
     return h("div", { className: "rk-field" }, p.label ? h("label", null, p.label) : null,
       h("div", { className: "rk-select", ref: ref },
         h("button", { type: "button", className: "rk-select-btn", "aria-haspopup": "listbox", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } },
-          cur ? h("span", null, cur.label) : h("span", { className: "rk-ph" }, p.placeholder || "Pilih…"), h(Icon, { name: "updown" })),
+          cur ? h("span", null, cur.label) : h("span", { className: "rk-ph" }, p.placeholder || T("Pilih…")), h(Icon, { name: "updown" })),
         open ? h(Listbox, { options: p.options, searchable: p.searchable, isSelected: function (x) { return x === v; },
           onPick: function (x) { set(x); setOpen(false); if (p.onChange) p.onChange(x); } }) : null));
   }
@@ -705,7 +706,7 @@
           v.length ? v.map(function (x) {
             return h("span", { key: x, className: "rk-tag" }, byVal[x] ? byVal[x].label : x,
               h("button", { type: "button", "aria-label": "Hapus " + (byVal[x] ? byVal[x].label : x), onClick: function (e) { e.stopPropagation(); toggle(x); } }, h(Icon, { name: "close" })));
-          }) : h("span", { className: "rk-ph" }, p.placeholder || "Pilih satu atau lebih…"),
+          }) : h("span", { className: "rk-ph" }, p.placeholder || T("Pilih satu atau lebih…")),
           h(Icon, { name: "updown" })),
         open ? h(Listbox, { multi: true, options: p.options, isSelected: function (x) { return v.indexOf(x) >= 0; }, onPick: toggle }) : null),
       p.hint ? h("span", { className: "rk-field-hint" }, p.hint) : null);
@@ -722,8 +723,8 @@
       p.error ? h(Alert, { tone: "bad", title: p.error }) : null,
       p.children,
       h("div", { className: "rk-form-foot" }, p.note ? h("small", null, p.note) : null,
-        h(Button, { onClick: p.onCancel }, p.cancelLabel || "Batal"),
-        h(Button, { variant: "primary", type: "submit" }, p.submitLabel || "Simpan")));
+        h(Button, { onClick: p.onCancel }, p.cancelLabel || T("Batal")),
+        h(Button, { variant: "primary", type: "submit" }, p.submitLabel || T("Simpan"))));
   }
 
   /* ---- Table: DataTable plus search, filters, sortable columns, row checkboxes, bulk actions */
@@ -738,14 +739,14 @@
     function num(c) { return c.numeric || c.rupiah ? "rk-num" : undefined; }
     return h("div", { className: p.card === false ? undefined : "rk-table-card" },
       h("div", { className: "rk-tbar" },
-        h("label", { className: "rk-search" }, h(Icon, { name: "search" }), h("input", { placeholder: p.searchPlaceholder || "Cari…", value: q, onChange: function (e) { setQ(e.target.value); }, "aria-label": "Cari di tabel" })),
+        h("label", { className: "rk-search" }, h(Icon, { name: "search" }), h("input", { placeholder: p.searchPlaceholder || T("Cari…"), value: q, onChange: function (e) { setQ(e.target.value); }, "aria-label": T("Cari di tabel") })),
         p.filters || null, h("span", { className: "rk-sp" }), p.actions || null),
       chk.length ? h("div", { className: "rk-bulk", role: "status" }, chk.length + " dipilih", h("span", { className: "rk-sp" }),
         (p.bulkActions || []).map(function (a) { return h(Button, { key: a.label, size: "sm", variant: a.danger ? "danger" : "default", icon: a.icon }, a.label); }),
-        h(Button, { size: "sm", variant: "quiet", onClick: function () { setChk([]); } }, "Batal pilih")) : null,
+        h(Button, { size: "sm", variant: "quiet", onClick: function () { setChk([]); } }, T("Batal pilih"))) : null,
       h("div", { className: "rk-tw" }, h("table", { className: "rk-table" },
         h("thead", null, h("tr", null,
-          h("th", { className: "rk-cb-cell" }, h(Checkbox, { checked: !!all, indeterminate: some, "aria-label": "Pilih semua", onChange: function () { setChk(all ? [] : rows.map(function (r) { return r.id; })); } })),
+          h("th", { className: "rk-cb-cell" }, h(Checkbox, { checked: !!all, indeterminate: some, "aria-label": T("Pilih semua"), onChange: function () { setChk(all ? [] : rows.map(function (r) { return r.id; })); } })),
           p.columns.map(function (c) {
             var on = sort && sort.key === c.key;
             return h("th", { key: c.key, className: num(c), "aria-sort": on ? (sort.dir === "asc" ? "ascending" : "descending") : undefined },
@@ -758,10 +759,10 @@
         }) : rows.map(function (r) {
           var on = chk.indexOf(r.id) >= 0;
           return h("tr", { key: r.id, className: on ? "rk-checked" : undefined, onClick: function () { if (p.onOpen) p.onOpen(r); } },
-            h("td", { className: "rk-cb-cell", onClick: function (e) { e.stopPropagation(); } }, h(Checkbox, { checked: on, onChange: function () { tog(r.id); }, "aria-label": "Pilih baris" })),
+            h("td", { className: "rk-cb-cell", onClick: function (e) { e.stopPropagation(); } }, h(Checkbox, { checked: on, onChange: function () { tog(r.id); }, "aria-label": T("Pilih baris") })),
             p.columns.map(function (c) { var v = r[c.key]; return h("td", { key: c.key, className: num(c) }, c.render ? c.render(v, r) : c.rupiah ? h(Amount, { value: v }) : v); }));
         })))),
-      p.loading ? h("span", { className: "rk-sr", role: "status" }, "Memuat data…") : rows.length ? null : h("div", { className: "rk-cmd-empty" }, q ? "Tidak ada baris yang cocok dengan “" + q + "”" : p.emptyText || "Belum ada data"),
+      p.loading ? h("span", { className: "rk-sr", role: "status" }, T("Memuat data…")) : rows.length ? null : h("div", { className: "rk-cmd-empty" }, q ? "Tidak ada baris yang cocok dengan “" + q + "”" : p.emptyText || T("Belum ada data")),
       p.pagination ? (p.card === false ? h("div", { style: { paddingTop: "16px" } }, p.pagination) : p.pagination) : null);
   }
 
@@ -773,15 +774,15 @@
     if (pages <= 7) for (i = 1; i <= pages; i++) list.push(i);
     else { list.push(1); if (page > 4) list.push("\u2026a"); for (i = Math.max(2, page - 2); i <= Math.min(pages - 1, page + 2); i++) list.push(i); if (page < pages - 3) list.push("\u2026b"); list.push(pages); }
     var from = p.total ? (page - 1) * size + 1 : 0, to = Math.min(p.total, page * size);
-    return h("nav", { className: "rk-pager", "aria-label": "Halaman" },
+    return h("nav", { className: "rk-pager", "aria-label": T("Halaman") },
       h("span", { className: "rk-pager-total" }, from + "\u2013" + to + " dari " + p.total.toLocaleString("id-ID") + " data"),
       h("div", { className: "rk-pager-pages" },
-        h("button", { type: "button", disabled: page === 1, "aria-label": "Sebelumnya", onClick: function () { go(page - 1); } }, h(Icon, { name: "left" })),
-        list.map(function (n) { return typeof n === "string" ? h("button", { key: n, type: "button", "aria-label": "Lompat 5 halaman", onClick: function () { go(n === "\u2026a" ? page - 5 : page + 5); } }, "\u2022\u2022\u2022") :
+        h("button", { type: "button", disabled: page === 1, "aria-label": T("Sebelumnya"), onClick: function () { go(page - 1); } }, h(Icon, { name: "left" })),
+        list.map(function (n) { return typeof n === "string" ? h("button", { key: n, type: "button", "aria-label": T("Lompat 5 halaman"), onClick: function () { go(n === "\u2026a" ? page - 5 : page + 5); } }, "\u2022\u2022\u2022") :
           h("button", { key: n, type: "button", "aria-current": n === page ? "page" : undefined, onClick: function () { go(n); } }, n); }),
-        h("button", { type: "button", disabled: page === pages, "aria-label": "Berikutnya", onClick: function () { go(page + 1); } }, h(Icon, { name: "right" }))),
-      h("select", { value: size, "aria-label": "Baris per halaman", onChange: function (e) { setSize(Number(e.target.value)); set(1); } }, [10, 20, 50, 100].map(function (n) { return h("option", { key: n, value: n }, n + " / halaman"); })),
-      p.jumper === false ? null : h("label", { className: "rk-pager-jump" }, "Ke halaman", h("input", { type: "text", inputMode: "numeric", "aria-label": "Nomor halaman", onKeyDown: function (e) { if (e.key === "Enter") { go(parseInt(e.target.value, 10) || page); e.target.value = ""; } } })));
+        h("button", { type: "button", disabled: page === pages, "aria-label": T("Berikutnya"), onClick: function () { go(page + 1); } }, h(Icon, { name: "right" }))),
+      h("select", { value: size, "aria-label": T("Baris per halaman"), onChange: function (e) { setSize(Number(e.target.value)); set(1); } }, [10, 20, 50, 100].map(function (n) { return h("option", { key: n, value: n }, n + " / halaman"); })),
+      p.jumper === false ? null : h("label", { className: "rk-pager-jump" }, T("Ke halaman"), h("input", { type: "text", inputMode: "numeric", "aria-label": T("Nomor halaman"), onKeyDown: function (e) { if (e.key === "Enter") { go(parseInt(e.target.value, 10) || page); e.target.value = ""; } } })));
   }
 
   /* ---- Dialog: confirm (centered, Omilo .dlg) or form (head, body, foot) */
@@ -794,14 +795,14 @@
           h("div", { className: "rk-dialog-icon" }, h(Icon, { name: p.icon || "warning" })),
           h("h2", { id: "rk-dlg-t" }, p.title), h("div", { className: "rk-dialog-body" }, p.children),
           h("div", { className: "rk-dialog-acts" },
-            h(Button, { onClick: p.onClose }, p.cancelLabel || "Batal"),
-            h("button", { type: "button", autoFocus: true, className: cx("rk-btn", p.variant === "danger" ? "rk-btn-danger-solid" : "rk-btn-primary"), onClick: p.onConfirm }, p.confirmLabel || "Lanjutkan"))));
+            h(Button, { onClick: p.onClose }, p.cancelLabel || T("Batal")),
+            h("button", { type: "button", autoFocus: true, className: cx("rk-btn", p.variant === "danger" ? "rk-btn-danger-solid" : "rk-btn-primary"), onClick: p.onConfirm }, p.confirmLabel || T("Lanjutkan")))));
     }
     return h(React.Fragment, null, h("div", { className: "rk-scrim", onClick: p.onClose }),
       h("div", { className: cx("rk-dialog wide", p.className), role: "dialog", "aria-modal": "true", "aria-labelledby": "rk-dlg-t", onKeyDown: esc },
-        h("div", { className: "rk-dialog-head" }, h("h2", { id: "rk-dlg-t" }, p.title), p.headerActions || null, h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose })),
+        h("div", { className: "rk-dialog-head" }, h("h2", { id: "rk-dlg-t" }, p.title), p.headerActions || null, h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose })),
         h("div", { className: "rk-dialog-main" }, p.children),
-        h("div", { className: "rk-dialog-foot" }, p.footer || [h(Button, { key: "c", variant: "quiet", onClick: p.onClose }, p.cancelLabel || "Batal"), h(Button, { key: "o", variant: "primary", onClick: p.onConfirm }, p.confirmLabel || "Simpan")])));
+        h("div", { className: "rk-dialog-foot" }, p.footer || [h(Button, { key: "c", variant: "quiet", onClick: p.onClose }, p.cancelLabel || T("Batal")), h(Button, { key: "o", variant: "primary", onClick: p.onConfirm }, p.confirmLabel || T("Simpan"))])));
   }
 
   /* ---- Drawer: a record peek on the right (Omilo .drawer + .dw-*) */
@@ -811,7 +812,7 @@
       h("aside", { className: "rk-drawer", role: "dialog", "aria-modal": "true", "aria-label": p.title, style: p.wide ? { width: "min(720px, calc(100vw - 16px))" } : undefined },
         h("div", { className: "rk-dw-head" }, p.icon ? h("div", { className: "rk-dw-icon" }, h(Icon, { name: p.icon })) : null,
           h("div", { className: "rk-dw-title" }, h("b", null, p.title), p.subtitle ? h("span", null, p.subtitle) : null),
-          p.headerActions || null, h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose })),
+          p.headerActions || null, h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose })),
         h("div", { className: "rk-dw-body" }, p.children),
         p.footer ? h("div", { className: "rk-dw-foot" }, p.footer) : null));
   }
@@ -842,16 +843,16 @@
         h(Icon, { name: it.icon || "right", className: it.ai ? "ai" : undefined }), h("span", { className: "l" }, it.label),
         it.sub ? h("span", { className: "s" }, it.sub) : null, it.kbd ? h(Kbd, null, it.kbd) : null); }
     return h(React.Fragment, null, h("div", { className: "rk-scrim", onClick: p.onClose }),
-      h("div", { className: "rk-cmd", role: "dialog", "aria-modal": "true", "aria-label": "Menu perintah", onKeyDown: key },
+      h("div", { className: "rk-cmd", role: "dialog", "aria-modal": "true", "aria-label": T("Menu perintah"), onKeyDown: key },
         h("div", { className: "rk-cmd-input" }, h(Icon, { name: "search" }),
-          h("input", { autoFocus: true, value: q, onChange: function (e) { setQ(e.target.value); setIdx(0); if (p.onQuery) p.onQuery(e.target.value); }, placeholder: p.placeholder || "Cari faktur, pelanggan, barang, atau ketik perintah…", "aria-label": "Cari" }),
-          h(Kbd, null, "Esc")),
+          h("input", { autoFocus: true, value: q, onChange: function (e) { setQ(e.target.value); setIdx(0); if (p.onQuery) p.onQuery(e.target.value); }, placeholder: p.placeholder || T("Cari faktur, pelanggan, barang, atau ketik perintah…"), "aria-label": T("Cari") }),
+          h(Kbd, null, T("Esc"))),
         h("div", { className: "rk-cmd-list", role: "listbox" },
           groups.map(function (g) { return g.items.length ? h("div", { key: g.label, role: "group", "aria-label": g.label }, h("div", { className: "rk-cmd-group" }, g.label), g.items.map(item)) : null; }),
-          askItem ? h("div", { role: "group" }, h("div", { className: "rk-cmd-group" }, "Tanya"), item(askItem)) : null,
-          !flat.length ? h("div", { className: "rk-cmd-empty" }, "Tidak ada hasil") : null),
+          askItem ? h("div", { role: "group" }, h("div", { className: "rk-cmd-group" }, T("Tanya")), item(askItem)) : null,
+          !flat.length ? h("div", { className: "rk-cmd-empty" }, T("Tidak ada hasil")) : null),
         h("div", { className: "rk-cmd-foot" }, h("span", null, h(Kbd, null, "↑"), h(Kbd, null, "↓"), "pilih"), h("span", null, h(Kbd, null, "↵"), "buka"),
-          p.ask !== false ? h("span", null, h(Kbd, null, ">"), "perintah") : null, p.ask !== false ? h("span", null, h(Kbd, null, "@"), "helper Omilo") : null)));
+          p.ask !== false ? h("span", null, h(Kbd, null, ">"), "perintah") : null, p.ask !== false ? h("span", null, h(Kbd, null, "@"), T("helper Omilo")) : null)));
   }
 
   /* ---- Menu / ContextMenu (Omilo .cm-i) */
@@ -862,7 +863,7 @@
         if (it.heading) return h("div", { key: i, className: "rk-mh" }, it.heading);
         return h("button", { key: i, type: "button", role: "menuitem", disabled: it.disabled, className: cx("rk-mi", it.danger && "danger"), onClick: function () { if (it.onSelect) it.onSelect(); if (p.onClose) p.onClose(); } },
           it.icon ? h(Icon, { name: it.icon }) : h("span", { style: { width: "16px" } }), h("span", { className: "l" }, it.label),
-          it.checked ? h(Icon, { name: "check", label: "Dipilih" }) : it.kbd ? h("span", { className: "k" }, it.kbd) : null);
+          it.checked ? h(Icon, { name: "check", label: T("Dipilih") }) : it.kbd ? h("span", { className: "k" }, it.kbd) : null);
       }));
   }
   function ContextMenu(p) {
@@ -879,7 +880,7 @@
     return h("div", { className: "rk-alert rk-alert-" + tone, role: tone === "bad" ? "alert" : "status" }, h(Icon, { name: TONE_ICON[tone] }),
       h("div", { className: "tx" }, p.title ? h("b", null, p.title) : null, p.children ? h("span", null, p.children) : null,
         p.actions ? h("div", { className: "acts" }, p.actions) : null),
-      p.onClose ? h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose }) : null);
+      p.onClose ? h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose }) : null);
   }
   function Banner(p) { return h("div", { className: "rk-banner", role: "status" }, h(Icon, { name: p.icon || "warning" }), p.children); }
   function Toast(p) {
@@ -887,7 +888,7 @@
     return h("div", { className: cx("rk-toast", tone), role: tone === "bad" ? "alert" : "status" }, h(Icon, { name: TONE_ICON[tone] || "info" }),
       h("div", { className: "tx" }, h("b", null, p.title), p.children ? h("span", null, p.children) : null,
         p.action ? h("button", { type: "button", onClick: p.onAction }, p.action) : null),
-      h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose }));
+      h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose }));
   }
   function Toaster(p) { return h("div", { className: cx("rk-toasts", p.float && "float"), "aria-live": "polite" }, p.children); }
 
@@ -910,13 +911,13 @@
   /* ---- Sidebar and Topbar */
   function Topbar(p) {
     return h("header", { className: "rk-topbar" },
-      p.onMenu ? h(IconButton, { icon: "sidebar", label: "Buka navigasi", onClick: p.onMenu }) : null,
-      h("nav", { className: "rk-crumbs", "aria-label": "Lokasi" }, (p.crumbs || []).map(function (c, i) {
+      p.onMenu ? h(IconButton, { icon: "sidebar", label: T("Buka navigasi"), onClick: p.onMenu }) : null,
+      h("nav", { className: "rk-crumbs", "aria-label": T("Lokasi") }, (p.crumbs || []).map(function (c, i) {
         return h(React.Fragment, { key: i }, h("a", { href: "#", onClick: function (e) { e.preventDefault(); } }, c), h("span", { className: "sep", "aria-hidden": "true" }, "/"));
       }), h("b", null, p.title)),
       h("span", { className: "rk-sp" }),
-      h("button", { type: "button", className: "rk-ask", onClick: p.onSearch }, h(Icon, { name: "search" }), h("span", { className: "ph" }, p.searchPlaceholder || "Cari atau tanya Zafdoz"), h(Kbd, null, "⌘K")),
-      h(IconButton, { icon: "bell", label: "Notifikasi", dot: p.unread }),
+      h("button", { type: "button", className: "rk-ask", onClick: p.onSearch }, h(Icon, { name: "search" }), h("span", { className: "ph" }, p.searchPlaceholder || T("Cari atau tanya Zafdoz")), h(Kbd, null, "⌘K")),
+      h(IconButton, { icon: "bell", label: T("Notifikasi"), dot: p.unread }),
       p.actions || null);
   }
 
@@ -926,21 +927,21 @@
     var at = p.attachments || [];
     return h("div", { style: { position: "relative" } },
       menu && p.mentions ? h("div", { style: { position: "absolute", left: "8px", bottom: "calc(100% + 6px)", zIndex: 5 } },
-        h(Menu, { items: [{ heading: "Sebut helper atau orang" }].concat(p.mentions.map(function (m) { return { label: m, icon: "at", onSelect: function () { set(v + "@" + m + " "); } }; })), onClose: function () { setMenu(false); } })) : null,
+        h(Menu, { items: [{ heading: T("Sebut helper atau orang") }].concat(p.mentions.map(function (m) { return { label: m, icon: "at", onSelect: function () { set(v + "@" + m + " "); } }; })), onClose: function () { setMenu(false); } })) : null,
       h("div", { className: "rk-composer" },
         at.length ? h("div", { className: "rk-atts" }, at.map(function (a) {
           return h("span", { key: a.name, className: "rk-att" }, h("span", { className: "th" }, h(Icon, { name: a.kind === "image" ? "image" : "invoice" })),
             h("span", { className: "nm" }, a.name, h("small", null, a.size)), h(IconButton, { icon: "close", label: "Hapus lampiran " + a.name }));
         })) : null,
-        h("textarea", { rows: 2, value: v, placeholder: p.placeholder || "Tulis pesan… ketik @ untuk menyebut helper", "aria-label": "Pesan",
+        h("textarea", { rows: 2, value: v, placeholder: p.placeholder || "Tulis pesan… ketik @ untuk menyebut helper", "aria-label": T("Pesan"),
           onChange: function (e) { set(e.target.value); if (/@$/.test(e.target.value)) setMenu(true); },
           onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (v.trim() && p.onSend) { p.onSend(v); set(""); } } } }),
         h("div", { className: "rk-composer-row" },
-          h(IconButton, { icon: "attach", label: "Lampirkan file" }), h(IconButton, { icon: "at", label: "Sebut", onClick: function () { setMenu(!menu); } }),
-          h(IconButton, { icon: "mic", label: "Rekam suara" }),
-          h("span", { className: "hint" }, p.hint || "Enter untuk kirim · Shift+Enter baris baru"),
+          h(IconButton, { icon: "attach", label: T("Lampirkan file") }), h(IconButton, { icon: "at", label: T("Sebut"), onClick: function () { setMenu(!menu); } }),
+          h(IconButton, { icon: "mic", label: T("Rekam suara") }),
+          h("span", { className: "hint" }, p.hint || T("Enter untuk kirim · Shift+Enter baris baru")),
           h("span", { className: "rk-sp" }),
-          h("button", { type: "button", className: "rk-send", disabled: !v.trim(), "aria-label": "Kirim", onClick: function () { if (p.onSend) p.onSend(v); set(""); } }, h(Icon, { name: "send" })))));
+          h("button", { type: "button", className: "rk-send", disabled: !v.trim(), "aria-label": T("Kirim"), onClick: function () { if (p.onSend) p.onSend(v); set(""); } }, h(Icon, { name: "send" })))));
   }
 
   /* ---- Image preview: thumbnails + full-screen viewer */
@@ -952,11 +953,11 @@
     return h("div", { className: "rk-viewer", role: "dialog", "aria-modal": "true", "aria-label": img.name, tabIndex: -1,
       onKeyDown: function (e) { if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); if (e.key === "Escape" && p.onClose) p.onClose(); } },
       h("div", { className: "rk-viewer-bar" }, h("b", null, img.name), h("small", null, (i + 1) + " / " + p.images.length + (img.size ? " · " + img.size : "")), h("span", { className: "rk-sp" }),
-        h(IconButton, { icon: "zoom", label: "Perbesar" }), h(IconButton, { icon: "download", label: "Unduh" }), h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose })),
+        h(IconButton, { icon: "zoom", label: T("Perbesar") }), h(IconButton, { icon: "download", label: T("Unduh") }), h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose })),
       h("div", { className: "rk-viewer-stage" },
-        h(IconButton, { icon: "left", label: "Sebelumnya", onClick: function () { go(-1); } }),
+        h(IconButton, { icon: "left", label: T("Sebelumnya"), onClick: function () { go(-1); } }),
         h("div", { className: "rk-viewer-img" }, h("div", { style: { height: "100%", maxHeight: "100%", aspectRatio: img.ratio || "4 / 3", maxWidth: "100%" } }, h(Art, { src: img.src, fill: img.fill, alt: img.name, ratio: img.ratio || "4 / 3" }))),
-        h(IconButton, { icon: "right", label: "Berikutnya", onClick: function () { go(1); } })),
+        h(IconButton, { icon: "right", label: T("Berikutnya"), onClick: function () { go(1); } })),
       h("div", { className: "rk-viewer-strip" }, p.images.map(function (m, k) {
         return h("button", { key: k, type: "button", "aria-label": m.name, "aria-current": k === i ? "true" : undefined, onClick: function () { set(k); } }, h(Art, { src: m.src, fill: m.fill, alt: "" }));
       })));
@@ -1015,7 +1016,7 @@
                 onKeyDown: function (e) { if (e.key === "Enter" && hits[0]) { e.preventDefault(); pick(hits[0]); } } }),
           h("span", { className: "rk-link-doctype" }, p.doctype),
           rec ? h(IconButton, { icon: "open", label: "Buka " + rec.title, onClick: p.onOpenRecord }) : null,
-          rec ? h(IconButton, { icon: "close", label: "Kosongkan", onClick: function () { setVal(null); setOpen(true); } }) : h(Icon, { name: "down" })),
+          rec ? h(IconButton, { icon: "close", label: T("Kosongkan"), onClick: function () { setVal(null); setOpen(true); } }) : h(Icon, { name: "down" })),
         open ? h("div", { className: "rk-pop", role: "listbox" },
           hits.length ? hits.map(function (r) {
             return h("button", { key: r.id, type: "button", role: "option", "aria-selected": r.id === val ? "true" : "false", className: "rk-opt", onClick: function () { pick(r); } },
@@ -1025,7 +1026,7 @@
           }) : h("div", { className: "rk-cmd-empty" }, "Tidak ada " + p.doctype.toLowerCase() + " “" + q + "”"),
           h("div", { className: "rk-pop-foot" },
             p.onCreate ? h("button", { type: "button", className: "rk-opt", onClick: p.onCreate }, h(Icon, { name: "add" }), h("span", { className: "t" }, q ? "Buat " + p.doctype.toLowerCase() + " baru “" + q + "”" : "Buat " + p.doctype.toLowerCase() + " baru")) : null,
-            h("button", { type: "button", className: "rk-opt" }, h(Icon, { name: "filter" }), h("span", { className: "t" }, "Pencarian lanjutan")))) : null,
+            h("button", { type: "button", className: "rk-opt" }, h(Icon, { name: "filter" }), h("span", { className: "t" }, T("Pencarian lanjutan"))))) : null,
         (peek && rec && rec.fields && !open) ? h("div", { className: "rk-peek", role: "tooltip" },
           h("div", { className: "rk-peek-head" }, h(Avatar, { name: rec.title, size: 32, square: true }), h("span", null, h("b", null, rec.title), h("small", null, p.doctype + " · " + rec.id))),
           h("dl", { className: "rk-dl" }, rec.fields.map(function (f) { return [h("dt", { key: f[0] + "t" }, f[0]), h("dd", { key: f[0] + "d" }, f[1])]; })),
@@ -1055,43 +1056,43 @@
     return h("div", { className: "rk-field" },
       p.label ? h("label", null, p.label) : null,
       chk.length && !ro ? h("div", { className: "rk-bulk", role: "status" }, chk.length + " baris dipilih", h("span", { className: "rk-sp" }),
-        h(Button, { size: "sm", icon: "copy" }, "Duplikat"), h(Button, { size: "sm", variant: "danger", icon: "delete", onClick: function () { del(chk); } }, "Hapus baris")) : null,
+        h(Button, { size: "sm", icon: "copy" }, T("Duplikat")), h(Button, { size: "sm", variant: "danger", icon: "delete", onClick: function () { del(chk); } }, T("Hapus baris"))) : null,
       h("div", { className: "rk-grid-wrap" },
         h("div", { className: "rk-grid-scroll" }, h("table", { className: "rk-grid" },
           h("thead", null, h("tr", null,
-            h("th", { className: "idx" }, ro ? "No" : h(Checkbox, { checked: !!all, indeterminate: !all && chk.length > 0, "aria-label": "Pilih semua baris", onChange: function () { setChk(all ? [] : rows.map(function (r) { return r.id; })); } })),
-            h("th", null, "Barang"), h("th", { className: "n", style: { width: "88px" } }, "Qty"), h("th", { style: { width: "80px" } }, "Satuan"),
-            h("th", { className: "n", style: { width: "130px" } }, "Harga"), h("th", { className: "n", style: { width: "80px" } }, "Diskon %"),
-            h("th", { className: "n", style: { width: "140px" } }, "Jumlah"), ro ? null : h("th", { className: "act" }, h("span", { className: "rk-sr" }, "Aksi")))),
+            h("th", { className: "idx" }, ro ? T("No") : h(Checkbox, { checked: !!all, indeterminate: !all && chk.length > 0, "aria-label": T("Pilih semua baris"), onChange: function () { setChk(all ? [] : rows.map(function (r) { return r.id; })); } })),
+            h("th", null, T("Barang")), h("th", { className: "n", style: { width: "88px" } }, T("Qty")), h("th", { style: { width: "80px" } }, T("Satuan")),
+            h("th", { className: "n", style: { width: "130px" } }, T("Harga")), h("th", { className: "n", style: { width: "80px" } }, T("Diskon %")),
+            h("th", { className: "n", style: { width: "140px" } }, T("Jumlah")), ro ? null : h("th", { className: "act" }, h("span", { className: "rk-sr" }, T("Aksi"))))),
           h("tbody", null, rows.map(function (r, i) {
             var on = chk.indexOf(r.id) >= 0;
             return h("tr", { key: r.id, className: on ? "rk-checked" : undefined },
               h("td", { className: "idx" }, h("span", { className: "idx-in" }, ro ? null : h(Icon, { name: "drag" }),
                 ro ? i + 1 : h(Checkbox, { checked: on, "aria-label": "Pilih baris " + (i + 1), onChange: function () { setChk(on ? chk.filter(function (x) { return x !== r.id; }) : chk.concat([r.id])); } }))),
               h("td", null, h("div", { className: "rk-cell-item" }, r.item ? [h("b", { key: "b" }, r.item.title), h("small", { key: "s" }, r.item.id + (r.stock != null ? " · stok " + r.stock : ""))]
-                : h("span", { style: { color: "var(--faint)" } }, "Pilih barang…"))),
-              h("td", { className: "n" }, cell(i, "qty", r.qty, true, "Qty", r.stock != null && r.qty > r.stock)),
+                : h("span", { style: { color: "var(--faint)" } }, T("Pilih barang…")))),
+              h("td", { className: "n" }, cell(i, "qty", r.qty, true, T("Qty"), r.stock != null && r.qty > r.stock)),
               h("td", null, ro ? h("div", { className: "rk-cell-item" }, r.uom) : h("input", { className: "rk-cell", value: r.uom, "aria-label": "Satuan baris " + (i + 1), onChange: function (e) { upd(i, "uom", e.target.value); } })),
-              h("td", { className: "n" }, cell(i, "rate", r.rate, true, "Harga")),
-              h("td", { className: "n" }, cell(i, "disc", r.disc || 0, true, "Diskon")),
+              h("td", { className: "n" }, cell(i, "rate", r.rate, true, T("Harga"))),
+              h("td", { className: "n" }, cell(i, "disc", r.disc || 0, true, T("Diskon"))),
               h("td", { className: "n" }, h("div", { className: "rk-cell-ro" }, fmtNum(amt(r)))),
               ro ? null : h("td", { className: "act" }, h(IconButton, { icon: "delete", label: "Hapus baris " + (i + 1), onClick: function () { del([r.id]); } })));
           })))),
         h("div", { className: "rk-grid-foot" },
-          ro ? h("span", { className: "rk-grid-lock" }, h(Icon, { name: "lock" }), "Faktur sudah diajukan, baris tidak bisa diubah.")
-            : h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } }, h(Button, { size: "sm", icon: "add", onClick: add }, "Tambah baris"), h(Button, { size: "sm", variant: "quiet", icon: "download" }, "Tempel dari Excel")),
+          ro ? h("span", { className: "rk-grid-lock" }, h(Icon, { name: "lock" }), T("Faktur sudah diajukan, baris tidak bisa diubah."))
+            : h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } }, h(Button, { size: "sm", icon: "add", onClick: add }, T("Tambah baris")), h(Button, { size: "sm", variant: "quiet", icon: "download" }, T("Tempel dari Excel"))),
           h("div", { className: "rk-totals" },
-            h("span", null, "Subtotal"), h("b", null, formatRupiah(sub)),
-            sub !== net ? [h("span", { key: "dl" }, "Diskon"), h("b", { key: "dv" }, formatRupiah(net - sub))] : null,
+            h("span", null, T("Subtotal")), h("b", null, formatRupiah(sub)),
+            sub !== net ? [h("span", { key: "dl" }, T("Diskon")), h("b", { key: "dv" }, formatRupiah(net - sub))] : null,
             tax ? [h("span", { key: "tl" }, tax.label), h("b", { key: "tv" }, formatRupiah(ppn))] : null,
-            h("span", { className: "grand" }, "Total"), h("b", { className: "grand" }, formatRupiah(net + ppn))))),
+            h("span", { className: "grand" }, T("Total")), h("b", { className: "grand" }, formatRupiah(net + ppn))))),
       rows.some(function (r) { return r.stock != null && r.qty > r.stock; }) ? h("span", { className: "rk-field-hint", style: { color: "var(--warn)" } }, "Qty melebihi stok di outlet ini. Tetap bisa diajukan; manajer akan meninjau stok minus.") : null);
   }
 
   /* ---- DatePicker and DateRangePicker: Monday-first, Indonesian months, holidays marked */
-  var BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
-  var BLN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var HARI = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+  var BULAN = [T("Januari"), T("Februari"), T("Maret"), T("April"), T("Mei"), T("Juni"), T("Juli"), T("Agustus"), T("September"), T("Oktober"), T("November"), T("Desember")];
+  var BLN = [T("Jan"), T("Feb"), T("Mar"), T("Apr"), T("Mei"), T("Jun"), T("Jul"), T("Agu"), T("Sep"), T("Okt"), T("Nov"), T("Des")];
+  var HARI = [T("Sen"), T("Sel"), T("Rab"), T("Kam"), T("Jum"), T("Sab"), T("Min")];
   function pd(s) { if (!s) return null; var a = s.split("-"); return new Date(+a[0], +a[1] - 1, +a[2]); }
   function iso(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
   function addDays(d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; }
@@ -1102,13 +1103,13 @@
     var t = iso(p.today), hol = p.holidays || {};
     return h("div", null,
       h("div", { className: "rk-cal-head" }, h("b", null, BULAN[p.month] + " " + p.year),
-        h(IconButton, { icon: "left", label: "Bulan sebelumnya", onClick: function () { p.onNav(-1); } }), h(IconButton, { icon: "right", label: "Bulan berikutnya", onClick: function () { p.onNav(1); } })),
+        h(IconButton, { icon: "left", label: T("Bulan sebelumnya"), onClick: function () { p.onNav(-1); } }), h(IconButton, { icon: "right", label: T("Bulan berikutnya"), onClick: function () { p.onNav(1); } })),
       h("div", { className: "rk-cal-grid", role: "grid" },
         HARI.map(function (d) { return h("span", { key: d, className: "wd" }, d); }),
         days.map(function (d) {
           var s = iso(d), wk = d.getDay() === 0 || d.getDay() === 6;
           return h("button", { key: s, type: "button", role: "gridcell", className: cx("rk-day", d.getMonth() !== p.month && "out", s === t && "today", wk && "wknd", hol[s] && "holiday", p.isSel(s) && "sel", p.isIn && p.isIn(s) && "in"),
-            "aria-selected": p.isSel(s) ? "true" : undefined, "aria-label": d.getDate() + " " + BULAN[d.getMonth()] + " " + d.getFullYear() + (hol[s] ? ", " + hol[s] : "") + (s === t ? ", hari ini" : ""),
+            "aria-selected": p.isSel(s) ? "true" : undefined, "aria-label": d.getDate() + " " + BULAN[d.getMonth()] + " " + d.getFullYear() + (hol[s] ? ", " + hol[s] : "") + (s === t ? T(", hari ini") : ""),
             title: hol[s], onClick: function () { p.onPick(s); } }, d.getDate());
         })));
   }
@@ -1120,17 +1121,17 @@
     useOutside(ref, open, function () { setOpen(false); });
     function pick(s) { setV(s); setOpen(false); var d = pd(s); setView({ y: d.getFullYear(), m: d.getMonth() }); if (p.onChange) p.onChange(s); }
     function nav(n) { var d = new Date(view.y, view.m + n, 1); setView({ y: d.getFullYear(), m: d.getMonth() }); }
-    var presets = p.presets || [["Hari ini", 0], ["Besok", 1], ["7 hari", 7], ["14 hari", 14], ["30 hari", 30]];
+    var presets = p.presets || [[T("Hari ini"), 0], [T("Besok"), 1], [T("{n} hari", { n: 7 }), 7], [T("{n} hari", { n: 14 }), 14], [T("{n} hari", { n: 30 }), 30]];
     var hasHol = p.holidays && Object.keys(p.holidays).some(function (k) { var d = pd(k); return d.getMonth() === view.m && d.getFullYear() === view.y; });
     return h("div", { className: cx("rk-field", p.error && "rk-field-error", p.className) },
       p.label ? h("label", { htmlFor: id }, p.label) : null,
       h("div", { className: "rk-date", ref: ref },
         h("button", { id: id, type: "button", className: "rk-select-btn", "aria-haspopup": "dialog", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } },
-          h(Icon, { name: "calendar" }), v ? h("span", null, formatTanggal(v)) : h("span", { className: "rk-ph" }, p.placeholder || "Pilih tanggal"),
+          h(Icon, { name: "calendar" }), v ? h("span", null, formatTanggal(v)) : h("span", { className: "rk-ph" }, p.placeholder || T("Pilih tanggal")),
           v && p.relativeTo ? h("small", { style: { color: "var(--muted)", fontSize: "12px" } }, Math.round((pd(v) - pd(p.relativeTo)) / 864e5) + " hari") : null),
-        open ? h("div", { className: "rk-cal", role: "dialog", "aria-label": "Pilih tanggal" },
+        open ? h("div", { className: "rk-cal", role: "dialog", "aria-label": T("Pilih tanggal") },
           h(Month, { year: view.y, month: view.m, today: today, holidays: p.holidays, isSel: function (s) { return s === v; }, onPick: pick, onNav: nav }),
-          hasHol ? h("div", { className: "rk-cal-note" }, h("i"), "Hari libur nasional") : null,
+          hasHol ? h("div", { className: "rk-cal-note" }, h("i"), T("Hari libur nasional")) : null,
           h("div", { className: "rk-cal-presets" }, presets.map(function (pr) {
             var s = iso(addDays(pd(p.relativeTo) || today, pr[1]));
             return h("button", { key: pr[0], type: "button", className: "rk-preset", "aria-pressed": v === s ? "true" : "false", onClick: function () { pick(s); } }, pr[0]);
@@ -1146,23 +1147,23 @@
     function pick(s) { setPreset(null); if (!r[0] || r[1]) setR([s, null]); else setR(s < r[0] ? [s, r[0]] : [r[0], s]); }
     function nav(n) { var d = new Date(view.y, view.m + n, 1); setView({ y: d.getFullYear(), m: d.getMonth() }); }
     var y = today.getFullYear(), m = today.getMonth();
-    var presets = [["Hari ini", today, today], ["7 hari terakhir", addDays(today, -6), today], ["30 hari terakhir", addDays(today, -29), today],
-      ["Bulan ini", new Date(y, m, 1), today], ["Bulan lalu", new Date(y, m - 1, 1), new Date(y, m, 0)], ["Kuartal ini", new Date(y, m - m % 3, 1), today], ["Tahun ini", new Date(y, 0, 1), today]];
+    var presets = [[T("Hari ini"), today, today], [T("{n} hari terakhir", { n: 7 }), addDays(today, -6), today], [T("{n} hari terakhir", { n: 30 }), addDays(today, -29), today],
+      [T("Bulan ini"), new Date(y, m, 1), today], [T("Bulan lalu"), new Date(y, m - 1, 1), new Date(y, m, 0)], [T("Kuartal ini"), new Date(y, m - m % 3, 1), today], [T("Tahun ini"), new Date(y, 0, 1), today]];
     var n = r[0] && r[1] ? Math.round((pd(r[1]) - pd(r[0])) / 864e5) + 1 : 0;
     var label = r[0] ? formatTanggal(r[0]) + (r[1] ? " – " + formatTanggal(r[1]) : " – …") : null;
     return h("div", { className: "rk-field" }, p.label ? h("label", null, p.label) : null,
       h("div", { className: "rk-date", ref: ref },
         h("button", { type: "button", className: "rk-select-btn", "aria-haspopup": "dialog", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } },
-          h(Icon, { name: "calendar" }), preset ? h("span", null, preset, h("span", { style: { color: "var(--muted)" } }, " · " + label)) : label ? h("span", null, label) : h("span", { className: "rk-ph" }, "Pilih rentang tanggal")),
-        open ? h("div", { className: "rk-cal range", role: "dialog", "aria-label": "Pilih rentang tanggal" },
+          h(Icon, { name: "calendar" }), preset ? h("span", null, preset, h("span", { style: { color: "var(--muted)" } }, " · " + label)) : label ? h("span", null, label) : h("span", { className: "rk-ph" }, T("Pilih rentang tanggal"))),
+        open ? h("div", { className: "rk-cal range", role: "dialog", "aria-label": T("Pilih rentang tanggal") },
           h("div", { className: "rk-cal-presets" }, presets.map(function (pr) {
             return h("button", { key: pr[0], type: "button", className: "rk-preset", "aria-pressed": preset === pr[0] ? "true" : "false",
               onClick: function () { setPreset(pr[0]); setR([iso(pr[1]), iso(pr[2])]); setView({ y: pr[1].getFullYear(), m: pr[1].getMonth() }); } }, pr[0]);
           })),
           h(Month, { year: view.y, month: view.m, today: today, holidays: p.holidays, onPick: pick, onNav: nav,
             isSel: function (s) { return s === r[0] || s === r[1]; }, isIn: function (s) { return r[0] && r[1] && s > r[0] && s < r[1]; } }),
-          h("div", { className: "rk-cal-foot" }, n ? h("span", null, h("b", null, n + " hari"), " dipilih") : h("span", null, "Pilih tanggal akhir"), h("span", { className: "rk-sp" }),
-            h(Button, { size: "sm", variant: "quiet", onClick: function () { setOpen(false); } }, "Batal"), h(Button, { size: "sm", variant: "primary", disabled: !n, onClick: function () { setOpen(false); if (p.onChange) p.onChange(r); } }, "Terapkan"))) : null));
+          h("div", { className: "rk-cal-foot" }, n ? h("span", null, h("b", null, n + " hari"), " dipilih") : h("span", null, T("Pilih tanggal akhir")), h("span", { className: "rk-sp" }),
+            h(Button, { size: "sm", variant: "quiet", onClick: function () { setOpen(false); } }, T("Batal")), h(Button, { size: "sm", variant: "primary", disabled: !n, onClick: function () { setOpen(false); if (p.onChange) p.onChange(r); } }, T("Terapkan")))) : null));
   }
 
   /* ================================================================ Ant structure: Card, Descriptions, Steps, Breadcrumb, PageHeader, AppShell */
@@ -1192,7 +1193,7 @@
   }
   function Steps(p) {
     var cur = p.current || 0;
-    return h("ol", { className: cx("rk-steps", p.size === "small" && "small"), "aria-label": p.label || "Tahapan" }, p.items.map(function (it, i) {
+    return h("ol", { className: cx("rk-steps", p.size === "small" && "small"), "aria-label": p.label || T("Tahapan") }, p.items.map(function (it, i) {
       var st = it.status || (i < cur ? "finish" : i === cur ? (p.status || "process") : "wait");
       return h("li", { key: i, className: "rk-step " + st, "aria-current": i === cur ? "step" : undefined },
         h("span", { className: "rk-step-icon" }, st === "finish" ? h(Icon, { name: "check" }) : st === "error" ? h(Icon, { name: "close" }) : i + 1),
@@ -1201,7 +1202,7 @@
   }
   function Breadcrumb(p) {
     var items = p.items || [];
-    return h("nav", { className: "rk-crumbs", "aria-label": "Lokasi" }, items.map(function (c, i) {
+    return h("nav", { className: "rk-crumbs", "aria-label": T("Lokasi") }, items.map(function (c, i) {
       var last = i === items.length - 1;
       return last ? h("b", { key: i, "aria-current": "page" }, c) : h(React.Fragment, { key: i }, h("a", { href: "#", onClick: function (e) { e.preventDefault(); if (p.onNavigate) p.onNavigate(i); } }, c), h("span", { className: "sep", "aria-hidden": "true" }, "/"));
     }));
@@ -1215,8 +1216,8 @@
     var status = p.status || p.tags, actions = p.actions || p.extra, sub = p.subTitle || p.subtitle;
     return h("div", { className: cx("rk-pagehead", p.tabs && "has-tabs") },
       h("div", { className: "rk-pagehead-row" },
-        p.onBack ? h(IconButton, { icon: "left", label: "Kembali", onClick: p.onBack }) : null,
-        crumbs.length ? h("nav", { className: "rk-crumbs", "aria-label": "Lokasi" }, crumbs.map(function (c, i) {
+        p.onBack ? h(IconButton, { icon: "left", label: T("Kembali"), onClick: p.onBack }) : null,
+        crumbs.length ? h("nav", { className: "rk-crumbs", "aria-label": T("Lokasi") }, crumbs.map(function (c, i) {
           return h(React.Fragment, { key: i },
             c.onClick ? h("a", { href: "#", onClick: function (e) { e.preventDefault(); c.onClick(); } }, c.label) : h("span", null, c.label),
             h("span", { className: "sep", "aria-hidden": "true" }, "/"));
@@ -1279,7 +1280,7 @@
         h("span", { className: col ? "rk-sr" : "l" }, it.label),
         it.count ? (col ? h("span", { className: "rk-dot", "aria-hidden": "true" }) : h("span", { className: "rk-count" }, it.count)) : null);
     }
-    var search = p.search, searchLabel = (search && search.label) || "Cari";
+    var search = p.search, searchLabel = (search && search.label) || T("Cari");
     // Foldable groups: a long navigation (more than foldAfter links, default 15) starts with only the group of the
     // current page open; a click on a group label folds or opens it and is remembered (foldKey in localStorage).
     var fk = p.foldKey || "rk.nav.folded", groups = p.groups || [];
@@ -1298,7 +1299,7 @@
       var next = Object.assign({}, folds); next[String(g.label)] = isOpen(g);
       setFolds(next); try { localStorage.setItem(fk, JSON.stringify(next)); } catch (e) {}
     }
-    return h("aside", { className: cx("rk-side", col && "collapsed", p.float && "rk-side-float"), "aria-label": sw ? "Navigasi " + sw.title : "Navigasi" },
+    return h("aside", { className: cx("rk-side", col && "collapsed", p.float && "rk-side-float"), "aria-label": sw ? "Navigasi " + sw.title : T("Navigasi") },
       sw ? head() : null,
       p.company && !col ? h("button", { type: "button", className: "rk-company", onClick: p.onCompany }, h(Icon, { name: "store" }), h("span", { className: "g" }, p.company, p.outlet ? h("small", null, p.outlet) : null), h(Icon, { name: "updown" })) : null,
       search ? h("button", { type: "button", className: "rk-side-search", onClick: search.onOpen, title: col ? searchLabel : undefined, "aria-label": col ? searchLabel : undefined },
@@ -1317,15 +1318,15 @@
       col ? (p.footer ? h("div", { className: "rk-side-foot collapsed" }, p.footer)
           : p.user ? h("div", { className: "rk-side-foot collapsed", title: p.user, "aria-label": p.user, role: "group" }, h(Avatar, { name: p.user, size: 28, presence: "online" })) : null)
         : p.footer || (p.user ? h("div", { className: "rk-side-foot" }, h(Avatar, { name: p.user, size: 28, presence: "online" }),
-        h("span", { className: "g" }, h("b", null, p.user), p.role ? h("small", null, p.role) : null), h(IconButton, { icon: "settings", label: "Pengaturan" })) : null),
+        h("span", { className: "g" }, h("b", null, p.user), p.role ? h("small", null, p.role) : null), h(IconButton, { icon: "settings", label: T("Pengaturan") })) : null),
       p.onToggleCollapse ? h("div", { className: "rk-side-collapse" },
-        h(IconButton, { icon: col ? "unfold" : "fold", label: col ? "Tampilkan menu" : "Sembunyikan menu", onClick: p.onToggleCollapse })) : null);
+        h(IconButton, { icon: col ? "unfold" : "fold", label: col ? T("Tampilkan menu") : T("Sembunyikan menu"), onClick: p.onToggleCollapse })) : null);
   }
 
   /* ---- List views: switcher, bulk bar, group-by list, report table */
   var VIEW_ICON = { list: "list", kanban: "kanban", group: "group", report: "table", tree: "unfold" };
   function ViewSwitcher(p) {
-    return h("div", { className: "rk-viewswitch", role: "group", "aria-label": p.label || "Tampilan" }, p.options.map(function (o) {
+    return h("div", { className: "rk-viewswitch", role: "group", "aria-label": p.label || T("Tampilan") }, p.options.map(function (o) {
       var on = o.id === p.value;
       return h("button", { key: o.id, type: "button", className: "rk-viewswitch-btn", "aria-pressed": on ? "true" : "false", title: o.label, "aria-label": o.label,
         onClick: function () { if (!on && p.onChange) p.onChange(o.id); } },
@@ -1335,10 +1336,10 @@
   function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
   function BulkBar(p) {
     if (!(p.count > 0)) return null;
-    return h("div", { className: "rk-bulkbar", role: "region", "aria-label": "Aksi untuk baris terpilih" },
+    return h("div", { className: "rk-bulkbar", role: "region", "aria-label": T("Aksi untuk baris terpilih") },
       h("span", { className: "rk-bulkbar-count", "aria-live": "polite" }, thousands(p.count) + " dipilih"),
       p.children ? h("div", { className: "rk-bulkbar-acts" }, p.children) : null,
-      p.onClear ? h(IconButton, { icon: "close", label: "Batalkan pilihan", onClick: p.onClear }) : null);
+      p.onClear ? h(IconButton, { icon: "close", label: T("Batalkan pilihan"), onClick: p.onClear }) : null);
   }
   /* groups come from the aggregate endpoint: values {"sum:grand_total": n}; the caller formats them (valueFormat). */
   function GroupList(p) {
@@ -1370,7 +1371,7 @@
         return h("tr", { key: r.id || r.name || i }, cols.map(function (c) {
           var v = r[c.field]; return h("td", { key: c.field, className: al(c) }, c.render ? c.render(v, r) : v == null ? "" : v);
         }));
-      }) : h("tr", null, h("td", { colSpan: cols.length, className: "rk-report-empty" }, p.emptyText || "Tidak ada data"))),
+      }) : h("tr", null, h("td", { colSpan: cols.length, className: "rk-report-empty" }, p.emptyText || T("Tidak ada data")))),
       p.totals ? h("tfoot", null, h("tr", { className: "rk-report-total" }, cols.map(function (c, i) {
         var v = (p.totals.values || {})[c.field];
         return i === 0 ? h("th", { key: c.field, scope: "row" }, p.totals.label) : h("td", { key: c.field, className: al(c) }, v == null ? "" : v);
@@ -1379,7 +1380,7 @@
 
   /* ---- Document side panel: 280px on the right of the form; below it on narrow screens (wrap both in .rk-docpage) */
   function DocPanel(p) {
-    return h("aside", { className: "rk-docpanel", "aria-label": p.label || "Info dokumen" }, (p.sections || []).map(function (s, i) {
+    return h("aside", { className: "rk-docpanel", "aria-label": p.label || T("Info dokumen") }, (p.sections || []).map(function (s, i) {
       return h("section", { key: s.id || s.title || i, className: "rk-docpanel-sec" }, s.title ? h("h3", null, s.title) : null, h("div", { className: "rk-docpanel-body" }, s.content));
     }));
   }
@@ -1389,7 +1390,7 @@
   function Logo(p) {
     var size = p.size || 24;
     var mark = h("svg", { className: "rk-logo-mark", viewBox: "0 0 256 256", width: size, height: size, "aria-hidden": p.word === false ? undefined : "true",
-      role: p.word === false ? "img" : undefined, "aria-label": p.word === false ? "Rangka" : undefined },
+      role: p.word === false ? "img" : undefined, "aria-label": p.word === false ? T("Rangka") : undefined },
       h("path", { fill: "currentColor", fillRule: "evenodd", d: SENDI }));
     return h("span", { className: cx("rk-logo", p.reversed && "reversed", p.className) }, mark, p.word === false ? null : h("span", { className: "rk-logo-word" }, "rangka"));
   }
@@ -1403,8 +1404,8 @@
         h(Logo, { reversed: true, size: 22 }),
         h("svg", { className: "rk-auth-joint", viewBox: "0 0 256 256", "aria-hidden": "true" }, h("path", { fill: "currentColor", fillRule: "evenodd", d: SENDI })),
         h("div", { className: "rk-auth-pitch" },
-          h("h2", null, b.title || "Jadi juragan, bukan admin."),
-          b.text === null ? null : h("p", null, b.text || "Zafdoz menyusun alur bisnismu dan ikut menjalankannya. Uang tetap kamu yang setujui."))),
+          h("h2", null, b.title || T("Jadi juragan, bukan admin.")),
+          b.text === null ? null : h("p", null, b.text || T("Zafdoz menyusun alur bisnismu dan ikut menjalankannya. Uang tetap kamu yang setujui.")))),
       h("main", { className: "rk-auth-side" },
         h("div", { className: "rk-auth-form" },
           p.chip ? h("span", { className: "rk-auth-chip" }, p.chip) : null,
@@ -1416,30 +1417,30 @@
 
   /* ---- App switcher: every Rangka app and Omilo on one account (single sign-on) */
   var RANGKA_APPS = [
-    { id: "crm", name: "Rangka CRM", desc: "Lead, peluang, aktivitas", icon: "card", color: "#5e4db2" },
-    { id: "sales", name: "Rangka Penjualan", desc: "Faktur, piutang, pembayaran", icon: "invoice", color: "#0c66e4" },
-    { id: "pos", name: "Rangka POS", desc: "Kasir, shift, QRIS", icon: "cart", color: "#e56910" },
-    { id: "stock", name: "Rangka Stok", desc: "Barang, gudang, mutasi", icon: "stock", color: "#6a9a23" },
-    { id: "omilo", name: "Omilo", desc: "Tim AI dan persetujuan", icon: "spark", color: "#6366f1", external: true }
+    { id: "crm", name: "Rangka CRM", desc: T("Lead, peluang, aktivitas"), icon: "card", color: "#5e4db2" },
+    { id: "sales", name: "Rangka Penjualan", desc: T("Faktur, piutang, pembayaran"), icon: "invoice", color: "#0c66e4" },
+    { id: "pos", name: "Rangka POS", desc: T("Kasir, shift, QRIS"), icon: "cart", color: "#e56910" },
+    { id: "stock", name: "Rangka Stok", desc: T("Barang, gudang, mutasi"), icon: "stock", color: "#6a9a23" },
+    { id: "omilo", name: "Omilo", desc: T("Tim AI dan persetujuan"), icon: "spark", color: "#6366f1", external: true }
   ];
   function AppSwitcher(p) {
     var apps = p.apps || RANGKA_APPS;
-    return h("div", { className: cx("rk-switcher", p.float && "float"), role: "dialog", "aria-label": "Pindah aplikasi" },
-      h("h4", null, "Beralih ke"),
+    return h("div", { className: cx("rk-switcher", p.float && "float"), role: "dialog", "aria-label": T("Pindah aplikasi") },
+      h("h4", null, T("Beralih ke")),
       apps.map(function (a) {
         return h("button", { key: a.id, type: "button", className: "rk-switcher-item", "aria-current": a.id === p.current ? "true" : undefined, onClick: function () { if (p.onSelect) p.onSelect(a); } },
           h("span", { className: "tile", style: { background: a.color } }, h(Icon, { name: a.icon })),
           h("span", { className: "g" }, h("b", null, a.name), h("small", null, a.desc)),
-          a.external ? h(Icon, { name: "external", className: "ext", label: "Buka di tab baru" }) : null);
+          a.external ? h(Icon, { name: "external", className: "ext", label: T("Buka di tab baru") }) : null);
       }),
-      p.recent && p.recent.length ? [h("h4", { key: "h" }, "Terakhir dibuka"), p.recent.map(function (r, i) {
+      p.recent && p.recent.length ? [h("h4", { key: "h" }, T("Terakhir dibuka")), p.recent.map(function (r, i) {
         return h("button", { key: "r" + i, type: "button", className: "rk-switcher-item", onClick: function () { if (p.onSelect) p.onSelect(r); } },
           h("span", { className: "tile", style: { background: "var(--neutral)", color: "var(--ink-2)", width: "24px", height: "24px", borderRadius: "4px" } }, h(Icon, { name: r.icon || "invoice" })),
           h("span", { className: "g" }, h("b", null, r.name), h("small", null, r.sub)));
       })] : null,
       h("div", { className: "rk-switcher-foot" },
-        h("button", { type: "button", className: "rk-switcher-item", onClick: p.onManage }, h("span", { className: "tile", style: { background: "transparent", color: "var(--ink-2)", width: "24px", height: "24px" } }, h(Icon, { name: "apps" })), h("span", { className: "g" }, h("b", null, "Kelola aplikasi"))),
-        h("button", { type: "button", className: "rk-switcher-item", onClick: p.onMarket }, h("span", { className: "tile", style: { background: "transparent", color: "var(--ink-2)", width: "24px", height: "24px" } }, h(Icon, { name: "store" })), h("span", { className: "g" }, h("b", null, "Marketplace template")))));
+        h("button", { type: "button", className: "rk-switcher-item", onClick: p.onManage }, h("span", { className: "tile", style: { background: "transparent", color: "var(--ink-2)", width: "24px", height: "24px" } }, h(Icon, { name: "apps" })), h("span", { className: "g" }, h("b", null, T("Kelola aplikasi")))),
+        h("button", { type: "button", className: "rk-switcher-item", onClick: p.onMarket }, h("span", { className: "tile", style: { background: "transparent", color: "var(--ink-2)", width: "24px", height: "24px" } }, h(Icon, { name: "store" })), h("span", { className: "g" }, h("b", null, T("Marketplace template"))))));
   }
 
   /* ---- Account menu: who you are, which company, theme, sign out */
@@ -1447,28 +1448,28 @@
     var th = p.theme || "system";
     function mi(key, icon, label, right, on, danger) {
       return h("button", { key: key, type: "button", role: "menuitem", className: cx("rk-mi", danger && "danger"), onClick: function () { if (p.onSelect) p.onSelect(key); } },
-        h(Icon, { name: icon }), h("span", { className: "l" }, label), on ? h(Icon, { name: "check", label: "Dipilih" }) : right ? h("span", { className: "k" }, right) : null);
+        h(Icon, { name: icon }), h("span", { className: "l" }, label), on ? h(Icon, { name: "check", label: T("Dipilih") }) : right ? h("span", { className: "k" }, right) : null);
     }
-    return h("div", { className: cx("rk-account", p.float && "float"), role: "menu", "aria-label": "Akun" },
+    return h("div", { className: cx("rk-account", p.float && "float"), role: "menu", "aria-label": T("Akun") },
       h("div", { className: "rk-account-head" }, h(Avatar, { name: p.name, size: 40 }), h("span", null, h("b", null, p.name), h("small", null, p.email))),
       h("div", { className: "rk-msep" }),
-      h("div", { className: "rk-mh" }, "Perusahaan"),
+      h("div", { className: "rk-mh" }, T("Perusahaan")),
       (p.companies || [p.company]).filter(Boolean).map(function (c) { return mi("co:" + c, "building", c, null, c === p.company); }),
       h("div", { className: "rk-msep" }),
-      mi("profile", "user", "Profil"),
-      mi("settings", "settings", "Pengaturan akun"),
-      mi("security", "shield", "Keamanan dan login"),
+      mi("profile", "user", T("Profil")),
+      mi("settings", "settings", T("Pengaturan akun")),
+      mi("security", "shield", T("Keamanan dan login")),
       // extra sections from the app (mode, install …): [{heading?, items: [{key, icon, label, on?}]}]
       (p.extra || []).filter(function (g) { return g && g.items && g.items.length; }).map(function (g, i) {
         return h(React.Fragment, { key: "x" + i }, h("div", { className: "rk-msep" }), g.heading ? h("div", { className: "rk-mh" }, g.heading) : null,
           g.items.map(function (it) { return mi(it.key, it.icon, it.label, null, !!it.on); }));
       }),
       h("div", { className: "rk-msep" }),
-      h("div", { className: "rk-mh" }, "Tema"),
-      mi("theme:light", "sun", "Terang", null, th === "light"), mi("theme:dark", "moon", "Gelap", null, th === "dark"), mi("theme:system", "palette", "Ikuti sistem", null, th === "system"),
+      h("div", { className: "rk-mh" }, T("Tema")),
+      mi("theme:light", "sun", T("Terang"), null, th === "light"), mi("theme:dark", "moon", T("Gelap"), null, th === "dark"), mi("theme:system", "palette", T("Ikuti sistem"), null, th === "system"),
       h("div", { className: "rk-msep" }),
-      mi("switch", "switch", "Ganti akun"),
-      mi("logout", "logout", "Keluar"));
+      mi("switch", "switch", T("Ganti akun")),
+      mi("logout", "logout", T("Keluar")));
   }
 
   /* ---- Top navigation: switcher, product, primary items, Create, search, help, notifications, account */
@@ -1478,19 +1479,19 @@
     var prod = p.product || { name: "Rangka", icon: "dashboard", color: "var(--primary)" };
     function tog(k) { setOpen(open === k ? null : k); }
     return h("header", { className: "rk-topnav", ref: ref, style: { position: "relative" } },
-      h(IconButton, { icon: "apps", label: "Pindah aplikasi", "aria-expanded": open === "switcher", onClick: function () { tog("switcher"); } }),
+      h(IconButton, { icon: "apps", label: T("Pindah aplikasi"), "aria-expanded": open === "switcher", onClick: function () { tog("switcher"); } }),
       h("a", { className: "rk-topnav-product", href: "#", onClick: function (e) { e.preventDefault(); if (p.onHome) p.onHome(); } },
         h("span", { className: "tile", style: { background: prod.color } }, h(Icon, { name: prod.icon })), h("span", { className: "nm" }, prod.name)),
-      h("nav", { className: "rk-topnav-items", "aria-label": "Menu utama" }, (p.items || []).map(function (it) {
+      h("nav", { className: "rk-topnav-items", "aria-label": T("Menu utama") }, (p.items || []).map(function (it) {
         var id = it.id || it.label;
         return h("button", { key: id, type: "button", className: "rk-topnav-item", "aria-current": id === p.current ? "page" : undefined, onClick: function () { if (p.onNavigate) p.onNavigate(id); } },
           h("span", null, it.label), it.menu ? h(Icon, { name: "down" }) : null);
       })),
-      p.createLabel !== false ? h(Button, { variant: "primary", icon: "add", className: "rk-topnav-create", onClick: p.onCreate }, h("span", { className: "lbl" }, p.createLabel || "Buat")) : null,
+      p.createLabel !== false ? h(Button, { variant: "primary", icon: "add", className: "rk-topnav-create", onClick: p.onCreate }, h("span", { className: "lbl" }, p.createLabel || T("Buat"))) : null,
       h("div", { className: "rk-topnav-end" },
-        h("button", { type: "button", className: "rk-ask", onClick: p.onSearch }, h(Icon, { name: "search" }), h("span", { className: "ph" }, p.searchPlaceholder || "Cari atau tanya Zafdoz"), h(Kbd, null, "⌘K")),
-        h(IconButton, { icon: "bell", label: "Notifikasi", className: "rk-topnav-bell", dot: p.unread, onClick: p.onNotifications }),
-        h(IconButton, { icon: "help", label: "Bantuan", onClick: p.onHelp }),
+        h("button", { type: "button", className: "rk-ask", onClick: p.onSearch }, h(Icon, { name: "search" }), h("span", { className: "ph" }, p.searchPlaceholder || T("Cari atau tanya Zafdoz")), h(Kbd, null, "⌘K")),
+        h(IconButton, { icon: "bell", label: T("Notifikasi"), className: "rk-topnav-bell", dot: p.unread, onClick: p.onNotifications }),
+        h(IconButton, { icon: "help", label: T("Bantuan"), onClick: p.onHelp }),
         p.actions || null,
         h("button", { type: "button", className: "rk-av-btn", "aria-label": "Akun " + (p.user ? p.user.name : ""), "aria-expanded": open === "account", onClick: function () { tog("account"); } },
           h(Avatar, { name: p.user ? p.user.name : "?", size: 28 }))),
@@ -1501,7 +1502,7 @@
   /* ---- Loaders: spinner and skeletons */
   function Spinner(p) {
     var sz = { sm: 16, md: 24, lg: 48 }[p.size || "md"];
-    return h("span", { className: "rk-spin", role: "status", "aria-label": p.label || "Memuat", style: { width: sz + "px", height: sz + "px", borderWidth: (sz > 24 ? 4 : 2) + "px" } });
+    return h("span", { className: "rk-spin", role: "status", "aria-label": p.label || T("Memuat"), style: { width: sz + "px", height: sz + "px", borderWidth: (sz > 24 ? 4 : 2) + "px" } });
   }
   function Skeleton(p) {
     var v = p.variant || "text", n = p.lines || 3;
@@ -1522,8 +1523,8 @@
     function set(nv) { setVal(nv); if (p.onChange) p.onChange(nv); }
     function tog(k, v) { var cur = (val[k] || []).slice(), i = cur.indexOf(v); if (i >= 0) cur.splice(i, 1); else cur.push(v); var nv = Object.assign({}, val); nv[k] = cur; set(nv); }
     var any = Object.keys(val).some(function (k) { return (val[k] || []).length; });
-    return h("div", { className: "rk-filterbar", ref: ref, role: "group", "aria-label": "Filter" },
-      p.search !== false ? h("label", { className: "rk-search" }, h(Icon, { name: "search" }), h("input", { placeholder: p.searchPlaceholder || "Cari…", value: p.query, onChange: function (e) { if (p.onQuery) p.onQuery(e.target.value); }, "aria-label": "Cari" })) : null,
+    return h("div", { className: "rk-filterbar", ref: ref, role: "group", "aria-label": T("Filter") },
+      p.search !== false ? h("label", { className: "rk-search" }, h(Icon, { name: "search" }), h("input", { placeholder: p.searchPlaceholder || T("Cari…"), value: p.query, onChange: function (e) { if (p.onQuery) p.onQuery(e.target.value); }, "aria-label": T("Cari") })) : null,
       (p.filters || []).map(function (f) {
         var sel = val[f.key] || [], on = open === f.key, first = sel.length ? (f.options.filter(function (o) { return o.value === sel[0]; })[0] || {}).label : null;
         var opts = f.options.filter(function (o) { return !q || String(o.label).toLowerCase().indexOf(q.toLowerCase()) >= 0; });
@@ -1539,7 +1540,7 @@
             sel.length ? h("div", { className: "rk-pop-foot" }, h("button", { type: "button", className: "rk-opt", onClick: function () { var nv = Object.assign({}, val); nv[f.key] = []; set(nv); } }, "Hapus pilihan " + f.label.toLowerCase())) : null) : null);
       }),
       p.more || null,
-      any ? h(Button, { variant: "quiet", onClick: function () { set({}); } }, "Hapus filter") : null,
+      any ? h(Button, { variant: "quiet", onClick: function () { set({}); } }, T("Hapus filter")) : null,
       h("span", { className: "rk-sp" }),
       p.extra || null);
   }
@@ -1547,9 +1548,9 @@
   /* ---- Filter builder: field / operator / value rows; shows the CEL the engine will run */
   var OPS = {
     select: [["is", "adalah"], ["is_not", "bukan"]], link: [["is", "adalah"], ["is_not", "bukan"]],
-    data: [["contains", "mengandung"], ["is", "sama dengan"], ["empty", "kosong"]], text: [["contains", "mengandung"], ["empty", "kosong"]],
-    currency: [["gt", "lebih dari"], ["lt", "kurang dari"], ["eq", "sama dengan"]], int: [["gt", "lebih dari"], ["lt", "kurang dari"], ["eq", "sama dengan"]],
-    date: [["before", "sebelum"], ["after", "sesudah"], ["last", "dalam N hari terakhir"]], check: [["true", "ya"], ["false", "tidak"]]
+    data: [["contains", T("mengandung")], ["is", T("sama dengan")], ["empty", T("kosong")]], text: [["contains", T("mengandung")], ["empty", T("kosong")]],
+    currency: [["gt", T("lebih dari")], ["lt", T("kurang dari")], ["eq", T("sama dengan")]], int: [["gt", T("lebih dari")], ["lt", T("kurang dari")], ["eq", T("sama dengan")]],
+    date: [["before", T("sebelum")], ["after", T("sesudah")], ["last", T("dalam N hari terakhir")]], check: [["true", T("ya")], ["false", T("tidak")]]
   };
   function ruleCel(r, fd) {
     if (!fd) return "";
@@ -1578,31 +1579,31 @@
     }
     var cel = filterCel(spec, fields);
     return h("div", { className: "rk-fb" },
-      h("div", { className: "rk-fb-match" }, "Tampilkan data yang cocok dengan",
-        h("select", { className: "rk-fb-sel", value: spec.match, "aria-label": "Cocok dengan", onChange: function (e) { set(Object.assign({}, spec, { match: e.target.value })); } },
-          h("option", { value: "all" }, "semua"), h("option", { value: "any" }, "salah satu")), "aturan berikut"),
+      h("div", { className: "rk-fb-match" }, T("Tampilkan data yang cocok dengan"),
+        h("select", { className: "rk-fb-sel", value: spec.match, "aria-label": T("Cocok dengan"), onChange: function (e) { set(Object.assign({}, spec, { match: e.target.value })); } },
+          h("option", { value: "all" }, "semua"), h("option", { value: "any" }, T("salah satu"))), T("aturan berikut")),
       spec.rules.map(function (r, i) {
         var fd = fields.filter(function (f) { return f.name === r.field; })[0] || {}, ops = OPS[fd.type] || OPS.data, noVal = ["empty", "true", "false"].indexOf(r.op) >= 0;
         return h("div", { key: i, className: "rk-fb-row" },
-          h("span", { className: "rk-fb-join" }, i === 0 ? "Jika" : spec.match === "any" ? "atau" : "dan"),
+          h("span", { className: "rk-fb-join" }, i === 0 ? T("Jika") : spec.match === "any" ? "atau" : "dan"),
           h("select", { className: "rk-fb-sel", value: r.field, "aria-label": "Kolom aturan " + (i + 1), onChange: function (e) { upd(i, "field", e.target.value); } }, fields.map(function (f) { return h("option", { key: f.name, value: f.name }, f.label); })),
           h("select", { className: "rk-fb-sel", value: r.op, "aria-label": "Operator aturan " + (i + 1), onChange: function (e) { upd(i, "op", e.target.value); } }, ops.map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); })),
           noVal ? h("span", { className: "rk-fb-val" }) : fd.options ? h("select", { className: "rk-fb-sel rk-fb-val", value: r.value, "aria-label": "Nilai aturan " + (i + 1), onChange: function (e) { upd(i, "value", e.target.value); } },
-            h("option", { value: "" }, "Pilih…"), fd.options.map(function (o) { return h("option", { key: o.value, value: o.value }, o.label); }))
-            : h("input", { className: "rk-fb-sel rk-fb-val", type: fd.type === "date" && r.op !== "last" ? "date" : fd.type === "currency" || fd.type === "int" || r.op === "last" ? "number" : "text", value: r.value, placeholder: r.op === "last" ? "7" : "Nilai", "aria-label": "Nilai aturan " + (i + 1), onChange: function (e) { upd(i, "value", e.target.value); } }),
+            h("option", { value: "" }, T("Pilih…")), fd.options.map(function (o) { return h("option", { key: o.value, value: o.value }, o.label); }))
+            : h("input", { className: "rk-fb-sel rk-fb-val", type: fd.type === "date" && r.op !== "last" ? "date" : fd.type === "currency" || fd.type === "int" || r.op === "last" ? "number" : "text", value: r.value, placeholder: r.op === "last" ? "7" : T("Nilai"), "aria-label": "Nilai aturan " + (i + 1), onChange: function (e) { upd(i, "value", e.target.value); } }),
           h(IconButton, { icon: "delete", label: "Hapus aturan " + (i + 1), onClick: function () { set(Object.assign({}, spec, { rules: spec.rules.filter(function (_, j) { return j !== i; }) })); } }));
       }),
       h("div", { className: "rk-fb-foot" },
-        h(Button, { variant: "quiet", icon: "add", disabled: !fields.length, onClick: function () { var f = fields[0]; if (!f) return; set(Object.assign({}, spec, { rules: spec.rules.concat([{ field: f.name, op: (OPS[f.type] || OPS.data)[0][0], value: "" }]) })); } }, "Tambah aturan"),
+        h(Button, { variant: "quiet", icon: "add", disabled: !fields.length, onClick: function () { var f = fields[0]; if (!f) return; set(Object.assign({}, spec, { rules: spec.rules.concat([{ field: f.name, op: (OPS[f.type] || OPS.data)[0][0], value: "" }]) })); } }, T("Tambah aturan")),
         h("span", { className: "rk-sp" }), p.footer || null),
-      p.showCel !== false && cel ? h("div", { className: "rk-fb-cel" }, h("span", null, "Ekspresi CEL"), h("code", null, cel)) : null);
+      p.showCel !== false && cel ? h("div", { className: "rk-fb-cel" }, h("span", null, T("Ekspresi CEL")), h("code", null, cel)) : null);
   }
 
   /* ---- Settings (control panel): settings nav + sections of label / control rows */
   function SettingsLayout(p) {
     return h("div", { className: "rk-settings" },
-      h("nav", { className: "rk-settings-nav", "aria-label": "Pengaturan" },
-        h("h2", null, p.navTitle || "Pengaturan"),
+      h("nav", { className: "rk-settings-nav", "aria-label": T("Pengaturan") },
+        h("h2", null, p.navTitle || T("Pengaturan")),
         (p.nav || []).map(function (g) {
           return h("div", { key: g.label, className: "rk-navgroup" }, h("p", null, g.label), g.items.map(function (it) {
             return h("a", { key: it.id, href: "#", className: "rk-navlink", "aria-current": it.id === p.current ? "page" : undefined, onClick: function (e) { e.preventDefault(); if (p.onNavigate) p.onNavigate(it.id); } }, h(Icon, { name: it.icon }), it.label);
@@ -1867,7 +1868,7 @@
           return h("tr", { key: r.id || i, onClick: function () { if (p.onOpen) p.onOpen(r); } }, p.columns.map(function (c) {
             var v = r[c.key]; return h("td", { key: c.key, className: c.numeric || c.rupiah ? "rk-num" : undefined }, c.render ? c.render(v, r) : c.rupiah ? h(Amount, { value: v || 0 }) : v);
           }));
-        })))) : h("div", { className: "rk-chart-empty" }, p.emptyText || "Tidak ada data"));
+        })))) : h("div", { className: "rk-chart-empty" }, p.emptyText || T("Tidak ada data")));
   }
   function DashGrid(p) {
     return h("div", { className: "rk-dash" }, React.Children.map(p.children, function (c) {
@@ -1880,7 +1881,7 @@
   /* Enter and Esc belong to the IME while it composes (Japanese, Chinese, Korean input; keyCode 229 on older Safari). */
   function composing(e) { return !!((e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229); }
   /* The shortcut as the person types it: ⌘J on a Mac, Ctrl J elsewhere (the same platform test as the app's handler). */
-  var ASK_KEY = /Mac|iPhone|iPad|iPod/.test((window.navigator && window.navigator.platform) || "") ? "⌘J" : "Ctrl J";
+  var ASK_KEY = /Mac|iPhone|iPad|iPod/.test((window.navigator && window.navigator.platform) || "") ? "⌘J" : T("Ctrl J");
   function AskBar(p) {
     var ref = useRef(null);
     useEffect(function () { if (p.open && ref.current) ref.current.focus(); }, [p.open]);
@@ -1905,24 +1906,24 @@
     }, [inFull]);
     if (!p.open) return null;
     var canSend = !p.busy && !!(p.value || "").trim();
-    return h("div", { className: "rk-askbar", role: "dialog", "aria-label": "Tanya Zafdoz",
+    return h("div", { className: "rk-askbar", role: "dialog", "aria-label": T("Tanya Zafdoz"),
       onKeyDown: function (e) { if (composing(e)) return; if (e.key === "Escape" && p.onClose) { e.preventDefault(); p.onClose(); } } },
       p.context ? h("div", { className: "rk-askbar-ctx" }, h("span", { className: "rk-askbar-chip" }, h(Icon, { name: "dashboard" }),
         h("span", { className: "l" }, "Halaman ini · " + p.context.label),
-        h("button", { type: "button", "aria-label": "Hapus konteks " + p.context.label, title: "Hapus konteks", onClick: p.onRemoveContext }, h(Icon, { name: "close" })))) : null,
-      h("textarea", { ref: ref, className: "rk-askbar-input", rows: 1, value: p.value || "", placeholder: "Tanya Zafdoz…", "aria-label": "Tanya Zafdoz",
+        h("button", { type: "button", "aria-label": "Hapus konteks " + p.context.label, title: T("Hapus konteks"), onClick: p.onRemoveContext }, h(Icon, { name: "close" })))) : null,
+      h("textarea", { ref: ref, className: "rk-askbar-input", rows: 1, value: p.value || "", placeholder: T("Tanya Zafdoz…"), "aria-label": T("Tanya Zafdoz"),
         onChange: function (e) { if (p.onChange) p.onChange(e.target.value); },
         onKeyDown: function (e) { if (composing(e)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (canSend && p.onSend) p.onSend(); } } }),
       h("div", { className: "rk-askbar-foot" },
-        h("button", { type: "button", className: "rk-askbar-chat", onClick: p.onOpenChat }, "Buka chat", h(Kbd, null, ASK_KEY)),
+        h("button", { type: "button", className: "rk-askbar-chat", onClick: p.onOpenChat }, T("Buka chat"), h(Kbd, null, ASK_KEY)),
         h("span", { className: "rk-sp" }),
-        h(Button, { variant: "primary", disabled: !canSend, loading: p.busy, onClick: function () { if (canSend && p.onSend) p.onSend(); } }, "Kirim", h(Kbd, null, "↵"))));
+        h(Button, { variant: "primary", disabled: !canSend, loading: p.busy, onClick: function () { if (canSend && p.onSend) p.onSend(); } }, T("Kirim"), h(Kbd, null, "↵"))));
   }
   /* ---- Zafdoz chat, rangka.pen "Zafdoz Chat · Komponen bersama" (the same set as the Juragan studio). */
-  var RISK = { low: ["ok", "Risiko rendah"], medium: ["warn", "Risiko sedang"], high: ["bad", "Risiko tinggi"] };
+  var RISK = { low: ["ok", T("Risiko rendah")], medium: ["warn", T("Risiko sedang")], high: ["bad", T("Risiko tinggi")] };
   /* Chat / Kartu usulan: icon, title, id, risk; a check strip; the actions. Zafdoz never applies a change by itself. */
   function ChangesetCard(p) {
-    var cs = p.cs, r = RISK[cs.risk] || ["default", "Risiko belum diketahui"];
+    var cs = p.cs, r = RISK[cs.risk] || ["default", T("Risiko belum diketahui")];
     var applied = cs.status === "applied"; // config.ai.auto_apply: low_risk applied it; nothing left to preview or approve
     return h("div", { className: "rk-chat-cs", "data-risk": r[0], "data-status": cs.status || undefined },
       h("div", { className: "rk-chat-cs-head" },
@@ -1930,12 +1931,12 @@
         h("span", { className: "rk-chat-cs-tx" }, h("b", null, cs.title), cs.id ? h("small", null, cs.id) : null),
         h("span", { className: "rk-chat-risk" }, r[1])),
       h("div", { className: "rk-chat-cs-checks" },
-        applied ? h("span", { className: "ok" }, h(Icon, { name: "check" }), "Diterapkan otomatis karena risikonya rendah")
-          : h("span", null, h(Icon, { name: "user" }), "Butuh persetujuan pemilik")),
-      applied ? h("small", { className: "rk-chat-cs-note" }, "Orang yang berwenang bisa mengurungkannya.")
+        applied ? h("span", { className: "ok" }, h(Icon, { name: "check" }), T("Diterapkan otomatis karena risikonya rendah"))
+          : h("span", null, h(Icon, { name: "user" }), T("Butuh persetujuan pemilik"))),
+      applied ? h("small", { className: "rk-chat-cs-note" }, T("Orang yang berwenang bisa mengurungkannya."))
         : h("div", { className: "acts" },
-          h(Button, { variant: "primary", size: "sm", icon: "eye", onClick: function () { if (p.onPreview) p.onPreview(cs.id); } }, "Lihat pratinjau"),
-          h(Button, { size: "sm", onClick: function () { if (p.onOpenUbah) p.onOpenUbah(cs.id); } }, "Buka di Ubah")));
+          h(Button, { variant: "primary", size: "sm", icon: "eye", onClick: function () { if (p.onPreview) p.onPreview(cs.id); } }, T("Lihat pratinjau")),
+          h(Button, { size: "sm", onClick: function () { if (p.onOpenUbah) p.onOpenUbah(cs.id); } }, T("Buka di Ubah"))));
   }
   /* "14 dtk", "2 mnt 5 dtk" */
   function chatDuration(ms) {
@@ -1978,7 +1979,7 @@
      Collapsible (an answer longer than `collapse` lines). Any text a link may not open stays text. */
   var MD_CALLOUT = { NOTE: "info", INFO: "info", CATATAN: "info", TIP: "ok", SUCCESS: "ok", BERHASIL: "ok", IMPORTANT: "warn",
     WARNING: "warn", PERHATIAN: "warn", CAUTION: "bad", DANGER: "bad", GAGAL: "bad" };
-  var MD_CALLOUT_TITLE = { info: "Catatan", ok: "Berhasil", warn: "Perlu dicek", bad: "Gagal" };
+  var MD_CALLOUT_TITLE = { info: T("Catatan"), ok: T("Berhasil"), warn: T("Perlu dicek"), bad: T("Gagal") };
   var MD_LIST = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
   var MD_TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
   /** The address a Zafdoz link may open: http(s), mailto, or a path or anchor of this app; "" for anything else. */
@@ -2102,7 +2103,7 @@
         var href = mdSafeHref(m[2]), label = mdInline(m[1], kp + "a" + k + ".");
         if (href) {
           var ext = /^https?:/i.test(href);
-          out.push(h("a", { key: kp + "a" + (k++), className: "rk-md-a", href: href, target: ext ? "_blank" : undefined, rel: ext ? "noopener noreferrer" : undefined }, label));
+          out.push(h("a", { key: kp + "a" + (k++), className: "rk-md-a", href: href, target: ext ? "_blank" : undefined, rel: ext ? T("noopener noreferrer") : undefined }, label));
         } else {
           out.push(h(React.Fragment, { key: kp + "a" + (k++) }, label));
         }
@@ -2157,7 +2158,7 @@
       var win = typeof window !== "undefined" ? window : {};
       function ready() {
         var m = win.mermaid;
-        if (!m || !m.initialize) { reject(new Error("Mermaid tidak termuat")); return; }
+        if (!m || !m.initialize) { reject(new Error(T("Mermaid tidak termuat"))); return; }
         try {
           m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", htmlLabels: false, flowchart: { htmlLabels: false }, themeVariables: dgThemeVars(), secure: DG_SECURE });
         } catch (e) { reject(e); return; }
@@ -2167,7 +2168,7 @@
       var s = document.createElement("script");
       s.src = src; s.async = true;
       s.onload = ready;
-      s.onerror = function () { reject(new Error("Mermaid tidak termuat (koneksi?)")); };
+      s.onerror = function () { reject(new Error(T("Mermaid tidak termuat (koneksi?)"))); };
       document.head.appendChild(s);
     });
     dgP = p;
@@ -2217,18 +2218,18 @@
   }
   function dgErr(source) {
     return h("div", { className: "rk-diagram-err" },
-      h("div", { className: "rk-diagram-errhead", role: "alert" }, h(Icon, { name: "warning" }), h("b", null, "Diagram belum bisa ditampilkan")),
-      h("details", { className: "rk-diagram-src" }, h("summary", null, "Lihat sumber"), h("pre", { className: "rk-md-pre" }, h("code", null, source))));
+      h("div", { className: "rk-diagram-errhead", role: "alert" }, h(Icon, { name: "warning" }), h("b", null, T("Diagram belum bisa ditampilkan"))),
+      h("details", { className: "rk-diagram-src" }, h("summary", null, T("Lihat sumber")), h("pre", { className: "rk-md-pre" }, h("code", null, source))));
   }
   /** Chat / Format / Diagram: p.source (mermaid). p.pending = the fence is still streaming: skeleton only, never the source.
       p.onOpen: the host owns the viewer. Without it "Perbesar" opens a DiagramViewer here (title = title or alt). */
   function Diagram(p) {
     var s = useDiagramSvg(p.source, p.pending, false);
     var os = useState(false), viewing = os[0], setViewing = os[1], back = useRef(null);
-    var label = p.alt || p.title || "Diagram";
+    var label = p.alt || p.title || T("Diagram");
     var body;
     if (p.pending || s.status === "loading") {
-      body = h("div", { className: "rk-diagram-skel", role: "status", "aria-label": "Menyiapkan diagram" }, h(Spinner, null));
+      body = h("div", { className: "rk-diagram-skel", role: "status", "aria-label": T("Menyiapkan diagram") }, h(Spinner, null));
     } else if (s.status === "err") {
       body = dgErr(p.source);
     } else {
@@ -2247,8 +2248,8 @@
     return h("figure", { className: cx("rk-diagram", p.className), "data-state": p.pending ? "pending" : s.status },
       p.title ? h("figcaption", { className: "rk-diagram-title" }, p.title) : null,
       body,
-      !p.pending && s.status === "ok" ? h("div", { className: "rk-diagram-bar" }, h(IconButton, { icon: "zoom", label: "Perbesar", onClick: open })) : null,
-      !p.onOpen && viewing ? h(DiagramViewer, { open: true, source: p.source, title: p.title || p.alt || "Diagram", onClose: close }) : null);
+      !p.pending && s.status === "ok" ? h("div", { className: "rk-diagram-bar" }, h(IconButton, { icon: "zoom", label: T("Perbesar"), onClick: open })) : null,
+      !p.onOpen && viewing ? h(DiagramViewer, { open: true, source: p.source, title: p.title || p.alt || T("Diagram"), onClose: close }) : null);
   }
 
   /* ---- DiagramViewer: a zoom and pan popup (Figma Chat/DiagramViewer). Scale 0.25-4 as a CSS transform on the SVG wrapper. */
@@ -2357,19 +2358,19 @@
       else if (k === "ArrowUp") { e.preventDefault(); pan(0, 48); }
       else if (k === "ArrowDown") { e.preventDefault(); pan(0, -48); }
     }
-    var label = p.title || "Diagram", body;
-    if (s.status === "loading") body = h("div", { className: "rk-diagram-skel", role: "status", "aria-label": "Menyiapkan diagram" }, h(Spinner, null));
+    var label = p.title || T("Diagram"), body;
+    if (s.status === "loading") body = h("div", { className: "rk-diagram-skel", role: "status", "aria-label": T("Menyiapkan diagram") }, h(Spinner, null));
     else if (s.status === "err") body = dgErr(p.source);
     else body = h("div", { className: "rk-dv-stage", ref: stage, role: "img", "aria-label": label, style: { transform: "translate(" + view.x + "px, " + view.y + "px) scale(" + view.k + ")" }, dangerouslySetInnerHTML: { __html: s.svg } });
     var ok = s.status === "ok";
     return h(Dialog, { open: true, title: p.title, className: "rk-diagram-viewer", onClose: p.onClose, headerActions: p.actions || null,
       footer: [
-        h("div", { key: "z", className: "rk-dv-zoom", role: "group", "aria-label": "Zoom" },
-          h(IconButton, { icon: "minus", label: "Perkecil", disabled: !ok, onClick: function () { zoomAt(0.8); } }),
+        h("div", { key: "z", className: "rk-dv-zoom", role: "group", "aria-label": T("Zoom") },
+          h(IconButton, { icon: "minus", label: T("Perkecil"), disabled: !ok, onClick: function () { zoomAt(0.8); } }),
           h("output", { className: "rk-dv-pct", "aria-live": "off" }, Math.round(view.k * 100) + "%"),
-          h(IconButton, { icon: "plus", label: "Perbesar", disabled: !ok, onClick: function () { zoomAt(1.25); } }),
-          h(Button, { variant: "quiet", disabled: !ok, onClick: fit }, "Pas di layar")),
-        phone ? null : h("span", { key: "hint", className: "rk-dv-hint" }, "Seret untuk menggeser, Esc untuk menutup")] },
+          h(IconButton, { icon: "plus", label: T("Perbesar"), disabled: !ok, onClick: function () { zoomAt(1.25); } }),
+          h(Button, { variant: "quiet", disabled: !ok, onClick: fit }, T("Pas di layar"))),
+        phone ? null : h("span", { key: "hint", className: "rk-dv-hint" }, T("Seret untuk menggeser, Esc untuk menutup"))] },
       h("div", { className: "rk-dv-viewport", ref: vp, tabIndex: 0, "data-viewer": "1", onKeyDown: key, onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up }, body));
   }
   /* ---- flowToMermaid: an offer option's flow (contract 0049 §1) as Mermaid text. Labels are escaped in one pass with
@@ -2382,8 +2383,8 @@
     var out = ["flowchart " + (dir === "TD" ? "TD" : "LR")];
     flow.forEach(function (st, i) {
       var second = "";
-      if (st.state === "not_covered") second = "Belum tercakup";
-      else if (st.state === "later") second = "Menyusul";
+      if (st.state === "not_covered") second = T("Belum tercakup");
+      else if (st.state === "later") second = T("Menyusul");
       else {
         var ps = Array.isArray(st.pieces) ? st.pieces : [];
         second = ps.slice(0, 2).join(", ") + (ps.length > 2 ? " +" + (ps.length - 2) : "");
@@ -2397,8 +2398,8 @@
 
   /* ---- OfferCompare: the option row of Zafdoz's offer card (contract 0049 §4, Figma Agent chat › Chat/OfferCompare).
      Side by side from 720 px of card width (container query), a scroll-snap carousel below that. */
-  var OFFER_PATH = { custom: "Sesuai alurmu", modules: "Modul + konektor", bundle: "Paket" };
-  var OFFER_LISTS = [["records", "Yang dicatat"], ["screens", "Layar kerja"], ["raka_does", "Yang Zafdoz bantu"], ["needs_approval", "Butuh persetujuanmu"], ["adds", "Ikut terpasang"]];
+  var OFFER_PATH = { custom: T("Sesuai alurmu"), modules: T("Modul + konektor"), bundle: T("Paket") };
+  var OFFER_LISTS = [["records", T("Yang dicatat")], ["screens", T("Layar kerja")], ["raka_does", T("Yang Zafdoz bantu")], ["needs_approval", T("Butuh persetujuanmu")], ["adds", T("Ikut terpasang")]];
   function offerText(x) { return x && typeof x === "object" ? String(x.text || "") : String(x == null ? "" : x); }
   function offerJoin(xs) {
     var t = xs.map(offerText).filter(Boolean);
@@ -2446,18 +2447,18 @@
       var rec = o.id === offer.recommended, flow = Array.isArray(o.flow) ? o.flow : [];
       var lists = OFFER_LISTS.filter(function (l) { return Array.isArray(o[l[0]]) && o[l[0]].length; });
       var gaps = Array.isArray(o.not_covered) ? o.not_covered : [], later = Array.isArray(o.later) ? o.later : [];
-      return h("section", { key: o.id, className: cx("rk-offer-opt", rec && "is-rec"), "data-option": o.id, "aria-label": (OFFER_PATH[o.path] || o.path || "Pilihan") + (rec ? ", disarankan" : "") },
+      return h("section", { key: o.id, className: cx("rk-offer-opt", rec && "is-rec"), "data-option": o.id, "aria-label": (OFFER_PATH[o.path] || o.path || T("Pilihan")) + (rec ? T(", disarankan") : "") },
         h("div", { className: "rk-offer-opthead" },
           h("span", { className: "rk-offer-path" }, OFFER_PATH[o.path] || o.path || ""),
-          rec ? h("span", { className: "rk-pill rk-offer-rec" }, h(Icon, { name: "star" }), "Disarankan") : null),
+          rec ? h("span", { className: "rk-pill rk-offer-rec" }, h(Icon, { name: "star" }), T("Disarankan")) : null),
         h("h3", { className: "rk-offer-title", title: o.title }, o.title),
         flow.length ? h("div", { className: "rk-offer-flow", "data-flow-dir": dir },
-          h(Diagram, { source: flowToMermaid(flow, dir), title: "Alur kerja", alt: offerFlowAlt(flow), onOpen: function (e) { open(o.id, e); } })) : null,
-        gaps.length ? h("p", { className: "rk-offer-gap is-gap" }, h(Icon, { name: "warning" }), h("span", null, h("b", null, "Belum tercakup:"), " " + offerJoin(gaps))) : null,
-        later.length ? h("p", { className: "rk-offer-gap is-later" }, h(Icon, { name: "time" }), h("span", null, h("b", null, "Menyusul:"), " " + offerJoin(later))) : null,
+          h(Diagram, { source: flowToMermaid(flow, dir), title: T("Alur kerja"), alt: offerFlowAlt(flow), onOpen: function (e) { open(o.id, e); } })) : null,
+        gaps.length ? h("p", { className: "rk-offer-gap is-gap" }, h(Icon, { name: "warning" }), h("span", null, h("b", null, T("Belum tercakup:")), " " + offerJoin(gaps))) : null,
+        later.length ? h("p", { className: "rk-offer-gap is-later" }, h(Icon, { name: "time" }), h("span", null, h("b", null, T("Menyusul:")), " " + offerJoin(later))) : null,
         lists.length ? h("div", { className: "rk-offer-lists" },
           lists.slice(0, 2).map(function (l) { return offerList(o, l[0], l[1]); }),
-          lists.length > 2 ? h("details", { className: "rk-offer-more" }, h("summary", null, h(Icon, { name: "down" }), "Lihat rincian"),
+          lists.length > 2 ? h("details", { className: "rk-offer-more" }, h("summary", null, h(Icon, { name: "down" }), T("Lihat rincian")),
             h("div", { className: "rk-offer-lists" }, lists.slice(2).map(function (l) { return offerList(o, l[0], l[1]); }))) : null) : null,
         closed ? null : h("div", { className: "rk-offer-acts" }, p.renderActions ? p.renderActions(o, rec) : null));
     });
@@ -2465,10 +2466,10 @@
     opts.forEach(function (o) { if (o.id === viewing) vo = o; });
     return h("div", { ref: root, className: cx("rk-offer", single && "is-single", closed && "is-closed", p.className), "data-card": "offer", "data-offer": offer.id, "data-count": opts.length },
       h("div", { className: "rk-offer-head" },
-        h(Icon, { name: "spark" }), h("span", { className: "rk-offer-name" }, "Tawaran Zafdoz"), h("span", { className: "rk-offer-sub" }, "belum dibangun"),
+        h(Icon, { name: "spark" }), h("span", { className: "rk-offer-name" }, T("Tawaran Zafdoz")), h("span", { className: "rk-offer-sub" }, T("belum dibangun")),
         h("span", { className: "rk-offer-end" },
           closed ? h(Lozenge, null, p.closedLabel) : null)),
-      h("div", { className: "rk-offer-row", role: "group", "aria-label": "Pilihan tawaran" }, sections),
+      h("div", { className: "rk-offer-row", role: "group", "aria-label": T("Pilihan tawaran") }, sections),
       !closed && p.footer ? h("div", { className: "rk-offer-foot" }, p.footer) : null,
       vo ? h(DiagramViewer, { open: true, source: flowToMermaid(vo.flow, "LR"), title: vo.title, onClose: close,
         actions: closed ? null : (p.renderActions ? p.renderActions(vo, vo.id === offer.recommended) : null) }) : null);
@@ -2480,8 +2481,8 @@
       var c = window.navigator && window.navigator.clipboard;
       if (c && c.writeText) c.writeText(String(p.text || "")).then(function () { set(true); }, function () {});
     }
-    return h("button", { type: "button", className: "rk-md-copy", "aria-label": done ? "Tersalin" : "Salin kode", onClick: copy },
-      h(Icon, { name: done ? "check" : "copy" }), done ? "Tersalin" : "Salin");
+    return h("button", { type: "button", className: "rk-md-copy", "aria-label": done ? T("Tersalin") : T("Salin kode"), onClick: copy },
+      h(Icon, { name: done ? "check" : "copy" }), done ? T("Tersalin") : T("Salin"));
   }
   function mdBlock(b, key, streaming) {
     switch (b.t) {
@@ -2509,7 +2510,7 @@
           var vals = b.rows.map(function (r) { return (r[c] || "").replace(/\*\*/g, "").trim(); }).filter(Boolean);
           return c > 0 && vals.length > 0 && vals.every(function (v) { return MD_NUM.test(v); });
         });
-        return h("div", { key: key, className: "rk-md-table-wrap", tabIndex: 0, role: "region", "aria-label": "Tabel" },
+        return h("div", { key: key, className: "rk-md-table-wrap", tabIndex: 0, role: "region", "aria-label": T("Tabel") },
           h("table", { className: "rk-md-table" },
             h("thead", null, h("tr", null, b.head.map(function (c, j) { return h("th", { key: j, className: right[j] ? "num" : undefined, style: b.align[j] === "center" ? { textAlign: "center" } : undefined }, mdInline(c, key + "h" + j)); }))),
             h("tbody", null, b.rows.map(function (r, ri) {
@@ -2555,7 +2556,7 @@
         return folded && j === cut ? h("div", { key: "fade", className: "rk-md-fade", "aria-hidden": "true" }, el) : el;
       }),
       cut < blocks.length ? h("button", { type: "button", className: "rk-md-more", "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } },
-        h(Icon, { name: open ? "fold" : "unfold" }), open ? "Ringkas" : "Tampilkan semua · " + (hidden + mdLines(blocks[cut])) + " baris lagi") : null);
+        h(Icon, { name: open ? "fold" : "unfold" }), open ? T("Ringkas") : "Tampilkan semua · " + (hidden + mdLines(blocks[cut])) + " baris lagi") : null);
   }
   function CopyReply(p) {
     var st = useState(false), done = st[0], set = st[1];
@@ -2564,8 +2565,8 @@
       var c = window.navigator && window.navigator.clipboard;
       if (c && c.writeText) c.writeText(String(p.text || "")).then(function () { set(true); }, function () {});
     }
-    return h("button", { type: "button", className: "rk-chat-actbtn", "data-copied": done ? "true" : undefined, "aria-label": done ? "Tersalin" : "Salin sebagai teks",
-      title: done ? "Tersalin" : "Salin sebagai teks", onClick: copy }, h(Icon, { name: done ? "check" : "copy" }));
+    return h("button", { type: "button", className: "rk-chat-actbtn", "data-copied": done ? "true" : undefined, "aria-label": done ? T("Tersalin") : T("Salin sebagai teks"),
+      title: done ? T("Tersalin") : T("Salin sebagai teks"), onClick: copy }, h(Icon, { name: done ? "check" : "copy" }));
   }
   function ChatTurnView(q) {
     var t = q.turn, p = q.p;
@@ -2574,7 +2575,7 @@
     var mood = rakaTurnState(t, running);
     return h("div", { className: "rk-chat-raka", "data-last": q.last ? "" : undefined }, h("span", { className: "rk-chat-av" }, h(Raka, { size: 22, title: "", state: mood })),
       h("div", { className: "body" },
-        h("div", { className: "rk-chat-who" }, h("b", null, "Zafdoz")),
+        h("div", { className: "rk-chat-who" }, h("b", null, T("Zafdoz"))),
         h(ChatSteps, { activity: t.activity, running: running && !t.text, start: q.start }),
         t.text ? h(RichText, { className: "rk-chat-text", text: t.text, streaming: running, collapse: 24 }) : null,
         (t.changesets || []).map(function (cs) {
@@ -2595,7 +2596,7 @@
   function conversationTitle(turns) {
     var first = (turns || []).filter(function (t) { return t.role === "user"; })[0];
     var s = first ? String(first.text || "").replace(/\s+/g, " ").trim() : "";
-    if (!s) return "Zafdoz";
+    if (!s) return T("Zafdoz");
     if (s.length <= 60) return s;
     var cut = s.slice(0, 60), sp = cut.lastIndexOf(" ");
     return (sp > 0 ? cut.slice(0, sp).trim() : cut) + "…";
@@ -2664,41 +2665,41 @@
       if (!(e.buttons & 1) || typeof window === "undefined") return;
       resize(clampDockWidth(window.innerWidth - e.clientX, window.innerWidth));
     }
-    var grip = dock ? h("div", { className: "rk-chat-grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Ubah lebar panel Zafdoz",
+    var grip = dock ? h("div", { className: "rk-chat-grip", role: "separator", "aria-orientation": "vertical", "aria-label": T("Ubah lebar panel Zafdoz"),
       "aria-valuenow": width, "aria-valuemin": 360, "aria-valuemax": 640, tabIndex: 0,
       onKeyDown: onGripKey, onPointerDown: onGripDown, onPointerMove: onGripMove }) : null;
     var body = [
       h("div", { key: "head", className: "rk-chat-head" },
         h("span", { className: "rk-chat-av rk-chat-av-lg" }, h(Raka, Object.assign({ size: 28, title: "", state: p.busy && last && last.role !== "user" ? rakaTurnState(last, true) : p.busy ? "mikir" : last && last.role !== "user" ? rakaTurnState(last, false) : "netral" }, finish))),
-        h("span", { className: "rk-chat-title" }, h("b", null, full ? conversationTitle(turns) : "Zafdoz")),
-        h(IconButton, { icon: "edit", label: "Percakapan baru", onClick: p.onNew }),
-        dock && p.onExpand ? h(IconButton, { icon: "open", label: "Perbesar", onClick: p.onExpand }) : null,
-        full && p.onCollapse ? h(IconButton, { icon: "collapse", label: "Kecilkan", onClick: p.onCollapse }) : null,
-        h(IconButton, { icon: "close", label: "Tutup", onClick: p.onClose })),
+        h("span", { className: "rk-chat-title" }, h("b", null, full ? conversationTitle(turns) : T("Zafdoz"))),
+        h(IconButton, { icon: "edit", label: T("Percakapan baru"), onClick: p.onNew }),
+        dock && p.onExpand ? h(IconButton, { icon: "open", label: T("Perbesar"), onClick: p.onExpand }) : null,
+        full && p.onCollapse ? h(IconButton, { icon: "collapse", label: T("Kecilkan"), onClick: p.onCollapse }) : null,
+        h(IconButton, { icon: "close", label: T("Tutup"), onClick: p.onClose })),
       h("div", { key: "log", className: "rk-chat-log", ref: log, role: "log", "aria-live": "polite" },
         turns.length ? turns.map(function (t, i) {
           var isLast = i === turns.length - 1;
           return h(ChatTurnView, { key: i, turn: t, p: p, last: isLast, running: isLast && p.busy, start: started.current });
         }) : h("div", { className: "rk-chat-empty" }, h(Raka, { size: 40, title: "", interactive: true }),
-          h("b", null, "Tanya Zafdoz"),
+          h("b", null, T("Tanya Zafdoz")),
           h("span", null, "Tanya apa saja tentang data bisnismu. Zafdoz bisa menyusun usulan perubahan; kamu yang menyetujuinya.")),
         waiting ? h("div", { className: "rk-chat-raka" }, h("span", { className: "rk-chat-av" }, h(Raka, { size: 22, title: "", state: "mikir" })),
-          h("div", { className: "body" }, h("div", { className: "rk-chat-who" }, h("b", null, "Zafdoz")),
+          h("div", { className: "body" }, h("div", { className: "rk-chat-who" }, h("b", null, T("Zafdoz"))),
             h("div", { className: "rk-chat-steps", "data-running": "true" }, h("span", { className: "rk-chat-sum", role: "status" },
-              h("span", { className: "i", "aria-hidden": "true" }, h("span", { className: "rk-chat-spin" })), h("span", { className: "l" }, "Zafdoz sedang berpikir…"))))) : null),
+              h("span", { className: "i", "aria-hidden": "true" }, h("span", { className: "rk-chat-spin" })), h("span", { className: "l" }, T("Zafdoz sedang berpikir…")))))) : null),
       h("div", { key: "foot", className: "rk-chat-foot" },
         h("div", { className: "rk-chat-comp", onClick: function (e) { if (e.target === e.currentTarget && ta.current) ta.current.focus(); } },
-          h("textarea", { ref: ta, rows: 1, value: text, placeholder: p.busy ? "Zafdoz sedang bekerja. Kamu tetap bisa mengetik." : "Tanya atau minta Zafdoz…", "aria-label": "Pesan untuk Zafdoz",
+          h("textarea", { ref: ta, rows: 1, value: text, placeholder: p.busy ? T("Zafdoz sedang bekerja. Kamu tetap bisa mengetik.") : T("Tanya atau minta Zafdoz…"), "aria-label": T("Pesan untuk Zafdoz"),
             onChange: function (e) { setText(e.target.value); },
             onKeyDown: function (e) { if (composing(e)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } } }),
           h("div", { className: "rk-chat-comp-row" },
-            p.context ? h("span", { className: "rk-chat-ctx", title: "Zafdoz melihat halaman ini" }, h(Icon, { name: "spark" }), h("span", null, p.context)) : null,
+            p.context ? h("span", { className: "rk-chat-ctx", title: T("Zafdoz melihat halaman ini") }, h(Icon, { name: "spark" }), h("span", null, p.context)) : null,
             h("span", { className: "rk-sp" }),
             h("button", { type: "button", className: cx("rk-send", p.busy && "busy"), disabled: !canSend, "aria-busy": p.busy ? "true" : undefined,
-              "aria-label": p.busy ? "Zafdoz sedang bekerja" : "Kirim", title: p.busy ? "Zafdoz sedang bekerja" : "Kirim", onClick: send },
+              "aria-label": p.busy ? T("Zafdoz sedang bekerja") : T("Kirim"), title: p.busy ? T("Zafdoz sedang bekerja") : T("Kirim"), onClick: send },
               p.busy ? h("span", { className: "rk-chat-spin" }) : h(Icon, { name: "send" })))))
     ];
-    return h("aside", { className: cx("rk-chat", mode === "float" && "rk-chat-float", dock && "rk-chat-dock", full && "rk-chat-full"), "aria-label": "Percakapan dengan Zafdoz",
+    return h("aside", { className: cx("rk-chat", mode === "float" && "rk-chat-float", dock && "rk-chat-dock", full && "rk-chat-full"), "aria-label": T("Percakapan dengan Zafdoz"),
       onKeyDown: function (e) {
         if (composing(e) || e.key !== "Escape") return;
         if (full && p.onCollapse) p.onCollapse(); else if (p.onClose) p.onClose();
@@ -2711,18 +2712,18 @@
   function RakaLauncher(p) {
     var open = !!p.open, tucked = !!p.tucked && !open, n = p.pending || 0;
     var finish = useRakaFinish(p.busy, p.failed);
-    var sub = n ? n + " usulan menunggu kamu" : tucked ? "Tampilkan lagi" : "Tanya soal data bisnismu";
+    var sub = n ? n + " usulan menunggu kamu" : tucked ? T("Tampilkan lagi") : T("Tanya soal data bisnismu");
     return h("div", { className: "rk-fab", "data-state": open ? "open" : tucked ? "tucked" : "rest" },
       h("button", { type: "button", className: "rk-fab-btn", "aria-expanded": open ? "true" : "false", "aria-haspopup": "dialog",
-        "aria-label": open ? "Tutup Zafdoz" : "Tanya Zafdoz" + (n ? ", " + sub : ""), title: open ? "Tutup Zafdoz (" + ASK_KEY + ")" : undefined, onClick: p.onToggle },
+        "aria-label": open ? T("Tutup Zafdoz") : "Tanya Zafdoz" + (n ? ", " + sub : ""), title: open ? "Tutup Zafdoz (" + ASK_KEY + ")" : undefined, onClick: p.onToggle },
         open ? h(Icon, { name: "down" }) : h(React.Fragment, null,
           h("span", { className: "rk-fab-tx", "aria-hidden": "true" },
-            h("span", { className: "t" }, h("b", null, "Tanya Zafdoz"), tucked ? null : h(Kbd, null, ASK_KEY)),
+            h("span", { className: "t" }, h("b", null, T("Tanya Zafdoz")), tucked ? null : h(Kbd, null, ASK_KEY)),
             h("small", { className: n ? "on" : undefined }, sub)),
           h("span", { className: "rk-fab-m", "aria-hidden": "true" }, h(Raka, { size: 52, title: "", state: p.state || (p.busy ? "muter" : "netral"), interactive: !tucked, playful: false, idle: !tucked,
             react: p.react || finish.react, reactKey: p.react ? p.reactKey : finish.reactKey })),
           n ? h("span", { className: "rk-fab-n", "aria-hidden": "true" }, tucked ? null : n > 9 ? "9+" : n) : null)),
-      !open && !tucked && p.onTuck ? h("button", { type: "button", className: "rk-fab-hide", "aria-label": "Sembunyikan Zafdoz ke tepi", title: "Sembunyikan ke tepi",
+      !open && !tucked && p.onTuck ? h("button", { type: "button", className: "rk-fab-hide", "aria-label": T("Sembunyikan Zafdoz ke tepi"), title: T("Sembunyikan ke tepi"),
         onClick: function () { p.onTuck(true); } }, h(Icon, { name: "right" })) : null);
   }
 

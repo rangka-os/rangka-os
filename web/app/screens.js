@@ -24,6 +24,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -52,7 +53,7 @@
     return writableBody(models, modelName, rec);
   }
 
-  var NEED_LABEL = { scan: "pemindai", photo: "kamera", location: "lokasi", signature: "tanda tangan", print: "cetak" };
+  var NEED_LABEL = { scan: "pemindai", photo: "kamera", location: "lokasi", signature: T("tanda tangan"), print: "cetak" };
   /** The needs this browser lacks, as words for the notice ("kamera, lokasi"); empty when all are there. */
   function screenNeeds(needs, nav) {
     nav = nav || {};
@@ -100,7 +101,7 @@
       var first = formRef.current.querySelector(".ap-work-fields input:not([type=hidden]), .ap-work-fields textarea");
       if (first && first.focus) first.focus();
     }, [round]);
-    if (!mm) return h(R.EmptyState, { title: "Layar ini belum bisa dipakai" }, "Kamu tidak punya akses ke data yang diisi layar ini.");
+    if (!mm) return h(R.EmptyState, { title: T("Layar ini belum bisa dipakai") }, T("Kamu tidak punya akses ke data yang diisi layar ini."));
 
     function change(name, v) {
       setRec(function (r) { var n = {}; Object.keys(r).forEach(function (k) { n[k] = r[k]; }); n[name] = v; return n; });
@@ -109,7 +110,7 @@
     function fail(e) {
       var body = (e && e.body) || {};
       var mapped = RA.mapServerErrors ? RA.mapServerErrors(mm, body.errors || (body.error && body.error.errors) || []) : { fields: {}, rest: [] };
-      if (!mapped.rest.length && !Object.keys(mapped.fields).length) mapped.rest.push((e && e.message) || "Tidak tersimpan. Coba lagi.");
+      if (!mapped.rest.length && !Object.keys(mapped.fields).length) mapped.rest.push((e && e.message) || T("Tidak tersimpan. Coba lagi."));
       setErrs(mapped);
     }
     var pendingRef = useRef(null); // the press that got no answer: pressing again resends the same keys
@@ -131,25 +132,25 @@
       RA.outbox.send(ctx.api, job, s.offline === "queue").then(function (res) {
         pendingRef.current = null;
         if (res.queued) {
-          ctx.toast("info", "Belum terkirim", "Tersimpan di perangkat ini dan dikirim otomatis saat koneksi kembali.");
-          setDone(function (d) { return [{ name: job.id, title: "Menunggu dikirim", queued: true }].concat(d).slice(0, 5); });
+          ctx.toast("info", T("Belum terkirim"), T("Tersimpan di perangkat ini dan dikirim otomatis saat koneksi kembali."));
+          setDone(function (d) { return [{ name: job.id, title: T("Menunggu dikirim"), queued: true }].concat(d).slice(0, 5); });
           return startAgain();
         }
         var r = res.record || {};
         var title = (ctx.eng && r.name ? ctx.eng.title(en.model, r) : "") || r.name;
-        if (res.approval) ctx.toast("info", "Menunggu persetujuan", title + " sudah disimpan dan menunggu persetujuan.");
-        else ctx.toast("ok", en.submit ? "Tersimpan dan diajukan" : "Tersimpan", title);
+        if (res.approval) ctx.toast("info", T("Menunggu persetujuan"), title + " sudah disimpan dan menunggu persetujuan.");
+        else ctx.toast("ok", en.submit ? T("Tersimpan dan diajukan") : T("Tersimpan"), title);
         if (en.again === false) { RA.navigate("#/r/" + encodeURIComponent(en.model) + "/" + encodeURIComponent(r.name)); return; }
         setDone(function (d) { return [{ name: r.name, title: title, waiting: !!res.approval }].concat(d).slice(0, 5); });
         return startAgain();
       }, function (e) {
         if (RA.outboxRetryable(e)) { // kept: the same press goes again with the same keys
-          setErrs({ fields: {}, rest: ["Belum terkirim (koneksi atau server). Tekan " + (en.submit ? "Simpan & ajukan" : "Simpan") + " lagi; data tidak akan tercatat dua kali."] });
+          setErrs({ fields: {}, rest: ["Belum terkirim (koneksi atau server). Tekan " + (en.submit ? T("Simpan & ajukan") : T("Simpan")) + " lagi; data tidak akan tercatat dua kali."] });
           return;
         }
         pendingRef.current = null;
         if (job.created) { // created but not submitted: say so, keep the draft reachable
-          ctx.toast("bad", "Tersimpan sebagai draf, belum diajukan", (e.message || "") + " · " + job.created);
+          ctx.toast("bad", T("Tersimpan sebagai draf, belum diajukan"), (e.message || "") + " · " + job.created);
           setDone(function (d) { return [{ name: job.created, title: job.created, draft: true }].concat(d).slice(0, 5); });
           setRec(fresh(p.set));
           setRound(function (x) { return x + 1; });
@@ -165,13 +166,13 @@
       })),
       errs.rest.length ? h("div", { className: "ap-work-err", role: "alert" }, errs.rest.join(" · ")) : null,
       h("div", { className: "ap-work-actions" },
-        h(R.Button, { type: "submit", variant: "primary", size: "lg", disabled: busy, loading: busy, onClick: save }, en.submit ? "Simpan & ajukan" : "Simpan")),
-      done.length ? h("section", { className: "ap-work-done", "aria-label": "Baru disimpan" },
-        h("h2", null, "Baru disimpan"),
+        h(R.Button, { type: "submit", variant: "primary", size: "lg", disabled: busy, loading: busy, onClick: save }, en.submit ? T("Simpan & ajukan") : T("Simpan"))),
+      done.length ? h("section", { className: "ap-work-done", "aria-label": T("Baru disimpan") },
+        h("h2", null, T("Baru disimpan")),
         h("ul", null, done.map(function (d) {
           return h("li", { key: d.name },
             d.queued ? h("span", null, d.title) : h("a", { href: "#/r/" + encodeURIComponent(en.model) + "/" + encodeURIComponent(d.name) }, d.title),
-            d.waiting ? h("span", { className: "ap-work-tag" }, "menunggu persetujuan") : d.draft ? h("span", { className: "ap-work-tag" }, "draf")
+            d.waiting ? h("span", { className: "ap-work-tag" }, T("menunggu persetujuan")) : d.draft ? h("span", { className: "ap-work-tag" }, "draf")
               : d.queued ? h("span", { className: "ap-work-tag" }, "antre") : null);
         }))) : null);
   }
@@ -204,11 +205,11 @@
     return h("div", { className: "ap-work-queue" },
       q.queued.length ? h("p", { className: "ap-work-note", role: "status" },
         h("b", null, q.queued.length + " antre"), " · belum terkirim, dikirim otomatis saat koneksi kembali. Jangan hapus data browser sampai 0 antre. ",
-        h("button", { type: "button", className: "ap-work-link", onClick: function () { q.flush(); } }, "Kirim sekarang")) : null,
+        h("button", { type: "button", className: "ap-work-link", onClick: function () { q.flush(); } }, T("Kirim sekarang"))) : null,
       q.failed.map(function (j) {
         return h("div", { key: j.id, className: "ap-work-err", role: "alert" },
           "Ditolak saat dikirim (" + hhmm(j.at) + "): " + (j.error || "") + " ",
-          h("button", { type: "button", className: "ap-work-link", onClick: function () { q.dismiss(j.id); } }, "Tutup"));
+          h("button", { type: "button", className: "ap-work-link", onClick: function () { q.dismiss(j.id); } }, T("Tutup")));
       }));
   }
 
@@ -236,9 +237,9 @@
       });
     }
     useEffect(function () { setData(null); setErr(null); load(); }, [name, qkey]);
-    if (err) return h("div", { className: "rk-shell-content ap-work" }, h(R.EmptyState, { title: err.status === 404 ? "Layar tidak ditemukan" : "Layar tidak bisa dibuka" },
-      err.status === 404 ? "Layar ini tidak ada atau bukan untuk peranmu." : err.status === 0 ? "Belum ada koneksi dan layar ini belum pernah dibuka di perangkat ini." : err.message));
-    if (!data) return h("div", { className: "rk-shell-content ap-work", "aria-busy": "true" }, h("p", { className: "ap-work-loading" }, "Memuat…"));
+    if (err) return h("div", { className: "rk-shell-content ap-work" }, h(R.EmptyState, { title: err.status === 404 ? T("Layar tidak ditemukan") : T("Layar tidak bisa dibuka") },
+      err.status === 404 ? T("Layar ini tidak ada atau bukan untuk peranmu.") : err.status === 0 ? T("Belum ada koneksi dan layar ini belum pernah dibuka di perangkat ini.") : err.message));
+    if (!data) return h("div", { className: "rk-shell-content ap-work", "aria-busy": "true" }, h("p", { className: "ap-work-loading" }, T("Memuat…")));
     var s = data.screen, Renderer = RA.workRenderers[s.type];
     var missing = screenNeeds(s.needs, global.navigator);
     return h("div", { className: "rk-shell-content ap-work ap-work-" + s.type + (s.device ? " ap-work-" + s.device : "") },
@@ -249,7 +250,7 @@
       h(QueueBar, { q: q }),
       missing.length ? h("p", { className: "ap-work-note" }, "Perangkat ini belum mendukung " + missing.join(", ") + ". Layar tetap bisa dipakai tanpa fitur itu.") : null,
       Renderer ? h(Renderer, { key: qkey, ctx: ctx, screen: s, set: data.set || {}, sets: data.sets || {}, query: query, reload: load })
-        : h(R.EmptyState, { title: "Jenis layar ini belum tersedia" }, "Layar " + (L(s.label) || s.name) + " memakai jenis \u201c" + s.type + "\u201d yang belum ada di versi aplikasi ini. Pakai menu Lainnya untuk membuka formulirnya."));
+        : h(R.EmptyState, { title: T("Jenis layar ini belum tersedia") }, "Layar " + (L(s.label) || s.name) + " memakai jenis \u201c" + s.type + "\u201d yang belum ada di versi aplikasi ini. Pakai menu Lainnya untuk membuka formulirnya."));
   }
   RA.WorkScreenView = WorkScreenView;
 })(window);

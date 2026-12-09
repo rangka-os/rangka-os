@@ -19,17 +19,18 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
   /* ================================================================ pure helpers */
 
   var SCHEMA = "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/theme.json\n";
-  var BUTTONS = [{ value: "ink", label: "Tinta" }, { value: "accent", label: "Warna utama" }];
-  var NEUTRALS = [{ value: "stone", label: "Hangat" }, { value: "slate", label: "Dingin" }, { value: "gray", label: "Abu" }];
-  var FONTS = [{ value: "system", label: "Bawaan sistem" }, { value: "inter", label: "Inter" }, { value: "plus-jakarta-sans", label: "Plus Jakarta Sans" },
-    { value: "nunito-sans", label: "Nunito Sans" }, { value: "ibm-plex-sans", label: "IBM Plex Sans" }];
-  var MODES = [{ value: "system", label: "Ikuti sistem" }, { value: "light", label: "Terang" }, { value: "dark", label: "Gelap" }];
+  var BUTTONS = [{ value: "ink", label: T("Tinta") }, { value: "accent", label: T("Warna utama") }];
+  var NEUTRALS = [{ value: "stone", label: T("Hangat") }, { value: "slate", label: T("Dingin") }, { value: "gray", label: T("Abu") }];
+  var FONTS = [{ value: "system", label: T("Bawaan sistem") }, { value: "inter", label: T("Inter") }, { value: "plus-jakarta-sans", label: T("Plus Jakarta Sans") },
+    { value: "nunito-sans", label: T("Nunito Sans") }, { value: "ibm-plex-sans", label: T("IBM Plex Sans") }];
+  var MODES = [{ value: "system", label: T("Ikuti sistem") }, { value: "light", label: T("Terang") }, { value: "dark", label: T("Gelap") }];
 
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v || ""); }
   function isHex(v) { return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v); }
@@ -139,12 +140,12 @@
   var React = global.React, h = React.createElement, R = global.Rangka;
   var useState = React.useState, useEffect = React.useEffect, useContext = React.useContext, useRef = React.useRef;
 
-  function errText(e) { return (e && (e.message || e.code)) || "Coba lagi sebentar lagi."; }
+  function errText(e) { return (e && (e.message || e.code)) || T("Coba lagi sebentar lagi."); }
 
   /** A gallery card: a miniature of the theme drawn from its swatches, name, and a state lozenge. */
   function ThemeCard(p) {
     var c = p.card, sw = (c.swatches && c.swatches[p.dark ? "dark" : "light"]) || {};
-    var lozenge = p.state === "used" ? h(R.Lozenge, { tone: "ok" }, "Dipakai") : p.state === "trying" ? h(R.Lozenge, { tone: "info" }, "Dicoba") : null;
+    var lozenge = p.state === "used" ? h(R.Lozenge, { tone: "ok" }, T("Dipakai")) : p.state === "trying" ? h(R.Lozenge, { tone: "info" }, T("Dicoba")) : null;
     return h("button", { type: "button", className: "ap-tp-card", "aria-pressed": p.selected ? "true" : "false", onClick: p.onClick },
       h("span", { className: "ap-tp-mini", style: { background: sw.app, borderColor: sw["line-strong"] }, "aria-hidden": "true" },
         h("span", { className: "ap-tp-mini-side", style: { background: sw.soft } },
@@ -163,11 +164,11 @@
     return h("button", { type: "button", className: "ap-tp-card", "aria-pressed": p.selected ? "true" : "false", onClick: p.onClick },
       h("span", { className: "ap-tp-mini", style: { alignItems: "center", justifyContent: "center", background: "var(--soft)", borderColor: "var(--line-strong)" }, "aria-hidden": "true" },
         h(R.Icon, { name: "store" })),
-      h("span", { className: "ap-tp-name" }, "Ikuti tema usaha"),
-      h("span", { className: "ap-tp-desc" }, "Sama dengan timmu"));
+      h("span", { className: "ap-tp-name" }, T("Ikuti tema usaha")),
+      h("span", { className: "ap-tp-desc" }, T("Sama dengan timmu")));
   }
 
-  var DESC = { standard: "Tinta dan Bata", laut: "Biru, dasar dingin", daun: "Hijau", senja: "Oranye", anggur: "Ungu, tombol tinta", arang: "Hitam putih" };
+  var DESC = { standard: T("Tinta dan Bata"), laut: T("Biru, dasar dingin"), daun: T("Hijau"), senja: T("Oranye"), anggur: T("Ungu, tombol tinta"), arang: T("Hitam putih") };
 
   RA.AppearancePage = function AppearancePage() {
     var ctx = useContext(RA.Ctx), meta = ctx.meta, api = ctx.api;
@@ -221,7 +222,7 @@
     /** The card's /themes/derive answer: asked once per card, then kept (a failed ask is asked again next time). */
     function deriveOf(card) {
       var key = card && card.name;
-      if (!key) return Promise.reject(new Error("no card"));
+      if (!key) return Promise.reject(new Error(T("no card")));
       if (!derived.current[key]) {
         derived.current[key] = api.themeDerive(RA.tampilan.deriveSpec(card)).then(function (d) {
           derived.current[key] = Promise.resolve(d);
@@ -271,7 +272,7 @@
           try { if (was.device) global.localStorage.setItem("rk.app.theme", was.device); else global.localStorage.removeItem("rk.app.theme"); } catch (x) { /* private window */ }
         }
         ctx.reloadMeta().then(null, function () {});
-        ctx.toast("bad", "Tampilan tidak bisa disimpan", errText(e));
+        ctx.toast("bad", T("Tampilan tidak bisa disimpan"), errText(e));
       });
     }
 
@@ -282,7 +283,7 @@
       deriveOf(card).then(function (d) {
         setTrying({ name: card.name, label: L(card.label) || card.name, overrides: d.overrides, checks: d.checks });
         RA.paintTheme(ctx.meta, { overrides: d.overrides });
-      }, function (e) { ctx.toast("bad", "Tema tidak bisa dicoba", errText(e)); });
+      }, function (e) { ctx.toast("bad", T("Tema tidak bisa dicoba"), errText(e)); });
     }
 
     function run(change, okTitle) {
@@ -291,18 +292,18 @@
         setBusy(false);
         if (r.cs && r.cs.status === "invalid") {
           var err = (r.cs.validation && r.cs.validation.errors && r.cs.validation.errors[0]) || {};
-          ctx.toast("bad", "Tema tidak bisa dipakai", err.message || "Periksa isian lalu coba lagi.");
+          ctx.toast("bad", T("Tema tidak bisa dipakai"), err.message || T("Periksa isian lalu coba lagi."));
           return false;
         }
         setTrying(null);
         derived.current = {}; // a saved theme file may have new colours
         setGalleryRev(function (x) { return x + 1; });
         return ctx.reloadMeta().then(function () {
-          if (r.applied) ctx.toast("ok", okTitle, "Berlaku untuk semua orang di usaha ini.");
-          else ctx.toast("info", "Usulan tema dibuat", "Menunggu persetujuan di Perubahan.");
+          if (r.applied) ctx.toast("ok", okTitle, T("Berlaku untuk semua orang di usaha ini."));
+          else ctx.toast("info", T("Usulan tema dibuat"), T("Menunggu persetujuan di Perubahan."));
           return true;
         });
-      }, function (e) { setBusy(false); ctx.toast("bad", "Tema tidak bisa dipakai", RA.ubahError ? RA.ubahError(e) : errText(e)); return false; });
+      }, function (e) { setBusy(false); ctx.toast("bad", T("Tema tidak bisa dipakai"), RA.ubahError ? RA.ubahError(e) : errText(e)); return false; });
     }
 
     // "Terapkan": the theme becomes the business theme on this page at once; the change set runs behind it. Single
@@ -335,14 +336,14 @@
       api.file("config.rk").then(function (f) {
         var cfg = (f && f.parsed) || {};
         if (cfg.theme === job.card.name) return { applied: true, same: true };
-        return api.runChange({ title: "Ganti tema usaha ke " + job.label, reason: "Pengaturan › Tampilan",
+        return api.runChange({ title: "Ganti tema usaha ke " + job.label, reason: T("Pengaturan › Tampilan"),
           ops: [{ op: "patch", path: "config.rk", patch: [{ op: Object.prototype.hasOwnProperty.call(cfg, "theme") ? "replace" : "add", path: "/theme", value: job.card.name }] }] },
           { canApprove: !!(meta.changesets && meta.changesets.approve) });
       }).then(function (r) {
         var bad = r.cs && r.cs.status === "invalid";
         if (bad) {
           var err = (r.cs.validation && r.cs.validation.errors && r.cs.validation.errors[0]) || {};
-          return { fail: err.message || "Periksa isian lalu coba lagi." };
+          return { fail: err.message || T("Periksa isian lalu coba lagi.") };
         }
         return { applied: !!r.applied };
       }, function (e) { return { fail: RA.ubahError ? RA.ubahError(e) : errText(e) }; }).then(function (res) {
@@ -360,8 +361,8 @@
           });
           setApplying(null);
           ctx.reloadMeta().then(null, function () {}).then(function () { setGalleryRev(function (x) { return x + 1; }); });
-          if (res.fail) ctx.toast("bad", "Tema tidak bisa dipakai", res.fail);
-          else ctx.toast("info", "Usulan tema dibuat", "Menunggu persetujuan di Perubahan.");
+          if (res.fail) ctx.toast("bad", T("Tema tidak bisa dipakai"), res.fail);
+          else ctx.toast("info", T("Usulan tema dibuat"), T("Menunggu persetujuan di Perubahan."));
           return;
         }
         ctx.reloadMeta(undefined, { stale: function () { return !!(q.running || q.next); } }).then(null, function () {}).then(function () {
@@ -369,7 +370,7 @@
             q.settled = revRef.current + 1; // the gallery read this reload (or a later one) names the new theme
             setGalleryRev(function (x) { return x + 1; }); // the gallery read while saving still names the old theme;
             // "applying" clears once that reload lands, so the badge never jumps back
-            ctx.toast("ok", title, "Berlaku untuk semua orang di usaha ini.");
+            ctx.toast("ok", title, T("Berlaku untuk semua orang di usaha ini."));
           }
         });
       });
@@ -395,77 +396,77 @@
       api.themeFromImage(file).then(function (r) {
         setLogo(r);
         if (r.suggested) edit({ accent: r.suggested });
-      }, function (err) { ctx.toast("bad", "Logo tidak bisa dibaca", errText(err)); });
+      }, function (err) { ctx.toast("bad", T("Logo tidak bisa dibaca"), errText(err)); });
     }
     function saveCustom() {
-      if (!isHex(ed.accent)) { ctx.toast("bad", "Warna belum benar", "Tulis warna seperti #7A4520."); return; }
+      if (!isHex(ed.accent)) { ctx.toast("bad", T("Warna belum benar"), "Tulis warna seperti #7A4520."); return; }
       var name = slug(ed.label);
       Promise.all([api.file("themes/" + name + ".rk"), api.file("config.rk")]).then(function (fs) {
-        var spec = Object.assign({}, ed, { label: ed.label || "Tema usaha" });
-        return run({ title: "Tema usaha: " + spec.label, reason: "Pengaturan › Tampilan › Buat tema sendiri",
+        var spec = Object.assign({}, ed, { label: ed.label || T("Tema usaha") });
+        return run({ title: "Tema usaha: " + spec.label, reason: T("Pengaturan › Tampilan › Buat tema sendiri"),
           ops: themeOps(name, spec, fs[0] ? (fs[0].parsed || {}) : null, (fs[1] && fs[1].parsed) || {}) }, "Tema " + spec.label + " dipakai");
-      }).then(function (ok) { if (ok) setOpen(false); }, function (e) { ctx.toast("bad", "Tema tidak bisa disimpan", errText(e)); });
+      }).then(function (ok) { if (ok) setOpen(false); }, function (e) { ctx.toast("bad", T("Tema tidak bisa disimpan"), errText(e)); });
     }
 
-    var mine = h(R.Card, { title: "Untukmu", extra: saving ? h("span", { className: "ap-tp-desc", role: "status" }, "Menyimpan…") : null },
+    var mine = h(R.Card, { title: T("Untukmu"), extra: saving ? h("span", { className: "ap-tp-desc", role: "status" }, T("Menyimpan…")) : null },
       h("div", { className: "ap-tp" },
-        h("div", null, h("p", { className: "ap-tp-label" }, "Mode"),
-          h(R.Segmented, { key: "m" + modeNow, label: "Mode", value: modeNow, options: MODES, onChange: function (v) {
+        h("div", null, h("p", { className: "ap-tp-label" }, T("Mode")),
+          h(R.Segmented, { key: "m" + modeNow, label: T("Mode"), value: modeNow, options: MODES, onChange: function (v) {
             try { global.localStorage.setItem("rk.app.theme", v); } catch (e) { /* private window */ }
             savePersonal({ mode: v });
           } })),
-        h("div", null, h("p", { className: "ap-tp-label" }, "Tema"),
+        h("div", null, h("p", { className: "ap-tp-label" }, T("Tema")),
           h("div", { className: "ap-tp-grid" },
             followCard({ selected: !personal.theme, onClick: function () { savePersonal({ theme: null }); } }),
             themes.map(function (c) {
-              return h(ThemeCard, { key: c.name, card: c, dark: dark, desc: DESC[c.name] || (c.custom ? "Tema usaha" : ""), selected: personal.theme === c.name,
+              return h(ThemeCard, { key: c.name, card: c, dark: dark, desc: DESC[c.name] || (c.custom ? T("Tema usaha") : ""), selected: personal.theme === c.name,
                 onClick: function () { savePersonal({ theme: c.name }); } });
             })),
-          h("p", { className: "ap-tp-desc" }, "Hanya kamu yang melihat pilihan ini. Timmu tetap melihat tema usaha."))));
+          h("p", { className: "ap-tp-desc" }, T("Hanya kamu yang melihat pilihan ini. Timmu tetap melihat tema usaha.")))));
 
-    var newTheme = data.allowed && data.allowed.custom === false ? null : h(R.Button, { key: "n", size: "sm", icon: "plus", onClick: openEditor }, "Buat tema sendiri");
-    var business = !owner ? null : h(R.Card, { title: "Tema usaha", extra: applying ? h("span", { className: "ap-tp-status" }, h("span", { className: "ap-tp-desc", role: "status" }, "Menyimpan…"), newTheme) : newTheme },
+    var newTheme = data.allowed && data.allowed.custom === false ? null : h(R.Button, { key: "n", size: "sm", icon: "plus", onClick: openEditor }, T("Buat tema sendiri"));
+    var business = !owner ? null : h(R.Card, { title: T("Tema usaha"), extra: applying ? h("span", { className: "ap-tp-status" }, h("span", { className: "ap-tp-desc", role: "status" }, T("Menyimpan…")), newTheme) : newTheme },
       h("div", { className: "ap-tp" },
         trying && !trying.custom ? h(R.Alert, { tone: "info", title: "Kamu sedang mencoba tema " + trying.label,
-          actions: [h(R.Button, { key: "b", size: "sm", onClick: stopTrying }, "Batal"), h(R.Button, { key: "a", size: "sm", variant: "primary", disabled: busy, onClick: applyTrying }, "Terapkan")] },
-          "Belum ada yang berubah untuk timmu. Halaman ini memakai tema itu sebagai pratinjau.") : null,
-        s.error ? h(R.Alert, { tone: "bad", title: "Tema tidak bisa dimuat" }, errText(s.error)) : null,
+          actions: [h(R.Button, { key: "b", size: "sm", onClick: stopTrying }, T("Batal")), h(R.Button, { key: "a", size: "sm", variant: "primary", disabled: busy, onClick: applyTrying }, T("Terapkan"))] },
+          T("Belum ada yang berubah untuk timmu. Halaman ini memakai tema itu sebagai pratinjau.")) : null,
+        s.error ? h(R.Alert, { tone: "bad", title: T("Tema tidak bisa dimuat") }, errText(s.error)) : null,
         h("div", { className: "ap-tp-grid" }, themes.map(function (c) {
           var cur = applying || data.current;
           var state = c.name === cur ? "used" : trying && trying.name === c.name ? "trying" : null;
-          return h(ThemeCard, { key: c.name, card: c, dark: dark, desc: DESC[c.name] || (c.custom ? "Buatan usaha ini" : ""), state: state,
+          return h(ThemeCard, { key: c.name, card: c, dark: dark, desc: DESC[c.name] || (c.custom ? T("Buatan usaha ini") : ""), state: state,
             selected: trying ? trying.name === c.name : c.name === cur, onClick: function () { tryCard(c); } });
         })),
-        data.allowed && data.allowed.custom === false ? h(R.Alert, { tone: "info", title: "Tema buatan sendiri mulai paket Zafdoz Pro" },
-          "Warna sendiri, warna dari logo, dan font tersedia di Zafdoz Pro. Tema bawaan di atas bisa dipakai di semua paket.") : null));
+        data.allowed && data.allowed.custom === false ? h(R.Alert, { tone: "info", title: T("Tema buatan sendiri mulai paket Zafdoz Pro") },
+          T("Warna sendiri, warna dari logo, dan font tersedia di Zafdoz Pro. Tema bawaan di atas bisa dipakai di semua paket.")) : null));
 
     var summary = trying && trying.custom ? checkSummary(trying.checks) : null;
-    var editor = !owner || !open ? null : h(R.Card, { title: "Buat tema sendiri", extra: h(R.Button, { size: "sm", onClick: function () { setOpen(false); stopTrying(); } }, "Tutup") },
+    var editor = !owner || !open ? null : h(R.Card, { title: T("Buat tema sendiri"), extra: h(R.Button, { size: "sm", onClick: function () { setOpen(false); stopTrying(); } }, T("Tutup")) },
       h("div", { className: "ap-tp" },
         h("div", { className: "ap-tp-row" },
-          h(R.Field, { label: "Nama tema", value: ed.label, placeholder: "Misalnya Kopi Senja", onChange: function (e) { setEd(Object.assign({}, ed, { label: e.target.value })); } }),
-          h("div", null, h("p", { className: "ap-tp-label" }, "Warna utama"),
+          h(R.Field, { label: T("Nama tema"), value: ed.label, placeholder: T("Misalnya Kopi Senja"), onChange: function (e) { setEd(Object.assign({}, ed, { label: e.target.value })); } }),
+          h("div", null, h("p", { className: "ap-tp-label" }, T("Warna utama")),
             h("div", { className: "ap-tp-colour" },
-              h("input", { type: "color", "aria-label": "Pilih warna utama", value: isHex(ed.accent) ? ed.accent : "#7a4520", onChange: function (e) { edit({ accent: e.target.value }); } }),
-              h(R.Field, { label: "Hex", value: ed.accent, onChange: function (e) { edit({ accent: e.target.value.trim() }); }, error: ed.accent && !isHex(ed.accent) ? "Tulis seperti #7A4520" : undefined })))),
-        h("div", null, h("p", { className: "ap-tp-label" }, "Dari logo usaha"),
+              h("input", { type: "color", "aria-label": T("Pilih warna utama"), value: isHex(ed.accent) ? ed.accent : "#7a4520", onChange: function (e) { edit({ accent: e.target.value }); } }),
+              h(R.Field, { label: T("Hex"), value: ed.accent, onChange: function (e) { edit({ accent: e.target.value.trim() }); }, error: ed.accent && !isHex(ed.accent) ? "Tulis seperti #7A4520" : undefined })))),
+        h("div", null, h("p", { className: "ap-tp-label" }, T("Dari logo usaha")),
           h("div", { className: "ap-tp-row" },
-            h("input", { type: "file", accept: "image/png,image/jpeg,image/gif", "aria-label": "Unggah logo", onChange: pickLogo }),
+            h("input", { type: "file", accept: "image/png,image/jpeg,image/gif", "aria-label": T("Unggah logo"), onChange: pickLogo }),
             logo && logo.colours ? h("div", { className: "ap-tp-chips" }, logo.colours.map(function (c) {
               return h("button", { key: c, type: "button", className: "ap-tp-chip", style: { background: c }, title: c, "aria-label": "Pakai " + c, "aria-pressed": ed.accent === c ? "true" : "false", onClick: function () { edit({ accent: c }); } });
             })) : null)),
         h("div", { className: "ap-tp-row" },
-          h("div", null, h("p", { className: "ap-tp-label" }, "Tombol utama"), h(R.Segmented, { label: "Tombol utama", value: ed.button, options: BUTTONS, onChange: function (v) { edit({ button: v }); } })),
-          h("div", null, h("p", { className: "ap-tp-label" }, "Warna dasar"), h(R.Segmented, { label: "Warna dasar", value: ed.neutral, options: NEUTRALS, onChange: function (v) { edit({ neutral: v }); } })),
-          h(R.NativeSelect, { label: "Huruf", value: ed.font, options: FONTS, onChange: function (e) { edit({ font: e.target.value }); } })),
-        summary ? h(R.Alert, { tone: summary.ok ? "ok" : "warn", title: summary.ok ? "Lolos cek kontras" : "Ada warna yang kurang terbaca" },
+          h("div", null, h("p", { className: "ap-tp-label" }, T("Tombol utama")), h(R.Segmented, { label: T("Tombol utama"), value: ed.button, options: BUTTONS, onChange: function (v) { edit({ button: v }); } })),
+          h("div", null, h("p", { className: "ap-tp-label" }, T("Warna dasar")), h(R.Segmented, { label: T("Warna dasar"), value: ed.neutral, options: NEUTRALS, onChange: function (v) { edit({ neutral: v }); } })),
+          h(R.NativeSelect, { label: T("Huruf"), value: ed.font, options: FONTS, onChange: function (e) { edit({ font: e.target.value }); } })),
+        summary ? h(R.Alert, { tone: summary.ok ? "ok" : "warn", title: summary.ok ? T("Lolos cek kontras") : T("Ada warna yang kurang terbaca") },
           summary.ok ? "Semua " + summary.total + " pasangan warna terbaca, terang dan gelap. Halaman ini sudah memakai tema ini sebagai pratinjau." : summary.failing.join(", ")) : null,
         h("div", { className: "ap-tp-row" },
-          h(R.Button, { variant: "primary", disabled: busy || !isHex(ed.accent), onClick: saveCustom }, busy ? "Menyimpan…" : "Simpan dan pakai"),
-          h("span", { className: "ap-tp-desc" }, "Warna status (berhasil, peringatan, bahaya) dan warna Zafdoz tidak ikut berubah."))));
+          h(R.Button, { variant: "primary", disabled: busy || !isHex(ed.accent), onClick: saveCustom }, busy ? T("Menyimpan…") : T("Simpan dan pakai")),
+          h("span", { className: "ap-tp-desc" }, T("Warna status (berhasil, peringatan, bahaya) dan warna Zafdoz tidak ikut berubah.")))));
 
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Tampilan", subTitle: owner ? "Tema usaha untuk semua orang, dan pilihanmu sendiri" : "Pilihan tampilanmu sendiri" }),
+      h(R.PageHeader, { title: T("Tampilan"), subTitle: owner ? T("Tema usaha untuk semua orang, dan pilihanmu sendiri") : T("Pilihan tampilanmu sendiri") }),
       h("div", { className: "rk-shell-content ap-tp" }, s.loading ? h(R.Skeleton, { lines: 4 }) : null, mine, business, editor));
   };
 })(typeof window !== "undefined" ? window : globalThis);

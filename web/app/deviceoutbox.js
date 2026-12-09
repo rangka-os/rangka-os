@@ -23,6 +23,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -68,7 +69,7 @@
         out.state = "sent"; out.ref = r.ref || out.ref || null; out.sent_at = now || new Date().toISOString();
         out.code = null; out.message = null;
       } else if (r.status === "rejected") {
-        out.state = "rejected"; out.code = r.code || "rejected"; out.message = r.message || "Ditolak server";
+        out.state = "rejected"; out.code = r.code || "rejected"; out.message = r.message || T("Ditolak server");
       }
       return out;
     });
@@ -118,7 +119,7 @@
       return Object.assign(out, { tone: "warn", text: "Offline" + (since ? " sejak " + since : "") + " · " + queued + " antre" });
     }
     if (queued) return Object.assign(out, { tone: "warn", text: "Online · " + queued + " antre" });
-    return Object.assign(out, { tone: "ok", text: "Online · semua terkirim" });
+    return Object.assign(out, { tone: "ok", text: T("Online · semua terkirim") });
   }
 
   function rupiah(n) {
@@ -126,21 +127,21 @@
     return (r < 0 ? "-Rp " : "Rp ") + s;
   }
 
-  var MODEL_WORDS = { pos_sale: "Struk", pos_shift: "Sesi", pos_shift_close: "Tutup sesi" };
+  var MODEL_WORDS = { pos_sale: T("Struk"), pos_shift: T("Sesi"), pos_shift_close: T("Tutup sesi") };
 
   /** What the queue panel says an event is: "Struk STRK-BTR-K1-2611-00042, Rp 45.000", "Cetak struk …". */
   function eventLabel(e) {
     if (e.label) return e.label;
     var p = e.payload || {};
     if (e.kind === "screen.write") {
-      var w = MODEL_WORDS[p.model] || p.model || "Data";
+      var w = MODEL_WORDS[p.model] || p.model || T("Data");
       if (p.op === "cancel") w = "Batal " + w.toLowerCase();
       var total = p.body && (p.body.grand_total != null ? p.body.grand_total : p.body.total);
       return w + (p.name ? " " + p.name : "") + (total != null ? ", " + rupiah(total) : "");
     }
     if (e.kind === "print.done") return "Cetak " + (p.name || p.job_id || "");
     if (e.kind === "print.failed") return "Gagal cetak " + (p.name || p.job_id || "");
-    if (e.kind === "device.read") return "Bacaan alat";
+    if (e.kind === "device.read") return T("Bacaan alat");
     return e.kind;
   }
 
@@ -297,7 +298,7 @@
         err.status = res.status === 200 ? 502 : res.status; err.code = body && body.error && body.error.code;
         throw err;
       });
-    }, function (e) { var err = new Error("Belum ada koneksi"); err.status = 0; err.code = "network"; err.cause = e; throw err; });
+    }, function (e) { var err = new Error(T("Belum ada koneksi")); err.status = 0; err.code = "network"; err.cause = e; throw err; });
   }
 
   /** Drops sent events older than a day. */
@@ -400,7 +401,7 @@
     enqueue: function (o) {
       if (KINDS.indexOf(o.kind) < 0) return Promise.reject(new Error("unknown event kind " + o.kind));
       return getMeta("device").then(function (dev) {
-        if (!dev || !dev.device_id) throw new Error("Perangkat ini belum dipasangkan");
+        if (!dev || !dev.device_id) throw new Error(T("Perangkat ini belum dipasangkan"));
         var ev = { key: o.key || newKey(), kind: o.kind, seq: 0, occurred_at: o.occurred_at || new Date().toISOString(),
           actor: o.actor == null ? null : String(o.actor), payload: o.payload || {}, device: dev.device_id, label: o.label || null, state: "queued" };
         return insert(ev);

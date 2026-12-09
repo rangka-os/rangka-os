@@ -19,6 +19,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -66,7 +67,7 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useRef = React.useRef;
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || String(v || ""); }
-  function msg(e) { return (e && e.message) || "Gagal. Coba lagi."; }
+  function msg(e) { return (e && e.message) || T("Gagal. Coba lagi."); }
   function fieldOf(m, n) { return ((m && m.fields) || []).filter(function (f) { return f.name === n; })[0] || null; }
 
   /** The parent document of a roll or handover: {doc, docs, pick(name), start(), reload(), err, busy}. */
@@ -110,15 +111,15 @@
       var fd = fieldOf(mm, f);
       return RA.fieldText && fd ? RA.fieldText(ctx, fd, r[f]) : String(r[f] || "");
     }
-    if (!w.docs) return h("p", { className: "ap-work-loading" }, "Memuat…");
+    if (!w.docs) return h("p", { className: "ap-work-loading" }, T("Memuat…"));
     return h("section", { className: "ap-doc-pick" },
       w.docs.length ? h("h2", { className: "ap-work-sub" }, "Pilih " + (L(mm.label) || d.model).toLowerCase()) : null,
       w.docs.length ? h("ul", { className: "ap-pick-list" }, w.docs.map(function (r) {
         return h("li", { key: r.name }, h("button", { type: "button", className: "ap-pick-item", onClick: function () { w.pick(r.name); } },
           h("b", null, d.title ? text(r, d.title) : r.name), d.subtitle ? h("span", null, text(r, d.subtitle)) : null));
-      })) : h(R.EmptyState, { title: p.emptyTitle || "Belum ada yang perlu diisi" }, d.create ? "Mulai baru untuk mengisinya." : "Belum ada data untuk hari ini."),
+      })) : h(R.EmptyState, { title: p.emptyTitle || T("Belum ada yang perlu diisi") }, d.create ? T("Mulai baru untuk mengisinya.") : T("Belum ada data untuk hari ini.")),
       w.err ? h("div", { className: "ap-work-err", role: "alert" }, w.err) : null,
-      d.create ? h("div", { className: "ap-work-actions" }, h(R.Button, { variant: w.docs.length ? "default" : "primary", size: "lg", loading: w.busy, disabled: w.busy, onClick: w.start }, "Mulai baru")) : null);
+      d.create ? h("div", { className: "ap-work-actions" }, h(R.Button, { variant: w.docs.length ? "default" : "primary", size: "lg", loading: w.busy, disabled: w.busy, onClick: w.start }, T("Mulai baru"))) : null);
   }
   RA.useWorkDoc = useWorkDoc;
   RA.WorkDocPicker = WorkDocPicker;
@@ -135,7 +136,7 @@
       return function () { global.clearTimeout(tm); };
     }, [q]);
     return h("div", { className: "ap-roll-search" },
-      h(R.Field, { id: "roll-search", label: p.label || "Cari", value: q, autoComplete: "off", onChange: function (e) { setQ(e.target.value); } }),
+      h(R.Field, { id: "roll-search", label: p.label || T("Cari"), value: q, autoComplete: "off", onChange: function (e) { setQ(e.target.value); } }),
       res.length ? h("ul", { className: "ap-pick-list" }, res.map(function (r) {
         return h("li", { key: r.name }, h("button", { type: "button", className: "ap-pick-item", onClick: function () { p.onPick(r.name); setQ(""); setRes([]); } },
           h("b", null, ctx.cache && ctx.cache.title ? ctx.cache.title(p.model, r.name) || r.name : r.name)));
@@ -187,13 +188,13 @@
       }
       change(r.rows);
       var t = ctx.cache && ctx.cache.title && linkF ? ctx.cache.title(linkF.to, name) || name : name;
-      ctx.toast("ok", r.added ? "Ditambahkan" : mark ? "Ditandai " + optLabel(dflt).toLowerCase() : "Ditambah satu", t + (how ? " · " + how : ""));
+      ctx.toast("ok", r.added ? T("Ditambahkan") : mark ? "Ditandai " + optLabel(dflt).toLowerCase() : T("Ditambah satu"), t + (how ? " · " + how : ""));
     }
     function onCode(code) {
       if (!linkF) return;
       findByCode(ctx, linkF.to, rl.scan.match, code).then(function (name) {
-        if (name) addLink(name, "pindai"); else ctx.toast("bad", "Kode tidak dikenal", code);
-      }, function (e) { ctx.toast("bad", "Gagal mencari kode", msg(e)); });
+        if (name) addLink(name, "pindai"); else ctx.toast("bad", T("Kode tidak dikenal"), code);
+      }, function (e) { ctx.toast("bad", T("Gagal mencari kode"), msg(e)); });
     }
 
     function save(andSubmit) {
@@ -206,12 +207,12 @@
       pending.current = { sig: sig, job: job };
       RA.outbox.send(ctx.api, job, s.offline === "queue").then(function (res) {
         pending.current = null; dirty.current = false;
-        if (res.queued) { ctx.toast("info", "Belum terkirim", "Tersimpan di perangkat ini dan dikirim saat koneksi kembali."); return w.close(); }
+        if (res.queued) { ctx.toast("info", T("Belum terkirim"), T("Tersimpan di perangkat ini dan dikirim saat koneksi kembali.")); return w.close(); }
         if (andSubmit) {
-          ctx.toast(res.approval ? "info" : "ok", res.approval ? "Menunggu persetujuan" : "Tersimpan dan diajukan", w.doc.name);
+          ctx.toast(res.approval ? "info" : "ok", res.approval ? T("Menunggu persetujuan") : T("Tersimpan dan diajukan"), w.doc.name);
           return w.close();
         }
-        ctx.toast("ok", "Tersimpan", "");
+        ctx.toast("ok", T("Tersimpan"), "");
         return w.pick(w.doc.name);
       }, function (e) {
         if (!RA.outboxRetryable(e)) pending.current = null;
@@ -222,7 +223,7 @@
     }
 
     if (!w.doc) return h(WorkDocPicker, { ctx: ctx, d: d, w: w });
-    if (!rows) return h("p", { className: "ap-work-loading" }, "Memuat…");
+    if (!rows) return h("p", { className: "ap-work-loading" }, T("Memuat…"));
     var counts = mark ? markCounts(rows, mark.field, values) : null;
     var title = d.title ? RA.fieldText(ctx, fieldOf(mm, d.title), w.doc[d.title]) : w.doc.name;
     var sub = d.subtitle ? RA.fieldText(ctx, fieldOf(mm, d.subtitle), w.doc[d.subtitle]) : null;
@@ -231,15 +232,15 @@
     return h("div", { className: "ap-roll" },
       h("div", { className: "ap-roll-doc" },
         h("div", null, h("b", null, title), sub ? h("span", null, sub) : null),
-        !(p.query && p.query.doc) && (w.docs || []).length !== 1 ? h(R.Button, { size: "sm", variant: "quiet", onClick: w.close }, "Ganti") : null),
+        !(p.query && p.query.doc) && (w.docs || []).length !== 1 ? h(R.Button, { size: "sm", variant: "quiet", onClick: w.close }, T("Ganti")) : null),
       counts ? h("p", { className: "ap-roll-counts", "aria-live": "polite" }, values.map(function (v) {
         return h("span", { key: v, className: "ap-roll-count" + (v !== dflt && counts[v] ? " is-x" : "") }, optLabel(v) + " ", h("b", null, counts[v]));
       })) : null,
       rl.add_by === "scan" || rl.add_by === "search" ? h("div", { className: "ap-roll-add" },
-        rl.add_by === "scan" && RA.Scanner ? h(R.Button, { onClick: function () { setScanning(true); } }, "Pindai kartu atau kode") : null,
-        linkF ? h(LinkSearch, { ctx: ctx, model: linkF.to, label: "Tambah dengan nama", onPick: function (n) { addLink(n, ""); } }) : null) : null,
-      scanning ? h(RA.Scanner, { title: "Pindai", keepOpen: true, onCode: onCode, onClose: function () { setScanning(false); } }) : null,
-      !rows.length ? h(R.EmptyState, { title: "Belum ada baris" }, rl.add_by === "scan" ? "Pindai kartu untuk menambah." : "Tambah baris lewat formulir.") :
+        rl.add_by === "scan" && RA.Scanner ? h(R.Button, { onClick: function () { setScanning(true); } }, T("Pindai kartu atau kode")) : null,
+        linkF ? h(LinkSearch, { ctx: ctx, model: linkF.to, label: T("Tambah dengan nama"), onPick: function (n) { addLink(n, ""); } }) : null) : null,
+      scanning ? h(RA.Scanner, { title: T("Pindai"), keepOpen: true, onCode: onCode, onClose: function () { setScanning(false); } }) : null,
+      !rows.length ? h(R.EmptyState, { title: T("Belum ada baris") }, rl.add_by === "scan" ? T("Pindai kartu untuk menambah.") : T("Tambah baris lewat formulir.")) :
         h("ol", { className: "ap-roll-rows" }, rows.map(function (r, i) {
           var v = mark ? r[mark.field] : null;
           return h("li", { key: (r.name || "n") + i, className: "ap-roll-row" + (mark && v !== dflt ? " is-x" : "") },
@@ -251,20 +252,20 @@
                 className: "ap-roll-mark" + (on ? " on" : "") + (on && x !== dflt ? " x" : ""), onClick: function () { change(setRow(rows, i, pt)); } }, optLabel(x));
             })) : null,
             rw.qty ? h("div", { className: "ap-roll-qty" },
-              h("button", { type: "button", "aria-label": "Kurangi", disabled: docDone, onClick: function () { var q = {}; q[rw.qty] = Math.max(0, (Number(r[rw.qty]) || 0) - 1); change(setRow(rows, i, q)); } }, "−"),
+              h("button", { type: "button", "aria-label": T("Kurangi"), disabled: docDone, onClick: function () { var q = {}; q[rw.qty] = Math.max(0, (Number(r[rw.qty]) || 0) - 1); change(setRow(rows, i, q)); } }, "−"),
               h("input", { type: "number", inputMode: "decimal", "aria-label": "Jumlah " + rowLabel(r), value: r[rw.qty] == null ? "" : r[rw.qty], disabled: docDone,
                 onChange: function (e) { var q = {}; q[rw.qty] = e.target.value === "" ? null : Number(e.target.value); change(setRow(rows, i, q)); } }),
-              h("button", { type: "button", "aria-label": "Tambah", disabled: docDone, onClick: function () { var q = {}; q[rw.qty] = (Number(r[rw.qty]) || 0) + 1; change(setRow(rows, i, q)); } }, "+")) : null,
+              h("button", { type: "button", "aria-label": T("Tambah"), disabled: docDone, onClick: function () { var q = {}; q[rw.qty] = (Number(r[rw.qty]) || 0) + 1; change(setRow(rows, i, q)); } }, "+")) : null,
             rw.note && !docDone ? (noteAt === i
               ? h("input", { className: "ap-roll-note", autoFocus: true, "aria-label": "Catatan " + rowLabel(r), value: r[rw.note] || "", onBlur: function () { setNoteAt(null); },
                 onChange: function (e) { var q = {}; q[rw.note] = e.target.value; change(setRow(rows, i, q)); } })
-              : h("button", { type: "button", className: "ap-work-link ap-roll-notebtn", onClick: function () { setNoteAt(i); } }, r[rw.note] ? "Ubah catatan" : "Catatan")) : null);
+              : h("button", { type: "button", className: "ap-work-link ap-roll-notebtn", onClick: function () { setNoteAt(i); } }, r[rw.note] ? T("Ubah catatan") : T("Catatan"))) : null);
         })),
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
-      docDone ? h("p", { className: "ap-work-note" }, "Sudah diajukan.") :
+      docDone ? h("p", { className: "ap-work-note" }, T("Sudah diajukan.")) :
         h("div", { className: "ap-work-actions ap-roll-actions" },
-          h(R.Button, { size: "lg", disabled: !!busy, loading: busy === "save", onClick: function () { save(false); } }, "Simpan"),
-          submit ? h(R.Button, { variant: "primary", size: "lg", disabled: !!busy || !rows.length, loading: busy === "submit", onClick: function () { save(true); } }, "Simpan & ajukan") : null));
+          h(R.Button, { size: "lg", disabled: !!busy, loading: busy === "save", onClick: function () { save(false); } }, T("Simpan")),
+          submit ? h(R.Button, { variant: "primary", size: "lg", disabled: !!busy || !rows.length, loading: busy === "submit", onClick: function () { save(true); } }, T("Simpan & ajukan")) : null));
   }
   RA.workRenderers = RA.workRenderers || {};
   RA.workRenderers.roll = RollScreen;

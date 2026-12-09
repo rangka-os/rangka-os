@@ -13,6 +13,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var React = global.React, R = global.Rangka;
@@ -32,8 +33,8 @@
    * The text built below from structure is only the fallback for an older kernel. */
   /* Built-in kernel actions with a fixed meaning (kernel-owned copy, not per app). */
   var DO_TEXT = {
-    "stock.post_moves": "stok bergerak sesuai dokumen", "stock.reverse_moves": "gerakan stoknya dibalik",
-    "procurement.receive": "barang bisa diterima dari dokumen ini"
+    "stock.post_moves": T("stok bergerak sesuai dokumen"), "stock.reverse_moves": T("gerakan stoknya dibalik"),
+    "procurement.receive": T("barang bisa diterima dari dokumen ini")
   };
   var STEP_DOC = { draft: 0, submitted: 1, cancelled: 2 };
 
@@ -45,19 +46,19 @@
   }
   function cronText(c) {
     var p = String(c || "").trim().split(/\s+/);
-    if (p.length !== 5) return "Terjadwal";
+    if (p.length !== 5) return T("Terjadwal");
     var mi = p[0], hr = p[1];
     if (/^\*\/\d+$/.test(mi) && hr === "*") return "Tiap " + mi.slice(2) + " menit";
-    if (/^\d+$/.test(mi) && hr === "*") return "Tiap jam";
+    if (/^\d+$/.test(mi) && hr === "*") return T("Tiap jam");
     if (/^\d+$/.test(mi) && /^\d+$/.test(hr)) {
       var t = ("0" + hr).slice(-2) + "." + ("0" + mi).slice(-2);
       if (p[4] !== "*") return "Tiap minggu jam " + t;
       if (p[2] !== "*") return "Tiap bulan tanggal " + p[2] + " jam " + t;
       return "Tiap hari jam " + t;
     }
-    return "Terjadwal";
+    return T("Terjadwal");
   }
-  var EVENT_VERB = { submitted: "diajukan", created: "baru tercatat", cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus", transitioned: "berpindah tahap" };
+  var EVENT_VERB = { submitted: "diajukan", created: T("baru tercatat"), cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus", transitioned: "berpindah tahap" };
   /** trigger detail → {model?, text} */
   function triggerInfo(meta, detail) {
     var d = String(detail || "").trim();
@@ -72,25 +73,25 @@
       }
       return { text: "Saat ada kabar baru dari " + uc(m[1]), short: "dari " + uc(m[1]) };
     }
-    return { text: "Saat ada kejadian", short: "otomatis" };
+    return { text: T("Saat ada kejadian"), short: "otomatis" };
   }
   /** action detail → owner phrase, or "" for plumbing (find, for_each, set, return) */
   function effectText(meta, n) {
     var d = String(n.detail || "");
     // the owner view cuts a plumbing step's detail, so its label (the author's verb) decides it is plumbing
     if (/^(find|find_all|for_each|set|return)(\s|$)/.test(d || L(n.label) || "")) return "";
-    if (/^delete\s/.test(d)) return "data terkait dihapus";
-    if (/^run_flow\s/.test(d)) return "alur lain ikut berjalan";
+    if (/^delete\s/.test(d)) return T("data terkait dihapus");
+    if (/^run_flow\s/.test(d)) return T("alur lain ikut berjalan");
     var m = d.match(/^(create|update|notify|find|find_all|for_each)\s+(\S+)/);
     if (!m) return DO_TEXT[d] || (n.label && L(n.label)) || "";
     if (m[1] === "create") {
-      if (/_guard$/.test(m[2])) return "dokumennya ditahan dengan alasan";
-      if (m[2] === "gl_entry") return "jurnal tercatat";
+      if (/_guard$/.test(m[2])) return T("dokumennya ditahan dengan alasan");
+      if (m[2] === "gl_entry") return T("jurnal tercatat");
       var lab = modelLabel(meta, m[2]);
-      return lab ? lc(lab) + " baru dibuat" : "data baru dibuat";
+      return lab ? lc(lab) + " baru dibuat" : T("data baru dibuat");
     }
     if (m[1] === "notify") return (roleLabel(meta, m[2]) || "tim") + " dikabari";
-    if (m[1] === "update") return "data terkait diperbarui";
+    if (m[1] === "update") return T("data terkait diperbarui");
     return "";
   }
 
@@ -112,8 +113,8 @@
     g.nodes.forEach(function (n) {
       var gr = byId[n.group]; if (!gr) return;
       gr.tech.push(n);
-      if (n.kind === "rule") { gr.rules.push({ text: L(n.label) || "Aturan", warn: n.editable && n.editable.level === "warn", cel: n.detail, src: n.id }); return; }
-      if (n.kind === "approval") { gr.approvals.push({ text: L(n.label) || "Perlu persetujuan" }); return; }
+      if (n.kind === "rule") { gr.rules.push({ text: L(n.label) || T("Aturan"), warn: n.editable && n.editable.level === "warn", cel: n.detail, src: n.id }); return; }
+      if (n.kind === "approval") { gr.approvals.push({ text: L(n.label) || T("Perlu persetujuan") }); return; }
       if (n.kind === "step") {
         var st = (n.id.split("#")[1] || "").replace(/^status\//, "");
         gr.steps.push({ key: st, text: L(n.label) || st }); return;
@@ -135,12 +136,12 @@
       if (!sentence) {
         var when = it.trigger ? it.trigger.text : "", eff = it.effects.join(", ");
         sentence = when && eff ? when + ", " + eff + (it.checks ? " (kalau syaratnya cocok)" : "") + "."
-          : eff ? uc(eff) + "." : (it.title || "Berjalan otomatis") + ".";
+          : eff ? uc(eff) + "." : (it.title || T("Berjalan otomatis")) + ".";
       }
-      var title = it.title || (it.trigger && it.trigger.text) || "Otomatis";
+      var title = it.title || (it.trigger && it.trigger.text) || T("Otomatis");
       if (/^Saat (diajukan|dibatalkan)$/.test(title)) title = "";
       var ptr = (it.key.split("#")[1] || "");
-      var edge = it.trigger ? it.trigger.short : /on_submit/.test(ptr) ? "saat diajukan" : /on_cancel/.test(ptr) ? "saat dibatalkan" : /actions/.test(ptr) ? "tombol" : "otomatis";
+      var edge = it.trigger ? it.trigger.short : /on_submit/.test(ptr) ? T("saat diajukan") : /on_cancel/.test(ptr) ? T("saat dibatalkan") : /actions/.test(ptr) ? "tombol" : "otomatis";
       var trig = it.nodes.filter(function (n) { return n.kind === "trigger"; })[0];
       var row = { fx: it.effects.slice(), raw: trig ? trig.detail : (it.key.split("#")[1] || ""), file: it.key.split("#")[0], key: it.key, edge: edge, title: title, text: sentence, authored: !!authored, when: it.trigger && !it.trigger.model ? it.trigger.text : "", nodes: it.nodes };
       // place by the trigger's model when that model has a stage; otherwise where the kernel grouped it
@@ -231,16 +232,16 @@
         h(R.Icon, { name: "right", className: "pv-pcard-go" })));
     }
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Proses bisnis" }),
+      h(R.PageHeader, { title: T("Proses bisnis") }),
       h("div", { className: "rk-shell-content pv" },
-        h("p", { className: "pv-lede" }, "Urutan kerja usahamu, dari menyiapkan data sampai selesai. Buka satu alur untuk melihat apa yang dikerjakan orang dan apa yang berjalan sendiri."),
-        s.error ? h(R.Alert, { tone: "bad", title: "Alur tidak bisa dimuat" }, s.error.message)
+        h("p", { className: "pv-lede" }, T("Urutan kerja usahamu, dari menyiapkan data sampai selesai. Buka satu alur untuk melihat apa yang dikerjakan orang dan apa yang berjalan sendiri.")),
+        s.error ? h(R.Alert, { tone: "bad", title: T("Alur tidak bisa dimuat") }, s.error.message)
           : s.loading ? h(R.Skeleton, { lines: 3 })
-          : !s.rows.length ? h(R.EmptyState, { title: "Belum ada alur yang bisa kamu lihat" })
+          : !s.rows.length ? h(R.EmptyState, { title: T("Belum ada alur yang bisa kamu lihat") })
           : h(React.Fragment, null,
             own.length ? h("ul", { className: "pv-plist" }, own.map(card)) : null,
             base.length ? h("section", { className: "pv-sec" },
-              h("h2", { className: "pv-h2" }, own.length ? "Susunan bawaan dari menu" : "Alur usahamu"),
+              h("h2", { className: "pv-h2" }, own.length ? T("Susunan bawaan dari menu") : T("Alur usahamu")),
               h("ul", { className: "pv-plist" }, base.map(card))) : null)));
   };
 
@@ -280,7 +281,7 @@
     var c = 0, x = 0; a.nodes.forEach(function (n) { if (n.kind === "condition") c++; else if (n.kind === "action") x++; });
     return [x ? x + " aksi" : "", c ? c + " syarat" : ""].filter(Boolean).join(" · ") || "1 aksi";
   }
-  var KIND_ID = { trigger: "Pemicu", condition: "Syarat", action: "Aksi", rule: "Aturan", approval: "Persetujuan", step: "Status" };
+  var KIND_ID = { trigger: T("Pemicu"), condition: T("Syarat"), action: "Aksi", rule: T("Aturan"), approval: T("Persetujuan"), step: "Status" };
   function Steps(p) {
     var list = p.nodes.filter(function (n) { return n.kind === "trigger"; }).concat(p.nodes.filter(function (n) { return n.kind !== "trigger"; }));
     return h("ol", { className: "pd-steps" }, list.map(function (n) {
@@ -304,7 +305,7 @@
   function MoreNode(p) {
     return h("button", { type: "button", className: "pd-node pd-more" + (p.lit ? " is-lit" : ""), "data-pd": p.id, onClick: p.onClick,
         onMouseEnter: p.onHot, onMouseLeave: p.onCool },
-      p.collapse ? "Ringkas lagi" : "+" + p.n + " lainnya", h(R.Icon, { name: p.collapse ? "fold" : "unfold", size: 14 }));
+      p.collapse ? T("Ringkas lagi") : "+" + p.n + " lainnya", h(R.Icon, { name: p.collapse ? "fold" : "unfold", size: 14 }));
   }
   function AutoNode(p) {
     var a = p.a;
@@ -324,27 +325,27 @@
     if (sel.gr) {
       var gr = sel.gr, x = live[gr.model] || { by: {} };
       body = h(React.Fragment, null,
-        h("p", { className: "pd-d-eyebrow" }, gr.flow ? "Langkah " + sel.n : "Data yang disiapkan"),
+        h("p", { className: "pd-d-eyebrow" }, gr.flow ? "Langkah " + sel.n : T("Data yang disiapkan")),
         h("h3", { className: "pd-d-title" }, gr.label),
         p.tech ? h("code", { className: "pd-code" }, gr.model) : null,
         x.count != null ? h("p", { className: "pd-d-sub" }, x.count ? x.count + " " + stageNoun(meta, gr) + " tercatat" : "Belum ada " + stageNoun(meta, gr)) : null,
-        gr.flow ? h("div", { className: "pd-d-block" }, h("h4", null, "Status dokumennya"),
+        gr.flow ? h("div", { className: "pd-d-block" }, h("h4", null, T("Status dokumennya")),
           h("ol", { className: "pv-track" }, gr.steps.map(function (s, i) {
             var c = STEP_DOC[s.key] != null ? x.by[STEP_DOC[s.key]] : null, side = s.key === "cancelled";
             return h(React.Fragment, { key: s.key },
               i && !side ? h("li", { className: "pv-track-arrow", "aria-hidden": true }, "→") : null,
               h("li", { className: "pv-track-step" + (side ? " is-side" : "") }, h("span", null, s.text), c != null ? h("b", null, c) : null));
           }))) : null,
-        gr.auto.length ? h("div", { className: "pd-d-block" }, h("h4", null, "Berjalan sendiri"),
+        gr.auto.length ? h("div", { className: "pd-d-block" }, h("h4", null, T("Berjalan sendiri")),
           h("ul", { className: "pd-d-list is-auto" }, gr.auto.map(function (a) {
             return h("li", { key: a.key }, h("span", { className: "pd-ic pd-ic-auto" }, h(R.Icon, { name: "spark", size: 14 })), h("span", null, a.title ? h("b", null, a.title + ". ") : null, a.text));
           }))) : null,
-        gr.rules.length ? h("div", { className: "pd-d-block" }, h("h4", null, "Yang dijaga saat menyimpan"),
+        gr.rules.length ? h("div", { className: "pd-d-block" }, h("h4", null, T("Yang dijaga saat menyimpan")),
           h("ul", { className: "pd-d-list" }, gr.rules.map(function (r, i) {
-            return h("li", { key: i }, h("span", { className: "pd-ic" }, h(R.Icon, { name: r.warn ? "info" : "shield", size: 14 })), h("span", { className: "pd-d-rule" }, r.text, r.warn ? h("em", { className: "pv-rule-tag" }, "hanya diingatkan") : null,
+            return h("li", { key: i }, h("span", { className: "pd-ic" }, h(R.Icon, { name: r.warn ? "info" : "shield", size: 14 })), h("span", { className: "pd-d-rule" }, r.text, r.warn ? h("em", { className: "pv-rule-tag" }, T("hanya diingatkan")) : null,
               p.tech && r.cel ? h("code", { className: "pd-cel" }, r.cel) : null));
           }))) : null,
-        gr.approvals.length ? h("div", { className: "pd-d-block" }, h("h4", null, "Perlu persetujuan"),
+        gr.approvals.length ? h("div", { className: "pd-d-block" }, h("h4", null, T("Perlu persetujuan")),
           h("ul", { className: "pd-d-list" }, gr.approvals.map(function (r, i) { return h("li", { key: i }, h("span", { className: "pd-ic" }, h(R.Icon, { name: "check", size: 14 })), h("span", null, r.text)); }))) : null,
         h("a", { className: "pd-d-open", href: "#/r/" + encodeURIComponent(gr.model) }, "Buka " + stageNoun(meta, gr), h(R.Icon, { name: "right", size: 14 })));
     } else {
@@ -354,10 +355,10 @@
         h("h3", { className: "pd-d-title" }, a.title || uc(a.edge)),
         h("p", { className: "pd-d-text" }, a.text),
         h("p", { className: "pd-d-sub" }, "Kapan: " + a.edge + "."),
-        p.tech ? h("div", { className: "pd-d-block" }, h("h4", null, "Langkah di berkas"), h(Steps, { nodes: a.nodes }), h("code", { className: "pd-file" }, a.file)) : null);
+        p.tech ? h("div", { className: "pd-d-block" }, h("h4", null, T("Langkah di berkas")), h(Steps, { nodes: a.nodes }), h("code", { className: "pd-file" }, a.file)) : null);
     }
-    return h("aside", { className: "pd-detail", role: "dialog", "aria-label": "Rincian" },
-      h("button", { type: "button", className: "pd-d-close", "aria-label": "Tutup", onClick: p.onClose }, h(R.Icon, { name: "close", size: 16 })),
+    return h("aside", { className: "pd-detail", role: "dialog", "aria-label": T("Rincian") },
+      h("button", { type: "button", className: "pd-d-close", "aria-label": T("Tutup"), onClick: p.onClose }, h(R.Icon, { name: "close", size: 16 })),
       body);
   }
 
@@ -605,41 +606,41 @@
     function extraCard() {
       return h("button", { type: "button", className: "pd-node pd-auto pd-extra-card" + (lit && lit._extra ? " is-lit" : ""), "data-pd": "_extra", onClick: function () { setFocus("_extra"); } },
         h("span", { className: "pd-ic pd-ic-auto pd-ic-stack" }, S.extra.length),
-        h("span", { className: "pd-node-body" }, h("span", { className: "pd-title" }, "Juga berjalan sendiri"),
+        h("span", { className: "pd-node-body" }, h("span", { className: "pd-title" }, T("Juga berjalan sendiri")),
           h("span", { className: "pd-text" }, S.extra.length + " hal yang tidak terikat satu langkah"),
-          h("span", { className: "pd-open-all" }, "Buka diagramnya")));
+          h("span", { className: "pd-open-all" }, T("Buka diagramnya"))));
     }
     var crumb = focus ? h("div", { className: "pd-crumb" },
-      h("button", { type: "button", onClick: function () { setFocus(null); } }, h(R.Icon, { name: "left", size: 14 }), "Gambaran besar"),
+      h("button", { type: "button", onClick: function () { setFocus(null); } }, h(R.Icon, { name: "left", size: 14 }), T("Gambaran besar")),
       h("span", { "aria-hidden": true }, "/"),
-      h("b", null, fg ? fg.label : "Juga berjalan sendiri")) : null;
+      h("b", null, fg ? fg.label : T("Juga berjalan sendiri"))) : null;
     var searchBox = h("div", { className: "pd-search" },
       h(R.Icon, { name: "search", size: 16 }),
-      h("input", { type: "search", value: q, placeholder: "Cari langkah atau yang berjalan sendiri", "aria-label": "Cari di diagram",
+      h("input", { type: "search", value: q, placeholder: T("Cari langkah atau yang berjalan sendiri"), "aria-label": T("Cari di diagram"),
         onChange: function (e) { setQ(e.target.value); jump.current = 0; setSel(null); },
         onKeyDown: function (e) {
           if (e.key === "Enter" && hits.length) { e.preventDefault(); jumpTo(hits[jump.current % hits.length]); jump.current++; }
           if (e.key === "Escape") setQ("");
         } }),
-      qn ? h("span", { className: "pd-search-n" }, hits.length ? hits.length + " cocok · Enter untuk lompat" : "tidak ada yang cocok") : null);
+      qn ? h("span", { className: "pd-search-n" }, hits.length ? hits.length + " cocok · Enter untuk lompat" : T("tidak ada yang cocok")) : null);
     var stage = h("div", { key: focus || "_all", className: "pd" + (focus ? " is-focus" : " is-overview") + (p.tech ? " is-tech" : "") + (narrow ? " is-narrow" : "") + (hot ? " is-hot" : "") + (lit ? " is-filter" : ""), ref: wrapRef },
         h("svg", { className: "pd-edges", width: E.w, height: E.h, "aria-hidden": true },
           h("defs", null, h("marker", { id: "pd-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, h("path", { d: "M0 1 L9 5 L0 9 z", className: "pd-arrow" }))),
           E.paths.map(function (pa) { return h("path", { key: pa.id, d: pa.d, className: "pd-edge pd-e-" + pa.kind + (linked(pa) ? (hot ? " is-on" : "") : " is-dim"), markerEnd: pa.kind === "spine" ? "url(#pd-arrow)" : null }); })),
         E.labels.map(function (l) { return h("span", { key: l.id, className: "pd-elabel pd-l-" + l.side + (linked(l) ? "" : " is-dim"), style: { left: l.x + "px", top: l.y + "px" } }, l.text); }),
         h("div", { className: "pd-cols", "aria-hidden": narrow },
-          h("span", null, "Data yang disiapkan"), h("span", null, "Jalannya usaha"), (!focus && !S.extra.length) ? h("span") : h("span", null, "Berjalan sendiri")),
+          h("span", null, T("Data yang disiapkan")), h("span", null, T("Jalannya usaha")), (!focus && !S.extra.length) ? h("span") : h("span", null, T("Berjalan sendiri"))),
         rows);
     return h("div", { className: "pd-shell" + (selId ? " has-detail" : "") },
       narrow ? h(React.Fragment, null, h("div", { className: "pd-top" }, crumb, searchBox), stage) : h("div", { className: "pd-vp" + (p.tech ? " is-tech" : ""), ref: vpRef },
         stage, h("div", { className: "pd-top" }, crumb, searchBox),
-        h("div", { className: "pd-tools", role: "toolbar", "aria-label": "Zoom" },
-          h("button", { type: "button", "aria-label": "Perkecil", onClick: function () { zoomBy(1 / 1.2); } }, h(R.Icon, { name: "minus", size: 16 })),
-          h("button", { type: "button", className: "pd-zoom", "aria-label": "Kembali ke 100%", onClick: function () { var vp = vpRef.current; zoomAt(1, vp.clientWidth / 2, vp.clientHeight / 2); } }, zoomPct + "%"),
-          h("button", { type: "button", "aria-label": "Perbesar", onClick: function () { zoomBy(1.2); } }, h(R.Icon, { name: "plus", size: 16 })),
+        h("div", { className: "pd-tools", role: "toolbar", "aria-label": T("Zoom") },
+          h("button", { type: "button", "aria-label": T("Perkecil"), onClick: function () { zoomBy(1 / 1.2); } }, h(R.Icon, { name: "minus", size: 16 })),
+          h("button", { type: "button", className: "pd-zoom", "aria-label": T("Kembali ke 100%"), onClick: function () { var vp = vpRef.current; zoomAt(1, vp.clientWidth / 2, vp.clientHeight / 2); } }, zoomPct + "%"),
+          h("button", { type: "button", "aria-label": T("Perbesar"), onClick: function () { zoomBy(1.2); } }, h(R.Icon, { name: "plus", size: 16 })),
           h("span", { className: "pd-tools-sep", "aria-hidden": true }),
-          h("button", { type: "button", className: "pd-fit", onClick: fit }, "Pas layar")),
-        h("p", { className: "pd-hint" }, "Seret untuk menggeser · Ctrl/⌘ + gulir untuk zoom")),
+          h("button", { type: "button", className: "pd-fit", onClick: fit }, T("Pas layar"))),
+        h("p", { className: "pd-hint" }, T("Seret untuk menggeser · Ctrl/⌘ + gulir untuk zoom"))),
       h(Detail, { tech: p.tech, sel: selId, meta: meta, live: live, onClose: function () { setSel(null); } }));
   }
 
@@ -658,16 +659,16 @@
     var models = S ? S.groups.map(function (x) { return x.model; }).filter(function (m, i, a) { return a.indexOf(m) === i; }) : [];
     var live = useLive(models);
     var title = (G.g && L(G.g.label)) || name;
-    var head = h(R.PageHeader, { title: title, breadcrumbs: [{ label: "Proses bisnis", onClick: function () { RA.navigate("#/proses"); } }], onBack: function () { RA.navigate("#/proses"); },
-      actions: h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setTech(!tech); } }, tech ? "Tampilan biasa" : "Tampilan teknis") });
+    var head = h(R.PageHeader, { title: title, breadcrumbs: [{ label: T("Proses bisnis"), onClick: function () { RA.navigate("#/proses"); } }], onBack: function () { RA.navigate("#/proses"); },
+      actions: h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setTech(!tech); } }, tech ? T("Tampilan biasa") : T("Tampilan teknis")) });
     var flowN = S ? S.groups.filter(function (x) { return x.flow; }).length : 0;
     var nAuto = S ? S.groups.reduce(function (a, x) { return a + x.auto.length; }, S.extra.length) : 0;
     return h(React.Fragment, null, head,
       h("div", { className: "rk-shell-content pv pv-wide" },
-        G.err ? h(R.Alert, { tone: "bad", title: "Alur tidak bisa dimuat" }, G.err.message)
+        G.err ? h(R.Alert, { tone: "bad", title: T("Alur tidak bisa dimuat") }, G.err.message)
           : !S ? h(R.Skeleton, { lines: 4 })
           : h(React.Fragment, null,
-            tech ? h("p", { className: "pv-lede pd-tech-lede" }, h("span", null, "Tampilan teknis untuk penulis: nama model, pemicu, syarat, dan aksi apa adanya."),
+            tech ? h("p", { className: "pv-lede pd-tech-lede" }, h("span", null, T("Tampilan teknis untuk penulis: nama model, pemicu, syarat, dan aksi apa adanya.")),
                 G.g.source && G.g.source.file ? h("code", { className: "pd-file" }, G.g.source.file) : null)
               : h("p", { className: "pv-lede" }, (flowN ? flowN + " langkah kerja dan " : "") + nAuto + " hal yang berjalan sendiri. Ketuk satu kotak untuk masuk ke diagram rincinya."),
             h(Diagram, { S: S, meta: meta, live: live, tech: tech }))));

@@ -22,6 +22,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -74,7 +75,7 @@
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useRef = React.useRef;
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || String(v || ""); }
   function hhmm(iso) { var d = new Date(iso); return isNaN(d) ? "" : ("0" + d.getHours()).slice(-2) + "." + ("0" + d.getMinutes()).slice(-2); }
-  function msg(e) { return (e && e.message) || "Gagal. Coba lagi."; }
+  function msg(e) { return (e && e.message) || T("Gagal. Coba lagi."); }
 
   function ClockScreen(p) {
     var ctx = p.ctx, s = p.screen, c = s.clock || {}, rec = c.record || {}, site = c.site || null, sh = c.shift || null, inS = c.in || {}, outS = c.out || {};
@@ -135,9 +136,9 @@
 
     function press() {
       if (busy) return;
-      if (side.photo && !photo) { setErr("Ambil foto dulu."); return; }
-      if (site && !open && !siteName) { setErr("Pilih lokasi kerja dulu."); return; }
-      if (needReason && !reason.trim()) { setErr(check.state === "outside" ? "Kamu di luar lokasi kerja: tulis alasannya." : "Lokasi belum didapat: tulis alasannya, atau coba ambil lokasi lagi."); return; }
+      if (side.photo && !photo) { setErr(T("Ambil foto dulu.")); return; }
+      if (site && !open && !siteName) { setErr(T("Pilih lokasi kerja dulu.")); return; }
+      if (needReason && !reason.trim()) { setErr(check.state === "outside" ? T("Kamu di luar lokasi kerja: tulis alasannya.") : T("Lokasi belum didapat: tulis alasannya, atau coba ambil lokasi lagi.")); return; }
       setBusy(true); setErr("");
       var kind = open ? "out" : "in", same = pending.current && pending.current.kind === kind;
       var now = same ? pending.current.now : new Date().toISOString(); // the first press's time, kept for a retry
@@ -181,7 +182,7 @@
         if (photo) global.URL.revokeObjectURL(photo.url);
         setPhoto(null); setReason("");
         setDone({ out: wasOpen, at: now, queued: !!r.queued, approval: r.approval });
-        ctx.toast(r.queued ? "info" : "ok", r.queued ? "Belum terkirim, menunggu koneksi" : wasOpen ? "Absen keluar tercatat" : "Absen masuk tercatat", hhmm(now));
+        ctx.toast(r.queued ? "info" : "ok", r.queued ? T("Belum terkirim, menunggu koneksi") : wasOpen ? T("Absen keluar tercatat") : T("Absen masuk tercatat"), hhmm(now));
         return load();
       }, function (e) {
         if (!RA.outboxRetryable(e)) pending.current = null;
@@ -189,12 +190,12 @@
       }).then(function () { setBusy(false); });
     }
 
-    if (!rows || !sites || !shifts) return h("p", { className: "ap-work-loading" }, "Memuat…");
+    if (!rows || !sites || !shifts) return h("p", { className: "ap-work-loading" }, T("Memuat…"));
     var siteTitle = function (x) { return x ? (site.title ? x[site.title] : x.name) : ""; };
     var tone = check.state === "inside" ? "ok" : check.state === "outside" ? "warn" : "muted";
     var where = check.state === "inside" ? "Di dalam lokasi · " + RA.metres(check.m) + " dari titik"
       : check.state === "outside" ? "Di luar lokasi · " + RA.metres(check.m) + " dari titik (batas " + check.radius + " m)"
-      : check.state === "unknown" ? (locating ? "Mencari lokasi…" : posErr || "Lokasi belum didapat") : "";
+      : check.state === "unknown" ? (locating ? T("Mencari lokasi…") : posErr || T("Lokasi belum didapat")) : "";
 
     var shiftNode = null;
     if (shift) {
@@ -203,21 +204,21 @@
       var note = st.state === "late" ? "Sudah lewat " + st.min + " menit dari jam mulai"
         : st.state === "early" ? "Masih " + st.min + " menit sebelum shift selesai"
         : st.state === "upcoming" ? "Mulai " + st.min + " menit lagi" : "";
-      shiftNode = h("section", { className: "ap-clock-shift t-" + (st.state === "late" || st.state === "early" ? "warn" : "muted"), "aria-label": "Shift hari ini" },
-        h("strong", null, (sh.title && shift[sh.title] ? "Shift " + shift[sh.title] : "Shift hari ini") + " " + hhmm(shift[sh.start]) + " sampai " + hhmm(shift[sh.end])),
+      shiftNode = h("section", { className: "ap-clock-shift t-" + (st.state === "late" || st.state === "early" ? "warn" : "muted"), "aria-label": T("Shift hari ini") },
+        h("strong", null, (sh.title && shift[sh.title] ? "Shift " + shift[sh.title] : T("Shift hari ini")) + " " + hhmm(shift[sh.start]) + " sampai " + hhmm(shift[sh.end])),
         shiftSite ? h("span", null, siteTitle(shiftSite)) : null,
         note ? h("span", null, note) : null);
     }
 
     return h("div", { className: "ap-clock" },
       h("section", { className: "ap-clock-now", "aria-live": "polite" },
-        h("span", { className: "ap-clock-state" }, open ? "Sedang bekerja" : "Belum absen masuk"),
+        h("span", { className: "ap-clock-state" }, open ? T("Sedang bekerja") : T("Belum absen masuk")),
         open ? h("p", { className: "ap-clock-since" }, "Masuk " + hhmm(open[inS.field]) + (site && siteRec ? " di " + siteTitle(siteRec) : "")) : null,
         done && !open && done.out ? h("p", { className: "ap-clock-since" }, "Keluar " + hhmm(done.at) + (done.approval ? " · menunggu persetujuan" : "")) : null),
       shiftNode,
       site && !open ? h("fieldset", { className: "ap-clock-sites" },
-        h("legend", null, "Lokasi kerja"),
-        !sites.length ? h("p", { className: "ap-muted" }, "Belum ada lokasi kerja untukmu. Hubungi atasanmu.") :
+        h("legend", null, T("Lokasi kerja")),
+        !sites.length ? h("p", { className: "ap-muted" }, T("Belum ada lokasi kerja untukmu. Hubungi atasanmu.")) :
           sites.map(function (x) {
             return h("label", { key: x.name, className: "ap-clock-site" + (siteName === x.name ? " on" : "") },
               h("input", { type: "radio", name: "site", value: x.name, checked: siteName === x.name, onChange: function () { setSiteName(x.name); } }),
@@ -225,15 +226,15 @@
           })) : null,
       side.location ? h("div", { className: "ap-clock-geo t-" + tone },
         h("span", null, where || (pos ? RA.geoText(pos) : "")),
-        h(R.Button, { size: "sm", variant: "quiet", disabled: locating, loading: locating, onClick: locate }, pos ? "Perbarui" : "Ambil lokasi")) : null,
+        h(R.Button, { size: "sm", variant: "quiet", disabled: locating, loading: locating, onClick: locate }, pos ? T("Perbarui") : T("Ambil lokasi"))) : null,
       side.photo ? h("div", { className: "ap-clock-photo" },
-        photo ? h("img", { src: photo.url, alt: "Foto absen" }) : null,
-        h(R.Button, { onClick: snap }, photo ? "Ambil ulang foto" : "Ambil foto")) : null,
-      needReason ? h(R.Textarea, { id: "clock-reason", label: "Alasan", rows: 2, value: reason, onChange: function (e) { setReason(e.target.value); },
-        hint: "Absen tetap tersimpan dan diperiksa atasan." }) : null,
+        photo ? h("img", { src: photo.url, alt: T("Foto absen") }) : null,
+        h(R.Button, { onClick: snap }, photo ? T("Ambil ulang foto") : T("Ambil foto"))) : null,
+      needReason ? h(R.Textarea, { id: "clock-reason", label: T("Alasan"), rows: 2, value: reason, onChange: function (e) { setReason(e.target.value); },
+        hint: T("Absen tetap tersimpan dan diperiksa atasan.") }) : null,
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
       h("div", { className: "ap-work-actions" },
-        h(R.Button, { variant: "primary", size: "lg", disabled: busy, loading: busy, onClick: press }, open ? "Absen keluar" : "Absen masuk")));
+        h(R.Button, { variant: "primary", size: "lg", disabled: busy, loading: busy, onClick: press }, open ? T("Absen keluar") : T("Absen masuk"))));
   }
   RA.workRenderers = RA.workRenderers || {};
   RA.workRenderers.clock = ClockScreen;

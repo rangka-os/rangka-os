@@ -24,6 +24,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -85,6 +86,7 @@
     return x && typeof x === "object" ? x.id || x.en || "" : x == null ? "" : String(x);
   }
   function dateText(iso) {
+    if (global.RangkaI18n && /^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return global.RangkaI18n.date(iso); // contract 0125 §6
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
     return m ? parseInt(m[3], 10) + " " + MONTHS[parseInt(m[2], 10) - 1] + " " + m[1] : String(iso);
   }
@@ -188,7 +190,7 @@
    *  form's word for that (a single model's record before its first save has its name but nothing stored, contracts
    *  0111 §2, 0112 §5); without it, a record with a name counts as saved. */
   function passwordHint(rec, saved) {
-    return (saved === undefined ? !!(rec && rec.name) : !!saved) ? "Kosongkan agar tidak berubah" : undefined;
+    return (saved === undefined ? !!(rec && rec.name) : !!saved) ? T("Kosongkan agar tidak berubah") : undefined;
   }
 
   RA.fieldIssues = fieldIssues;
@@ -248,6 +250,7 @@
     if (f.type === "richtext") return RA.htmlText ? RA.htmlText(v) : String(v).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
     if (f.type === "markdown") return RA.markdownPlain ? RA.markdownPlain(v) : String(v);
     if (f.type === "time") return RA.timeText ? RA.timeText(v) : String(v);
+    if (f.type === "datetime" && global.RangkaI18n) return global.RangkaI18n.dateTime(v); // the person's zone (contract 0125 §6)
     if (f.type in PLAIN_TYPES) return String(v);
     return null;
   }
@@ -282,9 +285,9 @@
   /** A value as text for read-only places (Descriptions, peek cards). Links become anchors to the record. */
   function fieldText(ctx, f, v) {
     if (!f) return v == null || v === "" ? "—" : String(v);
-    if (f.type === "check") return v ? "Ya" : "Tidak";
+    if (f.type === "check") return v ? T("Ya") : T("Tidak");
     // a password is never read back (contract 0111 §2): the form only says one is kept
-    if (f.type === "password") return h("span", { className: "ap-pw" }, h("span", { "aria-hidden": "true" }, "••••••"), h("small", { className: "ap-pw-note" }, "Disimpan tersembunyi"));
+    if (f.type === "password") return h("span", { className: "ap-pw" }, h("span", { "aria-hidden": "true" }, "••••••"), h("small", { className: "ap-pw-note" }, T("Disimpan tersembunyi")));
     if (f.type === "heading") return "";
     if (f.type === "multilink") return multilinkChips(ctx, f, v, true);
     if (v == null || v === "") return f.type === "currency" ? API.rupiah(0) : "—";
@@ -310,8 +313,8 @@
       case "percent": return formatNumber(v) + "%";
       case "int": case "float": return f.grouping === false ? String(v) : formatNumber(v); // a year: 2026, not 2.026
       case "geo": return RA.geoText ? RA.geoText(v) || "—" : "—";
-      case "image": return "Ada foto";
-      case "signature": return "Sudah tanda tangan";
+      case "image": return T("Ada foto");
+      case "signature": return T("Sudah tanda tangan");
       default: return typeof v === "object" ? JSON.stringify(v) : String(v);
     }
   }
@@ -506,7 +509,7 @@
         onChange: function (e) { setQ(e.target.value); },
         onKeyDown: key }),
       open ? h("ul", { id: listId, role: "listbox", className: "ap-gl-pop", "aria-label": "Pilihan " + noun },
-        hits === null ? h("li", { className: "ap-gl-note", role: "presentation" }, "Mencari…")
+        hits === null ? h("li", { className: "ap-gl-note", role: "presentation" }, T("Mencari…"))
           : !list.length ? h("li", { className: "ap-gl-note", role: "presentation" }, q ? "Tidak ada " + noun + " untuk “" + q + "”" : "Belum ada " + noun)
           : list.map(function (r, i) {
             return h("li", { key: r.name, id: listId + "-" + i, role: "option", "aria-selected": i === active ? "true" : "false", "data-value": r.name,
@@ -575,7 +578,7 @@
       }
       var pv = plainValue(c, v);
       if (ro || c.compute || c.read_only || (c.type === "richtext" && !plainRich(v))) {
-        var txt = num ? formatNumber(v, c.type === "currency" ? 0 : 3) : c.type === "check" ? (v ? "Ya" : "Tidak") : pv != null ? pv : v == null ? "" : String(v);
+        var txt = num ? formatNumber(v, c.type === "currency" ? 0 : 3) : c.type === "check" ? (v ? T("Ya") : T("Tidak")) : pv != null ? pv : v == null ? "" : String(v);
         return { cls: num ? "n" : undefined, ro: true, el: h("div", { className: num ? "rk-cell-ro" : "rk-cell-item" }, txt) };
       }
       if (num) return { cls: "n", el: h(GridNum, { field: c, value: v, label: lbl, onChange: function (x) { set(i, c.name, x); } }) };
@@ -587,15 +590,15 @@
       var it = GRID_INPUT[c.type] || {}, ga = checkAttrs(c);
       return { el: h("input", { className: "rk-cell", value: v == null ? "" : String(v), "aria-label": lbl, type: it.type, inputMode: it.inputMode,
         autoComplete: it.autoComplete || "off", minLength: ga.minLength, maxLength: ga.maxLength, min: ga.min, max: ga.max,
-        placeholder: c.type === "password" && rows[i] && rows[i].name ? "Kosongkan agar tidak berubah" : undefined,
+        placeholder: c.type === "password" && rows[i] && rows[i].name ? T("Kosongkan agar tidak berubah") : undefined,
         onBlur: c.type === "url" && RA.withScheme ? function (e) { var w = RA.withScheme(e.target.value); if (w !== e.target.value) set(i, c.name, w); } : undefined,
         onChange: function (e) { set(i, c.name, e.target.value); } }) };
     }
     function cell(r, i, c) { var b = body(r, i, c); return h("td", { key: c.name, className: b.cls }, b.el); }
 
     var foot = h("div", { className: "rk-grid-foot" },
-      ro ? h("span", { className: "rk-grid-lock" }, h(R.Icon, { name: "lock" }), p.lockText || "Baris tidak bisa diubah.")
-        : h(R.Button, { size: "sm", icon: "add", onClick: add }, "Tambah baris"),
+      ro ? h("span", { className: "rk-grid-lock" }, h(R.Icon, { name: "lock" }), p.lockText || T("Baris tidak bisa diubah."))
+        : h(R.Button, { size: "sm", icon: "add", onClick: add }, T("Tambah baris")),
       fxCols.length && !ro && !fxUsed ? h(R.Button, { size: "sm", variant: "quiet", className: "ap-grid-fx",
         onClick: function () { setFxPick(!fxShown); } }, (fxShown ? "Sembunyikan " : "Tampilkan ") + fxCols.length + " kolom valas") : null,
       h("div", { className: "rk-totals" }, totals.map(function (t, i) {
@@ -623,7 +626,7 @@
                 return h("div", { key: c.name, className: cx("ap-gc-f", wide && "wide", b.ro && "ro", b.cls === "n" && "n") },
                   h("span", { className: "ap-gc-l", "aria-hidden": "true" }, L(c.label)), b.el);
               })));
-          })) : h("p", { className: "ap-grid-empty ap-gc-empty" }, "Belum ada baris"),
+          })) : h("p", { className: "ap-grid-empty ap-gc-empty" }, T("Belum ada baris")),
           foot),
         hint);
     }
@@ -631,13 +634,13 @@
     return h("div", { className: cx("rk-field", p.error && "rk-field-error") }, h("label", null, L(f.label)),
       h("div", { className: "rk-grid-wrap" },
         h("div", { className: "rk-grid-scroll", tabIndex: 0, role: "region", "aria-label": L(f.label) }, h("table", { className: "rk-grid" },
-          h("thead", null, h("tr", null, h("th", { className: "idx" }, "No"),
+          h("thead", null, h("tr", null, h("th", { className: "idx" }, T("No")),
             cols.map(function (c) { return h("th", { key: c.name, className: numeric(c) ? "n" : undefined }, L(c.label)); }),
-            ro ? null : h("th", { className: "act" }, "Aksi"))),
+            ro ? null : h("th", { className: "act" }, T("Aksi")))),
           h("tbody", null, rows.length ? rows.map(function (r, i) {
             return h("tr", { key: i }, h("td", { className: "idx" }, i + 1), cols.map(function (c) { return cell(r, i, c); }),
               ro ? null : h("td", { className: "act" }, h(R.IconButton, { icon: "delete", label: "Hapus baris " + (i + 1), onClick: function () { del(i); } })));
-          }) : h("tr", null, h("td", { colSpan: cols.length + (ro ? 1 : 2), className: "ap-grid-empty" }, "Belum ada baris"))))),
+          }) : h("tr", null, h("td", { colSpan: cols.length + (ro ? 1 : 2), className: "ap-grid-empty" }, T("Belum ada baris")))))),
         foot),
       hint);
   }
@@ -658,7 +661,7 @@
           h("div", { className: "pv-ro ap-geo-ro" },
             h(RA.MapThumb, { lat: v.lat, lng: v.lng, fluid: true, maxWidth: 960, height: 180, label: "Peta " + label }),
             h("div", { className: "ap-geo-line" },
-              h("a", { className: "ap-work-link", href: RA.mapsUrl(v), target: "_blank", rel: "noopener" }, "Buka di peta"),
+              h("a", { className: "ap-work-link", href: RA.mapsUrl(v), target: "_blank", rel: "noopener" }, T("Buka di peta")),
               h("span", { className: "ap-geo" }, fieldText(ctx, f, v)))));
       }
       return h("div", { className: "rk-field" }, h("label", null, label), h("div", { className: cx("pv-ro", numeric(f) && "num") }, fieldText(ctx, f, v)),
@@ -702,7 +705,7 @@
       case "date":
         return h(R.DatePicker, { key: id + "|" + (v || ""), id: id, label: label, value: v || undefined, today: ctx.meta.today, error: p.error, hint: hint,
           relativeTo: f.relative_to ? rec[f.relative_to] : undefined,
-          presets: f.relative_to ? [["Hari ini", 0], ["7 hari", 7], ["14 hari", 14], ["30 hari", 30]] : undefined, onChange: set });
+          presets: f.relative_to ? [[T("Hari ini"), 0], ["7 hari", 7], ["14 hari", 14], ["30 hari", 30]] : undefined, onChange: set });
       case "select":
         return h("div", { className: cx("ap-fw", p.error && "rk-field-error") },
           h(R.Select, { key: id + "|" + (v || ""), label: label, value: v || undefined, searchable: (f.options || []).length > 7,

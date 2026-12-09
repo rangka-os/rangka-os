@@ -20,6 +20,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -43,23 +44,23 @@
   function approverText(approvers, meta) {
     var roles = (meta && meta.roles) || {};
     var list = (approvers && approvers.length ? approvers : ["owner"]).map(function (r) {
-      return L((roles[r] || {}).label) || (r === "owner" ? "Pemilik" : titleCase(r));
+      return L((roles[r] || {}).label) || (r === "owner" ? T("Pemilik") : titleCase(r));
     });
     return list.join(" atau ");
   }
 
   function waitingTitle(item, meta) { return "Menunggu persetujuan " + approverText(item && item.approvers, meta); }
 
-  function policyLabel(item) { return L(item && item.label) || sentence(item && item.policy) || "Persetujuan"; }
+  function policyLabel(item) { return L(item && item.label) || sentence(item && item.policy) || T("Persetujuan"); }
 
   /** A failed approve/reject → {text, refresh}: refresh when the request changed under us (void, decided elsewhere). */
   function decisionError(e) {
     e = e || {};
-    if (e.status === 0) return { text: "Tidak bisa terhubung ke server. Coba lagi.", refresh: false };
-    if (e.status === 403) return { text: "Kamu tidak punya akses untuk memutuskan permintaan ini.", refresh: false };
+    if (e.status === 0) return { text: T("Tidak bisa terhubung ke server. Coba lagi."), refresh: false };
+    if (e.status === 403) return { text: T("Kamu tidak punya akses untuk memutuskan permintaan ini."), refresh: false };
     if (e.status === 409 || e.code === "approval_void") return { text: e.message || "Dokumen berubah setelah diajukan; ajukan ulang", refresh: true };
-    if (e.status === 404) return { text: "Permintaan ini sudah tidak ada.", refresh: true };
-    return { text: e.message || "Permintaan gagal", refresh: false };
+    if (e.status === 404) return { text: T("Permintaan ini sudah tidak ada."), refresh: true };
+    return { text: e.message || T("Permintaan gagal"), refresh: false };
   }
 
   /** The summary's amount as owner text: "Rp 3.796.200" for IDR (or no currency), "USD 1.250,50" otherwise; "" when the
@@ -118,7 +119,7 @@
 
   /** Where a change set comes from, in the owner's words. */
   function systemWho(cs) {
-    if (cs && cs.source === "ai") return "Diusulkan oleh Raka";
+    if (cs && cs.source === "ai") return T("Diusulkan oleh Raka");
     var a = (cs && cs.author) || {};
     return a.id ? "Diusulkan oleh " + a.id : "Diusulkan";
   }
@@ -208,41 +209,41 @@
     function reject() {
       if (busyRef.current) return;
       var r = reason.trim();
-      if (!r) { setReasonErr("Alasan wajib diisi"); return; }
+      if (!r) { setReasonErr(T("Alasan wajib diisi")); return; }
       run("reject", function () { return ctx.api.reject(item.id, r); });
     }
     var why = can ? undefined : "Hanya " + approverText(item.approvers, ctx.meta) + " yang bisa memutuskan";
     var id = "ap-reason-" + item.id;
     var reasonForm = h("div", { className: "ap-reason" },
-      h("p", { className: "ap-muted" }, "Dokumen tetap draf. Yang mengajukan bisa memperbaikinya lalu mengajukan lagi."),
-      h(R.Textarea, { id: id, label: "Alasan", rows: 3, value: reason, autoFocus: true, required: true, "aria-required": "true",
+      h("p", { className: "ap-muted" }, T("Dokumen tetap draf. Yang mengajukan bisa memperbaikinya lalu mengajukan lagi.")),
+      h(R.Textarea, { id: id, label: T("Alasan"), rows: 3, value: reason, autoFocus: true, required: true, "aria-required": "true",
         "aria-invalid": reasonErr ? "true" : undefined, className: reasonErr ? "rk-field-error" : undefined, hint: reasonErr || undefined,
         onChange: function (e) { setReason(e.target.value); if (e.target.value.trim()) setReasonErr(null); } }));
-    var cancelBtn = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setAsking(false); } }, "Batal");
-    var rejectBtn = h(R.Button, { key: "o", variant: "danger", disabled: !!busy, loading: busy === "reject", onClick: reject }, "Tolak");
-    var approveBtn = h(R.Button, { key: "a", variant: "primary", icon: "check", className: "ap-approve", disabled: !can || !!busy, loading: busy === "approve", title: why, onClick: approve }, "Setujui");
+    var cancelBtn = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setAsking(false); } }, T("Batal"));
+    var rejectBtn = h(R.Button, { key: "o", variant: "danger", disabled: !!busy, loading: busy === "reject", onClick: reject }, T("Tolak"));
+    var approveBtn = h(R.Button, { key: "a", variant: "primary", icon: "check", className: "ap-approve", disabled: !can || !!busy, loading: busy === "approve", title: why, onClick: approve }, T("Setujui"));
     var askBtn = h(R.Button, { key: "r", disabled: !can || !!busy, loading: busy === "reject", title: why,
-      onClick: function () { if (can && !busyRef.current) { setReasonErr(null); setAsking(true); } } }, "Tolak");
+      onClick: function () { if (can && !busyRef.current) { setReasonErr(null); setAsking(true); } } }, T("Tolak"));
     // In the detail panel (desain v3) the reason is asked in place and the actions sit on the right, the main one last
     if (p.panel) {
       return asking
         ? h("div", { className: "ap-decide-ask", role: "group", "aria-labelledby": id + "-t" },
-            h("h3", { id: id + "-t" }, "Tolak permintaan?"), reasonForm, h("div", { className: "ap-decide end" }, cancelBtn, rejectBtn))
+            h("h3", { id: id + "-t" }, T("Tolak permintaan?")), reasonForm, h("div", { className: "ap-decide end" }, cancelBtn, rejectBtn))
         : h("div", { className: "ap-decide end" }, askBtn, approveBtn);
     }
     return h(React.Fragment, null,
       h("div", { className: "ap-decide" }, approveBtn, askBtn),
-      asking ? h(R.Dialog, { title: "Tolak permintaan?", onClose: function () { if (!busyRef.current) setAsking(false); }, footer: [cancelBtn, rejectBtn] }, reasonForm) : null);
+      asking ? h(R.Dialog, { title: T("Tolak permintaan?"), onClose: function () { if (!busyRef.current) setAsking(false); }, footer: [cancelBtn, rejectBtn] }, reasonForm) : null);
   }
 
   function decidedToast(ctx, item, res, kind) {
     var rec = res && res.record;
-    if (kind === "reject") { ctx.toast("info", "Permintaan ditolak", "Yang mengajukan bisa melihat alasannya."); return; }
-    if (rec && rec.name) ctx.toast("ok", "Disetujui", modelLabel(ctx, item.model) + " " + rec.name + " sudah berlaku.");
-    else ctx.toast("ok", "Disetujui", "Masih menunggu persetujuan lain sebelum berlaku.");
+    if (kind === "reject") { ctx.toast("info", T("Permintaan ditolak"), T("Yang mengajukan bisa melihat alasannya.")); return; }
+    if (rec && rec.name) ctx.toast("ok", T("Disetujui"), modelLabel(ctx, item.model) + " " + rec.name + " sudah berlaku.");
+    else ctx.toast("ok", T("Disetujui"), T("Masih menunggu persetujuan lain sebelum berlaku."));
   }
 
-  function modelLabel(ctx, m) { return L(((ctx.meta.models || {})[m] || {}).label) || m || "Dokumen"; }
+  function modelLabel(ctx, m) { return L(((ctx.meta.models || {})[m] || {}).label) || m || T("Dokumen"); }
   function refreshCount(ctx) { if (typeof ctx.refreshApprovals === "function") ctx.refreshApprovals(); }
 
   /* ---------------------------------------------------------------- the form's banner */
@@ -299,7 +300,7 @@
             h("b", { className: "ap-banner-t" }, h(R.Icon, { name: "time" }), waitingTitle(it, ctx.meta)),
             h("span", { className: "ap-banner-meta" }, policyLabel(it)),
             h("span", { className: "ap-muted" }, "Diajukan oleh " + (it.requested_by || "-") + (it.requested_at ? ", " + tanggal(it.requested_at) : "")),
-            p.editable ? h("span", { className: "ap-muted" }, "Kalau kamu ubah dokumen ini, permintaan persetujuannya batal dan harus diajukan lagi.") : null,
+            p.editable ? h("span", { className: "ap-muted" }, T("Kalau kamu ubah dokumen ini, permintaan persetujuannya batal dan harus diajukan lagi.")) : null,
             it.can_decide ? h(Decide, { item: it, ctx: ctx, onDecided: decided(it), onFailed: failed }) : null);
         }));
     }
@@ -314,9 +315,9 @@
   }
 
   /* ---------------------------------------------------------------- the inbox */
-  var TABS = [{ value: "pending", label: "Menunggu" }, { value: "approved", label: "Disetujui" }, { value: "rejected", label: "Ditolak" }];
+  var TABS = [{ value: "pending", label: T("Menunggu") }, { value: "approved", label: T("Disetujui") }, { value: "rejected", label: T("Ditolak") }];
   /** The tab of change sets waiting for the owner (kernel.changeset.proposed links here with ?tab=sistem). */
-  var SYSTEM_TAB = { value: "sistem", label: "Perubahan sistem" };
+  var SYSTEM_TAB = { value: "sistem", label: T("Perubahan sistem") };
 
   /** True from 1024px (the detail panel sits beside the list); follows the window. */
   function useWide() {
@@ -361,24 +362,24 @@
     }, [it.id, n]);
     var lines = rec ? docLines(ctx, it.model, rec) : [];
     var who = it.state === "approved" ? "Disetujui oleh " : it.state === "rejected" ? "Ditolak oleh " : null;
-    return h("aside", { className: "ap-apv-panel", "aria-label": "Rincian permintaan" },
+    return h("aside", { className: "ap-apv-panel", "aria-label": T("Rincian permintaan") },
       h("header", { className: "ap-apv-head" },
-        h("p", { className: "ap-apv-kick" }, "Rincian"),
+        h("p", { className: "ap-apv-kick" }, T("Rincian")),
         h("h2", null, modelLabel(ctx, it.model) + (n ? " " + n : "")),
         sum.title ? h("p", { className: "ap-apv-sub" }, sum.title) : null),
       rec === null && n ? h("div", { className: "ap-apv-lines" }, h(R.Skeleton, { lines: 3 })) : null,
-      rec === false ? h("p", { className: "ap-apv-miss", role: "status" }, "Isi dokumen tidak bisa dimuat. Buka dokumennya untuk melihat rinciannya.") : null,
+      rec === false ? h("p", { className: "ap-apv-miss", role: "status" }, T("Isi dokumen tidak bisa dimuat. Buka dokumennya untuk melihat rinciannya.")) : null,
       lines.length || amount ? h("table", { className: "ap-apv-lines" },
         h("tbody", null, lines.map(function (l, i) {
           return h("tr", { key: i }, h("td", null, l.title), h("td", { className: "q" }, l.qty), h("td", { className: "n" }, l.amount));
         })),
-        amount ? h("tfoot", null, h("tr", null, h("td", null, sum.amount_label || "Total"), h("td"), h("td", { className: "n" }, amount))) : null) : null,
+        amount ? h("tfoot", null, h("tr", null, h("td", null, sum.amount_label || T("Total")), h("td"), h("td", { className: "n" }, amount))) : null) : null,
       h("div", { className: "ap-apv-why" },
         it.state === "pending" ? h("p", null, "Ditahan karena: " + policyLabel(it).charAt(0).toLowerCase() + policyLabel(it).slice(1) + ". " + waitingTitle(it, ctx.meta) + ".") : null,
         h("p", null, "Diajukan oleh " + (it.requested_by || "-") + (it.requested_at ? " · " + tanggal(it.requested_at) : "")),
         who ? h("p", null, who + (it.decided_by || "-") + (it.decided_at ? " · " + tanggal(it.decided_at) : "")) : null,
         it.reason ? h("p", null, "Alasan: " + it.reason) : null,
-        n ? h("a", { className: "ap-apv-open", href: "#/r/" + it.model + "/" + enc(n) }, "Buka dokumen") : null),
+        n ? h("a", { className: "ap-apv-open", href: "#/r/" + it.model + "/" + enc(n) }, T("Buka dokumen")) : null),
       it.state === "pending" ? h("footer", { className: "ap-apv-foot" }, h(Decide, { item: it, ctx: ctx, panel: true, onDecided: p.onDecided, onFailed: p.onFailed })) : null);
   }
 
@@ -426,7 +427,7 @@
       if (d.refresh) { refreshCount(ctx); setTick(function (x) { return x + 1; }); }
     }
 
-    if (err && err.status === 403 && tab !== "sistem") return h(React.Fragment, null, h(R.PageHeader, { title: "Persetujuan" }), h(RA.ForbiddenState || "div", { what: "Persetujuan" }));
+    if (err && err.status === 403 && tab !== "sistem") return h(React.Fragment, null, h(R.PageHeader, { title: T("Persetujuan") }), h(RA.ForbiddenState || "div", { what: T("Persetujuan") }));
 
     function openSystem(cs) {
       if (typeof ctx.openChangeSet === "function") { ctx.openChangeSet(cs.id); return; }
@@ -436,30 +437,30 @@
 
     var body;
     if (err) {
-      body = h(R.Alert, { tone: "bad", title: "Persetujuan tidak bisa dimuat",
-        actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, err.status === 0 ? "Server tidak terjangkau." : err.message);
+      body = h(R.Alert, { tone: "bad", title: T("Persetujuan tidak bisa dimuat"),
+        actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, err.status === 0 ? T("Server tidak terjangkau.") : err.message);
     } else if (!data) {
-      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 120 }), h("span", { className: "rk-sr", role: "status" }, "Memuat…"));
+      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 120 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat…")));
     } else if (tab === "sistem") {
       body = !data.length
-        ? h(R.EmptyState, { title: "Tidak ada perubahan sistem yang menunggu" }, "Perubahan dari Raka atau timmu yang perlu keputusanmu muncul di sini.")
-        : h("ul", { className: "ap-inbox ap-inbox-system", "aria-label": "Daftar perubahan sistem" }, data.map(function (cs) {
+        ? h(R.EmptyState, { title: T("Tidak ada perubahan sistem yang menunggu") }, T("Perubahan dari Raka atau timmu yang perlu keputusanmu muncul di sini."))
+        : h("ul", { className: "ap-inbox ap-inbox-system", "aria-label": T("Daftar perubahan sistem") }, data.map(function (cs) {
           var tone = cs.risk === "high" ? "bad" : cs.risk === "medium" ? "warn" : "ok";
           var risk = RA.riskLabel ? RA.riskLabel(cs.risk) : cs.risk;
           return h("li", { key: cs.id, className: "ap-inbox-row" },
             h("div", { className: "ap-inbox-main" },
               h("div", { className: "ap-inbox-head" }, h("b", { className: "ap-inbox-party" }, cs.title || cs.id)),
-              h("div", { className: "ap-inbox-sub" }, h("span", null, cs.status === "approved" ? "Disetujui, belum diterapkan" : cs.status === "previewed" ? "Siap diputuskan" : "Menunggu pratinjau"),
+              h("div", { className: "ap-inbox-sub" }, h("span", null, cs.status === "approved" ? T("Disetujui, belum diterapkan") : cs.status === "previewed" ? T("Siap diputuskan") : T("Menunggu pratinjau")),
                 h(R.Lozenge, { tone: tone }, risk)),
               h("span", { className: "ap-muted" }, systemWho(cs) + (cs.created_at ? " · " + tanggal(cs.created_at) : ""))),
-            h(R.Button, { onClick: function () { openSystem(cs); } }, "Buka"));
+            h(R.Button, { onClick: function () { openSystem(cs); } }, T("Buka")));
         }));
     } else if (!data.length) {
-      body = h(R.EmptyState, { title: tab === "pending" ? "Tidak ada yang menunggu persetujuan" : tab === "approved" ? "Belum ada yang disetujui" : "Belum ada yang ditolak" },
-        tab === "pending" ? "Dokumen yang perlu disetujui muncul di sini." : null);
+      body = h(R.EmptyState, { title: tab === "pending" ? T("Tidak ada yang menunggu persetujuan") : tab === "approved" ? T("Belum ada yang disetujui") : T("Belum ada yang ditolak") },
+        tab === "pending" ? T("Dokumen yang perlu disetujui muncul di sini.") : null);
     } else {
       var cur = wide ? (data.filter(function (x) { return x.id === sel; })[0] || data[0]) : null;
-      body = h("ul", { className: "ap-inbox" + (wide ? " pick" : ""), "aria-label": "Daftar permintaan" }, data.map(function (it) {
+      body = h("ul", { className: "ap-inbox" + (wide ? " pick" : ""), "aria-label": T("Daftar permintaan") }, data.map(function (it) {
         var n = docName(it), sum = it.summary || {}, party = sum.title || "", amount = summaryAmount(sum);
         var who = it.state === "approved" ? "Disetujui oleh " : it.state === "rejected" ? "Ditolak oleh " : null;
         var tone = it.state === "approved" ? "ok" : it.state === "rejected" ? "bad" : "warn";
@@ -488,7 +489,7 @@
     }
 
     var tabs = (sysOk ? TABS.concat([SYSTEM_TAB]) : TABS).map(function (t) { return t.value === tab && data ? Object.assign({ count: data.length }, t) : t; });
-    var head = h(R.PageHeader, { title: "Persetujuan",
+    var head = h(R.PageHeader, { title: T("Persetujuan"),
       tabs: h(R.Tabs, { tabs: tabs, value: tab, onChange: function (v) { setMsg(null); setTab(v); } }) });
     return h(React.Fragment, null, head,
       h("div", { className: "rk-shell-content" },

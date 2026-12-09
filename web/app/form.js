@@ -40,6 +40,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -100,7 +101,7 @@
     return {
       current: !status || status === "draft" ? 0 : paid || cancelled ? 2 : 1,
       status: cancelled ? "error" : undefined,
-      items: [{ title: "Draf" }, { title: "Diajukan" }, cancelled ? { title: "Dibatalkan" } : paid ? { title: "Lunas", status: "finish" } : { title: "Lunas" }]
+      items: [{ title: T("Draf") }, { title: T("Diajukan") }, cancelled ? { title: T("Dibatalkan") } : paid ? { title: T("Lunas"), status: "finish" } : { title: T("Lunas") }]
     };
   }
 
@@ -113,13 +114,13 @@
     record = record || {};
     features = features || {};
     model = model || {};
-    var saved = !!record.name, out = [{ id: "info", title: "Info" }];
-    if (saved && features.attachments !== false) out.push({ id: "attachments", title: "Lampiran" });
-    if (saved && features.comments !== false) out.push({ id: "comments", title: "Komentar" });
-    if (saved && features.tasks === true) out.push({ id: "tasks", title: "Tugas" }); // contract 0113 §8
-    if (saved && features.approvals) out.push({ id: "approvals", title: "Persetujuan" });
-    if (saved && features.links) out.push({ id: "links", title: "Terkait" });
-    if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? "Unduh" : "Cetak" });
+    var saved = !!record.name, out = [{ id: "info", title: T("Info") }];
+    if (saved && features.attachments !== false) out.push({ id: "attachments", title: T("Lampiran") });
+    if (saved && features.comments !== false) out.push({ id: "comments", title: T("Komentar") });
+    if (saved && features.tasks === true) out.push({ id: "tasks", title: T("Tugas") }); // contract 0113 §8
+    if (saved && features.approvals) out.push({ id: "approvals", title: T("Persetujuan") });
+    if (saved && features.links) out.push({ id: "links", title: T("Terkait") });
+    if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? T("Unduh") : T("Cetak") });
     return out;
   }
 
@@ -135,23 +136,23 @@
   function withRecordTabs(tabs, layout, on) {
     on = on || {};
     if (!on.timeline && !on.history) return tabs;
-    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
-    if (on.timeline) base.push({ value: TIMELINE_TAB, label: "Linimasa", sections: [] });
-    if (on.history) base.push({ value: HISTORY_TAB, label: "Riwayat", sections: [] });
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: T("Rincian"), sections: (layout || []).map(function (s, i) { return i; }) }];
+    if (on.timeline) base.push({ value: TIMELINE_TAB, label: T("Linimasa"), sections: [] });
+    if (on.history) base.push({ value: HISTORY_TAB, label: T("Riwayat"), sections: [] });
     return base;
   }
 
   /** The form's tabs plus Riwayat last (contract 0101 §9); a form without tabs gets "Rincian" (every section) first. */
   function withHistoryTab(tabs, layout) {
-    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
-    return base.concat([{ value: HISTORY_TAB, label: "Riwayat", sections: [] }]);
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: T("Rincian"), sections: (layout || []).map(function (s, i) { return i; }) }];
+    return base.concat([{ value: HISTORY_TAB, label: T("Riwayat"), sections: [] }]);
   }
 
   /** The form layout's tabs: [{value, label, sections: [index]}], [] when no section names a tab. A section's `tab` holds
    *  for the sections after it until another tab is named; sections before the first tab go to "Rincian". */
   function formTabs(layout) {
     if (!(layout || []).some(function (s) { return s && s.tab; })) return [];
-    var tabs = [], byName = {}, cur = "Rincian";
+    var tabs = [], byName = {}, cur = T("Rincian");
     layout.forEach(function (s, i) {
       if (s.tab) cur = labelText(s.tab) || cur;
       if (!byName[cur]) { byName[cur] = { value: cur, label: cur, sections: [] }; tabs.push(byName[cur]); }
@@ -213,16 +214,16 @@
   function summaryLine(line, fmt) {
     fmt = fmt || function (x) { return String(x || "").slice(0, 10); };
     if (!line) return "";
-    if (line.kind === "paid") return "Lunas";
-    if (line.kind === "cancelled") return "Dibatalkan";
-    if (line.kind === "draft") return "Draf, belum diajukan";
+    if (line.kind === "paid") return T("Lunas");
+    if (line.kind === "cancelled") return T("Dibatalkan");
+    if (line.kind === "draft") return T("Draf, belum diajukan");
     if (line.kind === "overdue") {
-      var late = line.days ? "ewat jatuh tempo " + line.days + " hari" : "ewat jatuh tempo";
-      return line.partly ? "Dibayar sebagian, l" + late : "L" + late;
+      var late = line.days ? T("lewat jatuh tempo {n} hari", { n: line.days }) : T("lewat jatuh tempo");
+      return line.partly ? T("Dibayar sebagian, {late}", { late: late }) : late.charAt(0).toUpperCase() + late.slice(1);
     }
-    var when = line.due ? "jatuh tempo " + fmt(line.due) + (line.days === 0 ? " (hari ini)" : line.days > 0 ? " (" + line.days + " hari lagi)" : "") : "";
-    if (line.kind === "partly") return "Dibayar sebagian" + (when ? ", " + when : "");
-    return when ? when.charAt(0).toUpperCase() + when.slice(1) : "Belum dibayar";
+    var when = line.due ? T("jatuh tempo {date}", { date: fmt(line.due) }) + (line.days === 0 ? T(" (hari ini)") : line.days > 0 ? T(" ({n} hari lagi)", { n: line.days }) : "") : "";
+    if (line.kind === "partly") return T("Dibayar sebagian") + (when ? ", " + when : "");
+    return when ? when.charAt(0).toUpperCase() + when.slice(1) : T("Belum dibayar");
   }
 
   /** A read-only value that says nothing: empty, an empty table, or a zero number (a "Tidak" check still says something). */
@@ -252,7 +253,7 @@
   /** Who wrote a record, in owner words: system writers (flows, connectors, the system itself) read "Otomatis". */
   function writerText(by) {
     var b = String(by || "");
-    return /^(flow:|connector:|system)/.test(b) ? "Otomatis" : b;
+    return /^(flow:|connector:|system)/.test(b) ? T("Otomatis") : b;
   }
   RA.writerText = writerText;
   RA.sectionFold = sectionFold;
@@ -552,7 +553,7 @@
         setSrvErr(mapped);
         return;
       }
-      var msg = e.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : e.status === 403 ? "Kamu tidak punya akses untuk ini. " + e.message : e.message;
+      var msg = e.status === 0 ? T("Tidak bisa terhubung ke server. Coba lagi.") : e.status === 403 ? "Kamu tidak punya akses untuk ini. " + e.message : e.message;
       setSrvErr({ fields: {}, rest: [msg] });
     }
 
@@ -603,8 +604,8 @@
     function save() {
       run("save", function () {
         return persist().then(function (res) {
-          if (res.warnings.length) ctx.toast("warn", (mm.is_submittable ? "Draf disimpan" : label + " disimpan") + " dengan catatan", res.warnings.map(function (w) { return w.message; }).join(" · "));
-          else ctx.toast("ok", mm.is_submittable ? "Draf disimpan" : label + " disimpan");
+          if (res.warnings.length) ctx.toast("warn", (mm.is_submittable ? T("Draf disimpan") : label + " disimpan") + " dengan catatan", res.warnings.map(function (w) { return w.message; }).join(" · "));
+          else ctx.toast("ok", mm.is_submittable ? T("Draf disimpan") : label + " disimpan");
           settle(res.rec);
         });
       });
@@ -620,11 +621,11 @@
           setWarn(null);
           var r = res.record ? accept(res.record) : recRef.current;
           if (res.approval) {
-            ctx.toast("info", "Menunggu persetujuan", label + " " + (isDraftName(r.name) ? "ini" : r.name) + " diajukan dan menunggu persetujuan.");
+            ctx.toast("info", T("Menunggu persetujuan"), label + " " + (isDraftName(r.name) ? "ini" : r.name) + " diajukan dan menunggu persetujuan.");
             settle(r, { approval: res.approval });
             return;
           }
-          ctx.toast("ok", label + " " + r.name + " diajukan", "Nomor final sudah dipakai.");
+          ctx.toast("ok", label + " " + r.name + " diajukan", T("Nomor final sudah dipakai."));
           settle(r);
         });
       });
@@ -644,11 +645,11 @@
         return ctx.api.cancel(m, cur.name).then(function (res) {
           var r = res.record ? accept(res.record) : recRef.current;
           if (res.approval) {
-            ctx.toast("info", "Menunggu persetujuan", "Pembatalan " + r.name + " menunggu persetujuan.");
+            ctx.toast("info", T("Menunggu persetujuan"), "Pembatalan " + r.name + " menunggu persetujuan.");
             settle(r, { approval: res.approval });
             return;
           }
-          ctx.toast("info", r.name + " dibatalkan", "Datanya tetap tersimpan. Buat amandemen untuk mengoreksi.");
+          ctx.toast("info", r.name + " dibatalkan", T("Datanya tetap tersimpan. Buat amandemen untuk mengoreksi."));
         });
       });
     }
@@ -708,7 +709,7 @@
         var cur = recRef.current;
         return ctx.api.remove(m, cur.name).then(function () {
           markDirty(false);
-          if (mm.trash) ctx.toast("info", label + " " + cur.name + " dipindahkan ke Sampah", "Bisa dipulihkan dari menu Sampah sebelum terhapus permanen.");
+          if (mm.trash) ctx.toast("info", label + " " + cur.name + " dipindahkan ke Sampah", T("Bisa dipulihkan dari menu Sampah sebelum terhapus permanen."));
           else ctx.toast("info", label + " " + cur.name + " dihapus");
           back();
         });
@@ -720,7 +721,7 @@
         var cur = recRef.current;
         return ctx.api.amend(m, cur.name).then(function (r) {
           r = clean(r);
-          ctx.toast("info", "Draf amandemen dibuat", "Merujuk ke " + cur.name);
+          ctx.toast("info", T("Draf amandemen dibuat"), "Merujuk ke " + cur.name);
           settle(r);
         });
       });
@@ -737,7 +738,7 @@
           setTdlg(null);
           var r = res.record ? accept(res.record) : recRef.current;
           if (res.approval) {
-            ctx.toast("info", "Menunggu persetujuan", L(t.label) + " " + (isDraftName(r.name) ? "ini" : r.name) + " menunggu persetujuan.");
+            ctx.toast("info", T("Menunggu persetujuan"), L(t.label) + " " + (isDraftName(r.name) ? "ini" : r.name) + " menunggu persetujuan.");
             settle(r, { approval: res.approval });
             return;
           }
@@ -771,11 +772,11 @@
           res = res || {};
           if (res.approval) {
             if (res.record && res.record.name === cur.name) accept(res.record);
-            ctx.toast("info", "Menunggu persetujuan", L(a.label) + " menunggu persetujuan.");
+            ctx.toast("info", T("Menunggu persetujuan"), L(a.label) + " menunggu persetujuan.");
             settle(recRef.current, { approval: res.approval });
             return;
           }
-          if (res.queued) { ctx.toast("info", "Diproses di latar belakang", L(a.label) + " berjalan; hasilnya muncul di data ini setelah selesai."); return; }
+          if (res.queued) { ctx.toast("info", T("Diproses di latar belakang"), L(a.label) + " berjalan; hasilnya muncul di data ini setelah selesai."); return; }
           ctx.toast("ok", res.message || L(a.label) + " selesai");
           if (res.record && res.record.name === cur.name) accept(res.record);
           if (res.open && res.open.model && res.open.name) ctx.navigate("#/r/" + res.open.model + "/" + enc(res.open.name));
@@ -787,19 +788,19 @@
     function back() { ctx.navigate("#/r/" + m); }
     if (loadErr) {
       if (loadErr.status === 403) return h(RA.ForbiddenState, { what: label });
-      if (loadErr.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" }));
+      if (loadErr.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: T("Menunggu masuk") }));
       if (loadErr.status === 404) {
-        var toTrash = mm.trash && ctx.features && ctx.features.trash ? h(R.Button, { key: "t", variant: "quiet", onClick: function () { ctx.navigate("#/sampah"); } }, "Cari di Sampah") : null;
+        var toTrash = mm.trash && ctx.features && ctx.features.trash ? h(R.Button, { key: "t", variant: "quiet", onClick: function () { ctx.navigate("#/sampah"); } }, T("Cari di Sampah")) : null;
         return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: label + " " + routeName + " tidak ditemukan",
           actions: toTrash ? [h(R.Button, { key: "l", onClick: back }, "Ke daftar " + lower(label)), toTrash] : h(R.Button, { onClick: back }, "Ke daftar " + lower(label)) },
-          mm.trash ? "Mungkin sudah dihapus (lihat Sampah), atau alamatnya salah." : "Mungkin sudah dihapus, atau alamatnya salah."));
+          mm.trash ? T("Mungkin sudah dihapus (lihat Sampah), atau alamatnya salah.") : T("Mungkin sudah dihapus, atau alamatnya salah.")));
       }
       return h("div", { className: "rk-shell-content" }, h(R.Alert, { tone: "bad", title: label + " tidak bisa dimuat",
-        actions: h(R.Button, { onClick: function () { setRetry(retry + 1); } }, "Coba lagi") }, loadErr.status === 0 ? "Server tidak terjangkau." : loadErr.message));
+        actions: h(R.Button, { onClick: function () { setRetry(retry + 1); } }, T("Coba lagi")) }, loadErr.status === 0 ? T("Server tidak terjangkau.") : loadErr.message));
     }
     if (!rec) {
       return h(React.Fragment, null, h(R.PageHeader, { title: label }),
-        h("div", { className: "rk-shell-content" }, h(R.Skeleton, { variant: "card", height: 220 }), h("span", { className: "rk-sr", role: "status" }, "Memuat…")));
+        h("div", { className: "rk-shell-content" }, h(R.Skeleton, { variant: "card", height: 220 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat…"))));
     }
 
     /* ---------------------------------------------------------------- the form */
@@ -827,7 +828,7 @@
       mm.fields.some(function (f) { return !lockSet.has(f.name) && !f.compute && !f.read_only; });
     var locked = (sub && docstatus !== 0 && !wfEdit) || (!bannerOn && !!own);
     var ro = locked || !allowed(isNew ? "create" : "write") || !!ctx.readOnly;
-    var lockText = own && !bannerOn ? "Menunggu persetujuan, isi tidak bisa diubah." : docstatus === 2 ? "Dibatalkan. Buat amandemen untuk mengoreksi." : "Sudah diajukan, baris tidak bisa diubah.";
+    var lockText = own && !bannerOn ? T("Menunggu persetujuan, isi tidak bisa diubah.") : docstatus === 2 ? T("Dibatalkan. Buat amandemen untuk mengoreksi.") : T("Sudah diajukan, baris tidak bisa diubah.");
 
     function visible(f) {
       if (!f.depends_on) return true;
@@ -904,7 +905,7 @@
       var condLocked = !ro && !wfLocked && lockedNow(f);
       var fd = !f.required && f.required_if && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
       return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: rec, saved: !isNew, readOnly: ro || wfLocked || condLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
-        lockNote: condLocked ? "Tidak bisa diubah saat ini" : wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
+        lockNote: condLocked ? T("Tidak bisa diubah saat ini") : wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
     }
     /** One cell of the two-column grid: child tables and long text take the whole row. */
@@ -923,11 +924,11 @@
       var fold = sectionFold(fs, i, layout.length, ro, function (f) { return srvErr.fields[f.name]; },
         function (f) { return !f.compute && !f.read_only && !blankValue(f, rec[f.name]) && (touched[f.name] || !isNew); });
       var filled = fs.filter(function (f) { return f.type !== "table" && !blankValue(f, rec[f.name]); });
-      var text = filled.length ? filled.slice(0, 2).map(function (f) { return L(f.label) + " " + RA.fieldPlain(ctx, f, rec[f.name]); }).join(", ") : "Belum diisi";
+      var text = filled.length ? filled.slice(0, 2).map(function (f) { return L(f.label) + " " + RA.fieldPlain(ctx, f, rec[f.name]); }).join(", ") : T("Belum diisi");
       return { foldable: fold.foldable, keepOpen: fold.keepOpen, text: text };
     }
     function section(i) {
-      var s = layout[i], title = L(s.section) || "Rincian", body;
+      var s = layout[i], title = L(s.section) || T("Rincian"), body;
       var fi = foldInfo(i);
       if (fi && fi.foldable) {
         // the person's own choice first; without one, folded while the section is empty (an error always opens it)
@@ -935,7 +936,7 @@
         var head = h("div", { className: "ap-docsec-fold" }, h("h2", { className: "ap-docsec-t" }, title),
           h("span", { className: "ap-docsec-sum" }, folded ? fi.text : ""),
           h(R.Button, { "aria-expanded": folded ? "false" : "true", "aria-label": (folded ? "Tampilkan " : "Sembunyikan ") + lower(title),
-            onClick: function () { var n = Object.assign({}, secOpen); n[i] = folded; setSecOpen(n); } }, folded ? "Tampilkan" : "Sembunyikan"));
+            onClick: function () { var n = Object.assign({}, secOpen); n[i] = folded; setSecOpen(n); } }, folded ? T("Tampilkan") : T("Sembunyikan")));
         if (folded) return h("section", { key: i, className: "ap-docsec folded" }, head);
         return h("section", { key: i, className: "ap-docsec" }, head, h("div", { className: "ap-docgrid" }, s.columns
           ? s.columns.map(function (col, j) { return h("div", { key: j, className: "pv-col" }, col.map(fieldEl)); })
@@ -984,9 +985,9 @@
     if (appName) crumbs.push({ label: appName });
     crumbs.push({ label: label, onClick: back });
     var pills = [
-      wfState ? h(R.Lozenge, { key: "wf", tone: Number(wfState.docstatus) === 1 ? "ok" : Number(wfState.docstatus) === 2 ? "bad" : "info", title: "Tahap" }, L(wfState.label) || wfState.name) : null,
-      waiting ? h(R.Lozenge, { key: "s", tone: "warn" }, "Menunggu persetujuan") : status ? h(R.StatusChip, { key: "s", status: status }) : null,
-      dirty ? h("span", { key: "d", className: "pv-unsaved" }, "Belum disimpan") : null
+      wfState ? h(R.Lozenge, { key: "wf", tone: Number(wfState.docstatus) === 1 ? "ok" : Number(wfState.docstatus) === 2 ? "bad" : "info", title: T("Tahap") }, L(wfState.label) || wfState.name) : null,
+      waiting ? h(R.Lozenge, { key: "s", tone: "warn" }, T("Menunggu persetujuan")) : status ? h(R.StatusChip, { key: "s", status: status }) : null,
+      dirty ? h("span", { key: "d", className: "pv-unsaved" }, T("Belum disimpan")) : null
     ];
 
     function btn(key, text, o) {
@@ -998,8 +999,8 @@
       transitions.filter(function (t) { return heldVerbs.indexOf("transition:" + t.name) < 0; });
     if (ctx.readOnly) {
       // preview: nothing is written. Offline (a device copy, or no connection): say why there is nothing to press.
-      if (ctx.offline && !isNew) acts.push(btn("offline", "Simpan saat online", { icon: "offline", onClick: function () {
-        ctx.toast("info", "Belum ada koneksi", "Data ini dari salinan di perangkatmu. Mengubah dan mengajukan bisa lagi begitu tersambung.");
+      if (ctx.offline && !isNew) acts.push(btn("offline", T("Simpan saat online"), { icon: "offline", onClick: function () {
+        ctx.toast("info", T("Belum ada koneksi"), T("Data ini dari salinan di perangkatmu. Mengubah dan mengajukan bisa lagi begitu tersambung."));
       } }));
     }
     else if (sub) {
@@ -1009,29 +1010,29 @@
         var canSubmit = allowed("submit") && (heldVerbs.indexOf("submit") < 0 || dirty);
         // a workflow moves the document on by its own transitions: no plain Ajukan
         if (wf) canSubmit = false;
-        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan draf", { variant: canSubmit || (wf && shownTransitions.length) ? undefined : "primary", onClick: save }));
-        if (canSubmit) acts.push(btn("submit", "Ajukan", { variant: "primary", icon: "check", onClick: function () { submit(false); } }));
+        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", T("Simpan draf"), { variant: canSubmit || (wf && shownTransitions.length) ? undefined : "primary", onClick: save }));
+        if (canSubmit) acts.push(btn("submit", T("Ajukan"), { variant: "primary", icon: "check", onClick: function () { submit(false); } }));
       } else if (docstatus === 1) {
-        if (wfEdit) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
-        if (!wf && allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: "Batalkan", icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
+        if (wfEdit) acts.push(btn("save", T("Simpan"), { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+        if (!wf && allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: T("Batalkan"), icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
       } else if (allowed("amend")) {
-        acts.push(btn("amend", "Amandemen", { variant: "primary", icon: "amend", onClick: amend }));
+        acts.push(btn("amend", T("Amandemen"), { variant: "primary", icon: "amend", onClick: amend }));
       }
     } else {
       if (!isNew) {
         var offered = (mm.actions || []).filter(function (a) { return eng.actionAllowed(m, rec, a) && heldVerbs.indexOf(a.name) < 0; });
-        if (offered.length && dirty) more.push({ heading: "Simpan dulu perubahanmu" });
+        if (offered.length && dirty) more.push({ heading: T("Simpan dulu perubahanmu") });
         offered.forEach(function (a) {
           more.push({ label: L(a.label), icon: a.icon, disabled: dirty, onSelect: function () { runAction(a); } });
         });
       }
-      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", T("Simpan"), { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
     }
     // the workflow's transitions, one button each: the primary one beside the save button, the rest in the ⋯ menu
     if (shownTransitions.length) {
       var tb = RA.transitionButtons(shownTransitions);
       var tkey = function (t) { return "transition:" + t.name; };
-      acts.push(btn(tkey(tb.primary), L(tb.primary.label), { variant: "primary", title: tb.primary.held ? "Perlu persetujuan" : undefined,
+      acts.push(btn(tkey(tb.primary), L(tb.primary.label), { variant: "primary", title: tb.primary.held ? T("Perlu persetujuan") : undefined,
         onClick: function () { startTransition(tb.primary); } }));
       tb.more.forEach(function (t) {
         more.push({ label: L(t.label), disabled: !!busy, onSelect: function () { startTransition(t); } });
@@ -1043,29 +1044,29 @@
     }
     // Hapus: a saved record that is not submitted, for who may delete it; never while its request waits
     if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
-      more.push({ label: "Hapus", icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });
+      more.push({ label: T("Hapus"), icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });
     }
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
     var lockNote = locked && !(own && !bannerOn) ? h("div", { className: "rk-doc-lock" }, h(R.Icon, { name: "lock" }),
       // cancel and amend are only offered to who may do them; anyone else (an employee reading their own slip,
       // contract 0074) is told whom to ask
-      docstatus === 1 ? (allowed("cancel") ? "Sudah diajukan, isi tidak bisa diubah. Batalkan lalu buat amandemen untuk mengoreksi." : "Sudah final. Ada yang salah? Hubungi yang mengurusnya.")
-        : allowed("amend") ? "Dibatalkan. Datanya tetap tersimpan; buat amandemen untuk mengoreksi." : "Dibatalkan. Datanya tetap tersimpan.") : null;
+      docstatus === 1 ? (allowed("cancel") ? T("Sudah diajukan, isi tidak bisa diubah. Batalkan lalu buat amandemen untuk mengoreksi.") : T("Sudah final. Ada yang salah? Hubungi yang mengurusnya."))
+        : allowed("amend") ? "Dibatalkan. Datanya tetap tersimpan; buat amandemen untuk mengoreksi." : T("Dibatalkan. Datanya tetap tersimpan.")) : null;
 
     /* the side panel: info, attachments, approvals, print */
     var API = global.RangkaAppAPI;
     function infoBody() {
       var day = API ? API.tanggal : function (x) { return String(x || "").slice(0, 10); };
       var rows = [];
-      if (!isNew && title !== rec.name && !isDraftName(rec.name)) rows.push(["Nomor", rec.name]);
-      if (rec.amended_from) rows.push(["Amandemen dari", h("a", { href: "#/r/" + m + "/" + enc(rec.amended_from) }, rec.amended_from)]);
-      if (rec.created_by || rec.created_at) rows.push(["Dibuat", [writerText(rec.created_by), day(rec.created_at)].filter(Boolean).join(" · ")]);
-      if (rec.modified_at) rows.push(["Diubah", day(rec.modified_at)]);
-      if (isNew) rows.push(["Status", "Belum disimpan"]);
+      if (!isNew && title !== rec.name && !isDraftName(rec.name)) rows.push([T("Nomor"), rec.name]);
+      if (rec.amended_from) rows.push([T("Amandemen dari"), h("a", { href: "#/r/" + m + "/" + enc(rec.amended_from) }, rec.amended_from)]);
+      if (rec.created_by || rec.created_at) rows.push([T("Dibuat"), [writerText(rec.created_by), day(rec.created_at)].filter(Boolean).join(" · ")]);
+      if (rec.modified_at) rows.push([T("Diubah"), day(rec.modified_at)]);
+      if (isNew) rows.push([T("Status"), T("Belum disimpan")]);
       var ls = sub ? lifecycleSteps(status) : null;
       return h(React.Fragment, null,
-        ls ? h(R.Steps, { size: "small", label: "Tahapan dokumen", current: ls.current, status: ls.status, items: ls.items }) : null,
+        ls ? h(R.Steps, { size: "small", label: T("Tahapan dokumen"), current: ls.current, status: ls.status, items: ls.items }) : null,
         rows.length ? h("dl", { className: "ap-docinfo" }, rows.map(function (r) { return h("div", { key: r[0] }, h("dt", null, r[0]), h("dd", null, r[1])); })) : null);
     }
     var feats = Object.assign({}, ctx.features || {}, { approvals: bannerOn });
@@ -1125,7 +1126,7 @@
       if (showTools) panel = panel.filter(function (x) { return x.id !== "print"; });
     }
 
-    var heldNote = own && !bannerOn ? h(R.Alert, { tone: "info", title: "Menunggu persetujuan" }, label + " ini menunggu persetujuan. Isinya tidak bisa diubah sampai disetujui atau ditolak.") : null;
+    var heldNote = own && !bannerOn ? h(R.Alert, { tone: "info", title: T("Menunggu persetujuan") }, label + " ini menunggu persetujuan. Isinya tidak bisa diubah sampai disetujui atau ditolak.") : null;
 
     var tabBar = tabs.length ? h(R.Tabs, { tabs: tabs.map(function (t) {
       var errs = 0;
@@ -1135,11 +1136,11 @@
 
     if (u.on) {
       var ubahActs = [
-        h(R.Button, { key: "uf", icon: "add", disabled: u.busy, onClick: function () { setUbahDialog("field"); } }, "Tambah kolom isian"),
-        sub ? h(R.Button, { key: "ua", icon: "check", disabled: u.busy, onClick: function () { setUbahDialog("approval"); } }, "Tambah persetujuan") : null,
-        h(R.Button, { key: "uo", icon: "spark", disabled: u.busy, onClick: function () { setUbahDialog("automation"); } }, "Tambah otomasi"),
+        h(R.Button, { key: "uf", icon: "add", disabled: u.busy, onClick: function () { setUbahDialog("field"); } }, T("Tambah kolom isian")),
+        sub ? h(R.Button, { key: "ua", icon: "check", disabled: u.busy, onClick: function () { setUbahDialog("approval"); } }, T("Tambah persetujuan")) : null,
+        h(R.Button, { key: "uo", icon: "spark", disabled: u.busy, onClick: function () { setUbahDialog("automation"); } }, T("Tambah otomasi")),
         (ctx.meta.messages || []).some(function (x) { return x.model === m; }) // contract 0116 §8
-          ? h(R.Button, { key: "um", icon: "edit", disabled: u.busy, onClick: function () { setUbahDialog("message"); } }, "Ubah pesan") : null].filter(Boolean);
+          ? h(R.Button, { key: "um", icon: "edit", disabled: u.busy, onClick: function () { setUbahDialog("message"); } }, T("Ubah pesan")) : null].filter(Boolean);
       var dlgProps = { model: m, meta: ctx.meta, u: u, onClose: function () { setUbahDialog(null); } };
       return h(React.Fragment, null,
         h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: ubahActs }),
@@ -1153,7 +1154,7 @@
     /** The dialog of a transition with fields: `require` ones are required, the rest are optional. */
     function transitionDialogEl() {
       var t = tdlg.t, d = RA.transitionDialog(t);
-      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setTdlg(null); } }, "Batal");
+      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setTdlg(null); } }, T("Batal"));
       var okB = h(R.Button, { key: "o", variant: "primary", disabled: !!busy, loading: busy === "transition:" + t.name, onClick: sendTransitionDialog }, L(t.label));
       var dv = Object.assign({}, rec, tdlg.values);
       return h(R.Dialog, { title: L(t.label) + " " + (isDraftName(rec.name) ? lower(label) + " ini" : rec.name) + "?", onClose: function () { if (!busyRef.current) setTdlg(null); }, footer: [cancelB, okB] },
@@ -1192,23 +1193,23 @@
               sectionEls),
             !onHistory && (hiddenBlank || (ro && showEmpty)) ? h("div", { className: "ap-docempty" },
               h(R.Button, { variant: "quiet", size: "sm", onClick: function () { setShowEmpty(!showEmpty); } },
-                showEmpty ? "Sembunyikan kolom kosong" : "Tampilkan " + hiddenBlank + " kolom kosong")) : null),
+                showEmpty ? T("Sembunyikan kolom kosong") : "Tampilkan " + hiddenBlank + " kolom kosong")) : null),
           h(R.DocPanel, { sections: panel }))),
-      warn ? h(R.Dialog, { variant: "confirm", icon: "warning", title: "Tetap ajukan?", confirmLabel: "Tetap ajukan", cancelLabel: "Kembali",
+      warn ? h(R.Dialog, { variant: "confirm", icon: "warning", title: T("Tetap ajukan?"), confirmLabel: T("Tetap ajukan"), cancelLabel: T("Kembali"),
         onClose: closeWarn, onConfirm: function () { submit(true); } },
         h("ul", { className: "ap-errlist" }, warn.map(function (w, i) { return h("li", { key: i }, w.message); })),
-        h("p", { className: "ap-muted" }, "Persetujuanmu dicatat di riwayat dokumen.")) : null,
+        h("p", { className: "ap-muted" }, T("Persetujuanmu dicatat di riwayat dokumen."))) : null,
       tdlg ? transitionDialogEl() : null,
       rdlg ? renameDialogEl() : null,
       confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: "Ya, batalkan", cancelLabel: "Kembali",
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
-        "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null,
-      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+        T("Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.")) : null,
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),
         onClose: function () { setConfirmDel(false); }, onConfirm: removeDoc },
-        mm.trash ? "Data ini dipindahkan ke Sampah bersama baris dan lampirannya, dan bisa dipulihkan dari sana sebelum terhapus permanen."
-          : "Data ini dihapus permanen dan tidak bisa dikembalikan.") : null,
-      blocked ? h(R.Dialog, { title: "Belum bisa dihapus", onClose: function () { setBlocked(null); },
-        footer: [h(R.Button, { key: "c", variant: "primary", onClick: function () { setBlocked(null); } }, "Mengerti")] },
+        mm.trash ? T("Data ini dipindahkan ke Sampah bersama baris dan lampirannya, dan bisa dipulihkan dari sana sebelum terhapus permanen.")
+          : T("Data ini dihapus permanen dan tidak bisa dikembalikan.")) : null,
+      blocked ? h(R.Dialog, { title: T("Belum bisa dihapus"), onClose: function () { setBlocked(null); },
+        footer: [h(R.Button, { key: "c", variant: "primary", onClick: function () { setBlocked(null); } }, T("Mengerti"))] },
         h("p", { className: "ap-blocked-lead" }, (titleText || rec.name) + " masih ditautkan record lain. Lepaskan tautannya, batalkan dokumennya, atau biarkan data ini tetap ada."),
         h("ul", { className: "ap-blocked" }, blockerLines(blocked, rec.name).map(function (x, i) {
           return h("li", { key: i }, x.href ? h("a", { href: x.href, onClick: function () { setBlocked(null); } }, x.text) : h("span", { className: "ap-muted" }, x.text));
@@ -1231,7 +1232,7 @@
       }, function () { if (!dead) p.onNone(); });
       return function () { dead = true; };
     }, [p.model, p.name]);
-    if (!groups) return h(R.Spinner, { size: "sm", label: "Memuat yang terkait" });
+    if (!groups) return h(R.Spinner, { size: "sm", label: T("Memuat yang terkait") });
     return h("ul", { className: "ap-links" }, groups.map(function (g) {
       return h("li", { key: g.model + "/" + g.field },
         h("a", { href: linkHref(g, "menautkan " + p.name) },
@@ -1254,7 +1255,7 @@
     }, [open]);
     useEffect(function () { if (p.disabled) setOpen(false); }, [p.disabled]);
     return h("span", { className: "ap-toolmenu", ref: wrap },
-      h(R.IconButton, { icon: "more", label: "Tindakan lain", className: "ap-morebtn", disabled: p.disabled, "aria-haspopup": "menu",
+      h(R.IconButton, { icon: "more", label: T("Tindakan lain"), className: "ap-morebtn", disabled: p.disabled, "aria-haspopup": "menu",
         "aria-expanded": open ? "true" : "false", onClick: function () { setOpen(!open); } }),
       // the menu hangs from the button's right edge; when the button sits near the left (the header wraps on tablets
       // and phones) it opens to the right instead of running off the screen
@@ -1303,14 +1304,14 @@
           h("span", { className: "ap-ubah-handle", "aria-hidden": "true" }, h(R.Icon, { name: "drag" })),
           h("span", { className: "ap-ubah-row-t" }, f ? L(f.label) || n : n, h("small", null, n)),
           h("span", { className: "ap-ubah-tools" },
-            h(R.IconButton, { icon: "arrowup", label: "Naik", disabled: u.busy || i === 0, onClick: function () { move(at, { s: s, c: c, i: i - 1 }); } }),
-            h(R.IconButton, { icon: "arrowdown", label: "Turun", disabled: u.busy || i === names.length - 1, onClick: function () { move(at, { s: s, c: c, i: i + 1 }); } })));
+            h(R.IconButton, { icon: "arrowup", label: T("Naik"), disabled: u.busy || i === 0, onClick: function () { move(at, { s: s, c: c, i: i - 1 }); } }),
+            h(R.IconButton, { icon: "arrowdown", label: T("Turun"), disabled: u.busy || i === names.length - 1, onClick: function () { move(at, { s: s, c: c, i: i + 1 }); } })));
       }));
     }
     return h(React.Fragment, null,
-      h(R.Alert, { tone: "info", title: "Geser kolom isian untuk mengubah urutan formulir" }, "Perubahan jadi change set dan langsung berlaku untuk semua orang."),
+      h(R.Alert, { tone: "info", title: T("Geser kolom isian untuk mengubah urutan formulir") }, T("Perubahan jadi change set dan langsung berlaku untuk semua orang.")),
       layout.map(function (sec, s) {
-        return h(R.Card, { key: s, title: L(sec.section) || "Rincian" },
+        return h(R.Card, { key: s, title: L(sec.section) || T("Rincian") },
           sec.columns ? h("div", { className: "rk-form-grid" }, sec.columns.map(function (col, c) { return h("div", { key: c, className: "pv-col" }, rows(col, s, c)); }))
             : rows(sec.fields || [], s, undefined));
       }));

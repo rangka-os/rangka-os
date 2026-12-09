@@ -41,6 +41,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var PAGE_SIZE = 20, BOARD_LIMIT = 200, CAL_LIMIT = 500, DEBOUNCE_MS = 300, OPEN_DELAY_MS = 1200;
@@ -327,7 +328,7 @@
     return out;
   }
 
-  var STATUSES = [["draft", "Draf", ""], ["submitted", "Diajukan", "info"], ["paid", "Lunas", "ok"], ["partly", "Dibayar sebagian", "warn"], ["overdue", "Jatuh tempo", "bad"], ["cancelled", "Dibatalkan", ""]];
+  var STATUSES = [["draft", T("Draf"), ""], ["submitted", T("Diajukan"), "info"], ["paid", T("Lunas"), "ok"], ["partly", T("Dibayar sebagian"), "warn"], ["overdue", T("Jatuh tempo"), "bad"], ["cancelled", T("Dibatalkan"), ""]];
 
   /** The answer of POST /r/{model}/submit as rows for the result dialog: {ok, held, failed}; a failed row says why
    *  (the rule's words) and whether only warnings stopped it (force: "Ajukan tetap" may resend it with force). */
@@ -338,7 +339,7 @@
       else if (r.status === 202) out.held.push({ name: r.name });
       else {
         var e = r.error || {}, errs = e.errors || [], warns = e.warnings || [];
-        var words = (errs.length ? errs : warns).map(function (x) { return x.message; }).filter(Boolean).join(" · ") || e.message || "Ditolak";
+        var words = (errs.length ? errs : warns).map(function (x) { return x.message; }).filter(Boolean).join(" · ") || e.message || T("Ditolak");
         out.failed.push({ name: r.name, message: words, force: !!e.needs_force && !errs.length });
       }
     });
@@ -378,7 +379,7 @@
 
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
   function fmtNum(n) { return Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
-  function colLabel(eng, m, f) { if (f === "name") return "Nomor"; if (f === "status") return "Status"; var fd = eng.field(m, f); return fd ? L(fd.label) : f; }
+  function colLabel(eng, m, f) { if (f === "name") return T("Nomor"); if (f === "status") return T("Status"); var fd = eng.field(m, f); return fd ? L(fd.label) : f; }
   function opt(fd, v) { return (fd.options || []).filter(function (o) { return o.value === v; })[0]; }
   function lower(s) { return String(s || "").toLowerCase(); }
 
@@ -396,19 +397,20 @@
   function cellFor(m, f, rec, ctx) {
     ctx = ctx || live;
     var eng = ctx.eng, mm = ctx.meta.models[m], v = rec[f];
-    if (f === "name") return h("span", { className: "rk-doc-no" }, /^DRAFT-/.test(rec.name) ? "Draf baru" : rec.name);
+    if (f === "name") return h("span", { className: "rk-doc-no" }, /^DRAFT-/.test(rec.name) ? T("Draf baru") : rec.name);
     if (f === "status" && mm.is_submittable) return h(R.StatusChip, { status: rec.status || eng.status(m, rec) });
     var fd = eng.field(m, f);
     if (!fd) return v == null ? "" : String(v);
     if (fd.type === "password") return "••••••";
     if (v == null || v === "") return fd.type === "check" ? h("span", { style: { color: "var(--faint)" } }, "—") : "";
     if (fd.type === "select") return optChip(fd, v);
-    if (fd.type === "check") return v ? h(R.Icon, { name: "check", label: "Ya" }) : h("span", { style: { color: "var(--faint)" } }, "—");
+    if (fd.type === "check") return v ? h(R.Icon, { name: "check", label: T("Ya") }) : h("span", { style: { color: "var(--faint)" } }, "—");
     if (fd.type === "link" && fd.to === "user") { var t = ctx.cache.title("user", v); return h("span", { className: "pv-user" }, h(R.Avatar, { name: t, size: 20 }), t); }
     if (fd.type === "link") return ctx.cache.title(fd.to, v);
     if (fd.type === "multilink") return !RA.multilinkNames(v).length ? "" : RA.multilinkChips ? RA.multilinkChips(ctx, fd, v, false) : RA.multilinkNames(v).join(", ");
     if (fd.type === "currency") return h(R.Amount, { value: v });
     if (fd.type === "date") return global.RangkaAppAPI.tanggal(v);
+    if (fd.type === "datetime" && global.RangkaI18n) return global.RangkaI18n.dateTime(v); // the person's zone (contract 0125 §6)
     if (fd.type === "percent") return fmtNum(v) + "%";
     // contract 0111: richtext and markdown as plain text on one line, a time as HH:MM, a password as dots
     var pv = RA.plainValue ? RA.plainValue(fd, v) : null;
@@ -420,12 +422,12 @@
   /* ---------------------------------------------------------------- "no access" state, shared by every view */
   function ForbiddenState(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: "Kamu tidak punya akses ke " + p.what },
-      "Minta pemilik usaha atau admin untuk membuka aksesnya, atau pilih halaman lain dari menu."));
+      T("Minta pemilik usaha atau admin untuk membuka aksesnya, atau pilih halaman lain dari menu.")));
   }
 
   function errorMessage(e) {
     var first = e && e.body && Array.isArray(e.body.errors) && e.body.errors[0];
-    return (first && first.message) || (e && e.message) || "Permintaan gagal";
+    return (first && first.message) || (e && e.message) || T("Permintaan gagal");
   }
 
   /* ---------------------------------------------------------------- quick filters (options come from the server) */
@@ -466,7 +468,7 @@
       }
     });
     if (mm.is_submittable) {
-      out.unshift({ key: "__status", field: "status", label: "Status", options: STATUSES.map(function (s) { return { value: s[0], label: s[1], tone: s[2] || undefined }; }) });
+      out.unshift({ key: "__status", field: "status", label: T("Status"), options: STATUSES.map(function (s) { return { value: s[0], label: s[1], tone: s[2] || undefined }; }) });
     }
     return out;
   }
@@ -509,7 +511,7 @@
       }, function (e) {
         delete inflight.current[name];
         setOne(name, undefined);
-        if (e && e.status === 403) { ctx.toast("bad", "Kamu tidak boleh memindahkan ini", errorMessage(e)); return; }
+        if (e && e.status === 403) { ctx.toast("bad", T("Kamu tidak boleh memindahkan ini"), errorMessage(e)); return; }
         ctx.toast(e && e.status === 422 ? "warn" : "bad", errorMessage(e), e && e.status === 422 ? "Buka " + (eng.title(m, rec) || name) + " untuk melengkapinya." : undefined);
         // Leave the card back in its column and the message on screen for a moment before the record opens.
         if (e && e.status === 422) setTimeout(function () { ctx.navigate("#/r/" + m + "/" + encodeURIComponent(name)); }, OPEN_DELAY_MS);
@@ -527,8 +529,8 @@
             o.probability != null ? h("span", { className: "pv-prob" }, o.probability + "%") : null,
             // the order is views.kanban.columns: a board the person picked on another field has none to save
             u.on && kb.fromView ? h("span", { className: "ap-ubah-tools ap-ubah-coltools" },
-              h(R.Button, { size: "sm", "aria-label": "Geser " + L(o.label) + " ke kiri", title: "Geser ke kiri", disabled: u.busy || ci === 0, onClick: function () { moveCol(ci, -1); } }, "←"),
-              h(R.Button, { size: "sm", "aria-label": "Geser " + L(o.label) + " ke kanan", title: "Geser ke kanan", disabled: u.busy || ci === cols.length - 1, onClick: function () { moveCol(ci, 1); } }, "→")) : null),
+              h(R.Button, { size: "sm", "aria-label": "Geser " + L(o.label) + " ke kiri", title: T("Geser ke kiri"), disabled: u.busy || ci === 0, onClick: function () { moveCol(ci, -1); } }, "←"),
+              h(R.Button, { size: "sm", "aria-label": "Geser " + L(o.label) + " ke kanan", title: T("Geser ke kanan"), disabled: u.busy || ci === cols.length - 1, onClick: function () { moveCol(ci, 1); } }, "→")) : null),
           total != null ? h("div", { className: "pv-sum" }, R.formatRupiah(total)) : null,
           h("div", { className: "pv-cards" }, items.map(function (r) {
             var open = function () { ctx.navigate("#/r/" + m + "/" + encodeURIComponent(r.name)); };
@@ -545,12 +547,12 @@
               // Touch screens and keyboards cannot drag: the same move as a drop, from a select on the card.
               ro ? null : h("select", { className: "pv-card-move", value: "", "aria-label": "Pindah " + cardTitle(r) + " ke",
                   onClick: stop, onKeyDown: stop, onChange: function (e) { var to = e.target.value; if (to) move(r.name, to); } },
-                h("option", { value: "" }, "Pindah ke…"),
+                h("option", { value: "" }, T("Pindah ke…")),
                 cols.filter(function (x) { return x.value !== o.value; }).map(function (x) { return h("option", { key: x.value, value: x.value }, L(x.label)); })));
           })));
       }),
       u.on ? h("section", { key: "__add", className: "pv-col-k ap-ubah-addcol" },
-        h(R.Button, { icon: "add", disabled: u.busy, onClick: function () { setAddingStage(true); } }, "Tambah tahap")) : null,
+        h(R.Button, { icon: "add", disabled: u.busy, onClick: function () { setAddingStage(true); } }, T("Tambah tahap"))) : null,
       addingStage ? h(RA.AddStatusDialog, { key: "__dlg", model: m, field: kb.group_by, baseOptions: gf.options || [], kanbanColumns: kb.columns, meta: ctx.meta, u: u, onClose: function () { setAddingStage(false); } }) : null);
   }
 
@@ -599,7 +601,7 @@
    *  below. A card is a link to the record; no checkbox (bulk actions are laptop work, P7). */
   function ListCards(p) {
     var ctx = p.ctx, m = p.model, s = cardSlots(ctx.meta, m, p.columns);
-    var label = L((ctx.meta.models[m] || {}).label) || "Daftar";
+    var label = L((ctx.meta.models[m] || {}).label) || T("Daftar");
     function cell(c, r) { return c ? cellFor(m, c, r, ctx) : null; }
     var items = p.loading
       ? Array.apply(null, Array(p.skeleton || 4)).map(function (_, i) {
@@ -620,8 +622,8 @@
       });
     return h("div", { className: "rk-table-card ap-list ap-lc" },
       h("ul", { className: "ap-lc-list", "aria-label": label, "aria-busy": p.loading ? "true" : undefined }, items),
-      p.loading ? h("span", { className: "rk-sr", role: "status" }, "Memuat data…")
-        : p.rows.length ? null : h("div", { className: "rk-cmd-empty" }, p.emptyText || "Tidak ada data yang cocok dengan filter"),
+      p.loading ? h("span", { className: "rk-sr", role: "status" }, T("Memuat data…"))
+        : p.rows.length ? null : h("div", { className: "rk-cmd-empty" }, p.emptyText || T("Tidak ada data yang cocok dengan filter")),
       p.footer ? h("div", { className: "ap-pager" }, p.footer) : null);
   }
 
@@ -652,7 +654,7 @@
     return h("div", { className: "rk-table-card ap-list" },
       h("div", { className: "rk-tw" }, h("table", { className: "rk-table", "aria-busy": p.loading ? "true" : undefined },
         h("thead", null, h("tr", null,
-          pick ? h("th", { className: "rk-cb-cell" }, h(R.Checkbox, { checked: all, indeterminate: some, "aria-label": "Pilih semua", disabled: p.loading || !names.length,
+          pick ? h("th", { className: "rk-cb-cell" }, h(R.Checkbox, { checked: all, indeterminate: some, "aria-label": T("Pilih semua"), disabled: p.loading || !names.length,
             onChange: function () { p.onSelect(names, !all); } })) : null,
           cols.map(function (c) {
             return h("th", { key: c.key, className: c.numeric ? "rk-num" : undefined, "aria-sort": c.on ? (p.sort.dir === "asc" ? "ascending" : "descending") : undefined },
@@ -676,8 +678,8 @@
               pick ? h("td", { className: "rk-cb-cell", onClick: stop }, h(R.Checkbox, { checked: on, "aria-label": "Pilih " + r.name, onChange: function () { p.onSelect([r.name], !on); } })) : null,
               cols.map(function (c) { return h("td", { key: c.key, className: c.numeric ? "rk-num" : undefined }, cellFor(m, c.key, r, ctx)); }));
           })))),
-      p.loading ? h("span", { className: "rk-sr", role: "status" }, "Memuat data…")
-        : p.rows.length ? null : h("div", { className: "rk-cmd-empty" }, p.emptyText || "Tidak ada data yang cocok dengan filter"),
+      p.loading ? h("span", { className: "rk-sr", role: "status" }, T("Memuat data…"))
+        : p.rows.length ? null : h("div", { className: "rk-cmd-empty" }, p.emptyText || T("Tidak ada data yang cocok dengan filter")),
       p.footer ? h("div", { className: "ap-pager" }, p.footer) : null);
   }
 
@@ -690,7 +692,7 @@
     }
     var fd = ctx.eng.field(m, field);
     if (fd && fd.type === "select") { var o = opt(fd, g.key); return o ? L(o.label) : String(g.key); }
-    if (fd && fd.type === "check") return g.key === true || g.key === "true" ? "Ya" : "Tidak";
+    if (fd && fd.type === "check") return g.key === true || g.key === "true" ? T("Ya") : T("Tidak");
     return g.label || String(g.key);
   }
 
@@ -703,10 +705,10 @@
   function GroupView(p) {
     var ctx = p.ctx, m = p.model, field = p.field, agg = p.agg;
     if (p.error) {
-      return h(R.Alert, { tone: "bad", title: "Ringkasan per kelompok tidak bisa dimuat", actions: h(R.Button, { onClick: p.onRetry }, "Coba lagi") }, errorMessage(p.error));
+      return h(R.Alert, { tone: "bad", title: T("Ringkasan per kelompok tidak bisa dimuat"), actions: h(R.Button, { onClick: p.onRetry }, T("Coba lagi")) }, errorMessage(p.error));
     }
     if (!agg) return h("div", { className: "ap-groups-loading" }, [0, 1, 2].map(function (i) { return h(R.Skeleton, { key: i, variant: "text" }); }));
-    if (!agg.count) return h("div", { className: "rk-cmd-empty" }, "Tidak ada data yang cocok dengan filter");
+    if (!agg.count) return h("div", { className: "rk-cmd-empty" }, T("Tidak ada data yang cocok dengan filter"));
     var gfd = ctx.eng.field(m, field);
     var raw = gfd && gfd.type === "check" ? mergeCheckGroups(agg.groups) : agg.groups || [];
     var groups = raw.map(function (g) {
@@ -714,7 +716,7 @@
       return { key: g.key, label: groupLabel(ctx, m, field, g), count: g.count, values: g.values, open: !!st, depth: g.depth || 0,
         rows: st ? h(GroupRows, { ctx: ctx, model: m, columns: p.columns, state: st, onMore: function () { p.onMore(g.key); } }) : null };
     });
-    if (agg.other && agg.other.count) groups.push({ key: "__other", label: "Lainnya", count: agg.other.count, values: agg.other.values, disabled: true });
+    if (agg.other && agg.other.count) groups.push({ key: "__other", label: T("Lainnya"), count: agg.other.count, values: agg.other.values, disabled: true });
     return h("div", { className: "ap-groupview" }, h(R.GroupList, { groups: groups,
       valueFormat: function (k, v) { return valueText(ctx, m, k, v); },
       onToggle: function (key) { if (key !== "__other") p.onToggle(key); } }));
@@ -722,11 +724,11 @@
 
   function GroupRows(p) {
     var st = p.state;
-    if (st.error) return h(R.Alert, { tone: "bad", title: "Baris kelompok ini tidak bisa dimuat" }, errorMessage(st.error));
+    if (st.error) return h(R.Alert, { tone: "bad", title: T("Baris kelompok ini tidak bisa dimuat") }, errorMessage(st.error));
     return h(React.Fragment, null,
       h(ListTable, { ctx: p.ctx, model: p.model, columns: p.columns, rows: st.rows, loading: st.loading && !st.rows.length, skeleton: 3 }),
       st.rows.length < st.total ? h("div", { className: "ap-group-more" },
-        h(R.Button, { size: "sm", loading: st.loading, disabled: st.loading, onClick: p.onMore }, "Muat lagi")) : null);
+        h(R.Button, { size: "sm", loading: st.loading, disabled: st.loading, onClick: p.onMore }, T("Muat lagi"))) : null);
   }
 
   /* ---------------------------------------------------------------- report: chosen columns, the page's rows, totals of every row */
@@ -750,7 +752,7 @@
     }
     if (p.loading) return h("div", { className: "rk-report ap-report-loading" }, h(R.Skeleton, { variant: "text", lines: 6 }));
     return h(React.Fragment, null,
-      h(R.ReportTable, { columns: cols, rows: p.rows, totals: totals, emptyText: "Tidak ada data yang cocok dengan filter",
+      h(R.ReportTable, { columns: cols, rows: p.rows, totals: totals, emptyText: T("Tidak ada data yang cocok dengan filter"),
         onColumnsChange: function (next) { p.onColumns(next.map(function (c) { return c.field; })); } }),
       p.footer ? h("div", { className: "ap-pager" }, p.footer) : null);
   }
@@ -967,10 +969,10 @@
     }
 
     if (err && err.status === 403) return h(ForbiddenState, { what: label });
-    if (err && err.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" })); // the shell shows the sign-in dialog; signing in reloads
+    if (err && err.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: T("Menunggu masuk") })); // the shell shows the sign-in dialog; signing in reloads
     if (err && !loading) {
       return h("div", { className: "rk-shell-content" }, h(R.Alert, { tone: "bad", title: "Daftar " + lower(label) + " tidak bisa dimuat",
-        actions: h(R.Button, { onClick: function () { setReload(reload + 1); } }, "Coba lagi") }, errorMessage(err)));
+        actions: h(R.Button, { onClick: function () { setReload(reload + 1); } }, T("Coba lagi")) }, errorMessage(err)));
     }
 
     function create() { ctx.navigate("#/r/" + m + "/new"); }
@@ -983,29 +985,29 @@
     /* ---- toolbar: search and quick filters, then Urutkan, Kolom, Kelompok and the view switcher */
     var allCols = ["name"].concat(mm.is_submittable ? ["status"] : [], (mm.fields || []).filter(function (f) { return f.type !== "table"; }).map(function (f) { return f.name; }));
     function sortItems() {
-      var items = [{ heading: "Urutkan menurut" }].concat(columns.map(function (c) {
+      var items = [{ heading: T("Urutkan menurut") }].concat(columns.map(function (c) {
         return { label: colLabel(eng, m, c), checked: !!sort && sort.key === c, onSelect: function () { setSortTo({ key: c, dir: sort && sort.key === c ? sort.dir : "asc" }); } };
       }));
       return items.concat(["-",
-        { label: "Naik", icon: "arrowup", checked: !!sort && sort.dir === "asc", disabled: !sort, onSelect: function () { setSortTo({ key: sort.key, dir: "asc" }); } },
-        { label: "Turun", icon: "arrowdown", checked: !!sort && sort.dir === "desc", disabled: !sort, onSelect: function () { setSortTo({ key: sort.key, dir: "desc" }); } }]);
+        { label: T("Naik"), icon: "arrowup", checked: !!sort && sort.dir === "asc", disabled: !sort, onSelect: function () { setSortTo({ key: sort.key, dir: "asc" }); } },
+        { label: T("Turun"), icon: "arrowdown", checked: !!sort && sort.dir === "desc", disabled: !sort, onSelect: function () { setSortTo({ key: sort.key, dir: "desc" }); } }]);
     }
     function columnItems() {
-      var items = [{ heading: "Tampilkan kolom" }].concat(allCols.map(function (c) {
+      var items = [{ heading: T("Tampilkan kolom") }].concat(allCols.map(function (c) {
         var on = columns.indexOf(c) >= 0;
         return { label: colLabel(eng, m, c), checked: on, disabled: on && columns.length < 2, onSelect: function () {
           setPrefs({ columns: on ? columns.filter(function (x) { return x !== c; }) : columns.concat([c]) });
         } };
       }));
       if (u.on) {
-        items.push("-", { label: "Jadikan bawaan untuk semua", icon: "team", disabled: u.busy, onSelect: function () {
+        items.push("-", { label: T("Jadikan bawaan untuk semua"), icon: "team", disabled: u.busy, onSelect: function () {
           u.quiet(u.edit("custom/" + m + ".rk", function (ex) { return RA.opsListColumns(m, columns, ex); }));
         } });
       }
       return items;
     }
     function boardItems() {
-      return [{ heading: "Kolom papan menurut" }].concat(bfields.map(function (f) {
+      return [{ heading: T("Kolom papan menurut") }].concat(bfields.map(function (f) {
         return { label: colLabel(eng, m, f), checked: f === spec.group_by, onSelect: function () { setPrefs({ board: f }); } };
       }));
     }
@@ -1015,7 +1017,7 @@
       }));
     }
     function groupItems() {
-      return [{ heading: "Kelompokkan menurut" }].concat(gfields.map(function (f) {
+      return [{ heading: T("Kelompokkan menurut") }].concat(gfields.map(function (f) {
         return { label: colLabel(eng, m, f), checked: f === gfield, onSelect: function () { setPrefs({ group: f }); } };
       }));
     }
@@ -1031,7 +1033,7 @@
     } } : null;
     var tools = h("div", { className: "ap-list-tools" },
       ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
-        "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, "Ditugaskan ke saya") : null,
+        "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: "Kelompok: " + (lane ? colLabel(eng, m, lane) : "tidak ada"), items: laneItems }) : null,
@@ -1055,7 +1057,7 @@
       toolbar = h(React.Fragment, null, toolbar, h("div", { className: "ap-routefilter", role: "status" },
         h(R.Icon, { name: "filter" }),
         h("span", null, p.routeNote ? "Menampilkan " + lower(label) + " yang " + p.routeNote : "Menampilkan " + lower(label) + " yang tersaring"),
-        h(R.Button, { size: "sm", variant: "quiet", onClick: function () { ctx.navigate("#/r/" + m); } }, "Hapus saringan")));
+        h(R.Button, { size: "sm", variant: "quiet", onClick: function () { ctx.navigate("#/r/" + m); } }, T("Hapus saringan"))));
     }
 
     var total = view === "group" ? (agg ? agg.count : 0) : data.total;
@@ -1071,7 +1073,7 @@
     // the calendar shows its empty period (the range is a filter of its own), never "Belum ada"
     if (!busy && !total && !filtered && !(u.on && board) && !(view === "group" && aggErr) && view !== "calendar") {
       return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar,
-        h(R.EmptyState, { title: "Belum ada " + lower(label), actions: canCreate ? h(R.Button, { variant: "primary", icon: "add", className: "ap-create", onClick: create }, "Buat yang pertama") : null })));
+        h(R.EmptyState, { title: "Belum ada " + lower(label), actions: canCreate ? h(R.Button, { variant: "primary", icon: "add", className: "ap-create", onClick: create }, T("Buat yang pertama")) : null })));
     }
 
     var pager = !board && view !== "group" && view !== "tree" && view !== "calendar" && view !== "gantt" && data.total > PAGE_SIZE
@@ -1098,7 +1100,7 @@
         setBulkResult(sum);
         setSelected({});
         setReload(function (x) { return x + 1; });
-      }, function (e) { ctx.toast("bad", "Gagal mengajukan", (e && e.message) || ""); }).then(function () { setBulkBusy(false); });
+      }, function (e) { ctx.toast("bad", T("Gagal mengajukan"), (e && e.message) || ""); }).then(function () { setBulkBusy(false); });
     }
     // "Ubah kolom" (contract 0119 §6): the picked rows, or every record the list matches once the whole page is picked
     var canBulkEdit = !!(BE && !ctx.readOnly && BE.canWrite(mm) && BE.bulkEditableFields(mm).length && RA.BulkEditDialog);
@@ -1119,18 +1121,18 @@
       onClose: function () { setBulkEditing(false); },
       onEnded: function () { setSelected({}); setAllMatching(false); setReload(function (x) { return x + 1; }); } }) : null;
     var forceable = bulkResult ? bulkResult.failed.filter(function (f) { return f.force; }) : [];
-    var bulkDialog = bulkResult ? h(R.Dialog, { title: "Hasil pengajuan", onClose: function () { if (!bulkBusy) setBulkResult(null); },
+    var bulkDialog = bulkResult ? h(R.Dialog, { title: T("Hasil pengajuan"), onClose: function () { if (!bulkBusy) setBulkResult(null); },
       footer: [
         forceable.length ? h(R.Button, { key: "f", disabled: bulkBusy, loading: bulkBusy, onClick: function () { submitPicked(forceable.map(function (f) { return f.name; }), true); } },
           "Ajukan tetap " + forceable.length) : null,
-        h(R.Button, { key: "c", variant: "primary", disabled: bulkBusy, onClick: function () { setBulkResult(null); } }, "Tutup")
+        h(R.Button, { key: "c", variant: "primary", disabled: bulkBusy, onClick: function () { setBulkResult(null); } }, T("Tutup"))
       ].filter(Boolean) },
       h("p", { className: "ap-bulk-sum" }, [bulkResult.ok.length + " diajukan", bulkResult.held.length ? bulkResult.held.length + " menunggu persetujuan" : null,
         bulkResult.failed.length ? bulkResult.failed.length + " ditolak" : null].filter(Boolean).join(" · ")),
       h("ul", { className: "ap-bulk-list" },
         bulkResult.failed.map(function (f) { return h("li", { key: "f" + f.name, className: f.force ? "is-held" : "is-bad" }, h("b", null, bulkResult.titles[f.name] || f.name), h("span", null, f.message + (f.force ? " (peringatan; bisa diajukan tetap)" : ""))); }),
-        bulkResult.held.map(function (f) { return h("li", { key: "h" + f.name, className: "is-held" }, h("b", null, bulkResult.titles[f.name] || f.name), h("span", null, "Menunggu persetujuan")); }),
-        bulkResult.ok.map(function (f) { return h("li", { key: "o" + f.name, className: "is-ok" }, h("b", null, f.number), h("span", null, "Diajukan")); }))) : null;
+        bulkResult.held.map(function (f) { return h("li", { key: "h" + f.name, className: "is-held" }, h("b", null, bulkResult.titles[f.name] || f.name), h("span", null, T("Menunggu persetujuan"))); }),
+        bulkResult.ok.map(function (f) { return h("li", { key: "o" + f.name, className: "is-ok" }, h("b", null, f.number), h("span", null, T("Diajukan"))); }))) : null;
 
     /* ---- calendar and Gantt: moved records replace their row; read only per contract 0118 §4 */
     function movedRow(rec) { setData(function (cur) { return { rows: cur.rows.map(function (r) { return r.name === rec.name ? rec : r; }), total: cur.total }; }); }
@@ -1174,13 +1176,13 @@
     function key(c) { return typeof c === "string" ? c : c && c.field; }
     var cols = p.columns.filter(function (c) { if (seen[key(c)]) return false; seen[key(c)] = 1; return true; });
     function save(next) { u.quiet(u.edit("custom/" + m + ".rk", function (ex) { return RA.opsListColumns(m, next, ex); })); }
-    return h("div", { className: "ap-ubah-chips", role: "list", "aria-label": "Kolom daftar" }, cols.map(function (c, i) {
+    return h("div", { className: "ap-ubah-chips", role: "list", "aria-label": T("Kolom daftar") }, cols.map(function (c, i) {
       var lab = colLabel(ctx.eng, m, key(c));
       return h("div", { key: key(c), className: "ap-ubah-chip", role: "listitem" },
         h("span", { className: "ap-ubah-chip-t" }, lab),
-        h(R.Button, { size: "sm", "aria-label": "Geser " + lab + " ke kiri", title: "Geser ke kiri", disabled: u.busy || i === 0, onClick: function () { save(RA.moveItem(cols, i, i - 1)); } }, "←"),
-        h(R.Button, { size: "sm", "aria-label": "Geser " + lab + " ke kanan", title: "Geser ke kanan", disabled: u.busy || i === cols.length - 1, onClick: function () { save(RA.moveItem(cols, i, i + 1)); } }, "→"),
-        h(R.Button, { size: "sm", variant: "quiet", "aria-label": "Sembunyikan " + lab, disabled: u.busy || cols.length < 2, onClick: function () { save(cols.filter(function (_, j) { return j !== i; })); } }, "Sembunyikan"));
+        h(R.Button, { size: "sm", "aria-label": "Geser " + lab + " ke kiri", title: T("Geser ke kiri"), disabled: u.busy || i === 0, onClick: function () { save(RA.moveItem(cols, i, i - 1)); } }, "←"),
+        h(R.Button, { size: "sm", "aria-label": "Geser " + lab + " ke kanan", title: T("Geser ke kanan"), disabled: u.busy || i === cols.length - 1, onClick: function () { save(RA.moveItem(cols, i, i + 1)); } }, "→"),
+        h(R.Button, { size: "sm", variant: "quiet", "aria-label": "Sembunyikan " + lab, disabled: u.busy || cols.length < 2, onClick: function () { save(cols.filter(function (_, j) { return j !== i; })); } }, T("Sembunyikan")));
     }));
   }
 

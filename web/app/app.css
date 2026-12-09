@@ -2042,3 +2042,13 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
   .ap-pivot-wrap { max-height: none; }
 }
 .ap-report-form-switch { display: flex; margin: 0 0 12px; }
+/* Pengaturan › Bahasa dan zona waktu (contract 0125 §6) */
+.ap-locale { display: grid; gap: 8px; max-width: 640px; }
+.ap-locale .rk-field select { width: 100%; min-height: 40px; }
+.ap-locale-sample { margin: 4px 0 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ap-locale-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ap-locale-page { display: grid; gap: 16px; align-content: start; }
+.ap-locale-page > * { max-width: 720px; }
+.ap-locale-missing { list-style: none; margin: 8px 0 0; padding: 0; }
+.ap-locale-missing li { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
+.ap-locale-missing small { color: var(--muted); }

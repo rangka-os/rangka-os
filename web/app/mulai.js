@@ -18,10 +18,11 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
   var React = global.React, R = global.Rangka, RA = global.RangkaApp = global.RangkaApp || {};
   var h = React.createElement, useContext = React.useContext, useEffect = React.useEffect, useState = React.useState, useRef = React.useRef;
   var TONES = ["--field-indigo", "--field-sky", "--field-sage", "--field-amber", "--field-rose"];
-  var DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  var DAYS = [T("Minggu"), T("Senin"), T("Selasa"), T("Rabu"), T("Kamis"), T("Jumat"), T("Sabtu")];
   var GIFT = "M15 2C17.2 2 19 3.8 19 6c0 .73-.2 1.41-.53 2H23v2h-2v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V10H1V8h4.53A3.98 3.98 0 0 1 5 6c0-2.2 1.8-4 4-4 1.2 0 2.27.53 3 1.36A3.99 3.99 0 0 1 15 2Zm-4 8H5v9h6v-9Zm8 0h-6v9h6v-9ZM9 4a2 2 0 0 0-.15 4H11V6a2 2 0 0 0-2-2Zm6 0a2 2 0 0 0-2 2v2h2a2 2 0 0 0 0-4Z";
 
   function L(v) {
@@ -38,7 +39,7 @@
     return s.charAt(0).toLowerCase() + s.slice(1);
   }
   function modelLabel(meta, m) { return L((((meta && meta.models) || {})[m] || {}).label) || m; }
-  function roleLabel(meta, r) { return r === "owner" ? "Pemilik" : L((((meta && meta.roles) || {})[r] || {}).label) || r; }
+  function roleLabel(meta, r) { return r === "owner" ? T("Pemilik") : L((((meta && meta.roles) || {})[r] || {}).label) || r; }
   function isOwner(meta) { return (((meta && meta.user) || {}).roles || []).indexOf("owner") >= 0; }
   function Gift(p) {
     return h("svg", { className: "rk-icon", viewBox: "0 0 24 24", width: p.size || 16, height: p.size || 16, "aria-hidden": "true" }, h("path", { d: GIFT, fill: "currentColor" }));
@@ -92,9 +93,10 @@
     if (isNaN(d)) return "";
     var a = new Date(d.getFullYear(), d.getMonth(), d.getDate()), b = new Date(n.getFullYear(), n.getMonth(), n.getDate());
     var days = Math.round((b - a) / 864e5);
-    if (days <= 0) return "hari ini";
-    if (days === 1) return "kemarin";
-    if (days < 7) return DAYS[d.getDay()];
+    if (days <= 0) return T("hari ini");
+    if (days === 1) return T("kemarin");
+    if (days < 7) return global.RangkaI18n ? global.RangkaI18n.days()[d.getDay()] : DAYS[d.getDay()];
+    if (global.RangkaI18n) return global.RangkaI18n.day(d, { year: false });
     return d.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"][d.getMonth()];
   }
   /** The menus that wait for model today (locks whose needs name it): what doing this step opens. */
@@ -115,7 +117,7 @@
     return { stage: "perlu:" + m, model: m, prereq: true, before: s, at: k, state: "open", needs: [], answers: [],
       label: "Isi dulu " + lab,
       rest: more.length,
-      hint: "Langkah \"" + L(s.label) + "\" butuh " + [lab].concat(more).join(" dan ") + " dulu. Tambah satu " + lab + (more.length ? " lebih dulu, sisanya menyusul." : ", lalu langkah itu terbuka.") };
+      hint: "Langkah \"" + L(s.label) + "\" butuh " + [lab].concat(more).join(" dan ") + " dulu. Tambah satu " + lab + (more.length ? " lebih dulu, sisanya menyusul." : T(", lalu langkah itu terbuka.")) };
   }
   /** meta (optional) lets a locked first step name its prerequisite as the current step (stepPrereq). */
   function mulaiSummary(ob, meta) {
@@ -138,8 +140,8 @@
   /** The tour's last step: the form's primary button (Ajukan on a draft of a submittable document, else Simpan), and
    *  what pressing it does to the step, by the stage's when (whenKind). */
   function saveCopy(step, btn, kind) {
-    var b = String(btn || "Simpan").trim() || "Simpan", label = L(step.label);
-    var after = step.prereq ? (step.rest ? "Mulai di sini menunjukkan yang perlu diisi berikutnya." : "langkah \"" + L(step.before.label) + "\" terbuka di Mulai di sini.")
+    var b = String(btn || T("Simpan")).trim() || T("Simpan"), label = L(step.label);
+    var after = step.prereq ? (step.rest ? T("Mulai di sini menunjukkan yang perlu diisi berikutnya.") : "langkah \"" + L(step.before.label) + "\" terbuka di Mulai di sini.")
       : "langkah \"" + label + "\" tercentang di Mulai di sini dan langkah berikutnya terbuka.";
     var body;
     if (!/^Ajukan/i.test(b)) body = "Begitu tersimpan, " + after;
@@ -151,7 +153,7 @@
   }
   function greet(now) {
     var hr = (now || new Date()).getHours();
-    return hr < 11 ? "Pagi" : hr < 15 ? "Siang" : hr < 19 ? "Sore" : "Malam";
+    return hr < 11 ? T("Pagi") : hr < 15 ? T("Siang") : hr < 19 ? T("Sore") : "Malam";
   }
   function firstName(me) {
     var n = (me && (me.name || me.full_name)) || "";
@@ -206,7 +208,7 @@
   }
   function inviteButton(ctx, role) {
     if (!isOwner(ctx.meta)) return null;
-    return h(R.Button, { size: "sm", className: "ap-mu-invite", onClick: function () { ctx.navigate("#/pengaturan/tim"); RA.mulaiInvite = role; } }, "Undang");
+    return h(R.Button, { size: "sm", className: "ap-mu-invite", onClick: function () { ctx.navigate("#/pengaturan/tim"); RA.mulaiInvite = role; } }, T("Undang"));
   }
 
   /** The stage's `when` says whether a draft already counts (saveCopy): read from the process, quiet on failure. */
@@ -282,14 +284,14 @@
       h("aside", { className: "rk-drawer ap-kj", role: "dialog", "aria-modal": "true", "aria-labelledby": "kj-t" },
         h("header", { className: "ap-kj-head" },
           h("p", { className: "ap-kj-kick" }, kick),
-          h("span", { className: "ap-kj-x", ref: xRef }, h(R.IconButton, { icon: "close", label: "Tutup", onClick: close })),
+          h("span", { className: "ap-kj-x", ref: xRef }, h(R.IconButton, { icon: "close", label: T("Tutup"), onClick: close })),
           h("h2", { id: "kj-t", className: "ap-kj-title" }, title),
-          h(R.Button, { variant: "quiet", className: "ap-kj-full", onClick: function () { shut(); workPage(ctx, step); } }, "Buka halaman penuh")),
+          h(R.Button, { variant: "quiet", className: "ap-kj-full", onClick: function () { shut(); workPage(ctx, step); } }, T("Buka halaman penuh"))),
         h("div", { className: "ap-kj-body ap-main", ref: bodyRef, onChangeCapture: function () { dirtyRef.current = true; } }, h(RA.FormView, { key: JSON.stringify(step.prefill || null), model: step.model, name: null, prefill: step.prefill || null }))),
-      asking ? h(R.Dialog, { title: "Isian belum disimpan", onClose: function () { setAsking(false); },
-        footer: [h(R.Button, { key: "c", variant: "quiet", onClick: function () { setAsking(false); } }, "Lanjut mengisi"),
-          h(R.Button, { key: "o", variant: "primary", onClick: shut }, "Tutup tanpa menyimpan")] },
-        h("p", { className: "ap-muted" }, "Isian di form ini belum disimpan dan akan hilang.")) : null);
+      asking ? h(R.Dialog, { title: T("Isian belum disimpan"), onClose: function () { setAsking(false); },
+        footer: [h(R.Button, { key: "c", variant: "quiet", onClick: function () { setAsking(false); } }, T("Lanjut mengisi")),
+          h(R.Button, { key: "o", variant: "primary", onClick: shut }, T("Tutup tanpa menyimpan"))] },
+        h("p", { className: "ap-muted" }, T("Isian di form ini belum disimpan dan akan hilang."))) : null);
   }
   function askDraft(ctx, step) {
     var q = "Siapkan draf untuk langkah \"" + L(step.label) + "\"" + (step.hint ? ": " + L(step.hint) : ".") + " Aku periksa dulu sebelum disimpan.";
@@ -314,15 +316,15 @@
       (s.answers || []).length ? h("p", { className: "ap-mu-ans" }, "Menjawab keluhanmu: ", (s.answers || []).map(L).join("; ")) : null,
       h(Starter, { ctx: ctx, step: s }),
       aiOn ? h("div", { className: "ap-mu-raka", "data-tour": "mulai-raka" },
-          h("div", { className: "ap-mu-raka-h" }, h(R.Raka, { size: 20 }), h("b", null, "Tawaran Zafdoz")),
+          h("div", { className: "ap-mu-raka-h" }, h(R.Raka, { size: 20 }), h("b", null, T("Tawaran Zafdoz"))),
           h("p", null, "Ceritakan datanya atau kirim fotonya, aku siapkan draf untuk " + lower(L(s.label)) + ". Kamu tinggal periksa lalu simpan."),
           h("div", { className: "ap-mu-acts" },
-            h(R.Button, { variant: "primary", icon: "spark", onClick: function () { askDraft(ctx, s); } }, "Minta draf Zafdoz"),
-            h(R.Button, { onClick: function () { work(ctx, s); }, "data-tour": "mulai-kerjakan" }, "Isi sendiri")))
+            h(R.Button, { variant: "primary", icon: "spark", onClick: function () { askDraft(ctx, s); } }, T("Minta draf Zafdoz")),
+            h(R.Button, { onClick: function () { work(ctx, s); }, "data-tour": "mulai-kerjakan" }, T("Isi sendiri"))))
         : h("div", { className: "ap-mu-acts" },
-          h(R.Button, { variant: "primary", icon: "right", onClick: function () { work(ctx, s); }, "data-tour": "mulai-kerjakan" }, "Kerjakan"),
-          imp && ctx.features && ctx.features.imports ? h(R.Button, { icon: "download", onClick: function () { ctx.navigate("#/import/" + imp); } }, "Impor dari file") : null),
-      opens.length ? h("p", { className: "ap-mu-opens" }, h(Gift, null), "Setelah ini terbuka: " + opens.slice(0, 3).join(", ") + (opens.length > 3 ? ", dan lainnya" : "")) : null);
+          h(R.Button, { variant: "primary", icon: "right", onClick: function () { work(ctx, s); }, "data-tour": "mulai-kerjakan" }, T("Kerjakan")),
+          imp && ctx.features && ctx.features.imports ? h(R.Button, { icon: "download", onClick: function () { ctx.navigate("#/import/" + imp); } }, T("Impor dari file")) : null),
+      opens.length ? h("p", { className: "ap-mu-opens" }, h(Gift, null), "Setelah ini terbuka: " + opens.slice(0, 3).join(", ") + (opens.length > 3 ? T(", dan lainnya") : "")) : null);
   }
 
   /** Contract 0076 §4: what the owner named in the interview for this step's model, minus what is already saved (the
@@ -347,7 +349,7 @@
     var ctx = p.ctx, s = p.step, rows = starterRows(ctx.onboarding && ctx.onboarding.data, s);
     if (!rows.length) return null;
     return h("div", { className: "ap-mu-starter", "data-tour": "mulai-starter" },
-      h("span", { className: "ap-mu-faint" }, p.again ? "Tambah juga dari ceritamu:" : "Dari ceritamu:"),
+      h("span", { className: "ap-mu-faint" }, p.again ? T("Tambah juga dari ceritamu:") : T("Dari ceritamu:")),
       rows.map(function (x, i) {
         var step = Object.assign({}, s, { model: x.model, prefill: x.row });
         return h(R.Button, { key: i, size: "sm", icon: "plus", onClick: function () { work(ctx, step); } },
@@ -374,7 +376,7 @@
         : cur ? h("span", { className: "ap-mu-dot now" }, String(k + 1))
         : s.state === "locked" ? h("span", { className: "ap-mu-dot" }, h(R.Icon, { name: "lock" }))
         : h("span", { className: "ap-mu-dot" }, String(k + 1));
-      var state = s.state === "done" ? "beres" : cur ? "langkah sekarang" : s.state === "locked" ? "menunggu langkah sebelumnya" : "belum";
+      var state = s.state === "done" ? "beres" : cur ? T("langkah sekarang") : s.state === "locked" ? T("menunggu langkah sebelumnya") : "belum";
       var body;
       if (cur) {
         var owner = role === "owner" ? null : mem[0] ? { name: mem[0].full_name || mem[0].email, role: role } : null;
@@ -388,7 +390,7 @@
           // the step is done with its first record; the rest the owner named stays one click away (0076 §4)
           h(Starter, { ctx: ctx, step: s, again: true }));
       } else {
-        var whoLine = role === "owner" ? h("p", { className: "ap-mu-meta" }, h(Who, { name: "Kamu", tone: roleTone(meta, "owner"), size: 18 }), "Untuk kamu.")
+        var whoLine = role === "owner" ? h("p", { className: "ap-mu-meta" }, h(Who, { name: "Kamu", tone: roleTone(meta, "owner"), size: 18 }), T("Untuk kamu."))
           : mem.length ? h("p", { className: "ap-mu-meta" }, h(Who, { name: mem[0].full_name || mem[0].email, tone: roleTone(meta, role), size: 18 }),
               "Untuk " + (mem[0].full_name || mem[0].email) + ", " + lower(roleLabel(meta, role)) + ".")
           : h("p", { className: "ap-mu-meta" }, h(Who, null), "Untuk " + lower(roleLabel(meta, role)) + ". Belum ada yang bergabung.");
@@ -403,23 +405,23 @@
         mark, h("span", { className: "rk-sr" }, "Langkah " + (k + 1) + ", " + state + ". "), body);
     });
     if (pre) items.splice(pre.at, 0, preItem());
-    return h("ol", { className: "ap-mu-path", "aria-label": "Langkah tahap ini" }, items);
+    return h("ol", { className: "ap-mu-path", "aria-label": T("Langkah tahap ini") }, items);
   }
 
   /* ---------------------------------------------------------------- reward and team */
   function rewardOf(ctx) {
     var meta = ctx.meta, home = RA.homeHash ? RA.homeHash(meta) : "", dash = /^#\/d\//.test(home || "") ? home.slice(4) : null;
     var label = dash ? L(((meta.dashboards || {})[dash] || {}).label) : "";
-    return { title: label ? label + " berisi angka usahamu" : "Beranda berisi angka usahamu", hash: home || "#/" };
+    return { title: label ? label + " berisi angka usahamu" : T("Beranda berisi angka usahamu"), hash: home || "#/" };
   }
   function Reward(p) {
     var r = rewardOf(p.ctx), s = p.sum;
     return h("section", { className: "ap-mu-gift", "data-tour": "mulai-hadiah", "aria-labelledby": "mu-gift-t" },
       h("div", { className: "ap-mu-gift-h" }, h("span", { className: "ap-mu-gift-i" }, h(Gift, { size: 20 })),
-        h("div", null, h("p", { className: "ap-mu-eye warn" }, "Hadiah saat tahap beres"), h("h3", { id: "mu-gift-t" }, r.title))),
+        h("div", null, h("p", { className: "ap-mu-eye warn" }, T("Hadiah saat tahap beres")), h("h3", { id: "mu-gift-t" }, r.title))),
       h("div", { className: "ap-mu-bars", "aria-hidden": "true" }, [34, 52, 40, 66, 58, 78, 70].map(function (v, i) { return h("i", { key: i, style: { height: v + "%" } }); })),
       h("p", { className: "ap-mu-p" }, s.left > 0 ? "Terbuka begitu " + s.total + " langkah beres. Tinggal " + s.left + " lagi, lalu Beranda menghitung dari catatanmu sendiri, tanpa hitung manual."
-        : "Sudah terbuka. Beranda sekarang menghitung dari catatanmu sendiri."));
+        : T("Sudah terbuka. Beranda sekarang menghitung dari catatanmu sendiri.")));
   }
   function TeamCard(p) {
     var ctx = p.ctx, meta = ctx.meta, team = p.team || [], steps = p.ob.steps;
@@ -428,17 +430,17 @@
     if (roles.indexOf("owner") < 0) roles.unshift("owner");
     var count = function (r) { return steps.filter(function (s) { return stepRole(meta, s.model) === r; }).length; };
     return h("section", { className: "ap-mu-team", "data-tour": "mulai-tim", "aria-labelledby": "mu-team-t" },
-      h("h3", { id: "mu-team-t" }, "Tim di tahap ini"),
+      h("h3", { id: "mu-team-t" }, T("Tim di tahap ini")),
       h("ul", null, roles.map(function (r) {
-        var mem = r === "owner" ? [{ full_name: "Kamu" }] : membersOf(team, r), n = count(r);
+        var mem = r === "owner" ? [{ full_name: T("Kamu") }] : membersOf(team, r), n = count(r);
         var name = mem[0] ? (mem[0].full_name || mem[0].email) : null;
         return h("li", { key: r },
           h(Who, { name: name, tone: roleTone(meta, r), size: 28 }),
           h("div", { className: "g" }, h("b", null, name || roleLabel(meta, r)),
-            h("small", null, [name ? roleLabel(meta, r) : "Belum bergabung", n ? n + " langkah" : null].filter(Boolean).join(" · "))),
+            h("small", null, [name ? roleLabel(meta, r) : T("Belum bergabung"), n ? n + " langkah" : null].filter(Boolean).join(" · "))),
           !name ? inviteButton(ctx, r) : null);
       })),
-      isOwner(meta) ? h("p", { className: "ap-mu-faint" }, "Staf yang diundang hanya melihat menu perannya. Uang dan laporan untung tetap untukmu.") : null);
+      isOwner(meta) ? h("p", { className: "ap-mu-faint" }, T("Staf yang diundang hanya melihat menu perannya. Uang dan laporan untung tetap untukmu.")) : null);
   }
 
   /* ---------------------------------------------------------------- chapter done */
@@ -447,20 +449,20 @@
     ob.steps.forEach(function (s) { var by = person(ctx, team, who[s.stage]); if (by && names.indexOf(by.name) < 0) names.push(by.name); });
     var times = ob.steps.map(function (s) { return s.done_at ? new Date(s.done_at).getTime() : null; }).filter(Boolean);
     var days = times.length ? Math.max(1, Math.round((Math.max.apply(null, times) - Math.min.apply(null, times)) / 864e5) + 1) : 1;
-    var r = rewardOf(ctx), proc = L(((p.processLabel) || "")) || "Usahamu";
+    var r = rewardOf(ctx), proc = L(((p.processLabel) || "")) || T("Usahamu");
     return h("div", { className: "ap-mu-tamat" },
       h("span", { className: "ap-mu-tamat-i" }, h(Gift, { size: 32 })),
-      h("p", { className: "ap-mu-eye warn" }, "Tahap 1 beres"),
+      h("p", { className: "ap-mu-eye warn" }, T("Tahap 1 beres")),
       h("h1", { className: "ap-mu-tamat-t" }, proc + " siap jalan."),
       h("p", { className: "ap-mu-p" }, "Dikerjakan " + (names.length ? "bersama " + names.join(", ") + " " : "") + "dalam " + days + " hari."),
-      h("p", { className: "ap-mu-eye" }, "Yang sekarang terbuka"),
+      h("p", { className: "ap-mu-eye" }, T("Yang sekarang terbuka")),
       h("ul", { className: "ap-mu-open" },
         h("li", null, h(R.Icon, { name: "chart" }), r.title),
         !Object.keys(ob.locks || {}).length
-          ? h("li", null, h(R.Icon, { name: "check" }), "Semua menu usaha bisa dipakai, tidak ada yang menunggu data lain") : null),
+          ? h("li", null, h(R.Icon, { name: "check" }), T("Semua menu usaha bisa dipakai, tidak ada yang menunggu data lain")) : null),
       h("div", { className: "ap-mu-acts col" },
-        h(R.Button, { variant: "primary", onClick: function () { ctx.navigate(r.hash); } }, "Lihat Beranda"),
-        isOwner(meta) ? h(R.Button, { onClick: function () { ctx.onboarding.hide(true).then(function () { ctx.navigate(r.hash); }); } }, "Tutup Mulai di sini") : null));
+        h(R.Button, { variant: "primary", onClick: function () { ctx.navigate(r.hash); } }, T("Lihat Beranda")),
+        isOwner(meta) ? h(R.Button, { onClick: function () { ctx.onboarding.hide(true).then(function () { ctx.navigate(r.hash); }); } }, T("Tutup Mulai di sini")) : null));
   }
 
   /* ---------------------------------------------------------------- the page */
@@ -484,12 +486,12 @@
     }, [!!ob]);
     if (!ob) return h("div", { className: "rk-shell-content" }, h(R.Skeleton, { lines: 6 }));
     var sum = mulaiSummary(ob, ctx.meta);
-    if (!sum.total) return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: "Belum ada langkah" }, "Usaha ini belum punya urutan kerja yang bisa dipandu."));
+    if (!sum.total) return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: T("Belum ada langkah") }, T("Usaha ini belum punya urutan kerja yang bisa dipandu.")));
     var name = firstName(ctx.me);
     if (sum.all) return h("div", { className: "rk-shell-content ap-mu" }, h(Tamat, { ctx: ctx, ob: ob, who: who, team: team, processLabel: proc }));
     return h("div", { className: "rk-shell-content ap-mu" },
       h("header", { className: "ap-mu-head" },
-        h("p", { className: "ap-mu-eye" }, "Tahap 1 · " + (L(proc) ? L(proc) + " siap jalan" : "Usaha siap jalan")),
+        h("p", { className: "ap-mu-eye" }, "Tahap 1 · " + (L(proc) ? L(proc) + " siap jalan" : T("Usaha siap jalan"))),
         h("h1", { className: "ap-mu-title" }, greet() + (name ? ", " + name : "") + ". " + (sum.done ? "Tinggal " + sum.left + " langkah lagi." : "Ada " + sum.total + " langkah untuk mulai.")),
         h("div", { className: "ap-mu-prog", "data-tour": "mulai-bar" }, h(Bar, { steps: ob.steps, current: ob.current, done: sum.done, total: sum.total }),
           h("span", null, sum.done + " dari " + sum.total))),
@@ -505,7 +507,7 @@
    * with who does them, and Undang when nobody holds that role yet. */
   function whoText(meta, team, role) {
     var mem = membersOf(team, role);
-    return role === "owner" ? "Untuk kamu." : mem.length ? "Untuk " + (mem[0].full_name || mem[0].email) + ", " + lower(roleLabel(meta, role)) + "."
+    return role === "owner" ? T("Untuk kamu.") : mem.length ? "Untuk " + (mem[0].full_name || mem[0].email) + ", " + lower(roleLabel(meta, role)) + "."
       : "Untuk " + lower(roleLabel(meta, role)) + ". Belum ada yang bergabung.";
   }
   function MulaiBanner(p) {
@@ -529,8 +531,8 @@
             (s.answers || []).length ? h("p", { className: "ap-bd-sub" }, "Menjawab keluhanmu: " + (s.answers || []).map(L).join("; ")) : null,
             h(Starter, { ctx: ctx, step: s }),
             h("div", { className: "ap-mu-acts" },
-              h(R.Button, { variant: "primary", onClick: function () { work(ctx, s); } }, "Kerjakan"),
-              h(R.Button, { onClick: function () { ctx.navigate("#/mulai"); } }, "Lihat semua langkah"))));
+              h(R.Button, { variant: "primary", onClick: function () { work(ctx, s); } }, T("Kerjakan")),
+              h(R.Button, { onClick: function () { ctx.navigate("#/mulai"); } }, T("Lihat semua langkah")))));
       }
       var done = s.state === "done", locked = s.state === "locked";
       var sub = done ? "Beres " + dayWord(s.done_at) + "."
@@ -544,9 +546,9 @@
     }
     return h("section", { className: "ap-bd-card ap-mu-banner", "data-tour": "beranda-langkah", "aria-labelledby": "mu-ban-h" },
       h("div", { className: "ap-bd-head" },
-        h("div", { className: "ap-bd-headrow" }, h("h2", { id: "mu-ban-h" }, "Mulai di sini"), h("span", { className: "ap-bd-meta" }, sum.done + " dari " + sum.total + " beres")),
+        h("div", { className: "ap-bd-headrow" }, h("h2", { id: "mu-ban-h" }, T("Mulai di sini")), h("span", { className: "ap-bd-meta" }, sum.done + " dari " + sum.total + " beres")),
         h(Bar, { steps: ob.steps, current: ob.current, done: sum.done, total: sum.total })),
-      h("ol", { className: "ap-bd-steps", "aria-label": "Langkah berikutnya" }, rows.map(row)),
+      h("ol", { className: "ap-bd-steps", "aria-label": T("Langkah berikutnya") }, rows.map(row)),
       h(KerjakanDrawer, { ctx: ctx }));
   }
 
@@ -559,17 +561,17 @@
     ((ob && ob.steps) || []).forEach(function (s) { var r = stepRole(meta, s.model); if (r !== "owner" && roles.indexOf(r) < 0) roles.push(r); });
     var members = (team || []).filter(function (m) { return m && (m.full_name || m.email); });
     var me = ctx.me || {}, hasMe = members.some(function (m) { return m.email === me.email; });
-    var people = (hasMe ? [] : [{ full_name: me.name || me.email || "Kamu", email: me.email, role: "owner" }]).concat(members);
+    var people = (hasMe ? [] : [{ full_name: me.name || me.email || T("Kamu"), email: me.email, role: "owner" }]).concat(members);
     var open = roles.filter(function (r) { return !membersOf(team, r).length; });
     return h("section", { className: "ap-bd-card ap-bd-pad ap-bd-team", "aria-labelledby": "bd-team-h" },
-      h("div", { className: "ap-bd-headrow" }, h("h2", { id: "bd-team-h" }, "Tim"), h("span", { className: "ap-bd-meta" }, people.length + " orang")),
+      h("div", { className: "ap-bd-headrow" }, h("h2", { id: "bd-team-h" }, T("Tim")), h("span", { className: "ap-bd-meta" }, people.length + " orang")),
       h("ul", null,
         people.map(function (m, i) {
           return h("li", { key: "m" + i }, h(Who, { name: m.full_name || m.email, tone: roleTone(meta, m.role), size: 24 }),
             h("span", { className: "g" }, m.full_name || m.email), h("span", { className: "ap-bd-meta" }, roleLabel(meta, m.role)));
         }),
         open.map(function (r) {
-          return h("li", { key: "r" + r }, h(Who, null), h("span", { className: "g ap-bd-wait" }, h("span", null, roleLabel(meta, r)), h("small", null, "Belum diundang")), inviteButton(ctx, r));
+          return h("li", { key: "r" + r }, h(Who, null), h("span", { className: "g ap-bd-wait" }, h("span", null, roleLabel(meta, r)), h("small", null, T("Belum diundang"))), inviteButton(ctx, r));
         })));
   }
 
@@ -647,13 +649,13 @@
   }
   // a screen without its own description (screens/<name>.rk `description`): one sentence by its type
   var SCREEN_KIND = {
-    counter: "Layar untuk melayani pembeli: pilih barang, terima bayaran, lalu cetak struk.",
-    queue: "Pekerjaan yang masuk muncul sebagai kartu. Tekan tombol di kartu untuk memindahkannya ke tahap berikutnya.",
-    roll: "Satu daftar yang ditandai cepat: semua mulai dari yang biasa, kamu cukup mengubah yang berbeda.",
+    counter: T("Layar untuk melayani pembeli: pilih barang, terima bayaran, lalu cetak struk."),
+    queue: T("Pekerjaan yang masuk muncul sebagai kartu. Tekan tombol di kartu untuk memindahkannya ke tahap berikutnya."),
+    roll: T("Satu daftar yang ditandai cepat: semua mulai dari yang biasa, kamu cukup mengubah yang berbeda."),
     route: "Daftar tempat yang dikunjungi hari ini. Buka satu tempat untuk check in dan mencatat di sana.",
-    handover: "Serah terima barang dengan bukti: foto, tanda tangan, lalu simpan.",
-    clock: "Absen masuk dan pulang dari sini, dengan foto dan lokasimu.",
-    entry: "Formulir singkat: isi, simpan, lalu langsung isi yang berikutnya."
+    handover: T("Serah terima barang dengan bukti: foto, tanda tangan, lalu simpan."),
+    clock: T("Absen masuk dan pulang dari sini, dengan foto dan lokasimu."),
+    entry: T("Formulir singkat: isi, simpan, lalu langsung isi yang berikutnya.")
   };
   /** The places of a person's own work for the welcome tour, at most three, deterministic (no LLM):
    *  1. their work screens (contract 0030) in nav order, each with its `description` (else a sentence by type);
@@ -762,15 +764,15 @@
     var close = function () { return o.drawer ? o.drawer(false) : null; };
     if (kenalanKind(o.meta) === "staff") return staffSteps(o, side, close);
     var steps = [
-      { target: null, title: "Selamat datang di " + (o.company || "usahamu"), body: "Kita lihat sebentar tempat-tempat penting di sini. Kurang dari satu menit, dan bisa diulang kapan saja.",
-        nextLabel: "Mulai", skipLabel: "Nanti saja", before: close },
-      o.mulai ? { target: nav("mulai"), before: side, title: "Mulai di sini", body: "Urutan langkah menyiapkan usahamu. Yang sudah beres tercatat di sini: siapa yang mengerjakan dan kapan." } : null,
-      { target: nav("approvals"), before: side, optional: true, title: "Persetujuan", body: "Pesanan atau pengeluaran yang perlu keputusanmu menunggu di sini, lengkap dengan angkanya. Angka di sebelahnya jumlah yang menunggu." },
-      { target: businessNav(o.groups), before: side, optional: true, title: "Menu usaha", body: "Semua catatan usahamu dikelompokkan di sini, misalnya barang, pemasok, dan penjualan. Tiap menu punya tombol Tambah di kanan atas." },
-      { target: ".ap-ask", before: side, optional: true, title: "Tanya Zafdoz", body: "Zafdoz bisa menyiapkan draf, menjelaskan angka, atau mencarikan catatan. Zafdoz menyiapkan, kamu yang menyimpan." },
+      { target: null, title: "Selamat datang di " + (o.company || "usahamu"), body: T("Kita lihat sebentar tempat-tempat penting di sini. Kurang dari satu menit, dan bisa diulang kapan saja."),
+        nextLabel: T("Mulai"), skipLabel: T("Nanti saja"), before: close },
+      o.mulai ? { target: nav("mulai"), before: side, title: T("Mulai di sini"), body: T("Urutan langkah menyiapkan usahamu. Yang sudah beres tercatat di sini: siapa yang mengerjakan dan kapan.") } : null,
+      { target: nav("approvals"), before: side, optional: true, title: T("Persetujuan"), body: T("Pesanan atau pengeluaran yang perlu keputusanmu menunggu di sini, lengkap dengan angkanya. Angka di sebelahnya jumlah yang menunggu.") },
+      { target: businessNav(o.groups), before: side, optional: true, title: T("Menu usaha"), body: T("Semua catatan usahamu dikelompokkan di sini, misalnya barang, pemasok, dan penjualan. Tiap menu punya tombol Tambah di kanan atas.") },
+      { target: ".ap-ask", before: side, optional: true, title: T("Tanya Zafdoz"), body: T("Zafdoz bisa menyiapkan draf, menjelaskan angka, atau mencarikan catatan. Zafdoz menyiapkan, kamu yang menyimpan.") },
       // the top bar's account menu where it shows (contract 0065), else the sidebar's switcher (phone drawer)
-      { target: function () { return shown([".ap-dtop .rk-av-btn", ".rk-side-switch"]); }, before: side, title: "Bantuan ada di sini",
-        body: "Buka menu ini lalu pilih Ulangi tur kalau ingin melihat panduan ini lagi.", wait: 800 }
+      { target: function () { return shown([".ap-dtop .rk-av-btn", ".rk-side-switch"]); }, before: side, title: T("Bantuan ada di sini"),
+        body: T("Buka menu ini lalu pilih Ulangi tur kalau ingin melihat panduan ini lagi."), wait: 800 }
     ].filter(Boolean);
     return steps;
   }
@@ -779,40 +781,40 @@
     // K-TS2: five lit places at most; Bantuan always, then Persetujuan and Zafdoz, and the work places take what is left
     var places = kenalanPlaces(meta, o.groups).slice(0, MAX_LIT - 1 - (appr.length ? 1 : 0) - (o.raka ? 1 : 0));
     var names = places.map(function (x) { return x.label; });
-    var steps = [{ target: null, title: "Selamat datang di " + (o.company || "tempat kerjamu"),
-      body: (names.length ? "Kita lihat sebentar tempat kerjamu: " + joinWords(names) + "." : "Kita lihat sebentar tempat-tempat yang kamu pakai di sini.") +
+    var steps = [{ target: null, title: "Selamat datang di " + (o.company || T("tempat kerjamu")),
+      body: (names.length ? "Kita lihat sebentar tempat kerjamu: " + joinWords(names) + "." : T("Kita lihat sebentar tempat-tempat yang kamu pakai di sini.")) +
         " Kurang dari satu menit, dan bisa diulang kapan saja.",
-      nextLabel: "Mulai", skipLabel: "Nanti saja", before: close }];
+      nextLabel: T("Mulai"), skipLabel: T("Nanti saja"), before: close }];
     places.forEach(function (x) {
       steps.push({ target: x.kind === "screen" ? navPlace(x.id, x.at) : groupPlace(x.at), before: side, optional: true, title: x.label, body: x.body });
     });
     if (appr.length) {
       var what = cap(joinWords(appr.map(function (m) { return lower(modelLabel(meta, m)); }), 2));
-      steps.push({ target: function () { return shown(['.rk-side [data-nav="approvals"]', ".ap-workbar button"]); }, before: side, optional: true, title: "Persetujuan",
+      steps.push({ target: function () { return shown(['.rk-side [data-nav="approvals"]', ".ap-workbar button"]); }, before: side, optional: true, title: T("Persetujuan"),
         body: what + " yang menunggu keputusanmu ada di sini, lengkap dengan alasannya. Angka di sebelahnya jumlah yang menunggu." });
     }
     if (o.raka) {
-      steps.push({ target: ".ap-ask", before: side, optional: true, title: "Tanya Zafdoz",
-        body: "Zafdoz bisa menjelaskan cara mengisi, mencarikan catatan, atau menyiapkan draf. Zafdoz menyiapkan, kamu yang menyimpan." });
+      steps.push({ target: ".ap-ask", before: side, optional: true, title: T("Tanya Zafdoz"),
+        body: T("Zafdoz bisa menjelaskan cara mengisi, mencarikan catatan, atau menyiapkan draf. Zafdoz menyiapkan, kamu yang menyimpan.") });
     }
-    steps.push({ target: function () { return shown([".ap-dtop .rk-av-btn", ".rk-side-switch", ".ap-wme", ".ap-wacct"]); }, before: side, title: "Bantuan ada di sini",
-      body: "Buka menu ini lalu pilih Ulangi tur kalau ingin melihat panduan ini lagi.", wait: 800 });
+    steps.push({ target: function () { return shown([".ap-dtop .rk-av-btn", ".rk-side-switch", ".ap-wme", ".ap-wacct"]); }, before: side, title: T("Bantuan ada di sini"),
+      body: T("Buka menu ini lalu pilih Ulangi tur kalau ingin melihat panduan ini lagi."), wait: 800 });
     return steps;
   }
 
   /** "Lihat tur singkat" on Beranda (dashboard home or home work screen) for a person who skipped the welcome tour;
    *  gone once they finish it. onStart starts it again. */
   function TourOffer(p) {
-    return h("div", { className: "ap-tur-offer" }, h(R.Button, { variant: "quiet", icon: "map", onClick: p.onStart }, "Lihat tur singkat"));
+    return h("div", { className: "ap-tur-offer" }, h(R.Button, { variant: "quiet", icon: "map", onClick: p.onStart }, T("Lihat tur singkat")));
   }
   function mulaiTour(ob, meta) {
     var cur = mulaiSummary(ob, meta).current;
-    return { id: "halaman:mulai", eyebrow: "Mulai di sini", steps: [
-      { target: "[data-tour=mulai-bar]", title: "Satu bar per langkah", body: "Hijau berarti sudah beres, hitam langkah sekarang, abu belum. Bar hanya bergerak kalau catatannya benar-benar tersimpan." },
-      cur && cur.prereq ? { target: "[data-tour=mulai-sekarang]", title: "Mulai dari sini", body: "Langkah pertama masih menunggu data lain. " + L(cur.hint) + " Tekan Kerjakan untuk membuka formulirnya." } : null,
-      cur && !cur.prereq ? { target: "[data-tour=mulai-sekarang]", title: "Langkah sekarang", body: "Kerjakan sendiri, atau minta Zafdoz menyiapkan draf kalau Zafdoz aktif. Setelah tersimpan, langkah ini tercentang dengan nama dan harinya." } : null,
-      { target: "[data-tour=mulai-tim]", optional: true, title: "Bagi tugas ke tim", body: "Tiap langkah punya pemilik sesuai peran. Undang staf supaya mereka mengerjakan bagiannya dari HP mereka sendiri." },
-      { target: "[data-tour=mulai-hadiah]", optional: true, title: "Hadiah saat tahap beres", body: "Begitu semua langkah beres, Beranda menghitung angka usahamu dari catatanmu sendiri." }
+    return { id: "halaman:mulai", eyebrow: T("Mulai di sini"), steps: [
+      { target: "[data-tour=mulai-bar]", title: T("Satu bar per langkah"), body: T("Hijau berarti sudah beres, hitam langkah sekarang, abu belum. Bar hanya bergerak kalau catatannya benar-benar tersimpan.") },
+      cur && cur.prereq ? { target: "[data-tour=mulai-sekarang]", title: T("Mulai dari sini"), body: "Langkah pertama masih menunggu data lain. " + L(cur.hint) + " Tekan Kerjakan untuk membuka formulirnya." } : null,
+      cur && !cur.prereq ? { target: "[data-tour=mulai-sekarang]", title: T("Langkah sekarang"), body: T("Kerjakan sendiri, atau minta Zafdoz menyiapkan draf kalau Zafdoz aktif. Setelah tersimpan, langkah ini tercentang dengan nama dan harinya.") } : null,
+      { target: "[data-tour=mulai-tim]", optional: true, title: T("Bagi tugas ke tim"), body: T("Tiap langkah punya pemilik sesuai peran. Undang staf supaya mereka mengerjakan bagiannya dari HP mereka sendiri.") },
+      { target: "[data-tour=mulai-hadiah]", optional: true, title: T("Hadiah saat tahap beres"), body: T("Begitu semua langkah beres, Beranda menghitung angka usahamu dari catatanmu sendiri.") }
     ].filter(Boolean) };
   }
   /** Kerjakan: the form of the step, its required empty fields (at most two), then Simpan (riset 26 K-TS4: at most
@@ -831,15 +833,15 @@
       return all.filter(function (x) { return /Ajukan/.test(x.textContent || ""); })[0] || all.filter(function (x) { return /Simpan/.test(x.textContent || ""); })[0] || null;
     }
     function save() { return primary(); }
-    var pb = primary(), last = saveCopy(step, pb ? (pb.textContent || "").trim() : "Simpan", whenKind(step.when));
+    var pb = primary(), last = saveCopy(step, pb ? (pb.textContent || "").trim() : T("Simpan"), whenKind(step.when));
     var steps = req.slice(0, 2).map(function (f, k) {
       var n = nameOf(f), rest = req.slice(1).map(nameOf).filter(Boolean);
-      return { target: f, use: true, title: n ? "Isi " + lower(n) : "Isi formulir ini",
-        body: k === 0 ? (step.hint ? L(step.hint) + " " : "") + (rest.length ? "Kolom bertanda bintang wajib diisi: " + [n].concat(rest).map(lower).join(", ") + "." : "Kolom bertanda bintang wajib diisi, sisanya boleh menyusul.")
-          : "Kolom ini juga wajib. Pilih dari daftar, atau ketik untuk mencari." };
+      return { target: f, use: true, title: n ? "Isi " + lower(n) : T("Isi formulir ini"),
+        body: k === 0 ? (step.hint ? L(step.hint) + " " : "") + (rest.length ? "Kolom bertanda bintang wajib diisi: " + [n].concat(rest).map(lower).join(", ") + "." : T("Kolom bertanda bintang wajib diisi, sisanya boleh menyusul."))
+          : T("Kolom ini juga wajib. Pilih dari daftar, atau ketik untuk mencari.") };
     });
     steps.push({ target: save, use: true, title: last.title, body: last.body });
-    return { id: "langkah:" + step.stage, eyebrow: label, doneLabel: "Mengerti", steps: steps };
+    return { id: "langkah:" + step.stage, eyebrow: label, doneLabel: T("Mengerti"), steps: steps };
   }
 
   RA.MulaiPage = MulaiPage;

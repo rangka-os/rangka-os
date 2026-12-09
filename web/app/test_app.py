@@ -977,6 +977,40 @@ def test_notice_prefs_page(page, ctx):
     shot(page, ctx, "notice-prefs")
 
 
+def test_language_and_timezone(page, ctx):
+    """Pengaturan › Bahasa dan zona waktu (contract 0125 §6) at the person's width: the owner picks English and
+    Asia/Makassar, the app reloads in English (the menu, a page, a model label with its own en:, the design system's
+    defaults), times read in Makassar, the choice reaches /me/locale and /meta; Ikuti usaha lagi brings Indonesian back."""
+    try:
+        open_route(page, ctx, "#/pengaturan/bahasa")
+        page.get_by_role("heading", name="Bahasa dan zona waktu").first.wait_for(timeout=15000)
+        page.select_option("#ap-locale-language", "en")
+        page.select_option("#ap-locale-timezone", "Asia/Makassar")
+        page.get_by_text(re.compile(r"^Contoh: \d+ [A-Z][a-z]{2} \d{4} \d{2}:\d{2}$")).wait_for(timeout=5000)
+        shot(page, ctx, "language-before")
+        with page.expect_response(lambda r: r.url.endswith("/api/v1/me/locale") and r.request.method == "PUT"):
+            page.get_by_role("button", name="Simpan", exact=True).click()
+        page.get_by_role("heading", name="Language and time zone").first.wait_for(timeout=15000)
+        loc = page.request.get(ctx.base + "/api/v1/me/locale").json()
+        assert loc["language"] == "en" and loc["timezone"] == "Asia/Makassar", loc
+        assert page.evaluate("document.documentElement.lang") == "en"
+        assert page.evaluate("RangkaI18n.dateTime('2026-12-10T07:05:00Z')") == "10 Dec 2026 15:05"
+        page.get_by_role("button", name="Follow the business again").wait_for(timeout=5000)
+        shot(page, ctx, "language-en")
+        open_nav(page)
+        page.locator(".rk-side").get_by_text("Home", exact=True).first.wait_for(timeout=5000)
+        close_nav(page)
+        page.evaluate("location.hash = '#/r/deal'")
+        page.get_by_role("heading", name="Deal").first.wait_for(timeout=15000)  # label {id: Peluang, en: Deal}
+        page.evaluate("location.hash = '#/pengaturan/bahasa'")
+        page.get_by_role("heading", name="Language and time zone").first.wait_for(timeout=15000)
+        page.get_by_role("button", name="Follow the business again").click()
+        page.get_by_role("heading", name="Bahasa dan zona waktu").first.wait_for(timeout=15000)
+        assert page.request.get(ctx.base + "/api/v1/me/locale").json()["personal"] == {"language": None, "timezone": None}
+    finally:
+        page.request.delete(ctx.base + "/api/v1/me/locale")
+
+
 def test_tampilan_try_and_apply(page, ctx):
     """Pengaturan › Tampilan (contract 0067): the owner tries Laut on the page only, applies it as a change set, and the
     whole app repaints with Laut's tokens; the change set is reverted afterwards so later scenarios keep the base look."""

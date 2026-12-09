@@ -40,6 +40,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -339,14 +340,14 @@
   function errText(e) {
     var b = (e && e.body) || {};
     var list = b.errors || (b.error && b.error.errors) || [];
-    return list.length ? list.map(function (x) { return x.message; }).join(" · ") : (e && e.message) || "Gagal";
+    return list.length ? list.map(function (x) { return x.message; }).join(" · ") : (e && e.message) || T("Gagal");
   }
 
   /* ---------------------------------------------------------------- money keypad (controlled) */
   var PAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "000", "0", "⌫"];
   function MoneyPad(p) {
-    return h("div", { className: "ap-pad", role: "group", "aria-label": p.label || "Keypad" }, PAD_KEYS.map(function (k) {
-      return h("button", { key: k, type: "button", disabled: p.disabled, "aria-label": k === "⌫" ? "Hapus satu angka" : undefined,
+    return h("div", { className: "ap-pad", role: "group", "aria-label": p.label || T("Keypad") }, PAD_KEYS.map(function (k) {
+      return h("button", { key: k, type: "button", disabled: p.disabled, "aria-label": k === "⌫" ? T("Hapus satu angka") : undefined,
         onClick: function () { p.onChange(Number(padPress(p.value ? String(p.value) : "", k)) || 0); } }, k);
     }));
   }
@@ -357,7 +358,7 @@
     var cs = useState({}), counts = cs[0], setCounts = cs[1];
     function set(k, v) { var x = Object.assign({}, counts); x[k] = v; setCounts(x); p.onTotal(denomTotal(x)); }
     return h("div", { className: "ap-denom" },
-      h("p", { className: "ap-denom-help" }, "Ketik jumlah lembar per pecahan. Total masuk ke hitung fisik."),
+      h("p", { className: "ap-denom-help" }, T("Ketik jumlah lembar per pecahan. Total masuk ke hitung fisik.")),
       DENOMS.map(function (d) {
         var n = Number(counts[d]) || 0;
         return h("label", { key: d, className: "ap-denom-row" }, h("span", null, rp(d)),
@@ -365,10 +366,10 @@
             onChange: function (e) { set(d, e.target.value.replace(/\D/g, "")); } }),
           h("b", null, rp(n * d)));
       }),
-      h("label", { className: "ap-denom-row" }, h("span", null, "Koin"),
-        h("input", { inputMode: "numeric", "aria-label": "Koin (rupiah)", value: counts.coins || "", placeholder: "0",
+      h("label", { className: "ap-denom-row" }, h("span", null, T("Koin")),
+        h("input", { inputMode: "numeric", "aria-label": T("Koin (rupiah)"), value: counts.coins || "", placeholder: "0",
           onChange: function (e) { set("coins", e.target.value.replace(/\D/g, "")); } }), h("b", null, rp(Number(counts.coins) || 0))),
-      h("div", { className: "ap-denom-sum" }, h("span", null, "Hasil hitung"), h("b", null, rp(denomTotal(counts)))));
+      h("div", { className: "ap-denom-sum" }, h("span", null, T("Hasil hitung")), h("b", null, rp(denomTotal(counts)))));
   }
 
   function firstMoneyField(ctx, model, names) {
@@ -439,12 +440,12 @@
       h("div", { className: "ap-counter-choice", role: "dialog", "aria-modal": "true", "aria-label": p.title, ref: ref },
         h("div", { className: "ap-counter-choice-h" },
           h("div", null, h("h2", null, p.title), p.subtitle ? h("p", null, p.subtitle) : null),
-          h("button", { type: "button", className: "ap-counter-sheet-x", "aria-label": "Tutup", onClick: p.onClose }, h(R.Icon, { name: "close" }))),
+          h("button", { type: "button", className: "ap-counter-sheet-x", "aria-label": T("Tutup"), onClick: p.onClose }, h(R.Icon, { name: "close" }))),
         h("ul", { className: "ap-counter-choice-rows" }, p.rows.map(function (r) {
           return h("li", { key: r.key }, h("button", { type: "button", "data-row": "1", className: r.out ? "out" : "", onClick: function () { p.onPick(r); },
-            "aria-label": r.label + ", " + rp(r.price) + (r.out ? ", habis" : r.badge ? ", " + r.badge : "") + (r.n ? ", " + r.n + " di pesanan" : "") },
+            "aria-label": r.label + ", " + rp(r.price) + (r.out ? T(", habis") : r.badge ? ", " + r.badge : "") + (r.n ? ", " + r.n + " di pesanan" : "") },
             h("span", { className: "ap-counter-choice-t" }, r.label, r.n ? h("strong", null, r.n) : null),
-            r.badge || r.out ? h("em", { className: "ap-counter-left" + (r.out ? " out" : "") }, r.out ? "Habis" : r.badge) : null,
+            r.badge || r.out ? h("em", { className: "ap-counter-left" + (r.out ? " out" : "") }, r.out ? T("Habis") : r.badge) : null,
             h("b", null, rp(r.price))));
         }))));
   }
@@ -692,7 +693,7 @@
     var scs = useState(false), scanning = scs[0], setScanning = scs[1]; // camera scan (WS5): every code read adds its item
     function onScan(code) {
       var hit = findByBarcode(items, code);
-      if (hit) { add(hit); ctx.toast("ok", "Ditambah", hit.title); } else ctx.toast("bad", "Kode tidak dikenal", code);
+      if (hit) { add(hit); ctx.toast("ok", T("Ditambah"), hit.title); } else ctx.toast("bad", T("Kode tidak dikenal"), code);
     }
 
     function hold() {
@@ -700,7 +701,7 @@
       var next = [{ id: RA.newKey(), at: new Date().toISOString(), customer: customer, checkout: checkout, cart: cart, total: total }].concat(held).slice(0, 20);
       setHeld(next); writeHeld(hk, next);
       setCart([]); setCustomer(""); setCheckout({}); setSheet(false);
-      ctx.toast("info", "Bill ditahan", customer || rp(total));
+      ctx.toast("info", T("Bill ditahan"), customer || rp(total));
     }
     function resume(h0) {
       if (jobRef.current) return;
@@ -719,7 +720,7 @@
       return Object.assign(body, bill.tables || {}, extra || {});
     }
     function billErr(e) {
-      if (e && e.status === 409) return "Tagihan ini sudah diubah di perangkat lain. Buka lagi dari peta meja.";
+      if (e && e.status === 409) return T("Tagihan ini sudah diubah di perangkat lain. Buka lagi dari peta meja.");
       return errText(e);
     }
     /* Create the draft (one Idempotency-Key per bill, so a retry never makes two) or patch it conditionally on the
@@ -752,7 +753,7 @@
       if (tmode === "move") {
         setBusy(true); setErr("");
         ctx.api.update(doc.model, bill.name, (function () { var b = {}; b[tbl.link] = x.name; b.rev = bill.rev + 1; b._if = { rev: bill.rev }; b._if[tbl.link] = bill.table; return b; })())
-          .then(function (rec) { ctx.toast("ok", "Pindah meja", "Meja " + bill.title + " ke meja " + x.title); setBill(Object.assign({}, bill, { table: x.name, title: x.title, rev: bill.rev + 1 })); setTmode(null); },
+          .then(function (rec) { ctx.toast("ok", T("Pindah meja"), "Meja " + bill.title + " ke meja " + x.title); setBill(Object.assign({}, bill, { table: x.name, title: x.title, rev: bill.rev + 1 })); setTmode(null); },
             function (e) { setErr(billErr(e)); setTmode(null); }).then(function () { setBusy(false); });
         return;
       }
@@ -762,7 +763,7 @@
         saveBill().then(function (rec) {
           var b = { merge_into: target.name, rev: Number(rec.rev) + 1 }; b._if = { rev: Number(rec.rev) };
           return ctx.api.update(doc.model, rec.name, b);
-        }).then(function () { ctx.toast("ok", "Tagihan digabung", "Meja " + bill.title + " ke meja " + x.title); backToMap(); },
+        }).then(function () { ctx.toast("ok", T("Tagihan digabung"), "Meja " + bill.title + " ke meja " + x.title); backToMap(); },
           function (e) { setErr(billErr(e)); setTmode(null); }).then(function () { setBusy(false); });
         return;
       }
@@ -771,7 +772,7 @@
       setBusy(true); setErr("");
       ctx.api.list(doc.model, { filter: "name == '" + x.drafts[0].name + "'", children: true, limit: 1 }).then(function (r) {
         var rec = r && r.data && r.data[0];
-        if (!rec) throw new Error("Tagihan tidak ditemukan");
+        if (!rec) throw new Error(T("Tagihan tidak ditemukan"));
         billKey.current = null;
         setBill({ table: x.name, title: x.title, guests: Number(rec[tbl.guests]) || 1, name: rec.name, rev: Number(rec.rev) || 0, asked: !!rec[tbl.bill], kept: billKept(rec), tables: billTables(rec) });
         setCart(RA.tables.cartFromBill(doc, rec)); setCustomer(rec[c.customer.field] || ""); setTmode(null);
@@ -788,7 +789,7 @@
       saveBill().then(function (rec) {
         var b = { split_lines: keys, rev: Number(rec.rev) + 1 }; b._if = { rev: Number(rec.rev) };
         return ctx.api.update(doc.model, rec.name, b);
-      }).then(function () { ctx.toast("ok", "Tagihan dipisah", "Meja " + bill.title); backToMap(); },
+      }).then(function () { ctx.toast("ok", T("Tagihan dipisah"), "Meja " + bill.title); backToMap(); },
         function (e) { setErr(billErr(e)); setTmode(null); }).then(function () { setBusy(false); });
     }
     /* Bayar on an open bill: patch the lines and the payments, then submit the same draft. */
@@ -819,7 +820,7 @@
 
     function openPay() {
       if (!cart.length) return;
-      if (c.customer && c.customer.required && !customer.trim()) { setErr("Isi nama pembeli atau nomor meja dulu."); return; }
+      if (c.customer && c.customer.required && !customer.trim()) { setErr(T("Isi nama pembeli atau nomor meja dulu.")); return; }
       setErr(""); setSheet(true);
       if (doc.summary && !fresh) { // the tender starts from the model's total when it can be had
         setBusy(true);
@@ -861,7 +862,7 @@
         loadCatalogue(); // prices may have changed since the screen opened
         loadBalances(); // and the sale moved stock
         setCart([]); setCustomer(""); setCheckout({}); setCheckoutOpen(false); setPay(null);
-        if (res.queued) ctx.toast("info", "Belum terkirim", "Transaksi tersimpan di perangkat dan dikirim saat koneksi kembali.");
+        if (res.queued) ctx.toast("info", T("Belum terkirim"), T("Transaksi tersimpan di perangkat dan dikirim saat koneksi kembali."));
       }, function (e) {
         sendingRef.current = false;
         if (RA.outboxRetryable(e)) {
@@ -888,9 +889,9 @@
         var n = parts.length, left = 0;
         change = 0;
         parts.forEach(function (pt, k) { var st = partState(total, n, k, pt); left += st.short; change += st.change; });
-        if (left > 0) { setErr("Ada bagian yang bayarnya kurang dari bagiannya."); return; }
+        if (left > 0) { setErr(T("Ada bagian yang bayarnya kurang dari bagiannya.")); return; }
       }
-      if (change === null) { setErr("Uang tunai kurang dari yang harus dibayar."); return; }
+      if (change === null) { setErr(T("Uang tunai kurang dari yang harus dibayar.")); return; }
       sendingRef.current = true;
       setBusy(true); setErr("");
       var payRows = c.payments ? (parts ? { parts: parts.map(function (pt) { return { cash: Math.max(0, Number(pt.cash) || 0), qris: Number(pt.qris) || 0 }; }) }
@@ -912,7 +913,7 @@
        screen.write event; online it is sent at once and its answer shows, offline it waits in the queue. */
     function deviceSale(payRows) {
       var body = saleBody(c, cart, payRows, shiftName, sets.document, customer, checkout), name = null, rec = null, key = RA.newKey();
-      var fail = function (e) { sendingRef.current = false; setBusy(false); setErr((e && e.message) || "Transaksi belum tersimpan di perangkat."); };
+      var fail = function (e) { sendingRef.current = false; setBusy(false); setErr((e && e.message) || T("Transaksi belum tersimpan di perangkat.")); };
       // one moment for the number's month and the event's occurred_at (contract 0058 §3, §10)
       var at = new Date();
       deviceNumbers(body).then(function (x) {
@@ -931,7 +932,7 @@
         sendingRef.current = false; setBusy(false);
         if (ev && ev.state === "rejected") {
           // the kernel refused it: the sale stays listed in the queue panel for head office; the cart stays to fix
-          setErr((ev.message || "Transaksi ditolak") + " (" + name + ")");
+          setErr((ev.message || T("Transaksi ditolak")) + " (" + name + ")");
           return;
         }
         var dt = doc.total, dc = doc.change;
@@ -942,7 +943,7 @@
           table: (bill && bill.title) || "" });
         loadBalances();
         setCart([]); setCustomer(""); setCheckout({}); setCheckoutOpen(false); setPay(null);
-        if (!ev || ev.state === "queued") ctx.toast("info", "Tersimpan di perangkat", name + " dikirim saat koneksi kembali.");
+        if (!ev || ev.state === "queued") ctx.toast("info", T("Tersimpan di perangkat"), name + " dikirim saat koneksi kembali.");
       }).then(null, fail);
     }
     /* the receipt of a sale made on this device, printed from the device's own record (contract 0058 §8): the org's
@@ -953,7 +954,7 @@
         header: { name: lh.legal_name || "", address: lh.address || "", phone: lh.phone || "", npwp: lh.npwp || "" },
         cashier: (dev && dev.actor && dev.actor.name) || "", time: (d && d.at) || "", table: (d && d.table) || "" },
         { actor: dev && dev.actor && dev.actor.user })
-        .then(null, function (e) { ctx.toast("bad", "Struk belum tercetak", (e && e.message) || ""); });
+        .then(null, function (e) { ctx.toast("bad", T("Struk belum tercetak"), (e && e.message) || ""); });
     }
     function newSale() { setDone(null); setSheet(false); if (tbl) { backToMap(); return; } if (searchRef.current) searchRef.current.focus(); }
 
@@ -977,10 +978,10 @@
           return online ? RA.deviceOutbox.flush().then(function () { return RA.deviceOutbox.list(); }, function () { return null; }) : null;
         }).then(function (evs) {
           var ev = (evs || []).filter(function (x) { return x.key === key; })[0];
-          if (ev && ev.state === "rejected") { setErr(ev.message || "Sesi ditolak"); return; }
+          if (ev && ev.state === "rejected") { setErr(ev.message || T("Sesi ditolak")); return; }
           setSession(ev && ev.record ? ev.record : local); setOpenRec(Object.assign({}, sets.session || {}));
         });
-      }).then(null, function (e) { setErr((e && e.message) || "Sesi belum bisa dibuka."); }).then(function () { setBusy(false); });
+      }).then(null, function (e) { setErr((e && e.message) || T("Sesi belum bisa dibuka.")); }).then(function () { setBusy(false); });
     }
     function deviceClose(body) {
       var key = RA.newKey(), cl = ses.close;
@@ -989,7 +990,7 @@
         return online ? RA.deviceOutbox.flush().then(function () { return RA.deviceOutbox.list(); }, function () { return null; }) : null;
       }).then(function (evs) {
         var ev = (evs || []).filter(function (x) { return x.key === key; })[0];
-        if (ev && ev.state === "rejected") throw new Error(ev.message || "Tutup sesi ditolak");
+        if (ev && ev.state === "rejected") throw new Error(ev.message || T("Tutup sesi ditolak"));
         return ev;
       });
     }
@@ -1001,7 +1002,7 @@
       (devSes ? deviceClose(body) : ctx.api.create(cl.model, body, { key: RA.newKey() }).then(function (r) {
         return ctx.api.submit(cl.model, r.name, { key: RA.newKey() });
       })).then(function () {
-        ctx.toast("ok", "Sesi ditutup", session.name);
+        ctx.toast("ok", T("Sesi ditutup"), session.name);
         setClosing(null); setDenomOpen(false); setDone(null); setSession(null);
         RA.outbox.cache.put("session:" + scope + ":" + s.name, null); // a closed session never comes back from the cache (audit WS3 L1)
         return loadSession();
@@ -1009,45 +1010,45 @@
     }
 
     var offlineBar = !online ? h("div", { className: "ap-counter-offline", role: "status" },
-      h("b", null, "Offline"), " · kasir tetap jalan. Transaksi disimpan di perangkat ini dan dikirim saat internet kembali.") : null;
+      h("b", null, T("Offline")), " · kasir tetap jalan. Transaksi disimpan di perangkat ini dan dikirim saat internet kembali.") : null;
 
     /* ----- no session yet: count the drawer, open one */
-    if (ses && session === "loading") return h("p", { className: "ap-work-loading" }, "Memuat sesi…");
+    if (ses && session === "loading") return h("p", { className: "ap-work-loading" }, T("Memuat sesi…"));
     if (ses && !session) {
       var openMoney = firstMoneyField(ctx, ses.model, ses.open);
       var openVal = openMoney ? Number(openRec[openMoney]) || 0 : 0;
       function setOpen(n, v) { var x = Object.assign({}, openRec); x[n] = v; setOpenRec(x); }
       return h("form", { className: "ap-work-entry ap-counter-open", onSubmit: function (e) { e.preventDefault(); openSession(); } },
         offlineBar,
-        h("div", { className: "ap-counter-sheet-h" }, h("h2", null, "Buka sesi kasir"),
+        h("div", { className: "ap-counter-sheet-h" }, h("h2", null, T("Buka sesi kasir")),
           h("p", null, (ctx.me && (ctx.me.name || ctx.me.email)) || "", " · ", todayText())),
         h("div", { className: "ap-counter-open-grid" },
           h("div", { className: "ap-counter-open-form" },
-            h("p", { className: "ap-work-note" }, "Hitung uang di laci untuk kembalian, lalu buka sesi."),
+            h("p", { className: "ap-work-note" }, T("Hitung uang di laci untuk kembalian, lalu buka sesi.")),
             h(MiniForm, { ctx: ctx, model: ses.model, fields: ses.open, rec: openRec, onChange: setOpen }),
-            openMoney ? h("div", { className: "ap-counter-presets", role: "group", "aria-label": "Nominal cepat" },
+            openMoney ? h("div", { className: "ap-counter-presets", role: "group", "aria-label": T("Nominal cepat") },
               [300000, 500000, 750000, 1000000].map(function (a) {
                 return h("button", { key: a, type: "button", "aria-pressed": openVal === a ? "true" : "false", onClick: function () { setOpen(openMoney, a); } }, rp(a));
               })) : null,
             err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
-            h("div", { className: "ap-work-actions" }, h(R.Button, { type: "submit", variant: "primary", size: "lg", loading: busy, disabled: busy }, "Buka sesi"))),
+            h("div", { className: "ap-work-actions" }, h(R.Button, { type: "submit", variant: "primary", size: "lg", loading: busy, disabled: busy }, T("Buka sesi")))),
           openMoney ? h("div", { className: "ap-counter-open-pad" },
-            h("div", { className: "ap-counter-display" }, h("small", null, "Uang di laci"), h("b", null, rp(openVal))),
-            h(MoneyPad, { label: "Ketik nominal", value: openVal, onChange: function (v) { setOpen(openMoney, v); } })) : null));
+            h("div", { className: "ap-counter-display" }, h("small", null, T("Uang di laci")), h("b", null, rp(openVal))),
+            h(MoneyPad, { label: T("Ketik nominal"), value: openVal, onChange: function (v) { setOpen(openMoney, v); } })) : null));
     }
     /* ----- closing: blind count */
     if (closing) {
       var closeMoney = firstMoneyField(ctx, ses.close.model, ses.close.fields);
       return h("form", { className: "ap-work-entry ap-counter-close", onSubmit: function (e) { e.preventDefault(); closeSession(); } },
-        h("div", { className: "ap-counter-sheet-h" }, h("h2", null, "Tutup sesi · hitung uang di laci")),
-        h("p", { className: "ap-work-note" }, "Hitung semua uang tunai di laci, termasuk modal. Jumlah seharusnya tidak ditampilkan."),
+        h("div", { className: "ap-counter-sheet-h" }, h("h2", null, T("Tutup sesi · hitung uang di laci"))),
+        h("p", { className: "ap-work-note" }, T("Hitung semua uang tunai di laci, termasuk modal. Jumlah seharusnya tidak ditampilkan.")),
         h(MiniForm, { ctx: ctx, model: ses.close.model, fields: ses.close.fields, rec: closing, onChange: function (n, v) { var x = Object.assign({}, closing); x[n] = v; setClosing(x); } }),
         closeMoney ? (denomOpen ? h(DenomCount, { onTotal: function (t) { var x = Object.assign({}, closing); x[closeMoney] = t; setClosing(x); } })
-          : h(R.Button, { variant: "quiet", onClick: function () { setDenomOpen(true); } }, "Hitung per pecahan")) : null,
+          : h(R.Button, { variant: "quiet", onClick: function () { setDenomOpen(true); } }, T("Hitung per pecahan"))) : null,
         err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
         h("div", { className: "ap-counter-row" },
-          h(R.Button, { onClick: function () { setClosing(null); setDenomOpen(false); setErr(""); } }, "Batal"),
-          h(R.Button, { type: "submit", variant: "primary", loading: busy, disabled: busy }, "Tutup sesi")));
+          h(R.Button, { onClick: function () { setClosing(null); setDenomOpen(false); setErr(""); } }, T("Batal")),
+          h(R.Button, { type: "submit", variant: "primary", loading: busy, disabled: busy }, T("Tutup sesi"))));
     }
 
     // a group_by link shows its record's title (category name), not the stored code
@@ -1066,24 +1067,24 @@
 
     var catMeta = (ctx.meta.models || {})[cat.model] || {};
     var canAddItem = !(catMeta.can && catMeta.can.create === false);
-    var catalogue = h("section", { className: "ap-counter-cat", "aria-label": "Katalog" }, offlineBar,
+    var catalogue = h("section", { className: "ap-counter-cat", "aria-label": T("Katalog") }, offlineBar,
       h("div", { className: "ap-counter-searchrow" },
         h("label", { className: "ap-counter-searchbox" },
           h(R.Icon, { name: "search" }),
-          h("input", { ref: searchRef, className: "ap-counter-search", type: "search", placeholder: cat.barcode ? "Cari menu atau scan barcode" : "Cari menu",
-            "aria-label": "Cari barang", value: q, onChange: function (e) { setQ(e.target.value); }, onKeyDown: onSearchKey }),
+          h("input", { ref: searchRef, className: "ap-counter-search", type: "search", placeholder: cat.barcode ? T("Cari menu atau scan barcode") : T("Cari menu"),
+            "aria-label": T("Cari barang"), value: q, onChange: function (e) { setQ(e.target.value); }, onKeyDown: onSearchKey }),
           cat.barcode && RA.Scanner ? h("button", { type: "button", className: "ap-counter-scan", onClick: function () { setScanning(true); },
-            "aria-label": "Pindai barcode dengan kamera", title: "Pindai barcode dengan kamera" }, h(R.Icon, { name: "scan" })) : null),
+            "aria-label": T("Pindai barcode dengan kamera"), title: T("Pindai barcode dengan kamera") }, h(R.Icon, { name: "scan" })) : null),
         c.hold && held.length ? h("button", { type: "button", className: "ap-counter-heldbtn", "aria-expanded": heldOpen ? "true" : "false",
           onClick: function () { setHeldOpen(!heldOpen); setSheet(true); } }, h(R.Icon, { name: "history" }), "Ditahan · " + held.length) : null,
-        scanning ? h(RA.Scanner, { title: "Pindai barcode", keepOpen: true, onCode: onScan, onClose: function () { setScanning(false); } }) : null,
-        h("span", { className: "ap-counter-sync" + (online ? "" : " off") }, online ? "Online" : "Offline"),
+        scanning ? h(RA.Scanner, { title: T("Pindai barcode"), keepOpen: true, onCode: onScan, onClose: function () { setScanning(false); } }) : null,
+        h("span", { className: "ap-counter-sync" + (online ? "" : " off") }, online ? T("Online") : T("Offline")),
         h("span", { className: "ap-sync-dock", "data-sync-dock": "catalogue" })),
       groups.length > 1 ? h("div", { className: "ap-counter-groups", role: "tablist" },
         [""].concat(groups).map(function (g) {
-          return h("button", { key: g || "*", type: "button", role: "tab", "aria-selected": group === g ? "true" : "false", onClick: function () { setGroup(g); } }, g ? groupLabel(g) : "Semua");
+          return h("button", { key: g || "*", type: "button", role: "tab", "aria-selected": group === g ? "true" : "false", onClick: function () { setGroup(g); } }, g ? groupLabel(g) : T("Semua"));
         })) : null,
-      catErr ? h("div", { className: "ap-work-err" }, catErr) : !items ? h("p", { className: "ap-work-loading" }, "Memuat katalog…") :
+      catErr ? h("div", { className: "ap-work-err" }, catErr) : !items ? h("p", { className: "ap-work-loading" }, T("Memuat katalog…")) :
         h("div", { className: "ap-counter-grid" }, tiles.map(function (it) {
           var vs0 = it.variants || null;
           var left = vs0 ? it.left : leftOf(it);
@@ -1091,20 +1092,20 @@
           var n = vs0 ? vs0.reduce(function (s, v) { return s + (inCart[v.item] || 0); }, 0) : inCart[it.item] || 0;
           return h("button", { key: it.key || it.item, type: "button", className: "ap-counter-item" + (vs0 ? " variants" : "") + (out ? " out" : "") + (n ? " picked" : ""),
             "aria-haspopup": vs0 ? "dialog" : undefined, onClick: function () { if (vs0) setVsheet(it); else add(it); },
-            "aria-label": it.title + ", " + (vs0 ? vs0.length + " varian, " + (it.from ? "mulai " : "") : "") + rp(it.price) + (out ? ", habis" : low ? ", sisa " + left : "") + (n ? ", " + n + " di pesanan" : "") },
+            "aria-label": it.title + ", " + (vs0 ? vs0.length + " varian, " + (it.from ? "mulai " : "") : "") + rp(it.price) + (out ? T(", habis") : low ? ", sisa " + left : "") + (n ? ", " + n + " di pesanan" : "") },
             h("span", { className: "ap-counter-pic " + tintOf(it.title), "aria-hidden": "true" },
               it.image ? h(TileImage, { src: imageSrc(it.image), initials: initials(it.title) }) : h("i", null, initials(it.title)),
               n ? h("strong", { className: "ap-counter-n" }, n) : null),
             h("span", { className: "ap-counter-item-t" }, it.title),
             h("span", { className: "ap-counter-item-p" }, h("span", null, (it.from ? "mulai " : "") + rp(it.price)),
               vs0 ? h("em", { className: "ap-counter-more" }, vs0.length + " varian") : null,
-              out ? h("em", { className: "ap-counter-left out" }, "Habis") : low ? h("em", { className: "ap-counter-left" }, "sisa " + left) : null));
-        }), !shown.length && (q || group) ? h("p", { className: "ap-work-loading" }, "Tidak ada yang cocok.") : null),
+              out ? h("em", { className: "ap-counter-left out" }, T("Habis")) : low ? h("em", { className: "ap-counter-left" }, "sisa " + left) : null));
+        }), !shown.length && (q || group) ? h("p", { className: "ap-work-loading" }, T("Tidak ada yang cocok.")) : null),
       items && !items.length && !catErr ? h("div", { className: "ap-counter-nocat", role: "status" },
         h("span", { className: "ap-counter-nocat-i", "aria-hidden": "true" }, h(R.Icon, { name: "store" })),
-        h("b", null, "Katalog masih kosong"),
-        h("p", null, "Tambahkan barang dulu, lalu ketuk kartunya untuk menjual. Scan barcode juga mencari dari katalog ini."),
-        canAddItem ? h("a", { className: "rk-btn rk-btn-primary", href: "#/r/" + cat.model + "/new" }, h(R.Icon, { name: "add" }), "Tambah barang") : null) : null);
+        h("b", null, T("Katalog masih kosong")),
+        h("p", null, T("Tambahkan barang dulu, lalu ketuk kartunya untuk menjual. Scan barcode juga mencari dari katalog ini.")),
+        canAddItem ? h("a", { className: "rk-btn rk-btn-primary", href: "#/r/" + cat.model + "/new" }, h(R.Icon, { name: "add" }), T("Tambah barang")) : null) : null);
 
     // tablet landscape: while paying the tender fills the catalogue's place and the order panel keeps the lines, read-only
     var paying = wide && pay && !stuck;
@@ -1119,14 +1120,14 @@
       var plainAmt = Math.round(l.qty * l.price), modelAmt = fresh ? lineAmount(doc, fresh.rec, i) : null;
       if (modelAmt === null || modelAmt === plainAmt) return h("span", { className: "ap-counter-amt" }, rp(plainAmt));
       return h("span", { className: "ap-counter-amt promo" }, modelAmt < plainAmt ? h("s", { "aria-label": "Harga awal " + rp(plainAmt) }, rp(plainAmt)) : null,
-        modelAmt === 0 ? "Gratis" : rp(modelAmt));
+        modelAmt === 0 ? T("Gratis") : rp(modelAmt));
     }
-    var lines = h("ul", { key: "lines", className: "ap-counter-lines", "aria-label": "Keranjang" }, cart.map(function (l, i) {
+    var lines = h("ul", { key: "lines", className: "ap-counter-lines", "aria-label": T("Keranjang") }, cart.map(function (l, i) {
       return h("li", { key: l.key },
         h("div", { className: "ap-counter-line" },
           h("button", { type: "button", className: "ap-counter-line-t", onClick: function () { setNoteLine(noteLine === i ? null : i); } }, l.title,
-            l.hold ? h("small", { className: "ap-counter-later" }, "Sajikan nanti") : null,
-            l.note ? h("small", null, l.note) : doc.line && (doc.line.note || doc.line.flag || doc.line.hold || doc.line.assignee) ? h("small", { className: "ap-counter-addnote" }, doc.line.note ? "+ catatan" : "+ pilihan") : null,
+            l.hold ? h("small", { className: "ap-counter-later" }, T("Sajikan nanti")) : null,
+            l.note ? h("small", null, l.note) : doc.line && (doc.line.note || doc.line.flag || doc.line.hold || doc.line.assignee) ? h("small", { className: "ap-counter-addnote" }, doc.line.note ? T("+ catatan") : T("+ pilihan")) : null,
             h("small", { className: "ap-counter-unit" }, rp(l.price))),
           h("div", { className: "ap-counter-qty" },
             h("button", { type: "button", "aria-label": "Kurangi " + l.title, onClick: function () { setLine(i, { qty: l.qty - 1 }); } }, "−"),
@@ -1139,11 +1140,11 @@
           onClick: function () { setLine(i, { flag: !l.flag }); } }, h(R.Icon, { name: l.flag ? "check" : "add" }), L(flagField.label) || flagField.name) : null,
         // contract 0077 §3: hold the line at the kitchen until the pass fires it (dessert later, mains after starters)
         holdOn && (l.hold || noteLine === i) ? h("button", { type: "button", className: "ap-counter-flag", "aria-pressed": l.hold ? "true" : "false",
-          onClick: function () { setLine(i, { hold: !l.hold }); } }, h(R.Icon, { name: l.hold ? "check" : "add" }), "Sajikan nanti, dilepas dari Penyerahan") : null,
+          onClick: function () { setLine(i, { hold: !l.hold }); } }, h(R.Icon, { name: l.hold ? "check" : "add" }), T("Sajikan nanti, dilepas dari Penyerahan")) : null,
         // the staff of the line: shown on a line the cashier opened or one that already has its own staff
         assigneeField && (l.assignee || noteLine === i) ? h("div", { className: "ap-work-fields ap-counter-assignee" }, h(RA.FieldEditor, { ctx: ctx, model: lineMeta.name || doc.model, field: assigneeField, rec: { [assigneeField.name]: l.assignee || "" }, readOnly: !!jobRef.current,
           onChange: function (n, v) { setLine(i, { assignee: v || "" }); } })) : null,
-        noteLine === i && doc.line.note ? h("input", { className: "ap-counter-note", "aria-label": "Catatan " + l.title, placeholder: "Catatan, misalnya kurang manis",
+        noteLine === i && doc.line.note ? h("input", { className: "ap-counter-note", "aria-label": "Catatan " + l.title, placeholder: T("Catatan, misalnya kurang manis"),
           value: l.note, autoFocus: true, onChange: function (e) { setLine(i, { note: e.target.value }); }, onKeyDown: function (e) { if (e.key === "Enter") setNoteLine(null); } }) : null);
     }));
 
@@ -1160,7 +1161,7 @@
     var ckTitle = ckFields.map(function (x) { return L(x.f.label) || x.f.name; }).join(" · ");
     // under the lines, in the scrolling list; open, it takes the lines' place (the breakdown and Bayar stay), so a link
     // picker has room and never covers the total
-    var checkoutBox = ckFields.length && cart.length && !(pay && !stuck) ? h("section", { key: "checkout", className: "ap-counter-checkout" + (checkoutOpen ? " open" : ""), "aria-label": "Sebelum bayar" },
+    var checkoutBox = ckFields.length && cart.length && !(pay && !stuck) ? h("section", { key: "checkout", className: "ap-counter-checkout" + (checkoutOpen ? " open" : ""), "aria-label": T("Sebelum bayar") },
       h("button", { type: "button", className: "ap-counter-ck-h", "aria-expanded": checkoutOpen ? "true" : "false", disabled: stuck, onClick: function () { setCheckoutOpen(!checkoutOpen); } },
         h(R.Icon, { name: "tag" }), h("span", null, checkoutOpen || !ckFilled.length ? ckTitle : ckFilled.map(function (x) {
           var v = checkout[x.f.name];
@@ -1177,11 +1178,11 @@
       return i === all.length - 1 || !f || fieldShown(f, fresh ? Object.assign({}, checkout, fresh.rec) : checkout);
     });
     var rows = fresh ? summaryRows(sumNames, docMeta.fields, fresh.rec) : [];
-    var summary = cart.length ? h("dl", { className: "ap-counter-sum", "aria-label": "Rincian", "aria-busy": doc.summary && !fresh && !(calc && calc.failed) ? "true" : "false" },
+    var summary = cart.length ? h("dl", { className: "ap-counter-sum", "aria-label": T("Rincian"), "aria-busy": doc.summary && !fresh && !(calc && calc.failed) ? "true" : "false" },
       rows.length ? rows.map(function (r, i) {
         var last = i === rows.length - 1;
         return h("div", { key: r.name, className: last ? "ap-counter-sum-total" : undefined }, h("dt", null, L(r.label)), h("dd", null, last ? rp(r.value) : rp(r.value).replace(/^Rp\s?/, "")));
-      }) : h("div", { className: "ap-counter-sum-total" }, h("dt", null, isEstimate ? "Total (perkiraan)" : "Total"), h("dd", null, rp(total))),
+      }) : h("div", { className: "ap-counter-sum-total" }, h("dt", null, isEstimate ? T("Total (perkiraan)") : T("Total")), h("dd", null, rp(total))),
       fresh && fresh.errors.length ? h("p", { className: "ap-counter-sum-err" }, fresh.errors.filter(function (x) { return x.field !== doc.lines; }).map(function (x) { return x.message; }).join(" · ")) : null) : null;
 
     // "Bayar terpisah" (rangka-apps#121): one tab per person, each with its own share, QRIS or cash
@@ -1193,111 +1194,111 @@
       var left = 0; sp.forEach(function (x, k) { left += partState(total, n, k, x).short; });
       return h("div", { className: "ap-counter-split" },
         h("div", { className: "ap-counter-row" },
-          h(R.Button, { disabled: busy || n <= 2, onClick: function () { resize(n - 1); }, "aria-label": "Kurangi orang" }, "-"),
+          h(R.Button, { disabled: busy || n <= 2, onClick: function () { resize(n - 1); }, "aria-label": T("Kurangi orang") }, "-"),
           h("span", { className: "ap-counter-splitn" }, n + " orang"),
-          h(R.Button, { disabled: busy || n >= 20, onClick: function () { resize(n + 1); }, "aria-label": "Tambah orang" }, "+")),
-        h("div", { className: "ap-counter-tabs", role: "tablist", "aria-label": "Bagian pembayaran" }, sp.map(function (x, k) {
+          h(R.Button, { disabled: busy || n >= 20, onClick: function () { resize(n + 1); }, "aria-label": T("Tambah orang") }, "+")),
+        h("div", { className: "ap-counter-tabs", role: "tablist", "aria-label": T("Bagian pembayaran") }, sp.map(function (x, k) {
           return h(R.Button, { key: k, role: "tab", "aria-selected": k === tab ? "true" : "false", variant: k === tab ? "primary" : undefined, disabled: busy,
             onClick: function () { setParts(sp, k); } }, partState(total, n, k, x).short === 0 ? "Orang " + (k + 1) + " ✓" : "Orang " + (k + 1));
         })),
         h("div", { className: "ap-counter-due" }, h("span", null, "Bagian orang " + (tab + 1)), h("b", null, rp(st.share))),
         h("div", { className: "ap-counter-row" },
-          h(R.Button, { disabled: busy, onClick: function () { edit({ cash: st.share, qris: 0 }); } }, "Uang pas"),
+          h(R.Button, { disabled: busy, onClick: function () { edit({ cash: st.share, qris: 0 }); } }, T("Uang pas")),
           c.payments && (c.payments.methods || []).indexOf("qris") >= 0 ? h(R.Button, { icon: "qris", disabled: busy, onClick: function () { edit({ cash: 0, qris: st.share }); } }, "QRIS") : null),
-        h("label", { className: "ap-counter-part" }, "Tunai diterima",
+        h("label", { className: "ap-counter-part" }, T("Tunai diterima"),
           h("input", { inputMode: "numeric", "aria-label": "Tunai diterima orang " + (tab + 1), value: pt.cash ? String(pt.cash) : "",
             onChange: function (e) { edit({ cash: RA.parseNumber ? RA.parseNumber(e.target.value) : Number(e.target.value) || 0 }); } })),
-        h("div", { className: "ap-counter-due change" }, h("span", null, st.short > 0 ? "Kurang" : "Kembalian"), h("b", null, rp(st.short > 0 ? st.short : st.change))),
+        h("div", { className: "ap-counter-due change" }, h("span", null, st.short > 0 ? T("Kurang") : T("Kembalian")), h("b", null, rp(st.short > 0 ? st.short : st.change))),
         // shares from an estimate (no service, PBJT or rounding) would undershoot the kernel's party_share (audit F8)
         h(R.Button, { variant: "primary", size: "lg", loading: busy, disabled: busy || left > 0 || isEstimate, onClick: function () { finish(0, 0, sp); } },
-          isEstimate ? "Menunggu total pasti" : left > 0 ? "Belum lunas: kurang " + rp(left) : "Selesai"));
+          isEstimate ? T("Menunggu total pasti") : left > 0 ? "Belum lunas: kurang " + rp(left) : T("Selesai")));
     };
     var splitOn = pay && pay.parts, canSplit = !!(c.payments && c.payments.party && c.payments.parties);
-    var tender = stuck ? h("div", { className: "ap-counter-pay", role: "alertdialog", "aria-label": "Belum terkirim" },
+    var tender = stuck ? h("div", { className: "ap-counter-pay", role: "alertdialog", "aria-label": T("Belum terkirim") },
       h("div", { className: "ap-work-err" }, "Transaksi ini belum pasti terkirim (koneksi atau server). Keranjang dan pembayaran dikunci; kirim ulang apa adanya, tidak akan tercatat dua kali."),
-      h(R.Button, { variant: "primary", size: "lg", loading: busy, disabled: busy, onClick: resend }, "Kirim ulang")) : pay ? h("div", { className: "ap-counter-pay", role: "dialog", "aria-label": "Bayar" },
+      h(R.Button, { variant: "primary", size: "lg", loading: busy, disabled: busy, onClick: resend }, T("Kirim ulang"))) : pay ? h("div", { className: "ap-counter-pay", role: "dialog", "aria-label": T("Bayar") },
       h("div", { className: "ap-counter-paytop" },
-        h(R.Button, { variant: "quiet", icon: "left", disabled: busy, onClick: function () { setPay(null); } }, "Kembali"),
-        h("div", { className: "ap-counter-due big" }, h("span", null, "Yang harus dibayar"), h("b", null, rp(total)))),
+        h(R.Button, { variant: "quiet", icon: "left", disabled: busy, onClick: function () { setPay(null); } }, T("Kembali")),
+        h("div", { className: "ap-counter-due big" }, h("span", null, T("Yang harus dibayar")), h("b", null, rp(total)))),
       canSplit ? h("div", { className: "ap-counter-row" }, h(R.Button, { variant: splitOn ? "primary" : undefined, disabled: busy || (!splitOn && isEstimate),
-        onClick: function () { setPay(splitOn ? { cash: 0, qris: 0 } : { parts: [{ cash: 0, qris: 0 }, { cash: 0, qris: 0 }], tab: 0, cash: 0, qris: 0 }); } }, "Bayar terpisah")) : null,
-      canSplit && isEstimate ? h("p", { className: "ap-counter-hint", role: "note" }, "Total masih perkiraan. Bayar terpisah bisa dipakai setelah total pasti dihitung.") : null,
+        onClick: function () { setPay(splitOn ? { cash: 0, qris: 0 } : { parts: [{ cash: 0, qris: 0 }, { cash: 0, qris: 0 }], tab: 0, cash: 0, qris: 0 }); } }, T("Bayar terpisah"))) : null,
+      canSplit && isEstimate ? h("p", { className: "ap-counter-hint", role: "note" }, T("Total masih perkiraan. Bayar terpisah bisa dipakai setelah total pasti dihitung.")) : null,
       splitOn ? splitView() : null,
       splitOn ? null : (c.payments && (c.payments.methods || ["cash"]).indexOf("cash") >= 0) || !c.payments ? h("div", { className: "ap-counter-cash" },
         quickCash(Math.max(0, total - (pay.qris || 0))).map(function (a, i) {
-          return h(R.Button, { key: a, variant: i === 0 ? "primary" : undefined, disabled: busy, onClick: function () { finish(a, pay.qris); } }, i === 0 ? "Uang pas" : rp(a));
+          return h(R.Button, { key: a, variant: i === 0 ? "primary" : undefined, disabled: busy, onClick: function () { finish(a, pay.qris); } }, i === 0 ? T("Uang pas") : rp(a));
         })) : null,
       splitOn ? null : c.payments && (c.payments.methods || []).indexOf("qris") >= 0 ? h("div", { className: "ap-counter-row" },
-        h(R.Button, { icon: "qris", disabled: busy, onClick: function () { finish(0, total); } }, "QRIS penuh"),
-        h("label", { className: "ap-counter-part" }, "QRIS sebagian",
+        h(R.Button, { icon: "qris", disabled: busy, onClick: function () { finish(0, total); } }, T("QRIS penuh")),
+        h("label", { className: "ap-counter-part" }, T("QRIS sebagian"),
           h("input", { inputMode: "numeric", value: pay.qris ? String(pay.qris) : "", placeholder: "0",
             onChange: function (e) { setPay({ cash: pay.cash, qris: Math.min(total, RA.parseNumber ? RA.parseNumber(e.target.value) : Number(e.target.value) || 0) }); } }))) : null,
-      splitOn ? null : h("label", { className: "ap-counter-part" }, "Tunai diterima",
-        h("input", { inputMode: "numeric", "aria-label": "Tunai diterima", value: pay.cash ? String(pay.cash) : "",
+      splitOn ? null : h("label", { className: "ap-counter-part" }, T("Tunai diterima"),
+        h("input", { inputMode: "numeric", "aria-label": T("Tunai diterima"), value: pay.cash ? String(pay.cash) : "",
           onChange: function (e) { setPay({ cash: RA.parseNumber ? RA.parseNumber(e.target.value) : Number(e.target.value) || 0, qris: pay.qris }); } })),
       // the first press replaces the prefilled amount (uang pas), later presses type on
-      splitOn ? null : h(MoneyPad, { label: "Ketik uang diterima", value: pay.typed ? pay.cash : 0, disabled: busy, onChange: function (v) { setPay({ cash: v, qris: pay.qris, typed: true }); } }),
+      splitOn ? null : h(MoneyPad, { label: T("Ketik uang diterima"), value: pay.typed ? pay.cash : 0, disabled: busy, onChange: function (v) { setPay({ cash: v, qris: pay.qris, typed: true }); } }),
       splitOn ? null : h("div", { className: "ap-counter-paydone" },
-        h("div", { className: "ap-counter-due change" }, h("span", null, "Kembalian"),
+        h("div", { className: "ap-counter-due change" }, h("span", null, T("Kembalian")),
           h("b", null, changeOf(total, pay.cash, pay.qris) === null ? "kurang " + rp(total - (pay.qris || 0) - pay.cash) : rp(changeOf(total, pay.cash, pay.qris)))),
-        h(R.Button, { variant: "primary", size: "lg", loading: busy, disabled: busy, onClick: function () { finish(pay.cash, pay.qris); } }, "Selesai"))) : null;
+        h(R.Button, { variant: "primary", size: "lg", loading: busy, disabled: busy, onClick: function () { finish(pay.cash, pay.qris); } }, T("Selesai")))) : null;
 
     var result = done && !cart.length && !pay ? h("div", { className: "ap-counter-done", role: "status" },
       h("span", { className: "ap-counter-tick" + (done.queued ? " queued" : ""), "aria-hidden": "true" }, h(R.Icon, { name: done.queued ? "time" : "check" })),
-      h("h3", null, done.queued ? "Tersimpan di perangkat" : done.approval ? "Menunggu persetujuan" : "Pembayaran berhasil"),
+      h("h3", null, done.queued ? T("Tersimpan di perangkat") : done.approval ? T("Menunggu persetujuan") : T("Pembayaran berhasil")),
       // a sale made on a paired device has its final number and binding totals before it is sent (contract 0058 §3, §10)
-      h("div", { className: "ap-counter-due" }, h("span", null, (done.queued || done.estimate) && !done.doc ? "Kembalian (perkiraan)" : "Kembalian"), h("b", null, rp(done.change))),
+      h("div", { className: "ap-counter-due" }, h("span", null, (done.queued || done.estimate) && !done.doc ? T("Kembalian (perkiraan)") : T("Kembalian")), h("b", null, rp(done.change))),
       h("p", null, done.doc ? done.name + " · " + rp(done.total) + (done.queued ? " · dikirim saat koneksi kembali" : "")
         : done.queued ? "Akan dikirim saat koneksi kembali; struk bisa dicetak setelah terkirim." : (done.name || "") + " · " + rp(done.total) + (done.approval ? " · menunggu persetujuan" : "")),
       h("div", { className: "ap-counter-row" },
-        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc, done); } }, "Cetak struk")
-          : c.print && done.name && !done.queued ? h(R.Button, { icon: "print", onClick: function () { printRecord(ctx.api, doc.model, done.name, c.print); } }, "Cetak struk") : null,
-        h(R.Button, { variant: "primary", onClick: newSale }, "Pesanan baru"))) : null;
+        done.doc && RA.printer ? h(R.Button, { icon: "print", onClick: function () { printLocal(done.doc, done); } }, T("Cetak struk"))
+          : c.print && done.name && !done.queued ? h(R.Button, { icon: "print", onClick: function () { printRecord(ctx.api, doc.model, done.name, c.print); } }, T("Cetak struk")) : null,
+        h(R.Button, { variant: "primary", onClick: newSale }, T("Pesanan baru")))) : null;
 
-    var heldList = heldOpen ? h("ul", { className: "ap-counter-held", "aria-label": "Bill ditahan" }, held.map(function (x) {
+    var heldList = heldOpen ? h("ul", { className: "ap-counter-held", "aria-label": T("Bill ditahan") }, held.map(function (x) {
       return h("li", { key: x.id }, h("button", { type: "button", onClick: function () { resume(x); } },
-        h("span", null, x.customer || "Tanpa nama"), h("small", null, (x.cart || []).length + " baris · " + rp(x.total))));
+        h("span", null, x.customer || T("Tanpa nama")), h("small", null, (x.cart || []).length + " baris · " + rp(x.total))));
     })) : null;
 
-    var side = h("section", { className: "ap-counter-cart", "aria-label": "Transaksi" },
+    var side = h("section", { className: "ap-counter-cart", "aria-label": T("Transaksi") },
       h("div", { className: "ap-counter-cart-h" },
         // after payment the header names the saved sale, not a draft (the body shows its receipt)
         done && !cart.length && !pay
-          ? h("div", { className: "ap-counter-cart-t" }, h("b", null, done.name || (done.approval ? "Menunggu persetujuan" : "Pembayaran berhasil")),
-              h("small", null, done.queued ? "Tersimpan di perangkat" : done.approval ? "Menunggu persetujuan" : "Sudah dibayar"))
-          : h("div", { className: "ap-counter-cart-t" }, h("b", null, "Pesanan baru"), h("small", null, "Draf · nomor dibuat saat bayar")),
+          ? h("div", { className: "ap-counter-cart-t" }, h("b", null, done.name || (done.approval ? T("Menunggu persetujuan") : T("Pembayaran berhasil"))),
+              h("small", null, done.queued ? T("Tersimpan di perangkat") : done.approval ? T("Menunggu persetujuan") : T("Sudah dibayar")))
+          : h("div", { className: "ap-counter-cart-t" }, h("b", null, T("Pesanan baru")), h("small", null, T("Draf · nomor dibuat saat bayar"))),
         h("span", { className: "ap-counter-tools" },
           ses && ses.close && !stuck ? h("span", { className: "ap-counter-menu" },
-            h("button", { type: "button", className: "ap-counter-menu-b", "aria-label": "Menu pesanan", title: "Menu pesanan", "aria-expanded": menuOpen ? "true" : "false",
+            h("button", { type: "button", className: "ap-counter-menu-b", "aria-label": T("Menu pesanan"), title: T("Menu pesanan"), "aria-expanded": menuOpen ? "true" : "false",
               onClick: function () { setMenuOpen(!menuOpen); } }, h(R.Icon, { name: "more" })),
             menuOpen ? h("div", { className: "ap-counter-menu-l", role: "menu" },
               c.hold && held.length ? h("button", { type: "button", role: "menuitem", onClick: function () { setMenuOpen(false); setHeldOpen(!heldOpen); } }, "Ditahan · " + held.length) : null,
-              h("button", { type: "button", role: "menuitem", onClick: function () { setMenuOpen(false); setClosing(Object.assign({}, sets["session.close"] || {})); setErr(""); } }, "Tutup sesi")) : null) : null,
-          h("button", { type: "button", className: "ap-counter-sheet-x", "aria-label": "Tutup pesanan", onClick: function () { setSheet(false); } }, h(R.Icon, { name: "close" })))),
+              h("button", { type: "button", role: "menuitem", onClick: function () { setMenuOpen(false); setClosing(Object.assign({}, sets["session.close"] || {})); setErr(""); } }, T("Tutup sesi"))) : null) : null,
+          h("button", { type: "button", className: "ap-counter-sheet-x", "aria-label": T("Tutup pesanan"), onClick: function () { setSheet(false); } }, h(R.Icon, { name: "close" })))),
       // the paired device's sync pill, on a row of its own under the header when the order is a sheet over the
       // catalogue (phone), so it never covers the header's menu (syncpill.js picks the dock on top)
       h("div", { className: "ap-sync-dock ap-counter-cart-sync", "data-sync-dock": "cart" }),
       bill && !pay && !(done && !cart.length) ? h(RA.TableBar, { bill: bill, busy: busy, locked: stuck, hasLines: cart.length > 0, lineCount: cart.length,
-        onMap: function () { if (!cart.length && !bill.name) backToMap(); else if (!bill.name) { billAct(null, "Tagihan tersimpan", backToMap); } else { billAct(null, null, backToMap); } },
-        onSave: function () { billAct(null, "Tagihan tersimpan"); },
-        onKitchen: function () { var b = {}; b.send_kitchen = true; billAct(b, "Dikirim ke dapur"); },
-        onAsk: function () { var b = {}; b[tbl.bill] = true; billAct(b, "Tagihan diminta"); },
+        onMap: function () { if (!cart.length && !bill.name) backToMap(); else if (!bill.name) { billAct(null, T("Tagihan tersimpan"), backToMap); } else { billAct(null, null, backToMap); } },
+        onSave: function () { billAct(null, T("Tagihan tersimpan")); },
+        onKitchen: function () { var b = {}; b.send_kitchen = true; billAct(b, T("Dikirim ke dapur")); },
+        onAsk: function () { var b = {}; b[tbl.bill] = true; billAct(b, T("Tagihan diminta")); },
         onMove: function () { setTmode("move"); }, onMerge: function () { setTmode("merge"); }, onSplit: function () { setTmode("split"); } }) : null,
       heldList,
       c.customer && !tbl && !(pay && !stuck) ? h("label", { className: "ap-counter-custbox" }, h(R.Icon, { name: "user" }),
-        h("input", { className: "ap-counter-cust", "aria-label": "Pembeli atau meja", placeholder: "Pembeli atau meja" + (c.customer.required ? " (wajib)" : ""),
+        h("input", { className: "ap-counter-cust", "aria-label": T("Pembeli atau meja"), placeholder: "Pembeli atau meja" + (c.customer.required ? " (wajib)" : ""),
           value: customer, readOnly: stuck, onChange: function (e) { if (!stuck) setCustomer(e.target.value); } })) : null,
-      pay && !stuck ? (paying ? h("div", { className: "ap-counter-body" }, h("ul", { className: "ap-counter-lines ap-counter-paidlines", "aria-label": "Pesanan dibayar" },
+      pay && !stuck ? (paying ? h("div", { className: "ap-counter-body" }, h("ul", { className: "ap-counter-lines ap-counter-paidlines", "aria-label": T("Pesanan dibayar") },
         cart.map(function (l) {
           return h("li", { key: l.key }, h("div", { className: "ap-counter-line" },
             h("span", { className: "ap-counter-line-t" }, l.qty + "× " + l.title, l.note ? h("small", null, l.note) : null), amountView(l, cart.indexOf(l))));
-        }))) : null) : h("div", { className: "ap-counter-body", ref: bodyRef }, cart.length ? (checkoutOpen && checkoutBox ? [checkoutBox] : [lines, checkoutBox]) : result || h("p", { className: "ap-counter-empty" }, "Ketuk menu untuk menambah ke pesanan.")),
+        }))) : null) : h("div", { className: "ap-counter-body", ref: bodyRef }, cart.length ? (checkoutOpen && checkoutBox ? [checkoutBox] : [lines, checkoutBox]) : result || h("p", { className: "ap-counter-empty" }, T("Ketuk menu untuk menambah ke pesanan."))),
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
       paying ? h("div", { className: "ap-counter-foot" }, summary) : tender || (cart.length ? h("div", { className: "ap-counter-foot" }, summary,
         h("div", { className: "ap-counter-row" },
-          c.hold && !tbl ? h(R.Button, { onClick: hold }, "Tahan") : null,
+          c.hold && !tbl ? h(R.Button, { onClick: hold }, T("Tahan")) : null,
           h(R.Button, { variant: "primary", size: "lg", className: "ap-counter-paybtn", loading: busy && !pay, onClick: openPay, "aria-label": "Bayar " + rp(total) },
-            h("span", null, "Bayar"), h("span", null, rp(total))))) : null));
+            h("span", null, T("Bayar")), h("span", null, rp(total))))) : null));
 
     var bar = cart.length && !sheet ? h("button", { type: "button", className: "ap-counter-bar", onClick: function () { setSheet(true); },
       "aria-label": cartCount(cart) + " item, " + rp(total) + ". Lihat pesanan" },
@@ -1309,14 +1310,14 @@
         : h(RA.TableMap, { ctx: ctx, spec: tbl, doc: doc, scope: scope, session: session, mode: tmode, exclude: bill && bill.table, reloadKey: tmKey, onPick: pickTable,
             onTakeaway: tmode === "pick" ? function () { setTmode(null); setBill(null); } : null, onClose: function () { setTmode(null); } });
       return h("div", { className: "ap-counter ap-counter-tables" }, view,
-        guestFor ? h("div", { className: "ap-tbl-guests", role: "dialog", "aria-label": "Jumlah tamu" },
+        guestFor ? h("div", { className: "ap-tbl-guests", role: "dialog", "aria-label": T("Jumlah tamu") },
           h("b", null, "Meja " + guestFor.table.title + " · berapa tamu?"),
           h("div", { className: "ap-tbl-stepper" },
-            h(R.Button, { onClick: function () { setGuestFor({ table: guestFor.table, guests: Math.max(1, guestFor.guests - 1) }); }, "aria-label": "Kurangi tamu" }, "−"),
+            h(R.Button, { onClick: function () { setGuestFor({ table: guestFor.table, guests: Math.max(1, guestFor.guests - 1) }); }, "aria-label": T("Kurangi tamu") }, "−"),
             h("output", null, String(guestFor.guests)),
-            h(R.Button, { onClick: function () { setGuestFor({ table: guestFor.table, guests: guestFor.guests + 1 }); }, "aria-label": "Tambah tamu" }, "+")),
-          h("div", { className: "ap-tbl-bar-a" }, h(R.Button, { onClick: function () { setGuestFor(null); } }, "Batal"),
-            h(R.Button, { variant: "primary", onClick: startBill }, "Buka tagihan"))) : null,
+            h(R.Button, { onClick: function () { setGuestFor({ table: guestFor.table, guests: guestFor.guests + 1 }); }, "aria-label": T("Tambah tamu") }, "+")),
+          h("div", { className: "ap-tbl-bar-a" }, h(R.Button, { onClick: function () { setGuestFor(null); } }, T("Batal")),
+            h(R.Button, { variant: "primary", onClick: startBill }, T("Buka tagihan")))) : null,
         err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null);
     }
     var variantSheet = vsheet && vsheet.variants ? h(ChoiceSheet, { title: vsheet.title, subtitle: vsheet.variants.length + " varian",
@@ -1326,7 +1327,7 @@
       }),
       onPick: function (r) { add(r.it); setVsheet(null); }, onClose: function () { setVsheet(null); } }) : null;
     return h("div", { className: "ap-counter" + (sheet || pay || stuck || (done && !cart.length) ? " sheet" : "") + (paying ? " paying" : "") },
-      paying ? h("section", { className: "ap-counter-tender", "aria-label": "Pembayaran" }, tender) : catalogue, side, bar, variantSheet);
+      paying ? h("section", { className: "ap-counter-tender", "aria-label": T("Pembayaran") }, tender) : catalogue, side, bar, variantSheet);
   }
   RA.workRenderers = RA.workRenderers || {};
   RA.workRenderers.counter = CounterScreen;

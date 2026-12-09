@@ -18,6 +18,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -39,7 +40,7 @@
     if (!e) return null;
     if (typeof e === "object") {
       if (e.code === "permission_denied") return { hide: true };
-      return { text: String(e.message || e.code || "Widget ini tidak bisa dimuat.") };
+      return { text: String(e.message || e.code || T("Widget ini tidak bisa dimuat.")) };
     }
     return { text: String(e) };
   }
@@ -135,12 +136,12 @@
   RA.rangeLabel = rangeLabel;
 
   /** The words for a head-office exception kind (contract 0058 §10); an unknown kind reads "Pengecualian". */
-  var EXCEPTION_WORDS = { edge_price_drift: "Harga kasir beda", negative_stock: "Stok minus", device_number_gap: "Nomor perangkat loncat", rule_overridden: "Aturan dilewati", device_offline: "Perangkat kasir tidak terhubung" };
-  function exceptionWord(kind) { return EXCEPTION_WORDS[kind] || "Pengecualian"; }
+  var EXCEPTION_WORDS = { edge_price_drift: T("Harga kasir beda"), negative_stock: T("Stok minus"), device_number_gap: T("Nomor perangkat loncat"), rule_overridden: T("Aturan dilewati"), device_offline: T("Perangkat kasir tidak terhubung") };
+  function exceptionWord(kind) { return EXCEPTION_WORDS[kind] || T("Pengecualian"); }
   RA.exceptionWord = exceptionWord;
 
   /** The sentence an empty queue widget (source: approvals | exceptions) shows. */
-  var QUEUE_EMPTY = "Tidak ada yang menunggu.";
+  var QUEUE_EMPTY = T("Tidak ada yang menunggu.");
   RA.queueEmpty = QUEUE_EMPTY;
 
   /* ================================================================ browser only from here */
@@ -151,8 +152,8 @@
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v || ""); }
 
   function colLabel(ctx, m, f) {
-    if (f === "name") return "Nomor";
-    if (f === "status") return "Status";
+    if (f === "name") return T("Nomor");
+    if (f === "status") return T("Status");
     var fd = ctx.eng.field(m, f);
     return fd ? L(fd.label) : f;
   }
@@ -165,7 +166,7 @@
     if (w.type === "number") {
       var n = Number(r.value) || 0;
       return h(R.NumberCard, { key: w.name, span: span, loading: loading, label: title, value: n, compact: false,
-        caption: n ? (w.description ? L(w.description) : isApv ? "menunggu keputusanmu" : "belum diselesaikan") : QUEUE_EMPTY,
+        caption: n ? (w.description ? L(w.description) : isApv ? T("menunggu keputusanmu") : T("belum diselesaikan")) : QUEUE_EMPTY,
         onClick: isApv ? function () { p.open("#/approvals"); } : undefined });
     }
     if (!loading && !rows.length) {
@@ -182,7 +183,7 @@
               h("span", { className: "ap-lc-top" }, h("span", { className: "ap-lc-title" }, sum.title || doc),
                 amount ? h("span", { className: "ap-lc-amt" }, amount) : null),
               h("span", { className: "ap-lc-sub" }, h("span", { className: "ap-lc-meta" },
-                h("span", null, sum.title ? doc : (RA.policyLabel ? RA.policyLabel(rec) : "Persetujuan")),
+                h("span", null, sum.title ? doc : (RA.policyLabel ? RA.policyLabel(rec) : T("Persetujuan"))),
                 h("span", null, "diajukan oleh " + (rec.requested_by || "-"))))));
         }
         return h("li", { key: rec.id, className: "ap-lc-item" },
@@ -278,10 +279,10 @@
         h("span", { className: "ap-ubah-handle", "aria-hidden": "true" }, h(R.Icon, { name: "drag" })),
         h("span", { className: "ap-ubah-wname" }, p.title, h("small", null, " · lebar " + p.span + "/12")),
         h("span", { className: "ap-ubah-tools" },
-          h(R.IconButton, { icon: "left", label: "Geser kiri", disabled: dis || p.index === 0, onClick: function () { p.onMove(p.index, p.index - 1); } }),
-          h(R.IconButton, { icon: "right", label: "Geser kanan", disabled: dis || p.index === p.count - 1, onClick: function () { p.onMove(p.index, p.index + 1); } }),
-          h(R.Button, { size: "sm", "aria-label": "Lebar −", title: "Lebar −", disabled: dis || p.span <= 1, onClick: function () { p.onSpan(p.index, -1); } }, "−"),
-          h(R.Button, { size: "sm", "aria-label": "Lebar +", title: "Lebar +", disabled: dis || p.span >= 12, onClick: function () { p.onSpan(p.index, 1); } }, "+"))),
+          h(R.IconButton, { icon: "left", label: T("Geser kiri"), disabled: dis || p.index === 0, onClick: function () { p.onMove(p.index, p.index - 1); } }),
+          h(R.IconButton, { icon: "right", label: T("Geser kanan"), disabled: dis || p.index === p.count - 1, onClick: function () { p.onMove(p.index, p.index + 1); } }),
+          h(R.Button, { size: "sm", "aria-label": T("Lebar −"), title: T("Lebar −"), disabled: dis || p.span <= 1, onClick: function () { p.onSpan(p.index, -1); } }, "−"),
+          h(R.Button, { size: "sm", "aria-label": T("Lebar +"), title: T("Lebar +"), disabled: dis || p.span >= 12, onClick: function () { p.onSpan(p.index, 1); } }, "+"))),
       p.children);
   }
 
@@ -349,7 +350,7 @@
 
     var label = L(def.label) || name;
     if (err && err.status === 403) return h(RA.ForbiddenState, { what: label });
-    if (err && err.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" }));
+    if (err && err.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: T("Menunggu masuk") }));
 
     var ranged = !!(filt.from && filt.to), rl = ranged ? rangeLabel(filt.from, filt.to) : "";
     var header = h(R.PageHeader, { title: isHome ? greeting(ctx.me) : label,
@@ -419,7 +420,7 @@
       ? h("div", { className: "ap-home" },
           h("div", { className: "ap-home-main" }, h(RA.MulaiBanner, { ctx: ctx }),
             grid ? h(PeriodFold, { days: days, defs: defs, results: results, loading: loading || !data }, grid) : null),
-          h("aside", { className: "ap-home-side", "aria-label": "Yang perlu perhatian dan tim" }, attention, RA.HomeTeam ? h(RA.HomeTeam, { ctx: ctx }) : null))
+          h("aside", { className: "ap-home-side", "aria-label": T("Yang perlu perhatian dan tim") }, attention, RA.HomeTeam ? h(RA.HomeTeam, { ctx: ctx }) : null))
       : h(React.Fragment, null, attention, grid);
     var offer = isHome && !u.on && ctx.tourOffer && RA.TourOffer ? h(RA.TourOffer, { onStart: ctx.tourOffer }) : null;
     return h(React.Fragment, null, header, h("div", { className: "rk-shell-content", "data-period": data ? String(data.period) : undefined, "data-loading": loading ? "true" : "false",
@@ -462,7 +463,7 @@
     return h("section", { className: "ap-bd-card ap-bd-fold", "aria-labelledby": "bd-fold-h" },
       h("div", { className: "ap-bd-foldhead" },
         h("div", { className: "g" }, h("h2", { id: "bd-fold-h" }, p.days + " hari ini"),
-          h("p", { className: "ap-bd-p" }, p.loading ? "Memuat angka periode ini." : k.empty ? "Belum ada angka di periode ini. Angka dan grafik terisi setelah transaksi pertama." : "Ringkasan " + parts + " untuk periode ini.")),
+          h("p", { className: "ap-bd-p" }, p.loading ? T("Memuat angka periode ini.") : k.empty ? T("Belum ada angka di periode ini. Angka dan grafik terisi setelah transaksi pertama.") : "Ringkasan " + parts + " untuk periode ini.")),
         h(R.Button, { "aria-expanded": open ? "true" : "false", "aria-controls": "bd-fold-b", onClick: toggle }, open ? "Sembunyikan " + parts : "Lihat " + parts)),
       h("div", { id: "bd-fold-b", className: "ap-bd-foldbody" + (open ? " open" : ""), hidden: !open }, h("div", null, p.children)));
   }
@@ -483,8 +484,8 @@
     var ctx = p.ctx, rows = [];
     (p.approvals || []).forEach(function (a) {
       var mm = (ctx.meta.models || {})[a.model] || {};
-      rows.push({ key: "ap:" + (a.id || a.name), tone: "warn", badge: "Menunggu persetujuan",
-        title: L(a.label) || (L(mm.label) || a.model || "Dokumen") + " " + (a.record || a.doc || ""),
+      rows.push({ key: "ap:" + (a.id || a.name), tone: "warn", badge: T("Menunggu persetujuan"),
+        title: L(a.label) || (L(mm.label) || a.model || T("Dokumen")) + " " + (a.record || a.doc || ""),
         sub: (L(mm.label) || "") + (a.record || a.doc ? " · " + (a.record || a.doc) : ""),
         action: "Periksa", hash: "#/approvals" });
     });
@@ -494,7 +495,7 @@
       var num = cols.filter(function (c) { var fd = ctx.eng.field(m, c); return fd && ctx.eng.numeric(fd); });
       var amt = num[num.length - 1], first = cols.filter(function (c) { return c !== amt; })[0] || "name";
       (r.rows || []).forEach(function (rec) {
-        rows.push({ key: w.name + ":" + rec.name, tone: "bad", badge: L(w.label) || "Perlu diurus",
+        rows.push({ key: w.name + ":" + rec.name, tone: "bad", badge: L(w.label) || T("Perlu diurus"),
           title: RA.cellFor(m, first, rec, ctx),
           sub: cols.filter(function (c) { return c !== first && c !== amt; }).map(function (c) {
             var v = RA.cellFor(m, c, rec, ctx); return typeof v === "string" || typeof v === "number" ? String(v) : null; }).filter(Boolean).join(" · ") || rec.name,
@@ -504,10 +505,10 @@
     var n = rows.length;
     return h("section", { className: "ap-attn", "aria-labelledby": "ap-attn-h" },
       h("div", { className: "ap-attn-head" },
-        h("h2", { id: "ap-attn-h" }, "Perlu diurus"),
-        h("span", { className: "ap-attn-count" }, p.loading ? "" : n ? n + " hal" : "Semua beres")),
-      p.loading && !n ? h("div", { className: "ap-attn-empty" }, h(R.Spinner, { size: "sm", label: "Memuat" }))
-        : !n ? h("div", { className: "ap-attn-empty" }, p.approver === false ? "Tidak ada yang perlu diurus hari ini." : "Tidak ada yang menunggu keputusanmu hari ini.")
+        h("h2", { id: "ap-attn-h" }, T("Perlu diurus")),
+        h("span", { className: "ap-attn-count" }, p.loading ? "" : n ? n + " hal" : T("Semua beres"))),
+      p.loading && !n ? h("div", { className: "ap-attn-empty" }, h(R.Spinner, { size: "sm", label: T("Memuat") }))
+        : !n ? h("div", { className: "ap-attn-empty" }, p.approver === false ? T("Tidak ada yang perlu diurus hari ini.") : T("Tidak ada yang menunggu keputusanmu hari ini."))
         : rows.map(function (x) {
           return h("div", { key: x.key, className: "ap-attn-row" },
             h("span", { className: "ap-attn-badge " + x.tone }, x.badge),

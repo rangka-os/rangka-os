@@ -30,6 +30,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
   var React = global.React, R = global.Rangka, RA = global.RangkaApp = global.RangkaApp || {};
   var h = React.createElement, useEffect = React.useEffect, useRef = React.useRef, useState = React.useState, useLayoutEffect = React.useLayoutEffect;
   var PAD = 6, GAP = 12;
@@ -256,10 +257,10 @@
         h("p", { id: titleId + "-b", className: "ap-tur-body" }, step.body),
         h("div", { className: "ap-tur-dots", "aria-hidden": "true" }, steps.map(function (s, k) { return h("i", { key: k, className: k < i ? "done" : k === i ? "now" : "" }); })),
         h("div", { className: "ap-tur-acts" },
-          h(R.Button, { variant: "quiet", onClick: function () { p.onEnd("skipped"); } }, step.skipLabel || "Lewati"),
+          h(R.Button, { variant: "quiet", onClick: function () { p.onEnd("skipped"); } }, step.skipLabel || T("Lewati")),
           h("span", { className: "ap-tur-sp" }),
-          i > 0 ? h(R.Button, { onClick: function () { go(-1); } }, "Kembali") : null,
-          h(R.Button, { variant: "primary", "data-tur-primary": "", onClick: function () { go(1); } }, step.nextLabel || (last ? (def.doneLabel || "Selesai") : "Lanjut")))));
+          i > 0 ? h(R.Button, { onClick: function () { go(-1); } }, T("Kembali")) : null,
+          h(R.Button, { variant: "primary", "data-tur-primary": "", onClick: function () { go(1); } }, step.nextLabel || (last ? (def.doneLabel || T("Selesai")) : T("Lanjut"))))));
   }
 
   /* ---------------------------------------------------------------- root: one tour at a time */

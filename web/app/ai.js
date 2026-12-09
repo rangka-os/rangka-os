@@ -34,25 +34,26 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var API = global.RangkaAppAPI || {};
 
   /* ================================================================ pure helpers */
 
-  var UNAVAILABLE = "Zafdoz sedang tidak bisa dihubungi. Coba lagi sebentar lagi.";
-  var TOO_LONG = "Zafdoz butuh waktu terlalu lama. Coba pertanyaan yang lebih singkat.";
+  var UNAVAILABLE = T("Zafdoz sedang tidak bisa dihubungi. Coba lagi sebentar lagi.");
+  var TOO_LONG = T("Zafdoz butuh waktu terlalu lama. Coba pertanyaan yang lebih singkat.");
   var MSG = {
     // the kernel's codes
     ai_unavailable: UNAVAILABLE,
     ai_timeout: TOO_LONG,
-    ai_busy: "Tunggu jawaban sebelumnya selesai.",
-    ai_rate_limited: "Terlalu banyak pertanyaan. Coba lagi beberapa menit lagi.",
-    ai_disabled: "Zafdoz dimatikan untuk perusahaan ini.",
-    bad_request: "Pertanyaannya tidak bisa diproses. Coba tulis ulang.",
+    ai_busy: T("Tunggu jawaban sebelumnya selesai."),
+    ai_rate_limited: T("Terlalu banyak pertanyaan. Coba lagi beberapa menit lagi."),
+    ai_disabled: T("Zafdoz dimatikan untuk perusahaan ini."),
+    bad_request: T("Pertanyaannya tidak bisa diproses. Coba tulis ulang."),
     // the sidecar's own codes, passed through by the kernel
     timeout: TOO_LONG,
-    agent_failed: "Zafdoz gagal menyelesaikan permintaan ini. Coba tulis ulang.",
+    agent_failed: T("Zafdoz gagal menyelesaikan permintaan ini. Coba tulis ulang."),
     unauthorized: UNAVAILABLE
   };
   /** The Bahasa Indonesia message for an error code from the kernel or the sidecar (an error event or a refusal before
@@ -74,7 +75,7 @@
     var models = meta.models || {};
     function label(m) { return L((models[m] || {}).label) || m; }
     switch (r.kind) {
-      case "home": return { route: route, title: "Beranda" };
+      case "home": return { route: route, title: T("Beranda") };
       case "dash": return { route: route, title: L(((meta.dashboards || {})[r.dash] || {}).label) || r.dash };
       case "list": return { route: route, title: label(r.model), model: r.model };
       case "form":
@@ -82,10 +83,10 @@
         var t = label(r.model) + " " + r.name;
         if (recordTitle && String(recordTitle) !== String(r.name)) t += " · " + recordTitle;
         return { route: route, title: t, model: r.model, record: r.name };
-      case "approvals": return { route: route, title: "Persetujuan" };
-      case "processes": return { route: route, title: "Proses bisnis" };
+      case "approvals": return { route: route, title: T("Persetujuan") };
+      case "processes": return { route: route, title: T("Proses bisnis") };
       case "process": return { route: route, title: "Proses bisnis " + r.process };
-      case "import": return { route: route, title: L(((meta.imports || {})[r.import] || {}).label) || "Impor data" };
+      case "import": return { route: route, title: L(((meta.imports || {})[r.import] || {}).label) || T("Impor data") };
       default: return null;
     }
   }

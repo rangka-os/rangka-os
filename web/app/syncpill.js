@@ -13,6 +13,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var React = global.React, R = global.Rangka;
@@ -63,25 +64,25 @@
     var pill = P.pillState({ events: snap.events, device: dev && dev.device_id, online: st.online, offlineSince: st.offlineSince, sending: st.sending, stopped: stopOf(snap), durable: st.durable });
     function send() { setBusy(true); RA.deviceOutbox.flush().then(function () { setBusy(false); }, function () { setBusy(false); }); }
     var footer = h("div", { className: "ap-sync-foot" },
-      h("span", { className: "ap-dev-muted" }, "Data referensi: " + (meta.pulled ? "terakhir " + hhmm(meta.pulled) : "belum ditarik")),
-      h(R.Button, { variant: "primary", loading: busy, disabled: busy || !pill.queued, onClick: send }, "Kirim sekarang"));
-    return h(R.Drawer, { open: true, title: "Antrean kirim", subtitle: pill.text + (dev ? " · Perangkat " + dev.code : ""), onClose: p.onClose, footer: footer },
-      st.stopped === "revoked" ? h(R.Alert, { tone: "bad", title: "Perangkat ini dicabut pemilik" }, "Antrean tetap tersimpan. Hubungi pemilik sebelum menghapus data browser.") : null,
-      st.stopped === "unpaired" ? h(R.Alert, { tone: "warn", title: "Perlu kasir yang membuka kunci" }, "Antrean dikirim atas nama kasir. ", h("a", { href: "#/pasang" }, "Buka kunci kasir"), " supaya antrean bisa dikirim.") : null,
-      st.stopped === "halt" ? h(R.Alert, { tone: "bad", title: "Server menolak kiriman" }, (st.lastError || "") + " Antrean tetap tersimpan.") : null,
-      st.durable === false ? h(R.Alert, { tone: "bad", title: "Antrean tidak tersimpan permanen" }, "Browser ini tidak menyediakan penyimpanan. Jangan tutup halaman sampai semua terkirim.") : null,
-      st.stopped === "outdated" ? h(R.Alert, { tone: "warn", title: "Aplikasi perlu diperbarui" }, "Muat ulang halaman saat online.") : null,
+      h("span", { className: "ap-dev-muted" }, "Data referensi: " + (meta.pulled ? "terakhir " + hhmm(meta.pulled) : T("belum ditarik"))),
+      h(R.Button, { variant: "primary", loading: busy, disabled: busy || !pill.queued, onClick: send }, T("Kirim sekarang")));
+    return h(R.Drawer, { open: true, title: T("Antrean kirim"), subtitle: pill.text + (dev ? " · Perangkat " + dev.code : ""), onClose: p.onClose, footer: footer },
+      st.stopped === "revoked" ? h(R.Alert, { tone: "bad", title: T("Perangkat ini dicabut pemilik") }, T("Antrean tetap tersimpan. Hubungi pemilik sebelum menghapus data browser.")) : null,
+      st.stopped === "unpaired" ? h(R.Alert, { tone: "warn", title: T("Perlu kasir yang membuka kunci") }, "Antrean dikirim atas nama kasir. ", h("a", { href: "#/pasang" }, T("Buka kunci kasir")), " supaya antrean bisa dikirim.") : null,
+      st.stopped === "halt" ? h(R.Alert, { tone: "bad", title: T("Server menolak kiriman") }, (st.lastError || "") + " Antrean tetap tersimpan.") : null,
+      st.durable === false ? h(R.Alert, { tone: "bad", title: T("Antrean tidak tersimpan permanen") }, T("Browser ini tidak menyediakan penyimpanan. Jangan tutup halaman sampai semua terkirim.")) : null,
+      st.stopped === "outdated" ? h(R.Alert, { tone: "warn", title: T("Aplikasi perlu diperbarui") }, T("Muat ulang halaman saat online.")) : null,
       events.length ? h("ul", { className: "ap-sync-list" }, events.map(function (e) {
         var w = STATE_WORDS[e.state] || [e.state, "neutral"], other = dev && e.device !== dev.device_id;
         return h("li", { key: e.key, className: "ap-sync-item" },
           h("div", { className: "ap-sync-main" },
             h("b", null, P.eventLabel(e)),
-            h("small", null, [hhmm(e.occurred_at), e.actor ? (meta.names && meta.names[e.actor]) || "Kasir #" + e.actor : null, "#" + e.seq, other ? "perangkat lama" : null].filter(Boolean).join(" · ")),
+            h("small", null, [hhmm(e.occurred_at), e.actor ? (meta.names && meta.names[e.actor]) || "Kasir #" + e.actor : null, "#" + e.seq, other ? T("perangkat lama") : null].filter(Boolean).join(" · ")),
             e.state === "rejected" ? h("small", { className: "ap-sync-why" }, e.message + (e.code ? " (" + e.code + ")" : "")) : null),
           h("div", { className: "ap-sync-side" },
             h(R.Lozenge, { tone: w[1] }, w[0]),
-            e.state === "rejected" && e.kind !== "screen.write" ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { RA.deviceOutbox.dismiss(e.key); } }, "Sembunyikan") : null));
-      })) : h("p", { className: "ap-dev-muted" }, "Belum ada transaksi dari perangkat ini."));
+            e.state === "rejected" && e.kind !== "screen.write" ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { RA.deviceOutbox.dismiss(e.key); } }, T("Sembunyikan")) : null));
+      })) : h("p", { className: "ap-dev-muted" }, T("Belum ada transaksi dari perangkat ini.")));
   }
 
   function Pill() {

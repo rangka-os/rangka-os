@@ -10,6 +10,7 @@
  */
 (function (global) {
   "use strict";
+  function tr(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var T = RA.tables = RA.tables || {};
@@ -118,7 +119,7 @@
   function rp(n) { return global.RangkaAppAPI.rupiah(n); }
   function lsGet(k) { try { return JSON.parse(global.localStorage.getItem(k) || "null"); } catch (e) { return null; } }
   function lsPut(k, v) { try { global.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private window: the map just has no offline copy */ } }
-  var STATE_LABEL = { free: "Kosong", busy: "Terisi", asked: "Minta tagihan" };
+  var STATE_LABEL = { free: tr("Kosong"), busy: tr("Terisi"), asked: tr("Minta tagihan") };
 
   /** The map. mode: "pick" (open or load a bill), "move" (free tables only), "merge" (busy tables other than `exclude`). */
   function TableMap(p) {
@@ -137,11 +138,11 @@
       }, function (e) {
         var c = lsGet(cacheKey);
         if (c) setData({ tables: c.tables, drafts: c.drafts, at: c.at, offline: true, err: "" });
-        else setData({ tables: [], drafts: [], at: null, offline: true, err: (e && e.message) || "Meja belum bisa dimuat" });
+        else setData({ tables: [], drafts: [], at: null, offline: true, err: (e && e.message) || tr("Meja belum bisa dimuat") });
       });
     }
     useEffect(load, [p.reloadKey]);
-    if (!data.tables) return h("p", { className: "ap-tbl-empty" }, "Memuat meja…");
+    if (!data.tables) return h("p", { className: "ap-tbl-empty" }, tr("Memuat meja…"));
     var states = tableStates(spec, data.tables, data.drafts, doc.total);
     var shown = states.filter(function (x) {
       if (mode === "move") return x.state === "free";
@@ -152,18 +153,18 @@
     shown.forEach(function (x) { if (areas.indexOf(x.area) < 0) areas.push(x.area); });
     var counts = { free: 0, busy: 0, asked: 0 };
     states.forEach(function (x) { counts[x.state]++; });
-    var title = mode === "move" ? "Pindah ke meja kosong" : mode === "merge" ? "Gabung ke tagihan meja" : "Pilih meja";
+    var title = mode === "move" ? tr("Pindah ke meja kosong") : mode === "merge" ? tr("Gabung ke tagihan meja") : tr("Pilih meja");
     return h("section", { className: "ap-tbl", "aria-label": title },
       h("div", { className: "ap-tbl-h" },
         h("b", null, title),
         h("span", { className: "ap-tbl-legend" }, ["free", "busy", "asked"].map(function (k) {
           return h("span", { key: k, className: "ap-tbl-chip", "data-state": k }, STATE_LABEL[k] + " " + counts[k]);
         })),
-        mode === "pick" && p.onTakeaway ? h(R.Button, { onClick: p.onTakeaway }, "Bawa pulang") : null,
-        mode !== "pick" && p.onClose ? h(R.Button, { onClick: p.onClose }, "Batal") : null),
+        mode === "pick" && p.onTakeaway ? h(R.Button, { onClick: p.onTakeaway }, tr("Bawa pulang")) : null,
+        mode !== "pick" && p.onClose ? h(R.Button, { onClick: p.onClose }, tr("Batal")) : null),
       data.offline ? h("p", { className: "ap-tbl-stale", role: "status" }, "Offline · data terakhir " + (data.at ? clockLabel(data.at) : "-")) : null,
       data.err ? h("p", { className: "ap-work-err", role: "alert" }, data.err) : null,
-      !shown.length ? h("p", { className: "ap-tbl-empty" }, mode === "move" ? "Tidak ada meja kosong." : mode === "merge" ? "Tidak ada meja lain yang terisi." : "Belum ada meja di outlet ini.") : null,
+      !shown.length ? h("p", { className: "ap-tbl-empty" }, mode === "move" ? tr("Tidak ada meja kosong.") : mode === "merge" ? tr("Tidak ada meja lain yang terisi.") : tr("Belum ada meja di outlet ini.")) : null,
       areas.map(function (a) {
         return h("div", { key: a || "-", className: "ap-tbl-area" },
           a ? h("h3", null, a) : null,
@@ -187,29 +188,29 @@
     return h("div", { className: "ap-tbl-bar" },
       h("div", { className: "ap-tbl-bar-t" }, h("b", null, "Meja " + b.title), h("small", null, b.guests + " tamu" + (b.asked ? " · minta tagihan" : ""))),
       h("div", { className: "ap-tbl-bar-a" },
-        h(R.Button, { onClick: p.onMap, disabled: p.busy }, "Peta meja"),
-        h(R.Button, { onClick: p.onSave, disabled: p.busy || p.locked }, "Simpan"),
-        h(R.Button, { onClick: p.onKitchen, disabled: p.busy || p.locked || !p.hasLines }, "Kirim ke dapur"),
-        h(R.Button, { onClick: p.onAsk, disabled: p.busy || p.locked || !p.hasLines }, "Minta tagihan"),
-        h(R.Button, { onClick: p.onMove, disabled: p.busy || p.locked || !b.name }, "Pindah"),
-        h(R.Button, { onClick: p.onMerge, disabled: p.busy || p.locked || !b.name }, "Gabung"),
-        h(R.Button, { onClick: p.onSplit, disabled: p.busy || p.locked || !b.name || p.lineCount < 2 }, "Pisah")));
+        h(R.Button, { onClick: p.onMap, disabled: p.busy }, tr("Peta meja")),
+        h(R.Button, { onClick: p.onSave, disabled: p.busy || p.locked }, tr("Simpan")),
+        h(R.Button, { onClick: p.onKitchen, disabled: p.busy || p.locked || !p.hasLines }, tr("Kirim ke dapur")),
+        h(R.Button, { onClick: p.onAsk, disabled: p.busy || p.locked || !p.hasLines }, tr("Minta tagihan")),
+        h(R.Button, { onClick: p.onMove, disabled: p.busy || p.locked || !b.name }, tr("Pindah")),
+        h(R.Button, { onClick: p.onMerge, disabled: p.busy || p.locked || !b.name }, tr("Gabung")),
+        h(R.Button, { onClick: p.onSplit, disabled: p.busy || p.locked || !b.name || p.lineCount < 2 }, tr("Pisah"))));
   }
 
   /** Pick the lines to move to a new bill on the same table. At least one line stays. */
   function SplitPanel(p) {
     var ss = useState({}), sel = ss[0], setSel = ss[1];
     var n = Object.keys(sel).filter(function (k) { return sel[k]; }).length;
-    return h("section", { className: "ap-tbl-split", "aria-label": "Pisah tagihan" },
-      h("b", null, "Pilih barang untuk tagihan baru"),
+    return h("section", { className: "ap-tbl-split", "aria-label": tr("Pisah tagihan") },
+      h("b", null, tr("Pilih barang untuk tagihan baru")),
       h("ul", null, p.cart.map(function (l) {
         return h("li", { key: l.key }, h("label", null,
           h("input", { type: "checkbox", checked: !!sel[l.key], onChange: function (e) { var o = Object.assign({}, sel); o[l.key] = e.target.checked; setSel(o); } }),
           h("span", null, l.qty + "× " + l.title), h("small", null, rp(l.qty * l.price))));
       })),
-      n >= p.cart.length ? h("p", { className: "ap-tbl-empty" }, "Sisakan minimal satu barang di tagihan lama.") : null,
+      n >= p.cart.length ? h("p", { className: "ap-tbl-empty" }, tr("Sisakan minimal satu barang di tagihan lama.")) : null,
       h("div", { className: "ap-tbl-bar-a" },
-        h(R.Button, { onClick: p.onCancel }, "Batal"),
+        h(R.Button, { onClick: p.onCancel }, tr("Batal")),
         h(R.Button, { variant: "primary", disabled: n === 0 || n >= p.cart.length || p.busy, onClick: function () { p.onConfirm(p.cart.filter(function (l) { return sel[l.key]; }).map(function (l) { return l.key; })); } }, "Pisah " + n + " barang")));
   }
 

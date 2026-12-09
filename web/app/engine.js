@@ -442,10 +442,13 @@
 
 
   /* ---------- dashboards: widgets computed from records, nothing stored */
-  var MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  function lbl(x) { return x ? (x.id || x.en || "") : ""; }
+  var MON_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  function i18n() { return typeof window !== "undefined" && window.RangkaI18n ? window.RangkaI18n : null; }
+  // labels and month names in the person's language (contract 0125 §6)
+  function lbl(x) { var I = i18n(); return I ? I.L(x) : x ? (x.id || x.en || "") : ""; }
   function bucket(iso, grain) {
     if (!isDate(iso)) return null;
+    var MON = i18n() ? i18n().months() : MON_ID;
     var d = new Date(iso + "T00:00:00");
     if (grain === "month") return [iso.slice(0, 7), MON[d.getMonth()] + " " + d.getFullYear()];
     if (grain === "week") { var wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); var k = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); return [k, d.getDate() + " " + MON[d.getMonth()]]; }

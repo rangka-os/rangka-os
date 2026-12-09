@@ -16,6 +16,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var MAX_CHARS = 4000;
@@ -159,8 +160,13 @@
     var d = new Date(iso), n = now || new Date();
     if (isNaN(d.getTime())) return "";
     var mins = Math.floor((n.getTime() - d.getTime()) / 60000);
-    if (mins < 1) return "baru saja";
-    if (mins < 60) return mins + " mnt lalu";
+    if (mins < 1) return T("baru saja");
+    if (mins < 60) return T("{n} mnt lalu", { n: mins });
+    var I = global.RangkaI18n;
+    if (I) { // the person's zone and language (contract 0125 §6)
+      if (I.dayOf(d) === I.dayOf(n)) return I.time(d);
+      return I.day(d, { year: I.parts(d).y !== I.parts(n).y });
+    }
     if (d.toDateString() === n.toDateString()) return pad(d.getHours()) + "." + pad(d.getMinutes());
     return d.getDate() + " " + BULAN[d.getMonth()] + (d.getFullYear() === n.getFullYear() ? "" : " " + d.getFullYear());
   }
@@ -168,9 +174,9 @@
   /** The message under the composer for a refused write, in the kernel's words where it has them. */
   function commentError(e) {
     if (!e) return "";
-    if (e.status === 0) return "Server tidak terjangkau. Komentarmu masih di kotak, coba kirim lagi.";
-    if (e.status === 403 && e.code === "permission_denied") return "Kamu tidak punya akses ke dokumen ini.";
-    return e.message || "Komentar tidak bisa dikirim.";
+    if (e.status === 0) return T("Server tidak terjangkau. Komentarmu masih di kotak, coba kirim lagi.");
+    if (e.status === 403 && e.code === "permission_denied") return T("Kamu tidak punya akses ke dokumen ini.");
+    return e.message || T("Komentar tidak bisa dikirim.");
   }
 
   /* ================================================================ React */
@@ -255,11 +261,11 @@
         onChange: function (e) { p.onChange(e.target.value); track(e.target.value, e.target.selectionStart); },
         onKeyDown: onKey, onClick: function (e) { track(e.target.value, e.target.selectionStart); },
         onBlur: function () { setTimeout(function () { setQ(null); }, 150); } }),
-      open ? h("ul", { id: listId, role: "listbox", className: "ap-cm-picker", "aria-label": "Sebut orang" },
+      open ? h("ul", { id: listId, role: "listbox", className: "ap-cm-picker", "aria-label": T("Sebut orang") },
         opts.length ? opts.map(function (m, i) {
           return h("li", { key: m.id, id: listId + "-" + m.id, role: "option", "aria-selected": i === act ? "true" : "false", className: i === act ? "on" : undefined,
             onMouseDown: function (e) { e.preventDefault(); pick(m); } }, h(R.Avatar, { name: m.name, size: 24 }), h("span", null, m.name));
-        }) : h("li", { className: "ap-cm-none", role: "option", "aria-disabled": "true" }, found ? "Tidak ada orang dengan akses ke dokumen ini yang cocok" : "Memuat…")) : null);
+        }) : h("li", { className: "ap-cm-none", role: "option", "aria-disabled": "true" }, found ? T("Tidak ada orang dengan akses ke dokumen ini yang cocok") : T("Memuat…"))) : null);
   }
 
   function Comments(p) {
@@ -319,13 +325,13 @@
       api.comments(p.model, p.name, next).then(function (r) {
         setList(function (cur) { return (cur || []).concat(r.data || []); });
         setNext(r.next || null);
-      }, function (e) { ctx.toast("bad", "Komentar lama tidak bisa dimuat", commentError(e)); });
+      }, function (e) { ctx.toast("bad", T("Komentar lama tidak bisa dimuat"), commentError(e)); });
     }
     function replace(c) { setList(function (cur) { return (cur || []).map(function (x) { return x.id === c.id ? c : x; }); }); }
     function send() {
       if (busy) return;
       var body = encodeMentions(text, picked).trim();
-      if (!body) { setErr("Tulis komentarnya dulu."); return; }
+      if (!body) { setErr(T("Tulis komentarnya dulu.")); return; }
       if (body.length > MAX_CHARS) { setErr("Komentar paling panjang " + MAX_CHARS + " karakter."); return; }
       setBusy(true);
       setErr("");
@@ -338,7 +344,7 @@
     }
     function saveEdit() {
       var body = encodeMentions(editing.text, editing.picked).trim();
-      if (!body) { setEditing(Object.assign({}, editing, { err: "Tulis komentarnya dulu." })); return; }
+      if (!body) { setEditing(Object.assign({}, editing, { err: T("Tulis komentarnya dulu.") })); return; }
       setBusy(true);
       api.editComment(p.model, p.name, editing.id, body).then(function (c) { setBusy(false); replace(c); setEditing(null); },
         function (e) { setBusy(false); setEditing(Object.assign({}, editing, { err: commentError(e) })); });
@@ -349,18 +355,18 @@
         setBusy(false);
         setConfirmDel(null);
         replace(Object.assign({}, c, { deleted: true, body: "", mentions: [], can_edit: false, can_delete: false }));
-      }, function (e) { setBusy(false); setConfirmDel(null); ctx.toast("bad", "Komentar tidak bisa dihapus", commentError(e)); setTick(tick + 1); });
+      }, function (e) { setBusy(false); setConfirmDel(null); ctx.toast("bad", T("Komentar tidak bisa dihapus"), commentError(e)); setTick(tick + 1); });
     }
 
     if (hidden) return null;
     var now = new Date();
     var shown = (list || []).slice().reverse();
     var body;
-    if (loadErr && loadErr.status === 403) body = h("p", { className: "ap-muted" }, "Kamu tidak punya akses ke komentar dokumen ini.");
-    else if (loadErr) body = h(R.Alert, { tone: "bad", title: "Komentar tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, commentError(loadErr));
+    if (loadErr && loadErr.status === 403) body = h("p", { className: "ap-muted" }, T("Kamu tidak punya akses ke komentar dokumen ini."));
+    else if (loadErr) body = h(R.Alert, { tone: "bad", title: T("Komentar tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, commentError(loadErr));
     else if (!list) body = h(R.Skeleton, { variant: "card", height: 56 });
-    else if (!shown.length) body = h("p", { className: "ap-muted ap-cm-empty" }, "Belum ada komentar. Tulis yang perlu diketahui orang lain tentang dokumen ini.");
-    else body = h("ol", { className: "ap-cm-list", "aria-label": "Komentar" }, shown.map(function (c) {
+    else if (!shown.length) body = h("p", { className: "ap-muted ap-cm-empty" }, T("Belum ada komentar. Tulis yang perlu diketahui orang lain tentang dokumen ini."));
+    else body = h("ol", { className: "ap-cm-list", "aria-label": T("Komentar") }, shown.map(function (c) {
       var who = stripHidden((c.author && c.author.name) || "");
       var isEdit = editing && editing.id === c.id;
       return h("li", { key: c.id, className: "ap-cm-item" + (c.deleted ? " is-deleted" : ""), "data-id": c.id },
@@ -368,38 +374,38 @@
         h("div", { className: "ap-cm-main" },
           h("div", { className: "ap-cm-head" },
             h("b", null, who),
-            c.author && c.author.kind === "assistant" ? h("span", { className: "ap-cm-badge" }, "Asisten") : null,
+            c.author && c.author.kind === "assistant" ? h("span", { className: "ap-cm-badge" }, T("Asisten")) : null,
             h("time", { dateTime: c.created_at, title: (global.RangkaAppAPI ? global.RangkaAppAPI.tanggal(c.created_at) : c.created_at) }, commentTime(c.created_at, now)),
             c.edited && !c.deleted ? h("span", { className: "ap-muted" }, "(diubah)") : null),
-          c.deleted ? h("p", { className: "ap-muted ap-cm-gone" }, "Komentar ini dihapus")
+          c.deleted ? h("p", { className: "ap-muted ap-cm-gone" }, T("Komentar ini dihapus"))
             : isEdit ? h("div", { className: "ap-cm-edit" },
-              h(Composer, { id: "ap-cm-edit-" + c.id, label: "Ubah komentar", value: editing.text, picked: editing.picked, members: members, busy: busy, autoFocus: true,
+              h(Composer, { id: "ap-cm-edit-" + c.id, label: T("Ubah komentar"), value: editing.text, picked: editing.picked, members: members, busy: busy, autoFocus: true,
                 onChange: function (v) { setEditing(function (x) { return Object.assign({}, x, { text: v }); }); },
                 onPicked: function (l) { setEditing(function (x) { return Object.assign({}, x, { picked: l }); }); },
                 onQuery: queryMembers, onSubmit: saveEdit }),
               editing.err ? h("p", { className: "ap-cm-err", role: "alert" }, editing.err) : null,
               h("div", { className: "ap-cm-acts" },
-                h(R.Button, { size: "sm", variant: "primary", loading: busy, onClick: saveEdit }, "Simpan"),
-                h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { setEditing(null); } }, "Batal")))
+                h(R.Button, { size: "sm", variant: "primary", loading: busy, onClick: saveEdit }, T("Simpan")),
+                h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { setEditing(null); } }, T("Batal"))))
             : h(CommentBody, { body: c.body }),
           !c.deleted && !isEdit && (c.can_edit || c.can_delete) ? h("div", { className: "ap-cm-acts" },
-            c.can_edit ? h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { var d = decodeMentions(c.body); setEditing({ id: c.id, text: d.text, picked: d.picked, err: "" }); } }, "Ubah") : null,
-            c.can_delete ? h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { setConfirmDel(c); } }, "Hapus") : null) : null));
+            c.can_edit ? h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { var d = decodeMentions(c.body); setEditing({ id: c.id, text: d.text, picked: d.picked, err: "" }); } }, T("Ubah")) : null,
+            c.can_delete ? h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { setConfirmDel(c); } }, T("Hapus")) : null) : null));
     }));
 
     return h("div", { className: "ap-cm" },
-      next ? h(R.Button, { size: "sm", variant: "quiet", className: "ap-cm-older", onClick: older }, "Muat komentar sebelumnya") : null,
+      next ? h(R.Button, { size: "sm", variant: "quiet", className: "ap-cm-older", onClick: older }, T("Muat komentar sebelumnya")) : null,
       body,
       loadErr && loadErr.status === 403 ? null : h("div", { className: "ap-cm-new" },
-        h(Composer, { id: "ap-cm-new", label: "Tulis komentar", value: text, picked: picked, members: members, busy: busy,
+        h(Composer, { id: "ap-cm-new", label: T("Tulis komentar"), value: text, picked: picked, members: members, busy: busy,
           onChange: function (v) { setText(v); if (err) setErr(""); }, onPicked: setPicked, onQuery: queryMembers, onSubmit: send }),
         err ? h("p", { className: "ap-cm-err", role: "alert" }, err) : null,
         h("div", { className: "ap-cm-foot" },
           h("span", { className: "ap-muted ap-cm-hint" }, "**tebal**, *miring*, `kode`, - daftar"),
-          h(R.Button, { variant: "primary", icon: "send", loading: busy, disabled: busy || !text.trim(), onClick: send }, "Kirim"))),
-      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus komentar ini?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+          h(R.Button, { variant: "primary", icon: "send", loading: busy, disabled: busy || !text.trim(), onClick: send }, T("Kirim")))),
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: T("Hapus komentar ini?"), confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),
         onClose: function () { if (!busy) setConfirmDel(null); }, onConfirm: function () { remove(confirmDel); } },
-        "Isinya hilang untuk semua orang. Tempatnya tetap ditandai \"Komentar ini dihapus\".") : null);
+        T("Isinya hilang untuk semua orang. Tempatnya tetap ditandai \"Komentar ini dihapus\".")) : null);
   }
 
   RA.Comments = Comments;

@@ -13,6 +13,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -39,10 +40,11 @@
   /** "Hari ini", "Kemarin" or "3 November 2026" for a day key, seen from today (a Date). */
   function dayLabel(key, today) {
     var t = today || new Date();
-    if (key === dayKey(t)) return "Hari ini";
+    if (key === dayKey(t)) return T("Hari ini");
     var y = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1);
-    if (key === dayKey(y)) return "Kemarin";
+    if (key === dayKey(y)) return T("Kemarin");
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || "");
+    if (m && global.RangkaI18n) return global.RangkaI18n.date(key, true); // contract 0125 §6
     return m ? parseInt(m[3], 10) + " " + MONTHS[parseInt(m[2], 10) - 1] + " " + m[1] : "";
   }
 
@@ -165,12 +167,12 @@
       return function () { global.document.removeEventListener("mousedown", down); global.document.removeEventListener("keydown", key); };
     }, []);
     var groups = groupNotices(n.items);
-    return h("section", { ref: ref, className: "ap-notices", role: "dialog", "aria-label": "Notifikasi" },
+    return h("section", { ref: ref, className: "ap-notices", role: "dialog", "aria-label": T("Notifikasi") },
       h("header", { className: "ap-notices-head" },
-        h("b", null, "Notifikasi"),
-        n.unread > 0 ? h("button", { type: "button", className: "ap-notices-all", onClick: n.markAll }, "Tandai semua dibaca") : null),
+        h("b", null, T("Notifikasi")),
+        n.unread > 0 ? h("button", { type: "button", className: "ap-notices-all", onClick: n.markAll }, T("Tandai semua dibaca")) : null),
       h("div", { className: "ap-notices-body" },
-        !n.items.length ? h("p", { className: "ap-notices-empty" }, n.ready ? "Belum ada notifikasi" : "Memuat…")
+        !n.items.length ? h("p", { className: "ap-notices-empty" }, n.ready ? T("Belum ada notifikasi") : T("Memuat…"))
           : groups.map(function (g) {
             return h("div", { key: g.key, className: "ap-notices-day" },
               h("p", { className: "ap-notices-dl" }, g.label),
@@ -181,11 +183,11 @@
                     onClick: function (e) { e.preventDefault(); n.openItem(it); } },
                     h(R.Icon, { name: ICON[it.severity] || "bell" }),
                     h("span", { className: "ap-notice-t" }, h("b", null, it.title), it.text ? h("span", null, it.text) : null),
-                    it.read ? null : h("i", { className: "ap-notice-dot", "aria-label": "Belum dibaca" })));
+                    it.read ? null : h("i", { className: "ap-notice-dot", "aria-label": T("Belum dibaca") })));
               })));
           })),
       p.settingsHref ? h("footer", { className: "ap-notices-foot" },
-        h("a", { href: p.settingsHref, target: /^https?:/.test(p.settingsHref) ? "_blank" : undefined, rel: "noopener", onClick: function () { p.onClose(); } }, p.settingsLabel || "Atur notifikasi")) : null);
+        h("a", { href: p.settingsHref, target: /^https?:/.test(p.settingsHref) ? "_blank" : undefined, rel: "noopener", onClick: function () { p.onClose(); } }, p.settingsLabel || T("Atur notifikasi"))) : null);
   }
 
   /* ================================================================ Pengaturan › Notifikasi */
@@ -204,8 +206,8 @@
     function save(kind, on) {
       var body = {};
       body[kind] = on;
-      api.setNoticePrefs(body).then(function (d) { set({ loading: false, data: d, error: null }); ctx.toast("ok", "Pilihan notifikasi disimpan"); },
-        function (e) { ctx.toast("bad", "Tidak bisa menyimpan", (e && e.message) || ""); });
+      api.setNoticePrefs(body).then(function (d) { set({ loading: false, data: d, error: null }); ctx.toast("ok", T("Pilihan notifikasi disimpan")); },
+        function (e) { ctx.toast("bad", T("Tidak bisa menyimpan"), (e && e.message) || ""); });
     }
     var ps = useState(null), push = ps[0], setPush = ps[1]; // GET /api/v1/me/push: the person's devices
     useEffect(function () {
@@ -216,24 +218,24 @@
     function removeDevice(id) {
       api.pushDelete(id).then(function () {
         setPush(Object.assign({}, push, { devices: (push.devices || []).filter(function (x) { return x.id !== id; }) }));
-        ctx.toast("ok", "Perangkat dihapus", "Notifikasi push tidak lagi dikirim ke perangkat itu.");
-      }, function (e) { ctx.toast("bad", "Tidak bisa menghapus", (e && e.message) || ""); });
+        ctx.toast("ok", T("Perangkat dihapus"), T("Notifikasi push tidak lagi dikirim ke perangkat itu."));
+      }, function (e) { ctx.toast("bad", T("Tidak bisa menghapus"), (e && e.message) || ""); });
     }
     var d = s.data || { mail: {}, kinds: [] }, mail = d.mail || {};
-    var note = mail.managed_by === "host" ? "Email notifikasi dikirim dan diatur oleh layanan yang menjalankan usaha ini. Semua notifikasi tetap muncul di lonceng aplikasi."
-      : !mail.available ? "Email belum disiapkan untuk usaha ini, jadi notifikasi hanya muncul di lonceng aplikasi."
-      : "Pilih notifikasi yang juga dikirim ke emailmu. Semua notifikasi tetap muncul di lonceng aplikasi.";
+    var note = mail.managed_by === "host" ? T("Email notifikasi dikirim dan diatur oleh layanan yang menjalankan usaha ini. Semua notifikasi tetap muncul di lonceng aplikasi.")
+      : !mail.available ? T("Email belum disiapkan untuk usaha ini, jadi notifikasi hanya muncul di lonceng aplikasi.")
+      : T("Pilih notifikasi yang juga dikirim ke emailmu. Semua notifikasi tetap muncul di lonceng aplikasi.");
     return h("div", { className: "ap-page ap-notice-prefs" },
-      h(R.PageHeader, { title: "Notifikasi", subTitle: "Pilihan notifikasimu sendiri" }),
-      s.loading ? h(R.Spinner, null) : s.error ? h(R.Alert, { tone: "bad", title: "Tidak bisa memuat pilihan notifikasi" }, (s.error && s.error.message) || "") :
+      h(R.PageHeader, { title: T("Notifikasi"), subTitle: T("Pilihan notifikasimu sendiri") }),
+      s.loading ? h(R.Spinner, null) : s.error ? h(R.Alert, { tone: "bad", title: T("Tidak bisa memuat pilihan notifikasi") }, (s.error && s.error.message) || "") :
       h("section", { className: "ap-card" },
         h("p", { className: "ap-notice-prefs-note" }, note),
         mail.available && mail.managed_by !== "host" ? d.kinds.map(function (k) {
-          return h(R.Switch, { key: k.kind, label: k.label || k.kind, description: "Kirim ke email", checked: !!k.mail, onChange: function (on) { save(k.kind, on); } });
+          return h(R.Switch, { key: k.kind, label: k.label || k.kind, description: T("Kirim ke email"), checked: !!k.mail, onChange: function (on) { save(k.kind, on); } });
         }) : null),
       push && push.devices && push.devices.length ? h("section", { className: "ap-card ap-push-devices" },
-        h("h3", null, "Perangkat untuk notifikasi push"),
-        h("p", { className: "ap-notice-prefs-note" }, "Notifikasi push dikirim ke perangkat ini. Hapus perangkat yang tidak kamu kenal atau tidak kamu pakai lagi."),
+        h("h3", null, T("Perangkat untuk notifikasi push")),
+        h("p", { className: "ap-notice-prefs-note" }, T("Notifikasi push dikirim ke perangkat ini. Hapus perangkat yang tidak kamu kenal atau tidak kamu pakai lagi.")),
         push.devices.map(function (x) { return h(PushDeviceRow, { key: x.id, device: x, onRemove: removeDevice }); })) : null);
   }
 
@@ -241,11 +243,11 @@
   function PushDeviceRow(p) {
     var x = p.device, when = x.last_used_at || x.created_at;
     var day = global.RangkaAppAPI && global.RangkaAppAPI.tanggal ? global.RangkaAppAPI.tanggal(when) : String(when || "").slice(0, 10);
-    var what = x.kind === "fcm" ? "Aplikasi " + (x.platform || "") : x.host || "Browser";
+    var what = x.kind === "fcm" ? "Aplikasi " + (x.platform || "") : x.host || T("Browser");
     return h("div", { className: "ap-push-device" },
       h("div", null, h("b", null, x.label || what), h("div", { className: "ap-notice-prefs-note" },
         what + (x.last_used_at ? " · terakhir terkirim " : " · didaftarkan ") + day + (x.failing ? " · gagal terkirim" : ""))),
-      h(R.Button, { variant: "quiet", onClick: function () { p.onRemove(x.id); } }, "Hapus"));
+      h(R.Button, { variant: "quiet", onClick: function () { p.onRemove(x.id); } }, T("Hapus")));
   }
 
   RA.NoticePrefsPage = NoticePrefsPage;

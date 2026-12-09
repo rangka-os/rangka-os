@@ -12,6 +12,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -33,8 +34,8 @@
   function trashPurgeText(purgeAt, now) {
     var d = trashDaysLeft(purgeAt, now);
     if (d == null) return "";
-    if (d === 0) return "Terhapus permanen hari ini";
-    if (d === 1) return "Terhapus permanen besok";
+    if (d === 0) return T("Terhapus permanen hari ini");
+    if (d === 1) return T("Terhapus permanen besok");
     return "Terhapus permanen dalam " + d + " hari";
   }
 
@@ -43,16 +44,16 @@
   function trashError(e) {
     e = e || {};
     var code = e.code || (e.body && e.body.error && e.body.error.code) || "";
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
     if (e.status === 422) {
       var errs = (e.body && e.body.errors) || [];
-      return errs.length ? "Tidak bisa dipulihkan: " + errs.map(function (x) { return x.message; }).join(" · ") : e.message || "Tidak bisa dipulihkan.";
+      return errs.length ? "Tidak bisa dipulihkan: " + errs.map(function (x) { return x.message; }).join(" · ") : e.message || T("Tidak bisa dipulihkan.");
     }
     if (code === "name_taken" || code === "link_gone") return e.message;
-    if (code === "human_required") return "Menghapus permanen hanya bisa dilakukan pemilik lewat aplikasi.";
-    if (e.status === 403) return "Kamu tidak punya akses untuk ini.";
-    if (e.status === 404) return "Data ini sudah tidak ada di Sampah.";
-    return e.message || "Terjadi kesalahan. Coba lagi.";
+    if (code === "human_required") return T("Menghapus permanen hanya bisa dilakukan pemilik lewat aplikasi.");
+    if (e.status === 403) return T("Kamu tidak punya akses untuk ini.");
+    if (e.status === 404) return T("Data ini sudah tidak ada di Sampah.");
+    return e.message || T("Terjadi kesalahan. Coba lagi.");
   }
 
   /** The heading of an entry: its title, else its name. */
@@ -137,10 +138,10 @@
       }
       round(50).then(function (r) {
         setEmptying(false);
-        if (r && r.more) ctx.toast("warn", "Sampah belum kosong", total + " data dihapus permanen; sisanya bisa dikosongkan lagi.");
-        else ctx.toast("info", "Sampah dikosongkan", total + " data dihapus permanen.");
+        if (r && r.more) ctx.toast("warn", T("Sampah belum kosong"), total + " data dihapus permanen; sisanya bisa dikosongkan lagi.");
+        else ctx.toast("info", T("Sampah dikosongkan"), total + " data dihapus permanen.");
         setTick(function (x) { return x + 1; });
-      }, function (e) { setEmptying(false); setTick(function (x) { return x + 1; }); ctx.toast("bad", "Sampah tidak bisa dikosongkan", trashError(e)); });
+      }, function (e) { setEmptying(false); setTick(function (x) { return x + 1; }); ctx.toast("bad", T("Sampah tidak bisa dikosongkan"), trashError(e)); });
     }
 
     useEffect(function () { // a short pause after typing, so each key does not ask the server
@@ -170,20 +171,20 @@
     }
     useEffect(function () { return load(null); }, [model, query, tick, ctx.me && ctx.me.org]);
 
-    var opts = [{ value: "", label: "Semua jenis data" }].concat(modelOptions(ctx.meta));
+    var opts = [{ value: "", label: T("Semua jenis data") }].concat(modelOptions(ctx.meta));
     var body;
     if (s.error && s.items === null) {
-      body = h(R.Alert, { tone: "bad", title: "Sampah tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") },
-        s.error.status === 0 ? "Server tidak terjangkau." : s.error.message);
+      body = h(R.Alert, { tone: "bad", title: T("Sampah tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) },
+        s.error.status === 0 ? T("Server tidak terjangkau.") : s.error.message);
     } else if (s.items === null) {
-      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 120 }), h("span", { className: "rk-sr", role: "status" }, "Memuat…"));
+      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 120 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat…")));
     } else if (!s.items.length && !s.next) {
       body = query || model
-        ? h(R.EmptyState, { title: "Tidak ada yang cocok" }, "Coba kata lain, atau pilih semua jenis data.")
-        : h(R.EmptyState, { title: "Sampah kosong" }, "Data yang dihapus muncul di sini dan bisa dipulihkan sebelum terhapus permanen.");
+        ? h(R.EmptyState, { title: T("Tidak ada yang cocok") }, T("Coba kata lain, atau pilih semua jenis data."))
+        : h(R.EmptyState, { title: T("Sampah kosong") }, T("Data yang dihapus muncul di sini dan bisa dipulihkan sebelum terhapus permanen."));
     } else {
       body = h(React.Fragment, null,
-        s.items.length ? h("ul", { className: "ap-inbox ap-trash-list", "aria-label": "Data di Sampah" }, s.items.map(function (it) {
+        s.items.length ? h("ul", { className: "ap-inbox ap-trash-list", "aria-label": T("Data di Sampah") }, s.items.map(function (it) {
           return h("li", { key: it.id, className: "ap-inbox-row" },
             h("div", { className: "ap-inbox-main" },
               h("div", { className: "ap-inbox-head" }, h("a", { className: "ap-inbox-party", href: trashHash(it) }, trashTitle(it))),
@@ -191,29 +192,29 @@
                 h("span", { className: "ap-inbox-doc" }, it.model_label || it.model, it.title ? " · " + it.name : ""),
                 h(R.Lozenge, { tone: trashDaysLeft(it.purge_at) <= 3 ? "warn" : "default" }, trashPurgeText(it.purge_at))),
               h("span", { className: "ap-muted" }, "Dihapus oleh " + who(it) + " · " + when(it.deleted_at) + (it.attachments ? " · " + it.attachments + " lampiran" : ""))),
-            h(R.Button, { onClick: function () { ctx.navigate(trashHash(it)); } }, "Buka"));
-        })) : h("p", { className: "ap-muted" }, "Belum ada yang bisa kamu lihat di bagian ini."),
+            h(R.Button, { onClick: function () { ctx.navigate(trashHash(it)); } }, T("Buka")));
+        })) : h("p", { className: "ap-muted" }, T("Belum ada yang bisa kamu lihat di bagian ini.")),
         s.error ? h(R.Alert, { tone: "bad", title: trashError(s.error) }) : null,
-        s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih banyak")) : null);
+        s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? T("Memuat…") : T("Muat lebih banyak"))) : null);
     }
     var modelLabel = model ? (opts.filter(function (o) { return o.value === model; })[0] || {}).label || model : "";
     var canEmpty = owner && !ctx.readOnly && s.items && s.items.length > 0;
     return h(React.Fragment, null,
       // Kosongkan follows the model filter, never the search: it is off while a search is typed, so it never seems to
       // purge only the results on screen
-      h(R.PageHeader, { title: "Sampah", actions: canEmpty ? h(R.Button, { variant: "danger", disabled: emptying || !!q.trim(), loading: emptying,
-        title: q.trim() ? "Hapus dulu pencarian untuk mengosongkan Sampah" : undefined, onClick: function () { setConfirmEmpty(true); } },
-        model ? "Kosongkan " + modelLabel : "Kosongkan Sampah") : null }),
-      confirmEmpty ? h(R.Dialog, { variant: "danger", icon: "warning", title: model ? "Hapus permanen semua " + modelLabel + " di Sampah?" : "Kosongkan Sampah?",
-        confirmLabel: "Ya, hapus permanen", cancelLabel: "Kembali", onClose: function () { setConfirmEmpty(false); }, onConfirm: empty },
-        (model ? "Semua " + modelLabel + " di Sampah, termasuk yang belum tampil di daftar," : "Semua data di Sampah, dari semua jenis data,") +
+      h(R.PageHeader, { title: T("Sampah"), actions: canEmpty ? h(R.Button, { variant: "danger", disabled: emptying || !!q.trim(), loading: emptying,
+        title: q.trim() ? T("Hapus dulu pencarian untuk mengosongkan Sampah") : undefined, onClick: function () { setConfirmEmpty(true); } },
+        model ? "Kosongkan " + modelLabel : T("Kosongkan Sampah")) : null }),
+      confirmEmpty ? h(R.Dialog, { variant: "danger", icon: "warning", title: model ? "Hapus permanen semua " + modelLabel + " di Sampah?" : T("Kosongkan Sampah?"),
+        confirmLabel: T("Ya, hapus permanen"), cancelLabel: T("Kembali"), onClose: function () { setConfirmEmpty(false); }, onConfirm: empty },
+        (model ? "Semua " + modelLabel + " di Sampah, termasuk yang belum tampil di daftar," : T("Semua data di Sampah, dari semua jenis data,")) +
         " dihapus untuk selamanya beserta lampirannya dan tidak bisa dipulihkan lagi. Ruang penyimpanannya kembali bisa dipakai.") : null,
       h("div", { className: "rk-shell-content" },
         h("p", { className: "ap-muted" }, "Data yang dihapus disimpan di sini" + (s.days ? " selama " + s.days + " hari" : "") + ", lalu terhapus permanen. Pulihkan bila terhapus tidak sengaja."),
         h("div", { className: "ap-cat-tools" },
-          h("input", { type: "search", className: "ap-cat-search", placeholder: "Cari nama atau nomor", "aria-label": "Cari di Sampah", value: q,
+          h("input", { type: "search", className: "ap-cat-search", placeholder: T("Cari nama atau nomor"), "aria-label": T("Cari di Sampah"), value: q,
             onChange: function (e) { setQ(e.target.value); } }),
-          opts.length > 2 ? h(R.NativeSelect, { id: "ap-trash-model", label: "Jenis data", className: "ap-trash-model", value: model, options: opts,
+          opts.length > 2 ? h(R.NativeSelect, { id: "ap-trash-model", label: T("Jenis data"), className: "ap-trash-model", value: model, options: opts,
             onChange: function (e) { setModel(e.target.value); } }) : null),
         body));
   }
@@ -235,17 +236,17 @@
     }, [model, uid, tick]);
 
     function back() { ctx.navigate("#/sampah"); }
-    var crumbs = [{ label: "Sampah", onClick: back }];
+    var crumbs = [{ label: T("Sampah"), onClick: back }];
     if (s.error) {
-      return h(React.Fragment, null, h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: "Data di Sampah" }),
+      return h(React.Fragment, null, h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: T("Data di Sampah") }),
         h("div", { className: "rk-shell-content" }, s.error.status === 404
-          ? h(R.EmptyState, { title: "Tidak ada di Sampah", actions: h(R.Button, { onClick: back }, "Ke Sampah") }, "Mungkin sudah dipulihkan atau dihapus permanen.")
-          : h(R.Alert, { tone: "bad", title: "Tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, trashError(s.error))));
+          ? h(R.EmptyState, { title: T("Tidak ada di Sampah"), actions: h(R.Button, { onClick: back }, T("Ke Sampah")) }, T("Mungkin sudah dipulihkan atau dihapus permanen."))
+          : h(R.Alert, { tone: "bad", title: T("Tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, trashError(s.error))));
     }
     var it = s.item;
     if (!it) {
-      return h(React.Fragment, null, h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: "Data di Sampah" }),
-        h("div", { className: "rk-shell-content" }, h(R.Skeleton, { variant: "card", height: 220 }), h("span", { className: "rk-sr", role: "status" }, "Memuat…")));
+      return h(React.Fragment, null, h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: T("Data di Sampah") }),
+        h("div", { className: "rk-shell-content" }, h(R.Skeleton, { variant: "card", height: 220 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat…"))));
     }
 
     function restore() {
@@ -254,7 +255,7 @@
       setMsg(null);
       ctx.api.restoreTrash(model, uid).then(function (r) {
         setBusy(null);
-        ctx.toast("ok", (it.model_label || model) + " " + (r.name || it.name) + " dipulihkan", "Datanya kembali seperti saat dihapus, lengkap dengan riwayatnya.");
+        ctx.toast("ok", (it.model_label || model) + " " + (r.name || it.name) + " dipulihkan", T("Datanya kembali seperti saat dihapus, lengkap dengan riwayatnya."));
         ctx.navigate("#/r/" + enc(model) + "/" + enc(r.name || it.name));
       }, function (e) { setBusy(null); setMsg(trashError(e)); });
     }
@@ -272,25 +273,25 @@
 
     var view = trashFields(it.record, ctx.meta && ctx.meta.models, model);
     var acts = [];
-    if (it.can_purge && !ctx.readOnly) acts.push(h(R.Button, { key: "purge", variant: "danger", disabled: !!busy, loading: busy === "purge", onClick: function () { setConfirm(true); } }, "Hapus permanen"));
-    if (it.can_restore && !ctx.readOnly) acts.push(h(R.Button, { key: "restore", variant: "primary", icon: "undo", disabled: !!busy, loading: busy === "restore", onClick: restore }, "Pulihkan"));
+    if (it.can_purge && !ctx.readOnly) acts.push(h(R.Button, { key: "purge", variant: "danger", disabled: !!busy, loading: busy === "purge", onClick: function () { setConfirm(true); } }, T("Hapus permanen")));
+    if (it.can_restore && !ctx.readOnly) acts.push(h(R.Button, { key: "restore", variant: "primary", icon: "undo", disabled: !!busy, loading: busy === "restore", onClick: restore }, T("Pulihkan")));
     var facts = [
-      ["Jenis data", it.model_label || it.model],
-      ["Nomor", it.name],
-      ["Dihapus oleh", who(it)],
-      ["Dihapus pada", when(it.deleted_at)],
-      ["Terhapus permanen", when(it.purge_at)]
+      [T("Jenis data"), it.model_label || it.model],
+      [T("Nomor"), it.name],
+      [T("Dihapus oleh"), who(it)],
+      [T("Dihapus pada"), when(it.deleted_at)],
+      [T("Terhapus permanen"), when(it.purge_at)]
     ];
     return h(React.Fragment, null,
-      h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: trashTitle(it), status: h(R.Lozenge, { tone: "warn" }, "Di Sampah"), actions: acts.length ? acts : null }),
+      h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: trashTitle(it), status: h(R.Lozenge, { tone: "warn" }, T("Di Sampah")), actions: acts.length ? acts : null }),
       h("div", { className: "rk-shell-content ap-trash" },
-        msg ? h(R.Alert, { tone: "bad", title: "Tidak bisa dilanjutkan" }, msg) : null,
-        !it.can_restore ? h("p", { className: "ap-muted" }, "Hanya yang boleh menghapus data ini yang bisa memulihkannya.") : null,
+        msg ? h(R.Alert, { tone: "bad", title: T("Tidak bisa dilanjutkan") }, msg) : null,
+        !it.can_restore ? h("p", { className: "ap-muted" }, T("Hanya yang boleh menghapus data ini yang bisa memulihkannya.")) : null,
         h("dl", { className: "ap-trash-facts" }, facts.map(function (f) {
           return h(React.Fragment, { key: f[0] }, h("dt", null, f[0]), h("dd", null, f[1]));
         })),
-        view.fields.length ? h("section", { className: "ap-trash-sec", "aria-label": "Isi data" },
-          h("h2", null, "Isi data"),
+        view.fields.length ? h("section", { className: "ap-trash-sec", "aria-label": T("Isi data") },
+          h("h2", null, T("Isi data")),
           h("ul", { className: "ap-hist-lines" }, view.fields.map(function (x, i) {
             return h("li", { key: i, className: "ap-hist-line" }, h("span", { className: "ap-hist-label" }, x.label), h("span", { className: "ap-hist-val" }, h("b", null, x.value)));
           }))) : null,
@@ -304,16 +305,16 @@
                 })));
             }));
         }),
-        (it.files || []).length ? h("section", { className: "ap-trash-sec", "aria-label": "Lampiran" },
-          h("h2", null, "Lampiran"),
+        (it.files || []).length ? h("section", { className: "ap-trash-sec", "aria-label": T("Lampiran") },
+          h("h2", null, T("Lampiran")),
           h("ul", { className: "ap-trash-files" }, it.files.map(function (f) {
             return h("li", { key: f.id }, h(R.Icon, { name: "attach" }), " ", f.filename,
               h("span", { className: "ap-muted" }, " · " + (global.RangkaAppAPI && global.RangkaAppAPI.formatSize ? global.RangkaAppAPI.formatSize(f.size) : f.size + " B")));
           })),
-          h("p", { className: "ap-muted" }, "Lampiran ikut kembali saat data dipulihkan.")) : null),
-      confirm ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus permanen " + trashTitle(it) + "?", confirmLabel: "Ya, hapus permanen", cancelLabel: "Kembali",
+          h("p", { className: "ap-muted" }, T("Lampiran ikut kembali saat data dipulihkan."))) : null),
+      confirm ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus permanen " + trashTitle(it) + "?", confirmLabel: T("Ya, hapus permanen"), cancelLabel: T("Kembali"),
         onClose: function () { setConfirm(false); }, onConfirm: purge },
-        "Data ini dan lampirannya dihapus untuk selamanya dan tidak bisa dipulihkan lagi.") : null);
+        T("Data ini dan lampirannya dihapus untuk selamanya dan tidak bisa dipulihkan lagi.")) : null);
   }
 
   RA.TrashPage = function TrashPage(p) {

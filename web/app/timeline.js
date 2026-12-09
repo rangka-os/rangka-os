@@ -18,6 +18,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var API = global.RangkaAppAPI;
@@ -56,7 +57,7 @@
         return { icon: "edit", tone: "", who: who, action: RA.historyAction ? RA.historyAction(v && v.op, v) : "mengubah", via: v && RA.historyVia ? RA.historyVia(v, flows) : [] };
       case "comment":
         var c = e.comment || {};
-        return { icon: "send", tone: "", who: (c.author && c.author.name) || "", action: c.deleted ? "berkomentar (dihapus)" : "berkomentar", assistant: c.author && c.author.kind === "assistant" };
+        return { icon: "send", tone: "", who: (c.author && c.author.name) || "", action: c.deleted ? T("berkomentar (dihapus)") : "berkomentar", assistant: c.author && c.author.kind === "assistant" };
       case "approval":
         var a = e.approval || {}, label = a.label || a.policy || "persetujuan";
         if (a.event === "approved") return { icon: "check", tone: "good", who: a.by, action: "menyetujui", extra: label };
@@ -109,10 +110,10 @@
 
   function timelineError(e) {
     e = e || {};
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    if (e.status === 403) return "Kamu tidak punya akses ke linimasa catatan ini.";
-    if (e.status === 404) return "Catatannya sudah tidak ada.";
-    return e.message || "Linimasa tidak bisa dimuat";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    if (e.status === 403) return T("Kamu tidak punya akses ke linimasa catatan ini.");
+    if (e.status === 404) return T("Catatannya sudah tidak ada.");
+    return e.message || T("Linimasa tidak bisa dimuat");
   }
 
   function Lines(p) {
@@ -121,7 +122,7 @@
     function line(x, i) {
       return h("li", { key: i, className: "ap-hist-line" },
         h("span", { className: "ap-hist-label" }, x.label),
-        x.changed ? h("span", { className: "ap-hist-muted" }, "diubah (nilai tidak disimpan)")
+        x.changed ? h("span", { className: "ap-hist-muted" }, T("diubah (nilai tidak disimpan)"))
           : h("span", { className: "ap-hist-val" },
             "from" in x ? h(React.Fragment, null, h("s", null, x.from), h("span", { "aria-hidden": "true" }, " → "), h("span", { className: "rk-sr" }, " menjadi ")) : null,
             h("b", null, x.to)));
@@ -153,7 +154,7 @@
         return statusText(p, e);
       case "comment":
         var c = e.comment || {};
-        if (c.deleted) return h("p", { className: "ap-muted ap-tl-text" }, "Komentar ini dihapus");
+        if (c.deleted) return h("p", { className: "ap-muted ap-tl-text" }, T("Komentar ini dihapus"));
         return RA.CommentBody ? h(RA.CommentBody, { body: c.body }) : h("p", { className: "ap-tl-text" }, c.body);
       case "approval":
         var a = e.approval || {};
@@ -164,7 +165,7 @@
       case "notice":
         var n = e.notice || {};
         return h("div", { className: "ap-tl-text" }, h("b", null, n.title), n.text ? h("p", { className: "ap-muted" }, n.text) : null,
-          n.mail === "sent" ? h("p", { className: "ap-muted" }, "Juga dikirim ke emailmu") : n.mail === "failed" ? h("p", { className: "ap-muted" }, "Email ke kamu gagal dikirim") : null);
+          n.mail === "sent" ? h("p", { className: "ap-muted" }, T("Juga dikirim ke emailmu")) : n.mail === "failed" ? h("p", { className: "ap-muted" }, T("Email ke kamu gagal dikirim")) : null);
     }
     return null;
   }
@@ -178,8 +179,8 @@
         h("div", { className: "ap-tl-head" },
           hd.who ? h("b", null, hd.who) : null, hd.who ? " " : null, hd.action,
           hd.extra ? h("span", { className: "ap-tl-extra" }, " · " + hd.extra) : null,
-          hd.assistant ? h("span", { className: "ap-cm-badge" }, "Asisten") : null,
-          hd["void"] ? h("span", { className: "ap-tl-void" }, "dibatalkan karena dokumen diubah") : null,
+          hd.assistant ? h("span", { className: "ap-cm-badge" }, T("Asisten")) : null,
+          hd["void"] ? h("span", { className: "ap-tl-void" }, T("dibatalkan karena dokumen diubah")) : null,
           h("span", { className: "ap-hist-meta" }, " · ", h("time", { dateTime: e.at }, time), hd.via && hd.via.length ? " · " + hd.via.join(" · ") : "")),
         h(Body, { e: e, models: p.models, model: p.model })));
   }
@@ -246,18 +247,18 @@
 
     var models = (ctx.meta && ctx.meta.models) || {}, flows = ctx.meta && ctx.meta.flows;
     var live = h("span", { className: "rk-sr", role: "status", "aria-live": "polite" }, announce);
-    if (s.items === null && !s.error) return h("div", { className: "ap-tl" }, h(R.Skeleton, { lines: 4 }), h("span", { className: "rk-sr", role: "status" }, "Memuat linimasa…"));
+    if (s.items === null && !s.error) return h("div", { className: "ap-tl" }, h(R.Skeleton, { lines: 4 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat linimasa…")));
     var view = timelineView(s.items, s.next);
-    return h("section", { className: "ap-tl", "aria-label": "Linimasa" },
+    return h("section", { className: "ap-tl", "aria-label": T("Linimasa") },
       live,
-      s.error ? h(R.Alert, { tone: "bad", title: s.error }, h(R.Button, { size: "sm", onClick: function () { load(null); } }, "Coba lagi")) : null,
-      view === "empty" ? h(R.EmptyState, { title: "Belum ada apa-apa di linimasa." },
-        "Perubahan, komentar, persetujuan, lampiran, dan notifikasimu tentang catatan ini muncul di sini, yang terbaru di atas.") : null,
-      view === "more" ? h("p", { className: "ap-hist-muted" }, "Belum ada yang bisa kamu lihat di bagian ini.") : null,
+      s.error ? h(R.Alert, { tone: "bad", title: s.error }, h(R.Button, { size: "sm", onClick: function () { load(null); } }, T("Coba lagi"))) : null,
+      view === "empty" ? h(R.EmptyState, { title: T("Belum ada apa-apa di linimasa.") },
+        T("Perubahan, komentar, persetujuan, lampiran, dan notifikasimu tentang catatan ini muncul di sini, yang terbaru di atas.")) : null,
+      view === "more" ? h("p", { className: "ap-hist-muted" }, T("Belum ada yang bisa kamu lihat di bagian ini.")) : null,
       s.items && s.items.length ? h("ol", { className: "ap-tl-list" }, s.items.map(function (e) {
         return h(Item, { key: e.id, e: e, models: models, model: p.model, flows: flows, fresh: !!s.fresh[e.id] });
       })) : null,
-      s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih lama")) : null);
+      s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? T("Memuat…") : T("Muat lebih lama"))) : null);
   }
 
   RA.RecordTimeline = RecordTimeline;

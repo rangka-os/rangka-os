@@ -15,6 +15,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var MAX_BYTES = 20 * 1024 * 1024;
@@ -31,7 +32,7 @@
   function importLabel(def, name) {
     var l = L(def && def.label);
     if (l) return l;
-    var s = String(name || (def && def.name) || "Impor").replace(/[-_]+/g, " ").trim();
+    var s = String(name || (def && def.name) || T("Impor")).replace(/[-_]+/g, " ").trim();
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
@@ -47,25 +48,25 @@
 
   /** null when the file may be uploaded, else the message to show (nothing is sent). */
   function checkFile(file) {
-    if (!file) return "Pilih file yang mau diimpor";
-    if (file.size > MAX_BYTES) return "Ukuran file maksimal 20 MB";
-    if (file.size === 0) return "File kosong tidak bisa diimpor";
+    if (!file) return T("Pilih file yang mau diimpor");
+    if (file.size > MAX_BYTES) return T("Ukuran file maksimal 20 MB");
+    if (file.size === 0) return T("File kosong tidak bisa diimpor");
     return null;
   }
 
   /** A failed upload or commit → the text for the user (the server's own message when it has a good one). */
   function importError(e) {
     e = e || {};
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    if (e.status === 413 || e.code === "too_large") return "Ukuran file maksimal 20 MB";
-    if (e.status === 403) return "Kamu tidak punya akses untuk mengimpor data ini.";
-    if (e.code === "import_empty") return "File ini tidak punya baris data";
-    if (e.code === "import_errors") return "Masih ada baris yang salah. Perbaiki file lalu unggah lagi.";
-    if (e.status === 409 || e.code === "already_imported") return e.message || "Sebagian baris sudah diimpor, unggah ulang file";
-    if (e.code === "outlet_required") return "Pilih outlet dulu";
-    if (e.code === "unknown_outlet") return e.message || "Outlet ini tidak dikenal untuk impor ini. Pilih outlet lain.";
-    if (e.code === "file_required") return "Pilih file yang mau diimpor";
-    return e.message || "Permintaan gagal";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    if (e.status === 413 || e.code === "too_large") return T("Ukuran file maksimal 20 MB");
+    if (e.status === 403) return T("Kamu tidak punya akses untuk mengimpor data ini.");
+    if (e.code === "import_empty") return T("File ini tidak punya baris data");
+    if (e.code === "import_errors") return T("Masih ada baris yang salah. Perbaiki file lalu unggah lagi.");
+    if (e.status === 409 || e.code === "already_imported") return e.message || T("Sebagian baris sudah diimpor, unggah ulang file");
+    if (e.code === "outlet_required") return T("Pilih outlet dulu");
+    if (e.code === "unknown_outlet") return e.message || T("Outlet ini tidak dikenal untuk impor ini. Pilih outlet lain.");
+    if (e.code === "file_required") return T("Pilih file yang mau diimpor");
+    return e.message || T("Permintaan gagal");
   }
 
   /** Preview columns: the keys of the preview records in the target model's field order (the kernel's JSON objects
@@ -92,7 +93,7 @@
     var t = field && field.type;
     if (t === "currency") return API.rupiah(v);
     if (t === "date") return API.tanggal(v);
-    if (t === "check") return v === true || v === 1 || v === "1" ? "Ya" : "Tidak";
+    if (t === "check") return v === true || v === 1 || v === "1" ? T("Ya") : T("Tidak");
     if (t === "select") {
       var o = (field.options || []).filter(function (x) { return x && x.value === v; })[0];
       if (o) return L(o.label) || String(v);
@@ -190,7 +191,7 @@
       if (busyRef.current) return;
       var bad = checkFile(file);
       if (bad) { setMsg({ title: bad }); return; }
-      if (perOutlet && !outlet) { setMsg({ title: "Pilih outlet dulu" }); return; }
+      if (perOutlet && !outlet) { setMsg({ title: T("Pilih outlet dulu") }); return; }
       if (!begin("upload")) return;
       ctx.api.importUpload(name, file, { outlet: perOutlet ? outlet : undefined }).then(function (e) {
         end();
@@ -209,7 +210,7 @@
         end();
         setEntry(e || entry);
         setDone(true);
-        ctx.toast("ok", createdText(e), submittable ? "Data dibuat sebagai draf" : undefined);
+        ctx.toast("ok", createdText(e), submittable ? T("Data dibuat sebagai draf") : undefined);
       }, function (e) {
         end();
         if (e && e.status === 401) return;
@@ -232,7 +233,7 @@
       }, function (e) {
         end();
         if (e && e.status === 401) return;
-        setMsg({ title: e && e.status === 403 ? importError(e) : "Template gagal diunduh. Coba lagi." });
+        setMsg({ title: e && e.status === 403 ? importError(e) : T("Template gagal diunduh. Coba lagi.") });
       });
     }
 
@@ -244,30 +245,30 @@
 
     var head = h(R.PageHeader, { title: importLabel(def, name),
       breadcrumbs: def.model ? [{ label: modelLabel, onClick: function () { ctx.navigate("#/r/" + def.model); } }] : undefined });
-    var intro = h("p", { className: "ap-muted ap-imp-intro" }, "Impor " + modelLabel.toLowerCase() + " dari file " + (def.source === "xlsx" ? "Excel" : "CSV") + ".");
-    var steps = h(R.Steps, { label: "Langkah impor", current: step, items: [{ title: "Pilih file" }, { title: "Periksa" }, { title: "Selesai" }] });
+    var intro = h("p", { className: "ap-muted ap-imp-intro" }, "Impor " + modelLabel.toLowerCase() + " dari file " + (def.source === "xlsx" ? T("Excel") : "CSV") + ".");
+    var steps = h(R.Steps, { label: T("Langkah impor"), current: step, items: [{ title: T("Pilih file") }, { title: T("Periksa") }, { title: T("Selesai") }] });
 
     var alert = msg ? h(R.Alert, { tone: "bad", title: msg.title, onClose: function () { setMsg(null); } }, msg.body) : null;
     var body;
 
     if (step === 0) {
-      var outletOpts = [{ value: "", label: outlets ? "Pilih outlet" : "Memuat outlet…" }].concat((outlets || []).map(function (o) { return { value: o.name, label: titleOf(ctx, "outlet", o) }; }));
-      body = h(Section, { title: "Pilih file" },
+      var outletOpts = [{ value: "", label: outlets ? T("Pilih outlet") : T("Memuat outlet…") }].concat((outlets || []).map(function (o) { return { value: o.name, label: titleOf(ctx, "outlet", o) }; }));
+      body = h(Section, { title: T("Pilih file") },
         alert,
-        perOutlet ? h(R.NativeSelect, { id: "ap-imp-outlet", label: "Outlet", value: outlet, options: outletOpts, disabled: !!busy,
+        perOutlet ? h(R.NativeSelect, { id: "ap-imp-outlet", label: T("Outlet"), value: outlet, options: outletOpts, disabled: !!busy,
           onChange: function (e) { setOutlet(e.target.value); } }) : null,
         h("div", { className: "ap-att-zone" },
-          h("input", { ref: input, type: "file", id: "ap-imp-file", className: "ap-att-input", accept: accept(def), "aria-label": "File impor", tabIndex: -1,
+          h("input", { ref: input, type: "file", id: "ap-imp-file", className: "ap-att-input", accept: accept(def), "aria-label": T("File impor"), tabIndex: -1,
             disabled: !!busy, onChange: function (e) { pick(e.target.files); } }),
-          h(R.Button, { icon: "add", disabled: !!busy, onClick: function () { if (input.current) input.current.click(); } }, "Pilih file"),
+          h(R.Button, { icon: "add", disabled: !!busy, onClick: function () { if (input.current) input.current.click(); } }, T("Pilih file")),
           h("span", { className: "ap-muted" }, file ? file.name : "Format " + accept(def).replace(/\./g, "").toUpperCase().split(",").join(" atau ") + ", maksimal 20 MB.")),
         h("div", { className: "ap-imp-tpl" },
-          h("span", { className: "ap-muted" }, "Belum punya file? Mulai dari template: judul kolom, satu baris contoh dan petunjuk."),
+          h("span", { className: "ap-muted" }, T("Belum punya file? Mulai dari template: judul kolom, satu baris contoh dan petunjuk.")),
           h("div", { className: "ap-imp-tpl-acts" },
-            h(R.Button, { icon: "download", disabled: !!busy, loading: busy === "template:xlsx", onClick: function () { template("xlsx"); } }, "Unduh template"),
-            h(R.Button, { variant: "quiet", disabled: !!busy, loading: busy === "template:csv", onClick: function () { template("csv"); } }, "Template CSV"))),
+            h(R.Button, { icon: "download", disabled: !!busy, loading: busy === "template:xlsx", onClick: function () { template("xlsx"); } }, T("Unduh template")),
+            h(R.Button, { variant: "quiet", disabled: !!busy, loading: busy === "template:csv", onClick: function () { template("csv"); } }, T("Template CSV")))),
         h("div", { className: "ap-imp-acts" },
-          h(R.Button, { variant: "primary", disabled: !file || !!busy || (perOutlet && !outlet), loading: busy === "upload", onClick: upload }, "Periksa file")));
+          h(R.Button, { variant: "primary", disabled: !file || !!busy || (perOutlet && !outlet), loading: busy === "upload", onClick: upload }, T("Periksa file"))));
     } else if (step === 1) {
       var errs = entry.errors || [], preview = (entry.preview || []).slice(0, PREVIEW_ROWS);
       var cols = previewColumns(model, preview).map(function (c) {
@@ -279,29 +280,29 @@
       var skipped = skippedText(entry);
       body = h(React.Fragment, null,
         alert,
-        dup ? h(R.Alert, { tone: "warn", title: entry.message || "File ini sudah diimpor" }, "Tidak ada data baru yang bisa dibuat dari file ini.") : null,
-        h(Section, { title: "Ringkasan" },
+        dup ? h(R.Alert, { tone: "warn", title: entry.message || T("File ini sudah diimpor") }, T("Tidak ada data baru yang bisa dibuat dari file ini.")) : null,
+        h(Section, { title: T("Ringkasan") },
           h("p", { className: "ap-imp-sum" }, h("b", null, (entry.rows || 0) + " baris dibaca"), entry.file_name ? " dari " + entry.file_name : ""),
           skipped ? h("p", { className: "ap-muted" }, skipped) : null,
-          !errs.length && !dup && entry.rows > 0 ? h("p", { className: "ap-muted" }, submittable ? "Tidak ada kesalahan. Data dibuat sebagai draf setelah kamu menekan Impor." : "Tidak ada kesalahan. Data dibuat setelah kamu menekan Impor.") : null,
-          entry.rows === 0 ? h("p", { className: "ap-muted" }, "File ini tidak punya baris data.") : null),
+          !errs.length && !dup && entry.rows > 0 ? h("p", { className: "ap-muted" }, submittable ? T("Tidak ada kesalahan. Data dibuat sebagai draf setelah kamu menekan Impor.") : T("Tidak ada kesalahan. Data dibuat setelah kamu menekan Impor.")) : null,
+          entry.rows === 0 ? h("p", { className: "ap-muted" }, T("File ini tidak punya baris data.")) : null),
         errs.length ? h(Section, { title: errs.length + " baris bermasalah" },
-          h("p", { className: "ap-muted" }, "Perbaiki file lalu unggah lagi. Impor baru bisa dilakukan kalau semua baris benar."),
-          h(Table, { label: "Kesalahan impor", rows: errs, columns: [
-            { key: "row", label: "Baris", num: true, cell: function (r) { return r.row; } },
-            { key: "column", label: "Kolom", cell: function (r) { return r.column || "-"; } },
-            { key: "message", label: "Pesan", cell: function (r) { return r.message; } }] })) : null,
+          h("p", { className: "ap-muted" }, T("Perbaiki file lalu unggah lagi. Impor baru bisa dilakukan kalau semua baris benar.")),
+          h(Table, { label: T("Kesalahan impor"), rows: errs, columns: [
+            { key: "row", label: T("Baris"), num: true, cell: function (r) { return r.row; } },
+            { key: "column", label: T("Kolom"), cell: function (r) { return r.column || "-"; } },
+            { key: "message", label: T("Pesan"), cell: function (r) { return r.message; } }] })) : null,
         preview.length ? h(Section, { title: "Pratinjau (" + preview.length + (entry.rows > preview.length ? " dari " + entry.rows : "") + " baris pertama)" },
-          h(Table, { label: "Pratinjau impor", rows: preview, columns: cols })) : null,
+          h(Table, { label: T("Pratinjau impor"), rows: preview, columns: cols })) : null,
         h("div", { className: "ap-imp-acts" },
-          h(R.Button, { variant: "quiet", disabled: !!busy, onClick: again }, "Pilih file lain"),
-          dup ? null : h(R.Button, { variant: "primary", icon: "check", disabled: blocked || !!busy, loading: busy === "commit", onClick: commit }, "Impor")));
+          h(R.Button, { variant: "quiet", disabled: !!busy, onClick: again }, T("Pilih file lain")),
+          dup ? null : h(R.Button, { variant: "primary", icon: "check", disabled: blocked || !!busy, loading: busy === "commit", onClick: commit }, T("Impor"))));
     } else {
-      body = h(Section, { title: "Selesai" },
+      body = h(Section, { title: T("Selesai") },
         h("p", { className: "ap-imp-sum" }, h("b", null, createdText(entry))),
-        submittable ? h("p", { className: "ap-muted" }, "Data dibuat sebagai draf. Periksa lalu ajukan dari daftar.") : null,
+        submittable ? h("p", { className: "ap-muted" }, T("Data dibuat sebagai draf. Periksa lalu ajukan dari daftar.")) : null,
         h("div", { className: "ap-imp-acts" },
-          h(R.Button, { variant: "quiet", onClick: again }, "Impor file lain"),
+          h(R.Button, { variant: "quiet", onClick: again }, T("Impor file lain")),
           h("a", { className: "ap-imp-link", href: "#/r/" + def.model }, "Buka daftar " + modelLabel)));
     }
 

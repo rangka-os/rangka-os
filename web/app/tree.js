@@ -8,6 +8,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -101,7 +102,7 @@
   function lower(s) { return String(s || "").toLowerCase(); }
   function errorText(e) {
     var first = e && e.body && Array.isArray(e.body.errors) && e.body.errors[0];
-    return (first && first.message) || (e && e.message) || "Permintaan gagal";
+    return (first && first.message) || (e && e.message) || T("Permintaan gagal");
   }
 
   function TreeView(p) {
@@ -144,10 +145,10 @@
       ctx.api.update(m, node, patch).then(function (rec) {
         setMoving(null);
         if (target) toggle(target, true);
-        ctx.toast("ok", title(rec) + " dipindahkan", target ? "Sekarang di bawah " + title(tree.byName[target]) : "Sekarang paling atas");
+        ctx.toast("ok", title(rec) + " dipindahkan", target ? "Sekarang di bawah " + title(tree.byName[target]) : T("Sekarang paling atas"));
         if (p.onChanged) p.onChanged(rec);
       }, function (e) {
-        ctx.toast("bad", "Tidak bisa dipindahkan", errorText(e));
+        ctx.toast("bad", T("Tidak bisa dipindahkan"), errorText(e));
       }).then(function () { setBusy(false); });
     }
 
@@ -170,11 +171,11 @@
     }
 
     if (p.loading && !(p.rows || []).length) return h("div", { className: "ap-tree" }, h(R.Skeleton, { variant: "text", lines: 6 }));
-    if (!nodes.length) return h("div", { className: "rk-cmd-empty" }, "Tidak ada data yang cocok dengan filter");
+    if (!nodes.length) return h("div", { className: "rk-cmd-empty" }, T("Tidak ada data yang cocok dengan filter"));
 
     var rootDrop = drag && tree.parentOf[drag] ? h("div", { className: "ap-tree-rootdrop" + (over === "" ? " is-over" : ""),
       onDragOver: function (e) { e.preventDefault(); setOver(""); }, onDragLeave: function () { setOver(null); },
-      onDrop: function (e) { e.preventDefault(); var d = dragRef.current || drag; dragRef.current = null; setDrag(null); setOver(null); move(d, ""); } }, "Lepas di sini untuk menjadikannya paling atas") : null;
+      onDrop: function (e) { e.preventDefault(); var d = dragRef.current || drag; dragRef.current = null; setDrag(null); setOver(null); move(d, ""); } }, T("Lepas di sini untuk menjadikannya paling atas")) : null;
 
     var items = nodes.map(function (v, i) {
       var r = tree.byName[v.name], group = spec.leaf && isGroup(spec, r), t = title(r);
@@ -195,32 +196,32 @@
           v.hasKids ? h("button", { type: "button", className: "ap-tree-toggle", tabIndex: -1, "aria-hidden": "true", onClick: function () { toggle(v.name); } },
             h(R.Icon, { name: v.open ? "down" : "right" })) : h("span", { className: "ap-tree-toggle", "aria-hidden": "true" }),
           h("a", { className: "ap-tree-title", tabIndex: -1, href: "#/r/" + m + "/" + encodeURIComponent(v.name) }, t),
-          group ? h("span", { className: "rk-chip ap-tree-group" }, "Kelompok") : null,
+          group ? h("span", { className: "rk-chip ap-tree-group" }, T("Kelompok")) : null,
           v.hasKids && !v.open ? h("span", { className: "ap-tree-count" }, (tree.kids[v.name] || []).length + " di bawahnya") : null),
         h("span", { className: "ap-tree-acts" },
           canCreate && isGroup(spec, r) ? h(R.Button, { size: "sm", variant: "quiet", icon: "add", tabIndex: v.name === cur ? 0 : -1, "aria-label": "Tambah anak di bawah " + t,
-            onClick: function () { addChild(v.name); } }, "Tambah anak") : null,
+            onClick: function () { addChild(v.name); } }, T("Tambah anak")) : null,
           canWrite ? h(R.Button, { size: "sm", variant: "quiet", tabIndex: v.name === cur ? 0 : -1, "aria-label": "Pindahkan " + t,
-            onClick: function () { setMoving({ node: v.name, target: null }); } }, "Pindahkan") : null));
+            onClick: function () { setMoving({ node: v.name, target: null }); } }, T("Pindahkan")) : null));
     });
 
     var dialog = null;
     if (moving) {
       var opts = moveTargets(tree, spec, moving.node, title), mt = moving.target;
       dialog = h(R.Dialog, { title: "Pindahkan " + title(tree.byName[moving.node]), onClose: function () { if (!busy) setMoving(null); },
-        footer: [h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: function () { setMoving(null); } }, "Batal"),
-          h(R.Button, { key: "o", variant: "primary", loading: busy, disabled: busy || mt === null || !opts.length, onClick: function () { move(moving.node, mt); } }, "Pindahkan")] },
+        footer: [h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: function () { setMoving(null); } }, T("Batal")),
+          h(R.Button, { key: "o", variant: "primary", loading: busy, disabled: busy || mt === null || !opts.length, onClick: function () { move(moving.node, mt); } }, T("Pindahkan"))] },
         opts.length ? h("div", { className: "rk-field" },
-          h("label", { htmlFor: "ap-tree-move" }, "Pindahkan ke bawah"),
+          h("label", { htmlFor: "ap-tree-move" }, T("Pindahkan ke bawah")),
           h("select", { id: "ap-tree-move", value: mt === null ? "__pick" : mt, autoFocus: true,
             onChange: function (e) { var x = e.target.value; setMoving({ node: moving.node, target: x === "__pick" ? null : x }); } },
-            [h("option", { key: "__pick", value: "__pick", disabled: true }, "Pilih induk baru…")].concat(opts.map(function (o) {
+            [h("option", { key: "__pick", value: "__pick", disabled: true }, T("Pilih induk baru…"))].concat(opts.map(function (o) {
               return h("option", { key: "o:" + o.value, value: o.value }, o.label);
             })))) : h("p", null, "Tidak ada tempat lain untuk " + lower(label) + " ini."));
     }
 
     return h("div", { className: "ap-tree" },
-      p.total > (p.rows || []).length ? h(R.Alert, { tone: "info", title: "Sebagian saja" }, "Pohon menampilkan " + (p.rows || []).length + " dari " + p.total + " data. Persempit dengan pencarian atau saringan.") : null,
+      p.total > (p.rows || []).length ? h(R.Alert, { tone: "info", title: T("Sebagian saja") }, "Pohon menampilkan " + (p.rows || []).length + " dari " + p.total + " data. Persempit dengan pencarian atau saringan.") : null,
       h("ul", { role: "tree", "aria-label": "Pohon " + lower(label), className: "ap-tree-list", "aria-busy": busy ? "true" : undefined }, items),
       rootDrop, // under the rows, so it appearing at the drag's start moves nothing the pointer is heading for
       dialog);

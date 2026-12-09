@@ -10,11 +10,12 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
   function ApiError(status, code, message, body) {
-    var e = new Error(message || code || "Permintaan gagal");
+    var e = new Error(message || code || T("Permintaan gagal"));
     e.name = "ApiError";
     e.status = status;
     e.code = code;
@@ -120,6 +121,7 @@
   }
 
   function tanggal(iso) {
+    if (global.RangkaI18n) return global.RangkaI18n.date(iso); // the person's language (contract 0125 §6)
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
     if (!m) return iso == null ? "" : String(iso);
     return parseInt(m[3], 10) + " " + MONTHS[parseInt(m[2], 10) - 1] + " " + m[1];
@@ -178,7 +180,7 @@
         return res;
       }, function (err) {
         if (signal && err && err.name === "AbortError") throw err; // the caller's own abort, not a lost connection
-        throw ApiError(0, "network", "Tidak bisa terhubung ke server", { cause: String(err && err.message || err) });
+        throw ApiError(0, "network", T("Tidak bisa terhubung ke server"), { cause: String(err && err.message || err) });
       });
     }
 
@@ -189,7 +191,7 @@
         var code, msg;
         if (body && body.error) { code = body.error.code; msg = body.error.message; }
         else if (body && Array.isArray(body.errors) && body.errors.length) { code = body.errors[0].code || "invalid"; msg = body.errors[0].message; }
-        return ApiError(res.status, code || "http_" + res.status, msg || res.statusText || "Permintaan gagal", body);
+        return ApiError(res.status, code || "http_" + res.status, msg || res.statusText || T("Permintaan gagal"), body);
       });
     }
 
@@ -221,7 +223,7 @@
       }, function (e) {
         if (!e || e.status !== 0) throw e;
         return rc.get(path).then(function (hit) {
-          if (!hit) throw ApiError(0, "network", "Belum ada koneksi, dan halaman ini belum pernah dibuka di perangkat ini.", e.body);
+          if (!hit) throw ApiError(0, "network", T("Belum ada koneksi, dan halaman ini belum pernah dibuka di perangkat ini."), e.body);
           if (opts.onStale) opts.onStale(hit.at, path);
           return hit.body;
         });
@@ -235,7 +237,7 @@
 
     /* ----- latest-wins save channels */
     var channels = {};
-    function staleError() { var e = new Error("superseded by a newer request"); e.name = "AbortError"; e.stale = true; return e; }
+    function staleError() { var e = new Error(T("superseded by a newer request")); e.name = "AbortError"; e.stale = true; return e; }
     /**
      * api.latest(key, send): one save channel per key. send(signal) starts the request with an AbortSignal (null where
      * the browser has no AbortController). A newer call on the same key aborts the previous request; the previous
@@ -542,7 +544,7 @@
       }).then(function (res) {
         if (res.status >= 200 && res.status < 300) return true;
         var code = { 401: "unauthorized", 403: "permission_denied", 404: "not_found" }[res.status] || "http_" + res.status;
-        throw ApiError(res.status, code, res.statusText || "Permintaan gagal", null);
+        throw ApiError(res.status, code, res.statusText || T("Permintaan gagal"), null);
       });
     };
     api.printPdf = function (model, name, format) {
@@ -702,6 +704,14 @@
     api.themeDerive = function (spec) { return json("POST", "/api/v1/themes/derive", spec); };
     /** POST /api/v1/themes/from-image (a logo) → {colours, suggested}. */
     api.themeFromImage = function (file) { var fd = new FormData(); fd.append("file", file); return json("POST", "/api/v1/themes/from-image", fd); };
+    /** GET /api/v1/me/locale → {language, timezone, personal: {language, timezone}, business, languages} (contract 0125 §2). */
+    api.locale = function () { return json("GET", "/api/v1/me/locale"); };
+    /** PUT /api/v1/me/locale {language: "id"|"en"|null, timezone: IANA|null}: the person's own choice (null follows the business). */
+    api.setLocale = function (l) { return json("PUT", "/api/v1/me/locale", { language: (l && l.language) || null, timezone: (l && l.timezone) || null }); };
+    /** DELETE /api/v1/me/locale: follow the business's language and time zone again. */
+    api.clearLocale = function () { return json("DELETE", "/api/v1/me/locale"); };
+    /** GET /api/v1/translations/missing?language=en (owner) → {language, missing: [{text, where}], count, translated, files, site_file}. */
+    api.missingTranslations = function (lang) { return json("GET", "/api/v1/translations/missing" + qs([["language", lang || "en"]])); };
     /** GET / PUT /api/v1/me/appearance {theme: name|null, mode}: the person's own pick, no approval. */
     api.appearance = function () { return json("GET", "/api/v1/me/appearance"); };
     /** DELETE /api/v1/me/appearance: forget the person's pick (back to the business theme and the device's mode). */
@@ -759,7 +769,7 @@
       "bulkEditCancel" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {
-        if (previewing) return Promise.reject(ApiError(405, "preview_read_only", "Pratinjau hanya untuk dilihat"));
+        if (previewing) return Promise.reject(ApiError(405, "preview_read_only", T("Pratinjau hanya untuk dilihat")));
         return inner.apply(api, arguments);
       };
     });
@@ -790,7 +800,7 @@
       if (o && o.signal) init.signal = o.signal;
       return doFetch(base + "/api/v1/ai/chat", init).then(null, function (err) {
         if (err && err.name === "AbortError") throw err;
-        throw ApiError(0, "network", "Tidak bisa terhubung ke server", { cause: String(err && err.message || err) });
+        throw ApiError(0, "network", T("Tidak bisa terhubung ke server"), { cause: String(err && err.message || err) });
       }).then(function (res) {
         if (res.status < 200 || res.status >= 300) return failure(res).then(function (e) { throw e; });
         var st = {};

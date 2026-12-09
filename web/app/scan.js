@@ -18,6 +18,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
@@ -153,8 +154,8 @@
     zxingP = new Promise(function (resolve, reject) {
       var s = doc.createElement("script");
       s.src = "vendor/zxing.min.js"; s.async = true;
-      s.onload = function () { global.ZXing ? resolve(global.ZXing) : reject(new Error("Pemindai cadangan tidak termuat")); };
-      s.onerror = function () { zxingP = null; reject(new Error("Pemindai cadangan tidak termuat (koneksi?)")); };
+      s.onload = function () { global.ZXing ? resolve(global.ZXing) : reject(new Error(T("Pemindai cadangan tidak termuat"))); };
+      s.onerror = function () { zxingP = null; reject(new Error(T("Pemindai cadangan tidak termuat (koneksi?)"))); };
       doc.head.appendChild(s);
     });
     return zxingP;
@@ -227,7 +228,7 @@
     }
     useEffect(function () {
       live.current = true;
-      if (!hasCam) { setCamErr("Kamera tidak tersedia di perangkat ini. Ketik kodenya atau pakai alat pemindai."); return; }
+      if (!hasCam) { setCamErr(T("Kamera tidak tersedia di perangkat ini. Ketik kodenya atau pakai alat pemindai.")); return; }
       var stream = null, timer = null;
       global.navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false }).then(function (s) {
         if (!live.current) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
@@ -245,8 +246,8 @@
         });
       }).then(null, function (e) {
         if (!live.current) return;
-        setCamErr(e && e.name === "NotAllowedError" ? "Izin kamera ditolak. Izinkan kamera untuk situs ini, atau ketik kodenya."
-          : (e && e.message) || "Kamera tidak bisa dibuka. Ketik kodenya atau pakai alat pemindai.");
+        setCamErr(e && e.name === "NotAllowedError" ? T("Izin kamera ditolak. Izinkan kamera untuk situs ini, atau ketik kodenya.")
+          : (e && e.message) || T("Kamera tidak bisa dibuka. Ketik kodenya atau pakai alat pemindai."));
       });
       return function () {
         live.current = false;
@@ -262,14 +263,14 @@
       setTyped("");
       take(c, "");
     }
-    return h(R.Dialog, { title: p.title || "Pindai kode", onClose: p.onClose,
-      footer: [h(R.Button, { key: "c", variant: p.keepOpen ? "primary" : "quiet", onClick: p.onClose }, p.keepOpen ? "Selesai" : "Tutup")] },
+    return h(R.Dialog, { title: p.title || T("Pindai kode"), onClose: p.onClose,
+      footer: [h(R.Button, { key: "c", variant: p.keepOpen ? "primary" : "quiet", onClick: p.onClose }, p.keepOpen ? T("Selesai") : T("Tutup"))] },
       camErr ? h("p", { className: "ap-work-note", role: "status" }, camErr)
-        : h("div", { className: "ap-scan-view" }, h("video", { ref: vref, className: "ap-scan-video", "aria-label": "Kamera pemindai" }), h("i", { className: "ap-scan-frame", "aria-hidden": "true" })),
+        : h("div", { className: "ap-scan-view" }, h("video", { ref: vref, className: "ap-scan-video", "aria-label": T("Kamera pemindai") }), h("i", { className: "ap-scan-frame", "aria-hidden": "true" })),
       got ? h("p", { className: "ap-scan-got", role: "status" }, "Terbaca: ", h("b", null, got)) : null,
       h("form", { className: "ap-scan-type", onSubmit: submit },
-        h(R.Field, { id: "scan-typed", label: "Atau ketik kode", value: typed, autoComplete: "off", autoFocus: !!camErr, onChange: function (e) { setTyped(e.target.value); } }),
-        h(R.Button, { type: "submit", disabled: !cleanCode(typed) }, "Pakai")));
+        h(R.Field, { id: "scan-typed", label: T("Atau ketik kode"), value: typed, autoComplete: "off", autoFocus: !!camErr, onChange: function (e) { setTyped(e.target.value); } }),
+        h(R.Button, { type: "submit", disabled: !cleanCode(typed) }, T("Pakai"))));
   }
   RA.Scanner = Scanner;
 })(window);

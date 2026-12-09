@@ -16,10 +16,12 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var NOTE_MAX = 500, MAX_PEOPLE = 10;
   var BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  function bulan(i) { return global.RangkaI18n ? global.RangkaI18n.months()[i] : BULAN[i]; } // contract 0125 §6
 
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v == null ? "" : String(v)); }
   function enc(s) { return encodeURIComponent(s); }
@@ -42,25 +44,25 @@
    *  "Tenggat 12 Des" ("12 Des 2027" in another year); overdue (the kernel's flag): "Lewat tenggat · 12 Des". */
   function dueText(due, today, overdue) {
     var d = parseDay(due), t = parseDay(today);
-    if (d == null) return "Tanpa tenggat";
-    var dt = new Date(d), day = dt.getUTCDate() + " " + BULAN[dt.getUTCMonth()] + (t != null && new Date(t).getUTCFullYear() !== dt.getUTCFullYear() ? " " + dt.getUTCFullYear() : "");
-    if (overdue) return "Lewat tenggat · " + day;
-    if (t != null && d === t) return "Tenggat hari ini";
-    if (t != null && d - t === 86400000) return "Tenggat besok";
+    if (d == null) return T("Tanpa tenggat");
+    var dt = new Date(d), day = dt.getUTCDate() + " " + bulan(dt.getUTCMonth()) + (t != null && new Date(t).getUTCFullYear() !== dt.getUTCFullYear() ? " " + dt.getUTCFullYear() : "");
+    if (overdue) return T("Lewat tenggat · {day}", { day: day });
+    if (t != null && d === t) return T("Tenggat hari ini");
+    if (t != null && d - t === 86400000) return T("Tenggat besok");
     return "Tenggat " + day;
   }
 
   /** The message for a refused request, in the kernel's words where it has them. */
   function taskError(e) {
     if (!e) return "";
-    if (e.status === 0) return "Server tidak terjangkau. Coba lagi.";
+    if (e.status === 0) return T("Server tidak terjangkau. Coba lagi.");
     if (e.status === 422) {
       var errs = (e.body && e.body.errors) || [];
       if (errs.length) return errs.map(function (x) { return x.message; }).join(" ");
     }
-    if (e.status === 403 && e.code === "permission_denied") return "Kamu tidak punya akses ke dokumen ini.";
-    if (e.status === 404) return "Tugas atau dokumen ini sudah tidak ada.";
-    return e.message || "Tugas tidak bisa disimpan.";
+    if (e.status === 403 && e.code === "permission_denied") return T("Kamu tidak punya akses ke dokumen ini.");
+    if (e.status === 404) return T("Tugas atau dokumen ini sudah tidak ada.");
+    return e.message || T("Tugas tidak bisa disimpan.");
   }
 
   /** The record an assignment belongs to. */
@@ -104,7 +106,7 @@
     var t = p.task, today = todayISO();
     var who = p.showRecord ? null : strip((t.assignee && t.assignee.name) || "");
     var by = strip((t.assigned_by && t.assigned_by.name) || "") + (t.assigned_by && t.assigned_by.kind === "assistant" ? " (asisten)" : "");
-    var state = t.state === "done" ? "Selesai" : t.state === "cancelled" ? "Dibatalkan" : null;
+    var state = t.state === "done" ? T("Selesai") : t.state === "cancelled" ? T("Dibatalkan") : null;
     return h("li", { className: "ap-task" + (t.overdue ? " is-overdue" : "") + (state ? " is-closed" : ""), "data-id": t.id },
       p.showRecord ? null : h(R.Avatar, { name: who, size: 32 }),
       h("div", { className: "ap-task-main" },
@@ -120,9 +122,9 @@
         t.note ? h("p", { className: "ap-task-note" }, strip(t.note)) : null,
         !state && (t.can_done || t.can_cancel) ? h("div", { className: "ap-task-acts" },
           t.can_done ? h(R.Button, { size: "sm", variant: p.showRecord ? "primary" : undefined, icon: "check", disabled: p.busy, onClick: function () { p.onClose(t, true); },
-            "aria-label": "Tandai selesai: " + (p.showRecord ? strip(t.title || t.record) : who) }, "Selesai") : null,
+            "aria-label": "Tandai selesai: " + (p.showRecord ? strip(t.title || t.record) : who) }, T("Selesai")) : null,
           t.can_cancel ? h(R.Button, { size: "sm", variant: "quiet", disabled: p.busy, onClick: function () { p.onClose(t, false); },
-            "aria-label": "Batalkan tugas " + (p.showRecord ? strip(t.title || t.record) : who) }, "Batalkan") : null) : null));
+            "aria-label": "Batalkan tugas " + (p.showRecord ? strip(t.title || t.record) : who) }, T("Batalkan")) : null) : null));
   }
 
   /** The Tugaskan form: people, due date and note. p: {model, name, onDone(result), onCancel}. */
@@ -147,7 +149,7 @@
     function submit(e) {
       if (e) e.preventDefault();
       if (busy) return;
-      if (!picked.length) { setErr("Pilih orang yang ditugaskan."); return; }
+      if (!picked.length) { setErr(T("Pilih orang yang ditugaskan.")); return; }
       setBusy(true);
       setErr("");
       api.assign(p.model, p.name, { assignees: picked.map(function (x) { return x.id; }), due_on: due || null, note: note }).then(function (r) {
@@ -157,29 +159,29 @@
     }
     var pid = "ap-task-q-" + p.name;
     return h("form", { className: "ap-task-form", onSubmit: submit, "aria-label": "Tugaskan " + p.name },
-      h(R.Field, { id: pid, label: "Cari orang", placeholder: "Ketik nama…", value: q, autoComplete: "off", autoFocus: true,
-        hint: "Hanya orang yang bisa membuka dokumen ini.", onChange: function (ev) { setQ(ev.target.value); } }),
-      picked.length ? h("ul", { className: "ap-task-picked", "aria-label": "Orang yang dipilih" }, picked.map(function (x) {
+      h(R.Field, { id: pid, label: T("Cari orang"), placeholder: T("Ketik nama…"), value: q, autoComplete: "off", autoFocus: true,
+        hint: T("Hanya orang yang bisa membuka dokumen ini."), onChange: function (ev) { setQ(ev.target.value); } }),
+      picked.length ? h("ul", { className: "ap-task-picked", "aria-label": T("Orang yang dipilih") }, picked.map(function (x) {
         return h("li", { key: x.id }, h("span", null, strip(x.name)),
           h("button", { type: "button", className: "ap-task-unpick", "aria-label": "Hapus " + strip(x.name), onClick: function () { setPicked(pickToggle(picked, x)); } }, "×"));
       })) : null,
-      h("ul", { className: "ap-task-found", "aria-label": "Orang yang bisa ditugaskan" },
-        found == null ? h("li", { className: "ap-muted" }, "Memuat…")
-          : !found.length ? h("li", { className: "ap-muted" }, "Tidak ada orang dengan akses ke dokumen ini yang cocok")
+      h("ul", { className: "ap-task-found", "aria-label": T("Orang yang bisa ditugaskan") },
+        found == null ? h("li", { className: "ap-muted" }, T("Memuat…"))
+          : !found.length ? h("li", { className: "ap-muted" }, T("Tidak ada orang dengan akses ke dokumen ini yang cocok"))
           : found.slice(0, 8).map(function (m) {
             var on = picked.some(function (x) { return x.id === m.id; });
             return h("li", { key: m.id }, h("button", { type: "button", className: "ap-task-person" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false",
               disabled: !on && picked.length >= MAX_PEOPLE, onClick: function () { setPicked(pickToggle(picked, m)); } },
               h(R.Avatar, { name: strip(m.name), size: 24 }), h("span", null, strip(m.name)), on ? h(R.Icon, { name: "check" }) : null));
           })),
-      h(R.Field, { id: "ap-task-due-" + p.name, label: "Tenggat", type: "date", min: todayISO(), value: due, hint: "Boleh kosong.",
+      h(R.Field, { id: "ap-task-due-" + p.name, label: T("Tenggat"), type: "date", min: todayISO(), value: due, hint: T("Boleh kosong."),
         onChange: function (ev) { setDue(ev.target.value); } }),
-      h(R.Textarea, { id: "ap-task-note-" + p.name, label: "Catatan", rows: 2, maxLength: NOTE_MAX, value: note, placeholder: "Apa yang perlu dikerjakan",
+      h(R.Textarea, { id: "ap-task-note-" + p.name, label: T("Catatan"), rows: 2, maxLength: NOTE_MAX, value: note, placeholder: T("Apa yang perlu dikerjakan"),
         onChange: function (ev) { setNote(ev.target.value); } }),
       err ? h("p", { className: "ap-cm-err", role: "alert" }, err) : null,
       h("div", { className: "ap-task-acts" },
-        h(R.Button, { type: "submit", size: "sm", variant: "primary", loading: busy }, picked.length > 1 ? "Tugaskan " + picked.length + " orang" : "Tugaskan"),
-        h(R.Button, { type: "button", size: "sm", variant: "quiet", disabled: busy, onClick: p.onCancel }, "Batal")));
+        h(R.Button, { type: "submit", size: "sm", variant: "primary", loading: busy }, picked.length > 1 ? "Tugaskan " + picked.length + " orang" : T("Tugaskan")),
+        h(R.Button, { type: "button", size: "sm", variant: "quiet", disabled: busy, onClick: p.onCancel }, T("Batal"))));
   }
 
   function Assignments(p) {
@@ -214,23 +216,23 @@
         setBusy(false);
         setTick(function (x) { return x + 1; });
         if (ctx.refreshTasks) ctx.refreshTasks();
-      }, function (e) { setBusy(false); ctx.toast("bad", done ? "Tugas tidak bisa ditandai selesai" : "Tugas tidak bisa dibatalkan", taskError(e)); setTick(function (x) { return x + 1; }); });
+      }, function (e) { setBusy(false); ctx.toast("bad", done ? T("Tugas tidak bisa ditandai selesai") : T("Tugas tidak bisa dibatalkan"), taskError(e)); setTick(function (x) { return x + 1; }); });
     }
 
     if (hidden) return null;
     var parts = splitTasks(list);
     var body;
-    if (loadErr && loadErr.status === 403) body = h("p", { className: "ap-muted" }, "Kamu tidak punya akses ke tugas dokumen ini.");
-    else if (loadErr) body = h(R.Alert, { tone: "bad", title: "Tugas tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, taskError(loadErr));
+    if (loadErr && loadErr.status === 403) body = h("p", { className: "ap-muted" }, T("Kamu tidak punya akses ke tugas dokumen ini."));
+    else if (loadErr) body = h(R.Alert, { tone: "bad", title: T("Tugas tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, taskError(loadErr));
     else if (!list) body = h(R.Skeleton, { variant: "card", height: 56 });
     else body = h(React.Fragment, null,
-      parts.open.length ? h("ul", { className: "ap-task-list", "aria-label": "Tugas terbuka" }, parts.open.map(function (t) {
+      parts.open.length ? h("ul", { className: "ap-task-list", "aria-label": T("Tugas terbuka") }, parts.open.map(function (t) {
         return h(TaskItem, { key: t.id, task: t, busy: busy, onClose: close });
-      })) : h("p", { className: "ap-muted ap-cm-empty" }, "Belum ada tugas terbuka di dokumen ini."),
+      })) : h("p", { className: "ap-muted ap-cm-empty" }, T("Belum ada tugas terbuka di dokumen ini.")),
       parts.closed.length ? h("div", { className: "ap-task-closed" },
         h(R.Button, { size: "sm", variant: "quiet", "aria-expanded": showClosed ? "true" : "false", onClick: function () { setShowClosed(!showClosed); } },
           "Selesai dan dibatalkan (" + parts.closed.length + ")"),
-        showClosed ? h("ul", { className: "ap-task-list", "aria-label": "Tugas selesai dan dibatalkan" }, parts.closed.map(function (t) {
+        showClosed ? h("ul", { className: "ap-task-list", "aria-label": T("Tugas selesai dan dibatalkan") }, parts.closed.map(function (t) {
           return h(TaskItem, { key: t.id, task: t, busy: busy, onClose: close });
         })) : null) : null);
     return h("div", { className: "ap-tasks" }, body,
@@ -239,9 +241,9 @@
           setFormOpen(false);
           setTick(function (x) { return x + 1; });
           if (ctx.refreshTasks) ctx.refreshTasks();
-          ctx.toast("ok", r && r.created ? "Tugas diberikan" : "Orang ini sudah punya tugas terbuka di dokumen ini", "");
+          ctx.toast("ok", r && r.created ? T("Tugas diberikan") : T("Orang ini sudah punya tugas terbuka di dokumen ini"), "");
         } })
-        : h(R.Button, { size: "sm", icon: "add", className: "ap-task-new", onClick: function () { setFormOpen(true); } }, "Tugaskan"));
+        : h(R.Button, { size: "sm", icon: "add", className: "ap-task-new", onClick: function () { setFormOpen(true); } }, T("Tugaskan")));
   }
 
   function TasksPage() {
@@ -273,26 +275,26 @@
           return Object.assign({}, cur, { data: cur.data.filter(function (x) { return x.id !== t.id; }), open: Math.max(0, (cur.open || 0) - 1),
             overdue: Math.max(0, (cur.overdue || 0) - (t.overdue ? 1 : 0)) });
         });
-        ctx.toast("ok", done ? "Tugas selesai" : "Tugas dibatalkan", strip(t.title || t.record));
+        ctx.toast("ok", done ? T("Tugas selesai") : T("Tugas dibatalkan"), strip(t.title || t.record));
         if (ctx.refreshTasks) ctx.refreshTasks();
-      }, function (e) { setBusy(false); ctx.toast("bad", "Tugas tidak bisa diubah", taskError(e)); setTick(tick + 1); });
+      }, function (e) { setBusy(false); ctx.toast("bad", T("Tugas tidak bisa diubah"), taskError(e)); setTick(tick + 1); });
     }
     var tabs = h(R.Tabs, { key: state, value: state, onChange: setState, tabs: [
-      { value: "open", label: "Terbuka", count: data && state === "open" ? data.open : undefined },
-      { value: "closed", label: "Selesai" }] });
+      { value: "open", label: T("Terbuka"), count: data && state === "open" ? data.open : undefined },
+      { value: "closed", label: T("Selesai") }] });
     var body;
-    if (err) body = h(R.Alert, { tone: "bad", title: "Tugas tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, taskError(err));
+    if (err) body = h(R.Alert, { tone: "bad", title: T("Tugas tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, taskError(err));
     else if (!data) body = h(R.Skeleton, { variant: "card", height: 120 });
-    else if (!data.data.length) body = h(R.EmptyState, { title: state === "open" ? "Tidak ada tugas terbuka" : "Belum ada tugas yang selesai" },
-      state === "open" ? "Tugas yang diberikan kepadamu muncul di sini." : "Tugas yang kamu selesaikan atau yang dibatalkan muncul di sini.");
-    else body = h("ul", { className: "ap-task-list ap-task-inbox", "aria-label": state === "open" ? "Tugas terbuka" : "Tugas selesai" }, data.data.map(function (t) {
+    else if (!data.data.length) body = h(R.EmptyState, { title: state === "open" ? T("Tidak ada tugas terbuka") : T("Belum ada tugas yang selesai") },
+      state === "open" ? T("Tugas yang diberikan kepadamu muncul di sini.") : T("Tugas yang kamu selesaikan atau yang dibatalkan muncul di sini."));
+    else body = h("ul", { className: "ap-task-list ap-task-inbox", "aria-label": state === "open" ? T("Tugas terbuka") : T("Tugas selesai") }, data.data.map(function (t) {
       return h(TaskItem, { key: t.id, task: t, busy: busy, showRecord: true, meta: ctx.meta, onClose: close });
     }));
     var sub = data && state === "open" && data.overdue ? h(R.Lozenge, { tone: "bad" }, data.overdue + " lewat tenggat") : null;
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Tugas saya", tags: sub }),
+      h(R.PageHeader, { title: T("Tugas saya"), tags: sub }),
       h("div", { className: "rk-shell-content ap-tasks-page" }, tabs, body,
-        data && data.next != null ? h("p", { className: "ap-muted" }, "Menampilkan 100 tugas pertama.") : null));
+        data && data.next != null ? h("p", { className: "ap-muted" }, T("Menampilkan 100 tugas pertama.")) : null));
   }
 
   RA.Assignments = Assignments;

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,27 @@ type sub struct {
 	org    string
 	models map[string]bool
 	ch     chan store.Event
+	// the credential the stream was opened with (contract 0114 §4): a session_end or token_end event naming it closes
+	// the stream
+	session string
+	token   int64
+	ended   chan struct{}
+	endOnce sync.Once
 }
+
+func (s *sub) end() { s.endOnce.Do(func() { close(s.ended) }) }
+
+// Credential is what a stream was opened with (contract 0114 §4). Session is the rk_sessions id (sha256 of the
+// cookie), Token the rk_tokens id; an event naming either ends the stream at once. Alive, when set, is asked every
+// heartbeat whether the credential still holds (not expired, not ended, address still allowed); false ends the stream.
+type Credential struct {
+	Session string
+	Token   int64
+	Alive   func(ctx context.Context) bool
+}
+
+// EndEvent is the SSE event a stream sends just before the kernel closes it because its session or token ended.
+const EndEvent = "session_end"
 
 // NewHub makes a hub with a 15 s heartbeat.
 func NewHub() *Hub {
@@ -43,10 +64,23 @@ func (h *Hub) Connections() int64 { return h.conns.Load() }
 // Listening reports whether the NOTIFY listener is connected.
 func (h *Hub) Listening() bool { return h.listening.Load() }
 
-// Publish delivers an event to matching subscribers (non-blocking: slow clients drop events).
+// Publish delivers an event to matching subscribers (non-blocking: slow clients drop events). A session_end or
+// token_end event (the triggers of contract 0114 §4) is no client event: it ends the streams opened with that
+// credential.
 func (h *Hub) Publish(ev store.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if ev.Type == "session_end" || ev.Type == "token_end" {
+		for s := range h.subs {
+			if ev.ID == "" {
+				continue
+			}
+			if ev.Type == "session_end" && s.session == ev.ID || ev.Type == "token_end" && s.token != 0 && strconv.FormatInt(s.token, 10) == ev.ID {
+				s.end()
+			}
+		}
+		return
+	}
 	for s := range h.subs {
 		if s.org != "" && ev.Org != "" && s.org != ev.Org {
 			continue
@@ -65,7 +99,14 @@ func (h *Hub) Publish(ev store.Event) {
 // whether this subscriber may see it (the API checks record permissions there). It runs on a goroutine of
 // the subscriber, not under the hub's lock, so it may query the database; events keep their order.
 func (h *Hub) Subscribe(org string, models []string, allow func(store.Event) bool) (<-chan store.Event, func()) {
-	s := &sub{org: org, models: map[string]bool{}, ch: make(chan store.Event, 64)}
+	ch, _, leave := h.SubscribeAs(org, models, allow, Credential{})
+	return ch, leave
+}
+
+// SubscribeAs is Subscribe for a stream opened with cred: the returned ended channel closes when an event says that
+// session or token ended (contract 0114 §4).
+func (h *Hub) SubscribeAs(org string, models []string, allow func(store.Event) bool, cred Credential) (<-chan store.Event, <-chan struct{}, func()) {
+	s := &sub{org: org, models: map[string]bool{}, ch: make(chan store.Event, 64), session: cred.Session, token: cred.Token, ended: make(chan struct{})}
 	for _, m := range models {
 		if m = strings.TrimSpace(m); m != "" {
 			s.models[m] = true
@@ -80,7 +121,7 @@ func (h *Hub) Subscribe(org string, models []string, allow func(store.Event) boo
 		h.mu.Unlock()
 	}
 	if allow == nil {
-		return s.ch, unsubscribe
+		return s.ch, s.ended, unsubscribe
 	}
 	out := make(chan store.Event, 64)
 	done := make(chan struct{})
@@ -102,7 +143,7 @@ func (h *Hub) Subscribe(org string, models []string, allow func(store.Event) boo
 		}
 	}()
 	var once sync.Once
-	return out, func() {
+	return out, s.ended, func() {
 		once.Do(func() {
 			unsubscribe()
 			close(done)
@@ -141,8 +182,9 @@ func (h *Hub) Run(ctx context.Context, db *pg.Pool) {
 
 // ServeSSE streams events: `event: record|changeset|job|approval|notice|timeline` with JSON data; `?models=deal,lead` filters
 // record events; allow (nil = all) filters per event as in Subscribe; a comment line every Heartbeat keeps
-// proxies from closing the stream.
-func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow func(store.Event) bool) {
+// proxies from closing the stream. The stream ends, after an `event: session_end` frame, when its credential ends
+// (an event of the trigger, or cred.Alive false at a heartbeat; contract 0114 §4).
+func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow func(store.Event) bool, cred Credential) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -152,7 +194,7 @@ func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow
 	if m := r.URL.Query().Get("models"); m != "" {
 		models = strings.Split(m, ",")
 	}
-	ch, leave := h.Subscribe(org, models, allow)
+	ch, ended, leave := h.SubscribeAs(org, models, allow, cred)
 	defer leave()
 	h.conns.Add(1)
 	defer h.conns.Add(-1)
@@ -165,11 +207,24 @@ func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, org string, allow
 	fl.Flush()
 	tick := time.NewTicker(h.Heartbeat)
 	defer tick.Stop()
+	bye := func() {
+		fmt.Fprintf(w, "event: %s\ndata: {}\n\n", EndEvent)
+		fl.Flush()
+	}
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-ended:
+			bye()
+			return
 		case <-tick.C:
+			if cred.Alive != nil && !cred.Alive(r.Context()) {
+				if r.Context().Err() == nil {
+					bye()
+				}
+				return
+			}
 			fmt.Fprint(w, ": heartbeat\n\n")
 			fl.Flush()
 		case ev := <-ch:

@@ -108,9 +108,9 @@ func ListAudit(ctx context.Context, q pg.Querier, f AuditFilter) ([]AuditEntry, 
 // (contract 0123 §2).
 const AccessCollapse = 5 * time.Minute
 
-// AuditOnce writes an access entry (kind access.*) unless the same actor wrote the same kind on the same target in
-// the last window; it reports whether it wrote. The check reads rk_audit_access_idx.
-func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, summary string, data any, window time.Duration) (bool, error) {
+// AuditOnce writes an access entry (kind access.*) unless the same actor wrote the same kind on the same target, with
+// the same data.what, in the last window; it reports whether it wrote. The check reads rk_audit_access_idx.
+func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, what, summary string, data any, window time.Duration) (bool, error) {
 	var d any
 	if data != nil {
 		d = pg.JSON{V: data}
@@ -118,8 +118,8 @@ func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, summ
 	res, err := q.Query(ctx, `insert into rk_audit (org_id, actor, kind, target, summary, data)
 		select $1, $2, $3, $4, $5, $6
 		where not exists (select 1 from rk_audit where org_id = $1 and actor = $2 and target = $4 and kind = $3
-			and kind like 'access.%' and at > now() - $7::int * interval '1 second')
-		returning id`, org, actor, kind, target, summary, d, int(window/time.Second))
+			and kind like 'access.%' and at > now() - $7::int * interval '1 second' and coalesce(data->>'what', '') = $8)
+		returning id`, org, actor, kind, target, summary, d, int(window/time.Second), what)
 	if err != nil {
 		return false, err
 	}

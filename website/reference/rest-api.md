@@ -553,7 +553,7 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 ### Audit log and access log (contract 0123)
 
 Reads of a model with `sensitive: true` are written to the audit log before the answer leaves: `access.view` (a
-record, a single model's record, its versions or timeline, a Sampah entry; MCP `rangka_get_record`,
+record, a single model's record, its versions or timeline, a Sampah entry, one of its files; MCP `rangka_get_record`,
 `rangka_record_versions`, `rangka_record_timeline`, `rangka_trash` with a `uid`), `access.list` (`GET /r/{model}`, MCP
 `rangka_query`, a paired device's copy of a data set), `access.export` (`/export/r/{model}`, and `/export/dashboards/{name}` when a widget reads a sensitive
 model), `access.print` (every print, in place of `record.print`) and `access.report` (`/aggregate/{model}`, and

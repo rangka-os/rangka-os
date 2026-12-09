@@ -134,12 +134,30 @@ func TestPayslipViewByManagerIsLogged(t *testing.T) {
 		t.Fatalf("report entry: %v", r)
 	}
 
-	// the owner's history and timeline of the other payslip: one visit, the first read names what it opened
+	// the owner's history and timeline of the other payslip: one entry for each, again within 5 minutes nothing more
 	e.must(200, "GET", "/api/v1/r/payslip/"+other+"/versions", nil)
 	e.must(200, "GET", "/api/v1/r/payslip/"+other+"/timeline", nil)
+	e.must(200, "GET", "/api/v1/r/payslip/"+other+"/versions", nil)
 	ov := auditLog(e, "kind=access.view&actor=ceo%40saga.co.id")
-	if len(ov) != 1 || ov[0]["target"] != "payslip/"+other || get(ov[0], "data", "what") != "versions" {
+	if len(ov) != 2 || ov[0]["target"] != "payslip/"+other || get(ov[0], "data", "what") != "timeline" || get(ov[1], "data", "what") != "versions" ||
+		ov[0]["summary"] != "Membuka linimasa slip gaji "+other {
 		t.Fatalf("owner views: %v", ov)
+	}
+
+	// a file attached to a payslip is read like the payslip; the later ranges of the same download are not entries
+	up := e.upload("/api/v1/r/payslip/"+slip+"/attachments", "slip.pdf", pdfBytes)
+	if up.Status != 201 {
+		t.Fatalf("upload: %s", up.Body)
+	}
+	attURL := e.must(200, "GET", "/api/v1/r/payslip/"+slip+"/attachments", nil).JSON["data"].([]any)[0].(map[string]any)["url"].(string)
+	mgr.must(200, "GET", attURL, nil)
+	mgr.hdr = http.Header{"Range": {"bytes=10-20"}}
+	mgr.must(206, "GET", attURL, nil)
+	mgr.hdr = nil
+	at := auditLog(e, "kind=access.view&actor="+url.QueryEscape(managerEmail)+"&model=payslip")
+	if len(at) != 2 || get(at[0], "data", "what") != "attachment" || get(at[0], "data", "file") != "slip.pdf" || at[0]["target"] != "payslip/"+slip ||
+		at[0]["summary"] != "Membuka lampiran slip.pdf dari slip gaji "+slip {
+		t.Fatalf("attachment entries: %v", at)
 	}
 
 	// MCP with the manager's token
@@ -148,7 +166,7 @@ func TestPayslipViewByManagerIsLogged(t *testing.T) {
 		t.Fatalf("mcp get: %v", got)
 	}
 	mv := auditLog(e, "kind=access.view&actor="+url.QueryEscape(managerEmail)+"&model=payslip")
-	if len(mv) != 2 || mv[0]["target"] != "payslip/"+other || get(mv[0], "data", "via") != "mcp" || get(mv[0], "data", "actor_kind") != "token" ||
+	if len(mv) != 3 || mv[0]["target"] != "payslip/"+other || get(mv[0], "data", "via") != "mcp" || get(mv[0], "data", "actor_kind") != "token" ||
 		get(mv[0], "data", "token_id") == nil {
 		t.Fatalf("mcp view: %v", mv)
 	}

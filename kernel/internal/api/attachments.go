@@ -304,6 +304,13 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request, c *caller
 		return
 	}
 	defer f.Close()
+	// a file of a sensitive record is read like the record (contract 0123 §2); a range after the first is the same read
+	if rg := r.Header.Get("Range"); r.Method != http.MethodHead && (rg == "" || strings.HasPrefix(rg, "bytes=0-")) {
+		if !s.access(w, r, c, engine.Access{Action: "view", What: "attachment", Model: row.Model, Name: row.Record,
+			Data: map[string]any{"file": row.Filename, "attachment": row.ID}}) {
+			return
+		}
+	}
 	disp := "attachment"
 	if files.Inline(row.ContentType) {
 		disp = "inline"

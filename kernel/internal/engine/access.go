@@ -21,7 +21,7 @@ type Access struct {
 	// its widgets read
 	Dashboard string
 	Models    []string
-	// What is what a view opened: record (default), versions, timeline, trash
+	// What is what a view opened: record (""), versions, timeline, trash, attachment; device for a device's copy
 	What string
 	// Summary replaces the default words (a print keeps record.print's)
 	Summary string
@@ -145,7 +145,7 @@ func (e *Engine) RecordAccess(ctx context.Context, a Actor, x Access) error {
 	var err error
 	switch x.Action {
 	case "view", "list", "report":
-		_, err = store.AuditOnce(ctx, e.DB, a.Org, a.ID, "access."+x.Action, target, summary, data, store.AccessCollapse)
+		_, err = store.AuditOnce(ctx, e.DB, a.Org, a.ID, "access."+x.Action, target, x.What, summary, data, store.AccessCollapse)
 	default:
 		err = store.Audit(ctx, e.DB, a.Org, a.ID, "access."+x.Action, target, summary, data)
 	}
@@ -169,6 +169,9 @@ func accessSummary(x Access, what string) string {
 			return "Membuka linimasa " + what + " " + x.Name
 		case "trash":
 			return "Membuka " + what + " " + x.Name + " di Sampah"
+		case "attachment":
+			file, _ := x.Data["file"].(string)
+			return "Membuka lampiran " + file + " dari " + what + " " + x.Name
 		}
 		return "Membuka " + what + " " + x.Name
 	case "list":

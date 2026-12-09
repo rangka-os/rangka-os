@@ -28,6 +28,7 @@ type View struct {
 	Board      string          `json:"board"`
 	PageSize   int             `json:"page_size"`
 	SharedWith []string        `json:"shared_with"`
+	Pivot      json.RawMessage `json:"pivot"` // {rows, cols, values} of a pivot view (contract 0120 §4)
 	CreatedAt  time.Time       `json:"created_at"`
 	UpdatedAt  time.Time       `json:"updated_at"`
 }
@@ -42,7 +43,7 @@ func NewViewID() string {
 	return "vw_" + hex.EncodeToString(b)
 }
 
-const viewCols = `id, model, owner, name, view_type, filter, filter_rows, columns, sort, group_by, board, page_size, shared_with, created_at, updated_at, filter_by`
+const viewCols = `id, model, owner, name, view_type, filter, filter_rows, columns, sort, group_by, board, page_size, shared_with, created_at, updated_at, filter_by, pivot`
 
 func viewOf(r []any) View {
 	v := View{ID: str(r[0]), Model: str(r[1]), Owner: str(r[2]), Name: str(r[3]), ViewType: str(r[4]), Filter: str(r[5]),
@@ -63,6 +64,11 @@ func viewOf(r []any) View {
 	v.CreatedAt, _ = r[13].(time.Time)
 	v.UpdatedAt, _ = r[14].(time.Time)
 	v.FilterBy = str(r[15])
+	if b, err := json.Marshal(r[16]); err == nil && r[16] != nil {
+		v.Pivot = b
+	} else {
+		v.Pivot = json.RawMessage("{}")
+	}
 	return v
 }
 
@@ -83,6 +89,18 @@ func rowsJSON(b json.RawMessage) pg.JSON {
 	var v any = []any{}
 	if len(b) > 0 {
 		var x any
+		if json.Unmarshal(b, &x) == nil && x != nil {
+			v = x
+		}
+	}
+	return pg.JSON{V: v}
+}
+
+// pivotJSON is a view's pivot as stored: an object, {} when it has none.
+func pivotJSON(b json.RawMessage) pg.JSON {
+	var v any = map[string]any{}
+	if len(b) > 0 {
+		var x map[string]any
 		if json.Unmarshal(b, &x) == nil && x != nil {
 			v = x
 		}
@@ -140,9 +158,9 @@ func CountViews(ctx context.Context, q pg.Querier, org, model, owner string) (ow
 // ErrViewNameTaken.
 func InsertView(ctx context.Context, q pg.Querier, org string, v View, at time.Time) error {
 	_, err := q.Exec(ctx, `insert into rk_views (id, org_id, model, owner, name, view_type, filter, filter_rows, columns, sort,
-		group_by, board, page_size, shared_with, created_at, updated_at, filter_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16)`,
+		group_by, board, page_size, shared_with, created_at, updated_at, filter_by, pivot) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17)`,
 		v.ID, org, v.Model, v.Owner, v.Name, v.ViewType, v.Filter, rowsJSON(v.FilterRows), orEmpty(v.Columns), v.Sort, v.GroupBy, v.Board,
-		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy)
+		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy, pivotJSON(v.Pivot))
 	if pg.IsCode(err, "23505") {
 		return ErrViewNameTaken
 	}
@@ -152,9 +170,9 @@ func InsertView(ctx context.Context, q pg.Querier, org string, v View, at time.T
 // UpdateView rewrites every stored key of v (by org, model and id) except created_at.
 func UpdateView(ctx context.Context, q pg.Querier, org string, v View, at time.Time) error {
 	res, err := q.Exec(ctx, `update rk_views set owner = $4, name = $5, view_type = $6, filter = $7, filter_rows = $8, columns = $9,
-		sort = $10, group_by = $11, board = $12, page_size = $13, shared_with = $14, updated_at = $15, filter_by = $16 where org_id = $1 and model = $2 and id = $3`,
+		sort = $10, group_by = $11, board = $12, page_size = $13, shared_with = $14, updated_at = $15, filter_by = $16, pivot = $17 where org_id = $1 and model = $2 and id = $3`,
 		org, v.Model, v.ID, v.Owner, v.Name, v.ViewType, v.Filter, rowsJSON(v.FilterRows), orEmpty(v.Columns), v.Sort, v.GroupBy, v.Board,
-		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy)
+		v.PageSize, orEmpty(v.SharedWith), at, v.FilterBy, pivotJSON(v.Pivot))
 	if pg.IsCode(err, "23505") {
 		return ErrViewNameTaken
 	}

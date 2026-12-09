@@ -913,6 +913,8 @@ create table if not exists rk_views (
 -- who wrote the current filter and rows (contract 0102 §4.3): the author learns which fields are gone. Rows saved
 -- before the column take their owner ('' still reads as the owner); 'left:<e-mail>' once that member left
 alter table rk_views add column if not exists filter_by text not null default '';
+-- a saved pivot's rows, cols and values (contract 0120 §4); '{}' for every other view type
+alter table rk_views add column if not exists pivot jsonb not null default '{}';
 update rk_views set filter_by = owner where filter_by = '';
 create unique index if not exists rk_views_name_idx on rk_views (org_id, model, owner, lower(name));
 -- a role's default view of a model (contract 0102 §6); deleted with its view in the same transaction (no foreign key)

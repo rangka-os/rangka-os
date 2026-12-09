@@ -34,8 +34,8 @@ const (
 )
 
 // ViewTypes are the list view types a view may open (web/app/list.js VIEWS): calendar and gantt from contract 0118, a
-// gantt view keeping its lane field in group_by; tree (contract 0112 §7) only on a tree model.
-var ViewTypes = []string{"list", "tree", "kanban", "calendar", "gantt", "group", "report"}
+// gantt view keeping its lane field in group_by; tree (contract 0112 §7) only on a tree model; pivot (contract 0120 §4).
+var ViewTypes = []string{"list", "tree", "kanban", "calendar", "gantt", "group", "report", "pivot"}
 
 // viewManagerRoles may share views and set role defaults (§5): the roles that already run the team and devices.
 var viewManagerRoles = []string{"owner", "head_office"}
@@ -66,6 +66,7 @@ type ViewInput struct {
 	Board      *string      `json:"board"`
 	PageSize   *int         `json:"page_size"`
 	SharedWith *[]string    `json:"shared_with"`
+	Pivot      *PivotSpec   `json:"pivot"` // contract 0120 §4
 }
 
 // ViewProblem is something of a view that does not work for its viewer (§4.2, §4.3).
@@ -90,6 +91,7 @@ type ViewOut struct {
 	Board      string        `json:"board"`
 	PageSize   int           `json:"page_size"`
 	SharedWith []string      `json:"shared_with"`
+	Pivot      PivotSpec     `json:"pivot"` // the axes and values the viewer may use (contract 0120 §4)
 	Mine       bool          `json:"mine"`
 	CanEdit    bool          `json:"can_edit"`
 	Usable     bool          `json:"usable"`
@@ -269,17 +271,17 @@ func andCEL(a, b string) string {
 // view manager may rename, unshare or share again a view whose untouched filter reads a field hidden from them, and
 // no answer names a field the stored view reads. share is set when shared_with changes.
 type viewCheck struct {
-	filter, rows, columns, sort, group, board, share, viewType bool
+	filter, rows, columns, sort, group, board, share, viewType, pivot bool
 }
 
-var checkAll = viewCheck{true, true, true, true, true, true, true, true}
+var checkAll = viewCheck{true, true, true, true, true, true, true, true, true}
 
 func checkOf(in ViewInput) viewCheck {
 	// the filter and its rows are one filter: whoever sends either becomes its author (filter_by), so both are checked
 	// as theirs (§4.3)
 	f := in.Filter != nil || in.FilterRows != nil
 	return viewCheck{filter: f, rows: f, columns: in.Columns != nil, sort: in.Sort != nil,
-		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil, viewType: in.ViewType != nil}
+		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil, viewType: in.ViewType != nil, pivot: in.Pivot != nil}
 }
 
 // CreateView saves a new view owned by a.
@@ -582,6 +584,15 @@ func applyViewInput(v *store.View, in ViewInput) error {
 			bad("page_size", "bad_value", fmt.Sprintf("Jumlah baris per halaman 1 sampai %d.", ViewMaxPageSize))
 		}
 	}
+	if in.Pivot != nil {
+		p := *in.Pivot
+		if len(p.Rows) > meta.ReportMaxRows || len(p.Cols) > meta.ReportMaxCols || len(p.Values) > meta.ReportMaxValues {
+			bad("pivot", "too_many", fmt.Sprintf("Pivot paling banyak %d baris, %d kolom dan %d nilai.", meta.ReportMaxRows, meta.ReportMaxCols, meta.ReportMaxValues))
+		}
+		p.Rows, p.Cols, p.Values = orEmptyList(p.Rows), orEmptyList(p.Cols), orEmptyList(p.Values)
+		b, _ := json.Marshal(p)
+		v.Pivot = b
+	}
 	if in.SharedWith != nil {
 		seen := map[string]bool{}
 		v.SharedWith = []string{}
@@ -601,6 +612,15 @@ func applyViewInput(v *store.View, in ViewInput) error {
 		return &ValidationError{Errors: issues, Warnings: []Issue{}}
 	}
 	return nil
+}
+
+// decodePivot reads a view's stored pivot (bad JSON reads as none).
+func decodePivot(b json.RawMessage) PivotSpec {
+	var p PivotSpec
+	if len(b) > 0 {
+		json.Unmarshal(b, &p)
+	}
+	return p
 }
 
 // decodeRows reads a view's stored filter rows (bad JSON reads as none).
@@ -1233,6 +1253,27 @@ func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View, chk viewCheck)
 	if chk.viewType && v.ViewType == "tree" && m.Tree == nil {
 		bad("view_type", "bad_value", "Tampilan pohon hanya untuk model pohon.")
 	}
+	if chk.pivot { // contract 0120 §4: axes and values the saver may group and total, each field once
+		p := decodePivot(v.Pivot)
+		seen := map[string]bool{}
+		for _, ax := range [][2]any{{"pivot.rows", p.Rows}, {"pivot.cols", p.Cols}} {
+			for i, x := range ax[1].([]string) {
+				name, _ := meta.SplitAxis(x)
+				st := e.axisState(a, m, x)
+				if st == refOK && seen[name] {
+					st = refMissing
+				}
+				seen[name] = true
+				state(fmt.Sprintf("%s[%d]", ax[0], i), st)
+			}
+		}
+		for i, x := range p.Values {
+			state(fmt.Sprintf("pivot.values[%d]", i), e.valueState(a, m, x))
+		}
+		if v.ViewType == "pivot" && len(p.Values) == 0 {
+			bad("pivot", "bad_value", "Pivot perlu paling sedikit satu nilai.")
+		}
+	}
 	rows := decodeRows(v.FilterRows)
 	if chk.rows {
 		issues = append(issues, checkRows(m, rows, func(f string) bool { return e.columnState(a, m, f, true) == refOK })...)
@@ -1380,6 +1421,23 @@ func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[
 	if v.Board != "" && keep(v.Board, e.boardState(a, m, v.Board)) {
 		out.Board = v.Board
 	}
+	p := decodePivot(v.Pivot) // contract 0120 §4: an axis or value hidden from the viewer or gone is dropped
+	out.Pivot = PivotSpec{Rows: []string{}, Cols: []string{}, Values: []string{}}
+	for _, x := range p.Rows {
+		if name, _ := meta.SplitAxis(x); keep(name, e.axisState(a, m, x)) {
+			out.Pivot.Rows = append(out.Pivot.Rows, x)
+		}
+	}
+	for _, x := range p.Cols {
+		if name, _ := meta.SplitAxis(x); keep(name, e.axisState(a, m, x)) {
+			out.Pivot.Cols = append(out.Pivot.Cols, x)
+		}
+	}
+	for _, x := range p.Values {
+		if _, field, _ := strings.Cut(x, ":"); keep(field, e.valueState(a, m, x)) {
+			out.Pivot.Values = append(out.Pivot.Values, x)
+		}
+	}
 	var missing []string
 	hidden, broken, opaque := false, false, false
 	rows := decodeRows(v.FilterRows)
@@ -1428,6 +1486,10 @@ func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[
 	case broken:
 		out.Usable = false
 		out.Problems = append(out.Problems, ViewProblem{Code: "bad_filter", Message: "Filter tampilan ini tidak bisa dibaca. Ubah atau hapus tampilan ini."})
+	}
+	if out.Usable && out.ViewType == "pivot" && len(out.Pivot.Values) == 0 {
+		out.Usable = false
+		out.Problems = append(out.Problems, ViewProblem{Code: "field_unavailable", Message: msgViewUnavailable})
 	}
 	switch {
 	case out.Usable:

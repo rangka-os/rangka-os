@@ -5191,6 +5191,29 @@ def enable_workflow(apps):
 
 
 
+# Contract 0123: a payslip model whose reads are recorded (sensitive: true), next to the crm models; only test_audit_log
+# touches it. The sales manager may read and export it.
+SLIP_GAJI_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: slip_gaji
+label: {id: Slip gaji}
+naming: SLIP-{####}
+title_field: karyawan
+sensitive: true
+fields:
+  - {name: karyawan, type: data, label: {id: Karyawan}, required: true, in_list: true}
+  - {name: periode, type: data, label: {id: Periode}, in_list: true}
+  - {name: gaji_bersih, type: currency, label: {id: Gaji bersih}}
+permissions:
+  - {role: owner, read: true, create: true, write: true, delete: true, export: true}
+  - {role: sales_manager, read: true, export: true}
+"""
+
+
+def enable_sensitive(apps):
+    with open(os.path.join(apps, "crm", "models", "slip_gaji.rk"), "w") as f:
+        f.write(SLIP_GAJI_RK)
+
+
 # Contract 0111: one model with every new field type and every check key, next to the crm models (no other scenario
 # touches it). kode, pin and profil lock once the stored status is final (read_only_if); npwp_toko is required for a
 # company (required_if).
@@ -7273,6 +7296,57 @@ def test_sessions_and_ip_allowlist(page, ctx):
         psql(ctx, "delete from rk_ip_allowlist")
 
 
+def test_audit_log(page, ctx):
+    """Contract 0123 in the browser: a sales manager opens a payslip (slip_gaji, sensitive: true); the owner sees the
+    note on its form, finds the manager's open in Pengaturan → Log audit by filtering on the manager and the action,
+    downloads the CSV (which holds the entry), and the download itself shows at the top of the log."""
+    owner = Http(ctx.base).login(*ctx.owner)
+    st, slip = owner.call("POST", "/api/v1/r/slip_gaji", {"karyawan": "Budi Santoso", "periode": "2026-11", "gaji_bersih": 5250000})
+    assert st == 201, (st, slip)
+    name = slip["name"]
+    mgr_email = ctx.users[0][0]
+    mgr = Http(ctx.base).login(mgr_email, ctx.password)
+    assert mgr.call("GET", "/api/v1/r/slip_gaji/" + urllib.parse.quote(name))[0] == 200
+
+    page.goto(ctx.base + "/app/#/r/slip_gaji/" + urllib.parse.quote(name))
+    sign_in(page)
+    page.get_by_text("Data sensitif: membuka, mencetak, dan mengekspor data ini tercatat di log audit.").wait_for(timeout=15000)
+
+    page.evaluate("() => { location.hash = '#/pengaturan/audit'; }")
+    page.get_by_role("heading", name="Log audit").wait_for(timeout=15000)
+    page.locator(".ap-audit-list").wait_for(timeout=15000)
+    page.get_by_label("Pengguna").fill(mgr_email)
+    page.get_by_label("Aksi").select_option("view")
+    # the owner's own open of the form is there too until the filters apply (the email waits for typing to stop)
+    page.wait_for_function("e => { const r = document.querySelectorAll('.ap-audit-row'); return r.length === 1 && r[0].innerText.indexOf(e) >= 0; }",
+                           arg=mgr_email, timeout=15000)
+    row = page.locator(".ap-audit-row", has_text="Slip gaji " + name)
+    text = row.inner_text()
+    assert "Membuka data" in text and mgr_email in text and "Data sensitif" in text and "lewat aplikasi" in text, text
+    assert row.get_by_role("link", name="Slip gaji " + name).get_attribute("href") == "#/r/slip_gaji/" + urllib.parse.quote(name)
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"log-audit-{ctx.args.width}.png"), full_page=True)
+
+    with page.expect_download(timeout=15000) as dl:
+        page.get_by_role("button", name="Unduh CSV").click()
+    path = dl.value.path()
+    body = open(path, encoding="utf-8-sig").read()
+    lines = list(csv.reader(io.StringIO(body)))
+    assert lines[0][:4] == ["Waktu", "Pengguna", "Aksi", "Jenis data"], lines[:2]
+    assert len(lines) == 2 and lines[1][1] == mgr_email and lines[1][2] == "access.view" and lines[1][4] == "slip_gaji/" + name, lines
+    page.get_by_text("Log audit diunduh").first.wait_for(timeout=10000)
+
+    page.get_by_label("Pengguna").fill("")
+    page.get_by_label("Aksi").select_option("audit")
+    top = page.locator(".ap-audit-row").first
+    top.wait_for(timeout=15000)
+    page.wait_for_function("() => (document.querySelector('.ap-audit-row') || {}).innerText && document.querySelector('.ap-audit-row').innerText.indexOf('Mengunduh log audit (1 baris)') >= 0", timeout=10000)
+    assert ctx.owner[0] in top.inner_text(), top.inner_text()
+
+    # a manager is not offered the screen and the kernel refuses it
+    assert mgr.call("GET", "/api/v1/audit")[0] == 403
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()
@@ -7342,6 +7416,7 @@ def main():
         enable_item_tags(APPS)
         enable_rename(APPS)
         enable_workflow(APPS)
+        enable_sensitive(APPS)
         enable_field_types(APPS)
         enable_tree_single(APPS)
         enable_calendar_gantt(APPS)

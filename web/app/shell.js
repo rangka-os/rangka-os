@@ -64,6 +64,7 @@
     if (parts[0] === "pengaturan" && parts[1] === "notifikasi" && parts.length === 2) return { kind: "noticePrefs" }; // contract 0066 §4.1
     if (parts[0] === "pengaturan" && parts[1] === "keamanan" && parts.length === 2) return { kind: "security" }; // contracts 0099, 0100
     if (parts[0] === "pengaturan" && parts[1] === "bahasa" && parts.length === 2) return { kind: "language" }; // contract 0125 §6
+    if (parts[0] === "pengaturan" && parts[1] === "audit" && parts.length === 2) return { kind: "audit" }; // contract 0123 §4
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
@@ -338,6 +339,8 @@
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tim", label: T("Tim"), icon: "team" });
     // Tampilan (contract 0067 §8): the owner's business theme; everyone else reaches their own part from the account menu
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: T("Tampilan"), icon: "palette" });
+    // Log audit (contract 0123 §4): who did what, the access log of sensitive models; the kernel answers the owner alone
+    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/audit", label: T("Log audit"), icon: "shield" });
     // Halaman publik (contract 0109 §7): shown when the member may share at least one open page
     if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: T("Halaman publik"), icon: "globe" });
     var imps = features.imports ? Object.keys(meta.imports || {}) : [];
@@ -562,6 +565,7 @@
       case "noticePrefs": return "pengaturan/notifikasi";
       case "security": return "pengaturan/keamanan";
       case "language": return "pengaturan/bahasa";
+      case "audit": return "pengaturan/audit";
       case "mulai": return "mulai";
       case "work": return home && home === "#/w/" + route.screen ? "home" : "w/" + route.screen;
       default: return null;
@@ -899,7 +903,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -915,7 +919,7 @@
     if (route.kind === "tasks") return !!(features && features.tasks);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "mulai";
   }
 
   function Page(p) {

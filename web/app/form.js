@@ -43,6 +43,8 @@
   function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
+  // contract 0123 §4.2: the line a sensitive model's form shows
+  RA.SENSITIVE_NOTE = "Data sensitif: membuka, mencetak, dan mengekspor data ini tercatat di log audit.";
 
   /* ================================================================ pure helpers */
 
@@ -1181,6 +1183,8 @@
         summary.length ? h(R.Alert, { tone: "bad", title: summary.length === 1 ? summary[0] : summary.length + " hal perlu diperbaiki" },
           summary.length > 1 ? h("ul", { className: "ap-errlist" }, summary.map(function (s, i) { return h("li", { key: i }, s); })) : null) : null,
         heldNote,
+        // contract 0123 §4.2: reads of this model are recorded in the owner's audit log
+        mm.sensitive === true && !isNew ? h("p", { className: "ap-muted ap-sensitive-note" }, h(R.Icon, { name: "shield" }), " " + RA.SENSITIVE_NOTE) : null,
         h("div", { className: "rk-docpage" },
           h("div", { className: "ap-docmain" },
             sumEl,

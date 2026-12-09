@@ -59,7 +59,7 @@ test("parseRoute covers every hash form", () => {
 test("Tim (contract 0056 §4): only an owner gets the entry, after Modul dan sambungan", () => {
   const owner = { ...META, user: { roles: ["owner"] } };
   const n = plain(A.sideNav(owner, { catalogue: true }));
-  assert.deepStrictEqual(n.pinned.map((i) => [i.id, i.label]).slice(-3), [["pengaturan/katalog", "Modul dan sambungan"], ["pengaturan/tim", "Tim"], ["pengaturan/tampilan", "Tampilan"]]);
+  assert.deepStrictEqual(n.pinned.map((i) => [i.id, i.label]).slice(-4), [["pengaturan/katalog", "Modul dan sambungan"], ["pengaturan/tim", "Tim"], ["pengaturan/tampilan", "Tampilan"], ["pengaturan/audit", "Log audit"]]);
   assert.ok(plain(A.navGroups(owner, {})).some((g) => g.items.some((i) => i.id === "pengaturan/tim")));
   for (const m of [META, { ...META, user: { roles: ["sales_manager"] } }]) {
     assert.ok(!plain(A.sideNav(m, { catalogue: true })).pinned.some((i) => i.id === "pengaturan/tim"));

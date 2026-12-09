@@ -1686,6 +1686,23 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-trash-model { min-width: 0; flex: 1 1 100%; }
 }
 
+/* ---- Log audit (contract 0123 §4): filters that wrap, entries as inbox cards ---- */
+.ap-audit-tools { align-items: flex-end; }
+.ap-sensitive-note { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+.ap-audit-tools .rk-field { margin: 0; }
+.ap-audit-actor { flex: 1 1 220px; min-width: 0; max-width: 320px; }
+.ap-audit-select { flex: 0 1 200px; min-width: 160px; }
+.ap-audit-date { flex: 0 1 160px; min-width: 140px; }
+.ap-audit-list .ap-inbox-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ap-audit-list .ap-inbox-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ap-audit-list .ap-inbox-sub, .ap-audit-list .ap-muted { overflow-wrap: anywhere; }
+.ap-audit-summary { font: 400 14px/20px var(--font-sans); color: var(--ink); overflow-wrap: anywhere; }
+.ap-audit-list a.ap-inbox-doc:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+  .ap-audit-actor, .ap-audit-select { flex: 1 1 100%; max-width: none; }
+  .ap-audit-date { flex: 1 1 calc(50% - 6px); min-width: 0; }
+}
+
 /* ---- Terkait and the refused delete (contract 0106 §9) ---- */
 .ap-links { list-style: none; margin: 0; padding: 0; }
 .ap-links li + li { border-top: 1px solid var(--line); }

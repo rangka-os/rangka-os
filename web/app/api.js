@@ -591,6 +591,24 @@
     api.purgeTrash = function (model, uid) { return json("DELETE", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
     /** Kosongkan Sampah (the owner): every entry, or one model's; entries [{model, uid}] purges a selection instead. */
     api.purgeTrashMany = function (o) { return json("POST", "/api/v1/trash/purge", o || { all: true }); };
+    /* ----- the audit log with the access log of sensitive models (contract 0123 §3), the owner's: filters {actor, model,
+     *  kind (comma-separated kinds or prefixes), from, to (YYYY-MM-DD)}; list → {data: [{id, at, actor, kind, model,
+     *  target, summary, data}], next}; export → {blob, filename} (the kernel audits the download as audit.exported) */
+    function auditQs(o, extra) {
+      o = o || {};
+      return qs([["actor", o.actor], ["model", o.model], ["kind", o.kind], ["from", o.from], ["to", o.to]].concat(extra || []));
+    }
+    api.audit = function (o) {
+      o = o || {};
+      return json("GET", "/api/v1/audit" + auditQs(o, [["before", o.before], ["limit", o.limit]]));
+    };
+    api.auditExport = function (o) {
+      return raw("GET", "/api/v1/audit/export" + auditQs(o, [["format", (o && o.format) || "csv"]])).then(function (res) {
+        if (res.status < 200 || res.status >= 300) return failure(res).then(function (e) { throw e; });
+        var m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+        return res.blob().then(function (b) { return { blob: b, filename: m ? m[1] : "log-audit.csv" }; });
+      });
+    };
     /* ----- record timeline (contract 0105 §4): newest first; before is the next of the previous page */
     api.timeline = function (model, name, before, limit) {
       var q = [];

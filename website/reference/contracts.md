@@ -51,6 +51,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md) | Sampah: deleted records go to a restore bin | implemented |
 | [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
 | [0117](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0117-flow-steps.md) | Flow steps: `delete`, `set`, `run_flow` and early `return` | implemented |
+| [0122](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0122-dashboard-widgets-filters-and-drill-down.md) | Dashboard widgets (pie, area, stacked bar, heatmap, percent bar, table), filters (date range, outlet) and drill-down | implemented |
 | [0115](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0115-many-to-many-fields.md) | Many-to-many fields: `multilink`, its join table, `has` / `has_any` | implemented |
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |

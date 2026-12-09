@@ -1498,6 +1498,21 @@ div.ap-apv-lines { padding: 12px 20px; box-sizing: border-box; }
 
 /* contract 0074 §4: an empty dashboard list is one muted sentence in a compact card */
 .ap-dash-empty { margin: 0; padding: 12px 16px 16px; color: var(--muted); font-size: 14px; }
+/* contract 0122: dashboard filters (outlet, date range) and the note of a widget that does not follow them */
+.ap-dash-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 0 0 12px; }
+.ap-dash-filters .rk-field { margin: 0; }
+.ap-dash-outlet { min-width: 180px; max-width: 280px; flex: 0 1 240px; }
+.ap-dash-outlet select { width: 100%; }
+.ap-dash-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 0; }
+.ap-dash-range .rk-field { flex: 0 1 160px; min-width: 140px; }
+.ap-dash-range-act { display: flex; gap: 8px; align-items: center; }
+.ap-dash-rangetag { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 6px; background: var(--selected); color: var(--selected-ink); font: 500 13px/20px var(--font-sans); white-space: nowrap; }
+.ap-dash-ign { color: var(--muted); font-size: 12px; line-height: 16px; white-space: normal; }
+@media (max-width: 767px) {
+  .ap-dash-outlet, .ap-dash-range { flex: 1 1 100%; max-width: none; }
+  .ap-dash-range .rk-field { flex: 1 1 140px; }
+  .ap-dash-range-act { flex: 1 1 100%; }
+}
 
 /* table map of the counter (tables.js, contract 0048 section 2): free = plain, occupied = ok tint, bill asked = warn tint */
 .ap-counter-tables { display: block; padding-bottom: 16px; }

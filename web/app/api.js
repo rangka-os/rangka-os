@@ -475,7 +475,11 @@
     api.reportPageUrl = function (name, o) { return "/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", "html"]])); };
     /** GET /api/v1/screens/{name} (contract 0030) → {name, screen, set}: set: evaluated for the caller now. */
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };
-    api.dashboard = function (name, period) { return json("GET", root() + "/dashboards/" + enc(name) + qs([["period", period]])); };
+    /** A dashboard computed for a period, or for the filters it lists (contract 0122): {from, to, outlet}. */
+    api.dashboard = function (name, period, f) {
+      f = f || {};
+      return json("GET", root() + "/dashboards/" + enc(name) + qs([["period", period], ["from", f.from], ["to", f.to], ["outlet", f.outlet]]));
+    };
 
     /* ----- saved views (contract 0102) */
     /** GET /api/v1/views/{model} → {data: [view], default: id | null, can_share}; while a change set is previewed, none

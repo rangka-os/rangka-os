@@ -325,6 +325,8 @@ test("approvals, approve, reject, dashboard, attachments urls", async () => {
   await api.importList("customers");
   assert.strictEqual(f.calls[7].url, "/api/v1/imports/customers");
   assert.strictEqual(f.calls[7].init.method, "GET");
+  await api.dashboard("sales_overview", 30, { from: "2026-10-01", to: "2026-10-28", outlet: "OUT-02" }); // contract 0122
+  assert.strictEqual(f.calls[f.calls.length - 1].url, "/api/v1/dashboards/sales_overview?period=30&from=2026-10-01&to=2026-10-28&outlet=OUT-02");
 });
 
 test("update uses PATCH and remove uses DELETE", async () => {

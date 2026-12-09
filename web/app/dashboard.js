@@ -7,7 +7,14 @@
  * not rendered), `hidden` widgets are not rendered, a 403 shows the shared
  * "no access" state. The period selector sends the chosen period; "Muat ulang" asks again.
  *
- * Pure helpers (unit-tested in test/dashboard.test.js): periodOptions, widgetError.
+ * Contract 0122: a dashboard that lists filters: [date_range, outlet] shows an outlet picker and a date range (Dari,
+ * Sampai) under the header; the choice lives in the route (#/d/<name>?outlet=…&dari=…&sampai=…) and goes to the kernel
+ * as outlet, from, to. Every bar, slice, segment, point and row of a chart (not a heatmap cell), every number card and
+ * "Lihat daftar" on a chart or list opens the list filtered to the records it counted (#/r/<model>?filter=<drill>&ket=…).
+ * A widget that does not follow a filter in effect says so under its title.
+ *
+ * Pure helpers (unit-tested in test/dashboard.test.js): periodOptions, widgetError, dashQuery, withDashQuery,
+ * drillHash, drillWords, outletOptions, ignoresNote, rangeError, rangeLabel.
  */
 (function (global) {
   "use strict";
@@ -37,6 +44,95 @@
     return { text: String(e) };
   }
   RA.widgetError = widgetError;
+
+  var ISO = /^\d{4}-\d{2}-\d{2}$/;
+  function dec(x) { try { return decodeURIComponent(String(x).replace(/\+/g, " ")); } catch (e) { return String(x); } }
+
+  /** The dashboard filters in a route's query (contract 0122): {outlet, from, to} from outlet, dari and sampai; a date that is
+   *  not YYYY-MM-DD, or one of the two missing, gives no range. */
+  function dashQuery(hash) {
+    var q = String(hash || "").split("?").slice(1).join("?"), out = { outlet: "", from: "", to: "" };
+    q.split("&").forEach(function (kv) {
+      var i = kv.indexOf("="), k = i < 0 ? kv : kv.slice(0, i), v = i < 0 ? "" : dec(kv.slice(i + 1));
+      if (k === "outlet") out.outlet = v;
+      if (k === "dari" && ISO.test(v)) out.from = v;
+      if (k === "sampai" && ISO.test(v)) out.to = v;
+    });
+    if (!out.from || !out.to) out.from = out.to = "";
+    return out;
+  }
+  RA.dashQuery = dashQuery;
+
+  /** The same route with the dashboard filters f set (empty values removed); other query keys stay. */
+  function withDashQuery(hash, f) {
+    var s0 = String(hash || "").replace(/^#/, ""), i = s0.indexOf("?");
+    var path = i < 0 ? s0 : s0.slice(0, i), rest = i < 0 ? [] : s0.slice(i + 1).split("&").filter(Boolean);
+    var out = rest.filter(function (kv) { return !/^(outlet|dari|sampai)(=|$)/.test(kv); });
+    f = f || {};
+    if (f.outlet) out.push("outlet=" + encodeURIComponent(f.outlet));
+    if (f.from && f.to) out.push("dari=" + f.from, "sampai=" + f.to);
+    return "#" + path + (out.length ? "?" + out.join("&") : "");
+  }
+  RA.withDashQuery = withDashQuery;
+
+  /** The list route that shows what a widget, a point or a stack part counted (0106 §9 route, contract 0122 §3). */
+  function drillHash(model, drill, words) {
+    var h0 = "#/r/" + encodeURIComponent(model);
+    if (!drill) return h0;
+    return h0 + "?filter=" + encodeURIComponent(drill) + (words ? "&ket=" + encodeURIComponent(words) : "");
+  }
+  RA.drillHash = drillHash;
+
+  /** The words after "Menampilkan <model> yang …" on the opened list: "dihitung di Per pelanggan: Kopi Kenangan · Lunas,
+   *  outlet Kemang". */
+  function drillWords(title, pointLabel, seriesLabel, outletLabel) {
+    var w = "dihitung di " + title;
+    if (pointLabel) w += ": " + pointLabel + (seriesLabel ? " · " + seriesLabel : "");
+    if (outletLabel) w += ", outlet " + outletLabel;
+    return w;
+  }
+  RA.drillWords = drillWords;
+
+  /** The outlet picker's options: "Semua outlet", then each outlet by its title (title_field, else its code). */
+  function outletOptions(meta, rows) {
+    var tf = (((meta && meta.models) || {}).outlet || {}).title_field;
+    return [{ value: "", label: "Semua outlet" }].concat((rows || []).map(function (r) {
+      var t = tf && r[tf] ? String(r[tf]) : "";
+      return { value: r.name, label: t || r.name };
+    }));
+  }
+  RA.outletOptions = outletOptions;
+
+  /** The note under a widget that does not follow a filter in effect (the kernel's ignores), or "". */
+  function ignoresNote(r) {
+    var ig = (r && r.ignores) || [], o = ig.indexOf("outlet") >= 0, d = ig.indexOf("date_range") >= 0;
+    if (o && d) return "Tidak mengikuti saringan outlet dan rentang tanggal";
+    if (o) return "Tidak mengikuti saringan outlet";
+    if (d) return "Tidak mengikuti rentang tanggal";
+    return "";
+  }
+  RA.ignoresNote = ignoresNote;
+
+  /** What is wrong with a range the person typed (the kernel's 400s, said before asking), or "". */
+  function rangeError(from, to) {
+    if (!from || !to) return "Isi tanggal Dari dan Sampai.";
+    if (!ISO.test(from) || !ISO.test(to)) return "Tanggal tidak lengkap.";
+    if (from > to) return "Tanggal Dari harus sebelum atau sama dengan Sampai.";
+    var days = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5) + 1;
+    if (days > 366) return "Rentang paling panjang 366 hari.";
+    return "";
+  }
+  RA.rangeError = rangeError;
+
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  function shortDate(iso, year) { var p = iso.split("-"); return Number(p[2]) + " " + MONTHS[Number(p[1]) - 1] + (year ? " " + p[0] : ""); }
+  /** "1 Okt – 28 Okt 2026"; the year on both sides when they differ. */
+  function rangeLabel(from, to) {
+    if (!from || !to) return "";
+    var same = from.slice(0, 4) === to.slice(0, 4);
+    return from === to ? shortDate(from, true) : shortDate(from, !same) + " – " + shortDate(to, true);
+  }
+  RA.rangeLabel = rangeLabel;
 
   /** The words for a head-office exception kind (contract 0058 §10); an unknown kind reads "Pengecualian". */
   var EXCEPTION_WORDS = { edge_price_drift: "Harga kasir beda", negative_stock: "Stok minus", device_number_gap: "Nomor perangkat loncat", rule_overridden: "Aturan dilewati", device_offline: "Perangkat kasir tidak terhubung" };
@@ -98,26 +194,40 @@
       })));
   }
 
-  function widgetCard(ctx, w, r, days, loading, open) {
+  /* opt (contract 0122): {range: "1 Okt – 28 Okt 2026" when a range is in effect, outletLabel, pick: false in Ubah}. */
+  function widgetCard(ctx, w, r, days, loading, open, opt) {
+    opt = opt || {};
     var span = w.span || 3, title = L(w.label) || w.name;
     var err = widgetError(r);
     if (err && err.hide) return null;
     if (err) return h(R.Alert, { key: w.name, span: span, tone: "warn", title: title }, err.text);
     r = r || {};
+    var note = ignoresNote(r), noteEl = note ? h("span", { key: "ign", className: "ap-dash-ign" }, note) : null;
     if (w.source) return h(SourceCard, { key: w.name, ctx: ctx, w: w, r: r, span: span, title: title, loading: loading, open: open });
+    var drillTo = function (d, part, seriesLabel) {
+      var dr = part ? part.drill : d ? d.drill : r.drill;
+      open(drillHash(w.model, dr || "", drillWords(title, d ? d.label : "", seriesLabel, opt.outletLabel)));
+    };
+    var listBtn = w.model ? h(R.Button, { key: "dl", size: "sm", variant: "quiet", "aria-label": "Lihat daftar " + title, onClick: function () { drillTo(null); } }, "Lihat daftar") : null;
+    var when = w.period ? (opt.range || days + " hari") : null;
     if (w.type === "number") {
       return h(R.NumberCard, { key: w.name, span: span, loading: loading, label: title, value: Number(r.value) || 0, rupiah: !!r.rupiah, compact: w.compact, goodWhen: w.good_when,
         delta: r.delta || undefined, trend: r.delta ? r.trend : undefined,
-        caption: r.delta ? "vs " + days + " hari sebelumnya" : w.description ? L(w.description) : (r.count || 0) + " data",
-        onClick: w.model ? function () { open("#/r/" + w.model); } : undefined });
+        caption: note || (r.delta ? "vs " + days + " hari sebelumnya" : w.description ? L(w.description) : (r.count || 0) + " data"),
+        onClick: w.model ? function () { drillTo(null); } : undefined });
     }
     if (w.type === "chart") {
-      return h(R.ChartCard, { key: w.name, span: span, loading: loading, title: title, subtitle: w.period ? days + " hari" : null, type: w.chart, data: r.data || [], rupiah: !!r.rupiah,
-        height: 200, totalLabel: "data", label: title });
+      var series = r.series || [];
+      return h(R.ChartCard, { key: w.name, span: span, loading: loading, title: title, subtitle: when, type: w.chart, data: r.data || [], series: series, rupiah: !!r.rupiah,
+        height: 200, totalLabel: "data", label: title, extra: [noteEl, opt.pick === false ? null : listBtn],
+        onPick: opt.pick === false || w.chart === "heatmap" ? undefined : function (d, part) {
+          var sl = null;
+          if (part) series.forEach(function (x) { if (x.key === part.key) sl = x.label; });
+          drillTo(d, part, sl);
+        } });
     }
     if (w.type === "list") {
-      var m = w.model;
-      return h(DashList, { key: w.name, ctx: ctx, w: w, r: r, open: open, span: span, loading: loading, title: title });
+      return h(DashList, { key: w.name, ctx: ctx, w: w, r: r, open: open, span: span, loading: loading, title: title, extra: [noteEl, opt.pick === false ? null : listBtn] });
     }
     return null;
   }
@@ -129,13 +239,13 @@
     var narrow = RA.useNarrow ? RA.useNarrow() : false;
     // an empty list is one line in a compact card (the widget's empty: sentence), not a tall "Tidak ada data" block
     if (!loading && !(r.rows || []).length && !r.error) {
-      return h(R.Card, { key: w.name, span: span, title: title, extra: h("span", { className: "rk-card-sub" }, "0 data") },
+      return h(R.Card, { key: w.name, span: span, title: title, extra: [h("span", { key: "n", className: "rk-card-sub" }, "0 data")].concat(p.extra ? p.extra.slice(0, 1) : []) },
         h("p", { className: "ap-dash-empty" }, L(w.empty) || "Belum ada data di periode ini."));
     }
     if (narrow && !loading && RA.cardSlots && (r.rows || []).length) {
       var s = RA.cardSlots(ctx.meta, m, w.columns);
       var cell = function (c, rec) { return c ? RA.cellFor(m, c, rec, ctx) : null; };
-      return h(R.Card, { title: title, flush: true, extra: h("span", { className: "rk-card-sub" }, (r.total || 0) + " data") },
+      return h(R.Card, { title: title, flush: true, extra: [h("span", { key: "n", className: "rk-card-sub" }, (r.total || 0) + " data")].concat(p.extra || []) },
         h("ul", { className: "ap-lc-list ap-dash-lc", "aria-label": title }, (r.rows || []).map(function (rec) {
           var meta = s.meta.map(function (c) { return cell(c, rec); }).filter(function (x) { return x !== "" && x != null; });
           return h("li", { key: rec.name, className: "ap-lc-item" },
@@ -147,7 +257,7 @@
                 s.status ? cell(s.status, rec) : null) : null));
         })));
     }
-    return h(R.ListCard, { key: w.name, span: span, loading: loading, title: title, subtitle: (r.total || 0) + " data",
+    return h(R.ListCard, { key: w.name, span: span, loading: loading, title: title, subtitle: (r.total || 0) + " data", extra: p.extra ? h(React.Fragment, null, p.extra) : null,
         columns: (w.columns || []).map(function (c) {
           var fd = ctx.eng.field(m, c);
           return { key: c, label: colLabel(ctx, m, c), numeric: !!(fd && ctx.eng.numeric(fd)), render: function (_, row) { return RA.cellFor(m, c, row.__rec, ctx); } };
@@ -184,6 +294,25 @@
   function DashboardBody(p) {
     var ctx = p.ctx, name = p.name, def = (ctx.meta.dashboards || {})[name] || {};
     var ps = useState(def.default_period || 30), days = ps[0], setDays = ps[1];
+    // contract 0122: the filters the dashboard lists, kept in the route
+    var offers = Array.isArray(def.filters) ? def.filters : [];
+    var fs0 = useState(function () {
+      var q = dashQuery(global.location.hash);
+      return { outlet: offers.indexOf("outlet") >= 0 ? q.outlet : "", from: offers.indexOf("date_range") >= 0 ? q.from : "", to: offers.indexOf("date_range") >= 0 ? q.to : "" };
+    }), filt = fs0[0], setFilt = fs0[1];
+    var drs0 = useState({ from: filt.from, to: filt.to }), draft = drs0[0], setDraft = drs0[1];
+    var dre = useState(""), draftErr = dre[0], setDraftErr = dre[1];
+    var ols = useState([]), outlets = ols[0], setOutlets = ols[1];
+    function applyFilt(f) {
+      setFilt(f);
+      try { global.history.replaceState(null, "", withDashQuery(global.location.hash, f)); } catch (e) { /* a sandboxed frame */ }
+    }
+    useEffect(function () {
+      if (offers.indexOf("outlet") < 0 || !ctx.api.list) return;
+      var dead = false;
+      ctx.api.list("outlet", { limit: 200, sort: "name" }).then(function (r) { if (!dead) setOutlets((r && r.data) || []); }, function () {});
+      return function () { dead = true; };
+    }, [name, ctx.me && ctx.me.org]);
     var ds = useState(null), data = ds[0], setData = ds[1];
     var ls = useState(true), loading = ls[0], setLoading = ls[1];
     var es = useState(null), err = es[0], setErr = es[1];
@@ -206,7 +335,7 @@
     useEffect(function () {
       var mine = ++seq.current;
       setLoading(true);
-      ctx.api.dashboard(name, days).then(function (r) {
+      ctx.api.dashboard(name, days, filt).then(function (r) {
         if (mine !== seq.current) return;
         setData(r);
         setErr(null);
@@ -216,18 +345,36 @@
         setErr(e);
         setLoading(false);
       });
-    }, [name, days, reload, ctx.me]);
+    }, [name, days, reload, ctx.me, filt.outlet, filt.from, filt.to]);
 
     var label = L(def.label) || name;
     if (err && err.status === 403) return h(RA.ForbiddenState, { what: label });
     if (err && err.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" }));
 
+    var ranged = !!(filt.from && filt.to), rl = ranged ? rangeLabel(filt.from, filt.to) : "";
     var header = h(R.PageHeader, { title: isHome ? greeting(ctx.me) : label,
-      actions: [h(R.Segmented, { key: "p", label: "Periode", value: String(days), options: periodOptions(def), onChange: function (v) { setDays(Number(v)); } }),
+      actions: [ranged ? h("span", { key: "p", className: "ap-dash-rangetag" }, rl)
+        : h(R.Segmented, { key: "p", label: "Periode", value: String(days), options: periodOptions(def), onChange: function (v) { setDays(Number(v)); } }),
         h(R.Button, { key: "r", icon: "refresh", onClick: function () { setReload(reload + 1); } }, "Muat ulang")] });
+    var outletLabel = filt.outlet ? ((data && data.outlet === filt.outlet && data.outlet_label) || (outletOptions(ctx.meta, outlets).filter(function (o) { return o.value === filt.outlet; })[0] || {}).label || filt.outlet) : "";
+    var filterBar = offers.length && !u.on ? h("div", { className: "ap-dash-filters", role: "group", "aria-label": "Saringan dasbor" },
+      offers.indexOf("outlet") >= 0 ? h(R.NativeSelect, { key: "o", id: "ap-dash-outlet", label: "Outlet", className: "ap-dash-outlet", value: filt.outlet,
+        options: outletOptions(ctx.meta, outlets).concat(filt.outlet && !outlets.some(function (o) { return o.name === filt.outlet; }) ? [{ value: filt.outlet, label: outletLabel }] : []),
+        onChange: function (e) { applyFilt({ outlet: e.target.value, from: filt.from, to: filt.to }); } }) : null,
+      offers.indexOf("date_range") >= 0 ? h("form", { key: "d", className: "ap-dash-range", "aria-label": "Rentang tanggal", noValidate: true, onSubmit: function (e) {
+        e.preventDefault();
+        var er = rangeError(draft.from, draft.to);
+        setDraftErr(er);
+        if (!er) applyFilt({ outlet: filt.outlet, from: draft.from, to: draft.to });
+      } },
+        h(R.Field, { id: "ap-dash-dari", label: "Dari", type: "date", value: draft.from, onChange: function (e) { setDraft({ from: e.target.value, to: draft.to }); setDraftErr(""); } }),
+        h(R.Field, { id: "ap-dash-sampai", label: "Sampai", type: "date", value: draft.to, error: draftErr || undefined, onChange: function (e) { setDraft({ from: draft.from, to: e.target.value }); setDraftErr(""); } }),
+        h("div", { className: "ap-dash-range-act" },
+          h(R.Button, { type: "submit" }, "Terapkan"),
+          ranged ? h(R.Button, { variant: "quiet", onClick: function () { setDraft({ from: "", to: "" }); setDraftErr(""); applyFilt({ outlet: filt.outlet, from: "", to: "" }); } }, "Hapus rentang") : null)) : null) : null;
 
     if (err && !loading) {
-      return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, h(R.Alert, { tone: "bad", title: "Dasbor " + label.toLowerCase() + " tidak bisa dimuat",
+      return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, filterBar, h(R.Alert, { tone: "bad", title: "Dasbor " + label.toLowerCase() + " tidak bisa dimuat",
         actions: h(R.Button, { onClick: function () { setReload(reload + 1); } }, "Coba lagi") }, (err && err.message) || "Permintaan gagal")));
     }
 
@@ -248,7 +395,7 @@
       var r = results[i];
       if (r && r.hidden) return null;
       if (!u.on && isAttention(w)) return null; // shown in "Perlu diurus" above the grid
-      var card = widgetCard(ctx, w, r, days, loading || !data, ctx.navigate);
+      var card = widgetCard(ctx, w, r, ranged && data && data.period ? data.period : days, loading || !data, ctx.navigate, { range: rl, outletLabel: outletLabel, pick: !u.on });
       if (!card || !u.on) return card;
       return h(UbahWidget, { key: w.name, span: w.span || 3, name: w.name, title: L(w.label) || w.name, index: i, count: defs.length, busy: u.busy,
         dragging: drag === i, over: over === i && drag !== null && drag !== i,
@@ -275,7 +422,8 @@
           h("aside", { className: "ap-home-side", "aria-label": "Yang perlu perhatian dan tim" }, attention, RA.HomeTeam ? h(RA.HomeTeam, { ctx: ctx }) : null))
       : h(React.Fragment, null, attention, grid);
     var offer = isHome && !u.on && ctx.tourOffer && RA.TourOffer ? h(RA.TourOffer, { onStart: ctx.tourOffer }) : null;
-    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content", "data-period": data ? String(data.period) : undefined, "data-loading": loading ? "true" : "false" }, offer, body));
+    return h(React.Fragment, null, header, h("div", { className: "rk-shell-content", "data-period": data ? String(data.period) : undefined, "data-loading": loading ? "true" : "false",
+      "data-outlet": data && data.outlet ? data.outlet : "", "data-range": data && data.from ? data.from + ".." + data.to : "" }, offer, filterBar, body));
   }
 
   /* ---------------------------------------------------------------- "<n> hari ini" (desain v3)

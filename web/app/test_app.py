@@ -2610,7 +2610,8 @@ def test_dashboard_numbers(page, ctx):
     # clicking a number card opens its model's list
     first = numbers[0]
     page.locator(".rk-numcard").filter(has=page.locator(".rk-stat-label", has_text=re.compile("^" + re.escape(L(first["label"])) + "$"))).first.click()
-    page.wait_for_function("(m) => location.hash === '#/r/' + m", arg=first["model"], timeout=5000)
+    # it opens the records it counted (contract 0122 §3): the model's list with the widget's drill filter
+    page.wait_for_function("(m) => location.hash === '#/r/' + m || location.hash.startsWith('#/r/' + m + '?filter=')", arg=first["model"], timeout=5000)
     page.go_back()
     page.wait_for_function("(h) => location.hash === h", arg=hash_, timeout=5000)
     # switching the period asks the kernel for it
@@ -2627,6 +2628,191 @@ def test_dashboard_numbers(page, ctx):
         text, title = card_value(page, L(w["label"]))
         got = title if (w.get("compact") and w.get("rupiah") and title) else text
         assert got == want, f"90 hari, {L(w['label'])}: card shows {got!r}, API says {want!r}"
+
+
+# ---------------------------------------------------------------------------------------------- dashboard filters (contract 0122)
+DEMO_RANGE = ("2026-08-01", "2026-10-31")  # every demo invoice, whatever today is
+
+
+def dash_card(page, label):
+    """The card (number, chart or list) of a dashboard widget by its label."""
+    num = page.locator(".rk-numcard").filter(has=page.locator(".rk-stat-label", has_text=re.compile("^" + re.escape(label) + "$")))
+    if num.count():
+        return num.first
+    return page.locator(".rk-card").filter(has=page.locator(".rk-card-head h2", has_text=re.compile("^" + re.escape(label) + "$"))).first
+
+
+def dash_loaded(page, outlet="", rng=""):
+    page.wait_for_selector(f'.rk-shell-content[data-loading="false"][data-outlet="{outlet}"][data-range="{rng}"]', timeout=15000)
+
+
+def check_dash_matches_api(page, ctx, body):
+    """Every widget on the page shows what the kernel answered: a number's value, a chart's points (its screen-reader
+    table or rows), a list's total."""
+    for w in body["widgets"]:
+        if w.get("hidden") or w.get("error"):
+            continue
+        label = L(w["label"])
+        if w["type"] == "number":
+            want = ctx.rupiah_text(w["value"]) if w.get("rupiah") else fmt_count(w["value"])
+            text, title = card_value(page, label)
+            got = title if (w.get("compact") and w.get("rupiah") and title) else text
+            assert got == want, f"{label}: card shows {got!r}, API says {want!r}"
+        elif w["type"] == "chart":
+            card = dash_card(page, label)
+            pts = w.get("data") or []
+            if not pts:
+                assert card.locator(".rk-chart-empty").count() == 1, f"{label}: empty chart"
+                continue
+            if w.get("chart") in ("bar", "line", "area"):
+                got = [card.locator("table.rk-sr th").nth(i).inner_text() for i in range(card.locator("table.rk-sr th").count())]
+                assert got == [p["label"] for p in pts], f"{label}: chart shows {got}, API {[p['label'] for p in pts]}"
+            elif w.get("chart") == "table":
+                assert card.locator(".rk-chart-table tbody tr").count() == len(pts), f"{label}: table rows"
+            elif w.get("chart") == "stacked_bar":
+                assert card.locator(".rk-slegend li").count() == len(w.get("series") or []), f"{label}: series legend"
+                assert card.locator(".rk-sr table tbody tr").count() == len(pts), f"{label}: bars"
+            elif w.get("chart") == "funnel":
+                assert card.locator(".rk-funnel li").count() == len(pts), f"{label}: funnel rows"
+            elif w.get("chart") == "heatmap":
+                filled = card.locator("table.rk-heat td i").evaluate_all("els => els.filter(e => Number(getComputedStyle(e).opacity) > 0).length")
+                assert filled == len(pts), f"{label}: {filled} filled cells, API {len(pts)}"
+            else:
+                assert card.locator(".rk-legend li").count() == len([p for p in pts if p["value"] > 0]), f"{label}: legend entries"
+        elif w["type"] == "list":
+            card = dash_card(page, label)
+            assert card.locator(".rk-card-sub").first.inner_text() == f"{w['total']} data", f"{label}: list total"
+
+
+def test_dashboard_outlet_filter(page, ctx):
+    """Acceptance of #377: changing the outlet filter updates every widget of the dashboard."""
+    name = "sales_overview"
+    if "outlet" not in (ctx.meta["dashboards"][name].get("filters") or []):
+        raise AssertionError("the catalogue's sales_overview lists filters: [date_range, outlet]")
+    http = Http(ctx.base).login(*ctx.owner)
+    q = f"from={DEMO_RANGE[0]}&to={DEMO_RANGE[1]}"
+    st, every = http.call("GET", f"/api/v1/dashboards/{name}?{q}")
+    st2, one = http.call("GET", f"/api/v1/dashboards/{name}?{q}&outlet=OUT-02")
+    assert st == 200 and st2 == 200, f"{st} {every} / {st2} {one}"
+    rng = f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}"
+    seen = watch_requests(page)
+    open_route(page, ctx, f"#/d/{name}?dari={DEMO_RANGE[0]}&sampai={DEMO_RANGE[1]}")
+    dash_loaded(page, "", rng)
+    assert page.locator(".ap-dash-rangetag").inner_text() == "1 Agu – 31 Okt 2026", "the range replaces the period switch"
+    check_dash_matches_api(page, ctx, every)
+    sel = page.get_by_label("Outlet", exact=True)
+    page.wait_for_function("() => document.querySelectorAll('#ap-dash-outlet option').length >= 3", timeout=10000)
+    opts = sel.locator("option").all_inner_texts()
+    assert opts[:3] == ["Semua outlet", "Kopi Senja · Kemang", "Kopi Senja · Bintaro"], opts
+    with page.expect_response(lambda r: f"/api/v1/dashboards/{name}" in r.url and "outlet=OUT-02" in r.url) as resp:
+        sel.select_option("OUT-02")
+    assert resp.value.status == 200, resp.value.status
+    dash_loaded(page, "OUT-02", rng)
+    assert "outlet=OUT-02" in page.evaluate("location.hash"), "the outlet is kept in the route"
+    # every widget moved, and the page shows the OUT-02 numbers
+    for a, o in zip(every["widgets"], one["widgets"]):
+        before = (a.get("value"), len(a.get("data") or []), a.get("total"))
+        after = (o.get("value"), len(o.get("data") or []), o.get("total"))
+        assert before != after, f"{o['name']} did not change with the outlet"
+        assert "outlet" not in (o.get("ignores") or []), f"{o['name']} ignores the outlet"
+    check_dash_matches_api(page, ctx, one)
+    assert any("outlet=OUT-02" in u and f"from={DEMO_RANGE[0]}" in u for _, u in seen), "the request carries both filters"
+    # drill-down: a bar of Pelanggan teratas opens the list of the records it counted
+    top = next(w for w in one["widgets"] if w["name"] == "top_customers")
+    pt = top["data"][0]
+    bar = dash_card(page, L(top["label"])).locator("svg [role=button]").first
+    assert bar.get_attribute("aria-label").endswith(", buka daftar")
+    bar.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=5000)
+    page.locator(".ap-routefilter").wait_for(timeout=10000)
+    assert "dihitung di Pelanggan teratas: " + pt["label"] + ", outlet Kopi Senja · Bintaro" in page.locator(".ap-routefilter").inner_text()
+    page.wait_for_function("(n) => { const e = document.querySelector('.ap-headcount'); return e && e.textContent.trim() === n + ' data'; }", arg=pt["count"], timeout=10000)
+    page.go_back()
+    dash_loaded(page, "OUT-02", rng)
+    # a number card opens what it counted (not the whole list)
+    drafts = next(w for w in one["widgets"] if w["name"] == "receivable")
+    dash_card(page, L(drafts["label"])).click()
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=5000)
+    page.wait_for_function("(n) => { const e = document.querySelector('.ap-headcount'); return e && e.textContent.trim() === n + ' data'; }", arg=drafts["count"], timeout=10000)
+    page.go_back()
+    dash_loaded(page, "OUT-02", rng)
+    # back to every outlet
+    sel.select_option("")
+    dash_loaded(page, "", rng)
+    check_dash_matches_api(page, ctx, every)
+
+
+def test_dashboard_date_range(page, ctx):
+    """The date range form: a reversed range is refused before asking, a valid one replaces the period, Hapus rentang
+    brings the period back."""
+    name = "sales_overview"
+    open_route(page, ctx, f"#/d/{name}")
+    page.locator(".rk-numcard").first.wait_for(timeout=10000)
+    page.get_by_label("Dari", exact=True).fill("2026-10-28")
+    page.get_by_label("Sampai", exact=True).fill("2026-10-01")
+    page.get_by_role("button", name="Terapkan", exact=True).click()
+    assert page.locator(".ap-dash-range .rk-field-hint").inner_text() == "Tanggal Dari harus sebelum atau sama dengan Sampai."
+    page.get_by_label("Dari", exact=True).fill("2026-10-01")
+    page.get_by_label("Sampai", exact=True).fill("2026-10-28")
+    with page.expect_response(lambda r: "/api/v1/dashboards/" in r.url and "from=2026-10-01" in r.url and "to=2026-10-28" in r.url) as resp:
+        page.get_by_role("button", name="Terapkan", exact=True).click()
+    assert resp.value.status == 200
+    dash_loaded(page, "", "2026-10-01..2026-10-28")
+    _, body = Http(ctx.base).login(*ctx.owner).call("GET", f"/api/v1/dashboards/{name}?from=2026-10-01&to=2026-10-28")
+    check_dash_matches_api(page, ctx, body)
+    assert page.locator(".rk-seg").count() == 0, "the period switch gives way to the range"
+    page.get_by_role("button", name="Hapus rentang", exact=True).click()
+    dash_loaded(page, "", "")
+    assert page.locator(".rk-seg").count() == 1 and "dari=" not in page.evaluate("location.hash")
+
+
+def test_dashboard_chart_types(page, ctx):
+    """pie, area, stacked_bar, heatmap, percent_bar and table render from the kernel's answer; their bars, slices and rows
+    open the list filtered to them, a heatmap cell does not."""
+    name = CHART_DASHBOARD_NAME
+    http = Http(ctx.base).login(*ctx.owner)
+    st, body = http.call("GET", f"/api/v1/dashboards/{name}?from={DEMO_RANGE[0]}&to={DEMO_RANGE[1]}")
+    assert st == 200, body
+    open_route(page, ctx, f"#/d/{name}?dari={DEMO_RANGE[0]}&sampai={DEMO_RANGE[1]}")
+    dash_loaded(page, "", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    check_dash_matches_api(page, ctx, body)
+    w = {x["name"]: x for x in body["widgets"]}
+    card = lambda n: dash_card(page, L(w[n]["label"]))
+    assert card("per_pelanggan").locator(".rk-pie").count() == 1
+    assert card("per_minggu").locator("svg path").count() >= 2
+    assert card("tumpuk").locator(".rk-slegend li").count() == len(w["tumpuk"]["series"])
+    assert card("porsi").locator(".rk-pbar-seg").count() == len(w["porsi"]["data"])
+    assert card("jam").locator("table.rk-heat tbody tr").count() == 7
+    assert card("jam").locator("[role=button]").count() == 0, "a heatmap cell opens nothing"
+    # a stacked segment opens the part's records
+    card("tumpuk").locator("rect[role=button]").first.click()
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=5000)
+    first = next(q for p in w["tumpuk"]["data"] for q in p["parts"] if q["value"] > 0)
+    page.wait_for_function("(n) => { const e = document.querySelector('.ap-headcount'); return e && e.textContent.trim() === n + ' data'; }", arg=first["count"], timeout=10000)
+    page.go_back()
+    dash_loaded(page, "", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    # a table row and a pie legend entry are buttons that open their group
+    row = w["tabel"]["data"][0]
+    card("tabel").get_by_role("button", name=re.compile("^" + re.escape(row["label"]) + ": ")).click()
+    page.wait_for_function("(n) => { const e = document.querySelector('.ap-headcount'); return e && e.textContent.trim() === n + ' data'; }", arg=row["count"], timeout=10000)
+    page.go_back()
+    dash_loaded(page, "", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    slice_ = w["per_pelanggan"]["data"][0]
+    card("per_pelanggan").locator(".rk-legend-btn").first.click()
+    page.wait_for_function("(n) => { const e = document.querySelector('.ap-headcount'); return e && e.textContent.trim() === n + ' data'; }", arg=slice_["count"], timeout=10000)
+    page.go_back()
+    dash_loaded(page, "", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    # Lihat daftar on the heatmap opens every record it read
+    card("jam").get_by_role("button", name="Lihat daftar " + L(w["jam"]["label"])).click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice' || location.hash.startsWith('#/r/sales_invoice?')", timeout=5000)
+    page.go_back()
+    dash_loaded(page, "", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    # with an outlet, the customer model's widget says it does not follow it
+    page.get_by_label("Outlet", exact=True).select_option("OUT-02")
+    dash_loaded(page, "OUT-02", f"{DEMO_RANGE[0]}..{DEMO_RANGE[1]}")
+    assert card("pelanggan").locator(".rk-numcard-cap").inner_text() == "Tidak mengikuti saringan outlet dan rentang tanggal"
+    check_fits(page, ctx, "dashboard-charts")
 
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -6681,6 +6867,31 @@ fields:
 """
 
 
+CHART_DASHBOARD_NAME = "grafik_penjualan"
+CHART_DASHBOARD = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+name: grafik_penjualan
+label: {id: Grafik penjualan}
+filters: [date_range, outlet]
+widgets:
+  - {name: jumlah, type: number, label: {id: Jumlah faktur}, model: sales_invoice, period: posting_date, span: 6}
+  - {name: pelanggan, type: number, label: {id: Pelanggan}, model: customer, span: 6}
+  - {name: per_pelanggan, type: chart, chart: pie, label: {id: Faktur per pelanggan}, model: sales_invoice, group_by: customer, period: posting_date, span: 6}
+  - {name: per_minggu, type: chart, chart: area, label: {id: Penjualan per minggu}, model: sales_invoice, group_by: posting_date, grain: week, aggregate: sum, field: grand_total, period: posting_date, span: 6}
+  - {name: tumpuk, type: chart, chart: stacked_bar, label: {id: Per bulan dan pelanggan}, model: sales_invoice, group_by: posting_date, grain: month, stack_by: customer, period: posting_date, span: 6}
+  - {name: porsi, type: chart, chart: percent_bar, label: {id: Porsi outlet}, model: sales_invoice, group_by: outlet, period: posting_date, span: 6}
+  - {name: jam, type: chart, chart: heatmap, label: {id: Jam faktur dibuat}, model: sales_invoice, group_by: created_at, span: 6}
+  - {name: tabel, type: chart, chart: table, label: {id: Tabel pelanggan}, model: sales_invoice, group_by: customer, aggregate: sum, field: grand_total, sort: -value, period: posting_date, span: 6}
+"""
+
+
+def enable_chart_dashboard(apps):
+    """A second sales dashboard with every chart type of contract 0122 and both filters. It is not listed in app.rk
+    (unlisted_dashboard is a warning): a listed one adds a sidebar link, and more than 15 links fold the other groups
+    that later scenarios click."""
+    with open(os.path.join(apps, "sales", "dashboards", CHART_DASHBOARD_NAME + ".rk"), "w") as f:
+        f.write(CHART_DASHBOARD)
+
+
 def enable_queue_dashboard(apps):
     """A dashboard in the crm app whose widgets read the kernel's queues (source: approvals, exceptions)."""
     with open(os.path.join(apps, "crm", "dashboards", "antrean_pemilik.rk"), "w") as f:
@@ -7042,6 +7253,7 @@ def main():
         enable_tree_single(APPS)
         enable_calendar_gantt(APPS)
         enable_queue_dashboard(APPS)
+        enable_chart_dashboard(APPS)
         enable_messages(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)

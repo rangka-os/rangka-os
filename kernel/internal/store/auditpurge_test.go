@@ -173,7 +173,7 @@ func TestPurgeAuditFloor(t *testing.T) {
 	if n, err := purgeAuditBatch(ctx, db, "raw", 1, 100); err != nil || n != 1 {
 		t.Fatalf("the statement keeps 30 days even when asked for 1: %d %v", n, err)
 	}
-	for in, want := range map[int]int{-1: 365, 0: 365, 1: 30, 29: 30, 30: 30, 90: 90, 3650: 3650} {
+	for in, want := range map[int]int{-1: 365, 0: 365, 1: 30, 29: 30, 30: 30, 90: 90, 3650: 3650, 36500: 36500, 36501: 36500, 99999999: 36500} {
 		if got := ClampAuditRetention(in); got != want {
 			t.Errorf("ClampAuditRetention(%d) = %d, want %d", in, got, want)
 		}
@@ -420,5 +420,77 @@ func TestPurgeAuditStoppedMidRun(t *testing.T) {
 	}
 	if n := auditCount(t, db, "a", ""); n != 7 {
 		t.Fatalf("%d rows left, want the 7 recent ones", n)
+	}
+}
+
+// A retention far past the schema maximum (an owner typing 99999999 for "keep forever") is clamped to 36500 days: the
+// delete does not overflow the cutoff, and the orgs after it are purged as usual (auditor finding F1).
+func TestPurgeAuditHugeRetention(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	for _, huge := range []int{10_000_000, 3_000_000_000} {
+		db, _ := auditDB(t, 4)
+		addAudit(t, db, "a", 400, 10)
+		addAudit(t, db, "b", 400, 10)
+		rep, err := PurgeAudit(ctx, db, retentionOf(map[string]int{"a": huge}), AuditPurgeOpts{})
+		if err != nil || len(rep.Failed) > 0 {
+			t.Fatalf("retention %d: %+v %v", huge, rep, err)
+		}
+		if a, b := auditCount(t, db, "a", ""), auditCount(t, db, "b", ""); a != 10 || b != 0 {
+			t.Fatalf("retention %d: a keeps %d (want 10), b keeps %d (want 0)", huge, a, b)
+		}
+		if n, err := purgeAuditBatch(ctx, db, "a", huge, 100); err != nil || n != 0 {
+			t.Fatalf("the statement caps the retention itself: %d %v", n, err)
+		}
+	}
+}
+
+// An error in one org's batch (here a trigger refusing its deletes) is recorded for that org and the run goes on with
+// the others; the failing org is tried again by the next run (auditor finding F1).
+func TestPurgeAuditOrgErrorDoesNotStopOthers(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	for _, org := range []string{"a", "b", "c"} {
+		addAudit(t, db, org, 400, 25)
+	}
+	if _, err := db.Exec(context.Background(), `create function rk_test_refuse() returns trigger language plpgsql as $$
+		begin if old.org_id = 'b' then raise exception 'refused for b'; end if; return old; end $$;
+		create trigger rk_test_refuse before delete on rk_audit for each row execute function rk_test_refuse()`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 10})
+	if err != nil {
+		t.Fatalf("one org's error does not fail the run: %v", err)
+	}
+	if len(rep.Failed) != 1 || rep.Failed["b"] == "" || rep.More {
+		t.Fatalf("report %+v, want b failed and the run done", rep)
+	}
+	for org, want := range map[string]int64{"a": 0, "b": 25, "c": 0} {
+		if n := auditCount(t, db, org, ""); n != want {
+			t.Errorf("%s keeps %d rows, want %d", org, n, want)
+		}
+	}
+	if _, err := db.Exec(context.Background(), "drop trigger rk_test_refuse on rk_audit"); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{}); err != nil || rep.Deleted["b"] != 25 || len(rep.Failed) != 0 {
+		t.Fatalf("the next run purges b: %+v %v", rep, err)
+	}
+}
+
+// Orgs take turns within a run: a large backlog in the first org does not hold back a small one after it (auditor
+// finding F4).
+func TestPurgeAuditFairShare(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	addAudit(t, db, "a", 400, 3000)
+	addAudit(t, db, "b", 400, 50)
+	addAudit(t, db, "c", 400, 150)
+	rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 100, MaxBatches: 10})
+	if err != nil || !rep.More || rep.Batches != 10 {
+		t.Fatalf("report %+v %v, want 10 batches and more left", rep, err)
+	}
+	// round 1: a 100, b 50 (done), c 100; round 2: a 100, c 50 (done); then a alone: 5 more batches
+	if rep.Deleted["b"] != 50 || rep.Deleted["c"] != 150 || rep.Deleted["a"] != 700 {
+		t.Fatalf("deleted %v, want b 50 and c 150 in full, a 700", rep.Deleted)
 	}
 }

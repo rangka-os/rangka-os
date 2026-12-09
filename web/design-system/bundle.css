@@ -854,6 +854,34 @@ body { margin: 0; background: var(--surface); color: var(--ink); font: var(--fon
 .rk-funnel .bar i { display: block; height: 100%; border-radius: var(--r-sm); }
 .rk-funnel .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 500; white-space: nowrap; }
 .rk-funnel .v small { display: block; font-size: var(--font-size-sm); line-height: 16px; color: var(--muted); font-weight: 400; }
+/* contract 0122: drill-down marks, the new chart types */
+.rk-pick { cursor: pointer; }
+.rk-chart .rk-pick:focus { outline: none; }
+.rk-chart .rk-pick:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rk-chart circle.rk-pick:focus-visible, .rk-chart rect.rk-pick:focus-visible { outline: none; stroke: var(--focus); stroke-width: 3; }
+.rk-legend .rk-legend-btn, .rk-funnel .rk-funnel-btn { grid-column: 1 / -1; display: grid; gap: inherit; align-items: center; width: 100%; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rk-legend .rk-legend-btn { grid-template-columns: 12px minmax(0, 1fr) auto 40px; gap: 8px; }
+.rk-funnel .rk-funnel-btn { grid-template-columns: minmax(80px, 120px) minmax(0, 1fr) minmax(96px, auto); gap: 12px; }
+.rk-legend-btn:hover, .rk-funnel-btn:hover { background: var(--soft); }
+.rk-legend-btn:focus-visible, .rk-funnel-btn:focus-visible, .rk-linkbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.rk-pie .big { display: none; }
+.rk-slegend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--font-size-sm); color: var(--ink-2); }
+.rk-slegend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rk-slegend i { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+.rk-pbar { display: flex; flex-direction: column; gap: 12px; }
+.rk-pbar-track { display: flex; height: 24px; border-radius: var(--r-sm); overflow: hidden; background: var(--soft); }
+.rk-pbar-seg { display: block; height: 100%; min-width: 2px; transition: opacity .1s; }
+.rk-pbar-seg + .rk-pbar-seg { box-shadow: inset 1px 0 0 var(--surface); }
+.rk-chart-tw { width: 100%; }
+.rk-chart-table td, .rk-chart-table th { white-space: nowrap; }
+.rk-linkbtn { border: 0; padding: 0; background: none; color: var(--link); font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: transparent; }
+.rk-linkbtn:hover { text-decoration-color: currentColor; }
+.rk-heat-wrap { width: 100%; overflow-x: auto; }
+.rk-heat { width: 100%; min-width: 300px; border-collapse: separate; border-spacing: 2px; table-layout: fixed; font-size: 11px; color: var(--muted); }
+.rk-heat th { font-weight: 400; padding: 0; text-align: center; line-height: 16px; }
+.rk-heat thead th:first-child, .rk-heat tbody th { width: 32px; text-align: left; }
+.rk-heat td { position: relative; height: 18px; padding: 0; border-radius: 2px; background: var(--soft); }
+.rk-heat td i { position: absolute; inset: 0; border-radius: 2px; background: var(--chart-1); }
 .rk-list-table th:first-child, .rk-list-table td:first-child { padding-left: 16px; }
 .rk-list-table th:last-child, .rk-list-table td:last-child { padding-right: 16px; }
 .rk-list-table tbody tr:last-child td { border-bottom: 0; }

@@ -173,8 +173,13 @@ export declare function filterCel(spec: FilterSpec, fields: FilterField[]): stri
 export declare function SettingsLayout(props: { nav: { label: string; items: { id: string; label: string; icon: IconName }[] }[]; current?: string; onNavigate?: (id: string) => void; navTitle?: string; title?: string; description?: string; children?: Node }): React.ReactElement;
 export declare function SettingsSection(props: { title: string; description?: string; extra?: Node; children?: Node }): React.ReactElement;
 export declare function SettingsRow(props: { label: string; description?: string; children?: Node }): React.ReactElement;
-export interface ChartDatum { label: string; value: number; color?: string; count?: number }
-export interface ChartProps { type?: 'bar' | 'line' | 'donut' | 'funnel'; data: ChartDatum[]; rupiah?: boolean; percent?: boolean; height?: number; color?: string; label?: string; totalLabel?: string; emptyText?: string }
+export interface ChartPart { key: string; value: number; count?: number; drill?: string }
+export interface ChartSeries { key: string; label: string; color?: string }
+/** A point of a chart. stacked_bar points carry parts (in series order); heatmap points carry day (0 = Senin) and hour. */
+export interface ChartDatum { label: string; value: number; color?: string; count?: number; key?: string; drill?: string; parts?: ChartPart[]; day?: number; hour?: number }
+/** Chart types of contract 0122: pie, area, stacked_bar (with series), heatmap, percent_bar, table. With onPick, every bar, slice,
+ *  segment, point and row is a button that calls it with its datum (and the stack part of a stacked bar). */
+export interface ChartProps { type?: 'bar' | 'line' | 'donut' | 'funnel' | 'pie' | 'area' | 'stacked_bar' | 'heatmap' | 'percent_bar' | 'table'; data: ChartDatum[]; series?: ChartSeries[]; rupiah?: boolean; percent?: boolean; height?: number; color?: string; label?: string; totalLabel?: string; emptyText?: string; onPick?: (datum: ChartDatum, part: ChartPart | null) => void }
 export declare function Chart(props: ChartProps): React.ReactElement;
 export declare function ChartCard(props: ChartProps & { title: string; subtitle?: string; extra?: Node; loading?: boolean; span?: number; onMenu?: () => void }): React.ReactElement;
 export declare function NumberCard(props: { label: string; value: number; rupiah?: boolean; percent?: boolean; compact?: boolean; delta?: string | null; trend?: 'up' | 'down' | 'flat'; goodWhen?: 'up' | 'down'; caption?: string; spark?: number[]; icon?: IconName; loading?: boolean; span?: number; onClick?: () => void }): React.ReactElement;

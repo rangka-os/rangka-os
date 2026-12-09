@@ -323,7 +323,14 @@
     },
     ChartCard: function () {
       return h("div", { className: "gx-wide" }, h(R.DashGrid, null, h(R.ChartCard, { span: 6, title: "Penjualan per kanal", subtitle: "Oktober 2026", type: "donut", data: CHANNELS, rupiah: true, totalLabel: "Total" }),
-        h(R.ChartCard, { span: 6, title: "Corong lead", subtitle: "30 hari", type: "funnel", data: FUNNEL })));
+        h(R.ChartCard, { span: 6, title: "Corong lead", subtitle: "30 hari", type: "funnel", data: FUNNEL }),
+        h(R.ChartCard, { span: 6, title: "Metode bayar", type: "pie", data: CHANNELS, rupiah: true }),
+        h(R.ChartCard, { span: 6, title: "Tren penjualan", type: "area", data: SALES, rupiah: true }),
+        h(R.ChartCard, { span: 6, title: "Penjualan per bulan dan kanal", type: "stacked_bar", rupiah: true, series: [{ key: "toko", label: "Toko" }, { key: "online", label: "Online" }],
+          data: SALES.map(function (d) { return { label: d.label, value: d.value, parts: [{ key: "toko", value: Math.round(d.value * .6) }, { key: "online", value: d.value - Math.round(d.value * .6) }] }; }) }),
+        h(R.ChartCard, { span: 6, title: "Porsi kanal", type: "percent_bar", data: CHANNELS, rupiah: true }),
+        h(R.ChartCard, { span: 6, title: "Jam ramai", type: "heatmap", data: [{ day: 0, hour: 8, value: 4 }, { day: 0, hour: 12, value: 11 }, { day: 4, hour: 18, value: 15 }, { day: 5, hour: 10, value: 9 }, { day: 6, hour: 11, value: 6 }] }),
+        h(R.ChartCard, { span: 6, title: "Per kanal", type: "table", data: CHANNELS, rupiah: true })));
     },
     ListCard: function () {
       return h("div", { className: "gx-wide" }, h(R.ListCard, { title: "Faktur jatuh tempo", subtitle: "3 faktur", columns: [{ key: "id", label: "Nomor", render: function (v) { return h("span", { className: "rk-doc-no" }, v); } }, { key: "customer", label: "Pelanggan" }, { key: "total", label: "Total", rupiah: true }], rows: INVOICES.slice(1, 4) }));

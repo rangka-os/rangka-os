@@ -577,3 +577,72 @@ test("ChatDrawer: Zafdoz thinks before the first word, follows the running step,
   const failed = render(R.ChatDrawer({ open: true, turns: [{ role: "user", text: "x" }, { role: "assistant", text: "", error: "Zafdoz tidak bisa dihubungi." }] }));
   assert.ok(nodes(failed, (n) => n.type === "svg" && hasClass(n, "rk-mascot")).some((n) => n.props["data-state"] === "gagal"), "a failed turn shows gagal");
 });
+
+// Contract 0122: the new chart types and drill-down picks.
+test("Chart draws pie, area, stacked_bar, heatmap, percent_bar and table", () => {
+  const data = [{ label: "Tunai", value: 30, count: 3 }, { label: "QRIS", value: 10, count: 1 }];
+  const pie = render(R.Chart({ type: "pie", data }));
+  assert.ok(pie.props.className.includes("rk-pie"));
+  assert.strictEqual(nodes(pie, (n) => n.type === "text" && n.props.className === "big").length, 0, "a pie has no centre total");
+  assert.ok(texts(pie).includes("75%"), "the legend shows each share");
+  const area = render(R.Chart({ type: "area", data }));
+  assert.ok(nodes(area, (n) => n.type === "path" && n.props.opacity === 0.28).length === 1, "an area is filled");
+  const pb = render(R.Chart({ type: "percent_bar", data, label: "Metode" }));
+  const segs = nodes(pb, (n) => n.props.className && String(n.props.className).startsWith("rk-pbar-seg"));
+  assert.deepStrictEqual(segs.map((s) => s.props.style.width), ["75%", "25%"]);
+  assert.ok(nodes(pb, (n) => n.props.role === "img")[0].props["aria-label"].includes("Tunai 75%"));
+  const tb = render(R.Chart({ type: "table", data }));
+  assert.strictEqual(nodes(tb, (n) => n.type === "tr").length, 3);
+  assert.ok(texts(tb).includes("Porsi") && texts(tb).includes("25%"));
+  const heat = render(R.Chart({ type: "heatmap", data: [{ day: 4, hour: 18, value: 6, count: 6 }, { day: 0, hour: 8, value: 2, count: 2 }] }));
+  const rows = nodes(heat, (n) => n.type === "tr");
+  assert.strictEqual(rows.length, 8, "a header row and seven days");
+  assert.strictEqual(nodes(rows[1], (n) => n.type === "td").length, 24);
+  const friday = nodes(heat, (n) => n.type === "td" && n.props.title === "Jumat 18.00: 6 (6 data)");
+  assert.strictEqual(friday.length, 1);
+  assert.strictEqual(nodes(friday[0], (n) => n.type === "i")[0].props.style.opacity, 1, "the busiest cell is full");
+  const series = [{ key: "a", label: "A" }, { key: "", label: "Lainnya" }];
+  const st = render(R.Chart({ type: "stacked_bar", series, data: [{ label: "Okt", value: 5, parts: [{ key: "a", value: 3 }, { key: "", value: 2 }] }] }));
+  const rects = nodes(st, (n) => n.type === "rect" && n.props.fill && n.props.fill !== "transparent");
+  assert.strictEqual(rects.length, 2);
+  assert.strictEqual(rects[1].props.fill, "var(--line-strong)", "Lainnya is neutral");
+  assert.ok(texts(st).includes("Lainnya"), "the series legend names each part");
+});
+
+test("onPick turns bars, segments, legend entries and rows into buttons", () => {
+  const picked = [];
+  const onPick = (d, part) => picked.push([d.label, part && part.key]);
+  const data = [{ label: "Kemang", value: 1200, count: 2 }];
+  const bar = render(R.Chart({ type: "bar", data, onPick }));
+  const btn = nodes(bar, (n) => n.props.role === "button")[0];
+  assert.strictEqual(btn.props["aria-label"], "Kemang: 1.200, buka daftar");
+  assert.strictEqual(btn.props.tabIndex, 0);
+  btn.props.onClick();
+  let prevented = false;
+  btn.props.onKeyDown({ key: "Enter", preventDefault: () => { prevented = true; } });
+  btn.props.onKeyDown({ key: "Tab", preventDefault: () => {} });
+  assert.ok(prevented);
+  assert.deepStrictEqual(picked, [["Kemang", null], ["Kemang", null]]);
+  picked.length = 0;
+  const st = render(R.Chart({ type: "stacked_bar", onPick, series: [{ key: "qris", label: "QRIS" }], data: [{ label: "Okt", value: 4, parts: [{ key: "qris", value: 4 }] }] }));
+  const seg = nodes(st, (n) => n.props.role === "button")[0];
+  assert.strictEqual(seg.props["aria-label"], "Okt · QRIS: 4, buka daftar");
+  seg.props.onClick();
+  assert.deepStrictEqual(picked, [["Okt", "qris"]]);
+  for (const type of ["pie", "donut", "percent_bar"]) {
+    picked.length = 0;
+    const el = render(R.Chart({ type, data, onPick }));
+    const lb = nodes(el, (n) => n.type === "button" && n.props.className === "rk-legend-btn");
+    assert.strictEqual(lb.length, 1, type + " legend entry is a button");
+    lb[0].props.onClick();
+    assert.deepStrictEqual(picked, [["Kemang", null]], type);
+  }
+  const tb = render(R.Chart({ type: "table", data, onPick }));
+  assert.strictEqual(nodes(tb, (n) => n.type === "button" && n.props.className === "rk-linkbtn").length, 1);
+  const fn = render(R.Chart({ type: "funnel", data, onPick }));
+  assert.strictEqual(nodes(fn, (n) => n.type === "button" && n.props.className === "rk-funnel-btn").length, 1);
+  const line = render(R.Chart({ type: "line", data: data.concat([{ label: "Bintaro", value: 5 }]), onPick }));
+  assert.strictEqual(nodes(line, (n) => n.type === "circle" && n.props.role === "button").length, 2, "each point of a line is focusable");
+  // without onPick nothing is a button
+  assert.strictEqual(nodes(render(R.Chart({ type: "bar", data })), (n) => n.props.role === "button").length, 0);
+});

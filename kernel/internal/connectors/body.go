@@ -122,6 +122,20 @@ func (r *Rendered) bodySum() ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
+// bodyBytes is the exact bytes sent; a streamed body is read for it ({request.body}, which signs at most maxSignBody).
+func (r *Rendered) bodyBytes() ([]byte, error) {
+	if r.stream == nil {
+		return r.BodyBytes, nil
+	}
+	rc := r.OpenBody()
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRequestFile, err)
+	}
+	return b, nil
+}
+
 // bodyDigest is base64(SHA-256) of the bytes sent ({request.digest}).
 func (r *Rendered) bodyDigest() (string, error) {
 	sum, err := r.bodySum()

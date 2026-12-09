@@ -172,23 +172,11 @@ func uuid4() string {
 // signNow is the clock of outgoing signatures (tests pin it).
 var signNow = func() time.Time { return time.Now() }
 
-// signNamesDigest says whether a line or a sign header uses {request.digest}.
-func signNamesDigest(s *signSpec) bool {
-	for _, l := range s.lines {
-		if strings.Contains(l, "{request.digest}") {
-			return true
-		}
-	}
-	for _, h := range s.headers {
-		if strings.Contains(h, "{request.digest}") {
-			return true
-		}
-	}
-	return false
-}
-
 // signValues resolves the placeholders of one outgoing call. The returned error pointer holds the first auth failure
-// (an unset field is ErrNeedsAuth, a field in s.never is ErrKeySent); fillLine reports any other missing value.
+// (an unset field is ErrNeedsAuth, a field in s.never is ErrKeySent) or a streamed file that could not be read for the
+// body hash (ErrRequestFile); fillLine reports any other missing value. The body hashes cover the exact bytes sent,
+// whatever the encoding (contract 0083 §8): they are computed only when a template names them, so a streamed body
+// with file parts is read for them only then.
 func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth func(field string) (string, bool, error), set map[string]any) (func(scope, name string) (string, bool), *error) {
 	ts := now.UTC().Format("2006-01-02T15:04:05Z")
 	compact := now.UTC().Format("20060102150405")
@@ -196,7 +184,6 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		ts = now.In(off).Format("2006-01-02T15:04:05") + s.tsOffset
 		compact = now.In(off).Format("20060102150405")
 	}
-	sum := sha256.Sum256(out.BodyBytes)
 	// the request target as the HTTP client writes it (URL.RequestURI): the path, then ? and the raw query when the
 	// URL has one, so the signed query is byte for byte the one sent (contract 0085 §1)
 	targetQuery := target
@@ -208,8 +195,6 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		"timestamp":    ts,
 		"method":       out.Method,
 		"target":       target,
-		"digest":       digest(out.BodyBytes),
-		"digest_hex":   hex.EncodeToString(sum[:]),
 		"date_rfc7231": now.UTC().Format(http.TimeFormat),
 		"target_query": targetQuery,
 		"http_version": "HTTP/1.1",
@@ -219,12 +204,36 @@ func signValues(s *signSpec, out *Rendered, target string, now time.Time, auth f
 		"timestamp_compact": compact,
 	}
 	authErr := new(error)
+	var bodySum []byte
 	val := func(scope, name string) (string, bool) {
 		switch scope {
 		case "request":
-			if name == "body" {
+			switch name {
+			case "body":
 				// copied only when a line names it, after signRequest's size check (contract 0087 §3)
-				return string(out.BodyBytes), true
+				b, err := out.bodyBytes()
+				if err != nil {
+					if *authErr == nil {
+						*authErr = err
+					}
+					return "", false
+				}
+				return string(b), true
+			case "digest", "digest_hex":
+				if bodySum == nil {
+					sum, err := out.bodySum()
+					if err != nil {
+						if *authErr == nil {
+							*authErr = err
+						}
+						return "", false
+					}
+					bodySum = sum
+				}
+				if name == "digest" {
+					return base64.StdEncoding.EncodeToString(bodySum), true
+				}
+				return hex.EncodeToString(bodySum), true
 			}
 			v, ok := reqVals[name]
 			return v, ok
@@ -322,10 +331,10 @@ func signRequest(s *signSpec, out *Rendered, target string, auth func(field stri
 			return errors.New("{request.body} goes in auth.sign.lines only, it is never sent")
 		}
 	}
-	if len(out.BodyBytes) > maxSignBody {
+	if n := out.BodyLength(); n > maxSignBody {
 		for _, l := range s.lines {
 			if strings.Contains(l, bodyPlaceholder) {
-				return fmt.Errorf("%w: the body is %d bytes, {request.body} signs at most %d", ErrSignBodyTooLarge, len(out.BodyBytes), maxSignBody)
+				return fmt.Errorf("%w: the body is %d bytes, {request.body} signs at most %d", ErrSignBodyTooLarge, n, maxSignBody)
 			}
 		}
 	}

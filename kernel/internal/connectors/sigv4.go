@@ -68,8 +68,10 @@ func signSigV4(s *signSpec, out *Rendered, auth func(field string) (string, bool
 	}
 	amzDate := now.Format("20060102T150405Z")
 	day := amzDate[:8]
-	sum := sha256.Sum256(out.BodyBytes)
-	payload := hex.EncodeToString(sum[:])
+	payload, err := out.bodyDigestHex() // the bytes sent, a streamed body too (contract 0083 §8)
+	if err != nil {
+		return err
+	}
 	setHeader(out.Headers, "X-Amz-Date", amzDate)
 	if s.sessionToken != "" {
 		tok, ok, err := auth(s.sessionToken)

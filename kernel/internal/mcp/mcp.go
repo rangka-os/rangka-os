@@ -311,12 +311,13 @@ func tools() []any {
 	return []any{
 		map[string]any{"name": "rangka_meta", "title": "Installation metadata", "description": "Apps, models (fields, rules, views), dashboards, theme and layout of this installation (GET /api/v1/meta).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_get_file", "title": "Read a .rk file", "description": "Raw .rk text and parsed JSON of a metadata file by change-set path, e.g. apps/crm/models/deal.rk, system.rk, themes/kopi_senja.rk.", "inputSchema": obj(map[string]any{"path": strp("change-set path")}, "path"), "annotations": ro},
-		map[string]any{"name": "rangka_query", "title": "Query records", "description": "List records of a model with an optional CEL filter (stage != 'won'), sort (-field) and limit. view applies a saved view (an id from rangka_views): its filter and-ed with filter, its sort and page size when none is given; evaluated as the caller (contract 0102).", "inputSchema": obj(map[string]any{
+		map[string]any{"name": "rangka_query", "title": "Query records", "description": "List records of a model with an optional CEL filter (stage != 'won'), sort (-field) and limit. view applies a saved view (an id from rangka_views): its filter and-ed with filter, its sort and page size when none is given; evaluated as the caller (contract 0102). On a tree model (contract 0112) descendants_of or ancestors_of keeps the records strictly below or above one record; filters can also call descendant_of(link, 'NAME') and ancestor_of(link, 'NAME'). A single (settings) model has one record named after the model: read it with rangka_get_record.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
-			"view": strp("saved view id (vw_…)")}, "model"), "annotations": ro},
+			"view": strp("saved view id (vw_…)"), "descendants_of": strp("tree models: a record name; keeps the records below it"),
+			"ancestors_of": strp("tree models: a record name; keeps the records above it")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_views", "title": "Saved views", "description": "The saved views of a model the caller sees (contract 0102): their own and the team's, each with filter, filter_rows, columns, sort, group_by, view_type, usable and problems, plus the caller's default view. Apply one with rangka_query view.",
 			"inputSchema": obj(map[string]any{"model": strp("model name")}, "model"), "annotations": ro},
-		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows.", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
+		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows. A single (settings) model's record is named after the model (contract 0112).", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_record_versions", "title": "Record history", "description": "Who changed a record, when, through what, and each field's old and new value, newest first (contract 0101). Fields hidden from the caller are left out. Page with before = the next of the previous answer.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_links", "title": "What links to a record", "description": "Per linking model and field, how many records the caller can see link this record, with each field's on_delete and a CEL filter for rangka_query (contract 0106). Models the caller cannot read and fields hidden from them are left out.", "inputSchema": obj(map[string]any{
@@ -425,7 +426,8 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if limit == 0 {
 			limit = 50
 		}
-		opts := engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit}
+		opts := engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit,
+			DescendantsOf: sarg(args, "descendants_of"), AncestorsOf: sarg(args, "ancestors_of")}
 		var view *engine.ViewOut
 		if id := sarg(args, "view"); id != "" {
 			var err error
@@ -445,6 +447,10 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_views":
 		return e.ListViews(ctx, c.Actor, sarg(args, "model"))
 	case "rangka_get_record":
+		if model := sarg(args, "model"); e.IsSingle(model) && sarg(args, "name") == model { // contract 0112 §5: defaults before the first save
+			rec, _, err := e.Single(ctx, c.Actor, model)
+			return rec, err
+		}
 		return e.Get(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
 	case "rangka_record_versions":
 		before, err := versionCursor(sarg(args, "before"))

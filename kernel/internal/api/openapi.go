@@ -60,11 +60,24 @@ func BuildOpenAPI(e *engine.Engine, a engine.Actor, scopeOK func(action, model s
 			schemas[m.Name+"Input"] = modelSchema(e, a, reg, m, true)
 		}
 		coll, one := map[string]any{}, map[string]any{}
-		if read {
-			coll["get"] = op(m, "list", "List "+m.Name+" records", tag, []any{
-				query("limit", "integer"), query("offset", "integer"), query("q", "string"), query("filter", "string"), query("sort", "string")},
+		switch {
+		case read && m.Single: // contract 0112 §5: the one record, its defaults before the first save
+			coll["get"] = op(m, "get_single", "Get the "+m.Name+" settings record (with _unsaved: true and its defaults before the first save)", tag, nil,
+				nil, resp("200", "The record", ref(m.Name), errs("401", "403")))
+		case read:
+			params := []any{query("limit", "integer"), query("offset", "integer"), query("q", "string"), query("filter", "string"), query("sort", "string")}
+			if m.Tree != nil { // contract 0112 §4
+				params = append(params, query("descendants_of", "string"), query("ancestors_of", "string"))
+			}
+			coll["get"] = op(m, "list", "List "+m.Name+" records", tag, params,
 				nil, resp("200", "A page of records", obj(map[string]any{"data": arr(ref(m.Name)), "total": typ("integer")}, nil), errs("401", "403")))
+		}
+		if read {
 			one["get"] = op(m, "get", "Get one "+m.Name+" record", tag, []any{nameParam}, nil, resp("200", "The record", ref(m.Name), errs("401", "403", "404")))
+		}
+		if write && m.Single && (can["create"] || can["write"]) {
+			coll["put"] = op(m, "put_single", "Save the "+m.Name+" settings record (created on the first save)", tag, nil, ref(m.Name+"Input"),
+				resp("200", "The record (201 on the first save)", ref(m.Name), errs("401", "403", "422")))
 		}
 		if write && can["create"] {
 			coll["post"] = op(m, "create", "Create a "+m.Name+" record", tag, nil, ref(m.Name+"Input"), resp("201", "The new record", ref(m.Name), errs("401", "403", "422")))

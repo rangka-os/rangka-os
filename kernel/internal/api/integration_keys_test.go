@@ -16,6 +16,7 @@ func TestKeyRoute(t *testing.T) {
 		{"GET", "/api/v1/openapi.json", "", "", true},
 		{"GET", "/api/v1/r/customer", "read", "customer", true},
 		{"POST", "/api/v1/r/customer", "write", "customer", true},
+		{"PUT", "/api/v1/r/pengaturan", "write", "pengaturan", true}, // a single model's save (contract 0112 §5)
 		{"GET", "/api/v1/r/customer/CUST-0001", "read", "customer", true},
 		{"PATCH", "/api/v1/r/customer/CUST-0001", "write", "customer", true},
 		{"DELETE", "/api/v1/r/customer/CUST-0001", "write", "customer", true},

@@ -61,11 +61,11 @@ func keyRoute(r *http.Request) (action, model string, ok bool) {
 	}
 	model = seg[1]
 	switch len(seg) {
-	case 2: // list, create
+	case 2: // list, create; a single model's read and save (contract 0112 §5)
 		switch {
 		case read:
 			return "read", model, true
-		case r.Method == http.MethodPost:
+		case r.Method == http.MethodPost || r.Method == http.MethodPut:
 			return "write", model, true
 		}
 	case 3: // one record, or submit many

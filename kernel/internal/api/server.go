@@ -284,6 +284,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/views/{model}/defaults/{role}", a(s.putViewDefault))
 	mux.HandleFunc("DELETE /api/v1/views/{model}/defaults/{role}", a(s.deleteViewDefault))
 	mux.HandleFunc("POST /api/v1/r/{model}", a(s.idempotent(s.createRecord)))
+	mux.HandleFunc("PUT /api/v1/r/{model}", a(s.idempotent(s.putSingle))) // contract 0112 §5: save a single model's record
 	mux.HandleFunc("POST /api/v1/compute/{model}", a(s.computeRecord))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}", a(s.getRecord))
 	mux.HandleFunc("PATCH /api/v1/r/{model}/{name}", a(s.patchRecord))

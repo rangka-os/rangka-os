@@ -8,6 +8,10 @@ import (
 )
 
 func (s *Server) listRecords(w http.ResponseWriter, r *http.Request, c *caller) {
+	if s.Engine.IsSingle(r.PathValue("model")) { // contract 0112 §5: a single model answers its one record
+		s.getSingle(w, r, c)
+		return
+	}
 	opts, _, ok := s.withView(w, r, c, listOptsOf(r), true)
 	if !ok {
 		return
@@ -33,11 +37,16 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
-	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to")}, false)
+	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"),
+		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of")}, false)
 	if !ok {
 		return
 	}
-	res, err := s.Engine.Aggregate(r.Context(), c.actor, r.PathValue("model"), opts, q.Get("group"), fns)
+	aggregate := s.Engine.Aggregate
+	if q.Get("rollup") == "1" || q.Get("rollup") == "true" { // contract 0112 §4: totals rolled up a tree
+		aggregate = s.Engine.AggregateTree
+	}
+	res, err := aggregate(r.Context(), c.actor, r.PathValue("model"), opts, q.Get("group"), fns)
 	if err != nil {
 		fail(w, err)
 		return
@@ -50,9 +59,47 @@ func listOptsOf(r *http.Request) engine.ListOpts {
 	q := r.URL.Query()
 	return engine.ListOpts{
 		Filter: q.Get("filter"), Sort: q.Get("sort"), Limit: intParam(r, "limit", 50), Offset: intParam(r, "offset", 0), Q: q.Get("q"),
-		Children:   q.Get("children") == "1" || q.Get("children") == "true",
-		AssignedTo: q.Get("assigned_to"), // contract 0113 §7
+		Children:      q.Get("children") == "1" || q.Get("children") == "true",
+		AssignedTo:    q.Get("assigned_to"), // contract 0113 §7
+		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of"),
 	}
+}
+
+// getSingle answers GET /api/v1/r/{model} of a single (settings) model (contract 0112 §5): its one record, or before
+// the first save the record as a save would start it, with _unsaved: true.
+func (s *Server) getSingle(w http.ResponseWriter, r *http.Request, c *caller) {
+	rec, saved, err := s.Engine.Single(r.Context(), c.actor, r.PathValue("model"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := map[string]any{}
+	for k, v := range rec {
+		out[k] = v
+	}
+	if !saved {
+		out["_unsaved"] = true
+	}
+	writeJSON(w, 200, out)
+}
+
+// putSingle answers PUT /api/v1/r/{model} of a single (settings) model (contract 0112 §5): the first save creates
+// its record (201), later ones update it (200).
+func (s *Server) putSingle(w http.ResponseWriter, r *http.Request, c *caller) {
+	body, ok := readObject(w, r)
+	if !ok {
+		return
+	}
+	res, created, err := s.Engine.PutSingle(r.Context(), c.actor, r.PathValue("model"), body)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, recordOut(res))
 }
 
 func (s *Server) createRecord(w http.ResponseWriter, r *http.Request, c *caller) {

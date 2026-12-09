@@ -8,6 +8,7 @@
  * same code is not taken twice within 2 seconds.
  * RangkaApp.scan.detector() → Promise<{kind: "native"|"zxing", detect(source) → Promise<[{value, format}]>}>.
  * RangkaApp.scan.decodeCanvas(canvas) → Promise<[{value, format}]> (used by the tests with a drawn barcode).
+ * RangkaApp.scan.loadZxing() → Promise<ZXing>: the vendored library, loaded once (fieldtypes.js draws QR codes with it).
  *
  * onCode gets a second argument when the code is a GS1 element string: the parsed AIs (parseGS1), so a line can take
  * its item, lot, expiry and serial from one scan (gs1Line, contract 0070 §10).
@@ -184,6 +185,7 @@
   }
   var detP = null;
   RA.scan = {
+    loadZxing: loadZxing,
     detector: function (o) {
       if (detP && !(o && o.fallback)) return detP;
       var native = !(o && o.fallback) && global.BarcodeDetector && global.BarcodeDetector.getSupportedFormats;

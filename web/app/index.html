@@ -159,6 +159,43 @@
   .ap-grid-empty { color: var(--muted); text-align: center; padding: 12px; }
   .ap-ro-grid { margin-top: 24px; }
   .ap-form-fields { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; }
+  /* contract 0111 field types (fieldtypes.js, fields.js) */
+  .ap-cell-line { display: block; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ap-fhead { padding-top: 8px; }
+  .ap-fhead-t { margin: 0; font: 600 var(--font-size)/var(--line-height) var(--font-sans); color: var(--ink); }
+  .ap-fhead-help { margin: 2px 0 0; color: var(--muted); }
+  .ap-pw { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .ap-pw-note { color: var(--muted); font-size: 12px; }
+  .ap-rt { overflow-wrap: anywhere; min-width: 0; }
+  .ap-rt > :first-child { margin-top: 0; }
+  .ap-rt > :last-child { margin-bottom: 0; }
+  .ap-rt p, .ap-rt ul, .ap-rt ol, .ap-rt blockquote, .ap-rt pre { margin: 0 0 8px; }
+  .ap-rt ul, .ap-rt ol { padding-left: 24px; }
+  .ap-rt blockquote { padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+  .ap-rt pre { overflow-x: auto; padding: 8px; background: var(--soft); border-radius: var(--r-md); }
+  .ap-rt a { color: var(--link); }
+  .ap-rt h2, .ap-rt h3, .ap-rt h4 { margin: 12px 0 4px; font-size: var(--font-size); }
+  .ap-rte-box { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
+  .ap-rte-box:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+  .ap-rte-bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-bottom: 1px solid var(--line); }
+  .ap-rte-btn { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink); cursor: pointer; font: inherit; }
+  .ap-rte-btn:hover { background: var(--hover); }
+  .ap-rte-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .ap-rte-bold { font-weight: 700; }
+  .ap-rte-italic { font-style: italic; font-family: Georgia, serif; }
+  .ap-rte-link { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); }
+  .ap-rte-link .rk-field { flex: 1 1 200px; min-width: 0; }
+  .ap-rte-area { min-height: 96px; padding: 8px 10px; outline: none; color: var(--ink); }
+  .ap-md-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .ap-md textarea { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; }
+  .ap-md-preview { min-height: 120px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--soft); overflow-wrap: anywhere; }
+  .ap-bci-row { display: flex; align-items: flex-end; gap: 8px; }
+  .ap-bci-row > .rk-field { flex: 1; min-width: 0; }
+  .ap-bc { margin: 8px 0 0; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
+  .ap-bc-svg { display: block; width: 280px; max-width: 100%; height: 64px; }
+  .ap-qr-svg { display: block; width: 144px; height: 144px; }
+  .ap-bc-text { font-family: var(--font-mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  @media (max-width: 1279px) and (pointer: coarse) { .ap-rte-btn { min-width: 44px; min-height: 44px; } }
   /* document page (form.js): sections as titled groups divided by line, a two-column grid from 900px, the side panel */
   .ap-docmain { display: flex; flex-direction: column; gap: 16px; padding-right: 24px; }
   .ap-docsec { padding: 16px 0 20px; border-bottom: 1px solid var(--line); min-width: 0; }
@@ -375,6 +412,7 @@
 <script src="list.js"></script>
 <script src="views.js"></script>
 <script src="fields.js"></script>
+<script src="fieldtypes.js"></script>
 <script src="workflow.js"></script>
 <script src="form.js"></script>
 <script src="approvals.js"></script>

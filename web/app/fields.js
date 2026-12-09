@@ -9,11 +9,17 @@
  *   table     Grid: editable rows (link cells are GridLink comboboxes: a debounced GET /api/v1/r/<to>?q=…&limit=20,
  *             arrow keys + Enter to pick, Escape to close), totals from the parent's computed currency fields; under
  *             490px (K-A8) each row is a card with its fields stacked under their labels
+ *   time / email / url / password  typed inputs (contract 0111 §9): the clock picker, the e-mail and URL keyboards (a URL
+ *             without a scheme gets https:// on blur), a password that starts empty ("Kosongkan agar tidak berubah" on a
+ *             saved record); richtext, markdown and barcode are fieldtypes.js's editors; heading is an h3 across the row
  *   else      a text input (npwp keeps digits only)
- * `error` is the server's word (red, aria-invalid); `hint` is the browser's preview of a rule (never blocks a save).
- * Read-only fields render RangkaApp.fieldText as plain text (links open the record).
+ * Inputs carry the browser's attributes for a field's checks (minLength/maxLength, min/max on time: checkAttrs).
+ * `error` is the server's word (red, aria-invalid); `hint` is the browser's preview of a rule or a check (never blocks a save).
+ * Read-only fields render RangkaApp.fieldText (links open the record; e-mail and URL are links, a password "••••••"
+ * with "Disimpan tersembunyi", richtext sanitised again, markdown through RichText, a barcode drawn).
  *
- * Pure helpers (unit-tested in test/fields.test.js): parseNumber, formatNumber, defaultsTouching.
+ * Pure helpers (unit-tested in test/fields.test.js): parseNumber, formatNumber, defaultsTouching, fieldIssues (the
+ * checks of contract 0111 §5 with the kernel's messages), checkMessage, valueMissing, checkAttrs, timeSeconds, plainValue.
  */
 (function (global) {
   "use strict";
@@ -67,6 +73,122 @@
   RA.formatNumber = formatNumber;
   RA.defaultsTouching = defaultsTouching;
 
+  /* ---------------------------------------------------------------- checks on a field (contract 0111 §5) */
+  var TEXT_TYPES = { data: 1, text: 1, phone: 1, npwp: 1, email: 1, url: 1, password: 1, barcode: 1, markdown: 1 };
+  var NUM_BOUND = { int: 1, float: 1, currency: 1, percent: 1, rating: 1, money: 1 };
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  var patternCache = {};
+
+  function labelOf(x) {
+    if (RA.L) return RA.L(x);
+    return x && typeof x === "object" ? x.id || x.en || "" : x == null ? "" : String(x);
+  }
+  function dateText(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+    return m ? parseInt(m[3], 10) + " " + MONTHS[parseInt(m[2], 10) - 1] + " " + m[1] : String(iso);
+  }
+  /** "08:30", "8.30", "08:30:15" → seconds of the day; null when it is no time. */
+  function timeSeconds(s) {
+    var m = /^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$/.exec(String(s == null ? "" : s).trim());
+    if (!m || +m[1] > 23 || +m[2] > 59 || (m[3] && +m[3] > 59)) return null;
+    return +m[1] * 3600 + +m[2] * 60 + (m[3] ? +m[3] : 0);
+  }
+  /** The browser's reading of a field's pattern, as the kernel tests it (the whole value: ^(?:p)$); null when the
+   *  browser cannot compile it (then no hint: the kernel still decides). */
+  function patternRegExp(p) {
+    var k = "\u0000" + p;
+    if (k in patternCache) return patternCache[k];
+    var re = null;
+    try { re = new RegExp("^(?:" + p + ")$", "u"); } catch (e) {
+      try { re = new RegExp("^(?:" + p + ")$"); } catch (e2) { re = null; }
+    }
+    patternCache[k] = re;
+    return re;
+  }
+
+  /** The message of a failed check: the field's own `message`, else the kernel's default (§5) with its label. */
+  function checkMessage(f, code, arg) {
+    var own = f.message ? labelOf(f.message) : "";
+    if (own) return own;
+    var label = labelOf(f.label) || f.name;
+    switch (code) {
+      case "pattern": return label + " tidak sesuai format";
+      case "min_length": return label + " minimal " + arg + " karakter";
+      case "max_length": return label + " maksimal " + arg + " karakter";
+      case "required": return label + " wajib diisi";
+      default: // min, max
+        var b = NUM_BOUND[f.type] ? formatNumber(Number(arg)) : f.type === "date" ? dateText(arg) : String(arg);
+        return label + (code === "min" ? " minimal " : " maksimal ") + b;
+    }
+  }
+
+  /** The checks of contract 0111 §5 a value fails, as the kernel would judge it: [{code, message}] in the order pattern,
+   *  min_length, max_length, min, max. Text types count code points and test the whole value against the pattern; an
+   *  empty text, date or time is not checked; a number always is (empty counts as 0, as the kernel stores it). */
+  function fieldIssues(f, v) {
+    var out = [];
+    if (!f) return out;
+    function add(code, arg) { out.push({ code: code, message: checkMessage(f, code, arg) }); }
+    if (TEXT_TYPES[f.type]) {
+      if (v == null || v === "") return out;
+      var s = String(v);
+      if (f.pattern != null && f.pattern !== "") {
+        var re = patternRegExp(String(f.pattern));
+        if (re && !re.test(s)) add("pattern");
+      }
+      var n = Array.from(s).length;
+      if (f.min_length != null && n < Number(f.min_length)) add("min_length", f.min_length);
+      if (f.max_length != null && n > Number(f.max_length)) add("max_length", f.max_length);
+      return out;
+    }
+    if (NUM_BOUND[f.type]) {
+      var x = v == null || v === "" ? 0 : Number(v);
+      if (!isFinite(x)) return out;
+      if (f.min != null && x < Number(f.min)) add("min", f.min);
+      if (f.max != null && x > Number(f.max)) add("max", f.max);
+      return out;
+    }
+    if (f.type === "date") {
+      if (v == null || v === "") return out;
+      var d = String(v).slice(0, 10);
+      if (f.min != null && d < String(f.min)) add("min", f.min);
+      if (f.max != null && d > String(f.max)) add("max", f.max);
+      return out;
+    }
+    if (f.type === "time") {
+      var t = timeSeconds(v);
+      if (t == null) return out;
+      var lo = f.min != null ? timeSeconds(f.min) : null, hi = f.max != null ? timeSeconds(f.max) : null;
+      if (lo != null && t < lo) add("min", f.min);
+      if (hi != null && t > hi) add("max", f.max);
+    }
+    return out;
+  }
+
+  /** A value `required` (or a true `required_if`) counts as missing: empty, or an empty list. */
+  function valueMissing(v) { return v == null || v === "" || (Array.isArray(v) && !v.length); }
+
+  /** The attributes the browser has for a field's checks: minLength/maxLength on text types, min/max on time. */
+  function checkAttrs(f) {
+    var a = {};
+    if (!f) return a;
+    if (TEXT_TYPES[f.type]) {
+      if (f.min_length != null) a.minLength = Number(f.min_length);
+      if (f.max_length != null) a.maxLength = Number(f.max_length);
+    }
+    if (f.type === "time") {
+      if (f.min != null) a.min = String(f.min);
+      if (f.max != null) a.max = String(f.max);
+    }
+    return a;
+  }
+
+  RA.fieldIssues = fieldIssues;
+  RA.checkMessage = checkMessage;
+  RA.valueMissing = valueMissing;
+  RA.checkAttrs = checkAttrs;
+  RA.timeSeconds = timeSeconds;
+
   /** The columns of a table a form may tuck behind "Tampilkan n kolom valas": the foreign-currency twin of a Rupiah
    *  column (a `money` field named <x>_fx beside a plain `currency` field <x>) and that twin's own Rupiah companion
    *  (money_of). A money field that is the price itself (no Rupiah column of the same name) and a required column are
@@ -85,6 +207,7 @@
    *  unless fxShown. */
   function gridCols(fields, fxCols, fxShown) {
     return (fields || []).filter(function (c) {
+      if (c.type === "heading") return false; // layout only: no value in a row
       if (c.hidden && !(c.required && c["default"] == null)) return false;
       return fxShown || (fxCols || []).indexOf(c) < 0;
     });
@@ -93,6 +216,8 @@
 
   /** A value as plain text (never a React element), for summaries that join strings. */
   function fieldPlain(ctx, f, v) {
+    var pv = plainValue(f, v);
+    if (pv != null) return pv;
     if (f && f.type === "link" && v != null && v !== "") return String(ctx.cache.title(f.to, v) || v);
     if (f && f.type === "select" && v != null && v !== "") {
       var o = (f.options || []).filter(function (x) { return x.value === v; })[0];
@@ -102,6 +227,22 @@
     return typeof t === "string" || typeof t === "number" ? String(t) : String(v);
   }
   RA.fieldPlain = fieldPlain;
+
+  /** The contract 0111 types as plain text on one line (list cells, summaries, grid cells): richtext and markdown
+   *  without their markup, a password as dots, a time as HH:MM; null for every other type. */
+  function plainValue(f, v) {
+    if (!f) return null;
+    if (f.type === "password") return "••••••";
+    if (f.type === "heading") return "";
+    if (v == null || v === "") return f.type in PLAIN_TYPES ? "" : null;
+    if (f.type === "richtext") return RA.htmlText ? RA.htmlText(v) : String(v).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (f.type === "markdown") return RA.markdownPlain ? RA.markdownPlain(v) : String(v);
+    if (f.type === "time") return RA.timeText ? RA.timeText(v) : String(v);
+    if (f.type in PLAIN_TYPES) return String(v);
+    return null;
+  }
+  var PLAIN_TYPES = { richtext: 1, markdown: 1, time: 1, email: 1, url: 1, barcode: 1 };
+  RA.plainValue = plainValue;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -120,8 +261,19 @@
   function fieldText(ctx, f, v) {
     if (!f) return v == null || v === "" ? "—" : String(v);
     if (f.type === "check") return v ? "Ya" : "Tidak";
+    // a password is never read back (contract 0111 §2): the form only says one is kept
+    if (f.type === "password") return h("span", { className: "ap-pw" }, h("span", { "aria-hidden": "true" }, "••••••"), h("small", { className: "ap-pw-note" }, "Disimpan tersembunyi"));
+    if (f.type === "heading") return "";
     if (v == null || v === "") return f.type === "currency" ? API.rupiah(0) : "—";
     switch (f.type) {
+      case "email": return h("a", { href: "mailto:" + String(v), className: "ap-work-link" }, String(v));
+      case "url":
+        var safe = RA.rtHref ? RA.rtHref(v) : "";
+        return safe ? h("a", { href: safe, target: "_blank", rel: "noopener", className: "ap-work-link" }, String(v)) : String(v);
+      case "time": return RA.timeText ? RA.timeText(v) : String(v);
+      case "richtext": return RA.RichTextView ? h(RA.RichTextView, { html: v }) : plainValue(f, v);
+      case "markdown": return R.RichText ? h("div", { className: "ap-md-view" }, h(R.RichText, { text: String(v) })) : String(v);
+      case "barcode": return RA.BarcodeView ? h(RA.BarcodeView, { value: v, symbology: f.symbology }) : String(v);
       case "select":
         var o = (f.options || []).filter(function (x) { return x.value === v; })[0];
         return o ? L(o.label) : String(v);
@@ -302,6 +454,12 @@
           })) : null);
   }
 
+  var GRID_INPUT = { time: { type: "time" }, email: { type: "email", inputMode: "email", autoComplete: "email" }, url: { type: "url", inputMode: "url" },
+    password: { type: "password", autoComplete: "new-password" }, phone: { type: "tel" } };
+  function escHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  /** A richtext value a grid cell can edit as plain text: empty, or one paragraph with no markup inside. */
+  function plainRich(v) { return v == null || v === "" || /^<p>[^<]*<\/p>$/.test(String(v)); }
+
   function GridNum(p) {
     var money = p.field.type === "currency";
     var t = useEditText(p.value, function (v) { return v == null || v === "" ? "" : formatNumber(v, money ? 0 : 3); });
@@ -352,12 +510,23 @@
         var st = fieldPlain(ctx, c, v);
         return { ro: true, el: h("div", { className: "rk-cell-item" }, st) };
       }
-      if (ro || c.compute || c.read_only) {
-        var txt = num ? formatNumber(v, c.type === "currency" ? 0 : 3) : c.type === "check" ? (v ? "Ya" : "Tidak") : v == null ? "" : String(v);
+      var pv = plainValue(c, v);
+      if (ro || c.compute || c.read_only || (c.type === "richtext" && !plainRich(v))) {
+        var txt = num ? formatNumber(v, c.type === "currency" ? 0 : 3) : c.type === "check" ? (v ? "Ya" : "Tidak") : pv != null ? pv : v == null ? "" : String(v);
         return { cls: num ? "n" : undefined, ro: true, el: h("div", { className: num ? "rk-cell-ro" : "rk-cell-item" }, txt) };
       }
       if (num) return { cls: "n", el: h(GridNum, { field: c, value: v, label: lbl, onChange: function (x) { set(i, c.name, x); } }) };
-      return { el: h("input", { className: "rk-cell", value: v == null ? "" : String(v), "aria-label": lbl, onChange: function (e) { set(i, c.name, e.target.value); } }) };
+      if (c.type === "richtext") {
+        // a cell edits a richtext value as one paragraph of plain text; a formatted value stays read only above
+        return { el: h("input", { className: "rk-cell", value: pv || "", "aria-label": lbl,
+          onChange: function (e) { set(i, c.name, e.target.value.trim() ? "<p>" + escHtml(e.target.value) + "</p>" : ""); } }) };
+      }
+      var it = GRID_INPUT[c.type] || {}, ga = checkAttrs(c);
+      return { el: h("input", { className: "rk-cell", value: v == null ? "" : String(v), "aria-label": lbl, type: it.type, inputMode: it.inputMode,
+        autoComplete: it.autoComplete || "off", minLength: ga.minLength, maxLength: ga.maxLength, min: ga.min, max: ga.max,
+        placeholder: c.type === "password" && rows[i] && rows[i].name ? "Kosongkan agar tidak berubah" : undefined,
+        onBlur: c.type === "url" && RA.withScheme ? function (e) { var w = RA.withScheme(e.target.value); if (w !== e.target.value) set(i, c.name, w); } : undefined,
+        onChange: function (e) { set(i, c.name, e.target.value); } }) };
     }
     function cell(r, i, c) { var b = body(r, i, c); return h("td", { key: c.name, className: b.cls }, b.el); }
 
@@ -387,7 +556,7 @@
                 var v = r[c.name];
                 return !(v == null || v === "" || v === false || (numeric(c) && Number(v) === 0));
               }).map(function (c) {
-                var b = body(r, i, c), wide = c.type === "link" || c.type === "text";
+                var b = body(r, i, c), wide = c.type === "link" || c.type === "text" || c.type === "richtext" || c.type === "markdown";
                 return h("div", { key: c.name, className: cx("ap-gc-f", wide && "wide", b.ro && "ro", b.cls === "n" && "n") },
                   h("span", { className: "ap-gc-l", "aria-hidden": "true" }, L(c.label)), b.el);
               })));
@@ -414,6 +583,10 @@
   function FieldEditor(p) {
     var ctx = p.ctx, m = p.model, f = p.field, rec = p.rec, v = rec[f.name], label = L(f.label) || f.name, id = fid(m, f.name);
     function set(x) { p.onChange(f.name, x); }
+    if (f.type === "heading") {
+      // layout only (contract 0111 §4): a sub-heading across the row, its help under it
+      return h("div", { className: "ap-fhead" }, h("h3", { className: "ap-fhead-t" }, label), f.help ? h("p", { className: "ap-fhead-help" }, L(f.help)) : null);
+    }
     if (f.type === "table") return h(Grid, { ctx: ctx, model: m, field: f, rec: rec, readOnly: p.readOnly, lockText: p.lockText, error: p.error, hint: p.hint, onChange: p.onChange });
     if (p.readOnly || f.read_only || f.compute) {
       if (f.type === "geo" && RA.MapThumb && RA.mapsUrl && v && typeof v.lat === "number" && typeof v.lng === "number") {
@@ -429,7 +602,36 @@
         p.lockNote ? h("span", { className: "rk-field-hint ap-lock-note" }, h(R.Icon, { name: "lock" }), p.lockNote) : null);
     }
     var hint = p.error ? undefined : p.hint;
+    var ca = checkAttrs(f);
     switch (f.type) {
+      case "time":
+        return h(R.Field, { id: id, label: label, required: f.required, type: "time", value: v == null ? "" : String(v), error: p.error, hint: hint,
+          min: ca.min, max: ca.max, step: /:\d\d:\d\d$/.test(String(v || "") + String(f.min || "") + String(f.max || "")) ? 1 : undefined,
+          onChange: function (e) { set(e.target.value); } });
+      case "email":
+        return h(R.Field, { id: id, label: label, required: f.required, type: "email", inputMode: "email", autoComplete: "email", value: v == null ? "" : String(v),
+          error: p.error, hint: hint, minLength: ca.minLength, maxLength: ca.maxLength, onChange: function (e) { set(e.target.value); } });
+      case "url":
+        return h(R.Field, { id: id, label: label, required: f.required, type: "url", inputMode: "url", autoComplete: "url", value: v == null ? "" : String(v),
+          error: p.error, hint: hint, minLength: ca.minLength, maxLength: ca.maxLength, placeholder: "https://",
+          onChange: function (e) { set(e.target.value); },
+          onBlur: function (e) { var w = RA.withScheme ? RA.withScheme(e.target.value) : e.target.value; if (w !== e.target.value) set(w); } });
+      case "password":
+        // never read back (§2): the field starts empty, and only a typed value is sent (writableBody)
+        return h(R.Field, { id: id, label: label, required: f.required, type: "password", autoComplete: "new-password", value: v == null ? "" : String(v),
+          error: p.error, hint: hint || (rec.name ? "Kosongkan agar tidak berubah" : undefined), minLength: ca.minLength, maxLength: ca.maxLength,
+          onChange: function (e) { set(e.target.value); } });
+      case "richtext":
+        if (RA.RichTextInput) return h(RA.RichTextInput, { id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });
+        break;
+      case "markdown":
+        if (RA.MarkdownInput) return h(RA.MarkdownInput, { id: id, label: label, required: f.required, value: v, error: p.error, hint: hint,
+          minLength: ca.minLength, maxLength: ca.maxLength, onChange: set });
+        break;
+      case "barcode":
+        if (RA.BarcodeInput) return h(RA.BarcodeInput, { id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, symbology: f.symbology,
+          minLength: ca.minLength, maxLength: ca.maxLength, onChange: set });
+        break;
       case "link":
         return h(LinkInput, { ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, filter: p.linkFilter, onChange: set });
       case "date":
@@ -446,6 +648,7 @@
         return h("div", { className: "rk-field ap-check" }, h(R.Checkbox, { id: id, label: label, checked: !!v, onChange: function (e) { set(e.target.checked); } }));
       case "text":
         return h(R.Textarea, { id: id, label: label, value: v == null ? "" : String(v), hint: p.error || hint, className: p.error ? "rk-field-error" : undefined,
+          minLength: ca.minLength, maxLength: ca.maxLength, "aria-required": f.required ? "true" : undefined,
           onChange: function (e) { set(e.target.value); } });
       case "currency":
         return h(CurrencyInput, { id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });
@@ -459,7 +662,7 @@
         return h(NumberInput, { id: id, field: f, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });
     }
     return h(R.Field, { id: id, label: label, required: f.required, value: v == null ? "" : String(v), error: p.error, hint: hint, autoComplete: "off",
-      type: f.type === "phone" ? "tel" : undefined, numeric: f.type === "npwp",
+      type: f.type === "phone" ? "tel" : undefined, numeric: f.type === "npwp", minLength: ca.minLength, maxLength: ca.maxLength,
       onChange: function (e) { set(f.type === "npwp" ? e.target.value.replace(/\D/g, "") : e.target.value); } });
   }
 

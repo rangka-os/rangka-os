@@ -58,6 +58,7 @@
     "list.js",
     "views.js",
     "fields.js",
+    "fieldtypes.js",
     "workflow.js",
     "form.js",
     "approvals.js",

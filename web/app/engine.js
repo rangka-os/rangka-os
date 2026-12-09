@@ -136,7 +136,7 @@
     if (NUMERIC[t]) return 0;
     if (t === "check") return false;
     if (t === "table" || t === "multiselect") return [];
-    if (t === "json" || t === "daterange" || t === "geo") return null;
+    if (t === "json" || t === "daterange" || t === "geo" || t === "heading") return null; // a heading has no value (0111 §4)
     return "";
   }
 

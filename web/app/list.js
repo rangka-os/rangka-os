@@ -333,6 +333,7 @@
     if (f === "status" && mm.is_submittable) return h(R.StatusChip, { status: rec.status || eng.status(m, rec) });
     var fd = eng.field(m, f);
     if (!fd) return v == null ? "" : String(v);
+    if (fd.type === "password") return "••••••";
     if (v == null || v === "") return fd.type === "check" ? h("span", { style: { color: "var(--faint)" } }, "—") : "";
     if (fd.type === "select") return optChip(fd, v);
     if (fd.type === "check") return v ? h(R.Icon, { name: "check", label: "Ya" }) : h("span", { style: { color: "var(--faint)" } }, "—");
@@ -341,6 +342,9 @@
     if (fd.type === "currency") return h(R.Amount, { value: v });
     if (fd.type === "date") return global.RangkaAppAPI.tanggal(v);
     if (fd.type === "percent") return fmtNum(v) + "%";
+    // contract 0111: richtext and markdown as plain text on one line, a time as HH:MM, a password as dots
+    var pv = RA.plainValue ? RA.plainValue(fd, v) : null;
+    if (pv != null) return h("span", { className: "ap-cell-line" }, pv);
     if (eng.numeric(fd)) return fd.grouping === false ? String(v) : fmtNum(v); // grouping: false, a year
     return String(v);
   }

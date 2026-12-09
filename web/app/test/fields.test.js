@@ -114,3 +114,97 @@ test("fieldPlain: a read-only select shows its option label, a link its title, n
   assert.strictEqual(A.fieldPlain(ctx, { name: "c", type: "link", to: "customer" }, "C-1"), "Title of C-1");
   assert.strictEqual(typeof A.fieldPlain(ctx, { name: "d", type: "int" }, 3), "string");
 });
+
+/* ---------------------------------------------------------------- contract 0111 §5: checks on a field */
+const lbl = (id) => ({ id });
+const issues = (A, f, v) => JSON.parse(JSON.stringify(A.fieldIssues(f, v)));
+
+test("fieldIssues: pattern is a whole-value match, empty text is not checked, a bad pattern gives no hint", () => {
+  const A = load();
+  const f = { name: "kode", type: "data", label: lbl("Kode"), pattern: "[A-Z]{3}" };
+  assert.deepStrictEqual(issues(A, f, "ABC"), []);
+  assert.deepStrictEqual(issues(A, f, "ABCD").map((x) => x.code), ["pattern"], "anchored: ABCD does not match [A-Z]{3}");
+  assert.deepStrictEqual(issues(A, f, "xABC")[0].message, "Kode tidak sesuai format");
+  assert.deepStrictEqual(issues(A, f, ""), []);
+  assert.deepStrictEqual(issues(A, f, null), []);
+  assert.deepStrictEqual(issues(A, { name: "a", type: "data", pattern: "a|b" }, "ab").map((x) => x.code), ["pattern"], "alternation is grouped: ^(?:a|b)$");
+  assert.deepStrictEqual(issues(A, { name: "a", type: "data", pattern: "([" }, "x"), [], "a pattern the browser cannot compile: no hint");
+  assert.deepStrictEqual(issues(A, { name: "hp", type: "phone", pattern: "08[0-9]{8,11}" }, "0812345678"), []);
+  for (const t of ["text", "npwp", "email", "url", "password", "barcode", "markdown"]) {
+    assert.strictEqual(issues(A, { name: "x", type: t, pattern: "a+" }, "b").length, 1, t + " is a text type");
+  }
+  assert.deepStrictEqual(issues(A, { name: "x", type: "richtext", pattern: "a+", min_length: 5 }, "<p>b</p>"), [], "richtext is not a text type");
+});
+
+test("fieldIssues: min_length and max_length count code points, with the kernel's messages", () => {
+  const A = load();
+  const f = { name: "nama", type: "data", label: lbl("Nama"), min_length: 3, max_length: 5 };
+  assert.deepStrictEqual(issues(A, f, "ab"), [{ code: "min_length", message: "Nama minimal 3 karakter" }]);
+  assert.deepStrictEqual(issues(A, f, "abcdef"), [{ code: "max_length", message: "Nama maksimal 5 karakter" }]);
+  assert.deepStrictEqual(issues(A, f, "😀😀😀"), [], "three emoji are three characters, not six UTF-16 units");
+  assert.deepStrictEqual(issues(A, f, "é😀"), [{ code: "min_length", message: "Nama minimal 3 karakter" }]);
+  assert.deepStrictEqual(issues(A, f, ""), [], "an empty value is left to required");
+});
+
+test("fieldIssues: min and max on numbers always run (0 is a value), formatted as the form writes them", () => {
+  const A = load();
+  const f = { name: "qty", type: "float", label: lbl("Jumlah"), min: 1, max: 1250.5 };
+  assert.deepStrictEqual(issues(A, f, 0), [{ code: "min", message: "Jumlah minimal 1" }]);
+  assert.deepStrictEqual(issues(A, f, null), [{ code: "min", message: "Jumlah minimal 1" }], "an empty number is stored as 0");
+  assert.deepStrictEqual(issues(A, f, 1300), [{ code: "max", message: "Jumlah maksimal 1.250,5" }]);
+  assert.deepStrictEqual(issues(A, f, 1250.5), []);
+  for (const t of ["int", "currency", "percent", "rating", "money"]) assert.strictEqual(issues(A, { name: "x", type: t, min: 2 }, 1).length, 1, t + " has bounds");
+  assert.deepStrictEqual(issues(A, { name: "x", type: "int", label: lbl("Stok"), min: -5 }, -10)[0].message, "Stok minimal -5");
+});
+
+test("fieldIssues: min and max on dates (27 Okt 2026) and times (as written); empty is not checked", () => {
+  const A = load();
+  const d = { name: "tgl", type: "date", label: lbl("Tanggal"), min: "2026-10-27", max: "2026-12-31" };
+  assert.deepStrictEqual(issues(A, d, "2026-10-26"), [{ code: "min", message: "Tanggal minimal 27 Okt 2026" }]);
+  assert.deepStrictEqual(issues(A, d, "2027-01-01"), [{ code: "max", message: "Tanggal maksimal 31 Des 2026" }]);
+  assert.deepStrictEqual(issues(A, d, "2026-11-01"), []);
+  assert.deepStrictEqual(issues(A, d, ""), []);
+  const t = { name: "jam", type: "time", label: lbl("Jam buka"), min: "08:00", max: "17:30:00" };
+  assert.deepStrictEqual(issues(A, t, "07:59"), [{ code: "min", message: "Jam buka minimal 08:00" }]);
+  assert.deepStrictEqual(issues(A, t, "17:30:01"), [{ code: "max", message: "Jam buka maksimal 17:30:00" }]);
+  assert.deepStrictEqual(issues(A, t, "17:30"), [], "17:30 equals 17:30:00");
+  assert.deepStrictEqual(issues(A, t, "8:30"), [], "the kernel reads 8:30 as 08:30");
+  assert.deepStrictEqual(issues(A, t, ""), []);
+});
+
+test("fieldIssues: the field's own message replaces every default; checkMessage gives required too", () => {
+  const A = load();
+  const f = { name: "hp", type: "phone", label: lbl("HP"), pattern: "08[0-9]+", min_length: 10, message: lbl("Nomor HP diawali 08") };
+  assert.deepStrictEqual(issues(A, f, "0712"), [{ code: "pattern", message: "Nomor HP diawali 08" }, { code: "min_length", message: "Nomor HP diawali 08" }]);
+  assert.strictEqual(A.checkMessage({ name: "npwp", label: lbl("NPWP") }, "required"), "NPWP wajib diisi");
+  assert.strictEqual(A.checkMessage({ name: "kode_toko" }, "pattern"), "kode_toko tidak sesuai format", "no label: the name");
+  assert.deepStrictEqual(issues(A, null, "x"), []);
+  assert.deepStrictEqual(issues(A, { name: "c", type: "check", min: 1 }, false), [], "a type without checks");
+});
+
+test("valueMissing, checkAttrs and timeSeconds", () => {
+  const A = load();
+  assert.strictEqual(A.valueMissing(""), true);
+  assert.strictEqual(A.valueMissing(null), true);
+  assert.strictEqual(A.valueMissing([]), true);
+  assert.strictEqual(A.valueMissing(0), false);
+  assert.strictEqual(A.valueMissing(false), false);
+  assert.deepStrictEqual({ ...A.checkAttrs({ type: "email", min_length: 5, max_length: 80 }) }, { minLength: 5, maxLength: 80 });
+  assert.deepStrictEqual({ ...A.checkAttrs({ type: "time", min: "08:00", max: "17:00" }) }, { min: "08:00", max: "17:00" });
+  assert.deepStrictEqual({ ...A.checkAttrs({ type: "int", min: 1 }) }, {}, "a number input is formatted text: no min attribute");
+  assert.strictEqual(A.timeSeconds("08:30"), 30600);
+  assert.strictEqual(A.timeSeconds("8.30.15"), 30615);
+  assert.strictEqual(A.timeSeconds("24:00"), null);
+  assert.strictEqual(A.timeSeconds("x"), null);
+});
+
+test("plainValue: the 0111 types on one line; gridCols drops headings", () => {
+  const A = load();
+  assert.strictEqual(A.plainValue({ type: "password" }, ""), "••••••");
+  assert.strictEqual(A.plainValue({ type: "time" }, "08:30:15"), "08:30:15", "without fieldtypes.js the time stays as written");
+  assert.strictEqual(A.plainValue({ type: "email" }, "a@b.id"), "a@b.id");
+  assert.strictEqual(A.plainValue({ type: "markdown" }, ""), "");
+  assert.strictEqual(A.plainValue({ type: "data" }, "x"), null, "other types: the caller decides");
+  const cols = A.gridCols([{ name: "h", type: "heading" }, { name: "a", type: "data" }], [], true);
+  assert.deepStrictEqual(cols.map((c) => c.name), ["a"]);
+});

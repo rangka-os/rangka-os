@@ -59,3 +59,20 @@ test("body sends a duration as a number and npwp and colour as text", () => {
   assert.deepStrictEqual(plain(I.body(f, { lama: "90", npwp: " 01.234.567.8-901.000 ", warna: "#aabbcc" }, {})),
     { visitor: {}, fields: { lama: 90, npwp: "01.234.567.8-901.000", warna: "#aabbcc" } });
 });
+test("inputSpec: e-mail, web address and time get their own inputs, text types are capped (contract 0111 §10)", () => {
+  const lim = { text: 500 };
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "email" }, lim)), { tag: "input", type: "email", inputMode: "email", autocomplete: "email", maxLength: 500 });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "url" }, lim)), { tag: "input", type: "url", inputMode: "url", autocomplete: "url", maxLength: 500 });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "time" }, lim)), { tag: "input", type: "time", autocomplete: "off" });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "text" }, {})), { tag: "textarea", autocomplete: "off", maxLength: 1000 });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "data" }, lim)), { tag: "input", type: "text", autocomplete: "off", maxLength: 500 });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "phone" }, lim)), { tag: "input", type: "tel", inputMode: "tel", autocomplete: "tel" });
+  assert.deepStrictEqual(plain(I.inputSpec({ type: "int" }, lim)), { tag: "input", type: "text", inputMode: "decimal", autocomplete: "off" });
+  assert.strictEqual(I.inputSpec({ type: "date" }, lim).type, "date");
+  assert.strictEqual(I.inputSpec({ type: "datetime" }, lim).type, "datetime-local");
+});
+test("errorTarget: a failed check on a field (pattern, lengths, bounds, a bad e-mail) goes under that field", () => {
+  const e = (code, key) => ({ error: { code, key, message: "m" } });
+  for (const c of ["pattern", "min_length", "max_length", "min", "max", "bad_value"]) assert.strictEqual(I.errorTarget(e(c, "pesan"), FIELDS).where, "field", c);
+  assert.strictEqual(I.errorTarget(e("pattern"), FIELDS).where, "general", "without a key");
+});

@@ -3878,6 +3878,302 @@ PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|r/[^/]+/[^/]+/at
 PROBE_403 = re.compile(r"^/api/v1/catalogue$")
 
 
+
+# ---------------------------------------------------------------------------------------------- contract 0111
+def field_types_on(ctx):
+    """profil_toko is in the temp catalogue (enable_field_types): the schema knows the 0111 field types."""
+    if "profil_toko" in ctx.meta["models"]:
+        return True
+    print("     (skipped: the schema does not know the contract 0111 field types yet)")
+    return False
+
+
+def new_profil(ctx, body):
+    st, rec = owner_http(ctx).call("POST", "/api/v1/r/profil_toko", body)
+    assert st == 201, f"{st} {rec}"
+    return rec
+
+
+def get_profil(ctx, name):
+    st, rec = owner_http(ctx).call("GET", "/api/v1/r/profil_toko/" + urllib.parse.quote(name))
+    assert st == 200, f"{st} {rec}"
+    return rec
+
+
+def pick_select(page, label, option):
+    field_box(page, label).locator(".rk-select-btn").click()
+    page.get_by_role("option", name=option, exact=True).click()
+
+
+def saved_profil(page):
+    page.wait_for_function("() => /^#\\/r\\/profil_toko\\/(?!new$)[^/?]+$/.test(location.hash)", timeout=10000)
+    return urllib.parse.unquote(page.evaluate("location.hash").rsplit("/", 1)[-1])
+
+
+def test_field_types_fill_and_show(page, ctx):
+    """Contract 0111 §9 on a phone (390 wide at any suite width): every new type filled in the form and saved, then
+    shown again; a password is never read back."""
+    if not field_types_on(ctx):
+        return
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_route(page, ctx, "#/r/profil_toko/new")
+    wait_form(page, "Simpan")
+    main = main_area(page)
+    # heading: an h3 with its help under it, no input
+    main.get_by_role("heading", name="Kontak dan jam", level=3).wait_for(timeout=5000)
+    main.get_by_text("Cara pelanggan menghubungi toko").wait_for(timeout=5000)
+    by_label(page, "Nama toko").fill("Kopi Senja Kemang")
+    by_label(page, "Kode toko").fill("KSK-001")
+    email = by_label(page, "Email toko")
+    assert email.get_attribute("type") == "email" and email.get_attribute("autocomplete") == "email"
+    email.fill("Halo@KopiSenja.Test")
+    situs = by_label(page, "Situs web")
+    assert situs.get_attribute("type") == "url"
+    situs.fill("kopisenja.test")
+    situs.press("Tab")
+    assert situs.input_value() == "https://kopisenja.test", "a web address without a scheme gets https:// on blur"
+    jam = by_label(page, "Jam buka")
+    assert jam.get_attribute("type") == "time" and jam.get_attribute("min") == "06:00" and jam.get_attribute("max") == "12:00"
+    jam.fill("07:30")
+    assert jam.input_value() == "07:30"
+    by_label(page, "Kapasitas kursi").fill("40")
+    pin = by_label(page, "PIN kasir")
+    assert pin.get_attribute("type") == "password" and pin.get_attribute("autocomplete") == "new-password"
+    assert pin.get_attribute("maxlength") == "8" and pin.get_attribute("minlength") == "4"
+    assert field_box(page, "PIN kasir").get_by_text("Kosongkan agar tidak berubah").count() == 0, "a new record has no stored PIN"
+    pin.fill("2468")
+
+    # richtext: the toolbar moves by arrow keys, Tebal and Ctrl+I format
+    editor = main.get_by_role("textbox", name="Profil")
+    assert editor.get_attribute("aria-multiline") == "true"
+    bar = main.get_by_role("toolbar", name="Format Profil")
+    names = [b.get_attribute("aria-label") for b in bar.get_by_role("button").all()]
+    assert names == ["Tebal", "Miring", "Daftar", "Daftar bernomor", "Tautan"], names
+    bar.get_by_role("button", name="Tebal").focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "Miring"
+    page.keyboard.press("End")
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "Tautan"
+    editor.click()
+    page.keyboard.type("Kedai ")
+    bar.get_by_role("button", name="Tebal").click()
+    page.keyboard.type("kopi")
+    bar.get_by_role("button", name="Tebal").click()
+    page.keyboard.type(" dan ")
+    page.keyboard.press("Control+i")
+    page.keyboard.type("roti")
+    editor.locator("b, strong", has_text="kopi").wait_for(timeout=5000)
+
+    # markdown: Tulis / Pratinjau
+    by_label(page, "Syarat dan ketentuan").fill("**Pesan** sebelum jam 10\n\n- satu\n- dua")
+    main.get_by_role("group", name="Tampilan Syarat dan ketentuan").get_by_role("button", name="Pratinjau").click()
+    prev = main.get_by_role("region", name="Pratinjau Syarat dan ketentuan")
+    prev.locator("strong", has_text="Pesan").wait_for(timeout=5000)
+    assert prev.locator("li").count() == 2
+    main.get_by_role("group", name="Tampilan Syarat dan ketentuan").get_by_role("button", name="Tulis").click()
+
+    # barcodes: Code 128 and QR drawn under their inputs, with Pindai beside
+    by_label(page, "Kode barang").fill("KS-250G")
+    main.locator("svg[data-symbology=code128][aria-label='Barcode KS-250G']").wait_for(timeout=5000)
+    assert main.get_by_role("button", name="Pindai Kode barang").count() == 1
+    by_label(page, "Kode QR").fill("https://kopisenja.test/menu")
+    main.locator("svg[data-symbology=qr]").wait_for(timeout=10000)
+    shot(page, ctx, "field-types-new")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390, "no sideways scroll on a phone"
+
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    name = saved_profil(page)
+    rec = get_profil(ctx, name)
+    assert rec["email"] == "Halo@kopisenja.test", rec["email"]
+    assert rec["situs"] == "https://kopisenja.test", rec["situs"]
+    assert rec["jam_buka"] == "07:30", rec["jam_buka"]
+    assert rec["pin"] == "", "a password is never read back"
+    assert "h_kontak" not in rec, "a heading has no value"
+    assert re.search(r"<(b|strong)>kopi</\1>", rec["profil"]) and re.search(r"<(i|em)>roti</\1>", rec["profil"]), rec["profil"]
+    assert rec["syarat"].startswith("**Pesan**") and rec["sku"] == "KS-250G" and rec["kode_qr"] == "https://kopisenja.test/menu"
+
+    # opened again: the PIN field is empty with its note, the values are back
+    page.reload()
+    wait_form(page, "Simpan")
+    pin = by_label(page, "PIN kasir")
+    assert pin.input_value() == ""
+    field_box(page, "PIN kasir").get_by_text("Kosongkan agar tidak berubah").wait_for(timeout=5000)
+    assert by_label(page, "Jam buka").input_value() == "07:30"
+    main.get_by_role("textbox", name="Profil").locator("b, strong", has_text="kopi").wait_for(timeout=5000)
+    main.locator("svg[data-symbology=code128]").wait_for(timeout=5000)
+    main.locator("svg[data-symbology=qr]").wait_for(timeout=10000)
+    # saving again without typing a PIN keeps the stored one (the key is not sent)
+    seen = []
+    page.on("request", lambda r: seen.append(r.post_data or "") if r.method == "PATCH" and "/api/v1/r/profil_toko/" in r.url else None)
+    by_label(page, "Kapasitas kursi").fill("45")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    for _ in range(50):
+        if seen:
+            break
+        page.wait_for_timeout(100)
+    assert seen and '"pin"' not in seen[0] and '"h_kontak"' not in seen[0], seen
+    shot(page, ctx, "field-types-saved")
+
+
+def test_field_types_checks_live_and_server(page, ctx):
+    """Contract 0111 §5 and §9: pattern, lengths and bounds hint as the person types; required_if adds the mark and
+    the kernel refuses without the value; a bad e-mail and a bad web address come back under their fields."""
+    if not field_types_on(ctx):
+        return
+    ctx.allow_http(422, r"/api/v1/r/profil_toko")
+    open_route(page, ctx, "#/r/profil_toko/new")
+    wait_form(page, "Simpan")
+    hint = lambda label, text: field_box(page, label).get_by_text(text, exact=True)
+    by_label(page, "Nama toko").fill("ab")
+    hint("Nama toko", "Nama toko minimal 3 karakter").wait_for(timeout=5000)
+    by_label(page, "Kode toko").fill("abc")
+    hint("Kode toko", "Kode toko seperti ABC-123").wait_for(timeout=5000)
+    by_label(page, "Kapasitas kursi").fill("500")
+    hint("Kapasitas kursi", "Kapasitas kursi maksimal 200").wait_for(timeout=5000)
+    by_label(page, "Jam buka").fill("13:00")
+    hint("Jam buka", "Jam buka maksimal 12:00").wait_for(timeout=5000)
+    by_label(page, "PIN kasir").fill("12")
+    hint("PIN kasir", "PIN kasir minimal 4 karakter").wait_for(timeout=5000)
+    shot(page, ctx, "field-types-hints")
+    by_label(page, "Nama toko").fill("Toko Uji Cek")
+    by_label(page, "Kode toko").fill("TUC-001")
+    by_label(page, "Kapasitas kursi").fill("50")
+    by_label(page, "Jam buka").fill("08:00")
+    by_label(page, "PIN kasir").fill("1234")
+    for label, text in (("Nama toko", "Nama toko minimal 3 karakter"), ("Kode toko", "Kode toko seperti ABC-123"),
+                        ("Kapasitas kursi", "Kapasitas kursi maksimal 200"), ("Jam buka", "Jam buka maksimal 12:00")):
+        hint(label, text).wait_for(state="detached", timeout=5000)
+
+    # required_if: the mark appears with its condition
+    assert field_box(page, "NPWP toko").locator(".rk-req").count() == 0
+    pick_select(page, "Jenis usaha", "Badan usaha")
+    field_box(page, "NPWP toko").locator(".rk-req").wait_for(timeout=5000)
+
+    # the kernel's word on a bad e-mail and web address, under their fields
+    by_label(page, "Email toko").fill("bukan-email")
+    by_label(page, "Situs web").fill("javascript:alert(1)")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    field_box(page, "Email toko").get_by_text("Alamat email tidak valid").wait_for(timeout=10000)
+    by_label(page, "Email toko").fill("halo@uji.test")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    field_box(page, "Situs web").get_by_text("Alamat web tidak valid").wait_for(timeout=10000)
+    by_label(page, "Situs web").fill("uji.test")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    # required_if: after a save was tried the hint says it, and the kernel refuses
+    field_box(page, "NPWP toko").get_by_text("NPWP toko wajib diisi").first.wait_for(timeout=10000)
+    assert page.evaluate("location.hash") == "#/r/profil_toko/new", "not saved without the NPWP"
+    st, body = owner_http(ctx).call("POST", "/api/v1/r/profil_toko", {"nama": "Toko Badan", "jenis": "badan"})
+    errs = (body or {}).get("errors") or []
+    assert st == 422 and any(e.get("field") == "npwp_toko" and e.get("code") == "required" for e in errs), f"{st} {body}"
+    st, body = owner_http(ctx).call("POST", "/api/v1/r/profil_toko", {"nama": "Toko Kode", "kode": "abc", "kapasitas": 0})
+    errs = {e.get("field"): e for e in (body or {}).get("errors") or []}
+    assert st == 422 and errs.get("kode", {}).get("code") == "pattern" and errs["kode"].get("message") == "Kode toko seperti ABC-123", f"{st} {body}"
+    assert errs.get("kapasitas", {}).get("code") == "min" and errs["kapasitas"].get("message") == "Kapasitas kursi minimal 1", f"{st} {body}"
+    by_label(page, "NPWP toko").fill("012345678901000")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    name = saved_profil(page)
+    rec = get_profil(ctx, name)
+    assert rec["npwp_toko"] == "012345678901000" and rec["situs"] == "https://uji.test" and rec["jam_buka"] == "08:00", rec
+
+
+def test_field_types_read_only_if(page, ctx):
+    """Contract 0111 §6 and §9: read_only_if is judged on the record as the kernel last answered it. A final record
+    locks kode, pin and profil with "Tidak bisa diubah saat ini"; a password shows only that one is kept; a new record
+    is writable; the kernel refuses a change and takes the stored value back."""
+    if not field_types_on(ctx):
+        return
+    ctx.allow_http(422, r"/api/v1/r/profil_toko")
+    rec = new_profil(ctx, {"nama": "Toko Final", "kapasitas": 10, "kode": "FIN-001", "status": "final", "pin": "9999", "profil": "<p>Profil <b>tetap</b></p>"})
+    name = rec["name"]
+    assert rec["pin"] == ""
+    open_route(page, ctx, "#/r/profil_toko/" + urllib.parse.quote(name))
+    wait_form(page, "Simpan")
+    kode = field_box(page, "Kode toko")
+    kode.get_by_text("Tidak bisa diubah saat ini").wait_for(timeout=10000)
+    assert kode.get_by_text("FIN-001").count() == 1 and kode.locator("input").count() == 0
+    pin = field_box(page, "PIN kasir")
+    pin.get_by_text("Disimpan tersembunyi").wait_for(timeout=5000)
+    assert pin.get_by_text("••••••").count() == 1 and pin.locator("input").count() == 0
+    prof = field_box(page, "Profil")
+    prof.locator(".ap-rt b", has_text="tetap").wait_for(timeout=5000)
+    assert prof.get_by_role("textbox").count() == 0, "a locked richtext is shown, not edited"
+    assert by_label(page, "Nama toko").count() == 1, "other fields stay writable"
+    shot(page, ctx, "field-types-locked")
+
+    # the kernel: a change is refused, the stored value back is accepted
+    st, body = owner_http(ctx).call("PATCH", "/api/v1/r/profil_toko/" + urllib.parse.quote(name), {"kode": "FIN-002"})
+    errs = (body or {}).get("errors") or []
+    assert st == 422 and any(e.get("field") == "kode" and e.get("code") == "read_only" for e in errs), f"{st} {body}"
+    st, body = owner_http(ctx).call("PATCH", "/api/v1/r/profil_toko/" + urllib.parse.quote(name), {"kode": "FIN-001", "nama": "Toko Final Satu"})
+    assert st == 200, f"{st} {body}"
+
+    # what is typed does not unlock it: the stored status decides, until the save
+    page.reload()
+    wait_form(page, "Simpan")
+    pick_select(page, "Status", "Draf")
+    assert field_box(page, "Kode toko").get_by_text("Tidak bisa diubah saat ini").count() == 1, "still locked before the save"
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    by_label(page, "Kode toko").wait_for(timeout=10000)
+    assert field_box(page, "Kode toko").get_by_text("Tidak bisa diubah saat ini").count() == 0
+    assert by_label(page, "Kode toko").input_value() == "FIN-001"
+
+    # a new record has no stored state: writable even when its status says final
+    page.evaluate("(h) => { location.hash = h; }", "#/r/profil_toko/new")
+    wait_form(page, "Simpan")
+    pick_select(page, "Status", "Final")
+    by_label(page, "Kode toko").fill("NEW-001")
+    assert field_box(page, "Kode toko").get_by_text("Tidak bisa diubah saat ini").count() == 0
+
+
+def test_field_types_richtext_never_runs(page, ctx):
+    """Contract 0111 §3 in the browser: a richtext value that reaches the page with a script, an image with onerror and
+    a javascript: link (a value written before the contract, or by raw SQL) is sanitised again before it is shown, in
+    the editor and read only; a markdown value with HTML is shown as text."""
+    if not field_types_on(ctx):
+        return
+    evil = ('<p>aman</p><script>window.__rkx="script"</script><img src="x-rk.png" onerror="window.__rkx=\'img\'">'
+            '<a href="javascript:window.__rkx=\'link\'" onclick="window.__rkx=\'click\'">klik</a><svg onload="window.__rkx=\'svg\'"></svg>'
+            '<div onmouseover="window.__rkx=\'div\'">teks div</div>')
+    md = '<img src="x-md.png" onerror="window.__rkx=\'md\'"> **tebal**'
+    draft = new_profil(ctx, {"nama": "Toko Aman", "kapasitas": 10, "profil": "<p>x</p>", "syarat": "x"})["name"]
+    final = new_profil(ctx, {"nama": "Toko Aman Final", "kapasitas": 10, "status": "final", "profil": "<p>x</p>", "syarat": "x"})["name"]
+    # the kernel sanitises on write, so the bad value is put into its answer on the way to the page
+    st, stored = owner_http(ctx).call("PATCH", "/api/v1/r/profil_toko/" + urllib.parse.quote(draft), {"profil": evil})
+    assert st == 200 and "<script" not in stored["profil"] and "onerror" not in stored["profil"] and "javascript:" not in stored["profil"], stored
+
+    def inject(route):
+        resp = route.fetch()
+        body = resp.json()
+        if isinstance(body, dict) and "profil" in body:
+            body["profil"], body["syarat"] = evil, md
+        route.fulfill(response=resp, json=body)
+    page.route(re.compile(r"/api/v1/r/profil_toko/(" + re.escape(draft) + "|" + re.escape(final) + r")$"), inject)
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    open_route(page, ctx, "#/r/profil_toko/" + urllib.parse.quote(draft))
+    for name, editable in ((draft, True), (final, False)):
+        page.evaluate("(h) => { location.hash = h; }", "#/r/profil_toko/" + urllib.parse.quote(name))
+        wait_form(page, "Simpan")
+        box = field_box(page, "Profil")
+        where = box.get_by_role("textbox") if editable else box.locator(".ap-rt")
+        where.get_by_text("aman").wait_for(timeout=10000)
+        where.get_by_text("teks div").wait_for(timeout=5000)
+        html = where.inner_html()
+        for bad in ("<script", "<img", "<svg", "<div", "onerror", "onclick", "onmouseover", "javascript:"):
+            assert bad not in html, f"{bad} in {html}"
+        link = where.locator("a", has_text="klik")
+        assert link.count() == 1 and link.get_attribute("href") is None, "a javascript: link loses its href"
+        if not editable:
+            link.click()
+        main_area(page).get_by_role("group", name="Tampilan Syarat dan ketentuan").get_by_role("button", name="Pratinjau").click()
+        prev = main_area(page).get_by_role("region", name="Pratinjau Syarat dan ketentuan")
+        prev.locator("strong", has_text="tebal").wait_for(timeout=5000)
+        prev.get_by_text('<img src="x-md.png"', exact=False).first.wait_for(timeout=5000)
+        assert main_area(page).locator("img[src^='x-']").count() == 0
+        assert page.evaluate("typeof window.__rkx") == "undefined", page.evaluate("window.__rkx")
+    assert not dialogs, dialogs
+    shot(page, ctx, "field-types-sanitised")
+
 def http_problems(responses, ctx):
     """HTTP answers >= 400 that the scenario did not expect."""
     out = []
@@ -4013,6 +4309,66 @@ def enable_workflow(apps):
         with open(os.path.join(crm, rel), "w") as f:
             f.write(text)
 
+
+
+# Contract 0111: one model with every new field type and every check key, next to the crm models (no other scenario
+# touches it). kode, pin and profil lock once the stored status is final (read_only_if); npwp_toko is required for a
+# company (required_if).
+PROFIL_TOKO_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: profil_toko
+label: {id: Profil toko}
+icon: store
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama toko}, required: true, in_list: true, min_length: 3, max_length: 40}
+  - name: kode
+    type: data
+    label: {id: Kode toko}
+    in_list: true
+    pattern: "[A-Z]{3}-[0-9]{3}"
+    message: {id: Kode toko seperti ABC-123}
+    read_only_if: "status == 'final'"
+  - name: status
+    type: select
+    label: {id: Status}
+    default: "'draf'"
+    options:
+      - {value: draf, label: {id: Draf}}
+      - {value: final, label: {id: Final}}
+  - name: jenis
+    type: select
+    label: {id: Jenis usaha}
+    options:
+      - {value: perorangan, label: {id: Perorangan}}
+      - {value: badan, label: {id: Badan usaha}}
+  - {name: npwp_toko, type: data, label: {id: NPWP toko}, required_if: "jenis == 'badan'"}
+  - {name: h_kontak, type: heading, label: {id: Kontak dan jam}, help: {id: Cara pelanggan menghubungi toko}}
+  - {name: email, type: email, label: {id: Email toko}}
+  - {name: situs, type: url, label: {id: Situs web}}
+  - {name: jam_buka, type: time, label: {id: Jam buka}, min: "06:00", max: "12:00"}
+  - {name: kapasitas, type: int, label: {id: Kapasitas kursi}, min: 1, max: 200}
+  - {name: buka_sejak, type: date, label: {id: Buka sejak}, min: "2020-01-01"}
+  - {name: pin, type: password, label: {id: PIN kasir}, min_length: 4, max_length: 8, read_only_if: "status == 'final'"}
+  - {name: h_isi, type: heading, label: {id: Isi halaman}}
+  - {name: profil, type: richtext, label: {id: Profil}, read_only_if: "status == 'final'"}
+  - {name: syarat, type: markdown, label: {id: Syarat dan ketentuan}}
+  - {name: sku, type: barcode, label: {id: Kode barang}}
+  - {name: kode_qr, type: barcode, symbology: qr, label: {id: Kode QR}}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true}
+  - {role: sales_manager, read: true, create: true, write: true}
+"""
+
+
+def enable_field_types(apps):
+    """When the schema knows the field types of contract 0111 (schema/0.5/model.json has `symbology`), add profil_toko
+    to the temp catalogue's crm app. Returns True when written; the 0111 scenarios return at once without it."""
+    schema = os.path.join(ROOT, "schema", "0.5", "model.json")
+    if not os.path.exists(schema) or "symbology" not in open(schema).read():
+        return False
+    with open(os.path.join(apps, "crm", "models", "profil_toko.rk"), "w") as f:
+        f.write(PROFIL_TOKO_RK)
+    return True
 
 def enable_item_active(apps):
     """Give the temp catalogue's item an active check field (masters that can be switched off, rangka-apps#63)."""
@@ -5897,6 +6253,7 @@ def main():
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
         enable_workflow(APPS)
+        enable_field_types(APPS)
         enable_queue_dashboard(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)

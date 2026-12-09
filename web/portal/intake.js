@@ -1,5 +1,6 @@
 // Intake pages of contract 0109 §4: a contact form whose fields the page declares. Select fields are choices, text fields
-// are text areas, a query string may prefill the names the page lists. Text only goes through textContent.
+// are text areas, e-mail, web address and time fields get their own inputs (contract 0111 §10), a query string may
+// prefill the names the page lists. Text only goes through textContent.
 (function (root) {
   "use strict";
   var NUMERIC = { currency: 1, int: 1, float: 1, percent: 1, rating: 1, duration: 1 }; // a duration is typed as a number
@@ -62,11 +63,27 @@
     });
     return { visitor: visitor || {}, fields: out };
   }
-  // the field a refusal belongs to, else the general message
+  // the input of a text-like field: tag, type, keyboard, autocomplete and length cap (contract 0109 §4, 0111 §10:
+  // e-mail, web address and time get their own input; text types are capped at the page's text limit)
+  var TEXT_CAP = { text: 1, data: 1, npwp: 1, color: 1, email: 1, url: 1 };
+  var INPUT = {
+    date: { type: "date" }, datetime: { type: "datetime-local" }, time: { type: "time" },
+    phone: { type: "tel", inputMode: "tel", autocomplete: "tel" },
+    email: { type: "email", inputMode: "email", autocomplete: "email" },
+    url: { type: "url", inputMode: "url", autocomplete: "url" }
+  };
+  function inputSpec(f, lim) {
+    var t = f && f.type, i = INPUT[t] || {};
+    var out = { tag: t === "text" ? "textarea" : "input", type: t === "text" ? undefined : i.type || "text",
+      inputMode: i.inputMode || (NUMERIC[t] ? "decimal" : undefined), autocomplete: i.autocomplete || "off" };
+    if (TEXT_CAP[t]) out.maxLength = (lim && lim.text) || 1000;
+    return out;
+  }
+  // the field a refusal belongs to, else the general message (a failed check of contract 0111 §5 names its field too)
   function errorTarget(json, fields) {
     var e = (json && json.error) || {};
     var idx = byName(fields);
-    if (/^portal_(required|field_value|text)$/.test(e.code || "") && e.key && idx[e.key]) return { where: "field", key: e.key, message: e.message || "" };
+    if (/^(portal_(required|field_value|text)|pattern|min_length|max_length|min|max|bad_value)$/.test(e.code || "") && e.key && idx[e.key]) return { where: "field", key: e.key, message: e.message || "" };
     return { where: "general", message: e.message || "" };
   }
   // client-side look at required fields, same words as the kernel's portal_required
@@ -79,7 +96,7 @@
     return null;
   }
 
-  root.RKIntake = { number: number, prefill: prefill, body: body, errorTarget: errorTarget, missing: missing };
+  root.RKIntake = { number: number, prefill: prefill, body: body, errorTarget: errorTarget, missing: missing, inputSpec: inputSpec };
 
   if (typeof document === "undefined") return;
 
@@ -157,17 +174,15 @@
       } else {
         wrap = el("div", "field");
         var lab = el("label", "field-label", label); lab.htmlFor = id;
-        var inp;
-        if (f.type === "text") { inp = el("textarea"); inp.rows = 4; }
-        else {
-          inp = el("input");
-          inp.type = f.type === "date" ? "date" : f.type === "datetime" ? "datetime-local" : f.type === "phone" ? "tel" : "text";
-          if (NUMERIC[f.type]) inp.inputMode = "decimal";
-          if (f.type === "phone") { inp.inputMode = "tel"; inp.autocomplete = "tel"; }
-        }
+        var spec = inputSpec(f, lim), inp = el(spec.tag);
+        if (spec.tag === "textarea") inp.rows = 4;
+        else inp.type = spec.type;
+        if (spec.inputMode) inp.inputMode = spec.inputMode;
+        inp.autocomplete = spec.autocomplete;
         inp.id = id;
-        if (!inp.autocomplete) inp.autocomplete = "off";
-        if (f.type === "text" || f.type === "data" || f.type === "npwp" || f.type === "color") inp.maxLength = lim.text || 1000;
+        if (spec.maxLength) inp.maxLength = spec.maxLength;
+        // a web address typed without a scheme gets https:// on leaving the field, as the kernel would store it
+        if (f.type === "url") inp.addEventListener("blur", function () { var v = inp.value.trim(); if (v && !/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v)) inp.value = "https://" + v.replace(/^\/\//, ""); });
         if (typeof pre[f.name] === "string") inp.value = pre[f.name];
         inp.setAttribute("aria-describedby", errEl.id);
         if (f.required) inp.setAttribute("aria-required", "true");

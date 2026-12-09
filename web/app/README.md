@@ -134,6 +134,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `views.js` | Saved views in lists (contract 0102): the Tampilan picker, Simpan tampilan, rename, share, role defaults, delete |
 | `form.js` | Form, field editors, link search, child grid, live preview, lifecycle bar, actions, server errors |
 | `fields.js` | Field editors and read-only renderers |
+| `fieldtypes.js` | Contract 0111 types: the richtext editor and its browser sanitiser (the kernel's allow list), Markdown Tulis / Pratinjau, barcodes drawn as SVG (Code 128 B encoded here, QR by the vendored ZXing) |
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |

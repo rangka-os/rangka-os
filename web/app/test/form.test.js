@@ -282,3 +282,42 @@ test("Terkait and the refused delete: list routes, counts, blocker lines (contra
   assert.strictEqual(lines[3].href, null, "the hidden note links nowhere");
   assert.deepStrictEqual(plain(A.blockerLines({ blockers: [], hidden: true }, "X")).length, 1);
 });
+
+test("writableBody (contract 0111): a heading is never sent, a password only when typed, in rows too", () => {
+  const A = load();
+  const models = {
+    kiosk: { fields: [
+      { name: "h_umum", type: "heading", label: { id: "Umum" } },
+      { name: "kode", type: "data" },
+      { name: "pin", type: "password" },
+      { name: "baris", type: "table", of: "kiosk_row" }
+    ] },
+    kiosk_row: { fields: [{ name: "h_row", type: "heading" }, { name: "kunci", type: "password" }, { name: "catatan", type: "data" }] }
+  };
+  const rec = { name: "K-1", h_umum: "", kode: "A1", pin: "", baris: [{ name: "r1", h_row: "x", kunci: "", catatan: "a" }, { kunci: "1234", catatan: "b" }] };
+  assert.deepStrictEqual(plain(A.writableBody(models, "kiosk", rec)), { kode: "A1", baris: [{ catatan: "a", name: "r1" }, { kunci: "1234", catatan: "b" }] },
+    "an untyped password (\"\" from the kernel) keeps the stored hash by not being sent");
+  assert.deepStrictEqual(plain(A.writableBody(models, "kiosk", { kode: "A1", pin: "4321" })), { kode: "A1", pin: "4321" });
+  assert.deepStrictEqual(plain(A.writableBody(models, "kiosk", { pin: null })), {}, "null is never typed in the form: nothing is sent");
+});
+
+test("mapServerErrors puts the checks of contract 0111 under their field, a child row's under its table", () => {
+  const A = load();
+  const mm = { fields: [{ name: "kode", type: "data" }, { name: "jumlah", type: "int" }, { name: "items", type: "table" }] };
+  const out = A.mapServerErrors(mm, [
+    { field: "kode", code: "pattern", message: "Kode tidak sesuai format" },
+    { field: "kode", code: "min_length", message: "Kode minimal 3 karakter" },
+    { field: "jumlah", code: "max", message: "Jumlah maksimal 10" },
+    { field: "items.0.kode", code: "max_length", message: "Kode maksimal 5 karakter" },
+    { field: "kode2", code: "read_only", message: "Kode 2 tidak bisa diubah saat ini" }
+  ]);
+  assert.deepStrictEqual(plain(out.fields), { kode: "Kode tidak sesuai format · Kode minimal 3 karakter", jumlah: "Jumlah maksimal 10", items: "Kode maksimal 5 karakter" });
+  assert.deepStrictEqual(plain(out.rest), ["Kode 2 tidak bisa diubah saat ini"]);
+});
+
+test("blankValue: a password always has something to say, a heading never holds a value", () => {
+  const A = load();
+  assert.strictEqual(A.blankValue({ type: "password" }, ""), false);
+  assert.strictEqual(A.blankValue({ type: "heading" }, undefined), true);
+  assert.strictEqual(A.blankValue({ type: "time" }, ""), true);
+});

@@ -3,6 +3,10 @@
  * RangkaApp.FormView({route: {model, name, isNew}}) — #/r/<model>/new starts from eng.blank + defaults; #/r/<model>/<name>
  * loads GET /api/v1/r/<model>/<name>. Every edit runs eng.compute for the preview only; the browser's rule check shows as
  * a hint under the field the user touched and never blocks a save. Every server answer replaces the local record.
+ * Checks on a field (contract 0111 §5, §6): pattern, lengths and bounds show their message under a touched field
+ * (RangkaApp.fieldIssues); a true required_if adds the required mark and, once touched or after a save was tried,
+ * "<label> wajib diisi"; read_only_if is evaluated on the record as the kernel last answered it (nothing for a new
+ * record) and shows the field read only with "Tidak bisa diubah saat ini". All hints: the kernel decides.
  *
  * Page (Frappe document page): the header has the breadcrumb (app / model), the document number as title (a draft or
  * a non-submittable record: its title), the status pill and the actions; the form layout's tabs (a section's `tab`
@@ -43,12 +47,15 @@
 
   function fieldsOf(models, m) { return ((models[m] || {}).fields) || []; }
 
-  /** The body for POST/PATCH: stored, writable fields only (no compute, read_only or system keys); child rows keep `name`. */
+  /** The body for POST/PATCH: stored, writable fields only (no compute, read_only or system keys); child rows keep `name`.
+   *  A heading has no value and is never sent; a password only when something was typed (the kernel reads "" back, and
+   *  a missing key keeps the stored hash: contract 0111 §2). */
   function writableBody(models, m, rec) {
     var out = {};
     fieldsOf(models, m).forEach(function (f) {
-      if (f.compute || f.read_only || !(f.name in rec) || rec[f.name] === undefined) return;
+      if (f.compute || f.read_only || f.type === "heading" || !(f.name in rec) || rec[f.name] === undefined) return;
       var v = rec[f.name];
+      if (f.type === "password" && (v == null || v === "")) return;
       if (f.type === "table") {
         v = (v || []).map(function (row) {
           var r = writableBody(models, f.of, row);
@@ -220,6 +227,8 @@
 
   /** A read-only value that says nothing: empty, an empty table, or a zero number (a "Tidak" check still says something). */
   function blankValue(f, v) {
+    if (f && f.type === "password") return false; // never read back: "Disimpan tersembunyi" is what there is to say
+    if (f && f.type === "heading") return true;
     if (v == null || v === "") return true;
     if (Array.isArray(v)) return !v.length;
     if (f && NUMERIC[f.type]) return Number(v) === 0;
@@ -290,6 +299,8 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useRef = React.useRef, useContext = React.useContext;
   var NO_ERRORS = { fields: {}, rest: [] };
+  var WIDE_RO = { text: 1, richtext: 1, markdown: 1, barcode: 1 }; // read-only values across both columns
+  var SPAN = { table: 1, text: 1, heading: 1, richtext: 1, markdown: 1 }; // fields that take the whole row of the grid
 
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || (typeof v === "string" ? v : ""); }
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -382,6 +393,8 @@
     var trs = useState([]), transitions = trs[0], setTransitions = trs[1]; // GET …/transitions: what the caller may run now
     var tds = useState(null), tdlg = tds[0], setTdlg = tds[1]; // the dialog of a transition with fields: {t, values, errors}
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
+    var sts = useState(null), stored = sts[0], setStored = sts[1]; // the record as the kernel last answered it (read_only_if)
+    var tys = useState(false), tried = tys[0], setTried = tys[1]; // a save was tried: required_if says "wajib diisi" everywhere
 
     function put(n) { recRef.current = n; setRecState(n); }
     function markDirty(v) { dirtyRef.current = v; setDirty(v); }
@@ -392,9 +405,11 @@
       genRef.current++;
       if (r.name != null) ctx.cache.put(m, r);
       put(r);
+      setStored(r.name != null ? r : null);
       setApRev(function (x) { return x + 1; });
       markDirty(false);
       setTouched({});
+      setTried(false);
       return r;
     }
 
@@ -466,6 +481,7 @@
       busyRef.current = kind;
       setBusy(kind);
       setSrvErr(NO_ERRORS);
+      if (kind === "save" || kind === "submit" || /^transition:/.test(kind)) setTried(true);
       function done() { busyRef.current = null; setBusy(null); }
       Promise.resolve().then(fn).then(done, function (e) { done(); fail(e, kind); });
     }
@@ -716,9 +732,28 @@
       if (!f.depends_on) return true;
       try { return !!eng.evaluate(f.depends_on, eng.scopeFor(m, rec)); } catch (e) { return true; }
     }
+    // required_if and read_only_if (contract 0111 §5, §6) in the browser: a hint, the kernel decides. An expression the
+    // browser's evaluator cannot read shows nothing here (the kernel fails closed and says so on the save).
+    function holds(expr, r) {
+      try { return !!eng.evaluate(expr, eng.scopeFor(m, r)); } catch (e) { return false; }
+    }
+    function requiredNow(f) { return !!f.required || (!!f.required_if && holds(f.required_if, rec)); }
+    // read_only_if reads the record as the kernel last answered it, so it locks exactly what the kernel would refuse
+    function lockedNow(f) { return !isNew && !!stored && !!f.read_only_if && f.type !== "table" && holds(f.read_only_if, stored); }
 
-    // The browser's preview of the save rules, shown under fields the user changed.
+    // The browser's preview of the checks on a field (pattern, lengths, bounds, required_if) and of the save rules,
+    // shown under fields the user changed (required_if also after a save was tried).
     var hints = {};
+    if (!ro) {
+      mm.fields.forEach(function (f) {
+        if (f.type === "table" || f.type === "heading" || f.compute || f.read_only || lockedNow(f)) return;
+        var v = rec[f.name];
+        if (f.required_if && !f.required && (touched[f.name] || tried) && RA.valueMissing(v) && requiredNow(f)) { hints[f.name] = RA.checkMessage(f, "required"); return; }
+        if (!touched[f.name] || !RA.fieldIssues) return;
+        var iss = RA.fieldIssues(f, v);
+        if (iss.length) hints[f.name] = iss[0].message;
+      });
+    }
     if (dirty && !ro) {
       eng.runRules(m, rec, "save").forEach(function (x) {
         if (x.level !== "error") return;
@@ -755,7 +790,7 @@
       if (!onTab(i)) return;
       namesOf(s).forEach(function (n) {
         var f = eng.field(m, n);
-        if (f && visible(f) && !ro && !f.compute && !f.read_only) shown[n] = 1;
+        if (f && visible(f) && !ro && !f.compute && !f.read_only && !lockedNow(f)) shown[n] = 1;
       });
     });
     var summary = srvErr.rest.slice();
@@ -765,15 +800,17 @@
       var f = eng.field(m, n);
       if (!f || !visible(f)) return null;
       var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
-      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: f, rec: rec, readOnly: ro || wfLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
-        lockNote: wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
+      var condLocked = !ro && !wfLocked && lockedNow(f);
+      var fd = !f.required && f.required_if && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
+      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: rec, readOnly: ro || wfLocked || condLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
+        lockNote: condLocked ? "Tidak bisa diubah saat ini" : wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
     }
     /** One cell of the two-column grid: child tables and long text take the whole row. */
     function cell(n) {
       var el = fieldEl(n), f = eng.field(m, n);
       if (!el) return null;
-      return h("div", { key: n, className: f.type === "table" || f.type === "text" ? "ap-span" : undefined }, el);
+      return h("div", { key: n, className: SPAN[f.type] ? "ap-span" : undefined }, el);
     }
 
     var hiddenBlank = 0;
@@ -813,12 +850,23 @@
         }
         if (!fs.length) return null;
         var flat = fs.filter(function (f) { return f.type !== "table"; }), grids = fs.filter(function (f) { return f.type === "table"; });
+        // a heading (contract 0111 §4) splits the list: an h3, then its own description list
+        var chunks = [{ head: null, fields: [] }];
+        namesOf(s).forEach(function (n) {
+          var f = eng.field(m, n);
+          if (f && f.type === "heading" && visible(f)) chunks.push({ head: f, fields: [] });
+          else if (f && flat.indexOf(f) >= 0) chunks[chunks.length - 1].fields.push(f);
+        });
+        chunks = chunks.filter(function (c) { return c.fields.length; });
         body = h(React.Fragment, null,
           // a valid description list (dl > div > dt + dd): two columns from 900px, long text across both
-          flat.length ? h("dl", { className: "ap-ro-list" }, flat.map(function (f) {
-            return h("div", { key: f.name, className: f.type === "text" ? "wide" : undefined }, h("dt", null, L(f.label)),
-              h("dd", null, f.type === "select" && f.chip && rec[f.name] ? RA.cellFor(m, f.name, rec, ctx) : RA.fieldText(ctx, f, rec[f.name])));
-          })) : null,
+          chunks.map(function (c, ci) {
+            return h(React.Fragment, { key: ci }, c.head ? h(RA.FieldEditor, { ctx: ctx, model: m, field: c.head, rec: rec, readOnly: true, onChange: change }) : null,
+              h("dl", { className: "ap-ro-list" }, c.fields.map(function (f) {
+                return h("div", { key: f.name, className: WIDE_RO[f.type] ? "wide" : undefined }, h("dt", null, L(f.label)),
+                  h("dd", null, f.type === "select" && f.chip && rec[f.name] ? RA.cellFor(m, f.name, rec, ctx) : RA.fieldText(ctx, f, rec[f.name])));
+              })));
+          }),
           grids.map(function (f) { return h("div", { key: f.name, className: flat.length ? "ap-ro-grid" : undefined }, fieldEl(f.name)); }));
       } else {
         body = h("div", { className: "ap-docgrid" }, s.columns

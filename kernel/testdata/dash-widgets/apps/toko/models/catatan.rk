@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: catatan
+naming: CT-{#####}
+label: {id: Catatan}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+  - {name: jenis, type: select, label: {id: Jenis}, options: [{value: a, label: {id: A}}, {value: b, label: {id: B}}]}
+  - {name: nilai, type: int, label: {id: Nilai}}
+  - {name: tanggal, type: date, label: {id: Tanggal}}

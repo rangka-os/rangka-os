@@ -348,6 +348,7 @@ type Widget struct {
 	Name, Type, Chart, Model string
 	Aggregate, Field, Filter string
 	GroupBy, Grain, Period   string
+	StackBy                  string // chart: stacked_bar (contract 0122 §1)
 	Sort, If, Source         string
 	Limit, Span              int
 	Label                    Label
@@ -360,6 +361,7 @@ type Dashboard struct {
 	Label         Label
 	DefaultPeriod int
 	Cache         string
+	Filters       []string // date_range, outlet (contract 0122 §2)
 	Widgets       []*Widget
 	Raw           map[string]any
 	Doc           *rk.Doc
@@ -624,7 +626,7 @@ func parseModel(app string, doc *rk.Doc) *Model {
 func parseDashboard(app string, doc *rk.Doc) *Dashboard {
 	raw := asMap(doc.Data)
 	d := &Dashboard{Name: str(raw, "name"), App: app, Label: label(raw["label"]), DefaultPeriod: integer(raw, "default_period"),
-		Cache: str(raw, "cache"), Raw: raw, Doc: doc}
+		Cache: str(raw, "cache"), Filters: strList(raw["filters"]), Raw: raw, Doc: doc}
 	if d.DefaultPeriod == 0 {
 		d.DefaultPeriod = 30
 	}
@@ -635,7 +637,7 @@ func parseDashboard(app string, doc *rk.Doc) *Dashboard {
 		}
 		d.Widgets = append(d.Widgets, &Widget{Name: str(wm, "name"), Type: str(wm, "type"), Chart: str(wm, "chart"), Model: str(wm, "model"),
 			Aggregate: str(wm, "aggregate"), Field: str(wm, "field"), Filter: celText(wm["filter"]), GroupBy: str(wm, "group_by"),
-			Grain: str(wm, "grain"), Period: str(wm, "period"), Sort: str(wm, "sort"), If: celText(wm["if"]), Source: str(wm, "source"), Limit: integer(wm, "limit"),
+			Grain: str(wm, "grain"), Period: str(wm, "period"), StackBy: str(wm, "stack_by"), Sort: str(wm, "sort"), If: celText(wm["if"]), Source: str(wm, "source"), Limit: integer(wm, "limit"),
 			Span: integer(wm, "span"), Label: label(wm["label"]), Columns: strList(wm["columns"]), Raw: wm})
 	}
 	return d

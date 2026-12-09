@@ -1362,13 +1362,16 @@ def check_money(rep, p, mname, m, i, f, fields, visible):
 
 NUMERIC = ("currency", "int", "float", "percent")
 GROUPABLE = ("select", "link", "check", "date", "data")
+STACKABLE = ("select", "link", "check", "data")  # stack_by of a stacked bar (contract 0122 §1)
+SHARE_CHARTS = ("donut", "pie", "percent_bar", "stacked_bar")  # charts of shares (contract 0122 §5 share_aggregate)
 
 
-SOURCE_WIDGET_BANNED = ("model", "field", "filter", "group_by", "grain", "period", "aggregate", "sort", "columns", "chart")
+SOURCE_WIDGET_BANNED = ("model", "field", "filter", "group_by", "grain", "period", "aggregate", "sort", "columns", "chart", "stack_by")
 
 
 def check_dashboard(rep, p, db, visible, optional, allmodels, app):
     seen = set()
+    any_period = any_outlet = False  # a widget the date_range / outlet filter moves (contract 0122 §5)
     for i, w in enumerate(db.get("widgets", [])):
         at = f"widgets/{i}"
         if w.get("name") in seen:
@@ -1410,13 +1413,33 @@ def check_dashboard(rep, p, db, visible, optional, allmodels, app):
             return f
         agg = w.get("aggregate", "count")
         need("field", w.get("field"), NUMERIC if agg != "count" else None, f"{agg} needs a number field ({', '.join(NUMERIC)})")
-        g = need("group_by", w.get("group_by"), GROUPABLE, "group by a select, link, check, date or data field")
+        chart = w.get("chart") if isinstance(w.get("chart"), str) else ""
+        if chart == "heatmap":
+            # day of the week by hour of a datetime (contract 0122 §1)
+            g = need("group_by", w.get("group_by"), None, "")
+            gb = w.get("group_by")
+            if gb is not None and gb in known:
+                ok = (g is not None and g.get("type") == "datetime") or (g is None and gb in ("created_at", "modified_at"))
+                if not ok:
+                    typ = g.get("type") if g is not None else "a system field"
+                    rep.add("error", p, f"{at}/group_by", "heatmap_needs_datetime", f'a heatmap groups by a datetime field (day of week by hour); "{gb}" is {typ}')
+        else:
+            g = need("group_by", w.get("group_by"), GROUPABLE, "group by a select, link, check, date or data field")
         if w.get("grain") and (not g or g.get("type") != "date"):
             rep.add("error", p, f"{at}/grain", "grain_without_date", "grain only applies when group_by is a date field")
-        if g and g.get("type") == "date" and not w.get("grain"):
+        if chart != "heatmap" and g and g.get("type") == "date" and not w.get("grain"):
             rep.add("warn", p, f"{at}/grain", "missing_grain", "date grouping without grain uses one bar per day; set grain: week or month")
-        if w.get("chart") == "line" and g and g.get("type") != "date":
-            rep.add("warn", p, f"{at}/chart", "line_without_time", "line charts read as a trend over time; group by a date field or use bar")
+        if chart in ("line", "area") and g and g.get("type") != "date":
+            rep.add("warn", p, f"{at}/chart", "line_without_time", f"{chart} charts read as a trend over time; group by a date field or use bar")
+        need("stack_by", w.get("stack_by"), STACKABLE, "stack by a select, link, check or data field")
+        if w.get("stack_by") is not None and chart != "stacked_bar":
+            rep.add("warn", p, f"{at}/stack_by", "ignored", "stack_by only applies to chart: stacked_bar")
+        if chart in SHARE_CHARTS and agg in ("avg", "min", "max"):
+            rep.add("warn", p, f"{at}/aggregate", "share_aggregate", f"{chart} shows shares of a total; {agg} values do not add up, use count or sum")
+        if isinstance(w.get("period"), str) and w.get("period"):
+            any_period = True
+        if mn == "outlet" or any(f.get("type") == "link" and f.get("to") == "outlet" for f in fields.values()):
+            any_outlet = True
         need("period", w.get("period"), ("date", "datetime"), "period needs a date field")
         for j, c in enumerate(w.get("columns", [])):
             need(f"columns/{j}", c)
@@ -1427,6 +1450,16 @@ def check_dashboard(rep, p, db, visible, optional, allmodels, app):
             rep.add("warn", p, f"{at}/group_by", "ignored", "number widgets ignore group_by")
         if "filter" in w:
             check_expr(rep, p, f"{at}/filter", w["filter"], m, fields, visible)
+    for i, fv in enumerate(db.get("filters") or [] if isinstance(db.get("filters"), list) else []):
+        at = f"filters/{i}"
+        if fv == "outlet":
+            if "outlet" not in visible:
+                rep.add("error", p, at, "no_outlet_model", "the outlet filter needs the model outlet in this app or its dependencies")
+            elif not any_outlet:
+                rep.add("warn", p, at, "filter_unused", "no widget follows the outlet filter: none of their models is outlet or links to it")
+        elif fv == "date_range":
+            if not any_period:
+                rep.add("warn", p, at, "filter_unused", "no widget follows the date_range filter: give a widget period: <date field>")
 
 
 def with_parent(mname, m, fields, visible):

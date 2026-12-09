@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: penjualan
+naming: PJ-{#####}
+label: {id: Penjualan}
+fields:
+  - {name: outlet, type: link, to: outlet, label: {id: Outlet}, required: true}
+  - {name: outlet_tujuan, type: link, to: outlet, label: {id: Outlet tujuan}}
+  - {name: tanggal, type: date, label: {id: Tanggal}, default: today()}
+  - {name: dibayar_pada, type: datetime, label: {id: Dibayar pada}}
+  - name: metode
+    type: select
+    label: {id: Metode bayar}
+    options:
+      - {value: tunai, label: {id: Tunai}}
+      - {value: qris, label: {id: QRIS}}
+  - {name: kasir, type: data, label: {id: Kasir}}
+  - {name: lunas, type: check, label: {id: Lunas}}
+  - {name: total, type: currency, label: {id: Total}}

@@ -1,0 +1,25 @@
+kas/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/kas/module.rk and an app (contract 0001)
+kas/dashboards/kas_ganda.rk:4:10  error  schema  filters  ['outlet', 'outlet', 'wilayah'] has non-unique elements
+kas/dashboards/kas_ganda.rk:4:10  error  schema  filters  ['outlet', 'outlet', 'wilayah'] is too long
+kas/dashboards/kas_ganda.rk:4:27  error  schema  filters/2  'wilayah' is not one of ['date_range', 'outlet']
+toko/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/toko/module.rk and an app (contract 0001)
+toko/dashboards/toko_salah.rk:17:45  error  schema  widgets/11/chart  'radar' is not one of ['bar', 'line', 'donut', 'funnel', 'pie', 'area', 'stacked_bar', 'heatmap', 'percent_bar', 'table']
+toko/dashboards/toko_salah.rk:9:5  error  schema  widgets/3  'stack_by' is a required property
+kas/dashboards/kas_ganda.rk:4:11  error  no_outlet_model  filters/0  the outlet filter needs the model outlet in this app or its dependencies
+kas/dashboards/kas_ganda.rk:4:19  error  no_outlet_model  filters/1  the outlet filter needs the model outlet in this app or its dependencies
+kas/dashboards/kas_ringkas.rk:4:11  error  no_outlet_model  filters/0  the outlet filter needs the model outlet in this app or its dependencies
+toko/dashboards/toko_salah.rk:6:133  error  bad_field_type  widgets/0/stack_by  "tanggal" is date; stack by a select, link, check or data field
+toko/dashboards/toko_salah.rk:7:129  error  bad_field_type  widgets/1/stack_by  "nilai" is int; stack by a select, link, check or data field
+toko/dashboards/toko_salah.rk:8:131  error  unknown_field  widgets/2/stack_by  "warna" is not a field of catatan
+toko/dashboards/toko_salah.rk:10:109  warn   ignored  widgets/4/stack_by  stack_by only applies to chart: stacked_bar
+toko/dashboards/toko_salah.rk:11:110  error  heatmap_needs_datetime  widgets/5/group_by  a heatmap groups by a datetime field (day of week by hour); "jenis" is select
+toko/dashboards/toko_salah.rk:12:108  error  heatmap_needs_datetime  widgets/6/group_by  a heatmap groups by a datetime field (day of week by hour); "status" is a system field
+toko/dashboards/toko_salah.rk:13:125  error  grain_without_date  widgets/7/grain  grain only applies when group_by is a date field
+toko/dashboards/toko_salah.rk:14:119  warn   share_aggregate  widgets/8/aggregate  pie shows shares of a total; avg values do not add up, use count or sum
+toko/dashboards/toko_salah.rk:15:120  warn   share_aggregate  widgets/9/aggregate  donut shows shares of a total; max values do not add up, use count or sum
+toko/dashboards/toko_salah.rk:16:44  warn   line_without_time  widgets/10/chart  area charts read as a trend over time; group by a date field or use bar
+toko/dashboards/toko_salah.rk:18:64  error  source_conflict  widgets/12/stack_by  a widget with source: approvals reads the kernel's queue and takes no stack_by
+toko/dashboards/toko_salah.rk:4:11  warn   filter_unused  filters/0  no widget follows the date_range filter: give a widget period: <date field>
+toko/dashboards/toko_salah.rk:4:23  warn   filter_unused  filters/1  no widget follows the outlet filter: none of their models is outlet or links to it
+
+15 error(s), 8 warning(s)

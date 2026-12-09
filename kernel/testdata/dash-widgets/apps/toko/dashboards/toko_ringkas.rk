@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+name: toko_ringkas
+label: {id: Ringkasan toko}
+filters: [date_range, outlet]
+widgets:
+  - {name: omzet, type: number, label: {id: Omzet}, model: penjualan, aggregate: sum, field: total, period: tanggal}
+  - {name: per_metode, type: chart, chart: pie, label: {id: Per metode}, model: penjualan, group_by: metode, aggregate: sum, field: total, period: tanggal}
+  - {name: tren, type: chart, chart: area, label: {id: Tren}, model: penjualan, group_by: tanggal, grain: week, aggregate: sum, field: total, period: tanggal}
+  - {name: tumpuk, type: chart, chart: stacked_bar, label: {id: Per minggu dan metode}, model: penjualan, group_by: tanggal, grain: week, stack_by: metode, period: tanggal}
+  - {name: jam_ramai, type: chart, chart: heatmap, label: {id: Jam ramai}, model: penjualan, group_by: dibayar_pada, period: dibayar_pada}
+  - {name: jam_dibuat, type: chart, chart: heatmap, label: {id: Jam dibuat}, model: penjualan, group_by: created_at}
+  - {name: porsi, type: chart, chart: percent_bar, label: {id: Porsi lunas}, model: penjualan, group_by: lunas}
+  - {name: tabel_kasir, type: chart, chart: table, label: {id: Per kasir}, model: penjualan, group_by: kasir, aggregate: sum, field: total, sort: -value, limit: 10}
+  - {name: catatan, type: number, label: {id: Catatan}, model: catatan}

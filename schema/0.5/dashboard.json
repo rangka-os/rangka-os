@@ -41,6 +41,18 @@
       "minimum": 1,
       "default": 30
     },
+    "filters": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "date_range",
+          "outlet"
+        ]
+      },
+      "uniqueItems": true,
+      "maxItems": 2,
+      "description": "Dashboard-wide filters the viewer may set (contract 0122): date_range = a first and last day instead of the period, for widgets with period; outlet = one outlet, for widgets over outlet or a model linking to it."
+    },
     "roles": {
       "type": "array",
       "items": {
@@ -125,9 +137,15 @@
             "bar",
             "line",
             "donut",
-            "funnel"
+            "funnel",
+            "pie",
+            "area",
+            "stacked_bar",
+            "heatmap",
+            "percent_bar",
+            "table"
           ],
-          "description": "Chart type (type: chart)."
+          "description": "Chart type (type: chart). pie, area, stacked_bar (needs stack_by), heatmap (group_by a datetime: day of week by hour), percent_bar and table: contract 0122."
         },
         "group_by": {
           "$ref": "model.json#/$defs/name",
@@ -140,6 +158,10 @@
             "month"
           ],
           "description": "Bucket size when group_by is a date field."
+        },
+        "stack_by": {
+          "$ref": "model.json#/$defs/name",
+          "description": "select, link, check or data field that splits each bar (chart: stacked_bar, contract 0122)."
         },
         "sort": {
           "type": "string",
@@ -264,6 +286,23 @@
           "then": {
             "required": [
               "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "chart": {
+                "const": "stacked_bar"
+              }
+            },
+            "required": [
+              "chart"
+            ]
+          },
+          "then": {
+            "required": [
+              "stack_by"
             ]
           }
         }

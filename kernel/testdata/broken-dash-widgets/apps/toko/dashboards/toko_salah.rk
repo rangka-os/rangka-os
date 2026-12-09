@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+name: toko_salah
+label: {id: Dasbor salah}
+filters: [date_range, outlet]
+widgets:
+  - {name: tumpuk_tanggal, type: chart, chart: stacked_bar, label: {id: Tumpuk tanggal}, model: catatan, group_by: jenis, stack_by: tanggal}
+  - {name: tumpuk_angka, type: chart, chart: stacked_bar, label: {id: Tumpuk angka}, model: catatan, group_by: jenis, stack_by: nilai}
+  - {name: tumpuk_hilang, type: chart, chart: stacked_bar, label: {id: Tumpuk hilang}, model: catatan, group_by: jenis, stack_by: warna}
+  - {name: tanpa_tumpuk, type: chart, chart: stacked_bar, label: {id: Tanpa tumpuk}, model: catatan, group_by: jenis}
+  - {name: batang, type: chart, chart: bar, label: {id: Batang}, model: catatan, group_by: jenis, stack_by: jenis}
+  - {name: panas_tanggal, type: chart, chart: heatmap, label: {id: Panas tanggal}, model: catatan, group_by: jenis}
+  - {name: panas_status, type: chart, chart: heatmap, label: {id: Panas status}, model: catatan, group_by: status}
+  - {name: panas_grain, type: chart, chart: heatmap, label: {id: Panas grain}, model: catatan, group_by: created_at, grain: week}
+  - {name: pai_rata, type: chart, chart: pie, label: {id: Pai rata-rata}, model: catatan, group_by: jenis, aggregate: avg, field: nilai}
+  - {name: donat_maks, type: chart, chart: donut, label: {id: Donat maks}, model: catatan, group_by: jenis, aggregate: max, field: nilai}
+  - {name: area_jenis, type: chart, chart: area, label: {id: Area jenis}, model: catatan, group_by: jenis}
+  - {name: grafik_aneh, type: chart, chart: radar, label: {id: Radar}, model: catatan, group_by: jenis}
+  - {name: antrean, type: number, source: approvals, stack_by: jenis, label: {id: Antrean}}

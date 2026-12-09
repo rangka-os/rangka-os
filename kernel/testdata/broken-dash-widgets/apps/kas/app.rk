@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+name: kas
+version: 1.0.0
+title: {id: Kas, en: Cash}
+requires: {rangka: '>=0.5'}
+dashboards: [kas_ringkas, kas_ganda]
+menu:
+  - group: {id: Kas}
+    items: [kas_masuk]

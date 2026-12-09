@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+name: kas_ringkas
+label: {id: Ringkasan kas}
+filters: [outlet, date_range]
+widgets:
+  - {name: masuk, type: number, label: {id: Kas masuk}, model: kas_masuk, aggregate: sum, field: jumlah, period: tanggal}

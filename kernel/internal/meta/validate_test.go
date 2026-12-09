@@ -644,3 +644,19 @@ func TestOnDeleteValidation(t *testing.T) {
 		t.Error("OnDelete default or value")
 	}
 }
+
+// Dashboard chart types and filters (contract 0122): the valid fixture uses every new chart type and both filters with
+// no finding; the broken one has every new code once and matches the Python validator.
+func TestDashWidgetsValid(t *testing.T) {
+	wd, _ := os.Getwd()
+	os.Chdir("../..")
+	defer os.Chdir(wd)
+	_, rep := ValidateOpts(Options{AppsDir: "testdata/dash-widgets/apps", SiteDir: "testdata/dash-widgets/site"}, nil, schema.Embedded())
+	if items := withoutDeprecations(rep); len(items) != 0 {
+		t.Fatalf("%v", items)
+	}
+}
+
+func TestBrokenDashWidgetsMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-dash-widgets.expected.txt", Options{AppsDir: "testdata/broken-dash-widgets/apps", SiteDir: "testdata/broken-dash-widgets/site"})
+}

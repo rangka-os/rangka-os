@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kas_masuk
+naming: KM-{#####}
+label: {id: Kas masuk}
+fields:
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+  - {name: jumlah, type: currency, label: {id: Jumlah}}

@@ -940,6 +940,12 @@ func cycleItems(list []map[string]any) [][2]string {
 var numericTypes = []string{"currency", "int", "float", "percent"}
 var groupable = []string{"select", "link", "check", "date", "data"}
 
+// stackable are the field types a stacked bar splits by (stack_by, contract 0122 §1): groupable without date.
+var stackable = []string{"select", "link", "check", "data"}
+
+// shareCharts draw shares of a total (contract 0122 §5 share_aggregate).
+var shareCharts = []string{"donut", "pie", "percent_bar", "stacked_bar"}
+
 func contains(l []string, s string) bool {
 	for _, x := range l {
 		if x == s {
@@ -950,11 +956,12 @@ func contains(l []string, s string) bool {
 }
 
 // sourceWidgetBanned are the widget keys a widget with a source cannot carry: they all describe a model.
-var sourceWidgetBanned = []string{"model", "field", "filter", "group_by", "grain", "period", "aggregate", "sort", "columns", "chart"}
+var sourceWidgetBanned = []string{"model", "field", "filter", "group_by", "grain", "period", "aggregate", "sort", "columns", "chart", "stack_by"}
 
 func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map[string]bool, all map[string]vis, app string) {
 	p := d.Doc.Path
 	seen := map[string]bool{}
+	anyPeriod, anyOutlet := false, false // a widget the date_range / outlet filter moves (contract 0122 §5)
 	for i, wv := range asList(d.Raw["widgets"]) {
 		w := asMap(wv)
 		at := fmt.Sprintf("widgets/%d", i)
@@ -1021,15 +1028,50 @@ func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map
 			kinds = numericTypes
 		}
 		need("field", w["field"], kinds, fmt.Sprintf("%s needs a number field (%s)", agg, strings.Join(numericTypes, ", ")))
-		g := need("group_by", w["group_by"], groupable, "group by a select, link, check, date or data field")
+		chart := str(w, "chart")
+		var g map[string]any
+		if chart == "heatmap" {
+			// day of the week by hour of a datetime (contract 0122 §1)
+			g = need("group_by", w["group_by"], nil, "")
+			if gb := pyStr(w["group_by"]); w["group_by"] != nil && known[gb] {
+				ok := g != nil && str(g, "type") == "datetime" || g == nil && (gb == "created_at" || gb == "modified_at")
+				if !ok {
+					typ := "a system field"
+					if g != nil {
+						typ = pyStr(g["type"])
+					}
+					v.rep.add("error", p, at+"/group_by", "heatmap_needs_datetime", fmt.Sprintf(`a heatmap groups by a datetime field (day of week by hour); "%s" is %s`, gb, typ))
+				}
+			}
+		} else {
+			g = need("group_by", w["group_by"], groupable, "group by a select, link, check, date or data field")
+		}
 		if gr, _ := w["grain"].(string); gr != "" && (g == nil || str(g, "type") != "date") {
 			v.rep.add("error", p, at+"/grain", "grain_without_date", "grain only applies when group_by is a date field")
 		}
-		if g != nil && str(g, "type") == "date" && (w["grain"] == nil || w["grain"] == "") {
+		if chart != "heatmap" && g != nil && str(g, "type") == "date" && (w["grain"] == nil || w["grain"] == "") {
 			v.rep.add("warn", p, at+"/grain", "missing_grain", "date grouping without grain uses one bar per day; set grain: week or month")
 		}
-		if str(w, "chart") == "line" && g != nil && str(g, "type") != "date" {
-			v.rep.add("warn", p, at+"/chart", "line_without_time", "line charts read as a trend over time; group by a date field or use bar")
+		if (chart == "line" || chart == "area") && g != nil && str(g, "type") != "date" {
+			v.rep.add("warn", p, at+"/chart", "line_without_time", chart+" charts read as a trend over time; group by a date field or use bar")
+		}
+		need("stack_by", w["stack_by"], stackable, "stack by a select, link, check or data field")
+		if w["stack_by"] != nil && chart != "stacked_bar" {
+			v.rep.add("warn", p, at+"/stack_by", "ignored", "stack_by only applies to chart: stacked_bar")
+		}
+		if contains(shareCharts, chart) && (agg == "avg" || agg == "min" || agg == "max") {
+			v.rep.add("warn", p, at+"/aggregate", "share_aggregate", fmt.Sprintf("%s shows shares of a total; %s values do not add up, use count or sum", chart, agg))
+		}
+		if pr, _ := w["period"].(string); pr != "" {
+			anyPeriod = true
+		}
+		if mn == "outlet" {
+			anyOutlet = true
+		}
+		for _, f := range fields {
+			if str(f, "type") == "link" && str(f, "to") == "outlet" {
+				anyOutlet = true
+			}
 		}
 		need("period", w["period"], []string{"date", "datetime"}, "period needs a date field")
 		for j, c := range asList(w["columns"]) {
@@ -1044,6 +1086,21 @@ func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map
 		}
 		if fx, ok := w["filter"]; ok {
 			v.expr(p, at+"/filter", fx, fields, visible)
+		}
+	}
+	for i, fv := range asList(d.Raw["filters"]) {
+		at := fmt.Sprintf("filters/%d", i)
+		switch pyStr(fv) {
+		case "outlet":
+			if _, ok := visible["outlet"]; !ok {
+				v.rep.add("error", p, at, "no_outlet_model", "the outlet filter needs the model outlet in this app or its dependencies")
+			} else if !anyOutlet {
+				v.rep.add("warn", p, at, "filter_unused", "no widget follows the outlet filter: none of their models is outlet or links to it")
+			}
+		case "date_range":
+			if !anyPeriod {
+				v.rep.add("warn", p, at, "filter_unused", "no widget follows the date_range filter: give a widget period: <date field>")
+			}
 		}
 	}
 }

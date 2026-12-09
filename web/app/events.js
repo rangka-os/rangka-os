@@ -11,6 +11,8 @@
  *                           live.
  *   onState(fn) → off       told on every change of state()
  *   restart()               reopen (the person or the organisation changed: the stream belongs to the session)
+ *   onEnd(fn) → off         told when the kernel ends the stream because its session ended or its address is no longer
+ *                           allowed (`event: session_end`, contract 0114 §4); the stream stays closed until restart()
  *
  * Unit-tested in test/events.test.js with a stand-in EventSource.
  */
@@ -20,7 +22,7 @@
   var RA = global.RangkaApp = global.RangkaApp || {};
 
   function create(ES, url) {
-    var subs = {}, count = 0, es = null, attached = {}, st = "off", watchers = [];
+    var subs = {}, count = 0, es = null, attached = {}, st = "off", watchers = [], enders = [], ended = false;
 
     function set(s) {
       if (s === st) return;
@@ -39,8 +41,14 @@
       attached[type] = true;
       es.addEventListener(type, dispatch(type));
     }
+    function onSessionEnd() {
+      // the session behind the stream is gone: no reconnect (it would answer 401), and the app asks to sign in again
+      ended = true;
+      close();
+      enders.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a listener's fault stays its own */ } });
+    }
     function open() {
-      if (es || !count) return;
+      if (es || !count || ended) return;
       if (!ES) { set("off"); return; }
       try {
         es = new ES(url, { withCredentials: true });
@@ -53,6 +61,7 @@
         if (es && es.readyState === 2) { es = null; set("off"); } else set("connecting");
       };
       Object.keys(subs).forEach(function (t) { if ((subs[t] || []).length) attach(t); });
+      es.addEventListener("session_end", onSessionEnd);
     }
     function close() {
       if (es) { try { es.close(); } catch (e) { /* already closed */ } }
@@ -79,7 +88,11 @@
         watchers.push(fn);
         return function () { watchers = watchers.filter(function (x) { return x !== fn; }); };
       },
-      restart: function () { close(); open(); }
+      onEnd: function (fn) {
+        enders.push(fn);
+        return function () { enders = enders.filter(function (x) { return x !== fn; }); };
+      },
+      restart: function () { close(); ended = false; open(); }
     };
   }
 

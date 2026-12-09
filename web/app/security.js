@@ -7,13 +7,15 @@
  * full session asks for the current password first.
  *
  * RangkaApp.SecurityPage #/pengaturan/keamanan, for everyone signed in with a browser: two-factor state, turning it on
- * or off, new recovery codes, and the password change (POST /api/v1/me/password).
+ * or off, new recovery codes, the password change (POST /api/v1/me/password), the account's sessions with ending one,
+ * the others or all (contract 0114 §2), and for an owner the IP allowlist per role (contract 0114 §5.1).
  *
  * Before a first enrolment from a pending session the kernel may ask for proof (contract 0100 §3): the enrolment code an
  * owner handed over after a reset (403 enrol_code_required), or a code it mailed (202 {step: "email_code"}).
  *
  * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, secondStepOf, nextExpired, recoveryText,
- * twoFactorLabel, loginErrorText, passwordProblem.
+ * twoFactorLabel, loginErrorText, passwordProblem, sessionDeviceText, sessionSeenText, sessionMetaText, sessionsManyOrgs,
+ * parseRanges, allowlistBody, allowlistDraft, allowlistErrorText.
  */
 (function (global) {
   "use strict";
@@ -89,6 +91,93 @@
     return "";
   }
 
+  /* ----- sessions and the IP allowlist (contract 0114) */
+
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  var METHODS = { password: "kata sandi", link: "tautan masuk", upstream: "akun organisasi", saml: "SSO", pin: "PIN kasir" };
+
+  /** What a session runs on, from GET /api/v1/me/sessions: "Chrome di Android", the paired device of a PIN session,
+   *  a system session, or "Perangkat tidak dikenal". */
+  function sessionDeviceText(si) {
+    if (!si) return "";
+    if (si.device) return "Perangkat kasir " + (si.device.name || si.device.id);
+    if (si.system) return "Sesi sistem";
+    var b = si.browser || "", o = si.os || "";
+    if (b && o) return b + " di " + o;
+    return b || o || "Perangkat tidak dikenal";
+  }
+
+  /** "27 Okt 2026" in the browser's time zone. */
+  function shortDate(d) { return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear(); }
+
+  /** When a session was last used, in words: "Sedang dipakai" (this one), "Belum selesai masuk" (pending),
+   *  "Aktif baru saja", "Aktif 5 menit lalu", "Aktif 3 jam lalu", "Aktif 27 Okt 2026". now is a Date (tests). */
+  function sessionSeenText(si, now) {
+    if (!si) return "";
+    if (si.current) return "Sedang dipakai";
+    if (si.pending) return "Belum selesai masuk";
+    var at = new Date(si.last_seen_at || si.created_at || 0), n = now instanceof Date ? now : new Date();
+    var min = Math.floor((n.getTime() - at.getTime()) / 60000);
+    if (isNaN(min)) return "";
+    if (min < 2) return "Aktif baru saja";
+    if (min < 60) return "Aktif " + min + " menit lalu";
+    if (min < 24 * 60) return "Aktif " + Math.floor(min / 60) + " jam lalu";
+    return "Aktif " + shortDate(at);
+  }
+
+  /** The small line under a session: address, last use, how it was opened, and the organisation when the account
+   *  has sessions in more than one. */
+  function sessionMetaText(si, now, manyOrgs) {
+    var out = [];
+    if (si.ip) out.push(si.ip);
+    var seen = sessionSeenText(si, now);
+    if (seen) out.push(seen);
+    if (METHODS[si.method]) out.push("lewat " + METHODS[si.method]);
+    if (manyOrgs && si.org) out.push(si.org.name || si.org.id);
+    return out.join(" · ");
+  }
+
+  /** Whether the sessions span more than one organisation. */
+  function sessionsManyOrgs(list) {
+    var seen = {};
+    (list || []).forEach(function (si) { if (si && si.org) seen[si.org.id] = true; });
+    return Object.keys(seen).length > 1;
+  }
+
+  /** The entries typed for one role: one per line, commas and spaces also separate; empty ones dropped. */
+  function parseRanges(text) {
+    return String(text || "").split(/[\s,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  /** PUT /api/v1/ip-allowlist's body from the form's {role: text}: every role in draft, its entries parsed ([] = no limit). */
+  function allowlistBody(draft) {
+    var roles = {};
+    Object.keys(draft || {}).forEach(function (r) { roles[r] = parseRanges(draft[r]); });
+    return { roles: roles };
+  }
+
+  /** The form's {role: text} from GET /api/v1/ip-allowlist. */
+  function allowlistDraft(view) {
+    var out = {};
+    ((view && view.roles) || []).forEach(function (x) { if (x && x.role) out[x.role] = (x.ranges || []).join("\n"); });
+    return out;
+  }
+
+  /** The message for a refused allowlist save (422 bad_ip_range / unknown_role / too_many_ranges, 409 lockout). */
+  function allowlistErrorText(e) {
+    if (!e) return "";
+    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
+    return e.message || "Daftar tidak bisa disimpan. Coba lagi.";
+  }
+
+  RA.sessionDeviceText = sessionDeviceText;
+  RA.sessionSeenText = sessionSeenText;
+  RA.sessionMetaText = sessionMetaText;
+  RA.sessionsManyOrgs = sessionsManyOrgs;
+  RA.parseRanges = parseRanges;
+  RA.allowlistBody = allowlistBody;
+  RA.allowlistDraft = allowlistDraft;
+  RA.allowlistErrorText = allowlistErrorText;
   RA.secretGroups = secretGroups;
   RA.normaliseTwoFactorCode = normaliseCode;
   RA.codeKind = codeKind;
@@ -299,6 +388,123 @@
         h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !cur || !next }, "Ganti kata sandi"))));
   }
 
+  /** Sesi aktif: every session of the account, ending one, the others, or all (contract 0114 §2). */
+  function SessionsCard(p) {
+    var ls = useState({ loading: true, list: [], error: null }), s = ls[0], set = ls[1];
+    var bs = useState(""), busy = bs[0], setBusy = bs[1];
+    function load() {
+      return p.api.sessions().then(function (b) { set({ loading: false, list: (b && b.sessions) || [], error: null }); },
+        function (e) { set({ loading: false, list: [], error: e }); });
+    }
+    useEffect(function () { load(); }, []);
+    function end(si) {
+      if (busy) return;
+      setBusy(si.id);
+      p.api.endSession(si.id).then(function () {
+        setBusy("");
+        if (si.current) { global.location.reload(); return; }
+        p.toast("ok", "Sesi diakhiri", sessionDeviceText(si) + " harus masuk lagi.");
+        load();
+      }, function (e) { setBusy(""); p.toast("bad", "Sesi tidak bisa diakhiri", loginErrorText(e)); load(); });
+    }
+    function endOthers() {
+      if (busy) return;
+      setBusy("others");
+      p.api.endOtherSessions().then(function (b) {
+        setBusy("");
+        p.toast("ok", (b && b.ended) ? b.ended + " sesi lain diakhiri" : "Tidak ada sesi lain", "Perangkat ini tetap masuk.");
+        load();
+      }, function (e) { setBusy(""); p.toast("bad", "Sesi tidak bisa diakhiri", loginErrorText(e)); });
+    }
+    var now = new Date(), many = sessionsManyOrgs(s.list);
+    var others = s.list.filter(function (si) { return !si.current; }).length;
+    var body;
+    if (s.loading) body = h(R.Spinner, null);
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar sesi tidak bisa dimuat" }, loginErrorText(s.error));
+    else body = h("ul", { className: "ap-sessions", "aria-label": "Sesi aktif" }, s.list.map(function (si) {
+      var dev = sessionDeviceText(si);
+      return h("li", { key: si.id, className: "ap-session", "data-session": si.id },
+        h("div", { className: "ap-session-who" },
+          h("span", { className: "ap-session-dev" }, h("b", null, dev),
+            si.current ? h(R.Lozenge, { tone: "ok" }, "Perangkat ini") : null,
+            si.pending ? h(R.Lozenge, { tone: "warn" }, "Menunggu kode") : null),
+          h("span", { className: "ap-muted" }, sessionMetaText(si, now, many))),
+        h(R.Button, { size: "sm", variant: si.current ? "default" : "quiet", loading: busy === si.id, disabled: !!busy,
+          "aria-label": (si.current ? "Keluar dari " : "Akhiri sesi ") + dev, onClick: function () { end(si); } }, si.current ? "Keluar" : "Akhiri"));
+    }));
+    return h(R.Card, { title: "Sesi aktif", className: "ap-security-card" },
+      h("p", { className: "ap-muted" }, "Tempat akunmu sedang masuk. Akhiri sesi yang tidak kamu kenal, misalnya HP yang hilang; perangkat itu harus masuk lagi dengan kata sandi."),
+      body,
+      h("div", { className: "ap-recovery-actions" },
+        h(R.Button, { onClick: endOthers, loading: busy === "others", disabled: !!busy || !others }, "Akhiri semua sesi lain"),
+        h(R.Button, { variant: "quiet", disabled: !!busy, onClick: function () {
+          p.api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { p.toast("bad", "Tidak bisa keluar", loginErrorText(e)); });
+        } }, "Keluar dari semua perangkat")),
+      h("p", { className: "ap-muted" }, "Keluar dari semua perangkat juga mengakhiri sesi ini dan melupakan browser yang sudah dikenal. Token API yang sudah dibuat tetap berlaku."));
+  }
+
+  function roleName(meta, role) {
+    if (role === "owner") return "Pemilik";
+    var d = ((meta && meta.roles) || {})[role], l = d && d.label;
+    if (l && typeof l === "object") l = RA.L ? RA.L(l) : l.id || l.en;
+    return l || role;
+  }
+
+  /** Jaringan yang diizinkan: the owner limits roles to addresses (contract 0114 §5.1). */
+  function NetworkCard(p) {
+    var vs = useState({ loading: true, view: null, error: null }), s = vs[0], set = vs[1];
+    var ds = useState({}), draft = ds[0], setDraft = ds[1];
+    var as = useState(""), adding = as[0], setAdding = as[1];
+    var es = useState(null), err = es[0], setErr = es[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function show(v) { set({ loading: false, view: v, error: null }); setDraft(allowlistDraft(v)); }
+    useEffect(function () {
+      p.api.ipAllowlist().then(show, function (e) { set({ loading: false, view: null, error: e }); });
+    }, []);
+    if (s.error && s.error.status === 403) return null;
+    var roles = ["owner"].concat(Object.keys((p.meta && p.meta.roles) || {}).filter(function (r) { return r !== "owner"; }).sort());
+    var limited = Object.keys(draft).sort(function (a, b) { return roles.indexOf(a) - roles.indexOf(b); });
+    var free = roles.filter(function (r) { return !(r in draft); });
+    function save(e) {
+      if (e) e.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      setErr(null);
+      p.api.setIPAllowlist(allowlistBody(draft)).then(function (v) {
+        setBusy(false); show(v);
+        p.toast("ok", "Jaringan yang diizinkan disimpan", "Berlaku sekarang untuk semua sesi.");
+      }, function (x) { setBusy(false); setErr(x); });
+    }
+    var body;
+    if (s.loading) body = h(R.Spinner, null);
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar tidak bisa dimuat" }, allowlistErrorText(s.error));
+    else body = h("form", { className: "ap-security-form ap-network-form", onSubmit: save, noValidate: true },
+      h("p", { className: "ap-muted" }, "Alamatmu sekarang: ", h("code", { "data-address": s.view.address }, s.view.address || "tidak diketahui")),
+      err ? h(R.Alert, { tone: "bad", title: allowlistErrorText(err) }) : null,
+      limited.length ? null : h("p", { className: "ap-muted" }, "Belum ada batasan: semua peran bisa dipakai dari mana saja."),
+      limited.map(function (r) {
+        return h("div", { key: r, className: "ap-network-role" },
+          h(R.Textarea, { id: "ap-net-" + r, label: roleName(p.meta, r), rows: 3, value: draft[r], spellCheck: false,
+            hint: "Satu alamat atau rentang per baris, misalnya 203.0.113.7 atau 10.0.0.0/8.",
+            onChange: function (ev) { var v = ev.target.value; setDraft(function (d) { var n = Object.assign({}, d); n[r] = v; return n; }); } }),
+          h(R.Button, { size: "sm", variant: "quiet", "aria-label": "Hapus batasan " + roleName(p.meta, r),
+            onClick: function () { setDraft(function (d) { var n = Object.assign({}, d); delete n[r]; return n; }); } }, "Hapus batasan"));
+      }),
+      free.length ? h("div", { className: "ap-network-add" },
+        h(R.NativeSelect, { id: "ap-net-add", label: "Batasi peran", value: adding, onChange: function (ev) { setAdding(ev.target.value); },
+          options: [{ value: "", label: "Pilih peran" }].concat(free.map(function (r) { return { value: r, label: roleName(p.meta, r) }; })) }),
+        h(R.Button, { disabled: !adding, onClick: function () {
+          if (!adding) return;
+          var r = adding;
+          setDraft(function (d) { var n = Object.assign({}, d); n[r] = r === "owner" && s.view.address ? s.view.address : ""; return n; });
+          setAdding("");
+        } }, "Tambah")) : null,
+      h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy }, "Simpan")));
+    return h(R.Card, { title: "Jaringan yang diizinkan", className: "ap-security-card" },
+      h("p", { className: "ap-muted" }, "Batasi peran tertentu supaya hanya bisa dipakai dari jaringan kantor. Orang dengan peran itu ditolak dari alamat lain, termasuk lewat token API. Peran tanpa batasan bisa dipakai dari mana saja."),
+      body);
+  }
+
   /** #/pengaturan/keamanan */
   function SecurityPage() {
     var ctx = React.useContext(RA.Ctx), api = ctx.api;
@@ -336,11 +542,10 @@
       h(R.Card, { key: "tf", title: "Verifikasi dua langkah", className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
         h("div", { className: "ap-twofactor" }, body)),
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
-      h(R.Card, { key: "out", title: "Perangkat", className: "ap-security-card" },
-        h("p", { className: "ap-muted" }, "Keluar dari semua perangkat, termasuk yang ini. Browser yang sudah dikenal juga dilupakan. Token API yang sudah dibuat tetap berlaku."),
-        h("div", null, h(R.Button, { onClick: function () {
-          api.signOutEverywhere().then(function () { global.location.reload(); }, function (e) { ctx.toast("bad", "Tidak bisa keluar", loginErrorText(e)); });
-        } }, "Keluar dari semua perangkat"))),
+      h(SessionsCard, { key: "sessions", api: api, toast: ctx.toast }),
+      sec.network && sec.network.restricted ? h(R.Alert, { key: "net", tone: "info", title: "Peranmu dibatasi ke jaringan tertentu" },
+        "Pemilik usaha mengizinkan peranmu hanya dari alamat tertentu. Alamatmu sekarang: " + (sec.network.address || "tidak diketahui") + ".") : null,
+      (me.roles || []).indexOf("owner") >= 0 && api.ipAllowlist ? h(NetworkCard, { key: "network", api: api, meta: ctx.meta, toast: ctx.toast }) : null,
       mode === "off" ? h(CodeDialog, { key: "off", title: "Matikan verifikasi dua langkah?", label: "Matikan", danger: true, onClose: function () { setMode(""); },
         act: function (code) { return api.disableTwoFactor(code).then(function () { setMode(""); ctx.toast("ok", "Verifikasi dua langkah dimatikan"); load(); }); } }) : null,
       mode === "codes" ? h(CodeDialog, { key: "codes", title: "Buat kode pemulihan baru?", label: "Buat kode baru", onClose: function () { setMode(""); },

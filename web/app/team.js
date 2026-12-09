@@ -10,8 +10,9 @@
  * has access and account_id).
  *
  * Each row shows "2 langkah" when the member uses two-factor and "Terkunci" while their sign-in is locked; the owner
- * can "Buka kunci" (DELETE /api/v1/members/{id}/lock, contract 0099 §3) and "Reset 2 langkah" (DELETE
- * /api/v1/members/{id}/two-factor, contract 0100 §7), never on their own row.
+ * can "Buka kunci" (DELETE /api/v1/members/{id}/lock, contract 0099 §3), "Reset 2 langkah" (DELETE
+ * /api/v1/members/{id}/two-factor, contract 0100 §7) and "Akhiri sesi" while the member has sessions open (DELETE
+ * /api/v1/members/{id}/sessions, contract 0114 §3), never on their own row.
  *
  * RangkaApp.SignInLinkPage #/masuk/tautan?t=<token>: shown by the shell's Root before it asks who is signed in. The
  * new member sets a password (POST /auth/link, at least the kernel's password_min_length) and lands signed in, or,
@@ -20,7 +21,7 @@
  * The link shown, copied and sent is shareLink(): the kernel's token on the address the owner has open.
  *
  * Pure helpers (test/team.test.js): accessLabel, accessTone, canEdit, inviteBody, teamRoles, waShare, linkToken, shareLink,
- * securityActions.
+ * securityActions, actionLabel.
  */
 (function (global) {
   "use strict";
@@ -38,15 +39,21 @@
   /** The lozenge tone for the same. */
   function accessTone(access) { return (ACCESS[access] || ["default"])[0]; }
 
-  /** The owner's security actions on a member row (contracts 0099 §3, 0100 §7): "unlock" when the sign-in is locked,
-   *  "reset" when two-factor is on; never on the owner's own row (they use a recovery code or the operator). */
+  /** The owner's security actions on a member row (contracts 0099 §3, 0100 §7, 0114 §3): "unlock" when the sign-in is
+   *  locked, "reset" when two-factor is on, "sessions" while the member has sessions open; never on the owner's own row
+   *  (they use a recovery code, the operator, or their own Keamanan page). */
   function securityActions(m, meId) {
     if (!m || (meId !== undefined && meId !== null && String(m.user_id) === String(meId))) return [];
     var out = [];
     if (m.locked) out.push("unlock");
     if (m.two_factor) out.push("reset");
+    if (m.sessions > 0) out.push("sessions");
     return out;
   }
+
+  var ACTION_LABELS = { unlock: "Buka kunci", reset: "Reset 2 langkah", sessions: "Akhiri sesi" };
+  /** The button text of a security action. */
+  function actionLabel(k) { return ACTION_LABELS[k] || k; }
 
   /** Writes are possible only when the kernel manages the team (auth.team: kernel). */
   function canEdit(team) { return !!team && team.managed_by === "kernel"; }
@@ -105,6 +112,7 @@
   RA.waShare = waShare;
   RA.linkToken = linkToken;
   RA.securityActions = securityActions;
+  RA.teamActionLabel = actionLabel;
 
   /* ================================================================ UI */
 
@@ -302,13 +310,15 @@
     function secure(kind, m) {
       if (securing) return;
       setSecuring(true);
-      var call = kind === "unlock" ? ctx.api.unlockMember(m.user_id) : ctx.api.resetMemberTwoFactor(m.user_id);
+      var call = kind === "unlock" ? ctx.api.unlockMember(m.user_id) : kind === "sessions" ? ctx.api.endMemberSessions(m.user_id) : ctx.api.resetMemberTwoFactor(m.user_id);
       call.then(function (b) {
         setSecuring(false); reload();
         // the one-time enrolment code the person needs to enrol again (contract 0100 §3): shown once, handed over by the owner
         if (kind === "reset" && b && b.enrol_code) { setDialog({ kind: "enrolCode", member: m, code: b.enrol_code }); return; }
         setDialog(null);
-        ctx.toast("ok", kind === "unlock" ? "Akses masuk " + (m.full_name || m.email) + " dibuka" : "Verifikasi dua langkah " + (m.full_name || m.email) + " direset",
+        var who = m.full_name || m.email;
+        if (kind === "sessions") { ctx.toast("ok", "Semua sesi " + who + " diakhiri", "Dia diberi tahu dan perlu masuk lagi dengan kata sandinya."); return; }
+        ctx.toast("ok", kind === "unlock" ? "Akses masuk " + who + " dibuka" : "Verifikasi dua langkah " + who + " direset",
           kind === "unlock" ? "Dia bisa mencoba masuk lagi sekarang." : "Dia diberi tahu dan perlu mengaktifkannya lagi kalau perannya wajib.");
       }, function (e) { setSecuring(false); setDialog(null); ctx.toast("bad", "Tidak bisa menyimpan", errText(e)); });
     }
@@ -327,9 +337,11 @@
           h("td", null, owner ? "Semua outlet" : outletText(m.outlets, pickers.outlets)),
           h("td", null, h("div", { className: "ap-team-badges" }, h(R.Lozenge, { tone: accessTone(m.access) }, accessLabel(m.access)),
             m.two_factor ? h(R.Lozenge, { tone: "ok" }, "2 langkah") : null,
-            m.locked ? h(R.Lozenge, { tone: "bad" }, "Terkunci") : null)),
+            m.locked ? h(R.Lozenge, { tone: "bad" }, "Terkunci") : null,
+            m.sessions > 0 ? h("span", { className: "ap-muted ap-team-sessions" }, m.sessions + " sesi aktif") : null)),
           edit ? h("td", { className: "ap-team-acts" }, securityActions(m, meId).map(function (k) {
-            return h(R.Button, { key: k, size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: k, member: m }); } }, k === "unlock" ? "Buka kunci" : "Reset 2 langkah");
+            return h(R.Button, { key: k, size: "sm", variant: "quiet", "aria-label": actionLabel(k) + " " + (m.full_name || m.email),
+              onClick: function () { setDialog({ kind: k, member: m }); } }, actionLabel(k));
           }).concat(owner ? [] : [
             h(R.Button, { key: "e", size: "sm", onClick: function () { setDialog({ kind: "edit", member: m }); } }, "Ubah"),
             h(R.Button, { key: "r", size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: "remove", member: m }); } }, "Hapus")])) : null);
@@ -358,6 +370,11 @@
         onClose: function () { if (!securing) setDialog(null); }, onConfirm: function () { secure(dialog.kind, sm); } },
         unlock ? "Akunnya dikunci sementara karena banyak percobaan masuk yang gagal. Buka hanya kalau kamu yakin itu dia sendiri."
           : "Kode dari HP-nya tidak berlaku lagi dan semua sesinya diakhiri. Lakukan hanya kalau dia memintanya, misalnya HP-nya hilang.");
+    } else if (dialog && dialog.kind === "sessions") {
+      var ss = dialog.member, sw = ss.full_name || ss.email;
+      dlg = h(R.Dialog, { variant: "danger", icon: "warning", title: "Akhiri semua sesi " + sw + "?", confirmLabel: securing ? "Mengakhiri…" : "Ya, akhiri", cancelLabel: "Kembali",
+        onClose: function () { if (!securing) setDialog(null); }, onConfirm: function () { secure("sessions", ss); } },
+        "Semua perangkat tempat dia masuk harus masuk lagi dengan kata sandi, juga di usaha lain yang dia ikuti. Pakai ini kalau HP-nya hilang atau ada yang masuk tanpa izin. Token API-nya tetap berlaku.");
     } else if (dialog && dialog.kind === "enrolCode") {
       var em = dialog.member;
       dlg = h(R.Dialog, { title: "Kode aktivasi untuk " + (em.full_name || em.email), onClose: function () { setDialog(null); },

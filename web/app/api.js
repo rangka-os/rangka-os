@@ -320,6 +320,21 @@
      *  over), unlock a member's sign-in. */
     api.resetMemberTwoFactor = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/two-factor"); };
     api.unlockMember = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/lock"); };
+    /* ----- sessions and the IP allowlist (contract 0114) */
+    /** GET /api/v1/me/sessions → {sessions: [{id, current, method, system, pending, browser, os, device, ip, created_at,
+     *  last_seen_at, expires_at, org: {id, name}}]}: every session of the person's account, this one first. */
+    api.sessions = function () { return json("GET", "/api/v1/me/sessions"); };
+    /** DELETE /api/v1/me/sessions/{id}: ends one session (this one too: the kernel clears the cookie). */
+    api.endSession = function (id) { return json("DELETE", "/api/v1/me/sessions/" + enc(String(id))); };
+    /** POST /api/v1/me/sessions/end-others → {ended}: every other session of the account ends; this one stays. */
+    api.endOtherSessions = function () { return json("POST", "/api/v1/me/sessions/end-others"); };
+    /** The owner ends every session of a member, in every organisation → {ended}. */
+    api.endMemberSessions = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/sessions"); };
+    /** GET /api/v1/ip-allowlist → {roles: [{role, ranges, updated_by, updated_at}], address} (owner, browser session). */
+    api.ipAllowlist = function () { return json("GET", "/api/v1/ip-allowlist"); };
+    /** PUT /api/v1/ip-allowlist {roles: {role: [entries]}}: replaces the whole list; rejects 422 bad_ip_range /
+     *  unknown_role / too_many_ranges, 409 ip_allowlist_locks_out. */
+    api.setIPAllowlist = function (body) { return json("PUT", "/api/v1/ip-allowlist", body); };
     /** POST /auth/link {token, password} (contract 0056 §4): sets the first password of a new member from Tim's
      *  sign-in link and opens a session. Rejects 400 link_invalid (unknown, used or expired) or 422 weak_password. */
     api.signinWithLink = function (token, password) { return json("POST", "/auth/link", { token: token, password: password }); };

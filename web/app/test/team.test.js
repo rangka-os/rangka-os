@@ -62,4 +62,11 @@ test("securityActions: unlock a locked member, reset one with two-factor, never 
   assert.deepStrictEqual(plain(A.securityActions({ user_id: 1, locked: true, two_factor: true }, 1)), []);
   assert.deepStrictEqual(plain(A.securityActions({ user_id: "1", locked: true }, 1)), []);
   assert.deepStrictEqual(plain(A.securityActions(null, 1)), []);
+  // contract 0114 §3: while the member has sessions open, the owner can end them all
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7, sessions: 2 }, 1)), ["sessions"]);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7, locked: true, sessions: 1 }, 1)), ["unlock", "sessions"]);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 7, sessions: 0 }, 1)), []);
+  assert.deepStrictEqual(plain(A.securityActions({ user_id: 1, sessions: 3 }, 1)), []);
+  assert.strictEqual(A.teamActionLabel("sessions"), "Akhiri sesi");
+  assert.strictEqual(A.teamActionLabel("reset"), "Reset 2 langkah");
 });

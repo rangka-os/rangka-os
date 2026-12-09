@@ -380,6 +380,23 @@ a.ap-lc-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ap-security-card { max-width: 720px; }
 .ap-security-title { display: inline-flex; gap: 8px; align-items: center; }
 .ap-security-form { display: flex; flex-direction: column; gap: 12px; max-width: 400px; }
+/* Sesi aktif and Jaringan yang diizinkan (contract 0114) */
+.ap-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ap-session { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.ap-session:first-child { border-top: 0; }
+.ap-session-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ap-session-dev { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ap-session-who .ap-muted { overflow-wrap: anywhere; }
+.ap-session .rk-btn { flex: none; }
+.ap-network-form { max-width: 520px; }
+.ap-network-role { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.ap-network-role .rk-field, .ap-network-role textarea { width: 100%; }
+.ap-network-role textarea { font-family: var(--font-mono, ui-monospace, monospace); }
+.ap-network-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+@media (max-width: 480px) {
+  .ap-session { flex-direction: column; align-items: stretch; }
+  .ap-session .rk-btn { align-self: flex-start; }
+}
 /* Pengaturan → Tim (team.js, contract 0056 §4) */
 .ap-team-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ap-team-who .ap-muted { overflow-wrap: anywhere; }

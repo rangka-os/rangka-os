@@ -69,3 +69,27 @@ test("without EventSource the bus is off and listeners still register", () => {
   off();
   assert.ok(A.events && typeof A.events.on === "function");
 });
+
+test("session_end (contract 0114 §4): listeners are told, the stream closes and stays closed until restart", () => {
+  const { ES, made } = fakeES();
+  const bus = A.createEvents(ES, "/api/v1/events");
+  let ended = 0;
+  const offEnd = bus.onEnd(() => { ended++; });
+  bus.on("notice", () => {});
+  made[0].onopen();
+  made[0].emit("session_end", {});
+  assert.strictEqual(ended, 1);
+  assert.strictEqual(made[0].closed, true);
+  assert.strictEqual(bus.state(), "off");
+  // a new listener does not reopen it: the session is gone
+  const off2 = bus.on("timeline", () => {});
+  assert.strictEqual(made.length, 1);
+  // signed in again: restart opens a new stream
+  bus.restart();
+  assert.strictEqual(made.length, 2);
+  assert.strictEqual(bus.state(), "connecting");
+  offEnd();
+  made[1].emit("session_end", {});
+  assert.strictEqual(ended, 1, "an unsubscribed listener is not told");
+  off2();
+});

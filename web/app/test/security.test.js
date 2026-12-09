@@ -80,3 +80,45 @@ test("nextExpired keeps the second-step dialog when a plain 401 arrives alongsid
   assert.strictEqual(A.nextExpired(false, ""), true);
   assert.strictEqual(A.nextExpired(true, ""), true);
 });
+
+test("sessionDeviceText names what a session runs on (contract 0114 §1)", () => {
+  assert.strictEqual(A.sessionDeviceText({ browser: "Chrome", os: "Android" }), "Chrome di Android");
+  assert.strictEqual(A.sessionDeviceText({ browser: "Firefox", os: "" }), "Firefox");
+  assert.strictEqual(A.sessionDeviceText({ browser: "", os: "iPhone" }), "iPhone");
+  assert.strictEqual(A.sessionDeviceText({}), "Perangkat tidak dikenal");
+  assert.strictEqual(A.sessionDeviceText({ device: { id: "dev_1", name: "Kasir depan" }, browser: "Chrome" }), "Perangkat kasir Kasir depan");
+  assert.strictEqual(A.sessionDeviceText({ system: true }), "Sesi sistem");
+  assert.strictEqual(A.sessionDeviceText(null), "");
+});
+
+test("sessionSeenText says when a session was last used", () => {
+  const now = new Date("2026-12-09T10:00:00Z");
+  assert.strictEqual(A.sessionSeenText({ current: true, last_seen_at: "2026-01-01T00:00:00Z" }, now), "Sedang dipakai");
+  assert.strictEqual(A.sessionSeenText({ pending: true }, now), "Belum selesai masuk");
+  assert.strictEqual(A.sessionSeenText({ last_seen_at: "2026-12-09T09:59:30Z" }, now), "Aktif baru saja");
+  assert.strictEqual(A.sessionSeenText({ last_seen_at: "2026-12-09T09:55:00Z" }, now), "Aktif 5 menit lalu");
+  assert.strictEqual(A.sessionSeenText({ last_seen_at: null, created_at: "2026-12-09T07:00:00Z" }, now), "Aktif 3 jam lalu");
+  assert.match(A.sessionSeenText({ last_seen_at: "2026-10-27T12:00:00Z" }, now), /^Aktif 27 Okt 2026$/);
+});
+
+test("sessionMetaText joins address, last use, method and, across organisations, the organisation", () => {
+  const now = new Date("2026-12-09T10:00:00Z");
+  const si = { ip: "203.0.113.7", last_seen_at: "2026-12-09T09:55:00Z", method: "password", org: { id: "kopi", name: "Kopi Senja" } };
+  assert.strictEqual(A.sessionMetaText(si, now, false), "203.0.113.7 · Aktif 5 menit lalu · lewat kata sandi");
+  assert.strictEqual(A.sessionMetaText(si, now, true), "203.0.113.7 · Aktif 5 menit lalu · lewat kata sandi · Kopi Senja");
+  assert.strictEqual(A.sessionMetaText({ method: "pin", current: true }, now, false), "Sedang dipakai · lewat PIN kasir");
+  assert.strictEqual(A.sessionsManyOrgs([{ org: { id: "a" } }, { org: { id: "a" } }]), false);
+  assert.strictEqual(A.sessionsManyOrgs([{ org: { id: "a" } }, { org: { id: "b" } }]), true);
+  assert.strictEqual(A.sessionsManyOrgs(null), false);
+});
+
+test("the IP allowlist form: entries per line, commas and spaces too; the body and the draft (contract 0114 §5.1)", () => {
+  assert.deepStrictEqual(Array.from(A.parseRanges(" 10.0.0.0/8\n203.0.113.7, 198.51.100.7 \n\n2001:db8::/32 ")), ["10.0.0.0/8", "203.0.113.7", "198.51.100.7", "2001:db8::/32"]);
+  assert.deepStrictEqual(Array.from(A.parseRanges("")), []);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.allowlistBody({ owner: "10.0.0.0/8\n", kasir: "" }))), { roles: { owner: ["10.0.0.0/8"], kasir: [] } });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.allowlistDraft({ roles: [{ role: "owner", ranges: ["10.0.0.0/8", "198.51.100.7"] }], address: "x" }))),
+    { owner: "10.0.0.0/8\n198.51.100.7" });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.allowlistDraft(null))), {});
+  assert.strictEqual(A.allowlistErrorText({ status: 409, code: "ip_allowlist_locks_out", message: "Alamatmu sekarang (1.2.3.4) tidak ada" }), "Alamatmu sekarang (1.2.3.4) tidak ada");
+  assert.strictEqual(A.allowlistErrorText({ status: 0 }), "Tidak bisa terhubung ke server. Coba lagi.");
+});

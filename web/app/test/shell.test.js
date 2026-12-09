@@ -485,6 +485,15 @@ test("topNavItems: one top bar item per group (first entry), unlabelled groups g
 
 test("bootErrorText: a server error says the records are safe; a kernel refusal keeps its message", () => {
   const five = A.bootErrorText({ status: 500, message: "internal: too many clients already" });
+
+test("bootErrorText: a role limited to other addresses says so and offers to sign out (contract 0114 §5.2)", () => {
+  const t = A.bootErrorText({ status: 403, code: "ip_not_allowed", message: "Peranmu di usaha ini hanya bisa dipakai dari jaringan yang diizinkan pemilik usaha. Alamatmu sekarang: 203.0.113.7." });
+  assert.strictEqual(t.title, "Jaringan ini tidak diizinkan");
+  assert.match(t.body, /203\.0\.113\.7/);
+  assert.strictEqual(t.signOut, true);
+  assert.ok(!A.bootErrorText({ status: 403, code: "permission_denied", message: "x" }).signOut);
+});
+
   assert.match(five.body, /Catatanmu aman/);
   assert.doesNotMatch(five.body + five.title, /internal|clients|—/);
   assert.match(A.bootErrorText(null).body, /^Sistem sedang sibuk.*coba lagi/);

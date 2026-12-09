@@ -662,6 +662,9 @@
    *  the kernel explains (4xx) keeps its own message. */
   function bootErrorText(err) {
     var st = err && err.status;
+    // the role is limited to other addresses in this organisation (contract 0114 §5.2): signing out lets the person
+    // enter another organisation of theirs, or come back from the office network
+    if (st === 403 && err.code === "ip_not_allowed") return { title: "Jaringan ini tidak diizinkan", body: err.message, signOut: true };
     if (st && st < 500 && err.message) return { title: "Usahamu belum bisa dibuka", body: err.message };
     return { title: "Usahamu belum bisa dibuka", body: "Sistem sedang sibuk atau ada gangguan sebentar. Catatanmu aman. Tunggu sebentar, lalu coba lagi." };
   }
@@ -676,8 +679,12 @@
 
   /* ---------------------------------------------------------------- kernel adapter with 401 detection */
   var onExpired = null; // set by App while signed in
+  var onBlocked = null; // set by App: a 403 ip_not_allowed answer (contract 0114 §5.2)
   function watchingFetch(url, init) {
     return global.fetch(url, init).then(function (res) {
+      if (res.status === 403 && onBlocked) {
+        res.clone().json().then(function (b) { if (b && b.error && b.error.code === "ip_not_allowed" && onBlocked) onBlocked(b.error.message || ""); }, function () {});
+      }
       if (res.status === 401 && !/\/auth\/(login|logout)$/.test(String(url))) {
         // a session that ended takes the device's copy of its pages with it (readcache.js)
         if (RA.readCache) RA.readCache.clear();
@@ -1048,6 +1055,7 @@
     var ts = useState(readThemePick), themePick = ts[0], setThemePick = ts[1];
     var tt = useState([]), toasts = tt[0], setToasts = tt[1];
     var xs = useState(false), expired = xs[0], setExpired = xs[1];
+    var bls = useState(""), blocked = bls[0], setBlocked = bls[1]; // the message of a 403 ip_not_allowed
     var ns = useState(false), navOpen = ns[0], setNavOpen = ns[1];
     var ms = useState(boot.meta), meta = ms[0], setMeta = ms[1];
     var theme = screenMode(route, meta) || themeOf(themePick, meta);
@@ -1105,10 +1113,16 @@
     useEffect(function () {
       boot.cacheListener.fn = function () { setCacheRev(function (x) { return x + 1; }); };
       onExpired = function (step) { setExpired(function (prev) { return RA.nextExpired ? RA.nextExpired(prev, step) : step || true; }); };
+      onBlocked = function (msg) { setBlocked(msg || "Peranmu di usaha ini hanya bisa dipakai dari jaringan yang diizinkan pemilik usaha."); };
+      // the kernel ended the event stream: its session ended, perhaps from another device (contract 0114 §4)
+      var offEnd = RA.events && RA.events.onEnd ? RA.events.onEnd(function () {
+        if (RA.readCache) RA.readCache.clear();
+        if (onExpired) onExpired("");
+      }) : null;
       toastImpl = toast;
       // ?preview=<id> that could not be opened (403, 404, 409 preview_permissions …): say why, the live app is shown
       if (boot.previewErr) toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError ? RA.ubahError(boot.previewErr) : boot.previewErr.message);
-      return function () { onExpired = null; toastImpl = null; boot.cacheListener.fn = null; };
+      return function () { onExpired = null; onBlocked = null; if (offEnd) offEnd(); toastImpl = null; boot.cacheListener.fn = null; };
     }, []);
 
     // pages from the device copy (readcache.js): show its time; when the server answers again, load the view afresh
@@ -1372,6 +1386,7 @@
 
     function afterReSignIn() {
       setExpired(false);
+      if (RA.events) RA.events.restart(); // a stream the kernel ended stays closed until now (events.js onEnd)
       api.me().then(function (m2) {
         // someone else signed in: nothing on screen is theirs (drafts, cache, menus), start the app over as them
         if (me && m2.id !== me.id) { onExpired = null; if (RA.clearAiStorage) RA.clearAiStorage(); global.location.reload(); return; }
@@ -1765,6 +1780,7 @@
 
         switchAt ? h(SwitcherMenu, { at: switchAt, items: switcherItems(true).slice(installed.length ? installed.length + 2 : 0), onClose: function () { setSwitchAt(null); } }) : null,
         expired ? h(SignInDialog, { email: me && me.email, step: typeof expired === "string" ? expired : null, onDone: afterReSignIn }) : null,
+        blocked && !expired ? h(BlockedDialog, { message: blocked, onClose: function () { setBlocked(""); } }) : null,
         RA.TourRoot ? h(RA.TourRoot) : null,
         toaster);
       return h(RA.Ctx.Provider, { value: ctx }, work);
@@ -1792,6 +1808,7 @@
         card && RA.ChangeSetCard ? h(RA.ChangeSetCard, { key: card.list ? "list" : card.cs.id, list: !!card.list, cs: card.cs, meta: meta, api: api, caps: caps,
           onClose: function () { setCard(null); }, onOpen: openCs, onPreview: enterPreview, onApprove: approveCs, onApply: applyCs, onReject: rejectCs, onReload: reloadCs }) : null,
         expired ? h(SignInDialog, { email: me && me.email, step: typeof expired === "string" ? expired : null, onDone: afterReSignIn }) : null,
+        blocked && !expired ? h(BlockedDialog, { message: blocked, onClose: function () { setBlocked(""); } }) : null,
         RA.TourRoot ? h(RA.TourRoot) : null,
         toaster);
     var inner = RA.UbahCtx ? h(RA.UbahCtx.Provider, { value: uctx }, shell) : shell;
@@ -1803,7 +1820,18 @@
     var t = bootErrorText(p.err);
     // the button stands below the alert as a normal design-system button (Alert actions are link-styled)
     return h("div", { className: "ap-splash", role: "alert" }, h(R.Alert, { tone: "bad", title: t.title }, t.body),
-      h(R.Button, { variant: "primary", onClick: p.onRetry }, "Coba lagi"));
+      h("div", { className: "ap-splash-acts" },
+        h(R.Button, { variant: "primary", onClick: p.onRetry }, "Coba lagi"),
+        t.signOut ? h(R.Button, { onClick: function () { api.logout().then(p.onRetry, p.onRetry); } }, "Keluar") : null));
+  }
+
+  /** A request answered 403 ip_not_allowed (contract 0114 §5.2): the person moved off the network their role is
+   *  limited to. Coba lagi reloads (back on the office network); Keluar ends this session. */
+  function BlockedDialog(p) {
+    return h(R.Dialog, { title: "Jaringan ini tidak diizinkan", onClose: p.onClose, footer: [
+      h(R.Button, { key: "out", onClick: function () { api.logout().then(function () { global.location.reload(); }, function () { global.location.reload(); }); } }, "Keluar"),
+      h(R.Button, { key: "again", variant: "primary", onClick: function () { global.location.reload(); } }, "Coba lagi")] },
+      h("p", { "data-blocked": "1" }, p.message));
   }
   /** Whatever breaks while drawing the app shows BootError instead of an empty page (React unmounts everything on
    *  an uncaught render error). Coba lagi reloads the page. */

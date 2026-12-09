@@ -5751,6 +5751,85 @@ def test_two_factor_enrol_and_sign_in(page, ctx):
         psql(ctx, "delete from rk_two_factor where user_id = (select id from rk_users where email = '" + ctx.owner[0] + "')")
 
 
+def test_sessions_and_ip_allowlist(page, ctx):
+    """Contract 0114 in the browser: the owner sees their sessions in Pengaturan → Keamanan and ends another one (that
+    client gets 401 at once); in Tim the owner ends every session of a sales rep, whose open app asks to sign in again
+    without doing anything (the event stream said session_end); the owner limits the sales rep role to an office
+    network (the rep is refused with 403 ip_not_allowed) and cannot lock themselves out (409). The list is cleared after."""
+    ctx.allow_http(409, r"/api/v1/ip-allowlist$")  # the lockout, on purpose
+    rep_email = ctx.users[1][0]
+    other = page.context.browser.new_context(viewport=page.viewport_size)
+    try:
+        page.goto(ctx.base + "/app/#/pengaturan/keamanan")
+        sign_in(page)
+        card = page.locator(".ap-security-card", has=page.get_by_role("heading", name="Sesi aktif"))
+        card.wait_for(timeout=15000)
+        # earlier scenarios' sessions go first, so the list holds this browser alone; then one more client signs in
+        card.locator(".ap-session").first.wait_for(timeout=15000)
+        end_others = card.get_by_role("button", name="Akhiri semua sesi lain")
+        if end_others.is_enabled():
+            end_others.click()
+            page.get_by_text("Perangkat ini tetap masuk.").first.wait_for(timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('.ap-session').length === 1", timeout=10000)
+        assert "Perangkat ini" in card.locator(".ap-session").first.inner_text()
+        laptop = Http(ctx.base).login(*ctx.owner)
+        assert laptop.call("GET", "/api/v1/meta")[0] == 200
+        page.reload()
+        card.locator(".ap-session").nth(1).wait_for(timeout=15000)
+        assert card.locator(".ap-session").count() == 2, card.inner_text()
+        assert "127.0.0.1" in card.locator(".ap-session").nth(1).inner_text()
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-sesi-{ctx.args.width}.png"), full_page=True)
+        card.get_by_role("button", name="Akhiri sesi Perangkat tidak dikenal").click()
+        page.get_by_text("Perangkat tidak dikenal harus masuk lagi.").wait_for(timeout=10000)
+        assert laptop.call("GET", "/api/v1/meta")[0] == 401, "the ended session still works"
+        assert card.locator(".ap-session").count() == 1
+
+        # the rep's app is open in another browser; the owner ends all the rep's sessions from Tim
+        p2 = other.new_page()
+        p2.goto(ctx.base + "/app/")
+        sign_in(p2, rep_email, ctx.password)
+        p2.locator(".ap-shell").wait_for(timeout=15000)
+        p2.wait_for_function("() => window.RangkaApp && RangkaApp.events && RangkaApp.events.state() === 'live'", timeout=15000)
+        page.evaluate("() => { location.hash = '#/pengaturan/tim'; }")
+        row = page.locator("tr", has_text=rep_email)
+        row.get_by_role("button", name=re.compile(r"^Akhiri sesi ")).click()
+        page.get_by_role("button", name="Ya, akhiri").click()
+        page.get_by_text("Dia diberi tahu dan perlu masuk lagi dengan kata sandinya.").wait_for(timeout=10000)
+        p2.get_by_role("heading", name="Sesi kamu berakhir").wait_for(timeout=10000)
+        if ctx.args.shots:
+            p2.screenshot(path=os.path.join(ctx.args.shots, f"sesi-berakhir-{ctx.args.width}.png"))
+
+        # the owner limits the sales rep role to an office network
+        page.evaluate("() => { location.hash = '#/pengaturan/keamanan'; }")
+        net = page.locator(".ap-security-card", has=page.get_by_role("heading", name="Jaringan yang diizinkan"))
+        net.wait_for(timeout=15000)
+        assert net.locator("code[data-address]").get_attribute("data-address") == "127.0.0.1"
+        net.get_by_label("Batasi peran").select_option("owner")
+        net.get_by_role("button", name="Tambah", exact=True).click()
+        owner_box = net.get_by_label("Pemilik", exact=True)
+        assert owner_box.input_value() == "127.0.0.1", "the owner's own address is offered first"
+        owner_box.fill("10.0.0.0/8")
+        net.get_by_role("button", name="Simpan", exact=True).click()
+        net.get_by_text("tidak ada di daftar untuk peran owner").wait_for(timeout=10000)
+        net.get_by_role("button", name="Hapus batasan Pemilik").click()
+        net.get_by_label("Batasi peran").select_option("sales_rep")
+        net.get_by_role("button", name="Tambah", exact=True).click()
+        net.locator("#ap-net-sales_rep").fill("10.0.0.0/8\n192.168.1.7")
+        net.get_by_role("button", name="Simpan", exact=True).click()
+        page.get_by_text("Jaringan yang diizinkan disimpan").first.wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-jaringan-{ctx.args.width}.png"), full_page=True)
+        st, b = Http(ctx.base).call("POST", "/auth/login", {"email": rep_email, "password": ctx.password})
+        assert st == 403 and b["error"]["code"] == "ip_not_allowed" and "127.0.0.1" in b["error"]["message"], (st, b)
+        assert Http(ctx.base).login(ctx.users[0][0], ctx.password).call("GET", "/api/v1/meta")[0] == 200, "another role is not limited"
+    finally:
+        other.close()
+        # through the API, so the kernel drops its few-second copy of the list at once
+        Http(ctx.base).login(*ctx.owner).call("PUT", "/api/v1/ip-allowlist", {"roles": {}})
+        psql(ctx, "delete from rk_ip_allowlist")
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()

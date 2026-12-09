@@ -572,6 +572,18 @@ func assessModel(a *Assessment, p string, old, nw map[string]any) {
 		a.raise("high", "changes append_only of "+p+" (a ledger's rows become editable or stop being so, contract 0026)")
 	}
 	assessWorkflow(a, p, old, nw)
+	assessSensitive(a, p, old, nw)
+}
+
+// assessSensitive rates the sensitive key of a model or an overlay (contract 0123 §1): dropping it stops recording who
+// reads the model's data (high, like a permission); adding it records more (low).
+func assessSensitive(a *Assessment, p string, old, nw map[string]any) {
+	switch o, n := old["sensitive"] == true, nw["sensitive"] == true; {
+	case o && !n:
+		a.raise("high", "stops recording reads of "+p+" (drops sensitive, contract 0123)")
+	case !o && n:
+		a.raise("low", "records reads of "+p+" in the audit log (sensitive, contract 0123)")
+	}
 }
 
 // assessWorkflow raises high for any change to a model's workflow: (contract 0107 §8): like permissions, it decides who
@@ -648,6 +660,7 @@ func assessOverlay(a *Assessment, p string, old map[string]any, existed bool, nw
 	}
 	assessFields(a, p, old, nw, submittable && existed)
 	assessWorkflow(a, p, old, nw)
+	assessSensitive(a, p, old, nw)
 	// an overlay that names a set_once field of the model with set_once off: the loader keeps the model's own field
 	// (applyOverlays skips names it has), so this is the intent to make evidence editable; rated high to be safe
 	base, _ := fieldsByName(target)

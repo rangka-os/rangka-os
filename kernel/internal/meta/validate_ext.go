@@ -1079,6 +1079,9 @@ func (v *validator) overlays(all map[string]vis) {
 			v.rep.extra("error", p, "model", "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, pyStr(o["model"]), suggest(mn, keys(all))))
 			continue
 		}
+		if _, ok := o["sensitive"]; ok && boolean(x.own.Raw, "is_child") {
+			v.rep.extra("error", p, "sensitive", "sensitive_child", "a child model's rows are read with their document: set sensitive on the document model (contract 0123)")
+		}
 		a := v.reg.App[x.app]
 		visible := map[string]vis{}
 		for k, y := range all {

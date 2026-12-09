@@ -132,7 +132,9 @@ type Model struct {
 	TrackChanges bool
 	// Trash (contract 0104 §8): a deleted record goes to Sampah (rk_deleted_records) and can be restored. False with
 	// trash: false and for append_only models (their rows cannot be deleted). A child model's rows follow their document.
-	Trash              bool
+	Trash bool
+	// Sensitive (contract 0123 §1): every read of the model's data is written to the audit log. Never on a child model.
+	Sensitive          bool
 	Fields             []*Field
 	Rules              []Rule
 	Actions            []Action
@@ -561,6 +563,8 @@ func parseModel(app string, doc *rk.Doc) *Model {
 	m.TrackChanges = raw["track_changes"] != false && !m.AppendOnly
 	// contract 0104 §8: deletes go to Sampah unless trash: false; a ledger row cannot be deleted
 	m.Trash = raw["trash"] != false && !m.AppendOnly && !m.IsChild
+	// contract 0123 §1: reads are recorded; a child's rows are read with their document
+	m.Sensitive = raw["sensitive"] == true && !m.IsChild
 	if nm := asMap(raw["naming"]); nm != nil {
 		m.NamingSeries, m.NamingPattern, m.NamingReset = str(nm, "series"), str(nm, "pattern"), str(nm, "reset")
 	}

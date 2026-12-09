@@ -41,6 +41,11 @@
       "default": false,
       "description": "Records of this model may be renamed (POST /r/<model>/<name>/rename) and merged into another record of the model, every link, comment, assignment and attachment following (contract 0124). Needs the rename permission. Not on a child, single, append_only or naming_on: device model."
     },
+    "sensitive": {
+      "type": "boolean",
+      "default": false,
+      "description": "Record every read of this model's data in the audit log: opening a record, lists, exports, prints and reports, with who, when, how and from where (contract 0123). For pay, personal identity, health, bank details and customer lists a business guards. Not on a child model: its rows are read with their document."
+    },
     "trash": {
       "type": "boolean",
       "default": true,

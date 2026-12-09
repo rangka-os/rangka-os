@@ -20,6 +20,10 @@
       "$ref": "model.json#/$defs/label",
       "description": "The company's word for the model (page title, the create button, widget titles); replaces the app model's label (contract 0049 §5)"
     },
+    "sensitive": {
+      "const": true,
+      "description": "Record every read of this model's data in the audit log (contract 0123). An overlay can only turn it on. Not on a child model."
+    },
     "labels": {
       "type": "object",
       "description": "The company's words for fields of the app model, by field name; each replaces that field's label (contract 0049 §5)",

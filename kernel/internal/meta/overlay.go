@@ -68,6 +68,10 @@ func (r *Registry) applyOverlays() {
 				tm["label"] = tl
 			}
 		}
+		// contract 0123 §1: a company records the reads of a module's model; an overlay only turns it on
+		if o["sensitive"] == true {
+			raw["sensitive"] = true
+		}
 		if extra := asList(o["rules"]); len(extra) > 0 {
 			raw["rules"] = append(asList(raw["rules"]), deepCopy(extra).([]any)...)
 		}

@@ -1250,6 +1250,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
             if "track_changes" in m and m.get("is_child") is True:
                 rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
+            if "sensitive" in m and m.get("is_child") is True:
+                rep.add("error", p, "sensitive", "sensitive_child", "a child model's rows are read with their document: set sensitive on the document model (contract 0123)")
             if "trash" in m and m.get("is_child") is True:
                 rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
             if isinstance(m.get("stock"), dict):
@@ -5654,6 +5656,8 @@ def check_overlays(rep, V, apps, allmodels, overlays):
             continue
         app = allmodels[mn][0]
         m = apps[app]["models"][mn][1]  # the app's own model: overlay fields are checked against it
+        if "sensitive" in o and m.get("is_child") is True:
+            rep.add("error", p, "sensitive", "sensitive_child", "a child model's rows are read with their document: set sensitive on the document model (contract 0123)")
         man = apps[app]["manifest"]
         reqs = set(man.get("requires", {})) | set(man.get("optional", {}))
         if apps[app]["kind"] == "site":  # the company module sees every unit (contract 0016)

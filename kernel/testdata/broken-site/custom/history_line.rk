@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# sensitive in an overlay of a child model: its rows are read with their document (contract 0123)
+model: history_line
+sensitive: true

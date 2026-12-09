@@ -76,8 +76,9 @@ crm/models/field_checks.rk:33:39  error  no_value_field  rules/1/check  `l.secre
 crm/models/field_checks.rk:36:21  error  no_value_field  views/list/columns/1  `pin` is a password field: it holds a hash nobody reads back (contract 0111)
 crm/models/field_checks.rk:36:26  error  no_value_field  views/list/columns/2  `h_top` is a heading: it holds no value to read (contract 0111)
 crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
-crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
-crm/models/history_line.rk:8:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
+crm/models/history_line.rk:8:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
+crm/models/history_line.rk:10:12  error  sensitive_child  sensitive  a child model's rows are read with their document: set sensitive on the document model (contract 0123)
+crm/models/history_line.rk:9:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
 crm/models/label_baris.rk:7:25  error  multilink_child  fields/0/type  a table row cannot hold a multilink: put the field on the document (contract 0115)
 crm/models/label_doc.rk:8:39  error  multilink_to_child  fields/2/to  "relasi_baris" is a child model: its rows belong to their document and cannot be picked (contract 0115)
 crm/models/label_doc.rk:9:93  error  on_delete_cascade_multilink  fields/3/on_delete  a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)
@@ -173,4 +174,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-156 error(s), 18 warning(s)
+157 error(s), 18 warning(s)

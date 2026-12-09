@@ -91,11 +91,13 @@ func NewTools(ctx context.Context, cfg Config) (*Tools, error) {
 // Reg is the current registry.
 func (t *Tools) Reg() *meta.Registry { return t.Engine.Reg() }
 
-// Reload is Server.Reload without the scheduler: the shared reloadRegistry steps, then the registry swap.
+// Reload is Server.Reload without the scheduler: the shared reloadRegistry steps, then the registry swap. The
+// connector environment seeding of contract 0079 §2 is left to serve's next load: it needs the secrets service,
+// and a connector that gained environments here is still recorded as without them, so serve seeds it then.
 func (t *Tools) Reload(ctx context.Context) error {
 	t.reload.Lock()
 	defer t.reload.Unlock()
-	reg, err := t.Cfg.reloadRegistry(ctx, t.DB, nil)
+	reg, err := t.Cfg.reloadRegistry(ctx, t.DB, t.Blobs)
 	if err != nil {
 		return err
 	}

@@ -42,8 +42,11 @@ Most things owners ask for already run in a shipped module. Writing a second one
 | "Tidak boleh disimpan/diajukan kalau ..." (a check on one record) | rule, `level: error` (or `warn` to only remind) | `custom/<model>.rk` `rules:` |
 | "Di atas Rp X harus aku setujui dulu", "batal harus izin manajer" | approval policy on `submit`, `cancel` or an action | `custom/<model>.rk` `approvals:` |
 | "Kalau [dokumen] diajukan/dibuat/berubah, lakukan Y" | flow `on: <model>.<event>` | `flows/<name>.rk` |
+| "Kalau [kolom] berubah, kabari Z" (tahap, status, penanggung jawab) | flow `on: <model>.changed` with `fields: [kolom]`; `before.<kolom>` is the old value | `flows/<name>.rk` (contract 0116) |
+| "3 hari sebelum / pada hari / 5 hari setelah [tanggal], kabari Z" | flow `on: <model>.date` with `field:` and `offset_days:` (negative = before); once per record per day | `flows/<name>.rk` (contract 0116) |
 | "Tiap pagi / tiap Senin / tiap tanggal 1 ..." | flow `schedule:` (cron, site timezone) | `flows/<name>.rk` |
 | "3 hari setelah X, kalau belum Y, kabari Z" | event flow with one `wait: 3d`, then re-read the record | `flows/<name>.rk` |
+| "Ganti kata-kata pesan pengingat" | the message file's company overlay `custom/message.<name>.rk` (`subject`, `body`); never edit the flow | contract 0116 §7 |
 | a step that needs a person's OK before the flow goes on, not tied to one document | flow `approve:` step | `flows/<name>.rk` |
 | "Data dari [konektor] masuk ke [tabel]", which vendor field goes where, vendor status → Rangka status | a mapping + a flow with one `map:` step | `mappings/<name>.rk` (contract 0081) |
 | a new kind of record to track the process (requests, reminders sent) | company model `models/x_<name>.rk` + its rules, approvals | site `models/` |
@@ -54,8 +57,11 @@ Rules of thumb:
 - A rule says no; it never changes data. Computing a value is a field `compute`, not a flow.
 - An approval on a document is a model policy, not a flow `approve:` step: the policy binds to the document's
   snapshot (an edit while pending voids it), the flow step binds only to the flow's variables (contract 0007 §4).
-- Event over schedule: if something happens to a record, react to the event. A schedule is for time ("tiap pagi",
-  "14 hari setelah jatuh tempo") or for a digest of many records.
+- Event over schedule: if something happens to a record, react to the event. A date relative to a record's own date
+  ("3 hari sebelum jatuh tempo", "14 hari setelah jatuh tempo") is `on: <model>.date`, not a cron flow with
+  `find_all` and `for_each`. A schedule is for clock time ("tiap pagi") or for a digest of many records.
+- A change of one field is `on: <model>.changed` with `fields:`, not `on: <model>.updated` with a `before` check: it
+  runs only when the field's value really changed.
 - One fact, one place. Do not put the same threshold in a rule and in a flow.
 
 ## 3. Writing a site flow
@@ -70,9 +76,20 @@ if: event.qty < 0                   # cheap filter before any step
 steps: [...]
 ```
 
-- **Trigger**: `on: <model>.created|updated|submitted|cancelled|deleted` (else `unknown_event`),
-  `on: <connector>.<trigger>`, or `schedule:` (5-field cron or `@daily`, in `system.scheduler.timezone`). Neither:
-  `never_runs`.
+- **Trigger**: `on: <model>.created|updated|submitted|cancelled|deleted|transitioned|changed|date` (else
+  `unknown_event`), `on: <connector>.<trigger>`, or `schedule:` (5-field cron or `@daily`, in
+  `system.scheduler.timezone`). Neither: `never_runs`.
+  - `on: <model>.changed` takes `fields: [..]` (default: every field; never a table field, `trigger_field_kind`). It
+    runs after an update, submit, cancel or transition that changed a watched field, never on create.
+    `event.changed` lists the fields that changed.
+  - `on: <model>.date` takes `field:` (a `date` field, required: `date_field_missing`, `trigger_field_kind`) and
+    `offset_days:` (`-3` = three days before, `0` = on the day, `2` = two days after; -366..366). The kernel looks
+    once a day at `schedule:` (default 07:00) and runs the flow once per matching record, each in its own
+    transaction, never twice for one record on one day. Cancelled documents are skipped; drafts are not, so add
+    `if: event.docstatus == 1` when only submitted documents count.
+  - `fields:` without `.changed`, or `field:` / `offset_days:` without `.date`: `trigger_key_misplaced`.
+- **`before`**: every flow on a record event reads the stored record before the write as `before` (`null` on
+  `created` and on a date run): `if: before.stage != 'won' && event.stage == 'won'`.
 - **Steps**: `find` / `find_all` (`where`, `sort`, `limit`, `as`), `create` / `update` (`set:` field → CEL),
   `notify`, `call` (`<connector>.<action>`), `emit` (a custom outbound webhook event), `if`/`then`/`else`,
   `for_each` (`as`, `do`, at most 2000 items),
@@ -140,13 +157,27 @@ approvals:
 | In-app inbox | `notify:` step to a role, `owner`, a user record variable | always; the bell in the top bar (contract 0066) |
 | Email to members | same step; mailed when `notify.email` is `smtp` or the host mails | `channel: email` turns mail on by default for that notice; people change it in Pengaturan → Notifikasi |
 | Push to phones and browsers | same step with `channel: push`: the inbox notice, plus a push to every device of each person who gets it | only where the operator set push up (`/system/status` `capabilities.notify.push.ok`); people turn it on per device in the account menu. Not configured: the step stays on the log, the inbox still works (contract 0098) |
-| WhatsApp, SMS | `channel: whatsapp` only logs today | real WhatsApp needs a connector `call:` (check `rangka_catalogue`, `connectors_run`) |
-| Customer messages | a person sends (print "Pesan tagihan WA") or a connector action | never a notice: notices go to members only |
+| WhatsApp | `channel: whatsapp` to phone numbers (`notify: customer.phone`) | sent through the connector action `system.rk` `notify.whatsapp.call` names (contract 0116 §10); without it the step only logs. Setting that key is the operator's (`system.rk` is high risk) |
+| SMS | none | a connector `call:` (check `rangka_catalogue`) |
+| Customer messages | `channel: whatsapp` with a link path to the customer's phone, or a person sends (print "Pesan tagihan WA") | never a notice: notices and e-mail go to members only |
 | Another system the business runs (warehouse, accounting, a script) | an outbound webhook the owner makes in Console → Webhook keluar, or `webhooks:` in `system.rk`; a flow adds a custom event with `emit:` | contract 0092; see below |
 
-- When the owner wants customers messaged (WA reminders, tagihan), say plainly: a notice reaches the business's own
-  members only, never customers; customers get a message a person sends or a connector, and customer phone numbers
-  never go in a notice's text. Say both even when the WA route itself is not available.
+- When the owner wants customers messaged (WA reminders, tagihan), say plainly: a notice and an e-mail reach the
+  business's own members only, never customers; customers get WhatsApp through the site's WhatsApp connector, or a
+  message a person sends. Customer phone numbers never go in a notice's text. Check `capabilities` and `system.rk`
+  `notify.whatsapp` first; when it is not set, say the step will only log until the operator sets it.
+- **Who** (`notify:`): a role (`owner`, `finance`); a field of the trigger record or the records found (a member field,
+  a link to `user`, names that member); a variable holding a record; or a **link path** `<link>.<field>`
+  (`customer.phone`): the field read from the record the trigger record's link names, one hop, with the flow actor's
+  rights.
+- **Message files** (contract 0116 §5, §6): texts the owner may reword live in `messages/<name>.rk` (`model`,
+  `channel`, `subject`, `body` with `{record.<field>}` placeholders, `attach: {print: ...}` for email), and the step
+  names it: `- {notify: customer.phone, message: invoice_due}` (no `template:` beside it: `message_and_template`).
+  Placeholders read only `record`, `org` and `tax` (`message_unknown_name`, `message_unknown_field`); a whole
+  `{record.<field>}` of a money, date, check or select field is formatted for people (`Rp 1.500.000`, `2 November
+  2026`, `Ya`, the option's label). To reword a module's message, write `custom/message.<name>.rk` with `message:`,
+  `subject:` and/or `body:` (low risk when it reads no new field). Preview a wording with `rangka_message_preview`
+  (`subject`/`body` to try, optional `record`) before you propose it.
 - Tell **roles**, not addresses: a literal email in a Zafdoz change set is raised to high (`notice_literal_email`).
 - Give a stable `id:` (`"'telat14:' + inv.name"`) so a retry or a rerun tells nobody twice; `record:` (link and read
   check: `notice_role_cannot_read` if a role may not open it); `outlet:` when it is about one outlet.

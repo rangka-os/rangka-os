@@ -269,6 +269,16 @@ can read its record and who work at its outlet. Session or token of the person; 
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 
+### Message files
+
+Messages a `notify` step sends ([contract 0116](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0116-notification-rules-and-message-files.md)):
+`messages/<name>.rk` in a module, an app or the site, with the company's words in `custom/message.<name>.rk`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/messages` | `{data: [{name, label, model, channel, subject, body, attach, app, overridden, path, base_subject?, base_body?}]}`: the installed messages whose model the caller may read, with the company's words when it has some (`overridden`); `path` is the file Ubah writes. `/meta` carries the same list as `messages` |
+| POST | `/messages/{name}/preview` | `{record?, subject?, body?}` → `{message, channel, model, record, sample, subject, body, problems: [{part, expr, error}]}`. The record named (read with the caller's rights), else the newest the caller can read, else a made-up one (`sample: true`); `subject` and `body` (a text or `{id, en}`, at most 4000 characters) replace the texts for this preview only. Needs `read` on the model (403); nothing is sent, stored or audited |
+
 ### Push devices
 
 The person's own devices for push notifications ([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)):

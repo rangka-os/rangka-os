@@ -91,11 +91,12 @@ The `event` holds a copy of the record's fields at top level (`event.negative`, 
 | --- | --- |
 | `model` | the model name (`deal`) |
 | `name` | the record's name (`DEAL-00012`) |
-| `op` | `created`, `updated`, `submitted` or `cancelled` |
+| `op` | `created`, `updated`, `submitted`, `cancelled`, `changed` or `date` |
 | `record` | the record after the write |
 | `before` | the record as stored before the write; `null` on `created` |
 
-`before` lets a flow act on a change only, for example when a deal becomes won:
+The flow also reads `before` as a variable of its own (`before.stage` is `event.before.stage`). `before` lets a flow
+act on a change only, for example when a deal becomes won:
 
 ```yaml
 on: deal.updated
@@ -110,3 +111,66 @@ A flow step that fails aborts the write: the person sees the error and nothing i
 the record as the flows left it. Writes made by a flow, by a connector event flow or by a scheduled flow never start
 record-event flows, so a flow cannot trigger itself.
 Money and stock never depend on a flow driven by an LLM.
+
+## When a value changes
+
+`on: <model>.changed` runs after an update, a submit, a cancel or a workflow transition that gave one of the watched
+fields another value. `fields:` lists them; without it every field of the model is watched (never a table field).
+A create never runs it, and neither does a save that changes nothing. `event.changed` lists the fields that changed:
+
+```yaml
+name: deal_stage_changed
+on: deal.changed
+fields: [stage]
+if: before.stage != 'won' && event.stage == 'won'
+steps:
+  - {notify: owner, channel: in_app, template: 'Peluang {event.name} menang'}
+```
+
+## Days before or after a date
+
+`on: <model>.date` runs once a day for every record whose `field` (a date field) is `offset_days` away from today:
+`-3` is three days before the date, `0` the day itself, `5` five days after. The kernel looks at 07:00 in the site's
+time zone, or at the time `schedule:` gives. Each record runs in its own transaction, and never twice on one day: a
+second run the same day, a retried job or a second kernel skips the records already done, and one failing record does
+not stop the others. Cancelled documents are skipped.
+
+```yaml
+name: invoice_due_soon
+on: sales_invoice.date
+field: due_date
+offset_days: -3
+if: event.docstatus == 1 && event.outstanding > 0
+steps:
+  - {notify: customer.phone, message: invoice_due_soon}
+```
+
+## Who is told
+
+`notify:` names a role (`owner`, `finance`), a field of the trigger record or of the records found (a member field, a
+link to `user`, names that member), a variable holding a record, or a link path `<link>.<field>`: `customer.phone`
+reads the phone of the customer the record links to. E-mail and the inbox reach members of the organisation only.
+`channel: whatsapp` sends to phone numbers through the connector action that `system.rk` `notify.whatsapp.call`
+names (`to:` and `text:` name the action's inputs, `to` and `text` by default); without it the step only logs.
+
+## Message files
+
+Texts that owners reword, or that several flows share, live in `messages/<name>.rk` and a `notify` step names them:
+
+```yaml
+# messages/invoice_due_soon.rk
+name: invoice_due_soon
+label: {id: Pengingat jatuh tempo}
+model: sales_invoice
+channel: whatsapp               # email | whatsapp | push | in_app
+subject: {id: 'Tagihan {record.name}'}
+body: {id: 'Tagihan {record.name} sebesar {record.outstanding} jatuh tempo {record.due_date}.'}
+# attach: {print: sales_invoice}   (email only)
+```
+
+Placeholders read the record as `record`, plus `org` and `tax`; the validator checks every `record.<field>` against
+the model (`message_unknown_field`). A placeholder that is one money, date, check or select field is written for
+people: `Rp 1.500.000`, `27 November 2026`, `Ya`, the option's label. A company changes a module's words in
+`custom/message.<name>.rk` (`message`, `subject`, `body`), which an app upgrade leaves alone; in the app that is
+Ubah mode → Ubah pesan on the record's form, with a preview on the record that is open. `POST
+/api/v1/messages/{name}/preview` renders a message with a record (or a made-up one) without sending it.

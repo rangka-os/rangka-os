@@ -89,7 +89,9 @@ const where = {
   print: 'modules/<module>/print/<name>.rk or <site>/print/<name>.rk', letterhead: '<site>/letterhead.rk or <site>/letterheads/<org>.rk',
   process: 'apps/<app>/processes/<name>.rk, modules/<module>/processes/<name>.rk or <site>/processes/<name>.rk',
   screen: 'modules/<module>/screens/<name>.rk',
-  mapping: 'modules/<module>/mappings/<name>.rk or <site>/mappings/<name>.rk (replaces the module one of that name)'
+  mapping: 'modules/<module>/mappings/<name>.rk or <site>/mappings/<name>.rk (replaces the module one of that name)',
+  message: 'modules/<module>/messages/<name>.rk or <site>/messages/<name>.rk', 'message-overlay': '<site>/custom/message.<name>.rk',
+  'app-overlay': '<site>/custom/app.<app>.rk'
 }
 const workspace = join(root, '..')
 const index = []

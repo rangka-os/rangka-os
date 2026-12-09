@@ -32,7 +32,7 @@ on: deal.changed
 fields: [stage]               # optional; every field of the model when absent
 if: before.stage != 'won' && event.stage == 'won'
 steps:
-  - notify: owner             # the deal's owner field: a member
+  - notify: sales_rep         # a role
     template: {id: 'Deal {event.name} menang'}
 ```
 
@@ -199,7 +199,7 @@ body: {id: 'Halo kak, tagihan {record.name} jatuh tempo {record.due_date}. Terim
 
 ### 10. WhatsApp delivery
 
-`system.rk`:
+`system.rk` (next to the `enabled` and `connector` keys `notify.whatsapp` already had):
 
 ```yaml
 notify:
@@ -209,10 +209,11 @@ notify:
     text: message             # the action's input that takes the text (default text)
 ```
 
-- With `notify.whatsapp.call` set, a `whatsapp` step queues one `call` job per phone number among its recipients, the
+- With `notify.whatsapp.call` set (and `enabled` not `false`), a `whatsapp` step queues one `call` job per phone number among its recipients, the
   same job a `call:` step queues (retries, idempotency, environment pinning, 0017 §6). Values that are not phone numbers
   (at least 8 digits, with `+`, spaces, dots and dashes allowed) are dropped and counted.
-- Without it the step stays on the log driver, as today.
+- Without it the step stays on the log driver, as today. The audit entry `notify.whatsapp` says `driver: connector`,
+  the queued jobs, and how many values were dropped.
 - A connector the kernel cannot resolve fails the step: a misconfigured channel is an error the owner must see, not a
   silent drop.
 

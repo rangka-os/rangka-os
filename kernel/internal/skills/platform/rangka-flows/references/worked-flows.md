@@ -167,3 +167,43 @@ steps:
 - After a `wait`, `event` is the record as it was three days ago: re-read it (it may be paid or cancelled).
 - `docstatus == 1` in the `find` drops a cancelled invoice.
 - The wait needs the queue (`503 no_queue` without it): check `rangka_system_status`.
+
+## 5. Days before a date, to the customer, in words the owner can change (`on: <model>.date`, `message:`)
+
+Owner: "Kirim WA ke pelanggan 3 hari sebelum faktur jatuh tempo. Kata-katanya biar aku yang atur."
+
+`messages/x_jatuh_tempo.rk` (the company's own message; for a module's message the owner rewords
+`custom/message.<name>.rk` instead):
+
+```yaml
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: x_jatuh_tempo
+label: {id: Pengingat jatuh tempo}
+model: sales_invoice
+channel: whatsapp
+body: {id: 'Halo, tagihan {record.name} sebesar {record.outstanding} jatuh tempo {record.due_date}. Terima kasih.'}
+```
+
+`flows/x_pengingat_jatuh_tempo.rk`:
+
+```yaml
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: x_pengingat_jatuh_tempo
+label: {id: Pengingat jatuh tempo ke pelanggan}
+description: {id: 'Tiga hari sebelum faktur yang masih punya sisa tagihan jatuh tempo, pelanggan dapat WhatsApp pengingat.'}
+on: sales_invoice.date
+field: due_date
+offset_days: -3
+schedule: '0 8 * * *'
+if: event.docstatus == 1 && event.outstanding > 0
+steps:
+  - {notify: customer.phone, message: x_jatuh_tempo}
+```
+
+- No `find_all`, no date arithmetic: the kernel finds the invoices due in three days at 08:00 and runs the flow once per
+  invoice; a second run the same day sends nothing.
+- `customer.phone` reads the phone of the customer the invoice links to. The message goes out only when `system.rk`
+  `notify.whatsapp.call` names the site's WhatsApp connector action; say so when it is not set.
+- `{record.outstanding}` and `{record.due_date}` are formatted as `Rp 1.500.000` and `27 November 2026`.
+- Preview the text with `rangka_message_preview` (name `x_jatuh_tempo`) before proposing; later rewording is a change
+  of the message file only, never of the flow.

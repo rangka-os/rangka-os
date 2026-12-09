@@ -69,6 +69,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0111](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0111-field-types-and-field-checks.md) | More field types, and checks on a field | implemented |
 | [0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-tree-and-single-models.md) | Tree models (hierarchies) and single (settings) models | implemented |
 | [0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md) | Session management and IP allowlist | as built |
+| [0116](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0116-notification-rules-and-message-files.md) | Notification rules (value changed, days before or after a date, recipients) and message files | implemented |
 
 The base contract (v0) follows.
 

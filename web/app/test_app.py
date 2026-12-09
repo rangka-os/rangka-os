@@ -5170,6 +5170,42 @@ def test_ubah_mode_query(page, ctx):
     ctx.live.add("ubah")
 
 
+def test_ubah_edit_message(page, ctx):
+    """Ubah pesan (contract 0116 §8): the deal form lists the model's message, the kernel's preview follows the typed
+    text with the open record, and saving applies a low-risk change set custom/message.deal_note.rk."""
+    ctx.allow_http(404, r"/api/v1/files/custom/message\.deal_note\.rk")  # no company words yet
+    owner = Http(ctx.base).login(*ctx.owner)
+    st, deal = owner.call("GET", "/api/v1/r/deal/DEAL-00012")
+    assert st == 200, deal
+    open_route(page, ctx, "#/r/deal/DEAL-00012")
+    page.get_by_role("heading", name=re.compile(".")).first.wait_for(timeout=15000)
+    ubah_on(page)
+    page.get_by_role("button", name="Ubah pesan").click()
+    dlg = page.get_by_role("dialog", name="Ubah pesan")
+    dlg.wait_for(timeout=5000)
+    assert dlg.get_by_label("Judul").input_value() == "Peluang {record.deal_name}"
+    preview = dlg.get_by_role("region", name="Pratinjau pesan")
+    preview.get_by_text("Peluang " + deal["deal_name"], exact=True).wait_for(timeout=10000)
+    assert "Nilai Rp " in preview.inner_text(), preview.inner_text()
+    assert "Dengan data DEAL-00012" in preview.inner_text(), "the preview reads the open record: " + preview.inner_text()
+    dlg.get_by_label("Isi pesan").fill("Kabar {record.deal_name}: tahap {record.stage}, {record.salah}")
+    preview.get_by_text("Tidak bisa diisi: {record.salah}. Periksa nama kolomnya.", exact=True).wait_for(timeout=10000)
+    dlg.get_by_label("Isi pesan").fill("Kabar {record.deal_name}: tahap {record.stage}")
+    preview.get_by_text("Kabar " + deal["deal_name"] + ": tahap Penawaran", exact=True).wait_for(timeout=10000)
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"ubah-pesan-{ctx.args.width}.png"))
+    dlg.get_by_role("button", name="Simpan").click()
+    page.get_by_text("Perubahan diterapkan", exact=True).wait_for(timeout=20000)
+    _, msgs = owner.call("GET", "/api/v1/messages")
+    note = next(m for m in msgs["data"] if m["name"] == "deal_note")
+    assert note["overridden"] and note["body"]["id"] == "Kabar {record.deal_name}: tahap {record.stage}", note
+    done = ubah_changesets(ctx, "applied", "Ubah pesan Kabar peluang")
+    assert done and done[0]["risk"] == "low", done
+    st, out = owner.call("POST", f"/api/v1/changesets/{done[0]['id']}/revert")  # leave the catalogue's words
+    assert st == 200, f"revert {done[0]['id']}: {st} {out}"
+    ctx.live.add("ubah")
+
+
 def test_ubah_embedded_posts_changeset(page, ctx):
     """Framed, the app posts rangka:changeset to its parent for created, applied and reverted (contract 0015 §5)."""
     ctx.allow_http(404, r"/api/v1/files/dashboards/")
@@ -6126,6 +6162,23 @@ def enable_queue_dashboard(apps):
         f.write(text.replace("dashboards: [crm_overview]", "dashboards: [crm_overview, antrean_pemilik]", 1))
 
 
+DEAL_MESSAGE = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: deal_note
+label: {id: Kabar peluang}
+model: deal
+channel: email
+subject: 'Peluang {record.deal_name}'
+body: 'Nilai {record.value}, tahap {record.stage}'
+"""
+
+
+def enable_messages(apps):
+    """A message file in the crm app (contract 0116 §5), for Ubah pesan."""
+    os.makedirs(os.path.join(apps, "crm", "messages"), exist_ok=True)
+    with open(os.path.join(apps, "crm", "messages", "deal_note.rk"), "w") as f:
+        f.write(DEAL_MESSAGE)
+
+
 def psql(ctx, statement):
     """Run one SQL statement on the suite's temporary database (rows only an edge device writes, e.g. exceptions)."""
     r = subprocess.run(["psql", ctx.db, "-v", "ON_ERROR_STOP=1", "-q", "-c", statement], capture_output=True, text=True, timeout=60)
@@ -6456,6 +6509,7 @@ def main():
         enable_field_types(APPS)
         enable_tree_single(APPS)
         enable_queue_dashboard(APPS)
+        enable_messages(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)
         if pg.returncode:

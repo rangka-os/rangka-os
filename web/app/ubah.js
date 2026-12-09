@@ -134,6 +134,38 @@
     return { title: "Ubah tata letak dasbor " + (def.label ? (typeof def.label === "object" ? def.label.id || name : def.label) : name), ops: ops };
   };
 
+  /* ---------------------------------------------------------------- message texts (contract 0116 §8) */
+
+  /** The company's words for a message: for a unit's message (msg.app set) the overlay custom/message.<name>.rk, for a
+   *  site message its own messages/<name>.rk. subject and body are the new texts ("" leaves a text as it is: the
+   *  message's own subject cannot be removed from here); a text equal to the one in force is not written. */
+  RA.opsMessageText = function (msg, subject, body, existing) {
+    var path = msg.path || (msg.app ? "custom/message." + msg.name + ".rk" : "messages/" + msg.name + ".rk");
+    var site = path.indexOf("messages/") === 0;
+    function text(v) { return isObj(v) ? String(v.id || "") : String(v == null ? "" : v); }
+    function differs(now, next) { return String(next).trim() !== "" && String(next) !== text(now); }
+    var ops;
+    if (site) {
+      if (!existing) throw new Error("Berkas pesan " + msg.name + " tidak ditemukan");
+      ops = fileOps(path, "message", "name", msg.name, existing, function (ed) {
+        if (differs(ed.get(["subject"]), subject)) ed.put(["subject"], putText(ed.get(["subject"]), subject));
+        if (differs(ed.get(["body"]), body)) ed.put(["body"], putText(ed.get(["body"]), body));
+      });
+    } else {
+      ops = fileOps(path, "message-overlay", "message", msg.name, existing, function (ed) {
+        if (differs(ed.get(["subject"]) || msg.subject, subject)) ed.put(["subject"], putText(ed.get(["subject"]) || msg.subject, subject));
+        if (differs(ed.get(["body"]) || msg.body, body)) ed.put(["body"], putText(ed.get(["body"]) || msg.body, body));
+      });
+    }
+    if (!ops.some(function (o) { return o.op === "patch"; })) throw new Error("Belum ada yang diubah");
+    return { title: "Ubah pesan " + (L(msg.label) || msg.name), ops: ops };
+  };
+  /** A text in the shape the file had: a label keeps its English, a plain string stays a string. */
+  function putText(prev, next) {
+    if (isObj(prev)) { var l = clone(prev); l.id = String(next); return l; }
+    return typeof prev === "string" ? String(next) : lbl(next);
+  }
+
   /* ---------------------------------------------------------------- views overlays */
 
   function overlayOps(model, existing, edit) {
@@ -832,6 +864,55 @@
       valueInput("ap-ubah-o-value", "Berubah menjadi", fd(field), value, setValue),
       h(R.NativeSelect, { id: "ap-ubah-o-target", label: "Isi kolom", value: target, options: opts(writable), onChange: function (e) { setTarget(e.target.value); setTo(""); } }),
       valueInput("ap-ubah-o-to", "Dengan nilai", fd(target), to, setTo));
+  };
+
+  var CHANNEL_UI = { email: "Email", whatsapp: "WhatsApp", push: "Notifikasi ponsel", in_app: "Kotak masuk aplikasi" };
+
+  /** "Ubah pesan" (contract 0116 §8): the messages of p.model, their subject and body, and a preview rendered by the
+   *  kernel with p.record (the open record) or a sample. Saving proposes the change set (custom/message.<name>.rk for a
+   *  unit's message, messages/<name>.rk for the company's own). p.model, p.meta, p.api, p.u, p.record, p.onClose. */
+  RA.MessageDialog = function (p) {
+    var list = (p.meta.messages || []).filter(function (m) { return m.model === p.model; });
+    var ns = useState(list.length ? list[0].name : ""), name = ns[0], setName = ns[1];
+    var msg = list.filter(function (m) { return m.name === name; })[0] || list[0] || {};
+    var ss = useState(L(msg.subject)), subject = ss[0], setSubject = ss[1];
+    var bs = useState(L(msg.body)), body = bs[0], setBody = bs[1];
+    var ps = useState(null), prev = ps[0], setPrev = ps[1]; // the kernel's preview, or {error}
+    var hasSubject = msg.channel !== "whatsapp";
+    useEffect(function () { setSubject(L(msg.subject)); setBody(L(msg.body)); setPrev(null); }, [name]);
+    useEffect(function () {
+      if (!msg.name || !p.api || !p.api.messagePreview) return undefined;
+      var dead = false;
+      var t = setTimeout(function () {
+        var req = { subject: hasSubject && subject.trim() ? subject : undefined, body: body.trim() ? body : undefined };
+        if (p.record) req.record = p.record;
+        p.api.messagePreview(msg.name, req).then(function (r) { if (!dead) setPrev(r); }, function (e) { if (!dead) setPrev({ error: errText(e) }); });
+      }, 350);
+      return function () { dead = true; clearTimeout(t); };
+    }, [name, subject, body]);
+    if (!msg.name) {
+      return h(R.Dialog, { title: "Ubah pesan", onClose: p.onClose, footer: [h(R.Button, { key: "c", onClick: p.onClose }, "Tutup")] },
+        h("p", { className: "ap-muted" }, "Tabel ini belum punya pesan."));
+    }
+    var preview = !prev ? h(R.Spinner, { label: "Memuat pratinjau" })
+      : prev.error ? h(R.Alert, { tone: "bad", title: "Pratinjau gagal: " + prev.error })
+        : h(React.Fragment, null,
+          hasSubject && prev.subject ? h("p", { className: "ap-ubah-msg-subject" }, prev.subject) : null,
+          h("p", { className: "ap-ubah-msg-body" }, prev.body),
+          h("p", { className: "ap-ubah-msg-note" }, prev.sample ? "Contoh dengan data karangan: belum ada dokumen yang bisa kamu lihat." : "Dengan data " + (prev.record || "dokumen")),
+          (prev.problems || []).length ? h("p", { className: "ap-ubah-msg-note", role: "alert" },
+            "Tidak bisa diisi: " + prev.problems.map(function (x) { return "{" + x.expr + "}"; }).join(", ") + ". Periksa nama kolomnya.") : null);
+    return h(EditDialog, { title: "Ubah pesan", confirmLabel: "Simpan", onClose: p.onClose, onSubmit: function () {
+      need(body, "Isi teks pesan dulu");
+      return p.u.edit(msg.path, function (ex) { return RA.opsMessageText(msg, hasSubject ? subject : "", body, ex); });
+    } },
+      list.length > 1 ? h(R.NativeSelect, { id: "ap-ubah-m-name", label: "Pesan", value: name, onChange: val(setName),
+        options: list.map(function (m) { return { value: m.name, label: L(m.label) || m.name }; }) }) : null,
+      h("p", { className: "ap-muted" }, (L(msg.label) || msg.name) + " · " + (CHANNEL_UI[msg.channel] || msg.channel) + (msg.overridden ? " · sudah diubah perusahaan" : "")),
+      hasSubject ? h(R.Field, { id: "ap-ubah-m-subject", label: "Judul", value: subject, onChange: val(setSubject) }) : null,
+      h(R.Textarea, { id: "ap-ubah-m-body", label: "Isi pesan", rows: 6, value: body, onChange: val(setBody),
+        hint: "Tulis {record.nama_kolom} untuk isi dari dokumen, misalnya {record.name}" }),
+      h("section", { className: "ap-ubah-msg", "aria-label": "Pratinjau pesan", "aria-live": "polite" }, h("h3", null, "Pratinjau"), preview));
   };
 
   /** "Tambah tahap" on a kanban: one more option on its group_by field. */

@@ -526,3 +526,31 @@ test("dashDef keeps a queue widget's source and empty sentence, so moving or res
   const meta = { dashboards: { d: { label: { id: "D" }, widgets: [w] } } };
   assert.deepStrictEqual(RA.dashDef(meta, "d").widgets, [{ name: "q", type: "list", source: "approvals", span: 6, limit: 5, empty: { id: "Tidak ada yang menunggu." } }]);
 });
+
+test("opsMessageText: a unit's message gets a new overlay with only the texts that changed (contract 0116 §8)", () => {
+  const msg = { name: "deal_won", app: "pipeline", path: "custom/message.deal_won.rk", label: { id: "Peluang menang" },
+    subject: { id: "Peluang {record.deal_name}", en: "Deal {record.deal_name}" }, body: { id: "Nilai {record.value}" } };
+  const r = RA.opsMessageText(msg, "Peluang {record.deal_name}", "Selamat! {record.value}", null);
+  assert.strictEqual(r.title, "Ubah pesan Peluang menang");
+  assert.strictEqual(r.ops[0].op, "create");
+  assert.strictEqual(r.ops[0].path, "custom/message.deal_won.rk");
+  assert.strictEqual(r.ops[0].content, HDR("message-overlay") + "message: 'deal_won'\n");
+  assert.deepStrictEqual(result(r.ops, { message: "deal_won" }), { message: "deal_won", body: { id: "Selamat! {record.value}" } });
+  const s = RA.opsMessageText(msg, "Judul baru", "Nilai {record.value}", null);
+  assert.deepStrictEqual(result(s.ops, { message: "deal_won" }), { message: "deal_won", subject: { id: "Judul baru", en: "Deal {record.deal_name}" } });
+  assert.throws(() => RA.opsMessageText(msg, "Peluang {record.deal_name}", "Nilai {record.value}", null), /Belum ada yang diubah/);
+});
+
+test("opsMessageText: an existing overlay is patched, a site message edits its own file", () => {
+  const msg = { name: "deal_won", app: "pipeline", path: "custom/message.deal_won.rk", subject: "Peluang", body: "Lama" };
+  const ex = file("custom/message.deal_won.rk", "message-overlay", { message: "deal_won", body: "Kata perusahaan" });
+  const r = RA.opsMessageText(msg, "Peluang", "Kata baru", ex);
+  assert.strictEqual(r.ops.length, 1);
+  assert.deepStrictEqual(result(r.ops, ex.parsed), { message: "deal_won", body: "Kata baru" });
+  const site = { name: "site_note", app: "", path: "messages/site_note.rk", subject: "Hai", body: "Isi" };
+  const sx = file("messages/site_note.rk", "message", { name: "site_note", model: "customer", channel: "push", subject: "Hai", body: { id: "Isi", en: "Body" } });
+  const t = RA.opsMessageText(site, "Halo", "Isi baru", sx);
+  assert.strictEqual(t.ops[0].path, "messages/site_note.rk");
+  assert.deepStrictEqual(result(t.ops, sx.parsed), { name: "site_note", model: "customer", channel: "push", subject: "Halo", body: { id: "Isi baru", en: "Body" } });
+  assert.throws(() => RA.opsMessageText(site, "Halo", "x", null), /tidak ditemukan/);
+});

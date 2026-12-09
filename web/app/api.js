@@ -391,6 +391,11 @@
         return { record: r.body, approval: null };
       });
     };
+    /** GET /messages (contract 0116 §9) → [{name, label, model, channel, subject, body, attach, app, overridden, path}]. */
+    api.messages = function () { return json("GET", "/api/v1/messages").then(function (r) { return (r && r.data) || []; }); };
+    /** POST /messages/{name}/preview {record?, subject?, body?} → {subject, body, record, sample, problems}: the message
+     *  rendered with a sample record; subject and body replace its texts for this preview only. Sends nothing. */
+    api.messagePreview = function (name, body, signal) { return json("POST", "/api/v1/messages/" + enc(name) + "/preview", body || {}, signal); };
     /** GET …/transitions (contract 0107 §6) → [{name, label, to, fields, require, held, primary}]: what the caller may
      *  run on this record now. */
     api.transitions = function (model, name) { return json("GET", wrec(model, name) + "/transitions").then(function (r) { return Array.isArray(r) ? r : (r && r.data) || []; }); };

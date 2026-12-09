@@ -387,7 +387,7 @@
     var recRef = useRef(null), busyRef = useRef(null), dirtyRef = useRef(false);
     var genRef = useRef(0); // bumped by every server answer: late browser-side work started before it must not touch the record
     var u = RA.useUbah ? RA.useUbah() : { on: false };
-    var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation"
+    var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation" | "message"
     var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
@@ -1049,14 +1049,17 @@
       var ubahActs = [
         h(R.Button, { key: "uf", icon: "add", disabled: u.busy, onClick: function () { setUbahDialog("field"); } }, "Tambah kolom isian"),
         sub ? h(R.Button, { key: "ua", icon: "check", disabled: u.busy, onClick: function () { setUbahDialog("approval"); } }, "Tambah persetujuan") : null,
-        h(R.Button, { key: "uo", icon: "spark", disabled: u.busy, onClick: function () { setUbahDialog("automation"); } }, "Tambah otomasi")].filter(Boolean);
+        h(R.Button, { key: "uo", icon: "spark", disabled: u.busy, onClick: function () { setUbahDialog("automation"); } }, "Tambah otomasi"),
+        (ctx.meta.messages || []).some(function (x) { return x.model === m; }) // contract 0116 §8
+          ? h(R.Button, { key: "um", icon: "edit", disabled: u.busy, onClick: function () { setUbahDialog("message"); } }, "Ubah pesan") : null].filter(Boolean);
       var dlgProps = { model: m, meta: ctx.meta, u: u, onClose: function () { setUbahDialog(null); } };
       return h(React.Fragment, null,
         h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: ubahActs }),
         h("div", { className: "rk-shell-content" }, h(UbahFormLayout, { ctx: ctx, model: m, u: u })),
         ubahDialog === "field" ? h(RA.AddFieldDialog, dlgProps) : null,
         ubahDialog === "approval" ? h(RA.AddApprovalDialog, dlgProps) : null,
-        ubahDialog === "automation" ? h(RA.AddAutomationDialog, dlgProps) : null);
+        ubahDialog === "automation" ? h(RA.AddAutomationDialog, dlgProps) : null,
+        ubahDialog === "message" ? h(RA.MessageDialog, Object.assign({ api: ctx.api, record: routeName || "" }, dlgProps)) : null);
     }
 
     /** The dialog of a transition with fields: `require` ones are required, the rest are optional. */

@@ -794,3 +794,16 @@ test("pushCheck sends the endpoint and, when given, keys.auth", async () => {
   assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { endpoint: "https://push.example/a", auth: "c2Vj" });
   assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { endpoint: "https://push.example/b" });
 });
+
+test("messages and messagePreview (contract 0116 §9)", async () => {
+  const f = stub([json(200, { data: [{ name: "deal_won", model: "deal" }] }), json(200, { subject: "S", body: "B", record: "DEAL-1", sample: false, problems: [] })]);
+  const api = RA({ fetch: f });
+  const list = await api.messages();
+  assert.strictEqual(list.length, 1);
+  assert.strictEqual(f.calls[0].url, "/api/v1/messages");
+  const p = await api.messagePreview("deal won", { record: "DEAL-1", body: "x" });
+  assert.strictEqual(p.body, "B");
+  assert.strictEqual(f.calls[1].url, "/api/v1/messages/deal%20won/preview");
+  assert.strictEqual(f.calls[1].init.method, "POST");
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { record: "DEAL-1", body: "x" });
+});

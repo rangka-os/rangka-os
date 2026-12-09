@@ -114,6 +114,12 @@ organisation listed in `orgs:` that has no `letterheads/<id>.rk`.
 | `taxrate doc tax` | `number (taxrate .Doc .Tax)` | the PPN rate: the record's `ppn_rate`, else `tax_rate`, else the org's config (a stored 0 counts) |
 | `dppfactor doc tax` | `dppfactor .Doc .Tax` | the DPP factor (`11/12`), empty when it is exactly 1 |
 | `upper s` | | upper case |
+| `qr s` | `<img src="{{qr .Doc.code}}">` | a PNG `data:` URI of the QR code (error correction M); `""` for empty text or over 1,024 characters |
+| `barcode s` | `<img src="{{barcode .Doc.sku}}">` | a PNG `data:` URI of the Code 128 barcode; `""` when the value is not 1 to 80 printable ASCII characters |
+| `richtext v` | `{{richtext .Doc.profile}}` | a `richtext` field as HTML, sanitised again (contract 0111 §3) |
+| `markdown v` | `{{markdown .Doc.terms}}` | a `markdown` field as HTML: the text escaped first, then headings, emphasis, code, lists, quotes and http(s)/mailto links |
+
+A `password` field always prints as `""`.
 
 Exact rules (rounding, negatives, limits) are in [contract 0008 §3](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0008-print-formats.md).
 

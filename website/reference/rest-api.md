@@ -350,6 +350,13 @@ are not counted in `total`.
 Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`; everything else
 `{error:{code, message}}`. Successful writes may carry `_warnings`.
 
+Field values (contract 0111): a value its type refuses is `bad_value` (a `time` that is not `HH:MM`, an `email` or `url`
+that does not parse, a `barcode` outside its symbology); a field's checks fail as `pattern`, `min_length`,
+`max_length`, `min` or `max` with the field's `message` when it sets one; `required_if` fails as `required`; a change
+to a field whose `read_only_if` holds on the stored record is `read_only`. A child row's field is `<table>.<row>.<field>`.
+A `password` field is write-only: every read answers `""`, a write of `""` (or no key) keeps it, `null` clears it.
+`richtext` comes back sanitised. A `heading` field is layout only and never part of a record.
+
 ## Realtime
 
 `GET /events` is a Server-Sent Events stream (`?models=deal,lead` filters record and timeline events), with a heartbeat every 15 s.

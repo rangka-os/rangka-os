@@ -8,16 +8,28 @@ overlay the same field needs an `x_` name.
 
 | Type | Use for | Snippet |
 | --- | --- | --- |
-| `data` | one line: names, codes, plate numbers, item codes with leading zeros, clock times | `{name: plate_no, type: data, label: {id: Nomor polisi}, in_list: true}` |
+| `data` | one line: names, codes, plate numbers, item codes with leading zeros | `{name: plate_no, type: data, label: {id: Nomor polisi}, in_list: true}` |
 | `text` | long notes | `{name: notes, type: text, label: {id: Catatan}}` |
 | `phone` | phone or WhatsApp numbers (keeps the leading 0 or +62) | `{name: phone, type: phone, label: {id: Nomor WhatsApp}}` |
 | `npwp` | tax number (16 digits) | `{name: npwp, type: npwp, label: {id: NPWP}}` |
+| `email` | an e-mail address (trimmed, checked, domain lower-cased) | `{name: email, type: email, label: {id: Email}}` |
+| `url` | a web address; `tokoku.id` gets `https://`, other schemes are refused | `{name: website, type: url, label: {id: Situs web}}` |
+| `password` | a secret a person sets and nobody reads back (a kiosk PIN, a locker code) | `{name: kiosk_pin, type: password, label: {id: PIN kios}, pattern: "[0-9]{6}"}` |
+| `richtext` | formatted text (bold, lists, links), sanitised HTML | `{name: notes, type: richtext, label: {id: Catatan}}` |
+| `markdown` | formatted text written as Markdown (terms, instructions) | `{name: terms, type: markdown, label: {id: Syarat}}` |
+| `barcode` | the text a barcode carries: Code 128 (default, up to 80 ASCII characters) or `symbology: qr` (up to 1,024) | `{name: sku, type: barcode, label: {id: SKU}}` |
 | `color` | a colour the owner picks (labels, tags) | `{name: tag_color, type: color, label: {id: Warna}}` |
 
 - Codes such as `007` or `0812...` are text. In `.rk` a default that looks like a number with a leading zero must be
   quoted: `default: "'007'"`.
-- Clock times have no type of their own: `data` with a rule on the format, as `course_session` does
-  (`start_time`, `end_time`).
+- Every type above keeps a text column, so a `data` field holding an e-mail, a URL, a time or a code can be retyped
+  to `email`, `url`, `time` or `barcode` without a migration; the next save normalises the value.
+- `password` is write-only: stored as a hash, every answer (API, lists, exports, prints, portal pages) gives `""`,
+  and history notes only that it changed. Sending `""` keeps it, `null` clears it. It takes no `default`,
+  `compute`, `unique`, `index`, `in_list`, `in_filter` or `track_changes` (`password_key`), and no expression, list
+  column, `title_field` or `peek` may read it (`no_value_field`).
+- `richtext` is for a person writing formatted notes; `markdown` for text written once and printed (`{{markdown
+  .Doc.terms}}` in a print format). Plain notes stay `text`.
 
 ## Numbers
 
@@ -77,7 +89,10 @@ module installed for the `link`; otherwise `currency_field` may be a `data` fiel
 | `date` | a day | `{name: start_date, type: date, label: {id: Mulai}, required: true, default: today()}` |
 | `datetime` | a moment (clock-in, handover) | `{name: handed_at, type: datetime, label: {id: Waktu serah terima}, default: now()}` |
 | `daterange` | a range edited as one value | `{name: leave, type: daterange, label: {id: Cuti}}` |
+| `time` | a clock time alone, `HH:MM` or `HH:MM:SS` (24 h) | `{name: start_time, type: time, label: {id: Jam mulai}}` |
 
+- A `time` accepts `8:30`, `08.30` or `08:30:15` and stores `08:30` (or `08:30:15`); in CEL it is a string and two
+  times of the same form compare correctly: `end_time > start_time`.
 - Dates are ISO strings and compare as strings. `start_date + duration(days)`, `add_months(d, 1)`,
   `days_between(a, b)` work in CEL.
 - A month is a `date` (the first day) plus a rule `period.endsWith('-01')`, never a model per month.
@@ -126,6 +141,54 @@ fields:
 `json` stores free structure. It is for machine data (a connector's raw payload), never for facts an owner reads,
 filters or reports on.
 
+`heading` holds nothing: it is a sub-heading inside a form section, placed where the layout names it.
+
+```yaml
+  - {name: h_delivery, type: heading, label: {id: Pengiriman}, help: {id: Diisi saat barang dikirim}}
+```
+
+A heading takes only `name`, `type`, `label`, `help`, `depends_on` and `hidden` (`heading_key`), and no expression,
+list column, `title_field` or `peek` may name it (`no_value_field`).
+
+## Checks on a field
+
+Simple checks belong on the field, not in a rule: the form shows them as the person types, and a failed check is a
+422 on that field (contract 0111).
+
+| Key | On types | Means |
+| --- | --- | --- |
+| `pattern` | `data text phone npwp email url password barcode markdown` | the whole value matches the regular expression (an empty value is not checked) |
+| `min_length` / `max_length` | the same text types | at least / at most that many characters |
+| `min` / `max` | `int float currency percent rating money` (a number), `date` (`"YYYY-MM-DD"`), `time` (`"HH:MM"`) | the value is at least / at most the bound; a number is always checked, 0 included |
+| `message` | with any of the above | the words shown when a check fails, instead of the kernel's default |
+| `required_if` | any field with a value | CEL: when true, the field is required |
+| `read_only_if` | any field with a value except `table` | CEL, on the stored record: when true, a client may not change the field (flows still may) |
+
+```yaml
+  - {name: code, type: data, label: {id: Kode}, pattern: "KJ-[0-9]{4}", message: {id: Kode seperti KJ-0001}}
+  - {name: qty, type: int, label: {id: Jumlah}, min: 1, max: 500}
+  - {name: npwp, type: npwp, label: {id: NPWP}, required_if: "customer_type == 'company'"}
+  - {name: payment_days, type: int, label: {id: Tempo (hari)}, read_only_if: "outstanding > 0"}
+```
+
+- Patterns use a portable subset (the same in the kernel, the validator and the browser): no look-around,
+  back-references, inline flags or named groups (`(?` only as `(?:`), no `[[:alpha:]]`, no `\A \z \Z \p`, no
+  repeat count above 1,000. Outside it is `bad_pattern`.
+- A check on a type it does not fit is `check_type`; a bound of the wrong kind, `min` above `max` or `min_length`
+  above `max_length` is `bad_bound`.
+- A check that compares two fields (`end_date >= start_date`) is still a rule.
+
+An overlay adds checks to the app's fields with `checks`, by field name; its own `x_` fields carry the keys
+directly. It may only add: a key the app's field already sets is `check_redefined`, a name that is not a field is
+`unknown_field`.
+
+```yaml
+model: customer
+checks:
+  phone: {pattern: "08[0-9]{8,11}", message: {id: Nomor HP diawali 08}}
+  credit_limit: {max: 100000000}
+```
+
 ## Common keys
 
 | Key | Means | Note |
@@ -142,3 +205,5 @@ filters or reports on.
 | `on_delete` | links: what deleting the linked record does here. `restrict` (default) refuses the delete, `cascade` deletes this record too, `set_null` empties the field | `cascade` only on a model that is not a document, a child or a ledger (an address of a customer); `set_null` not on a required field (contract 0106) |
 | `read_only_for` / `hidden_for` | per role | adding or changing them is high risk |
 | `help` | a sentence under the field | owner's words |
+| `pattern`, `min`, `max`, `min_length`, `max_length`, `message`, `required_if`, `read_only_if` | checks on the value | see [Checks on a field](#checks-on-a-field) |
+| `symbology` | `barcode` only: `code128` (default) or `qr` | |

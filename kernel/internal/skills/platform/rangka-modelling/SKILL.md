@@ -98,8 +98,13 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 | Count of units | `int`; `float` only when fractions are real (kg, litre) | `data` |
 | Stock quantity that moves stock | the stock module's documents; a company model only with `stock:` rules (high risk) | a hand-kept balance |
 | Day | `date`; moment with time: `datetime`; range: `daterange` | `data` "27/10/2026" |
-| Clock time alone (08:30) | `data`, quoted in defaults | `int` |
+| Clock time alone (08:30) | `time` | `int`, `data` |
 | Phone, NPWP | `phone`, `npwp` | `int` (drops leading zeros) |
+| E-mail address, web address | `email`, `url` | `data` |
+| A PIN or code a person sets and nobody reads back | `password` (stored as a hash) | `data` |
+| Formatted notes; text written as Markdown | `richtext`; `markdown` | `json`, HTML in `text` |
+| Item code or ticket printed as a barcode or QR code | `barcode` (`symbology: qr` for QR) | `data` |
+| Sub-heading inside a form section | `heading` (no value) | an empty `data` field |
 | Codes, numbers with leading zeros, plate numbers | `data` | `int` |
 | Fixed choice | `select` with `options` | `data` free text |
 | Reference to another record | `link` with `to` | `data` holding a name |
@@ -108,6 +113,8 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 
 Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidden`, `depends_on`, `in_list`,
 `in_filter`, `unique`, `index`, `help`, `peek` and `on_delete` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
+Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max` (numbers, dates, times), `message`,
+`required_if` and `read_only_if` (CEL); an overlay adds them to app fields with `checks` (contract 0111).
 
 ## 5. Documents, money and stock
 

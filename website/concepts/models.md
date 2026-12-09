@@ -20,14 +20,28 @@ fields:
 
 | Group | Types |
 | --- | --- |
-| Text | `data` (one line), `text` (long), `phone`, `npwp` (16 digits), `color` |
+| Text | `data` (one line), `text` (long), `phone`, `npwp` (16 digits), `email`, `url`, `password` (write-only, stored as a hash), `richtext` (sanitised HTML), `markdown`, `barcode` (Code 128, or QR with `symbology: qr`), `color` |
 | Numbers | `int`, `float`, `currency` (rupiah, no decimals), `money` (any currency, see below), `percent`, `rating`, `duration` |
 | Choice | `check`, `select`, `multiselect` |
-| Dates | `date`, `datetime`, `daterange` |
+| Dates | `date`, `datetime`, `daterange`, `time` (`HH:MM` or `HH:MM:SS`) |
 | Relations | `link`, `dynamic_link`, `table` (child rows) — see [Relations](./relations) |
 | Files | `attach`, `image`, `signature` (an `image` or `signature` holds the id of an image attachment of the same record) |
 | Place | `geo` (`{lat, lng, accuracy_m, at}`; `distance_m(a, b)` in expressions). A text, date, link, geo, image or signature field of the document may say `set_once: true`: a client fills it once, never rewrites it |
-| Other | `json` |
+| Other | `json`; `heading` (no value: a sub-heading in the form) |
+
+### Checks on a field
+
+`pattern`, `min_length` and `max_length` (text types), `min` and `max` (numbers, `date` as `"YYYY-MM-DD"`, `time`
+as `"HH:MM"`), with an optional `message`, check a value on every save and live in the form. `required_if` makes a
+field required when an expression is true; `read_only_if` stops a client changing it while an expression is true on
+the stored record. A company overlay adds checks to an app's fields with `checks: {<field>: {...}}`, never replacing
+one the app set ([contract 0111](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0111-field-types-and-field-checks.md)).
+
+```yaml
+  - {name: code, type: data, label: {id: Kode}, pattern: "KJ-[0-9]{4}", message: {id: Kode seperti KJ-0001}}
+  - {name: qty, type: int, label: {id: Jumlah}, min: 1}
+  - {name: npwp, type: npwp, label: {id: NPWP}, required_if: "customer_type == 'company'"}
+```
 
 ## Money in other currencies
 

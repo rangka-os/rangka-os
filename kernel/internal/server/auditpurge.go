@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -34,9 +35,16 @@ func (s *Server) runAuditPurgeJob(ctx context.Context, j *jobs.Job) (any, error)
 		"failed": rep.Failed, "resume_after": rep.ResumeAfter}, nil
 }
 
+// auditPurgeCursorTimeout bounds the cursor lookup: a lock on rk_jobs costs the run its resume point, not its budget.
+const auditPurgeCursorTimeout = 2 * time.Second
+
 // auditPurgeCursor is where the last audit purge before job id stopped: the resume_after of the latest completed
-// audit_purge job, "" when it finished or there is none. The next run starts after that org (contract 0112 §4).
+// audit_purge job, "" when it finished, there is none or the lookup took longer than auditPurgeCursorTimeout. The next
+// run starts after that org (contract 0112 §4). Failed, cancelled and killed runs are not completed and never move the
+// cursor; a skipped run completes with no resume_after, so the run after it starts from the first org.
 func auditPurgeCursor(ctx context.Context, db pg.Querier, id int64) string {
+	ctx, cancel := context.WithTimeout(ctx, auditPurgeCursorTimeout)
+	defer cancel()
 	res, err := db.Query(ctx, `select coalesce(result->>'resume_after', '') from rk_jobs
 		where kind = $1 and state = 'completed' and id < $2 order by id desc limit 1`, jobs.AuditPurgeKind, id)
 	if err != nil || len(res.Rows) != 1 {

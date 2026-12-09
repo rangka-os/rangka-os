@@ -132,6 +132,9 @@ type builder struct {
 	canRead  func(string) bool
 	cur      string // group being built
 	curModel string
+	// sub holds the flows whose effects a summary is reading through run_flow steps right now (contract 0117 §4),
+	// so a flow that runs itself is read once
+	sub map[string]bool
 }
 
 // Build draws process p. canRead(model) decides whether a stage (and its nodes) and each models: entry are
@@ -525,7 +528,7 @@ func (b *builder) flow(f *meta.Flow) {
 	}
 }
 
-// stepModel is the model a step finds, creates or updates ("" for other steps); vars maps as-names to models.
+// stepModel is the model a step finds, creates, updates or deletes ("" for other steps); vars maps as-names to models.
 func stepModel(st map[string]any, vars map[string]string) string {
 	for _, v := range []string{"find", "find_all", "create"} {
 		if t := meta.Str(st, v); t != "" {
@@ -535,13 +538,25 @@ func stepModel(st map[string]any, vars map[string]string) string {
 			return t
 		}
 	}
-	if u := meta.Str(st, "update"); u != "" {
-		return vars[u]
+	for _, v := range []string{"update", "delete"} {
+		if u := meta.Str(st, v); u != "" {
+			return vars[u]
+		}
+	}
+	// set: {v: w} with a bare variable w makes v another name for w's records (contract 0117 §3)
+	if set := meta.AsMap(st["set"]); set != nil && st["create"] == nil && st["update"] == nil {
+		for _, k := range sortedKeys(set) {
+			if t := vars[strings.TrimSpace(meta.Str(set, k))]; t != "" {
+				vars[k] = t
+			} else {
+				delete(vars, k)
+			}
+		}
 	}
 	return ""
 }
 
-var stepVerbs = []string{"find", "find_all", "create", "update", "notify", "call", "emit"}
+var stepVerbs = []string{"find", "find_all", "create", "update", "delete", "notify", "call", "emit", "run_flow"}
 
 func stepDetail(st map[string]any) string {
 	for _, v := range stepVerbs {
@@ -554,6 +569,12 @@ func stepDetail(st map[string]any) string {
 	}
 	if x, ok := st["for_each"]; ok {
 		return "for_each " + text(x)
+	}
+	if set := meta.AsMap(st["set"]); set != nil { // contract 0117 §3: the variables, never their expressions
+		return "set " + strings.Join(sortedKeys(set), ", ")
+	}
+	if _, ok := st["return"]; ok { // contract 0117 §5: the value is CEL, so it stays in the editable values
+		return "return"
 	}
 	keys := make([]string, 0, len(st))
 	for k := range st {
@@ -601,8 +622,10 @@ func touches(steps []any, model string, vars map[string]string) bool {
 				}
 			}
 		}
-		if u := meta.Str(st, "update"); u != "" && vars[u] == model {
-			return true
+		for _, v := range []string{"update", "delete"} {
+			if u := meta.Str(st, v); u != "" && vars[u] == model {
+				return true
+			}
 		}
 		if touches(meta.AsList(st["then"]), model, vars) || touches(meta.AsList(st["else"]), model, vars) || touches(meta.AsList(st["do"]), model, vars) {
 			return true
@@ -754,4 +777,13 @@ func (b *builder) workflow(m *meta.Model, srcs []src, link func(id string, chain
 		}
 	}
 	return true
+}
+
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

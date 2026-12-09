@@ -8,7 +8,7 @@ import "strings"
 //     a stage for that model; otherwise it stays where Build put it (the first stage it touches, 0014 §7);
 //   - handoffs between stages are drawn again after the move;
 //   - cuts: no CEL (conditions, rule checks, approval and stage when), no detail of plumbing steps (find, find_all,
-//     for_each), no source paths, no editable values (the owner view is read-only) and no "inferred".
+//     for_each, set, return), no source paths, no editable values (the owner view is read-only) and no "inferred".
 //
 // Node ids, labels, kinds, descriptions and summaries are unchanged, so a client can still join nodes and edges.
 func Owner(g *Graph) {
@@ -131,10 +131,11 @@ func fileOf(id string) string {
 	return id
 }
 
-// plumbing is a step that only reads (find, find_all) or loops (for_each): it does nothing an owner would name.
+// plumbing is a step that only reads (find, find_all), loops (for_each), keeps a variable (set) or ends the flow
+// (return): it does nothing an owner would name.
 func plumbing(detail string) bool {
 	verb, _, _ := strings.Cut(detail, " ")
-	return verb == "find" || verb == "find_all" || verb == "for_each"
+	return verb == "find" || verb == "find_all" || verb == "for_each" || verb == "set" || verb == "return"
 }
 
 // lastOf is a stage's last lifecycle step, else its last node.

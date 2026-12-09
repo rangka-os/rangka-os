@@ -74,9 +74,13 @@
     }
     return { text: "Saat ada kejadian", short: "otomatis" };
   }
-  /** action detail → owner phrase, or "" for plumbing (find, for_each) */
+  /** action detail → owner phrase, or "" for plumbing (find, for_each, set, return) */
   function effectText(meta, n) {
     var d = String(n.detail || "");
+    // the owner view cuts a plumbing step's detail, so its label (the author's verb) decides it is plumbing
+    if (/^(find|find_all|for_each|set|return)(\s|$)/.test(d || L(n.label) || "")) return "";
+    if (/^delete\s/.test(d)) return "data terkait dihapus";
+    if (/^run_flow\s/.test(d)) return "alur lain ikut berjalan";
     var m = d.match(/^(create|update|notify|find|find_all|for_each)\s+(\S+)/);
     if (!m) return DO_TEXT[d] || (n.label && L(n.label)) || "";
     if (m[1] === "create") {

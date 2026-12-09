@@ -164,8 +164,24 @@ func (b *builder) effects(steps []any, vars map[string]string, out *[]string, co
 			}
 		case meta.Str(st, "update") != "":
 			add("data terkait diperbarui")
+		case meta.Str(st, "delete") != "":
+			add("data terkait dihapus")
 		case st["notify"] != nil:
 			add(b.roleWord(st["notify"]) + " dikabari")
+		case meta.Str(st, "run_flow") != "":
+			// what the other flow does is what this step does (contract 0117 §4); a flow it cannot find says nothing
+			name := meta.Str(st, "run_flow")
+			if f := b.reg.Flows[name]; f != nil && !b.sub[name] {
+				if b.sub == nil {
+					b.sub = map[string]bool{}
+				}
+				b.sub[name] = true
+				if f.If != "" {
+					*cond = true
+				}
+				b.effects(meta.AsList(f.Raw["steps"]), map[string]string{}, out, cond)
+				delete(b.sub, name)
+			}
 		}
 		if _, ok := st["then"]; ok {
 			*cond = true

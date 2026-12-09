@@ -47,7 +47,7 @@ One `rk_audit` row per read, kind `access.<action>`, actor the member's email, i
 
 | Action | Kind | Reads | Target | `data` beyond the common keys |
 | --- | --- | --- | --- | --- |
-| Open a record | `access.view` | `GET /r/{model}/{name}`, a single model's `GET /r/{model}`, `GET /r/{model}/{name}/versions`, `GET /r/{model}/{name}/timeline`, `GET /trash/{model}/{uid}`; MCP `rangka_get_record`, `rangka_record_versions`, `rangka_record_timeline`, `rangka_trash` with a `uid` | `<model>/<name>` | `what`: `record`, `versions`, `timeline` or `trash` |
+| Open a record | `access.view` | `GET /r/{model}/{name}`, a single model's `GET /r/{model}`, `GET /r/{model}/{name}/versions`, `GET /r/{model}/{name}/timeline`, `GET /trash/{model}/{uid}`, the owner's `GET /versions/{model}/{uid}` (target `<model>/<uid>`); MCP `rangka_get_record`, `rangka_record_versions`, `rangka_record_timeline`, `rangka_trash` with a `uid` | `<model>/<name>` | `what`: `record`, `versions`, `timeline` or `trash` |
 | Read a list | `access.list` | `GET /r/{model}` (a list, the link pickers' searches too); MCP `rangka_query` | `<model>` | `rows` (on the page), `total`, `filter`, `q`, `view` when given |
 | Export | `access.export` | `GET /export/r/{model}`; `GET /export/dashboards/{name}` when a widget reads a sensitive model | `<model>`, or `dashboard/<name>` | `format`, `rows`, `truncated`, `filter`, `columns`; for a dashboard `models` |
 | Print | `access.print` | every print of a record (`GET /r/{model}/{name}/print` as HTML, PDF or XML; the PDF a flow attaches to a mail) | `<model>/<name>` | `format`, `as`, `via: notify_email` for a mailed PDF (as `record.print`) |
@@ -62,7 +62,8 @@ One `rk_audit` row per read, kind `access.<action>`, actor the member's email, i
   `format`/`as`), so a print is one entry, never two. Prints of other models stay `record.print`.
 - **Repeated reads collapse.** `access.view`, `access.list` and `access.report` by the same actor of the same target
   within **5 minutes** of an entry are not written again: a form that reloads on every live event, or a list that is
-  paged and searched, leaves one entry per visit. Exports and prints are always written: each is a copy that leaves the
+  paged and searched, leaves one entry per visit. The key is actor, kind and target: a form that loads the record and
+  its timeline is one `access.view`, whose `what` is the first read's. Exports and prints are always written: each is a copy that leaves the
   kernel.
 - **Only successful reads are written**: a refused read (403, 404) shows nothing and is not an access.
 - **Written before the answer leaves.** The entry is inserted after the read and before the response is sent. When it
@@ -200,15 +201,16 @@ and REST reference describe the key, the entries and the routes.
 
 - **Validators:** `kernel/testdata/broken-apps/crm/models/history_line.rk` (child model) and
   `broken-site/custom/history_line.rk` (overlay on a child) report `sensitive_child`; goldens regenerated, `make
-  compare-python` identical. `internal/meta` unit test: `Sensitive` from the model, from an overlay, never on a child.
-- **Change sets:** `internal/changeset` risk test: dropping `sensitive` from a model and from an overlay is high, adding
-  it low.
+  compare-python` identical. `internal/meta/sensitive_test.go`: `Sensitive` from a company model and from an overlay,
+  never on a child.
+- **Change sets:** `internal/changeset/sensitive_risk_test.go`: dropping `sensitive` from a model and from an overlay is
+  high, adding it low.
 - **HTTP (`internal/server/access_log_test.go`, against a real kernel and Postgres):**
   - `TestPayslipViewByManagerIsLogged` (the issue's acceptance): a sales manager opens a payslip (`sensitive: true`)
     and the owner finds `access.view` by that manager on `payslip/<name>` with `via`, `actor_kind` and `ip`; a second
     open within 5 minutes adds nothing; a read of a non-sensitive model adds nothing; a refused read adds nothing;
-    list, export, aggregate, versions and timeline give their entries; MCP `rangka_get_record` with a token gives
-    `via: mcp`, `actor_kind: token`.
+    list, export (never collapsed), aggregate, versions and timeline (one visit) give their entries; MCP
+    `rangka_get_record` with a token gives `via: mcp`, `actor_kind: token`, `token_id`.
   - `TestSensitivePrintAndDashboard`: an overlay marks `sales_invoice` sensitive; its print is `access.print` (no
     `record.print`), a dashboard over a sensitive model is `access.report` with `data.models`, its export
     `access.export`.
@@ -219,6 +221,7 @@ and REST reference describe the key, the entries and the routes.
     many kinds; `/system/audit` hides `access.*` and `audit.*` from the manager but not from the owner.
   - `TestAccessLogFailsClosed`: with the insert made to fail, a sensitive read answers 500 `audit_failed` and a
     non-sensitive read still answers.
-- **Web app:** `web/app/test/audit.test.js` (action words, filter query, entry lines, links); `web/app/test_app.py`
-  `test_audit_log` at 1280 and 400 px: the owner filters by user and action, downloads the CSV, and finds the
-  download at the top of the list; a sensitive model's form shows the note.
+- **Web app:** `web/app/test/audit.test.js` (action words, filter query, targets and links, channel words, the route,
+  the owner's menu entry, the API calls); `web/app/test_app.py` `test_audit_log` at 1280 and 400 px: a manager opens a
+  payslip, the owner sees the note on its form, filters the log by the manager and the action, downloads the CSV
+  (which holds the entry) and finds the download at the top of the log.

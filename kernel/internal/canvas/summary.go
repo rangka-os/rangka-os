@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -228,7 +229,40 @@ func (b *builder) flowSummary(f *meta.Flow) meta.Label {
 	var eff []string
 	cond := f.If != ""
 	b.effects(meta.AsList(f.Raw["steps"]), map[string]string{}, &eff, &cond)
-	return sentence(b.triggerText(f.On, f.Schedule), eff, cond, "langkah lanjutannya berjalan otomatis")
+	return sentence(b.flowTrigger(f), eff, cond, "langkah lanjutannya berjalan otomatis")
+}
+
+// flowTrigger is triggerText for a flow, with the rules of contract 0116: "Saat tahap peluang berubah" for a
+// <model>.changed flow watching one field, "3 hari sebelum jatuh tempo tagihan" for a <model>.date flow.
+func (b *builder) flowTrigger(f *meta.Flow) string {
+	mn, ev := f.Trigger(b.reg)
+	w := b.modelWord(mn)
+	if w == "" {
+		return b.triggerText(f.On, f.Schedule)
+	}
+	fieldWord := func(n string) string {
+		if fd := b.reg.Model(mn).Field(n); fd != nil && fd.Label["id"] != "" {
+			return lcFirst(fd.Label["id"])
+		}
+		return strings.ReplaceAll(n, "_", " ")
+	}
+	switch ev {
+	case "changed":
+		if len(f.Fields) == 1 {
+			return "Saat " + fieldWord(f.Fields[0]) + " " + w + " berubah"
+		}
+		return "Saat " + w + " berubah"
+	case "date":
+		what := fieldWord(f.DateField) + " " + w
+		switch d := f.OffsetDays; {
+		case d < 0:
+			return fmt.Sprintf("%d hari sebelum %s", -d, what)
+		case d > 0:
+			return fmt.Sprintf("%d hari setelah %s", d, what)
+		}
+		return "Pada hari " + what
+	}
+	return b.triggerText(f.On, f.Schedule)
 }
 
 // automationSummary: a model automation fires on its own model and runs one hook.

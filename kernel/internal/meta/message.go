@@ -18,7 +18,7 @@ const MessageOverlayPrefix = "message."
 type Message struct {
 	Name, App, Model, Channel string
 	Label                     Label
-	Subject, Body             Label // the file's own texts; Text applies the company overlay
+	Subject, Body             Label  // the file's own texts; Text applies the company overlay
 	Attach                    string // print format name, "" when none
 	Key                       string // docs key: modules/<m>/messages/<n>.rk, apps/<a>/messages/<n>.rk or messages/<n>.rk
 	Raw                       map[string]any

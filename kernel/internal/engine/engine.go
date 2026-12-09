@@ -226,6 +226,9 @@ type op struct {
 	// eventRecord is "<model>/<name>" of the record whose save runs its record flows right now (recordFlowsWith): a
 	// delete step of such a flow may not remove it (contract 0117 §2)
 	eventRecord string
+	// changedSeen holds <flow>\x00<record> for each <model>.changed flow the unit of work ran: once per record (contract
+	// 0116 §1)
+	changedSeen map[string]bool
 	// manualRun is set for a flow a caller started through REST with an event of their own (contract 0026).
 	manualRun bool
 	// dryRun: the unit of work is always rolled back (a mapping preview, contract 0081 §5); nothing it does may leave a

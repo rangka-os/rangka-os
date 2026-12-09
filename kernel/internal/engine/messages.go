@@ -1,0 +1,316 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/cel"
+	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+)
+
+// Message files (contract 0116 §5, §6, §9): rendering a message with a record, and the preview.
+
+// MessageProblem is a placeholder that could not be evaluated: it stays in the text as written.
+type MessageProblem struct {
+	Part  string `json:"part"` // subject or body
+	Expr  string `json:"expr"`
+	Error string `json:"error"`
+}
+
+// wholeField is a placeholder that is one field of the record: formatted by the field's type.
+var wholeField = regexp.MustCompile(`^\s*record\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
+
+// messageEnv is the CEL environment of a message's placeholders: record, plus the globals (org, tax).
+func (e *Engine) messageEnv(reg *meta.Registry, a Actor, rec map[string]any) *cel.Env {
+	return &cel.Env{Today: e.Today, Now: e.Now, Loc: e.Location(), Apps: reg.IsInstalled, Vars: func(n string) (any, bool) {
+		if n == "record" {
+			return rec, true
+		}
+		if meta.MessageNames[n] {
+			return GlobalVar(reg, a, n)
+		}
+		return nil, false
+	}}
+}
+
+// formatField renders a field's value for a message: rupiah for currency and money, an Indonesian long date, Ya/Tidak,
+// an option's label; anything else as notice texts are.
+func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
+	v := rec[fd.Name]
+	if v == nil {
+		return ""
+	}
+	switch fd.Type {
+	case "currency", "money":
+		code := ""
+		if cf := str(fd.Raw["currency_field"]); cf != "" {
+			code = str(rec[cf])
+		}
+		if s := docprint.Money(v, code); s != "" {
+			return s
+		}
+	case "date":
+		if s := docprint.Date(v, "long"); s != "" {
+			return s
+		}
+	case "check":
+		if b, ok := v.(bool); ok {
+			if b {
+				return "Ya"
+			}
+			return "Tidak"
+		}
+	case "select":
+		for _, o := range fd.Options {
+			if o.Value == str(v) {
+				if t := o.Label.Text(); t != "" {
+					return t
+				}
+			}
+		}
+	}
+	return cel.Format(v)
+}
+
+// renderMessageText replaces the {expr} parts of tmpl, reading the record as record (m is its model, nil when
+// unknown). A part that fails stays as written and is reported.
+func (e *Engine) renderMessageText(reg *meta.Registry, a Actor, m *meta.Model, tmpl, part string, rec map[string]any) (string, []MessageProblem) {
+	env := e.messageEnv(reg, a, rec)
+	var sb strings.Builder
+	var probs []MessageProblem
+	for {
+		i := strings.IndexByte(tmpl, '{')
+		if i < 0 {
+			sb.WriteString(tmpl)
+			break
+		}
+		j := strings.IndexByte(tmpl[i:], '}')
+		if j < 0 {
+			sb.WriteString(tmpl)
+			break
+		}
+		sb.WriteString(tmpl[:i])
+		expr := tmpl[i+1 : i+j]
+		if mt := wholeField.FindStringSubmatch(expr); mt != nil && m != nil && m.Field(mt[1]) != nil {
+			sb.WriteString(formatField(m, m.Field(mt[1]), rec))
+		} else if v, err := cel.Eval(expr, env); err != nil {
+			sb.WriteString(tmpl[i : i+j+1])
+			probs = append(probs, MessageProblem{Part: part, Expr: expr, Error: err.Error()})
+		} else {
+			sb.WriteString(cel.Format(v))
+		}
+		tmpl = tmpl[i+j+1:]
+	}
+	return sb.String(), probs
+}
+
+// RenderedMessage is a message rendered with a record.
+type RenderedMessage struct {
+	Subject, Body string
+	Problems      []MessageProblem
+}
+
+// RenderMessage renders msg's subject and body (the company overlay's words when it has some, §7) with rec. subject and
+// body, when not nil, replace the texts (a preview of unsaved words).
+func (e *Engine) RenderMessage(reg *meta.Registry, a Actor, msg *meta.Message, rec map[string]any, subject, body meta.Label) RenderedMessage {
+	s, b, _ := reg.MessageTexts(msg)
+	if subject != nil {
+		s = subject
+	}
+	if body != nil {
+		b = body
+	}
+	m := reg.Model(msg.Model)
+	var out RenderedMessage
+	var p []MessageProblem
+	out.Subject, p = e.renderMessageText(reg, a, m, s.Text(), "subject", rec)
+	out.Problems = append(out.Problems, p...)
+	out.Body, p = e.renderMessageText(reg, a, m, b.Text(), "body", rec)
+	out.Problems = append(out.Problems, p...)
+	return out
+}
+
+// messageRecord is the record a notify step renders its message with (§6): the variable record: names, else the
+// trigger record.
+func (r *flowRun) messageRecord(st map[string]any) map[string]any {
+	if v := str(st["record"]); v != "" {
+		return meta.AsMap(r.vars[v])
+	}
+	ev := meta.AsMap(r.vars["event"])
+	if rec := meta.AsMap(ev["record"]); rec != nil {
+		return rec
+	}
+	return ev
+}
+
+// stepMessage renders the message a notify step names (§6).
+func (r *flowRun) stepMessage(st map[string]any) (*meta.Message, RenderedMessage, error) {
+	name := str(st["message"])
+	msg := r.registry().Message(name)
+	if msg == nil {
+		return nil, RenderedMessage{}, fmt.Errorf("message %s is not installed", name)
+	}
+	return msg, r.e.RenderMessage(r.registry(), r.a, msg, r.messageRecord(st), nil, nil), nil
+}
+
+// MessageInfo is one message as GET /messages and /meta list it.
+type MessageInfo struct {
+	Name       string     `json:"name"`
+	Label      meta.Label `json:"label"`
+	Model      string     `json:"model"`
+	Channel    string     `json:"channel"`
+	Subject    meta.Label `json:"subject"`
+	Body       meta.Label `json:"body"`
+	Attach     string     `json:"attach,omitempty"`
+	App        string     `json:"app"`
+	Overridden bool       `json:"overridden"`
+	Path       string     `json:"path"`
+	// Base holds the unit's own texts when an overlay changes them (what removing the overlay brings back)
+	BaseSubject meta.Label `json:"base_subject,omitempty"`
+	BaseBody    meta.Label `json:"base_body,omitempty"`
+}
+
+// Messages lists the installed messages whose model the caller may read (§9).
+func (e *Engine) Messages(ctx context.Context, a Actor) []MessageInfo {
+	reg := e.Reg()
+	out := []MessageInfo{}
+	for _, msg := range reg.MessageList() {
+		if reg.Model(msg.Model) == nil || !e.Can(ctx, a, msg.Model, "read", nil) {
+			continue
+		}
+		s, b, over := reg.MessageTexts(msg)
+		mi := MessageInfo{Name: msg.Name, Label: msg.Label, Model: msg.Model, Channel: msg.Channel, Subject: s, Body: b,
+			Attach: msg.Attach, App: msg.App, Overridden: over, Path: meta.MessagePath(msg)}
+		if over {
+			mi.BaseSubject, mi.BaseBody = msg.Subject, msg.Body
+		}
+		out = append(out, mi)
+	}
+	return out
+}
+
+// MessagePreviewInput is the body of POST /messages/{name}/preview (§9).
+type MessagePreviewInput struct {
+	Record  string
+	Subject meta.Label
+	Body    meta.Label
+}
+
+// MessagePreview is its answer.
+type MessagePreview struct {
+	Message  string           `json:"message"`
+	Channel  string           `json:"channel"`
+	Model    string           `json:"model"`
+	Record   *string          `json:"record"`
+	Sample   bool             `json:"sample"`
+	Subject  string           `json:"subject"`
+	Body     string           `json:"body"`
+	Problems []MessageProblem `json:"problems"`
+}
+
+// maxPreviewText bounds a preview's subject and body overrides (§9).
+const maxPreviewText = 4000
+
+// PreviewMessage renders a message with a sample record (§9): the record in.Record names (read with the caller's
+// rights), else the newest record of the model the caller can read, else one made up from the model's fields. It
+// writes nothing. The caller needs read permission on the message's model.
+func (e *Engine) PreviewMessage(ctx context.Context, a Actor, name string, in MessagePreviewInput) (*MessagePreview, error) {
+	reg := e.Reg()
+	msg := reg.Message(name)
+	if msg == nil {
+		return nil, notFound("message " + name)
+	}
+	m := reg.Model(msg.Model)
+	if m == nil {
+		return nil, notFound("model " + msg.Model)
+	}
+	if !e.Can(ctx, a, m.Name, "read", nil) {
+		return nil, Denied(m.Name, "read")
+	}
+	for _, l := range []meta.Label{in.Subject, in.Body} {
+		for _, t := range l {
+			if utf8.RuneCountInString(t) > maxPreviewText {
+				return nil, badRequest(fmt.Sprintf("teks pratinjau paling panjang %d karakter", maxPreviewText))
+			}
+		}
+	}
+	var rec map[string]any
+	sample := false
+	if in.Record != "" {
+		r, err := e.Get(ctx, a, m.Name, in.Record)
+		if err != nil {
+			return nil, err
+		}
+		rec = r
+	} else {
+		res, _, err := e.List(ctx, a, m.Name, ListOpts{Limit: 1, Sort: "-created_at", Children: true})
+		if err != nil {
+			return nil, err
+		}
+		if len(res) > 0 {
+			rec = res[0]
+		} else {
+			rec, sample = sampleRecord(m, e.Today()), true
+		}
+	}
+	out := e.RenderMessage(reg, a, msg, rec, in.Subject, in.Body)
+	p := &MessagePreview{Message: msg.Name, Channel: msg.Channel, Model: m.Name, Sample: sample, Subject: out.Subject, Body: out.Body,
+		Problems: out.Problems}
+	if p.Problems == nil {
+		p.Problems = []MessageProblem{}
+	}
+	if !sample {
+		n := str(rec["name"])
+		p.Record = &n
+	}
+	return p, nil
+}
+
+// sampleRecord is a made-up record of m for a preview when the caller can read none: a value per field type.
+func sampleRecord(m *meta.Model, today string) map[string]any {
+	rec := map[string]any{"name": strings.ToUpper(m.Name) + "-0001", "docstatus": int64(0)}
+	names := make([]string, 0, len(m.Fields))
+	for _, f := range m.Fields {
+		names = append(names, f.Name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		f := m.Field(n)
+		label := f.Label.Text()
+		if label == "" {
+			label = f.Name
+		}
+		switch f.Type {
+		case "int", "rating", "duration":
+			rec[n] = int64(3)
+		case "float", "percent":
+			rec[n] = 11.0
+		case "currency", "money":
+			rec[n] = int64(1500000)
+		case "check":
+			rec[n] = true
+		case "date":
+			rec[n] = today
+		case "datetime":
+			rec[n] = today + "T09:00:00+07:00"
+		case "select":
+			if len(f.Options) > 0 {
+				rec[n] = f.Options[0].Value
+			}
+		case "link":
+			rec[n] = strings.ToUpper(f.To) + "-0001"
+		case "phone":
+			rec[n] = "+6281234567890"
+		case "table", "json", "attach", "image", "signature", "geo", "multiselect", "daterange", "dynamic_link":
+			// left out: no sensible one-line sample
+		default:
+			rec[n] = "Contoh " + strings.ToLower(label)
+		}
+	}
+	return rec
+}

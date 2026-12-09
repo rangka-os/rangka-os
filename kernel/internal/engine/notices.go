@@ -652,6 +652,9 @@ func (r *flowRun) flowNotice(st map[string]any, index, target string, values []s
 	case map[string]any:
 		title = cel.Interpolate(meta.LabelOf(t).Text(), r.env())
 	}
+	if st["title"] == nil && r.msgSubject != "" {
+		title = r.msgSubject
+	}
 	if strings.TrimSpace(title) == "" {
 		if title = r.f.Label.Text(); title == "" {
 			title = r.f.Name

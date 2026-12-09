@@ -29,9 +29,12 @@ type Notification struct {
 	To         string   `json:"to"`
 	Recipients []string `json:"recipients"`
 	Text       string   `json:"text"`
-	Driver     string   `json:"driver"`            // log, smtp or push
-	Jobs       []int64  `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address; push: notice_push jobs, one per member
-	Dropped    int      `json:"dropped,omitempty"` // smtp: targets that matched no member of the organisation
+	// Message is the message file the step sent (contract 0116 §6), Subject its rendered subject
+	Message string  `json:"message,omitempty"`
+	Subject string  `json:"subject,omitempty"`
+	Driver  string  `json:"driver"`            // log, smtp, push or connector (whatsapp, contract 0116 §10)
+	Jobs    []int64 `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address; push: notice_push jobs, one per member; connector: call jobs, one per number
+	Dropped int     `json:"dropped,omitempty"` // smtp: targets that matched no member of the organisation; connector: values that are no phone number
 	// PushSkipped counts recipients past the per-notice push cap (contract 0098 §3): they still have the inbox
 	PushSkipped int `json:"push_skipped,omitempty"`
 }
@@ -188,6 +191,9 @@ func (e *Engine) runFlowFrom(ctx context.Context, a Actor, flowName string, even
 	if f == nil || !e.Reg().IsInstalled(f.App) {
 		return nil, notFound("flow " + flowName)
 	}
+	if start == 0 && !res.Resumed && len(event) == 0 && f.IsDateFlow(e.Reg()) { // the day's sweep (contract 0116 §3)
+		return e.runDateSweep(ctx, a, flowName)
+	}
 	out := newFlowResult(flowName)
 	err := e.run(ctx, a, func(o *op) error {
 		o.manualRun = manual
@@ -241,6 +247,11 @@ func (e *Engine) flowIn(o *op, f *meta.Flow, event map[string]any, start int, va
 		vars = map[string]any{}
 	}
 	vars["event"] = event
+	if b, isRecordEvent := event["before"]; isRecordEvent && event["model"] != nil && event["op"] != nil {
+		if _, set := vars["before"]; !set { // the stored record before the write (contract 0116 §2)
+			vars["before"] = b
+		}
+	}
 	prevInFlow := o.inFlow
 	o.inFlow = true
 	defer func() { o.inFlow = prevInFlow }()
@@ -545,6 +556,8 @@ type flowRun struct {
 	// 0117 §4); returned is the value of the return step that ended it, given back to the run_flow step's as:
 	depth    int
 	returned any
+	// msgSubject is the rendered subject of the message the notify step being run sends (contract 0116 §6)
+	msgSubject string
 }
 
 // registry is the run's pinned registry (the engine's current one for a run built without it, as tests do).
@@ -782,19 +795,42 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 		case st["notify"] != nil:
 			to := str(st["notify"])
 			ch := str(st["channel"])
+			var msg *meta.Message
+			var rendered RenderedMessage
+			if str(st["message"]) != "" { // a message file (contract 0116 §6)
+				var err error
+				if msg, rendered, err = r.stepMessage(st); err != nil {
+					return fmt.Errorf("step %s notify: %w", i, err)
+				}
+				if ch == "" {
+					ch = msg.Channel
+				}
+			}
 			if ch == "" {
 				ch = "email"
 			}
-			tmpl := ""
-			switch t := st["template"].(type) {
-			case string:
-				tmpl = t
-			case map[string]any:
-				tmpl = meta.LabelOf(t).Text()
+			text := ""
+			if msg != nil {
+				text = rendered.Body
+			} else {
+				switch t := st["template"].(type) {
+				case string:
+					text = cel.Interpolate(t, r.env())
+				case map[string]any:
+					text = cel.Interpolate(meta.LabelOf(t).Text(), r.env())
+				}
 			}
-			n := Notification{Channel: ch, To: to, Recipients: recipients(to, r.vars), Text: cel.Interpolate(tmpl, r.env()), Driver: "log"}
+			n := Notification{Channel: ch, To: to, Recipients: r.recipients(to), Text: text, Driver: "log"}
+			if msg != nil {
+				n.Message, n.Subject = msg.Name, rendered.Subject
+			}
 			if ch == "email" {
-				if err := r.notifyEmail(&n); err != nil {
+				if err := r.notifyEmail(&n, r.attachment(msg, st)); err != nil {
+					return fmt.Errorf("step %s notify: %w", i, err)
+				}
+			}
+			if ch == "whatsapp" { // contract 0116 §10
+				if err := r.notifyWhatsApp(&n); err != nil {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
@@ -802,7 +838,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if ch == "push" && r.pushOn() { // each recipient of the notice also gets a notice_push job (contract 0098 §3)
 				push = &pushTally{}
 			}
+			// the message's subject is the notice's title unless the step has title: (contract 0116 §6)
+			r.msgSubject = n.Subject
 			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text, push) // contract 0066 §1.3
+			r.msgSubject = ""
 			if err != nil {
 				return fmt.Errorf("step %s notify: %w", i, err)
 			}
@@ -811,9 +850,12 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			r.out.Notifications = append(r.out.Notifications, n)
 			var data any = n
+			if n.Driver == "connector" { // sent to phone numbers, not members (contract 0116 §10): what is dropped is a value that is no number
+				dropped = n.Dropped
+			}
 			if dropped > 0 { // values that name no member of the organisation (§1.3)
 				data = map[string]any{"channel": n.Channel, "to": n.To, "recipients": n.Recipients, "text": n.Text, "dropped": dropped,
-					"driver": n.Driver, "jobs": n.Jobs, "push_skipped": n.PushSkipped}
+					"driver": n.Driver, "jobs": n.Jobs, "push_skipped": n.PushSkipped, "message": n.Message, "subject": n.Subject}
 			}
 			if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "notify."+ch, "flow/"+r.f.Name, n.Text, data); err != nil {
 				return err
@@ -1263,20 +1305,11 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		ev := map[string]any{}
-		for k, v := range rec {
-			ev[k] = v
-		}
-		var prev any
-		if before != nil {
-			prev = map[string]any(copyRecord(before))
-		}
-		ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), event
-		ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+		ev := recordEvent(m, before, rec, event)
 		if HasSecrets(reg, m) { // contract 0111 §2: a flow (and what it sends out) never reads a password's hash
 			ev = withoutSecrets(reg, m, ev)
 			ev["record"] = withoutSecrets(reg, m, ev["record"].(map[string]any))
-			if p, ok := prev.(map[string]any); ok {
+			if p, ok := ev["before"].(map[string]any); ok {
 				ev["before"] = withoutSecrets(reg, m, p)
 			}
 		}
@@ -1292,6 +1325,13 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 			return ran, fmt.Errorf("flow %s: %w", n, err)
 		}
 		ran = ran || !out.Skipped
+	}
+	if changedOn[event] && before != nil { // contract 0116 §1
+		ch, err := o.changedFlows(m, before, rec)
+		if err != nil {
+			return ran, err
+		}
+		ran = ran || ch
 	}
 	return ran, nil
 }

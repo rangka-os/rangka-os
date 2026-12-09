@@ -361,6 +361,22 @@ create table if not exists rk_flow_keys (
 -- the documents the run that holds the key created (<model>/<name>): once none is alive (deleted, or cancelled for
 -- a submittable model) the key is free again, so a callback recorded after its draft was deleted records again
 alter table rk_flow_keys add column if not exists docs text[] not null default '{}';
+-- date flows (contract 0116 §3, §11): a flow on <model>.date runs once per record per day. The run's transaction
+-- claims the row first, so a second tick, a retried job or a second instance skips the record; a failed run rolls its
+-- claim back. A sweep deletes its flow's claims older than 7 days.
+create table if not exists rk_flow_date_runs (
+  org_id text not null,
+  flow   text not null,
+  model  text not null,
+  record text not null,
+  day    date not null,
+  at     timestamptz not null default now(),
+  primary key (org_id, flow, record, day)
+);
+alter table rk_flow_date_runs enable row level security;
+alter table rk_flow_date_runs force row level security;
+drop policy if exists rk_org on rk_flow_date_runs;
+create policy rk_org on rk_flow_date_runs using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 -- poll triggers (contract 0002 §A.1): where the last poll stopped, per org, connector and trigger
 create table if not exists rk_poll_cursors (
   org_id     text not null,

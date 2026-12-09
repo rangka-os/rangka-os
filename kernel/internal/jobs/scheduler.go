@@ -12,7 +12,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
 
-// Schedule is one periodic job (a flow with schedule:).
+// Schedule is one periodic job (a flow with schedule:, or a flow on <model>.date, contract 0116 §3).
 type Schedule struct {
 	Name   string
 	Source string // apps/crm/flows/morning_follow_up.rk
@@ -162,10 +162,11 @@ func (s *Scheduler) flowsFor(reg *meta.Registry, org string, from time.Time) ([]
 	bad := []string{}
 	for _, name := range sortedFlowNames(reg) {
 		f := reg.Flows[name]
-		if f.Schedule == "" || !reg.IsInstalled(f.App) {
+		spec := f.Cron(reg) // a date flow runs daily without schedule: (contract 0116 §3)
+		if spec == "" || !reg.IsInstalled(f.App) {
 			continue
 		}
-		c, err := ParseCron(f.Schedule)
+		c, err := ParseCron(spec)
 		if err != nil {
 			bad = append(bad, name+": "+err.Error())
 			continue

@@ -104,24 +104,19 @@ func mqttClientID(install, org, connector, role string, s *mqttSetup) string {
 	return "rk-" + hex.EncodeToString(sum[:10])
 }
 
-// installationID is this installation's random id, made once and kept in rk_installation.
+// installationID is this installation's random id (store.InstallationID, rk_installation), read once.
 func (rt *Runtime) installationID(ctx context.Context) (string, error) {
 	rt.installMu.Lock()
 	defer rt.installMu.Unlock()
 	if rt.install != "" {
 		return rt.install, nil
 	}
-	b := make([]byte, 16)
-	rand.Read(b) //nolint:errcheck // crypto/rand does not fail
-	if _, err := rt.DB.Exec(ctx, `insert into rk_installation (id) select $1 where not exists (select 1 from rk_installation)`, hex.EncodeToString(b)); err != nil {
+	id, err := store.InstallationID(ctx, rt.DB)
+	if err != nil {
 		return "", fmt.Errorf("installation id: %w", err)
 	}
-	res, err := rt.DB.Query(ctx, `select id from rk_installation order by created_at, id limit 1`)
-	if err != nil || len(res.Rows) == 0 {
-		return "", fmt.Errorf("installation id: %v", err)
-	}
-	rt.install, _ = res.Rows[0][0].(string)
-	return rt.install, nil
+	rt.install = id
+	return id, nil
 }
 
 // mqttClient builds a client that dials through the egress policy and speaks MQTT 3.1.1 over TLS. Reconnects are

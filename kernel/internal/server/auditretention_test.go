@@ -56,21 +56,25 @@ func TestAuditPurgeCursor(t *testing.T) {
 		}
 		return res.Rows[0][0].(int64)
 	}
-	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "" {
+	// The test server runs its own queue and scheduler: rows are added as running (never claimed) and every lookup
+	// is bounded by an id from this test, so a job the scheduler queues meanwhile cannot change the answer.
+	first := add("running", `null`)
+	if c := auditPurgeCursor(ctx, e.s.DB, first); c != "" {
 		t.Fatalf("no run yet: %q", c)
 	}
 	add("completed", `{"more": true, "resume_after": "kedai"}`)
 	add("discarded", `{"resume_after": "zzz"}`) // a failed run says nothing
-	next := add("available", `null`)
+	next := add("running", `null`)
 	if c := auditPurgeCursor(ctx, e.s.DB, next); c != "kedai" {
 		t.Fatalf("after a run that stopped at kedai: %q", c)
 	}
 	add("completed", `{"more": false}`)
-	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "" {
+	if c := auditPurgeCursor(ctx, e.s.DB, add("running", `null`)); c != "" {
 		t.Fatalf("after a run that finished: %q", c)
 	}
 	// audit R3 F17: a lock on rk_jobs costs the run its resume point, not its budget
 	add("completed", `{"more": true, "resume_after": "warung"}`)
+	last := add("running", `null`)
 	tx, err := e.s.DB.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -80,12 +84,12 @@ func TestAuditPurgeCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	c := auditPurgeCursor(ctx, e.s.DB, 1<<40)
+	c := auditPurgeCursor(ctx, e.s.DB, last)
 	if took := time.Since(t0); c != "" || took > auditPurgeCursorTimeout+time.Second {
 		t.Fatalf("locked rk_jobs: cursor %q after %v", c, took)
 	}
 	tx.Rollback(ctx)
-	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "warung" {
+	if c := auditPurgeCursor(ctx, e.s.DB, last); c != "warung" {
 		t.Fatalf("after the lock: %q", c)
 	}
 }
@@ -127,11 +131,28 @@ func TestAuditPurgeJobResult(t *testing.T) {
 			break
 		}
 	}
-	// the test server's own scheduler may have queued an hourly run too: every run completes, and together their
-	// results count every org
-	res, err := e.s.DB.Query(ctx, `select state, result from rk_jobs where kind = $1 order by id`, jobs.AuditPurgeKind)
-	if err != nil || len(res.Rows) == 0 {
-		t.Fatalf("jobs %v, %v", res, err)
+	// The test server runs its own queue and scheduler: its worker may have claimed the job (RunOne then finds none)
+	// and the scheduler may have queued an hourly run too. Wait until every audit_purge job has ended; every run
+	// completes, and together their results count every org.
+	var res *pg.Result
+	var err error
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		res, err = e.s.DB.Query(ctx, `select state, result from rk_jobs where kind = $1 order by id`, jobs.AuditPurgeKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		busy := len(res.Rows) == 0
+		for _, r := range res.Rows {
+			if r[0] == "available" || r[0] == "running" || r[0] == "retryable" {
+				busy = true
+			}
+		}
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("audit_purge jobs still not done after 30 s: %v", res.Rows)
+		}
 	}
 	counts := map[string]any{}
 	failed := map[string]any{}

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Broken tree and single models (contract 0112).
+name: toko
+version: 1.0.0
+title: {id: Toko}
+rangka: '>=0.5'
+summary: {id: App uji pohon dan pengaturan yang rusak.}
+modules: {gudang: ^1.0}

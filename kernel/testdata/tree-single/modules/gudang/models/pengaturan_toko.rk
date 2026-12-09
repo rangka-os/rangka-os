@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# the shop's settings: one record per organisation (contract 0112 §5)
+name: pengaturan_toko
+label: {id: Pengaturan toko}
+single: true
+fields:
+  - {name: nama_toko, type: data, label: {id: Nama toko}}
+  - {name: batas_nilai, type: currency, label: {id: Batas nilai stok}, default: "0"}
+  - {name: diskon_standar, type: percent, label: {id: Diskon standar}, default: "0"}

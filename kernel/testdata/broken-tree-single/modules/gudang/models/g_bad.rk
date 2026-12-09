@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# allow_group on links that are not to a tree with a leaf field; settings reads that name no single model or field
+name: g_bad
+label: {id: g_bad}
+fields:
+  - {name: a, type: link, to: t_no_parent, label: {id: A}, allow_group: true}
+  - {name: b, type: link, to: s_ok, label: {id: B}, allow_group: true}
+  - {name: nilai, type: currency, label: {id: Nilai}}
+rules:
+  - {name: r1, on: save, check: "nilai <= settings.tidak_ada.batas", message: {id: R1}}
+  - {name: r2, on: save, check: "nilai <= settings.s_ok.batas_x", message: {id: R2}}
+  - {name: r3, on: save, check: "nilai <= settings.g_bad.nilai", message: {id: R3}}
+  - {name: r4, on: save, check: "nilai <= settings.s_ok.batas && 'settings.nope.x' != ''", message: {id: R4}}

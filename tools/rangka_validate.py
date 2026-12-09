@@ -362,6 +362,94 @@ def workflow_sensitive(model, fields, visible=None):
     return out
 
 
+SINGLE_CONFLICTS = ("is_child", "is_submittable", "append_only", "tree", "workflow", "naming", "naming_on")
+TREE_FUNCTIONS = {"descendant_of", "ancestor_of"}
+
+
+def check_tree_single(rep, p, mname, m, fields, visible):
+    """Contract 0112 §1, §3, §5: a model's tree: and single: keys and its fields' allow_group (validate_tree.go)."""
+    if "tree" in m:
+        tm = m["tree"] if isinstance(m["tree"], dict) else None
+        if m.get("is_child") is True:
+            rep.add("error", p, "tree", "tree_child", "a child model is not a tree: its rows belong to their document; declare the tree on a document model")
+        elif tm is not None:
+            pn = pystr(tm.get("parent"))
+            f = fields.get(pn)
+            if f is None:
+                rep.add("error", p, "tree/parent", "tree_parent", f'"{pn}" is not a field of this model; the tree parent must be a link field to {mname}')
+            elif f.get("type") != "link" or f.get("to") != mname:
+                rep.add("error", p, "tree/parent", "tree_parent", f'"{pn}" is not a link field to {mname}; the tree parent links a record to another record of the same model')
+            if "leaf_field" in tm:
+                ln = pystr(tm["leaf_field"])
+                lf = fields.get(ln)
+                if lf is None or lf.get("type") != "check":
+                    rep.add("error", p, "tree/leaf_field", "tree_leaf_field", f'"{ln}" must be a check field of this model (true on a group, which takes no postings)')
+    if m.get("single") is True:
+        for k in SINGLE_CONFLICTS:
+            v = m.get(k)
+            if k not in m or v is None or v is False or v == "":
+                continue
+            rep.add("error", p, k, "single_conflict", f"a single (settings) model has one record per organisation, named after the model; drop {k}")
+    for i, f in enumerate(m.get("fields", [])):
+        if not isinstance(f, dict) or "allow_group" not in f:
+            continue
+        ok = False
+        to = f.get("to")
+        if isinstance(to, str) and to in visible and f.get("type") == "link":
+            t = visible[to][2].get("tree")
+            if isinstance(t, dict) and isinstance(t.get("leaf_field"), str) and t["leaf_field"] != "":
+                ok = True
+        if not ok:
+            rep.add("error", p, f"fields/{i}/allow_group", "tree_allow_group", "allow_group needs a link field to a tree model with a leaf_field (contract 0112 §3)")
+
+
+def check_settings_refs(rep, p, where, expr, fields, visible):
+    """Contract 0112 §6: settings.<model>.<field> names a visible single model and one of its fields (validate_tree.go
+    settingsRefs). A field named settings wins, as at run time."""
+    if "settings" in fields:
+        return
+    s = re.sub(r"'[^']*'", "''", expr)
+    for mt in re.finditer(r"(?<![\w.])settings\s*\.\s*([A-Za-z_]\w*)(?:\s*\.\s*([A-Za-z_]\w*))?", s):
+        mn = mt.group(1)
+        v = visible.get(mn)
+        if v is None or v[2].get("single") is not True:
+            rep.add("error", p, where, "unknown_settings", f"`settings.{mn}`: {mn} is not a single (settings) model in this app or its dependencies")
+            continue
+        fn = mt.group(2)
+        if fn is None:
+            continue
+        target = {x["name"] for x in v[2].get("fields", []) if isinstance(x, dict) and "name" in x} | SYSTEM_FIELDS
+        if fn not in target:
+            rep.add("error", p, where, "unknown_field", f'`settings.{mn}.{fn}`: {mn} has no field "{fn}"{suggest(fn, target)}')
+
+
+def device_computed(mname, m, visible):
+    """Contract 0058 §10: a paired device computes a naming_on: device model and the row models of its tables offline."""
+    if m.get("naming_on") == "device":
+        return True
+    if m.get("is_child") is not True:
+        return False
+    for pn in sorted(visible):
+        pm = visible[pn][2]
+        if pm.get("naming_on") != "device":
+            continue
+        if any(isinstance(f, dict) and "name" in f and f.get("type") == "table" and f.get("of") == mname for f in pm.get("fields", [])):
+            return True
+    return False
+
+
+def check_server_only(rep, p, where, expr, fields):
+    """Contract 0112 §6: settings and the tree functions read the database, which a paired device computing offline does
+    not have (validate_tree.go serverOnly)."""
+    if not isinstance(expr, str):
+        return
+    for kind, head, _ in idents(expr):
+        if (kind == "fn" and head in TREE_FUNCTIONS) or (kind == "ref" and head == "settings" and "settings" not in fields):
+            what = f"{head}()" if kind == "fn" else "settings"
+            rep.add("error", p, where, "device_server_only", f"`{what}` reads the database; a paired device computes this model offline, so use it in a rule or a flow instead")
+            return
+
+
 def check_workflow(rep, p, m, fields, visible=None):
     """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
     wf = m.get("workflow")
@@ -512,8 +600,8 @@ def check_workflow(rep, p, m, fields, visible=None):
 
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
 METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"]
-FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack"}
-GLOBALS = {"user", "org", "tax", "true", "false", "null", "event"}  # org, tax: contract 0010 §8
+FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack", "descendant_of", "ancestor_of"}
+GLOBALS = {"user", "org", "tax", "true", "false", "null", "event", "settings"}  # org, tax: contract 0010 §8; settings: 0112
 CORE_HOOKS = {"stock.post_moves", "ledger.post_receivable", "tax.efaktur_queue"}
 # documents stock.post_moves has a built-in rule for; they may not declare stock: (contract 0021)
 LEGACY_STOCK = {"goods_receipt", "stock_transfer", "stock_count", "stock_adjustment", "stock_transfer_receipt", "outlet_sales"}
@@ -971,6 +1059,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
             fields = {f["name"]: f for f in m.get("fields", []) if "name" in f}
             known = set(fields) | SYSTEM_FIELDS
             seen = set()
+            dev_computed = device_computed(mname, m, visible)
             for i, f in enumerate(m.get("fields", [])):
                 n = f.get("name")
                 if n in seen:
@@ -1005,6 +1094,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                         if isinstance(f[key], str) and re.search(r"\brandom_code\s*\(", f[key]):
                             rep.add("error", p, f"fields/{i}/{key}", "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
                         check_edi_model_call(rep, p, f"fields/{i}/{key}", f[key])
+                        if key != "depends_on" and dev_computed:
+                            check_server_only(rep, p, f"fields/{i}/{key}", f[key], fields)
                 check_money(rep, p, mname, m, i, f, fields, visible)
             if m.get("title_field") and m["title_field"] not in fields:
                 rep.add("error", p, "title_field", "unknown_field", f'"{m["title_field"]}" is not a field{suggest(m["title_field"], fields)}')
@@ -1041,6 +1132,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 if pr.get("role") not in roles:
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
             check_workflow(rep, p, m, fields, visible)
+            check_tree_single(rep, p, mname, m, fields, visible)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):
@@ -1280,6 +1372,7 @@ def check_expr(rep, p, where, expr, m, fields, visible):
                 rep.add("error", p, where, "unknown_field", f'`{head}.{member}`: {f["to"]} has no field "{member}"{suggest(member, target)}')
             elif no_value_type(field_type_in(visible[f["to"]][2], member)):
                 rep.add("error", p, where, "no_value_field", no_value_msg(f"{head}.{member}", field_type_in(visible[f["to"]][2], member)))
+    check_settings_refs(rep, p, where, expr, fields, visible)
     check_methods(rep, p, where, expr)
     for var, rng, member in loop_refs(expr):
         f = fields.get(rng)

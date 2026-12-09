@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a paired device computes this model offline: it has neither settings nor the tree functions
+name: d_device
+label: {id: d_device}
+naming: D-{device.code}-{####}
+naming_on: device
+fields:
+  - {name: nilai, type: currency, label: {id: Nilai}, default: settings.s_ok.batas}
+  - {name: kat, type: link, to: t_no_parent, label: {id: Kat}}
+  - {name: arsip, type: check, label: {id: Arsip}, compute: "descendant_of(kat, 'X')"}
+  - {name: baris, type: table, of: d_device_baris, label: {id: Baris}}
+rules:
+  - {name: r1, on: save, check: "nilai <= settings.s_ok.batas", message: {id: R1}}

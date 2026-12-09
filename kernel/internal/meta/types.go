@@ -23,10 +23,10 @@ var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "
 
 // Functions of the CEL dialect (rangka_validate.py FUNCTIONS). The edi_* helpers (contract 0095) are for connectors
 // and flows only (ediModelCall).
-var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack"}
+var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack", "descendant_of", "ancestor_of"}
 
 // Globals readable in expressions (org and tax: contract 0010 §8).
-var Globals = map[string]bool{"user": true, "org": true, "tax": true, "true": true, "false": true, "null": true, "event": true}
+var Globals = map[string]bool{"user": true, "org": true, "tax": true, "true": true, "false": true, "null": true, "event": true, "settings": true}
 
 // CoreHooks are hooks the kernel provides to every app.
 var CoreHooks = []string{"stock.post_moves", "ledger.post_receivable", "tax.efaktur_queue"}
@@ -148,7 +148,33 @@ type Model struct {
 	// NamingOn is "device" when the name comes with the write from a paired device and the kernel checks it
 	// instead of making it (contract 0058 §3); "" = the kernel names.
 	NamingOn string
+
+	// Tree (contract 0112 §1): the model is a hierarchy over a link field to itself; nil without a tree: key.
+	Tree *Tree
+	// Single (contract 0112 §5): one record per organisation, named after the model (settings).
+	Single bool
 }
+
+// Tree is a model's hierarchy (contract 0112 §1): Parent is the link field to the same model that holds each record's
+// parent; LeafField, when set, is the check field that marks a group (a node that may have children but takes no
+// postings).
+type Tree struct {
+	Parent    string
+	LeafField string
+}
+
+// IsGroup reports whether rec is a group node of a tree with a leaf_field (always false without one).
+func (t *Tree) IsGroup(rec map[string]any) bool {
+	if t == nil || t.LeafField == "" {
+		return false
+	}
+	b, _ := rec[t.LeafField].(bool)
+	return b
+}
+
+// TreePath is the kernel column of a tree model's table that holds each record's materialised path (contract 0112 §2):
+// the record uids from the root down to the record, each followed by "/". It never leaves the kernel.
+const TreePath = "_tree_path"
 
 // Workflow is a model's declared state machine (contract 0107 §1).
 type Workflow struct {
@@ -552,6 +578,10 @@ func parseModel(app string, doc *rk.Doc) *Model {
 			Approvers: strList(am["approvers"]), Label: label(am["label"]), Raw: am})
 	}
 	m.Workflow = parseWorkflow(raw)
+	if tm := asMap(raw["tree"]); tm != nil && str(tm, "parent") != "" {
+		m.Tree = &Tree{Parent: str(tm, "parent"), LeafField: str(tm, "leaf_field")}
+	}
+	m.Single = boolean(raw, "single") && !m.IsChild
 	m.byName = indexFields(m.Fields)
 	return m
 }

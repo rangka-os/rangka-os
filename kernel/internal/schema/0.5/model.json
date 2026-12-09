@@ -504,6 +504,27 @@
       "default": false,
       "description": "Push record changes to open screens (needs system.realtime)."
     },
+    "tree": {
+      "type": "object",
+      "required": [
+        "parent"
+      ],
+      "additionalProperties": false,
+      "description": "A hierarchy (contract 0112): parent is a link field to this same model; the kernel keeps a materialised path for subtree queries (descendants_of, ancestors_of, roll-up totals) and refuses cycles. leaf_field names a check field that is true on a group: a group may have children, takes no postings (links from other models), and a parent must be a group. The web app shows a tree view.",
+      "properties": {
+        "parent": {
+          "$ref": "#/$defs/name"
+        },
+        "leaf_field": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "single": {
+      "type": "boolean",
+      "default": false,
+      "description": "Settings (contract 0112): one record per organisation, named after the model; a second insert is refused. GET and PUT /r/<model> read and save it, the web app opens straight to its form, and expressions read it as settings.<model>.<field>. Not with is_child, is_submittable, append_only, tree, workflow, naming or naming_on."
+    },
     "cache": {
       "type": "string",
       "pattern": "^[0-9]+(s|m|h)$",
@@ -757,6 +778,11 @@
           "items": {
             "$ref": "#/$defs/name"
           }
+        },
+        "allow_group": {
+          "type": "boolean",
+          "default": false,
+          "description": "link fields to a tree model with a leaf_field: may point at a group node too (a report filter, a budget per account group). Without it only leaves are accepted (contract 0112)."
         },
         "on_delete": {
           "enum": [

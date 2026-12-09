@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: s_ok
+label: {id: s_ok}
+single: true
+fields:
+  - {name: batas, type: currency, label: {id: Batas}}

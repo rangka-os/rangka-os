@@ -383,6 +383,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	fields := fieldMap(m)
 	known := union(fieldNames(m), SystemFields)
 	seen := map[string]bool{}
+	devComputed := deviceComputed(m, visible)
 	for i, fv := range asList(m.Raw["fields"]) {
 		f := asMap(fv)
 		if f == nil {
@@ -442,6 +443,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 					v.rep.add("error", p, fmt.Sprintf("fields/%d/%s", i, key), "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
 				}
 				v.ediModelCall(p, fmt.Sprintf("fields/%d/%s", i, key), x)
+				if key != "depends_on" && devComputed {
+					serverOnly(v.rep.add, p, fmt.Sprintf("fields/%d/%s", i, key), x, fields)
+				}
 			}
 		}
 		v.money(p, m, i, f, fields, visible)
@@ -506,6 +510,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 		}
 	}
 	validateWorkflow(v.rep.add, p, m, fields, visible)
+	validateTreeSingle(v.rep.add, p, m, fields, visible)
 	approvalNames := map[string]bool{}
 	for i, av := range asList(m.Raw["approvals"]) {
 		am := asMap(av)
@@ -788,6 +793,7 @@ func (v *validator) exprTo(extra bool, p, where string, x any, fields map[string
 			}
 		}
 	}
+	settingsRefs(add, p, where, e, fields, visible)
 	methods(add, p, where, e)
 	// member reads on a macro loop variable over a table field: lines.all(l, l.qty > 0) checks qty on the child
 	for _, r := range cel.LoopRefs(e) {

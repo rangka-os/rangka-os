@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a tree on a child model
+name: t_child
+label: {id: t_child}
+is_child: true
+tree: {parent: induk}
+fields:
+  - {name: induk, type: link, to: t_child, label: {id: Induk}}

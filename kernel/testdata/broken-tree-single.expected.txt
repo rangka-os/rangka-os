@@ -1,0 +1,17 @@
+../modules/gudang/models/d_device.rk:8:64  error  device_server_only  fields/0/default  `settings` reads the database; a paired device computes this model offline, so use it in a rule or a flow instead
+../modules/gudang/models/d_device.rk:10:61  error  device_server_only  fields/2/compute  `descendant_of()` reads the database; a paired device computes this model offline, so use it in a rule or a flow instead
+../modules/gudang/models/d_device_baris.rk:6:66  error  device_server_only  fields/0/compute  `settings` reads the database; a paired device computes this model offline, so use it in a rule or a flow instead
+../modules/gudang/models/g_bad.rk:10:33  error  unknown_settings  rules/0/check  `settings.tidak_ada`: tidak_ada is not a single (settings) model in this app or its dependencies
+../modules/gudang/models/g_bad.rk:11:33  error  unknown_field  rules/1/check  `settings.s_ok.batas_x`: s_ok has no field "batas_x"; did you mean "batas"?
+../modules/gudang/models/g_bad.rk:12:33  error  unknown_settings  rules/2/check  `settings.g_bad`: g_bad is not a single (settings) model in this app or its dependencies
+../modules/gudang/models/g_bad.rk:6:73  error  tree_allow_group  fields/0/allow_group  allow_group needs a link field to a tree model with a leaf_field (contract 0112 §3)
+../modules/gudang/models/g_bad.rk:7:66  error  tree_allow_group  fields/1/allow_group  allow_group needs a link field to a tree model with a leaf_field (contract 0112 §3)
+../modules/gudang/models/s_conflict.rk:6:17  error  single_conflict  is_submittable  a single (settings) model has one record per organisation, named after the model; drop is_submittable
+../modules/gudang/models/s_conflict.rk:8:7  error  single_conflict  tree  a single (settings) model has one record per organisation, named after the model; drop tree
+../modules/gudang/models/s_conflict.rk:7:9  error  single_conflict  naming  a single (settings) model has one record per organisation, named after the model; drop naming
+../modules/gudang/models/t_child.rk:6:7  error  tree_child  tree  a child model is not a tree: its rows belong to their document; declare the tree on a document model
+../modules/gudang/models/t_no_parent.rk:5:16  error  tree_parent  tree/parent  "atasan" is not a field of this model; the tree parent must be a link field to t_no_parent
+../modules/gudang/models/t_wrong_link.rk:5:16  error  tree_parent  tree/parent  "induk" is not a link field to t_wrong_link; the tree parent links a record to another record of the same model
+../modules/gudang/models/t_wrong_link.rk:5:35  error  tree_leaf_field  tree/leaf_field  "jenis" must be a check field of this model (true on a group, which takes no postings)
+
+15 error(s), 0 warning(s)

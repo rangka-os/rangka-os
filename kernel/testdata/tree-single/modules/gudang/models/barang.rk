@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: barang
+label: {id: Barang}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: kategori, type: link, to: kategori, label: {id: Kategori}}
+  - {name: rak_kelompok, type: link, to: kategori, label: {id: Kelompok rak}, allow_group: true}
+  - {name: nilai_stok, type: currency, label: {id: Nilai stok}, in_list: true}
+  - {name: diskon, type: percent, label: {id: Diskon}, default: settings.pengaturan_toko.diskon_standar}
+rules:
+  - name: batas_nilai
+    on: save
+    check: "settings.pengaturan_toko.batas_nilai == 0 || nilai_stok <= settings.pengaturan_toko.batas_nilai"
+    message: {id: Nilai stok melewati batas di pengaturan toko}
+  - name: bukan_arsip
+    on: save
+    level: warn
+    check: "kategori == '' || !descendant_of(kategori, 'ARSIP')"
+    message: {id: Barang ini ada di kategori arsip}

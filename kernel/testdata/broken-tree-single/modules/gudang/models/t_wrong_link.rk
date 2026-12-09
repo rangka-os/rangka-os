@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# the parent links another model, and the leaf field is not a check
+name: t_wrong_link
+label: {id: t_wrong_link}
+tree: {parent: induk, leaf_field: jenis}
+fields:
+  - {name: induk, type: link, to: t_no_parent, label: {id: Induk}}
+  - {name: jenis, type: data, label: {id: Jenis}}

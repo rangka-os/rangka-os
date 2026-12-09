@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a single model that is a document with a numbering and a tree
+name: s_conflict
+label: {id: s_conflict}
+single: true
+is_submittable: true
+naming: SET-{####}
+tree: {parent: induk}
+fields:
+  - {name: induk, type: link, to: s_conflict, label: {id: Induk}}

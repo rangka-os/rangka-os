@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a three-level item category tree; groups (is_group) hold other categories, leaves hold items
+name: kategori
+label: {id: Kategori barang}
+title_field: nama
+tree: {parent: induk, leaf_field: is_group}
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: induk, type: link, to: kategori, label: {id: Induk}}
+  - {name: is_group, type: check, label: {id: Kelompok}}

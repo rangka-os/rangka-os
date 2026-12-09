@@ -137,12 +137,15 @@ func (o *op) nameTaken(m *meta.Model, to string) error {
 }
 
 // renameGrants checks what a rename or a merge asks of the caller on one stored record: it may read the record (else
-// 404, as a list hides it), holds action on it (the grant's if: evaluated on it) and the record is inside its row scope
-// for scope (contract 0124 §2, 0010 §5).
+// 403 read, as every record route answers), holds action on it (the grant's if: evaluated on it) and the record is
+// inside its row scope for scope (contract 0124 §2, 0010 §5).
 func (o *op) renameGrants(m *meta.Model, rec store.Record, action, scope string) error {
 	out := o.e.Output(m, copyRecord(rec))
-	if o.authorize(m, "read", out) != nil || o.guard(m, rec, "read") != nil {
-		return notFound(m.Name + " " + str(rec["name"]))
+	if err := o.authorize(m, "read", out); err != nil {
+		return err
+	}
+	if err := o.guard(m, rec, "read"); err != nil {
+		return err
 	}
 	if err := o.authorize(m, action, out); err != nil {
 		return err

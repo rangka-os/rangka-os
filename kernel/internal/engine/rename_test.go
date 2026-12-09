@@ -284,8 +284,8 @@ func TestRenameRefusals(t *testing.T) {
 		t.Fatalf("missing: %v", err)
 	}
 	rep := Actor{Org: f.owner.Org, ID: "rep@x", UserName: "USR-002", Roles: []string{"sales_rep"}, Human: true}
-	if _, err := f.e.Rename(f.ctx, rep, "rn_cust", b, "B-BARU", false); !IsNotFound(err) {
-		t.Fatalf("a record the rep cannot read answers 404: %v", err)
+	if _, err := f.e.Rename(f.ctx, rep, "rn_cust", b, "B-BARU", false); rnCode(err) != "permission_denied" {
+		t.Fatalf("a record the rep cannot read answers 403, as every record route: %v", err)
 	}
 	if res, err := f.e.Rename(f.ctx, rep, "rn_cust", a, "A-BARU", false); err != nil || str(res.Record["name"]) != "A-BARU" {
 		t.Fatalf("rep renames a Bandung customer: %v", err)

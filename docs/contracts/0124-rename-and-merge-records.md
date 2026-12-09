@@ -62,8 +62,8 @@ of #416), idempotent with `Idempotency-Key` like the other lifecycle verbs.
 | 200 `{data: record}` | renamed (the record under its new name), or merged (the target record) |
 | 202 held | a merge that needs the owner's approval (§5), answered as a held submit is |
 | 400 `bad_request` | `name` missing or not a string, `merge` not a boolean |
-| 403 `permission_denied` | no `rename` grant on the record (its `if:` evaluated on it), outside the caller's row scope for `write`, or (merge) no `delete` grant on the record or no `rename` grant on the target |
-| 404 `not_found` | the record (or, with `merge`, the target) does not exist or the caller may not read it |
+| 403 `permission_denied` | the caller may not read the record (or the target), has no `rename` grant on it (its `if:` evaluated on it), is outside its row scope for `write`, or (merge) has no `delete` grant on the record or no `rename` grant on the target. As on every record route, a record the caller may not read answers 403, never 404 |
+| 404 `not_found` | the record (or, with `merge`, the target) does not exist |
 | 409 `rename_not_allowed` | the model has no `allow_rename: true`, or is a child, single or append-only model |
 | 409 `name_taken` | a record already has the new name and `merge` is not set: "Nama X sudah dipakai record lain" (with "Pilih Gabungkan untuk menyatukan keduanya" when the model can merge) |
 | 409 `merge_submittable` | `merge` on a submittable model: documents are never merged, only masters |

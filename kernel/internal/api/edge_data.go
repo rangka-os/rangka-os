@@ -353,6 +353,16 @@ func (s *Server) edgeData(w http.ResponseWriter, r *http.Request, d *auth.Device
 			fail(w, err)
 			return
 		}
+		// a sensitive model copied to a paired device is a list read by the device (contract 0123 §2), once per copy
+		if after == "" {
+			src := engine.Source{Via: "device", Kind: "device", IP: s.ClientIP(r)}
+			dev := engine.Actor{Org: d.Org, ID: "device:" + d.ID, Device: edgeDeviceRef(d)}
+			if err := s.Engine.RecordAccess(engine.WithSource(ctx, src), dev, engine.Access{Action: "list", Model: set, What: "device",
+				Data: map[string]any{"rows": len(items)}}); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 	}
 	slices.SortStableFunc(items, func(a, b edgeItem) int { return strings.Compare(a.Name, b.Name) })
 	start := 0

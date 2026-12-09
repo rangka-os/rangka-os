@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/csv"
+	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -338,4 +340,27 @@ func TestAccessLogFailsClosed(t *testing.T) {
 		}
 	}
 	e.must(200, "GET", "/api/v1/r/payslip/"+slip, nil)
+}
+
+// A sensitive model copied to a paired device is recorded once per copy, by the device (contract 0123 §2).
+func TestSensitiveDeviceCopyIsLogged(t *testing.T) {
+	owner := newEnvFrom(t, func(dir string) (string, string) {
+		if out, err := exec.Command("cp", "-r", "../../testdata/device-apps/.", dir).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		writeFile(t, filepath.Join(dir, "site", "custom", "menu.rk"), "model: menu\nsensitive: true\n")
+		return filepath.Join(dir, "apps"), filepath.Join(dir, "site")
+	})
+	owner.login()
+	edgeMember(owner, "kasir@toko.test", "OUT-01")
+	owner.must(201, "POST", "/api/v1/r/menu", map[string]any{"menu_name": "Kopi susu", "price": 18000})
+	dev, _ := owner.pair("OUT-01", "Kasir 1")
+	dev.hdr = http.Header{"Rangka-Edge-Sync": {"v1"}}
+	dev.must(200, "GET", "/api/v1/edge/data/menu", nil)
+	l := auditLog(owner, "kind=access.list&model=menu")
+	if len(l) != 1 || !strings.HasPrefix(l[0]["actor"].(string), "device:") || get(l[0], "data", "via") != "device" ||
+		get(l[0], "data", "actor_kind") != "device" || get(l[0], "data", "device") != "K1" || get(l[0], "data", "what") != "device" ||
+		get(l[0], "data", "rows") != 1.0 {
+		t.Fatalf("device copy entry: %v", l)
+	}
 }

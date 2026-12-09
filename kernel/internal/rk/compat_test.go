@@ -87,16 +87,20 @@ func TestPythonCompat(t *testing.T) {
 			collectWhere(d.Root, nil, gotWhere)
 		}
 		for k, v := range w.Where {
-			if gotWhere[k] != v {
+			if gotWhere[k] != v && gotWhere[k] != emptyWhere {
 				t.Errorf("%s: position of %q: got %s want %s", f, k, gotWhere[k], v)
 			}
 		}
 	}
 }
 
+// emptyWhere marks the path of an empty value (key: with nothing after it), whose position is not compared.
+const emptyWhere = "empty"
+
 func collectWhere(n *Node, path []string, out map[string]string) {
 	if n.Kind == ScalarNode && n.Tag == "null" && n.Value == "" && n.Style == 0 {
 		// PyYAML places empty values at the next token; positions of empty values are not compared
+		out[strings.Join(path, "/")] = emptyWhere
 		return
 	}
 	out[strings.Join(path, "/")] = fmt.Sprintf("%d:%d", n.Line, n.Col)

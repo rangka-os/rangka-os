@@ -76,8 +76,18 @@ steps: [...]
 - **Steps**: `find` / `find_all` (`where`, `sort`, `limit`, `as`), `create` / `update` (`set:` field → CEL),
   `notify`, `call` (`<connector>.<action>`), `emit` (a custom outbound webhook event), `if`/`then`/`else`,
   `for_each` (`as`, `do`, at most 2000 items),
-  `wait` (`'3d'` or `{until: ...}`), `approve`. Every step takes `if:`. `wait` and `approve` only at the top level;
+  `wait` (`'3d'` or `{until: ...}`), `approve`, `delete` (a variable's record, into Sampah with its links'
+  `on_delete`), `set` (variables: `{name: CEL}`), `run_flow` (`with:` is the other flow's `event`, `as:` its `return`)
+  and `return` (ends the flow). Every step takes `if:`. `wait` and `approve` only at the top level;
   inside `for_each` they are `for_each_pause`.
+- **Reuse with `run_flow`, not copies** (contract 0117). Steps two flows share go into a flow without `on:` (no
+  `never_runs` once something runs it) that reads `event.<key>` and ends with `return`. It runs in the caller's
+  transaction: no `on:`, `wait`, `approve` or `idempotency:` in it (`run_flow_event`, `run_flow_pause`,
+  `run_flow_idempotency`), and at most 5 levels deep at run time. A triggered flow that shares steps runs the shared
+  flow; it is never the one being run. A flow that runs itself needs an `if:` on its `run_flow` step that turns false.
+- **`delete` is a delete by hand**: the actor's `delete` grant, submitted documents refused (cancel first), restrict
+  links refuse, cascade and set_null apply, the record lands in Sampah. Never delete the record whose save started the
+  flow (`flow_delete_event_record`); change its status instead.
 - **Connector data into a model: a mapping, not `set:`** (contract 0081). Write `mappings/<name>.rk` (source
   `{connector, trigger}`, `target`, `key` for create-or-update, `fields:` target field → CEL over `source`, or a value
   map `{from: source.stage, values: {closedwon: won}, default: prospect}`) and apply it with `- {map: <name>, as: x}`

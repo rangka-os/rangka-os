@@ -25,6 +25,11 @@ func (s *Server) eventAllow(ctx context.Context, a engine.Actor) func(store.Even
 		if ev.Type == "appearance" || ev.Type == "notice" || ev.Type == "locale" { // only the person's own connections (contracts 0067 §6, 0066 §4.1, 0125 §2)
 			return ev.ID != "" && strings.EqualFold(ev.ID, a.ID)
 		}
+		// an installation-wide job (org "", the hourly audit_purge of rangka-os#418) is the operator's: the hub hands
+		// org "" events to every org's stream, so a person signed in to an org does not get its job events
+		if ev.Type == "job" && ev.Org == "" && a.Org != "" {
+			return false
+		}
 		if ev.Type != "record" && ev.Type != "timeline" { // a timeline event is filtered as its record's (contract 0105 §5)
 			return true
 		}

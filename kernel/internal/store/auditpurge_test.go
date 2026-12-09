@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -492,5 +494,106 @@ func TestPurgeAuditFairShare(t *testing.T) {
 	// round 1: a 100, b 50 (done), c 100; round 2: a 100, c 50 (done); then a alone: 5 more batches
 	if rep.Deleted["b"] != 50 || rep.Deleted["c"] != 150 || rep.Deleted["a"] != 700 {
 		t.Fatalf("deleted %v, want b 50 and c 150 in full, a 700", rep.Deleted)
+	}
+}
+
+// More orgs than a run's batches (auditor finding F10): only orgs with something old cost a batch, and each run starts
+// after the org the last one stopped at, so every org is purged within a bounded number of runs.
+func TestAdvR2ManyOrgsStarve(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	for i := 0; i < 250; i++ {
+		org := fmt.Sprintf("o%03d", i)
+		addAudit(t, db, org, 400, 1) // one old row
+		addAudit(t, db, org, 1, 1)   // one recent row (an active business)
+	}
+	oldLeft := func() int64 {
+		res, err := db.Query(context.Background(), `select count(distinct org_id) from rk_audit where at < now() - interval '365 days'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Rows[0][0].(int64)
+	}
+	start := ""
+	runs := 0
+	for ; oldLeft() > 0; runs++ {
+		if runs == 3 {
+			t.Fatalf("%d orgs still have old rows after 3 runs", oldLeft())
+		}
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{StartAfter: start})
+		if err != nil || len(rep.Failed) > 0 || rep.Batches > AuditPurgeMaxBatches {
+			t.Fatalf("run %d: %+v %v", runs+1, rep, err)
+		}
+		start = rep.ResumeAfter
+	}
+	if runs != 2 {
+		t.Fatalf("250 orgs with one old row each took %d runs of 200 batches, want 2", runs)
+	}
+	// a run with nothing old spends no batch, whatever the number of orgs
+	if rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{StartAfter: start}); err != nil || rep.Batches != 0 || rep.More {
+		t.Fatalf("nothing old left: %+v %v", rep, err)
+	}
+}
+
+// Orgs whose backlog outlasts every run: each run starts after the org the last one stopped at, so the orgs late in
+// the order get their turn (auditor finding F10).
+func TestPurgeAuditResumesAfterLastOrg(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	for _, org := range []string{"a", "b", "c", "d", "e"} {
+		addAudit(t, db, org, 400, 3)
+	}
+	start := ""
+	var order []string
+	for run := 0; run < 3; run++ {
+		before := map[string]int64{}
+		for _, org := range []string{"a", "b", "c", "d", "e"} {
+			before[org] = auditCount(t, db, org, "")
+		}
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 1, MaxBatches: 3, StartAfter: start})
+		if err != nil || !rep.More {
+			t.Fatalf("run %d: %+v %v", run+1, rep, err)
+		}
+		var got []string
+		for _, org := range []string{"a", "b", "c", "d", "e"} {
+			if auditCount(t, db, org, "") < before[org] {
+				got = append(got, org)
+			}
+		}
+		order = append(order, strings.Join(got, ""))
+		start = rep.ResumeAfter
+	}
+	if strings.Join(order, " ") != "abc ade bcd" {
+		t.Fatalf("orgs purged per run: %v, want abc, then d e a, then b c d", order)
+	}
+}
+
+// A slow org (its deletes outlast the budget) never makes a run last past its deadline, and the next runs start after
+// it, so the orgs after it are purged (auditor finding F11).
+func TestPurgeAuditSlowOrgKeepsBudget(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db, _ := auditDB(t, 4)
+	for _, org := range []string{"a", "b", "c"} {
+		addAudit(t, db, org, 400, 3)
+	}
+	if _, err := db.Exec(context.Background(), `create function rk_test_slow() returns trigger language plpgsql as $$
+		begin if old.org_id in ('a','b') then perform pg_sleep(5); end if; return old; end $$;
+		create trigger rk_test_slow before delete on rk_audit for each row execute function rk_test_slow()`); err != nil {
+		t.Fatal(err)
+	}
+	start := ""
+	for run := 1; run <= 3; run++ {
+		t0 := time.Now()
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Deadline: time.Now().Add(1500 * time.Millisecond), StartAfter: start})
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		if d := time.Since(t0); d > 2500*time.Millisecond {
+			t.Fatalf("run %d took %v, past its 1.5 s budget: %+v", run, d, rep)
+		}
+		start = rep.ResumeAfter
+	}
+	if n := auditCount(t, db, "c", ""); n != 0 {
+		t.Fatalf("c keeps %d old rows after 3 runs", n)
 	}
 }

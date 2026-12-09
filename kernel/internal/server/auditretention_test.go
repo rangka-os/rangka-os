@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 )
 
 // Contract 0112 §5: a change set that sets config.rk audit.retention_days is high risk, and its apply is audited as
@@ -33,5 +36,33 @@ func TestAuditRetentionChangeSet(t *testing.T) {
 	au = e.must(200, "GET", "/api/v1/system/audit?kind=audit.retention_changed", nil).JSON["data"].([]any)
 	if len(au) != 2 || !strings.Contains(get(au[0], "summary").(string), "90 → 365") {
 		t.Fatalf("revert audit: %v", au)
+	}
+}
+
+// Contract 0112 §4: each hourly purge starts after the org the last completed one stopped at (its resume_after).
+func TestAuditPurgeCursor(t *testing.T) {
+	e := newEnv(t, false, nil)
+	ctx := context.Background()
+	add := func(state, result string) int64 {
+		t.Helper()
+		res, err := e.s.DB.Query(ctx, `insert into rk_jobs (kind, org_id, state, result) values ($1, '', $2, $3::jsonb) returning id`,
+			jobs.AuditPurgeKind, state, result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Rows[0][0].(int64)
+	}
+	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "" {
+		t.Fatalf("no run yet: %q", c)
+	}
+	add("completed", `{"more": true, "resume_after": "kedai"}`)
+	add("discarded", `{"resume_after": "zzz"}`) // a failed run says nothing
+	next := add("available", `null`)
+	if c := auditPurgeCursor(ctx, e.s.DB, next); c != "kedai" {
+		t.Fatalf("after a run that stopped at kedai: %q", c)
+	}
+	add("completed", `{"more": false}`)
+	if c := auditPurgeCursor(ctx, e.s.DB, 1<<40); c != "" {
+		t.Fatalf("after a run that finished: %q", c)
 	}
 }

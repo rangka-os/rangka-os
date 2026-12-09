@@ -98,6 +98,19 @@ func TestDashboardsMatchPrototype(t *testing.T) {
 					}
 					gv, wv = gn, wn
 				}
+				if k == "data" { // the prototype computes no drill filter (contract 0122 §3)
+					var pts []any
+					for _, p := range gv.([]any) {
+						pm := map[string]any{}
+						for pk, pv := range p.(map[string]any) {
+							if pk != "drill" {
+								pm[pk] = pv
+							}
+						}
+						pts = append(pts, pm)
+					}
+					gv = pts
+				}
 				if !reflect.DeepEqual(gv, wv) {
 					t.Errorf("%s.%s.%s = %v, prototype %v", dn, w["name"], k, gv, wv)
 				}

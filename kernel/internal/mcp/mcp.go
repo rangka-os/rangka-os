@@ -339,7 +339,8 @@ func tools() []any {
 				"values": strList("count or sum|avg|min|max:<field>"), "filter": strp("CEL expression"), "view": strp("saved view id (vw_…)")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_report", "title": "Reports", "description": "Without name: the reports the caller may open (contract 0120), each a pivot (model, rows, cols, values) or a query report (params, columns). With name: run it as the caller; params are a query report's parameter values as text (dates YYYY-MM-DD), defaults apply to the rest. A query report answers columns, rows (arrays in column order), labels (link titles by column index), totals and truncated.",
 			"inputSchema": obj(map[string]any{"name": strp("report name"), "params": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}), "annotations": ro},
-		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1}}, "name"), "annotations": ro},
+		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days, or a date range from..to (inclusive) and one outlet when the dashboard lists those filters (contract 0122). Each widget carries drill: the list filter of the records it counted.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1},
+			"from": strp("first day YYYY-MM-DD (with to)"), "to": strp("last day YYYY-MM-DD (with from)"), "outlet": strp("outlet record name")}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_system_status", "title": "System status", "description": "Kernel version, capabilities (db, cache, queue, scheduler, realtime …), apps and counts.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_changeset_propose", "title": "Propose a change set", "description": "Propose metadata changes. ops: [{op: create|replace|patch|delete, path: modules/<module>/models/<m>.rk | apps/<app>/app.rk | system.rk | config.rk | themes/<t>.rk | …, content: full .rk text (create/replace), patch: RFC 6902 list (patch)}]. Returns the change set with layers and risk; a person must approve it.",
 			"inputSchema": obj(map[string]any{"title": strp("short title"), "reason": strp("why"), "ops": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object",
@@ -505,7 +506,7 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_record_timeline":
 		return e.Timeline(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.TimelineOpts{Limit: iarg(args, "limit"), Before: sarg(args, "before"), User: c.UserID})
 	case "rangka_dashboard":
-		d, _, err := e.Dashboard(ctx, c.Actor, sarg(args, "name"), iarg(args, "period"))
+		d, _, err := e.DashboardFiltered(ctx, c.Actor, sarg(args, "name"), engine.DashFilter{Period: iarg(args, "period"), From: sarg(args, "from"), To: sarg(args, "to"), Outlet: sarg(args, "outlet")})
 		return d, err
 	case "rangka_pivot":
 		model := sarg(args, "model")

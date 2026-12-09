@@ -373,8 +373,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, 200, out.Result)
 }
 
+// dashFilter reads a dashboard's filters from the query (contract 0122 §4): period, from, to, outlet.
+func dashFilter(r *http.Request) engine.DashFilter {
+	q := r.URL.Query()
+	return engine.DashFilter{Period: intParam(r, "period", 0), From: q.Get("from"), To: q.Get("to"), Outlet: q.Get("outlet")}
+}
+
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request, c *caller) {
-	d, cached, err := s.Engine.Dashboard(r.Context(), c.actor, r.PathValue("name"), intParam(r, "period", 0))
+	d, cached, err := s.Engine.DashboardFiltered(r.Context(), c.actor, r.PathValue("name"), dashFilter(r))
 	if err != nil {
 		fail(w, err)
 		return

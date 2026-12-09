@@ -142,7 +142,7 @@ func TestTaxGlobalInDashboardIf(t *testing.T) {
 		{"pt_pkp", "org.code != 'PKP'", false},
 	} {
 		dc := &dashCtx{e: e, ctx: context.Background(), a: actorIn(c.org)}
-		out, err := dc.widget(&meta.Widget{Model: "quote", If: c.cond}, 30)
+		out, err := dc.widget(&meta.Widget{Model: "quote", If: c.cond})
 		if err != nil {
 			t.Fatal(err)
 		}

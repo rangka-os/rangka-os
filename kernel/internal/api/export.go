@@ -366,7 +366,7 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 	}
 	name := r.PathValue("name")
 	// the definition the result was computed with: widget i of the result is widget i of def (card t_0214482d A2)
-	d, _, reg, err := s.Engine.DashboardWith(r.Context(), c.actor, name, intParam(r, "period", 0))
+	d, _, reg, err := s.Engine.DashboardWith(r.Context(), c.actor, name, dashFilter(r))
 	if err != nil {
 		fail(w, err)
 		return
@@ -380,8 +380,17 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 	if lbl, ok := d["label"].(meta.Label); ok && lbl.Text() != "" {
 		cw.Write([]string{lbl.Text()})
 	}
-	if p, ok := d["period"].(int); ok && p > 0 {
+	if from, ok := d["from"].(string); ok { // a date range (contract 0122 §4)
+		to, _ := d["to"].(string)
+		cw.Write([]string{"Periode", from + " sampai " + to})
+	} else if p, ok := d["period"].(int); ok && p > 0 {
 		cw.Write([]string{"Periode", strconv.Itoa(p) + " hari sampai " + s.Engine.Today()})
+	}
+	if o, ok := d["outlet"].(string); ok {
+		if l, _ := d["outlet_label"].(string); l != "" {
+			o = l
+		}
+		cw.Write([]string{"Outlet", o})
 	}
 	widgets, _ := d["widgets"].([]any)
 	for i, x := range widgets {
@@ -433,11 +442,29 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 				cw.Write([]string{"Jumlah dokumen", cell(nil, wo["count"])})
 			}
 		case wo["data"] != nil:
-			cw.Write([]string{"Label", "Nilai", "Jumlah"})
+			// a stacked bar adds one column per series (contract 0122 §4)
+			series, _ := wo["series"].([]any)
+			head := []string{"Label", "Nilai", "Jumlah"}
+			for _, sx := range series {
+				sm, _ := sx.(map[string]any)
+				head = append(head, cell(nil, sm["label"]))
+			}
+			cw.Write(head)
 			points, _ := wo["data"].([]any)
 			for _, p := range points {
 				pm, _ := p.(map[string]any)
-				cw.Write([]string{cell(nil, pm["label"]), cell(nil, pm["value"]), cell(nil, pm["count"])})
+				row := []string{cell(nil, pm["label"]), cell(nil, pm["value"]), cell(nil, pm["count"])}
+				parts, _ := pm["parts"].([]any)
+				for j := range series {
+					var v any
+					if j < len(parts) {
+						if pt, ok := parts[j].(map[string]any); ok {
+							v = pt["value"]
+						}
+					}
+					row = append(row, cell(nil, v))
+				}
+				cw.Write(row)
 			}
 		case wo["rows"] != nil:
 			rows, _ := wo["rows"].([]any)

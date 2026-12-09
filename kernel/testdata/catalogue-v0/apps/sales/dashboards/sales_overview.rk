@@ -2,6 +2,7 @@
 name: sales_overview
 label: {id: Ringkasan penjualan, en: Sales overview}
 default_period: 90
+filters: [date_range, outlet]
 widgets:
   - name: revenue
     type: number

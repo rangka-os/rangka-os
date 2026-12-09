@@ -68,7 +68,7 @@ func TestDashboardCacheNotStaleAfterWrite(t *testing.T) {
 // Card t_0214482d A2: DashboardWith returns the registry the result was computed with.
 func TestDashboardWithRegistry(t *testing.T) {
 	e, owner := approvalSetupFiles(t, map[string]string{"crm/dashboards/cached_count.rk": cachedCountDash}, "")
-	_, _, reg, err := e.DashboardWith(context.Background(), owner, "cached_count", 0)
+	_, _, reg, err := e.DashboardWith(context.Background(), owner, "cached_count", DashFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

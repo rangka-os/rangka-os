@@ -261,10 +261,10 @@ func (s *Server) previewGet(w http.ResponseWriter, r *http.Request, c *caller, e
 }
 
 func (s *Server) previewDashboard(w http.ResponseWriter, r *http.Request, c *caller, e *engine.Engine, cs *changeset.ChangeSet) {
-	name, period := r.PathValue("name"), intParam(r, "period", 0)
-	d, cached, err := e.Dashboard(r.Context(), c.actor, name, period)
+	name, f := r.PathValue("name"), dashFilter(r)
+	d, cached, err := e.DashboardFiltered(r.Context(), c.actor, name, f)
 	if missingColumn(err) {
-		d, cached, err = s.Engine.Dashboard(r.Context(), c.actor, name, period)
+		d, cached, err = s.Engine.DashboardFiltered(r.Context(), c.actor, name, f)
 	}
 	if err != nil {
 		fail(w, err)

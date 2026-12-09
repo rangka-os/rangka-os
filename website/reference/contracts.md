@@ -53,6 +53,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0117](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0117-flow-steps.md) | Flow steps: `delete`, `set`, `run_flow` and early `return` | implemented |
 | [0122](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0122-dashboard-widgets-filters-and-drill-down.md) | Dashboard widgets (pie, area, stacked bar, heatmap, percent bar, table), filters (date range, outlet) and drill-down | implemented |
 | [0115](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0115-many-to-many-fields.md) | Many-to-many fields: `multilink`, its join table, `has` / `has_any` | implemented |
+| [0124](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0124-rename-and-merge-records.md) | Rename and merge records: `allow_rename`, the `rename` grant and owner approval | implemented |
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
 | [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |

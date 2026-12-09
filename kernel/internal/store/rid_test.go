@@ -711,7 +711,8 @@ func TestCommentRIDBackfill(t *testing.T) {
 	if n := e.count(`select count(*) from rk_comments where rid is null`); n != 2 {
 		t.Fatalf("%d comments without uid, want the orphan and the gone model's", n)
 	}
-	if n := e.count("select count(*) from pg_locks where locktype = 'advisory'"); n != 0 {
+	// pg_locks is cluster-wide: count only this test database's (kernels of other packages purge the audit log hourly)
+	if n := e.count("select count(*) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); n != 0 {
 		t.Fatalf("%d advisory locks left", n)
 	}
 	// the orphans never hold done back

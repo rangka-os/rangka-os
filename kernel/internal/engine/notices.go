@@ -783,6 +783,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		CommentNoticeKind:                    {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
 		AssignedNoticeKind:                   {Kind: AssignedNoticeKind, Label: "Tugas baru untukmu", Severity: "info", Mail: true},
 		OverdueNoticeKind:                    {Kind: OverdueNoticeKind, Label: "Tugas lewat tenggat", Severity: "warn", Mail: true},
+		BulkEditNoticeKind:                   {Kind: BulkEditNoticeKind, Label: "Ubah massal selesai", Severity: "info"},
 		ConnectorNeedsAuthKind:               {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
 		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
 		"kernel.webhook.declaration_changed": {Kind: "kernel.webhook.declaration_changed", Label: "Deklarasi webhook keluar berubah", Severity: "high", Mail: true},

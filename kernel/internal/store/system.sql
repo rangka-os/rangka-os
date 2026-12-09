@@ -844,6 +844,37 @@ alter table rk_assignments enable row level security;
 alter table rk_assignments force row level security;
 drop policy if exists rk_org on rk_assignments;
 create policy rk_org on rk_assignments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- bulk field edits (contract 0119): one field set to one value on up to 1,000 records by a bulk_edit job, in slices
+-- that resume at names[done]. value is the value as sent; errors one entry per refused record. Only the person who
+-- started one reads it (created_by). RLS like the model tables; the notice chores prune rows ended 90 days ago.
+create table if not exists rk_bulk_edits (
+  id          text primary key,               -- blk_<random>
+  org_id      text not null,
+  model       text not null,
+  field       text not null,
+  value       jsonb,
+  names       jsonb not null default '[]',
+  state       text not null default 'queued', -- queued | running | done | cancelled | failed
+  total       int not null default 0,
+  done        int not null default 0,
+  updated     int not null default 0,
+  failed      int not null default 0,
+  skipped     int not null default 0,
+  errors      jsonb not null default '[]',
+  actor       jsonb not null,                 -- {id, user, roles, outlets, via} at start
+  created_by  text not null,
+  job_id      bigint,
+  created_at  timestamptz not null default now(),
+  started_at  timestamptz,
+  finished_at timestamptz
+);
+create index if not exists rk_bulk_edits_mine_idx on rk_bulk_edits (org_id, created_by, created_at desc);
+create index if not exists rk_bulk_edits_open_idx on rk_bulk_edits (org_id, created_by) where state in ('queued', 'running');
+create index if not exists rk_bulk_edits_finished_idx on rk_bulk_edits (finished_at) where finished_at is not null;
+alter table rk_bulk_edits enable row level security;
+alter table rk_bulk_edits force row level security;
+drop policy if exists rk_org on rk_bulk_edits;
+create policy rk_org on rk_bulk_edits using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 
 -- the record timeline (contract 0105): every source is read as one ordered index scan of a record incarnation (rid,
 -- r_<model>._rid), newest first. Approvals, attachments and notices get the uid on insert; rows from before it are

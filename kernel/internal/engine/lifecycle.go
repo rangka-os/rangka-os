@@ -725,6 +725,19 @@ func (e *Engine) Update(ctx context.Context, a Actor, model, name string, patch 
 	return e.UpdateIf(ctx, a, model, name, patch, nil)
 }
 
+// UpdateDraft is Update for a bulk edit (contract 0119 §3): under the record's row lock, after the write grant and
+// the row scope, a submittable record that is no longer a draft is 409 not_draft. Every other check is Update's.
+func (e *Engine) UpdateDraft(ctx context.Context, a Actor, model, name string, patch map[string]any) (*Result, error) {
+	var res *Result
+	err := e.run(ctx, a, func(o *op) error {
+		var err error
+		o.draftOnly = true
+		res, err = o.update(model, name, patch, true, true)
+		return err
+	})
+	return e.redactResult(a, model, res), err
+}
+
 // UpdateIf is Update that first checks, under the record's row lock, that every field of expect holds that value
 // (contract 0030 §2 queue: a step or its undo never overwrites a change another device made meanwhile). A
 // mismatch is 409 precondition_failed; a field the caller cannot see or that does not exist is 400.
@@ -771,6 +784,13 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if guard {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "update"); err != nil {
 			return nil, err
+		}
+	}
+	// a bulk edit changes drafts only (contract 0119 §3), told after the grant and the row scope like the state below
+	if o.draftOnly {
+		o.draftOnly = false // flows the update starts write as usual
+		if m.IsSubmittable && toInt(cur["docstatus"]) != 0 {
+			return nil, conflict("not_draft", "Data ini sudah bukan draf")
 		}
 	}
 	// after the grant and the row scope, so the answer cannot tell an outsider the stored state (contract 0107 §2)

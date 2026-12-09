@@ -353,6 +353,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["exception_digest"] = s.runExceptionDigestJob
 	s.Queue.Handlers["action"] = s.runActionJob
 	s.Queue.Handlers["flow"] = s.runFlowJob
+	s.Queue.Handlers[engine.BulkEditJob] = s.runBulkEditJob // contract 0119 §3
 	loc := time.UTC
 	if l, err := time.LoadLocation(strCfg(reg, "scheduler.timezone", "UTC")); err == nil {
 		loc = l
@@ -857,6 +858,10 @@ func (s *Server) noticeChores(ctx context.Context) {
 	if err := store.PruneNotices(ctx, s.DB, now); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("notices: prune: %v", err)
 	}
+	// bulk edits that ended 90 days ago (contract 0119 §4)
+	if _, err := store.PruneBulkEdits(ctx, s.DB, now); err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("bulk edits: prune: %v", err)
+	}
 	// assignments past their due date tell their assignee once (contract 0113 §5)
 	if n, err := s.Engine.OverdueAssignments(ctx); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("assignments: overdue notices: %v", err)
@@ -1123,6 +1128,25 @@ func (s *Server) runActionJob(ctx context.Context, j *jobs.Job) (any, error) {
 		return nil, err
 	}
 	return res.Result, nil
+}
+
+// runBulkEditJob runs one slice of a bulk edit (contract 0119 §3 Run). A slice that ran out of time hands the job back
+// to the queue without using an attempt; once the queue gives up on it, the bulk edit ends failed.
+func (s *Server) runBulkEditJob(ctx context.Context, j *jobs.Job) (any, error) {
+	id := meta.Str(j.Args, "bulk_edit")
+	more, err := s.Engine.RunBulkEditSlice(ctx, j.Org, id, time.Now().Add(engine.BulkSlice))
+	if err != nil {
+		if j.Attempt >= j.MaxAttempts {
+			if ferr := s.Engine.FailBulkEdit(context.WithoutCancel(ctx), j.Org, id); ferr != nil {
+				s.Engine.Log("bulk edit %s: %v", id, ferr)
+			}
+		}
+		return nil, err
+	}
+	if more {
+		return nil, &jobs.Defer{After: time.Millisecond, Reason: "bulk edit continues"}
+	}
+	return map[string]any{"bulk_edit": id}, nil
 }
 
 func (s *Server) runFlowJob(ctx context.Context, j *jobs.Job) (any, error) {

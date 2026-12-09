@@ -240,6 +240,8 @@ type op struct {
 	first, primary string
 	// expect is UpdateIf's precondition, checked once by the update it guards
 	expect map[string]any
+	// draftOnly is UpdateDraft's: the update it guards refuses a record that is not a draft (contract 0119 §3)
+	draftOnly bool
 	// counters are the v0 counters this attempt took a name from (nextName): if a write then finds that name
 	// taken, run moves them past the existing names and starts again (staleCounter)
 	counters []counterRef

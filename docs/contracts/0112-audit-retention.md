@@ -62,13 +62,27 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
 - **Batches.** One statement deletes at most 5,000 rows, in its own short transaction (`lock_timeout` 2 s,
   `statement_timeout` 15 s), and skips rows another transaction holds (`for update skip locked`). Writers and readers
   of `rk_audit` are never held. A run stops after 200 statements or 20 seconds (or the job's own deadline, whichever
-  comes first); the rest waits for the next hour. No statement runs past that budget either: its `statement_timeout`
+  comes first); the rest waits for the next hour. No delete runs past that budget either: its `statement_timeout`
   is what is left of the budget (at most 15 s), so a slow org cannot stretch a run.
+- **Every statement is bounded.** Choosing the orgs (the org list and the probe for old entries) ends at the run's
+  deadline too: a lock on `rk_audit` (an `ACCESS EXCLUSIVE` lock only comes from DDL) ends the run at its budget with
+  an error naming the step, and nothing is deleted. Reading the resume point (below) gets at most 2 s; past that the
+  run starts from the first org. The `audit.purged` entries are written after the last batch, all within 2 s; an entry
+  that cannot be written fails the job with an error naming the org (its rows are gone, the count is in the job's
+  result). A run therefore takes at most its budget, plus 2 s for the resume point before it and 2 s for the entries
+  after it.
 - **Turns.** The orgs take turns, one statement each per round, so a large backlog in one org never holds back the
   others within a run.
 - **Resume.** A run that stops at its bound names the last org it reached (`resume_after` in the job's result). The
   next run starts with the orgs sorted after it and wraps around, so orgs late in the order, or after a slow or
   failing org, are reached within a bounded number of runs even when every run stops at its bound.
+  - The order is byte order of the org ids (`collate "C"`), whatever collation the database uses: org ids may hold
+    `-`, `_` and digits, which a linguistic collation (ICU, glibc `en_US`) sorts differently.
+  - The resume point comes from the last *completed* `audit_purge` job. Failed, cancelled and killed runs never move
+    it; the next run uses the one before them.
+  - A run that is `skipped` (another purge held the lock) completes with no `resume_after`, so the run after it
+    starts from the first org. That costs at most one rotation for the orgs late in the order.
+  - A run that finished (`more` false) leaves no `resume_after` either: the next run starts from the first org.
 - **One batch at a time.** Every statement takes a Postgres advisory lock for its own transaction
   (`pg_try_advisory_xact_lock`). A run whose statement finds the lock taken stops at once (`skipped`). The lock is per
   statement, not per run: two runs that start close together can take turns between statements, which is harmless

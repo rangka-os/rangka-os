@@ -187,8 +187,19 @@ func TestAssignmentsFlow(t *testing.T) {
 	if r := rep.must(201, "POST", dealTasks, map[string]any{"assignees": []any{mgrID}}).JSON; r["created"] != float64(1) || get(r, "data", 0, "id") == id {
 		t.Fatalf("reassign after done: %v", r)
 	}
+	// the assigner cancels: it leaves the assignee's open tasks, and a cancelled one cannot be done
+	reopen := get(rep.must(201, "POST", dealTasks, map[string]any{"assignees": []any{mgrID}}).JSON, "data", 0, "id").(string)
+	if c := rep.must(200, "POST", dealTasks+"/"+reopen+"/cancel", nil).JSON; c["state"] != "cancelled" || get(c, "closed_by", "id") != "rep@kopisenja.id" {
+		t.Fatalf("cancelled: %v", c)
+	}
+	if r := mgr.do("POST", dealTasks+"/"+reopen+"/done", nil); r.Status != 409 || get(r.JSON, "error", "code") != "closed" {
+		t.Fatalf("done after cancel: %d %s", r.Status, r.Body)
+	}
+	if mine := tasksOf(t, mgr, ""); mine["open"] != float64(0) {
+		t.Fatalf("after cancel: %v", mine)
+	}
 	// audits never hold the note
-	for _, k := range []string{"assignment.added", "assignment.edited", "assignment.done"} {
+	for _, k := range []string{"assignment.added", "assignment.edited", "assignment.done", "assignment.cancelled"} {
 		as := auditKinds(t, e, k)
 		if len(as) == 0 {
 			t.Fatalf("no %s audit", k)

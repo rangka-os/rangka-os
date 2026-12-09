@@ -451,11 +451,12 @@ func TestDataStepRenameModelKernelRows(t *testing.T) {
 		values ('apr1', 'o1', 'activity', 'A-1', 'submit', 'p', '{}', 'pending', 'x', 'u', '{}')`)
 	mustExec(t, ctx, db, `insert into rk_portal_links (id, org_id, page, model, record, token_hash, expires_at, created_by)
 		values ('pl1', 'o1', 'p', 'activity', 'A-1', 'h', now(), 'u')`)
-	// record history, Sampah, comments and saved views key their rows by model too (contracts 0101-0104)
+	// record history, Sampah, comments, assignments and saved views key their rows by model too (contracts 0101-0104, 0113)
 	mustExec(t, ctx, db, "insert into rk_record_versions (org_id, model, name, op) values ('o1', 'activity', 'A-1', 'created')")
 	mustExec(t, ctx, db, `insert into rk_deleted_records (org_id, model, rid, name, record)
 		values ('o1', 'activity', gen_random_uuid(), 'A-0', '{}')`)
 	mustExec(t, ctx, db, "insert into rk_comments (id, org_id, model, record, author) values ('cmt1', 'o1', 'activity', 'A-1', 'u')")
+	mustExec(t, ctx, db, "insert into rk_assignments (id, org_id, model, record, assignee, assigned_by) values ('asg1', 'o1', 'activity', 'A-1', 7, 'u')") // contract 0113
 	mustExec(t, ctx, db, "insert into rk_views (id, org_id, model, owner, name) values ('vw1', 'o1', 'activity', 'u', 'Semua')")
 	mustExec(t, ctx, db, "insert into rk_view_defaults (org_id, model, role, view_id) values ('o1', 'activity', 'sales', 'vw1')")
 	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV2, false, pipelineSteps[1:2], nil), MigrateOpts{}); err != nil {

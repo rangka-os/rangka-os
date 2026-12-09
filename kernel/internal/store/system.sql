@@ -1154,3 +1154,43 @@ alter table rk_push_subscriptions enable row level security;
 alter table rk_push_subscriptions force row level security;
 drop policy if exists rk_org on rk_push_subscriptions;
 create policy rk_org on rk_push_subscriptions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- session management (contract 0114 §1): where a session was last used from, with which browser, and when. Written
+-- at sign-in and by a request when the address or browser changed or last_seen_at is more than a minute old.
+alter table rk_sessions add column if not exists ip text not null default '';
+alter table rk_sessions add column if not exists user_agent text not null default '';
+alter table rk_sessions add column if not exists last_seen_at timestamptz;
+create index if not exists rk_sessions_user on rk_sessions (user_id);
+-- an ended session or token closes its event streams at once on every kernel (contract 0114 §4): the hub listens on
+-- rk_events. A trigger, so every way a row goes (sign-out, a role change, on delete cascade from rk_users) tells it.
+create or replace function rk_session_ended() returns trigger language plpgsql as $$
+begin
+  perform pg_notify('rk_events', json_build_object('type', 'session_end', 'id', old.id)::text);
+  return old;
+end $$;
+create or replace function rk_token_ended() returns trigger language plpgsql as $$
+begin
+  perform pg_notify('rk_events', json_build_object('type', 'token_end', 'id', old.id::text)::text);
+  return old;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_trigger where tgname = 'rk_sessions_ended' and tgrelid = 'rk_sessions'::regclass) then
+    create trigger rk_sessions_ended after delete on rk_sessions for each row execute function rk_session_ended();
+  end if;
+  if not exists (select 1 from pg_trigger where tgname = 'rk_tokens_ended' and tgrelid = 'rk_tokens'::regclass) then
+    create trigger rk_tokens_ended after delete on rk_tokens for each row execute function rk_token_ended();
+  end if;
+end $$;
+-- IP allowlist per role (contract 0114 §5): an organisation's owner limits where a role may be used from. ranges are
+-- normalised addresses and CIDR ranges; a role without a row has no limit. The business's own setting: in both archives.
+create table if not exists rk_ip_allowlist (
+  org_id     text not null,
+  role       text not null,
+  ranges     text[] not null default '{}',
+  updated_by text not null default '',
+  updated_at timestamptz not null default now(),
+  primary key (org_id, role)
+);
+alter table rk_ip_allowlist enable row level security;
+alter table rk_ip_allowlist force row level security;
+drop policy if exists rk_org on rk_ip_allowlist;
+create policy rk_org on rk_ip_allowlist using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

@@ -6,7 +6,7 @@ core/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into module
 core/app.rk:4:9  error  schema  hooks/0  'Bad Hook' does not match '^[a-z_]+\\.[a-z_]+$'
 core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must match the file name "item"
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
-crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'dynamic_link', 'table', 'date', …
+crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'multilink', 'dynamic_link', 'tab…
 crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
@@ -78,6 +78,12 @@ crm/models/field_checks.rk:36:26  error  no_value_field  views/list/columns/2  `
 crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
 crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
 crm/models/history_line.rk:8:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
+crm/models/label_baris.rk:7:25  error  multilink_child  fields/0/type  a table row cannot hold a multilink: put the field on the document (contract 0115)
+crm/models/label_doc.rk:8:39  error  multilink_to_child  fields/2/to  "relasi_baris" is a child model: its rows belong to their document and cannot be picked (contract 0115)
+crm/models/label_doc.rk:9:93  error  on_delete_cascade_multilink  fields/3/on_delete  a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)
+crm/models/label_doc.rk:9:76  error  multilink_unique  fields/3/unique  a multilink holds a list: unique means nothing on it (contract 0115)
+crm/models/label_doc.rk:10:87  error  set_once_type  fields/4/set_once  set_once needs a field whose empty value means "not filled"; a multilink field starts at 0, false or empty
+crm/models/label_doc.rk:11:12  error  multilink_table_clash  fields/5/name  the values of "peserta" live in table r_label_doc__peserta, which is the table of model "label_doc__peserta": rename the field (contract 0115)
 crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted_customer.citi`: customer has no field "citi"; did you mean "city"?
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
@@ -86,7 +92,7 @@ crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_del
 crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
 crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
 crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
-crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
+crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link and multilink fields; a data field links nothing (contracts 0106, 0115)
 crm/models/relasi_doc.rk:11:92  error  on_delete_set_once  fields/4/on_delete  set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
@@ -486,21 +492,22 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/custom/sales_invoice.rk:10:5  error  duplicate_field  fields/6  "x_po_number" is already a field of sales_invoice
 ../broken-site/custom/sales_invoice.rk:11:44  error  set_once_type  fields/7/set_once  set_once needs a field whose empty value means "not filled"; a int field starts at 0, false or empty
 ../broken-site/custom/sales_invoice.rk:12:62  error  on_delete_cascade_submittable  fields/8/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
-../broken-site/custom/sales_invoice.rk:16:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
-../broken-site/custom/sales_invoice.rk:19:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
-../broken-site/custom/sales_invoice.rk:19:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
-../broken-site/custom/sales_invoice.rk:19:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:20:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
-../broken-site/custom/sales_invoice.rk:20:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:21:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
-../broken-site/custom/sales_invoice.rk:21:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:29:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:30:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
-../broken-site/custom/sales_invoice.rk:36:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:37:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:26:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:34:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:32:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
+../broken-site/custom/sales_invoice.rk:13:67  error  on_delete_cascade_multilink  fields/9/on_delete  a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)
+../broken-site/custom/sales_invoice.rk:17:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
+../broken-site/custom/sales_invoice.rk:20:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
+../broken-site/custom/sales_invoice.rk:20:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
+../broken-site/custom/sales_invoice.rk:20:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:21:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
+../broken-site/custom/sales_invoice.rk:21:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:22:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
+../broken-site/custom/sales_invoice.rk:22:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:30:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:31:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
+../broken-site/custom/sales_invoice.rk:37:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:38:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:27:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:35:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:33:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
 ../broken-site/custom/sales_invoice.rk:4:3  error  compute_cycle  fields/x_a/compute  x_a → x_b → x_a
 ../broken-site/custom/app.crm.rk:5:9  warn   unknown_group  menu_labels/CRMM  "CRMM" is not a menu group or sub-menu of crm; did you mean "CRM"?
 ../broken-site/custom/app.gudang.rk:3:6  error  name_mismatch  app  app overlay app "sales" must match the file name "app.gudang"
@@ -509,4 +516,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-473 error(s), 37 warning(s)
+480 error(s), 37 warning(s)

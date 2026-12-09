@@ -112,7 +112,7 @@ func (v *validator) importMap(p, at string, m map[string]MapValue, order []strin
 		if mv.Match == "" || !exists {
 			continue
 		}
-		if f["type"] != "link" {
+		if f["type"] != "link" && f["type"] != "multilink" {
 			v.rep.extra("error", p, w+"/match", "not_a_link", fmt.Sprintf(`"%s" is not a link field`, k))
 			continue
 		}

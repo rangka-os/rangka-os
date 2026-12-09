@@ -1,6 +1,8 @@
 package meta
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -413,6 +415,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 		setOnceCheck(v.rep.add, p, i, f, boolean(m.Raw, "is_child"))
 		onDeleteCheck(v.rep.add, p, i, f, m.Raw)
 		fieldCheckKeys(v.rep.add, p, fmt.Sprintf("fields/%d", i), str(f, "type"), f, nil)
+		multilinkCheck(v.rep.add, p, i, f, m.Name, m.Raw, visible)
 		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
 			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
 		}
@@ -601,7 +604,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 // setOnceEmptyIsValue: types whose empty value (0, false, an empty list) is also a real value, so set_once would
 // lock them from the start.
 var setOnceEmptyIsValue = map[string]bool{"int": true, "float": true, "currency": true, "percent": true, "rating": true, "money": true,
-	"check": true, "duration": true, "table": true, "multiselect": true}
+	"check": true, "duration": true, "table": true, "multiselect": true, "multilink": true}
 
 // setOnceCheck (contract 0030 §4): set_once only on top-level fields whose empty value means "not filled"; the
 // same check for a model's fields and an overlay's (check_set_once in rangka_validate.py).
@@ -626,8 +629,12 @@ func onDeleteCheck(add func(level, path, where, code, msg string), p string, i i
 		return
 	}
 	where := fmt.Sprintf("fields/%d/on_delete", i)
-	if pyStr(f["type"]) != "link" {
-		add("error", p, where, "on_delete_not_link", fmt.Sprintf("on_delete is for link fields; a %s field links nothing (contract 0106)", pyStr(f["type"])))
+	if t := pyStr(f["type"]); t != "link" && t != "multilink" {
+		add("error", p, where, "on_delete_not_link", fmt.Sprintf("on_delete is for link and multilink fields; a %s field links nothing (contracts 0106, 0115)", t))
+		return
+	}
+	if od == "cascade" && pyStr(f["type"]) == "multilink" {
+		add("error", p, where, "on_delete_cascade_multilink", "a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)")
 		return
 	}
 	switch od {
@@ -648,6 +655,45 @@ func onDeleteCheck(add func(level, path, where, code, msg string), p string, i i
 	}
 	if (od == "cascade" || od == "set_null") && boolean(model, "append_only") {
 		add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
+	}
+}
+
+// JoinTable is the table that holds the values of multilink field field of model (contract 0115 §2): r_<model>__<field>,
+// shortened like every identifier past 63 bytes (store.JoinTableName).
+func JoinTable(model, field string) string { return identName("r_" + model + "__" + field) }
+
+// identName shortens identifiers to Postgres' 63-byte limit with a stable hash suffix (store.identName).
+func identName(s string) string {
+	if len(s) <= 63 {
+		return s
+	}
+	h := sha256.Sum256([]byte(s))
+	return s[:54] + "_" + hex.EncodeToString(h[:4])
+}
+
+// multilinkCheck (contract 0115 §1): a multilink lives on a document, not on a table row; it points at a document model,
+// not at a child model; it is never unique; and its join table r_<model>__<field> is not the table of a model.
+func multilinkCheck(add func(level, path, where, code, msg string), p string, i int, f map[string]any, model string, raw map[string]any, visible map[string]vis) {
+	if pyStr(f["type"]) != "multilink" {
+		return
+	}
+	at := fmt.Sprintf("fields/%d", i)
+	if boolean(raw, "is_child") {
+		add("error", p, at+"/type", "multilink_child", "a table row cannot hold a multilink: put the field on the document (contract 0115)")
+	}
+	if to, _ := f["to"].(string); to != "" {
+		if x, ok := visible[to]; ok && boolean(x.m.Raw, "is_child") {
+			add("error", p, at+"/to", "multilink_to_child", fmt.Sprintf(`"%s" is a child model: its rows belong to their document and cannot be picked (contract 0115)`, to))
+		}
+	}
+	if f["unique"] == true {
+		add("error", p, at+"/unique", "multilink_unique", "a multilink holds a list: unique means nothing on it (contract 0115)")
+	}
+	jt := JoinTable(model, pyStr(f["name"]))
+	for _, other := range keys(visible) {
+		if "r_"+other == jt {
+			add("error", p, at+"/name", "multilink_table_clash", fmt.Sprintf(`the values of "%s" live in table %s, which is the table of model "%s": rename the field (contract 0115)`, pyStr(f["name"]), jt, other))
+		}
 	}
 }
 

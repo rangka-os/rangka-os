@@ -20,7 +20,7 @@ var SystemFields = map[string]bool{"name": true, "status": true, "created_by": t
 
 // Methods of the CEL dialect (rangka_validate.py METHODS): the macros (cel parse.go macro()) and what cel
 // eval.go method() runs. Keep the three in step.
-var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"}
+var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf", "has", "has_any"}
 
 // Functions of the CEL dialect (rangka_validate.py FUNCTIONS). The edi_* helpers (contract 0095) are for connectors
 // and flows only (ediModelCall).

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a multilink on a child model: a table row holds no multilink (contract 0115)
+name: label_baris
+label: {id: Baris berlabel}
+is_child: true
+fields:
+  - {name: leads, type: multilink, to: lead, label: {id: Prospek}}

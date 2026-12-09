@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# multilink fields (contract 0115): a child model as target, unique, cascade, set_once, a join table that is a model's
+name: label_doc
+label: {id: Dokumen berlabel}
+fields:
+  - {name: title, type: data, label: {id: Judul}}
+  - {name: leads, type: multilink, to: lead, label: {id: Prospek}, on_delete: set_null, in_list: true}
+  - {name: rows, type: multilink, to: relasi_baris, label: {id: Baris}}
+  - {name: deals, type: multilink, to: deal, label: {id: Peluang}, unique: true, on_delete: cascade}
+  - {name: firsts, type: multilink, to: lead, label: {id: Prospek pertama}, set_once: true}
+  - {name: peserta, type: multilink, to: lead, label: {id: Peserta}}
+rules:
+  - name: needs_lead
+    on: save
+    check: leads.has_any(['LEAD-0001', 'LEAD-0002']) || !leads.has('LEAD-0003') || size(leads) == 0
+    message: {id: Pilih prospek}

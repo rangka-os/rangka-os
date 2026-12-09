@@ -664,6 +664,7 @@
             "select",
             "multiselect",
             "link",
+            "multilink",
             "dynamic_link",
             "table",
             "date",
@@ -791,7 +792,7 @@
             "set_null"
           ],
           "default": "restrict",
-          "description": "link fields: what a delete of the linked record does to records that link it through this field. restrict refuses the delete while one exists; cascade deletes them too (each into Sampah, restored with it; not on a submittable, child or append_only model); set_null empties the field (not on a required field). Contract 0106"
+          "description": "link and multilink fields: what a delete of the linked record does to records that link it through this field. restrict refuses the delete while one exists; cascade deletes them too (each into Sampah, restored with it; not on a submittable, child or append_only model, nor on a multilink); set_null empties the field, or takes the record out of a multilink's list (not on a required field). Contracts 0106, 0115"
         },
         "track_changes": {
           "type": "boolean",
@@ -866,7 +867,10 @@
           "if": {
             "properties": {
               "type": {
-                "const": "link"
+                "enum": [
+                  "link",
+                  "multilink"
+                ]
               }
             }
           },

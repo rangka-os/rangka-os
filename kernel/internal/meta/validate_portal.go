@@ -10,7 +10,7 @@ var portalRefused = map[string]bool{"attach": true, "image": true, "json": true,
 
 // portalIntakeRefused are the types an intake page refuses beyond portalRefused: a visitor cannot fill them from a
 // public form (contract 0109 §4). Mirrors PORTAL_INTAKE_REFUSED in rangka_validate.py.
-var portalIntakeRefused = map[string]bool{"link": true, "multiselect": true, "daterange": true, "money": true, "markdown": true, "barcode": true}
+var portalIntakeRefused = map[string]bool{"link": true, "multilink": true, "multiselect": true, "daterange": true, "money": true, "markdown": true, "barcode": true}
 
 // validatePortals checks portal page files (contract 0073 "Validation"): the same checks as check_portals in
 // rangka_validate.py.

@@ -21,7 +21,7 @@ Prints one line per problem: file:line:col  level  code  path  message. Exit 1 w
 Reads directories only: package units pinned by <site>/rangka.lock (contract 0004) are not loaded, and a site with a lock
 gets one note on stderr saying so; `rangka validate` checks them.
 """
-import json, os, re, sys, difflib, ipaddress
+import json, os, re, sys, difflib, ipaddress, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rkfile
 from jsonschema import Draft202012Validator
@@ -34,7 +34,7 @@ LEGACY = "https://rangka-os.github.io/rangka-os/schema/0.4/"
 SYSTEM_FIELDS = {"name", "status", "created_by", "created_at", "modified_at", "company", "docstatus", "amended_from"}
 # columns the kernel keeps on records but not in expressions: a field may not take the name (contract 0058 §6)
 RESERVED_FIELDS = {"created_device"}
-SET_ONCE_EMPTY_IS_VALUE = {"int", "float", "currency", "percent", "rating", "money", "check", "duration", "table", "multiselect"}
+SET_ONCE_EMPTY_IS_VALUE = {"int", "float", "currency", "percent", "rating", "money", "check", "duration", "table", "multiselect", "multilink"}
 
 
 def check_set_once(rep, p, i, f, child):
@@ -272,8 +272,11 @@ def check_on_delete(rep, p, i, f, model):
     if "on_delete" not in f:
         return
     od, where = f.get("on_delete"), f"fields/{i}/on_delete"
-    if f.get("type") != "link":
-        rep.add("error", p, where, "on_delete_not_link", f"on_delete is for link fields; a {pystr(f.get('type'))} field links nothing (contract 0106)")
+    if f.get("type") not in ("link", "multilink"):
+        rep.add("error", p, where, "on_delete_not_link", f"on_delete is for link and multilink fields; a {pystr(f.get('type'))} field links nothing (contracts 0106, 0115)")
+        return
+    if od == "cascade" and f.get("type") == "multilink":
+        rep.add("error", p, where, "on_delete_cascade_multilink", "a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)")
         return
     if od == "set_null" and f.get("required") is True:
         rep.add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
@@ -286,6 +289,33 @@ def check_on_delete(rep, p, i, f, model):
             rep.add("error", p, where, "on_delete_cascade_child", "a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)")
     if od in ("cascade", "set_null") and model.get("append_only") is True:
         rep.add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
+
+
+def join_table(model, field):
+    """Contract 0115 §2: the table of a multilink field's values, r_<model>__<field> (validate.go JoinTable)."""
+    s = f"r_{model}__{field}"
+    if len(s) <= 63:
+        return s
+    return s[:54] + "_" + hashlib.sha256(s.encode()).hexdigest()[:8]
+
+
+def check_multilink(rep, p, i, f, mname, model, visible):
+    """Contract 0115 §1: a multilink lives on a document, points at a document model, is never unique, and its join table is
+    not the table of a model (validate.go multilinkCheck)."""
+    if f.get("type") != "multilink":
+        return
+    at = f"fields/{i}"
+    if model.get("is_child") is True:
+        rep.add("error", p, at + "/type", "multilink_child", "a table row cannot hold a multilink: put the field on the document (contract 0115)")
+    to = f.get("to")
+    if isinstance(to, str) and to in visible and visible[to][2].get("is_child") is True:
+        rep.add("error", p, at + "/to", "multilink_to_child", f'"{to}" is a child model: its rows belong to their document and cannot be picked (contract 0115)')
+    if f.get("unique") is True:
+        rep.add("error", p, at + "/unique", "multilink_unique", "a multilink holds a list: unique means nothing on it (contract 0115)")
+    jt = join_table(mname, pystr(f.get("name")))
+    for other in sorted(visible):
+        if "r_" + other == jt:
+            rep.add("error", p, at + "/name", "multilink_table_clash", f'the values of "{pystr(f.get("name"))}" live in table {jt}, which is the table of model "{other}": rename the field (contract 0115)')
 
 
 def workflow_sensitive(model, fields, visible=None):
@@ -601,7 +631,7 @@ def check_workflow(rep, p, m, fields, visible=None):
 
 
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
-METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"]
+METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf", "has", "has_any"]
 FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack", "descendant_of", "ancestor_of"}
 GLOBALS = {"user", "org", "tax", "true", "false", "null", "event", "settings"}  # org, tax: contract 0010 §8; settings: 0112
 CORE_HOOKS = {"stock.post_moves", "ledger.post_receivable", "tax.efaktur_queue"}
@@ -1078,6 +1108,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 check_set_once(rep, p, i, f, m.get("is_child") is True)
                 check_on_delete(rep, p, i, f, m)
                 check_field_keys(rep, p, f"fields/{i}", ftype_str(f), f, None)
+                check_multilink(rep, p, i, f, mname, m, visible)
                 if "track_changes" in f and f.get("type") == "table":
                     rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
@@ -3812,7 +3843,7 @@ def check_import_map(rep, p, at, entries, model, fields, allmodels):
             parens(rep, p, w, cel)
         if not match or f is None:
             continue
-        if f.get("type") != "link":
+        if f.get("type") not in ("link", "multilink"):
             rep.add("error", p, w + "/match", "not_a_link", f'"{k}" is not a link field')
             continue
         to = f.get("to")
@@ -5347,6 +5378,7 @@ def check_overlays(rep, V, apps, allmodels, overlays):
             check_set_once(rep, p, i, f, m.get("is_child") is True)  # an overlay may not unlock what a module may not
             check_on_delete(rep, p, i, f, m)
             check_field_keys(rep, p, f"fields/{i}", ftype_str(f), f, None)
+            check_multilink(rep, p, i, f, mn, m, visible)
             for key in ("to", "of"):
                 t = f.get(key)
                 if t and t not in visible:
@@ -5595,7 +5627,7 @@ PORTAL_TEXT = {"data", "text", "small_text"}
 PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password", "richtext", "heading"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
 PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone", "email"}
-PORTAL_INTAKE_REFUSED = {"link", "multiselect", "daterange", "money", "markdown", "barcode"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
+PORTAL_INTAKE_REFUSED = {"link", "multilink", "multiselect", "daterange", "money", "markdown", "barcode"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
 
 
 def load_portals(rep, portals, app, root):

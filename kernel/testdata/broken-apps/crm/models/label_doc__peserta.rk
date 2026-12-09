@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a model whose table r_label_doc__peserta is the join table of label_doc.peserta (contract 0115)
+name: label_doc__peserta
+label: {id: Peserta dokumen}
+fields:
+  - {name: note, type: data, label: {id: Catatan}}

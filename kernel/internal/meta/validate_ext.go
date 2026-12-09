@@ -1137,6 +1137,7 @@ func (v *validator) overlays(all map[string]vis) {
 			setOnceCheck(v.rep.extra, p, i, f, boolean(own.Raw, "is_child")) // an overlay may not unlock what a module may not (audit R3-1)
 			onDeleteCheck(v.rep.extra, p, i, f, own.Raw)
 			fieldCheckKeys(v.rep.extra, p, fmt.Sprintf("fields/%d", i), str(f, "type"), f, nil)
+			multilinkCheck(v.rep.extra, p, i, f, mn, own.Raw, visible)
 			for _, key := range []string{"to", "of"} {
 				if t, _ := f[key].(string); t != "" {
 					if _, ok := visible[t]; !ok {

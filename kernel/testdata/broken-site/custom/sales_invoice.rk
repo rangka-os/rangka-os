@@ -10,6 +10,7 @@ fields:
   - {name: x_po_number, type: data}
   - {name: x_checked, type: int, set_once: true}
   - {name: x_customer2, type: link, to: customer, on_delete: cascade}
+  - {name: x_customers, type: multilink, to: customer, on_delete: cascade}
 rules:
   - name: po_needed
     on: submit

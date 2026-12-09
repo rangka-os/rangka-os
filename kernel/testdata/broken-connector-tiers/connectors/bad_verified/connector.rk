@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# certification_verified_date (no verified_at) and every environment code but environment_host_undeclared without hosts.
+name: bad_verified
+label: {id: Teruji rusak}
+summary: {id: Penghubung contoh untuk uji kode validator.}
+version: 0.1.0
+hosts: [api.sandbox.example.com]
+certification:
+  tier: verified
+environments:
+  - name: sandbox
+    values: {api_host: api.sandbox.example.com}
+  - name: sandbox
+    values: {api_host: api.example.com}
+  - name: production
+    values: {api_host: api.example.com, region: id}
+auth:
+  type: token
+  fields:
+    - name: access_token
+      label: {id: Access token}
+      secret: true
+actions:
+  - name: get_payment
+    label: {id: Status pembayaran}
+    request:
+      method: GET
+      url: https://{env.api_host}/payments
+      headers: {Authorization: 'Bearer {auth.access_token}'}
+  - name: refund
+    label: {id: Refund}
+    request:
+      method: POST
+      url: https://{env.api_host}/refunds
+      headers: {Authorization: 'Bearer {auth.access_token}', X-Mode: '{env.mode}'}

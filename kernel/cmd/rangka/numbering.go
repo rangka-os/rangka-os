@@ -39,6 +39,7 @@ func parseNumberingArgs(args []string) (*numberingArgs, error) {
 	fs := flag.NewFlagSet("numbering set", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	na.c.flags(fs)
+	na.c.unsignedFlag(fs)
 	fs.StringVar(&na.Period, "period", "", "period to set (default: the current one in the site timezone)")
 	var positional []string
 	rest := args[1:]

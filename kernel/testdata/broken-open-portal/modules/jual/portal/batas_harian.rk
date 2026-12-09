@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# daily_max below 1
+type: intake
+model: prospek
+label: {id: Batas harian}
+fields:
+  - {field: pesan}
+thanks: {id: Terima kasih}
+daily_max: 0

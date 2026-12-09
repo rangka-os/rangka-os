@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084: grant keys on a connector that is not oauth2
+name: oauth_type_bad
+label: {id: OAuth type bad}
+summary: {id: Kunci grant pada penghubung token.}
+version: 1.0.0
+hosts: [api.example.com]
+auth:
+  type: token
+  grant: client_credentials
+  scope: read
+  fields:
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.example.com/me, headers: {Authorization: 'Bearer {auth.api_key}'}}

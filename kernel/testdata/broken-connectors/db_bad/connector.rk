@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0094 §1: db_password_not_secret, secret_misplaced, db_tls, private_network_catalogue, db_query (a write
+# hidden in a CTE, a second statement, a comment, a lock), db_param and db_limits
+name: db_bad
+label: {id: DB bad}
+summary: {id: Basis data dengan pernyataan yang tidak boleh.}
+version: 1.0.0
+auth:
+  type: basic
+  fields:
+    - {name: host}
+    - {name: password}
+    - {name: token, secret: true}
+db:
+  driver: postgres
+  host: '{auth.host}'
+  database: 'db-{auth.token}'
+  username: reader
+  password: '{auth.password}'
+  tls: verify-ca
+  network: private
+actions:
+  - name: purge
+    db: {query: 'WITH d AS (DELETE FROM items RETURNING id) SELECT id FROM d'}
+  - name: two
+    db: {query: 'SELECT 1; DROP TABLE items'}
+  - name: sneaky
+    db: {query: "SELECT id FROM items /* hi */"}
+  - name: locked
+    db: {query: 'SELECT id FROM items FOR UPDATE', timeout: 2h}
+  - name: unbound
+    db: {query: 'SELECT id FROM items WHERE updated_at > :since AND sku = :sku', max_rows: 10}
+    input: [{name: since}]
+  - name: oracle
+    db: {query: 'SELECT 1', timeout: 0s}

@@ -50,6 +50,9 @@ func approvalSetupFiles(t *testing.T, files map[string]string, policies string, 
 		t.Fatal(err)
 	}
 	for rel, text := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(apps, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(apps, rel), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}

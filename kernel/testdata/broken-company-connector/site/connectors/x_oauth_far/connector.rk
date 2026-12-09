@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0017 §5 (and 0078): a company connector whose OAuth2 token_url is on a host hosts: leaves out is an error.
+name: x_oauth_far
+label: {id: OAuth jauh}
+summary: {id: Connector perusahaan yang memperbarui token di host yang tidak dideklarasikan.}
+version: 0.1.0
+hosts: [api.example.com]
+experimental:
+  source: {kind: openapi}
+auth:
+  type: oauth2
+  token_url: https://auth.example.com/oauth/token
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.example.com/me}

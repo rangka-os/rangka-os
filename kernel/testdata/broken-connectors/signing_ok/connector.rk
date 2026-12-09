@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0077: an RSA-SHA256 signature (SNAP BI B2B token) with an mTLS client certificate; no problems
+name: signing_ok
+label: {id: Signing ok}
+summary: {id: Token B2B SNAP dengan tanda tangan RSA dan sertifikat klien.}
+version: 1.0.0
+hosts: [sandbox.bank.example.com]
+auth:
+  type: hmac
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: private_key, label: {id: Private key RSA}, secret: true}
+    - {name: client_cert, label: {id: Sertifikat klien}}
+    - {name: client_key, label: {id: Kunci sertifikat klien}, secret: true}
+  sign:
+    alg: rsa-sha256
+    key: private_key
+    encoding: base64
+    header: X-SIGNATURE
+    timestamp_offset: '+07:00'
+    headers: {X-CLIENT-KEY: '{auth.client_id}', X-TIMESTAMP: '{request.timestamp}'}
+    lines: ['{auth.client_id}|{request.timestamp}']
+  tls: {client_cert: client_cert, client_key: client_key}
+actions:
+  - name: b2b_token
+    request:
+      method: POST
+      url: https://sandbox.bank.example.com/snap/v1.0/access-token/b2b
+      body: {grantType: client_credentials}
+    output: {access_token: accessToken}

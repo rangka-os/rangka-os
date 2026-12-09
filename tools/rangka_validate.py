@@ -18,6 +18,8 @@ still read with a deprecation warning.
 
 Usage: rangka_validate.py <apps dir> [--site <dir>] [--connectors <dir>] [--modules <dir>] [app ...]
 Prints one line per problem: file:line:col  level  code  path  message. Exit 1 when any error is found.
+Reads directories only: package units pinned by <site>/rangka.lock (contract 0004) are not loaded, and a site with a lock
+gets one note on stderr saying so; `rangka validate` checks them.
 """
 import json, os, re, sys, difflib, ipaddress
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,9 +45,255 @@ def check_set_once(rep, p, i, f, child):
         rep.add("error", p, f"fields/{i}/set_once", "set_once_child", "set_once is for fields of the document itself; a table row can be removed and added again")
     elif f.get("type") in SET_ONCE_EMPTY_IS_VALUE:
         rep.add("error", p, f"fields/{i}/set_once", "set_once_type", f'set_once needs a field whose empty value means "not filled"; a {pystr(f.get("type"))} field starts at 0, false or empty')
+
+
+def check_on_delete(rep, p, i, f, model):
+    """Contract 0106 §1: on_delete only on a link field; set_null never on a required field; cascade never into a document,
+    a child model's rows or a ledger, and set_null never on a ledger (validate.go onDeleteCheck)."""
+    if "on_delete" not in f:
+        return
+    od, where = f.get("on_delete"), f"fields/{i}/on_delete"
+    if f.get("type") != "link":
+        rep.add("error", p, where, "on_delete_not_link", f"on_delete is for link fields; a {pystr(f.get('type'))} field links nothing (contract 0106)")
+        return
+    if od == "set_null" and f.get("required") is True:
+        rep.add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
+    if od == "set_null" and f.get("set_once") is True:
+        rep.add("error", p, where, "on_delete_set_once", "set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)")
+    if od == "cascade":
+        if model.get("is_submittable") is True:
+            rep.add("error", p, where, "on_delete_cascade_submittable", "documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)")
+        elif model.get("is_child") is True:
+            rep.add("error", p, where, "on_delete_cascade_child", "a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)")
+    if od in ("cascade", "set_null") and model.get("append_only") is True:
+        rep.add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
+
+
+def workflow_sensitive(model, fields, visible=None):
+    """Contract 0107 §4: the money and stock field names of a model (workflow_sensitive.go WorkflowSensitiveIn).
+    A table whose row model is not in visible counts as sensitive."""
+    out = {n for n, f in fields.items() if sensitive_field(f)}
+    st = model.get("stock")
+    if isinstance(st, dict):
+        def mark(n):
+            if n in fields:
+                out.add(n)
+
+        for k in ("date", "cogs_total"):
+            if isinstance(st.get(k), str):
+                mark(st[k])
+        for r in st.get("moves", []) if isinstance(st.get("moves"), list) else []:
+            if not isinstance(r, dict):
+                continue
+            lines = r.get("lines") if isinstance(r.get("lines"), str) else ""
+            mark(lines)
+
+            def read(s, row):
+                if s.startswith("line.") or (row and lines):
+                    mark(lines)
+                else:
+                    mark(s)
+
+            for k in ("in", "out"):
+                if isinstance(r.get(k), str):
+                    read(r[k], False)
+            read(r["item"] if isinstance(r.get("item"), str) else "item", True)
+            for k in ("qty", "cogs", "serials"):
+                if isinstance(r.get(k), str):
+                    read(r[k], True)
+            lot = r.get("lot")
+            if isinstance(lot, dict):
+                for k in ("no", "expiry", "made", "pick"):
+                    if isinstance(lot.get(k), str):
+                        read(lot[k], True)
+            c = r.get("cost")
+            if isinstance(c, dict):
+                for k in ("unit", "amount", "split"):
+                    if isinstance(c.get(k), str):
+                        read(c[k], True)
+                if isinstance(c.get("source"), str):
+                    read(c["source"], False)
+    for n, f in fields.items():
+        if f.get("type") != "table" or n in out:
+            continue
+        cm = (visible or {}).get(f.get("of"))
+        if cm is None or any(sensitive_field(cf) for cf in cm[2].get("fields", []) if isinstance(cf, dict)):
+            out.add(n)
+    # the reverse closure never adds the workflow field: a transition changes it (engine transitionNarrow)
+    wf = model.get("workflow")
+    wf_field = wf.get("field") if isinstance(wf, dict) and isinstance(wf.get("field"), str) else ""
+    changed = True
+    while changed:
+        changed = False
+        for n in sorted(fields):
+            c = fields[n].get("compute")
+            if not isinstance(c, str):
+                continue
+            refs = idents(c)
+            if n not in out and any(kind == "ref" and head in out for kind, head, _ in refs):
+                out.add(n)
+                changed = True
+            if n not in out:
+                continue
+            # a field a money or stock compute reads moves the money when it changes
+            for kind, head, _ in refs:
+                if kind == "ref" and head in fields and head not in out and head != wf_field:
+                    out.add(head)
+                    changed = True
+    return out
+
+
+def check_workflow(rep, p, m, fields, visible=None):
+    """Contract 0107 §1: the workflow: key of a model (validate_workflow.go validateWorkflow)."""
+    wf = m.get("workflow")
+    if not isinstance(wf, dict):
+        return
+    if m.get("is_child") is True:
+        rep.add("error", p, "workflow", "workflow_child", "a child model has no workflow: its rows are saved with their document; declare the workflow on the document model")
+        return
+    submittable = m.get("is_submittable") is True
+    sens = workflow_sensitive(m, fields, visible)
+
+    def dstatus(d):
+        v = d.get("docstatus")
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    by_name = {}  # state name -> docstatus (the first state of that name)
+    for i, sm in enumerate(wf.get("states", [])):
+        if not isinstance(sm, dict):
+            continue
+        n, ds = pystr(sm.get("name")), dstatus(sm)
+        if n in by_name:
+            rep.add("error", p, f"workflow/states/{i}/name", "workflow_duplicate", f'state "{n}" is declared twice')
+        else:
+            by_name[n] = ds
+        if ds > 0 and not submittable:
+            rep.add("error", p, f"workflow/states/{i}/docstatus", "workflow_not_submittable", f'state "{n}" has docstatus {ds}, which needs is_submittable: true on the model')
+        for j, e in enumerate(sm.get("editable", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif ds == 1 and pystr(e) in sens:
+                rep.add("error", p, f"workflow/states/{i}/editable/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; submitted state "{n}" may not leave it editable (contract 0107 §4)')
+
+    fn = pystr(wf.get("field"))
+    if fn not in fields:
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is not a field of this model; the workflow field must be a select')
+    elif pystr(fields[fn].get("type")) != "select":
+        rep.add("error", p, "workflow/field", "workflow_field_not_select", f'"{fn}" is a {pystr(fields[fn].get("type"))} field; the workflow field must be a select')
+    else:
+        opts = {pystr(o.get("value")) for o in fields[fn].get("options", []) if isinstance(o, dict)}
+        missing = sorted(n for n in by_name if n not in opts)
+        extra = sorted(o for o in opts if o not in by_name)
+        if missing or extra:
+            msg = f'the options of "{fn}" must be exactly the state names'
+            if missing:
+                msg += "; missing from the options: " + ", ".join(missing)
+            if extra:
+                msg += "; not a state: " + ", ".join(extra)
+            rep.add("error", p, "workflow/field", "workflow_options_mismatch", msg)
+    if fn in fields and fields[fn].get("compute") is not None:
+        rep.add("error", p, "workflow/field", "workflow_field_compute", f'"{fn}" has a compute; the workflow field changes only through a transition')
+
+    initial = pystr(wf.get("initial"))
+    if initial not in by_name:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" is not a state')
+    elif by_name[initial] != 0:
+        rep.add("error", p, "workflow/initial", "workflow_initial", f'initial "{initial}" has docstatus {by_name[initial]}; a new record starts as a draft (docstatus 0)')
+    # a new record starts in initial whatever a default says (the engine fills initial first)
+    if fn in fields and pystr(fields[fn].get("type")) == "select" and fields[fn].get("default") is not None:
+        d = pystr(fields[fn].get("default"))
+        if d.strip("'\"") != initial:
+            rep.add("error", p, "workflow/field", "workflow_field_default", f'"{fn}" has default {d}; a new record starts in initial "{initial}", so drop the default or make it \'{initial}\'')
+
+    # the transitioned event puts from, to and transition on top of the record's fields (contract 0107 §5)
+    for i, fd in enumerate(m.get("fields", [])):
+        n = pystr(fd.get("name")) if isinstance(fd, dict) else ""
+        if n in ("from", "to", "transition"):
+            rep.add("warn", p, f"fields/{i}/name", "workflow_event_shadow", f'field "{n}" is hidden in the transitioned event by event.{n} (the transition\'s); flows read the field as event.record.{n} (contract 0107 §5)')
+
+    has_submit_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "submit" for a in m.get("approvals", []))
+    has_cancel_approval = any(isinstance(a, dict) and pystr(a.get("on")) == "cancel" for a in m.get("approvals", []))
+    seen = set()
+    nxt = {}
+    for i, tm in enumerate(wf.get("transitions", [])):
+        if not isinstance(tm, dict):
+            continue
+        tp = f"workflow/transitions/{i}"
+        tn = pystr(tm.get("name"))
+        if tn in seen:
+            rep.add("error", p, tp + "/name", "workflow_duplicate", f'transition "{tn}" is declared twice')
+        seen.add(tn)
+        to = pystr(tm.get("to"))
+        to_ok = to in by_name
+        to_ds = by_name.get(to, 0)
+        if not to_ok:
+            rep.add("error", p, tp + "/to", "workflow_unknown_state", f'"{to}" is not a state of this workflow')
+        from_draft = False
+        for j, fv in enumerate(tm.get("from", [])):
+            frm = pystr(fv)
+            if frm not in by_name:
+                rep.add("error", p, f"{tp}/from/{j}", "workflow_unknown_state", f'"{frm}" is not a state of this workflow')
+                continue
+            from_ds = by_name[frm]
+            from_draft = from_draft or from_ds == 0
+            if to_ok:
+                nxt.setdefault(frm, []).append(to)
+                if (from_ds > 0 and to_ds == 0) or (from_ds == 2 and to_ds == 1):
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_backward", f'"{tn}" goes from {frm} (docstatus {from_ds}) back to {to} (docstatus {to_ds}); a submitted or cancelled document never goes back')
+                elif from_ds == 0 and to_ds == 2:
+                    rep.add("error", p, f"{tp}/from/{j}", "workflow_draft_cancel", f'"{tn}" cancels the draft {frm}; a draft is deleted, not cancelled')
+        submitted_from = next((pystr(fv) for fv in tm.get("from", []) if by_name.get(pystr(fv)) == 1), "")
+        fields_list = set()
+        for j, e in enumerate(tm.get("fields", [])):
+            fields_list.add(pystr(e))
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            elif pystr(e) in sens and submitted_from:
+                rep.add("error", p, f"{tp}/fields/{j}", "workflow_sensitive", f'"{pystr(e)}" is a money or stock field; "{tn}" starts from submitted state "{submitted_from}" and may not set it (contract 0107 §4)')
+        for j, e in enumerate(tm.get("require", [])):
+            if pystr(e) not in fields:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_unknown_field", f'"{pystr(e)}" is not a field of this model')
+            if pystr(e) not in fields_list:
+                rep.add("error", p, f"{tp}/require/{j}", "workflow_require_not_in_fields", f'"{pystr(e)}" must also be in the fields of "{tn}": a transition can only require what it may set')
+        if not tm.get("roles") and tm.get("auto") is not True:
+            rep.add("error", p, tp, "workflow_no_actor", f'"{tn}" has neither roles nor auto: true, so nobody could run it')
+        if has_submit_approval and to_ok and to_ds == 1 and from_draft:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" submits the document and the model has an approval on submit: both would hold it; use one or the other (contract 0107 §3)')
+        if has_cancel_approval and to_ok and to_ds == 2 and submitted_from:
+            rep.add("warn", p, tp, "workflow_approval_overlap", f'"{tn}" cancels the document and the model has an approval on cancel: both would hold it; use one or the other (contract 0107 §3)')
+
+    if initial in by_name:
+        reached = {initial}
+        queue = [initial]
+        while queue:
+            cur = queue.pop(0)
+            for to in nxt.get(cur, []):
+                if to not in reached:
+                    reached.add(to)
+                    queue.append(to)
+        for i, sm in enumerate(wf.get("states", [])):
+            if isinstance(sm, dict) and pystr(sm.get("name")) not in reached:
+                rep.add("error", p, f"workflow/states/{i}/name", "workflow_unreachable", f'state "{pystr(sm.get("name"))}" cannot be reached from "{initial}"')
+
+    mm = wf.get("migrate")
+    if isinstance(mm, dict):
+        for k in sorted(mm, key=str):
+            if k == "docstatus":
+                continue
+            if k in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{k}" is a current state; migrate maps only values the workflow no longer has')
+            if pystr(mm[k]) not in by_name:
+                rep.add("error", p, f"workflow/migrate/{k}", "workflow_migrate", f'"{pystr(mm[k])}" is not a state of this workflow')
+        dm = mm.get("docstatus")
+        if isinstance(dm, dict):
+            for k in sorted(dm, key=str):
+                if pystr(dm[k]) not in by_name:
+                    rep.add("error", p, f"workflow/migrate/docstatus/{k}", "workflow_migrate", f'"{pystr(dm[k])}" is not a state of this workflow')
+
+
 # Methods: the macros and what the kernel's cel eval.go method() runs (kernel meta.Methods).
-METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"]
-FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
+METHODS = ["all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"]
+FUNCTIONS = {"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack"}
 GLOBALS = {"user", "org", "tax", "true", "false", "null", "event"}  # org, tax: contract 0010 §8
 CORE_HOOKS = {"stock.post_moves", "ledger.post_receivable", "tax.efaktur_queue"}
 # documents stock.post_moves has a built-in rule for; they may not declare stock: (contract 0021)
@@ -518,6 +766,9 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     if t and t not in visible:
                         rep.add("error", p, f"fields/{i}/{key}", "unknown_model", f'"{t}" is not a model in this app or its dependencies{suggest(t, visible)}')
                 check_set_once(rep, p, i, f, m.get("is_child") is True)
+                check_on_delete(rep, p, i, f, m)
+                if "track_changes" in f and f.get("type") == "table":
+                    rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
                     rep.add("error", p, f"fields/{i}/of", "not_child", f'"{f["of"]}" must set is_child: true to be used in a table field')
                 for pk in f.get("peek", []):
@@ -531,11 +782,13 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                         check_expr(rep, p, f"fields/{i}/{key}", f[key], m, with_parent(mname, m, fields, visible), visible)
                         if isinstance(f[key], str) and re.search(r"\brandom_code\s*\(", f[key]):
                             rep.add("error", p, f"fields/{i}/{key}", "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
+                        check_edi_model_call(rep, p, f"fields/{i}/{key}", f[key])
                 check_money(rep, p, mname, m, i, f, fields, visible)
             if m.get("title_field") and m["title_field"] not in fields:
                 rep.add("error", p, "title_field", "unknown_field", f'"{m["title_field"]}" is not a field{suggest(m["title_field"], fields)}')
             for i, r in enumerate(m.get("rules", [])):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, fields, visible)
+                check_edi_model_call(rep, p, f"rules/{i}/check", r.get("check", ""))
             for i, ac in enumerate(m.get("actions", [])):
                 if ac.get("hook") not in hooks:
                     rep.add("error", p, f"actions/{i}/hook", "unknown_hook", f'"{ac.get("hook")}" is not declared in app.rk hooks or core')
@@ -551,6 +804,10 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 rep.add("error", p, "append_only", "append_only_submittable", "an append_only ledger is not a document: drop is_submittable (contract 0026)")
             if m.get("append_only") is True and m.get("is_child") is True:
                 rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
+            if "track_changes" in m and m.get("is_child") is True:
+                rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
+            if "trash" in m and m.get("is_child") is True:
+                rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
             if isinstance(m.get("stock"), dict):
                 check_stock(rep, p, mname, m, fields, visible)
             for i, pr in enumerate(m.get("permissions", [])):
@@ -559,6 +816,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     continue
                 if pr.get("role") not in roles:
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
+            check_workflow(rep, p, m, fields, visible)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):
@@ -833,7 +1091,7 @@ def check_cycles(rep, p, fields):
 
 # ---------- pass 3 (v0.1): flows, roles, connectors, site, overlays
 
-FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted")
+FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted", "transitioned")
 TOKENS_JSON = os.path.join(HERE, "..", "web", "design-system", "tokens.json")
 TEMPLATES_DIR = os.path.join(HERE, "..", "templates")
 
@@ -878,6 +1136,32 @@ def url_host(url):
     return rest.lower()
 
 
+def url_authority(url):
+    """kernel meta.URLAuthority: after the scheme, before /, ? and #, user info and port included, lower case."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    for sep in "/?#":
+        rest = rest.split(sep, 1)[0]
+    return rest.lower()
+
+
+def auth_authority(url):
+    """kernel meta.authAuthority: the authority is templated with {auth.<field>} placeholders only (contracts 0082, 0084)."""
+    a = url_authority(url)
+    return "{" in a and not any(ch in re.sub(r"\{auth\.[a-z0-9_]+\}", "x", a) for ch in "{}")
+
+
+# kernel meta.plainAuthority: optional user info, a name of letters, digits, dots and hyphens, an optional numeric port
+PLAIN_AUTHORITY = re.compile(r"^([^@/\\\[\]{}]*@)?[A-Za-z0-9.-]+(:[0-9]+)?$")
+
+
+def token_url_host(url):
+    """kernel meta.TokenURLHost: the host as url_host reads it, and whether the authority is plain."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    for sep in "/?#":
+        rest = rest.split(sep, 1)[0]
+    return url_host(url), PLAIN_AUTHORITY.fullmatch(rest) is not None
+
+
 def host_private(host):
     """kernel meta.HostPrivate: an IP literal, localhost, *.localhost, *.local, *.internal, or a name without a dot."""
     h = host.strip().lower().removesuffix(".")
@@ -915,11 +1199,12 @@ def money_declared(c):
     return c.get("money") is True or (isinstance(prov, dict) and any(str(k).startswith(MONEY_PORTS) for k in prov))
 
 
-def money_by_flow(connector, flows, sensitive):
+def money_by_flow(connector, flows, sensitive, mapping_target=None):
     """A flow with on: <connector>.<trigger> or a call: <connector>.<action> step that creates or updates a model
     for which sensitive(model) holds. An update counts when its variable was bound (find, find_all, create, for_each
     over such a variable) to such a model earlier in the flow (an update of an unbound variable fails closed and
-    counts); the doc of a record event is the on model. Twin of meta.MoneyByFlow."""
+    counts); the doc of a record event is the on model. A map: step writes its mapping's target (mapping_target by name;
+    unknown fails closed). Twin of meta.MoneyByFlow."""
     prefix = connector + "."
     for f in flows:
         on = f.get("on") if isinstance(f.get("on"), str) else ""
@@ -949,6 +1234,13 @@ def money_by_flow(connector, flows, sensitive):
                 if isinstance(s.get("create"), str) and s["create"]:
                     st["written"].append(s["create"])
                     bind(as_, s["create"])
+                if isinstance(s.get("map"), str) and s["map"]:
+                    target = mapping_target(s["map"]) if mapping_target else ""
+                    if not target:
+                        st["unresolved"] = True
+                    else:
+                        st["written"].append(target)
+                        bind(as_, target)
                 if isinstance(s.get("update"), str) and s["update"]:
                     if not st["vars"].get(s["update"]):
                         st["unresolved"] = True
@@ -964,12 +1256,12 @@ def money_by_flow(connector, flows, sensitive):
     return False
 
 
-def money_touching(connector, c, flows, sensitive):
+def money_touching(connector, c, flows, sensitive, mapping_target=None):
     """Contract 0033 section 4; twin of Registry.MoneyTouching."""
-    return money_declared(c) or money_by_flow(connector, flows, sensitive)
+    return money_declared(c) or money_by_flow(connector, flows, sensitive, mapping_target)
 
 
-def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=None):
+def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=None, mapping_target=None):
     """Contracts 0033 section 2 and 0062 section 5: where a connector lives, public hosts, provenance."""
     company = cn.startswith("x_")
     if origin == "site" and not company:
@@ -984,14 +1276,16 @@ def check_company_connector(rep, p, cn, c, origin, dup, flows=None, allmodels=No
     if not hosts:
         rep.add("error", p, "(root)", "hosts_required", f'company connector "{cn}" must declare hosts: the domains it may call (contract 0033 §2)')
     for i, h in enumerate(hosts):
-        if isinstance(h, str) and host_private(h):
+        if isinstance(h, str) and host_private(h) and private_network(c):
+            rep.add("warn", p, f"hosts/{i}", "private_network", f'host "{h}" is on a private network: reachable only when the kernel\'s operator lists that network in RANGKA_CONNECTOR_PRIVATE_NETS, and every connection is audited (contract 0094 §3)')
+        elif isinstance(h, str) and host_private(h):
             rep.add("error", p, f"hosts/{i}", "connector_host_private", f'host "{h}" is an IP address, localhost or a private name: a connector may only call public domains (contract 0033 §2)')
     exp = c.get("experimental")
     if not (isinstance(exp, dict) and isinstance(exp.get("source"), dict)):
         rep.add("warn", p, "(root)", "connector_source_missing", f'company connector "{cn}" has no experimental.source: say where the draft came from (contract 0062 §5)')
     # money_unflagged (contract 0033 section 4): a flow ties the connector to a model with money or stock fields, but money: true is missing
     if c.get("money") is not True and money_by_flow(cn, [flows[n][2] for n in sorted(flows or {})],
-                                                    lambda m: m in (allmodels or {}) and sensitive_model(allmodels[m][2].get("fields"))):
+                                                    lambda m: m in (allmodels or {}) and sensitive_model(allmodels[m][2].get("fields")), mapping_target):
         rep.add("warn", p, "(root)", "money_unflagged", f'company connector "{cn}" is called or triggered by a flow that creates or updates a model with money or stock fields: add money: true so writes need the owner\'s confirmation (contract 0033 §4)')
 
 
@@ -999,6 +1293,87 @@ def provided_by(c):
     """Contract 0063 section 2; twin of meta.ProvidedBy: experimental.provided_by until the key is released."""
     exp = c.get("experimental")
     return "host" if isinstance(exp, dict) and exp.get("provided_by") == "host" else "owner"
+
+
+def check_certification(rep, p, cn, c):
+    """Twin of meta.certification (contract 0079 §1): a verified connector has its date, an unofficial one its reason, a
+    company connector is never verified, and the deprecated experimental.risk agrees with certification.tier."""
+    cert = c.get("certification") if isinstance(c.get("certification"), dict) else None
+    exp = c.get("experimental")
+    risk = exp.get("risk") if isinstance(exp, dict) and isinstance(exp.get("risk"), dict) else None
+    legacy = risk is not None and risk.get("level") == "unofficial"
+    tier = cert.get("tier") if cert is not None and isinstance(cert.get("tier"), str) else ""
+    if cert is not None and legacy and tier != "unofficial":
+        rep.add("error", p, "certification/tier", "certification_conflict", f'connector "{cn}" is tier {pystr(cert.get("tier"))} but experimental.risk says unofficial: keep certification only (contract 0079 §1)')
+    if cert is not None:
+        if tier == "verified" and "verified_at" not in cert:
+            rep.add("error", p, "certification", "certification_verified_date", f'connector "{cn}" is tier verified without verified_at: say the day the team ran it against the live vendor (contract 0079 §1)')
+        elif tier != "verified":
+            for k in ("verified_at", "verified_by"):
+                if k in cert:
+                    rep.add("error", p, "certification/" + k, "certification_verified_date", f'connector "{cn}" sets {k} but is tier {pystr(cert.get("tier"))}: only a verified connector has it (contract 0079 §1)')
+        if tier == "unofficial" and cert.get("reason") is None and not (legacy and risk.get("reason") is not None):
+            rep.add("error", p, "certification", "certification_reason_missing", f'connector "{cn}" is tier unofficial without a reason: say why the vendor may ban numbers or accounts (contract 0079 §1)')
+        if tier == "verified" and cn.startswith("x_"):
+            rep.add("error", p, "certification/tier", "certification_company", f'company connector "{cn}" cannot be tier verified: only the Rangka team verifies a catalogue connector (contract 0079 §1)')
+    if tier == "unofficial":
+        rep.add("warn", p, "certification/tier", "connector_unofficial", f'connector "{cn}" uses an unofficial API (certification.tier); numbers or accounts may be banned by the vendor')
+    elif legacy and cert is None:
+        rep.add("warn", p, "experimental/risk", "connector_unofficial", f'connector "{cn}" uses an unofficial API (experimental.risk); numbers or accounts may be banned by the vendor')
+    if risk is not None:
+        rep.add("warn", p, "experimental/risk", "experimental_risk_deprecated", f'connector "{cn}" uses experimental.risk: move it to certification: {{tier: unofficial, reason}} (contract 0079 §1)')
+
+
+ENV_REF = re.compile(r"\{env\.([a-z_][a-z0-9_]*)\}")
+
+
+def check_environments(rep, p, c):
+    """Twin of meta.environments (contract 0079 §2): unique names, the same value keys everywhere, {env.x} names a
+    declared key, and an action URL filled with each environment's values goes to a host in hosts:."""
+    envs = c.get("environments") if isinstance(c.get("environments"), list) else []
+    keys, first, seen, any_test = set(), None, set(), False
+    for i, e in enumerate(envs):
+        e = e if isinstance(e, dict) else {}
+        n = e.get("name") if isinstance(e.get("name"), str) else ""
+        if n and n in seen:
+            rep.add("error", p, f"environments/{i}/name", "environment_duplicate", f'environment "{n}" is declared twice (contract 0079 §2)')
+        seen.add(n)
+        any_test = any_test or e.get("test") is True
+        ks = sorted((e.get("values") if isinstance(e.get("values"), dict) else {}).keys())
+        keys.update(ks)
+        if i == 0:
+            first = ks
+        elif ks != first:
+            rep.add("error", p, f"environments/{i}/values", "environment_values_mismatch", f'environment "{pystr(e.get("name"))}" has values [{", ".join(ks)}], the first environment has [{", ".join(first)}]: every environment declares the same keys (contract 0079 §2)')
+    hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
+    if envs:
+        if not any_test:
+            rep.add("warn", p, "environments", "environment_no_test", "no environment is test: true, so a new install talks to the first one listed (contract 0079 §2)")
+        if hosts is None:
+            rep.add("error", p, "environments", "environment_host_undeclared", "a connector with environments lists every host of every environment in hosts: (contract 0079 §2)")
+        if "mail" in c:
+            rep.add("error", p, "environments", "environment_mail", "a mail connector cannot declare environments: its servers come from the mail: block (contract 0079 §2)")
+    declared = {h.lower() for h in hosts or [] if isinstance(h, str)}
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        req = a.get("request") if isinstance(a, dict) else None
+        if not isinstance(req, dict):
+            continue
+        unknown = sorted({m for t in _strings(req) for m in ENV_REF.findall(t) if m not in keys})
+        if unknown:
+            rep.add("error", p, f"actions/{i}/request", "environment_value_unknown", f'action "{pystr(a.get("name"))}" uses {{env.{"}, {env.".join(unknown)}}}, which no environment declares (contract 0079 §2)')
+            continue
+        raw = req.get("url") if isinstance(req.get("url"), str) else ""
+        if hosts is None or not ENV_REF.search(raw):
+            continue
+        for e in envs:
+            e = e if isinstance(e, dict) else {}
+            vals = e.get("values") if isinstance(e.get("values"), dict) else {}
+            if any(not isinstance(vals.get(k), str) for k in ENV_REF.findall(raw)):
+                continue  # environment_values_mismatch already says so
+            host = url_host(ENV_REF.sub(lambda m: vals[m.group(1)], raw))
+            if not host or "{" in host or "$" in host or host in declared:
+                continue
+            rep.add("error", p, f"actions/{i}/request/url", "environment_host_undeclared", f'action "{pystr(a.get("name"))}" goes to {host} in environment "{pystr(e.get("name"))}", which is not in hosts (contract 0079 §2)')
 
 
 def check_host_connector(rep, p, cn, c):
@@ -1020,21 +1395,27 @@ def check_host_connector(rep, p, cn, c):
 def check_body_signature(rep, p, where, sg):
     """Contract 0002, refinement of 19 Nov 2026 (body-field signatures): field, concat and key come together, without
     header or lines; the hash is plain (no hmac- alg); concat uses the key, since a hash without the secret can be
-    computed by anyone; a part's placeholders are {body.<path>} and {auth.<field>}."""
+    computed by anyone; a part's placeholders are {body.<path>} and {auth.<field>}. Contract 0086 §3: field with
+    message (no concat) is an HMAC or public-key signature carried in the body."""
     if "field" not in sg and "concat" not in sg:
+        return
+    if "concat" not in sg and "message" in sg:
+        for k in ("header", "lines"):
+            if k in sg:
+                rep.add("error", p, f"{where}/{k}", "verify_body_signature", f"a body signature (field) takes no {k} (contract 0086)")
         return
     field = sg.get("field") if isinstance(sg.get("field"), str) else ""
     key = (sg.get("key") if isinstance(sg.get("key"), str) else "").strip().removeprefix("auth.")
     parts = sg.get("concat")
     if not field or not isinstance(parts, list) or not parts or not all(isinstance(x, str) for x in parts) or not key:
-        rep.add("error", p, where, "verify_body_signature", "a body signature needs field, concat (a list of text parts) and key (contract 0002)")
+        rep.add("error", p, where, "verify_body_signature", "a body signature needs field, key and either concat (a list of text parts) or message (contracts 0002, 0086)")
         return
     for k in ("header", "lines"):
         if k in sg:
             rep.add("error", p, f"{where}/{k}", "verify_body_signature", f"a body signature (field, concat) takes no {k} (contract 0002)")
     alg = sg.get("alg")
-    if isinstance(alg, str) and alg and alg not in ("sha1", "sha256", "sha512"):
-        rep.add("error", p, f"{where}/alg", "verify_body_signature", f'a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "{alg}" (contract 0002)')
+    if isinstance(alg, str) and alg and alg not in ("sha1", "sha256", "sha512", "md5"):
+        rep.add("error", p, f"{where}/alg", "verify_body_signature", f'a body signature is a plain hash of the parts: alg sha1, sha256, sha512 or md5, not "{alg}" (contract 0002)')
     enc = sg.get("encoding")
     if isinstance(enc, str) and enc and enc not in ("hex", "base64"):
         rep.add("error", p, f"{where}/encoding", "verify_body_signature", f'a body signature is hex or base64, not "{enc}" (contract 0002)')
@@ -1047,6 +1428,273 @@ def check_body_signature(rep, p, where, sg):
                 uses_key = True
     if not uses_key:
         rep.add("error", p, f"{where}/concat", "verify_concat_no_key", f"verify.signature.concat must use {{auth.{key}}}: a hash without the secret can be computed by anyone (contract 0002)")
+
+
+def check_composed_sign(rep, p, sg, names, secret):
+    """Contract 0085: auth.sign.value holds {signature} once, never with prefix and never with a secret auth field;
+    {signature} appears nowhere else; an HTTP version is the {request.http_version} placeholder, not literal text."""
+    val = sg.get("value")
+    if isinstance(val, str):
+        if val.count("{signature}") != 1:
+            rep.add("error", p, "auth/sign/value", "sign_invalid", "auth.sign.value must contain {signature} exactly once (contract 0085)")
+        if "prefix" in sg:
+            rep.add("error", p, "auth/sign/prefix", "sign_invalid", "auth.sign takes value or prefix, not both (contract 0085)")
+        named = ["auth." + n for n in names if n in secret and "{auth." + n + "}" in val]
+        if named:
+            rep.add("error", p, "auth/sign/value", "sign_invalid", f"auth.sign.value names secret {', '.join(named)}: only the signature is computed from a secret (contract 0085)")
+    for k in ("lines", "headers"):
+        if any("{signature}" in t for t in _strings(sg.get(k))):
+            rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"{{signature}} goes in auth.sign.value only, not in auth.sign.{k} (contract 0085)")
+    for k in ("lines", "headers", "value"):
+        if any(re.search(r"HTTP/[0-9]", t) for t in _strings(sg.get(k))):
+            rep.add("warn", p, f"auth/sign/{k}", "sign_http_version", f"auth.sign.{k} spells the HTTP version: write {{request.http_version}}, which also sends the request over HTTP/1.1 (contract 0085)")
+
+
+def check_signing_keys(rep, p, c, secret):
+    """Contract 0077: aws-sigv4 takes service, region, key_id and key only; a session token and an mTLS client key are
+    secret fields; the client certificate is an auth field; a key that only signs (rsa-sha256 or aws-sigv4 key, auth.tls
+    client_key) is never named in a request or a sign template."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    fields = auth.get("fields") if isinstance(auth.get("fields"), list) else []
+    names = [f.get("name") for f in fields if isinstance(f, dict) and isinstance(f.get("name"), str)]
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    tl = auth.get("tls") if isinstance(auth.get("tls"), dict) else None
+    never = []
+    if sg is not None:
+        st = sg.get("session_token")
+        if isinstance(st, str) and st and st.removeprefix("auth.") not in secret:
+            rep.add("error", p, "auth/sign/session_token", "sign_key_not_secret", f'auth.sign.session_token "{st}" must name a secret auth field (contract 0077)')
+        alg = sg.get("alg")
+        if alg == "aws-sigv4":
+            for k in ("header", "lines", "prefix", "encoding", "headers", "value"):
+                if k in sg:
+                    rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no {k} (contract 0077)")
+            kid = sg.get("key_id")
+            if isinstance(kid, str) and kid and kid.removeprefix("auth.") not in names:
+                rep.add("error", p, "auth/sign/key_id", "sign_invalid", f'auth.sign.key_id "{kid}" must name an auth field (contract 0077)')
+            region = sg.get("region")
+            for ph in re.findall(r"\{[^{}]*\}", region if isinstance(region, str) else ""):
+                if not re.fullmatch(r"\{(auth|settings)\.[A-Za-z0-9_-]+\}", ph):
+                    rep.add("error", p, "auth/sign/region", "sign_invalid", f'unknown placeholder "{ph}" in auth.sign.region: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0077)')
+        if alg != "aws-sigv4":
+            check_composed_sign(rep, p, sg, names, secret)
+        if alg in ("rsa-sha256", "aws-sigv4") and isinstance(sg.get("key"), str) and sg.get("key").strip().removeprefix("auth."):
+            never.append(sg.get("key").strip().removeprefix("auth."))
+    if tl is not None:
+        ck, cc = tl.get("client_key"), tl.get("client_cert")
+        if isinstance(ck, str) and ck and ck.removeprefix("auth.") not in secret:
+            rep.add("error", p, "auth/tls/client_key", "tls_key_not_secret", f'auth.tls.client_key "{ck}" must name a secret auth field (contract 0077)')
+        if isinstance(cc, str) and cc and cc.removeprefix("auth.") not in names:
+            rep.add("error", p, "auth/tls/client_cert", "tls_invalid", f'auth.tls.client_cert "{cc}" must name an auth field (contract 0077)')
+        if isinstance(ck, str) and ck.strip().removeprefix("auth.") and ck.strip().removeprefix("auth.") not in never:
+            never.append(ck.strip().removeprefix("auth."))
+    if not never:
+        return
+
+    def used(x):
+        return ", ".join("auth." + n for n in never if any("{auth." + n + "}" in t for t in _strings(x)))
+    if sg is not None:
+        for k in ("headers", "lines", "region"):
+            if used(sg.get(k)):
+                rep.add("error", p, f"auth/sign/{k}", "private_key_sent", f"auth.sign.{k} names {used(sg.get(k))}: a key that only signs is never sent (contract 0077)")
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        req = a.get("request") if isinstance(a, dict) else None
+        if isinstance(req, dict) and used(req):
+            rep.add("error", p, f"actions/{i}/request", "private_key_sent", f'action "{pystr(a.get("name"))}" sends {used(req)}: a key that only signs is never sent (contract 0077)')
+    if isinstance(auth.get("basic"), dict):
+        if used(auth.get("basic")):
+            rep.add("error", p, "auth/basic", "private_key_sent", f"auth.basic names {used(auth.get('basic'))}: a key that only signs is never sent (contract 0077)")
+    elif auth.get("type") == "basic":
+        for i, f in enumerate(fields):
+            if isinstance(f, dict) and f.get("secret") is True:
+                if f.get("name") in never:
+                    rep.add("error", p, f"auth/fields/{i}", "private_key_sent", f'auth.type basic sends the first secret field, auth.{f.get("name")}: a key that only signs is never sent (contract 0077)')
+                break
+    if isinstance(c.get("mail"), dict) and used(c.get("mail")):
+        rep.add("error", p, "mail", "private_key_sent", f"mail names {used(c.get('mail'))}: a key that only signs is never sent (contract 0077)")
+
+
+def check_small_gaps(rep, p, c, secret):
+    """Contract 0087: {request.body} is signed, never sent; an action that turns signing off needs an auth.sign to turn
+    off; auth.basic goes with type basic, fills {auth.<field>} and {settings.<field>} only, names a secret field and has
+    no literal ':' in the user name."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    if sg is not None:
+        for k in ("headers", "value", "region", "service"):
+            if any("{request.body}" in t for t in _strings(sg.get(k))):
+                rep.add("error", p, f"auth/sign/{k}", "sign_invalid", f"{{request.body}} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.{k} (contract 0087)")
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if isinstance(a, dict) and a.get("sign") is False and sg is None:
+            rep.add("error", p, f"actions/{i}/sign", "sign_invalid", f'action "{pystr(a.get("name"))}" sets sign: false, but the connector has no auth.sign (contract 0087)')
+    bs = auth.get("basic")
+    if not isinstance(bs, dict):
+        return
+    if auth.get("type") != "basic":
+        rep.add("error", p, "auth/basic", "basic_invalid", f'auth.basic goes with auth.type basic, not "{pystr(auth.get("type"))}" (contract 0087)')
+    fields = {f.get("name") for f in (auth.get("fields") if isinstance(auth.get("fields"), list) else []) if isinstance(f, dict) and isinstance(f.get("name"), str)}
+    settings = {x.get("name") for x in (c.get("settings") if isinstance(c.get("settings"), list) else []) if isinstance(x, dict) and isinstance(x.get("name"), str)}
+    named_secret = False
+    for k in ("username", "password"):
+        tpl = bs.get(k) if isinstance(bs.get(k), str) else ""
+        for ph in re.findall(r"\{[^{}]*\}", tpl):
+            m = re.fullmatch(r"\{(auth|settings)\.([A-Za-z0-9_-]+)\}", ph)
+            if m is None:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f'unknown placeholder "{ph}" in auth.basic.{k}: it takes {{auth.<field>}} and {{settings.<field>}} (contract 0087)')
+            elif m.group(1) == "auth" and m.group(2) not in fields:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f"auth.basic.{k} names auth.{m.group(2)}, which is not an auth field (contract 0087)")
+            elif m.group(1) == "settings" and m.group(2) not in settings:
+                rep.add("error", p, f"auth/basic/{k}", "basic_invalid", f"auth.basic.{k} names settings.{m.group(2)}, which is not a setting (contract 0087)")
+            elif m.group(1) == "auth" and m.group(2) in secret:
+                named_secret = True
+    if not named_secret:
+        rep.add("error", p, "auth/basic", "basic_invalid", "auth.basic names no secret auth field: a Basic credential needs one (contract 0087)")
+    u = bs.get("username") if isinstance(bs.get("username"), str) else ""
+    if ":" in re.sub(r"\{[^{}]*\}", "", u):
+        rep.add("error", p, "auth/basic/username", "basic_invalid", "auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)")
+
+
+OAUTH_KEYS = ("grant", "scope", "audience", "resource", "client_auth", "token_body", "token_params", "token_headers",
+              "token_sign", "token_response", "assertion")
+
+
+def check_oauth_grants(rep, p, c):
+    """Contract 0084 §5 (kernel meta oauthGrants): the grant keys of auth.type oauth2, the fields each grant needs, the
+    token fields the kernel writes, the placeholders of the token request and the assertion, and the assertion key
+    (secret, never sent). A connector that uses none of the keys is left as before."""
+    auth = c.get("auth")
+    if not isinstance(auth, dict) or not any(k in auth for k in OAUTH_KEYS):
+        return
+    if auth.get("type") != "oauth2":
+        for k in OAUTH_KEYS:
+            if k in auth:
+                rep.add("error", p, f"auth/{k}", "oauth2_grant_invalid", f"auth.{k} is for auth.type oauth2 (contract 0084 §1)")
+        return
+    fields = {}
+    for f in auth.get("fields") if isinstance(auth.get("fields"), list) else []:
+        if isinstance(f, dict) and isinstance(f.get("name"), str):
+            fields[f["name"]] = f
+    set_names = {s["name"] for s in (c.get("settings") if isinstance(c.get("settings"), list) else [])
+                 if isinstance(s, dict) and isinstance(s.get("name"), str)}
+
+    def secret(n):
+        return n in fields and fields[n].get("secret") is True
+    grant = auth.get("grant") if isinstance(auth.get("grant"), str) and auth.get("grant") else "refresh_token"
+    ca = auth.get("client_auth") if isinstance(auth.get("client_auth"), str) and auth.get("client_auth") else "post"
+    has_assertion = "assertion" in auth
+    if has_assertion and grant != "jwt_bearer":
+        rep.add("error", p, "auth/assertion", "oauth2_grant_invalid", "auth.assertion is for grant jwt_bearer (contract 0084 §2)")
+    if grant == "jwt_bearer" and not has_assertion:
+        rep.add("error", p, "auth/grant", "oauth2_grant_invalid", "grant jwt_bearer needs auth.assertion (contract 0084 §2)")
+    need = []
+    if grant == "refresh_token":
+        need.append("refresh_token")
+    if ca in ("post", "basic"):
+        need.append("client_id")
+    if ca == "basic" or (grant == "client_credentials" and ca == "post"):
+        need.append("client_secret")
+    for n in need:
+        if n not in fields:
+            rep.add("error", p, "auth/fields", "oauth2_grant_invalid", f'grant {grant} with client_auth {ca} needs the auth field "{n}" (contract 0084 §1)')
+    if grant in ("client_credentials", "jwt_bearer"):
+        f = fields.get("access_token")
+        if f is None or f.get("secret") is not True or f.get("required") is not False:
+            rep.add("error", p, "auth/fields", "oauth2_token_field", f"grant {grant}: the kernel writes access_token; declare {{name: access_token, secret: true, required: false}} (contract 0084 §3)")
+        f = fields.get("expires_at")
+        if f is None or f.get("required") is not False:
+            rep.add("error", p, "auth/fields", "oauth2_token_field", f"grant {grant}: the kernel writes expires_at; declare {{name: expires_at, required: false}} (contract 0084 §3)")
+    as_ = auth.get("assertion") if isinstance(auth.get("assertion"), dict) else None
+    raw_key = as_.get("key") if as_ is not None and isinstance(as_.get("key"), str) else ""
+    key = raw_key.removeprefix("auth.")
+
+    def check(where, text, secret_ok):
+        for ph in re.findall(r"\{[^{}]*\}", text):
+            head, _, name = ph[1:-1].partition(".")
+            if head == "auth" and key and name == key:
+                continue
+            if head == "auth" and name not in fields:
+                reason = f'"{ph}" names no auth field'
+            elif head == "auth" and secret(name) and not secret_ok:
+                reason = f'"{ph}" is a secret field, which may not go there'
+            elif head == "auth":
+                continue
+            elif head == "settings" and name not in set_names:
+                reason = f'"{ph}" names no setting'
+            elif head == "settings":
+                continue
+            else:
+                reason = f'"{ph}" is not {{auth.<field>}} or {{settings.<name>}}'
+            rep.add("error", p, f"auth/{where}", "oauth2_placeholder", f"auth.{where.replace('/', '.')}: {reason} (contract 0084 §1)")
+    tu = auth.get("token_url")
+    if isinstance(tu, str):
+        hosts = isinstance(c.get("hosts"), list)
+        authority = url_authority(tu)
+        for ph in re.findall(r"\{[^{}]*\}", tu):
+            head, _, name = ph[1:-1].partition(".")
+            if head != "auth":
+                reason = f'"{ph}" is not {{auth.<field>}}'
+            elif name not in fields:
+                reason = f'"{ph}" names no auth field'
+            elif secret(name):
+                reason = f'"{ph}" is a secret field, which may not go there'
+            elif ph.lower() in authority and not hosts:
+                reason = f'"{ph}" is in the host: declare hosts:'
+            else:
+                continue
+            rep.add("error", p, "auth/token_url", "oauth2_placeholder", f"auth.token_url: {reason} (contract 0084 §1)")
+    for k in ("scope", "audience", "resource"):
+        if isinstance(auth.get(k), str):
+            check(k, auth[k], False)
+    for block in ("token_params", "token_headers"):
+        m = auth.get(block) if isinstance(auth.get(block), dict) else {}
+        for k in sorted(m):
+            if isinstance(m[k], str):
+                check(f"{block}/{k}", m[k], True)
+    if as_ is not None:
+        for k in ("iss", "sub", "aud"):
+            if isinstance(as_.get(k), str):
+                check(f"assertion/{k}", as_[k], False)
+        claims = as_.get("claims") if isinstance(as_.get("claims"), dict) else {}
+        for k in sorted(claims):
+            if isinstance(claims[k], str):
+                check(f"assertion/claims/{k}", claims[k], False)
+        kid = as_.get("key_id")
+        if isinstance(kid, str) and kid.removeprefix("auth.") not in fields:
+            rep.add("error", p, "auth/assertion/key_id", "oauth2_assertion_invalid", f'auth.assertion.key_id "{kid}" names no auth field (contract 0084 §2)')
+        elif isinstance(kid, str) and secret(kid.removeprefix("auth.")):
+            rep.add("error", p, "auth/assertion/key_id", "oauth2_assertion_invalid", f'auth.assertion.key_id "{kid}" is a secret field: the kid is sent in the JWT header (contract 0084 §2)')
+        for r in ("aud", "exp", "iat", "iss", "jti", "sub"):
+            if r in claims:
+                rep.add("error", p, f"auth/assertion/claims/{r}", "oauth2_assertion_invalid", f"auth.assertion.claims may not set {r}: the kernel sets it (contract 0084 §2)")
+        if raw_key and not secret(key):
+            rep.add("error", p, "auth/assertion/key", "sign_key_not_secret", f'auth.assertion.key "{raw_key}" must name a secret auth field (contract 0084 §2)')
+    ts = auth.get("token_sign") if isinstance(auth.get("token_sign"), dict) else None
+    if ts is not None and isinstance(ts.get("key"), str) and ts.get("key") and not secret(ts["key"].removeprefix("auth.")):
+        rep.add("error", p, "auth/token_sign/key", "sign_key_not_secret", f'auth.token_sign.key "{ts["key"]}" must name a secret auth field (contract 0084 §1)')
+    if not key:
+        return
+
+    def sent(where, x):
+        if any("{auth." + key + "}" in t for t in _strings(x)):
+            rep.add("error", p, where, "private_key_sent", f'auth.assertion.key "{key}" is a private key and is never sent: remove {{auth.{key}}} (contract 0084 §2)')
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        sent(f"actions/{i}/request", a.get("request") if isinstance(a, dict) else None)
+    sg = auth.get("sign") if isinstance(auth.get("sign"), dict) else None
+    if sg is not None:
+        sent("auth/sign", {"headers": sg.get("headers"), "lines": sg.get("lines")})
+    if "mail" in c:
+        sent("mail", c["mail"])
+    for block in ("token_params", "token_headers"):
+        m = auth.get(block) if isinstance(auth.get(block), dict) else {}
+        for k in sorted(m):
+            sent(f"auth/{block}/{k}", m[k])
+    if ts is not None:
+        sent("auth/token_sign", {"headers": ts.get("headers"), "lines": ts.get("lines")})
+    for k in ("iss", "sub", "aud"):
+        sent(f"auth/assertion/{k}", as_.get(k))
+    claims = as_.get("claims") if isinstance(as_.get("claims"), dict) else {}
+    for k in sorted(claims):
+        sent(f"auth/assertion/claims/{k}", claims[k])
 
 
 def check_secret_hosts(rep, p, c):
@@ -1064,10 +1712,26 @@ def check_secret_hosts(rep, p, c):
         rep.add("error", p, "auth/sign/key", "sign_key_not_secret", f'auth.sign.key "{sg.get("key")}" must name a secret auth field (contract 0002)')
     for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
         vs = ((t.get("verify") or {}) if isinstance(t, dict) and isinstance(t.get("verify"), dict) else {}).get("signature")
-        if isinstance(vs, dict) and isinstance(vs.get("key"), str) and vs.get("key") and vs.get("key").removeprefix("auth.") not in secret:
+        public = isinstance(vs, dict) and vs.get("alg") in ("ecdsa-sha256", "rsa-sha256")  # contract 0086 §5
+        if isinstance(vs, dict) and not public and isinstance(vs.get("key"), str) and vs.get("key") and vs.get("key").removeprefix("auth.") not in secret:
             rep.add("error", p, f"triggers/{i}/verify/signature/key", "sign_key_not_secret", f'verify.signature.key "{vs.get("key")}" must name a secret auth field (contract 0002)')
         if isinstance(vs, dict):
             check_body_signature(rep, p, f"triggers/{i}/verify/signature", vs)
+    check_signing_keys(rep, p, c, secret)
+    check_small_gaps(rep, p, c, secret)
+    # the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5);
+    # an authority templated with {auth.x} is check_account_hosts' (contract 0082 section 1)
+    au = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    if au.get("type") == "oauth2" and isinstance(au.get("token_url"), str) and isinstance(c.get("hosts"), list) \
+            and not auth_authority(au["token_url"]):
+        # an error for a company connector; a warning for a catalogue one (contract 0078 §7)
+        level = "error" if isinstance(c.get("name"), str) and c["name"].startswith("x_") else "warn"
+        tu = au["token_url"]
+        th, plain = token_url_host(tu)
+        if not plain:
+            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url "{tu}" has no plain host the kernel can read (a placeholder other than {{auth.<field>}}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)')
+        elif th not in [h.lower() for h in c["hosts"] if isinstance(h, str)]:
+            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
     if not secret:
         return
     hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
@@ -1105,9 +1769,160 @@ def check_secret_hosts(rep, p, c):
             url = url.replace("{" + k + "}", defaults[k])
         host = url_host(url)
         if "{" in host or "$" in host:
+            # templated with auth, input or settings: the kernel checks the rendered host at send time (contract 0082 section 6)
             continue
-        if host not in [h.lower() for h in hosts if isinstance(h, str)]:
-            rep.add("error", p, f"actions/{i}/request/url", "secret_host_undeclared", f'action "{name}" sends a secret to {host}, which is not in hosts ({", ".join(str(h) for h in hosts)}) (contract 0017 §5)')
+        found = False
+        if host in [h.lower() for h in hosts if isinstance(h, str)]:
+            found = True
+        if not found:
+            rep.add("error", p, f"actions/{i}/request/url", "secret_host_undeclared", f'action "{name}" sends a secret to {host}, which is not in hosts ({host_names(hosts)}) (contract 0017 §5)')
+
+
+# Account hosts (contract 0082); twin of kernel meta/accounthost.go
+HOST_PATTERN_RE = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}([a-z0-9-]*)((?:\.[a-z0-9-]+)*)")
+HOST_LABEL_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+PUBLIC_SLD = {"ac", "co", "com", "edu", "go", "gov", "mil", "ne", "net", "or", "org", "sch", "web"}
+MAX_ACCOUNT_HOST_LABELS = 4
+TLD_RE = re.compile(r"[a-z]{2,63}")
+# kernel meta.sharedSuffixes: registrable domains under which anyone can get a name of their own
+SHARED_SUFFIXES = ["github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app",
+                   "herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "glitch.me",
+                   "ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org", "nip.io", "sslip.io", "eu.org", "ltd.uk", "plc.uk",
+                   "me.uk", "com.br", "com.cn", "com.tr", "com.mx", "co.nz", "co.za", "or.id", "web.id", "my.id", "biz.id", "ac.id",
+                   "s3.amazonaws.com", "azurewebsites.net", "cloudfront.net", "onrender.com", "fly.dev", "trycloudflare.com",
+                   "railway.app", "deno.dev", "repl.co", "surge.sh", "azurestaticapps.net", "elasticbeanstalk.com"]
+
+
+def shared_suffix(suffix):
+    return any(suffix == x or suffix.endswith("." + x) for x in SHARED_SUFFIXES)
+
+
+def parse_host_entry(x):
+    """kernel meta.ParseHostEntry: a dict with fixed, pattern, field, tail, suffix, labels, any_domain, code, msg."""
+    r = {"fixed": "", "pattern": "", "field": "", "tail": "", "suffix": "", "labels": 0, "any_domain": False, "code": "", "msg": ""}
+    labels, has_labels = 1, False
+    if isinstance(x, str):
+        r["pattern"] = x
+    elif isinstance(x, dict):
+        pat = x.get("pattern")
+        if not isinstance(pat, str):
+            return dict(r, code="schema")
+        r["pattern"] = pat
+        if "labels" in x:
+            n = x["labels"]
+            if isinstance(n, float) and n == int(n):
+                n = int(n)
+            if isinstance(n, bool) or not isinstance(n, int) or n < 1 or n > MAX_ACCOUNT_HOST_LABELS:
+                return dict(r, code="schema")
+            labels, has_labels = n, True
+        if "any_domain" in x:
+            if not isinstance(x["any_domain"], bool):
+                return dict(r, code="schema")
+            r["any_domain"] = x["any_domain"]
+    else:
+        return dict(r, code="schema")
+    p = r["pattern"]
+    if "*" in p:
+        r["code"], r["msg"] = "host_wildcard", f'host "{p}" is a wildcard: a secret would go to any account at the vendor. Write the account\'s part as an auth field, e.g. {{auth.subdomain}}.example.com (contract 0082 §1)'
+        return r
+    if "{" not in p and "}" not in p and not isinstance(x, dict):
+        r["fixed"], r["pattern"] = p.lower(), ""
+        return r
+    m = HOST_PATTERN_RE.fullmatch(p)
+    if not m:
+        r["code"], r["msg"] = "account_host_pattern", f'host pattern "{p}" must start with one {{auth.<field>}} followed by fixed lower-case text, e.g. {{auth.subdomain}}.example.com (contract 0082 §1)'
+        return r
+    r["field"], r["tail"] = m.group(1), m.group(2)
+    if r["any_domain"]:
+        if r["tail"] or m.group(3) or has_labels:
+            r["code"], r["msg"] = "account_host_pattern", f'any_domain pattern "{p}" must be exactly {{auth.<field>}}, without labels: the value is the whole host (contract 0082 §4)'
+        return r
+    r["labels"] = labels
+    if not m.group(3):
+        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" has no fixed suffix: write {{auth.{r["field"]}}}.<vendor domain>, or use any_domain: true for a domain the owner owns (contract 0082 §1, §4)'
+        return r
+    r["suffix"] = m.group(3)[1:]
+    parts = r["suffix"].split(".")
+    for lab in parts:
+        if not HOST_LABEL_RE.fullmatch(lab):
+            r["code"], r["msg"] = "account_host_pattern", f'host pattern "{p}" has an invalid label "{lab}" in its suffix (contract 0082 §1)'
+            return r
+    numeric = any(lab.strip("0123456789") == "" for lab in parts)
+    if len(parts) < 2 or host_private(r["suffix"]) or numeric or not TLD_RE.fullmatch(parts[-1]) or shared_suffix(r["suffix"]) or (len(parts) == 2 and parts[0] in PUBLIC_SLD and len(parts[1]) == 2):
+        r["code"], r["msg"] = "account_host_suffix", f'host pattern "{p}" must end in a fixed domain of the vendor (at least two labels ending in a top-level domain, no all-numeric label, not a public or shared suffix such as co.id or github.io, not a private name) (contract 0082 §3)'
+    return r
+
+
+def host_template(r):
+    """kernel HostRule.Template: the host an action URL writes for a pattern."""
+    if not r["field"]:
+        return ""
+    if r["any_domain"]:
+        return "{auth." + r["field"] + "}"
+    return "{auth." + r["field"] + "}" + r["tail"] + "." + r["suffix"]
+
+
+def host_names(hosts):
+    return ", ".join(h["pattern"] if isinstance(h, dict) and isinstance(h.get("pattern"), str) else pystr(h) for h in hosts)
+
+
+def check_account_hosts(rep, p, cn, c):
+    """Contract 0082 section 3; twin of validator.accountHosts."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    fields = {}
+    for f in auth.get("fields") if isinstance(auth.get("fields"), list) else []:
+        if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] not in fields:
+            fields[f["name"]] = f
+    # an OAuth2 connector's credentials are secrets: bound to the account, scrubbed, never shown (contract 0082 section 5)
+    if auth.get("type") == "oauth2":
+        for i, f in enumerate(auth.get("fields") if isinstance(auth.get("fields"), list) else []):
+            n = f.get("name") if isinstance(f, dict) else None
+            if n in ("access_token", "refresh_token", "client_secret") and f.get("secret") is not True:
+                rep.add("error", p, f"auth/fields/{i}", "oauth2_field_not_secret", f'auth field "{n}" of an oauth2 connector must be secret: true: the kernel sends and stores it as a credential (contract 0017 §8, 0082 §5)')
+    hosts = c.get("hosts") if isinstance(c.get("hosts"), list) else None
+    usable = []
+    for i, x in enumerate(hosts or []):
+        r = parse_host_entry(x)
+        where = f"hosts/{i}"
+        if r["code"] == "schema":
+            continue
+        if r["code"]:
+            rep.add("error", p, where, r["code"], r["msg"])
+            continue
+        usable.append(r)
+        if not r["field"]:
+            continue
+        f = fields.get(r["field"])
+        pat, fn = r["pattern"], r["field"]
+        if f is None:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names auth field "{fn}", which the connector does not have (contract 0082 §1)')
+        elif f.get("secret") is True:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names secret field "{fn}": a host is not a secret, and a secret never decides where secrets go (contract 0082 §1)')
+        elif f.get("generate") is True:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names generated field "{fn}": the owner enters the account (contract 0082 §1)')
+        elif f.get("required") is False:
+            rep.add("error", p, where, "account_host_field", f'host pattern "{pat}" names optional field "{fn}": a host field is required (contract 0082 §1)')
+        if r["any_domain"]:
+            if cn.startswith("x_"):
+                rep.add("error", p, where, "account_host_company", f'company connector "{cn}" cannot use any_domain: only a reviewed catalogue connector may send keys to a domain the owner types (contract 0082 §4)')
+            else:
+                rep.add("warn", p, where, "account_host_any_domain", f'host pattern "{pat}" takes the whole host from auth field "{fn}": keys go to any public domain the owner enters (contract 0082 §4)')
+    token_url = auth.get("token_url") if isinstance(auth.get("token_url"), str) else ""
+    if "{" not in token_url and "}" not in token_url:
+        return
+    secret = [n for n, f in fields.items() if f.get("secret") is True]
+    if any("{auth." + n + "}" in token_url for n in secret):
+        rep.add("error", p, "auth/token_url", "secret_misplaced", "auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)")
+    # a templated authority (the port included) needs hosts:, and the kernel holds the rendered host to them at send
+    # time: an account host pattern, or a fixed host a {auth.x} renders to (contract 0084 section 1, as for action
+    # URLs); a fixed host (a tenant in the path) must be one of the fixed hosts when hosts: is declared, as the refresh
+    # checks it (contract 0033 section 2)
+    host = url_host(token_url)
+    ok = hosts is not None
+    if "{" not in url_authority(token_url):
+        ok = hosts is None or any(r["fixed"] == host for r in usable)
+    if not ok:
+        rep.add("error", p, "auth/token_url", "secret_host_undeclared", f'auth.token_url sends the client secret and refresh token to {host}, which is not in hosts ({host_names(hosts or [])}) (contract 0017 §5, 0082 §1)')
 
 
 SECRET_REF = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
@@ -1119,9 +1934,124 @@ def platform_env(name):
     return name == "DATABASE_URL" or name.startswith(PLATFORM_ENV_PREFIXES)
 
 
+CONSENT_RESERVED_PARAMS = ("response_type", "client_id", "redirect_uri", "state", "scope", "code_challenge", "code_challenge_method")
+CONSENT_FIELDS = ("client_id", "client_secret", "access_token", "refresh_token")
+
+
+def consent_hosts(c):
+    """kernel meta.ConsentHosts: hosts:, else experimental.hosts, lower case; and whether either is a list."""
+    raw = c.get("hosts")
+    if not isinstance(raw, list):
+        exp = c.get("experimental") if isinstance(c.get("experimental"), dict) else {}
+        raw = exp.get("hosts")
+    if not isinstance(raw, list):
+        return [], False
+    return [h.lower() for h in raw if isinstance(h, str)], True
+
+
+def check_consent(rep, p, cn, c):
+    """Contract 0090 §1 and §7: auth.consent on an oauth2 refresh-token connector, every consent URL on a declared
+    host, well-formed scopes, no kernel-owned parameter, the four OAuth fields optional (the credentials secret), and
+    no shared app for a company connector."""
+    auth = c.get("auth") if isinstance(c.get("auth"), dict) else {}
+    cs = auth.get("consent")
+    if not isinstance(cs, dict):
+        return
+    if auth.get("type") != "oauth2":
+        rep.add("error", p, "auth/consent", "oauth_consent_invalid", "auth.consent needs auth.type: oauth2 (contract 0090 §1)")
+    if "grant" in auth and auth.get("grant") != "refresh_token":
+        rep.add("error", p, "auth/grant", "oauth_consent_invalid", f'auth.consent needs the refresh_token grant, not "{pystr(auth.get("grant"))}" (contract 0090 §1)')
+    au = cs.get("authorize_url") if isinstance(cs.get("authorize_url"), str) else ""
+    if "?" in au or "#" in au:
+        rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_invalid", "auth.consent.authorize_url has a query string or fragment: put parameters in auth.consent.params (contract 0090 §1)")
+    if "app" in cs and cn.startswith("x_"):
+        rep.add("error", p, "auth/consent/app", "oauth_consent_app", f'company connector "{cn}" cannot name auth.consent.app: a company connector uses the owner\'s own OAuth app (contract 0090 §3)')
+    fields, index = {}, {}
+    for i, f in enumerate(auth.get("fields") if isinstance(auth.get("fields"), list) else []):
+        if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] not in fields:
+            fields[f["name"]], index[f["name"]] = f, i
+    if au:
+        rest = au.split("://", 1)[1] if "://" in au else au
+        cut = min([rest.index(ch) for ch in "/?#" if ch in rest] or [len(rest)])
+        host_part, path = rest[:cut], rest[cut:]
+        if "{" in host_part:
+            rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_placeholder", "auth.consent.authorize_url has a placeholder in its host: write the vendor's host (contract 0090 §1)")
+        for m in re.finditer(r"\{([^{}]*)\}", path):
+            name = m.group(1)
+            f = fields.get(name[5:]) if name.startswith("auth.") else None
+            if f is None or f.get("secret") is True:
+                rep.add("error", p, "auth/consent/authorize_url", "oauth_consent_placeholder", f"auth.consent.authorize_url placeholder {{{name}}} must be {{auth.<field>}} of a declared auth field that is not secret (contract 0090 §1)")
+    hosts, declared = consent_hosts(c)
+    if not declared:
+        rep.add("error", p, "auth/consent", "oauth_consent_host", f'connector "{cn}" declares auth.consent without hosts: list the authorize, token, userinfo and revoke hosts (contract 0090 §1)')
+    else:
+        ui = cs.get("userinfo") if isinstance(cs.get("userinfo"), dict) else {}
+        for where, name, raw in (("auth/token_url", "auth.token_url", auth.get("token_url")),
+                                 ("auth/consent/authorize_url", "auth.consent.authorize_url", cs.get("authorize_url")),
+                                 ("auth/consent/userinfo/url", "auth.consent.userinfo.url", ui.get("url")),
+                                 ("auth/consent/revoke_url", "auth.consent.revoke_url", cs.get("revoke_url"))):
+            if not isinstance(raw, str) or not raw:
+                continue
+            host = url_host(raw)
+            if "{" in host or host in hosts:
+                continue
+            rep.add("error", p, where, "oauth_consent_host", f'{name} sends the consent to {host}, which is not in hosts ({", ".join(hosts)}) (contract 0090 §1)')
+    sep = cs.get("scope_separator") if isinstance(cs.get("scope_separator"), str) and cs.get("scope_separator") else " "
+    seen = set()
+    for i, x in enumerate(cs.get("scopes") if isinstance(cs.get("scopes"), list) else []):
+        if not isinstance(x, str) or not x or any(ch in x for ch in " \t\r\n") or sep in x:
+            rep.add("error", p, f"auth/consent/scopes/{i}", "oauth_consent_scopes", f'auth.consent scope "{pystr(x)}" is empty or has whitespace or the separator (contract 0090 §1)')
+            continue
+        if x in seen:
+            rep.add("error", p, f"auth/consent/scopes/{i}", "oauth_consent_scopes", f'auth.consent scope "{x}" appears twice (contract 0090 §1)')
+        seen.add(x)
+    params = cs.get("params") if isinstance(cs.get("params"), dict) else {}
+    for k in sorted(params):
+        if k in CONSENT_RESERVED_PARAMS:
+            rep.add("error", p, f"auth/consent/params/{k}", "oauth_consent_params", f"auth.consent.params sets {k}, which the kernel sends itself (contract 0090 §1)")
+        elif isinstance(params[k], str) and "{" in params[k]:
+            rep.add("error", p, f"auth/consent/params/{k}", "oauth_consent_params", f"auth.consent.params.{k} has a placeholder: parameters are literal text (contract 0090 §1)")
+    for n in CONSENT_FIELDS:
+        f = fields.get(n)
+        if f is None:
+            rep.add("error", p, "auth/fields", "oauth_consent_fields", f'auth.consent needs auth field "{n}" (contract 0090 §1)')
+            continue
+        at = f"auth/fields/{index[n]}"
+        if f.get("required") is not False:
+            rep.add("error", p, at, "oauth_consent_fields", f'auth field "{n}" must be required: false: with a shared OAuth app the owner sets none of it (contract 0090 §1)')
+        if n != "client_id" and f.get("secret") is not True:
+            rep.add("error", p, at, "oauth_consent_fields", f'auth field "{n}" must be secret: true (contract 0090 §1)')
+    if cs.get("pkce") is False:
+        rep.add("warn", p, "auth/consent/pkce", "oauth_consent_no_pkce", "auth.consent.pkce is false: the code is not bound to this kernel; use it only for a vendor that refuses PKCE (contract 0090 §1)")
+
+
+def check_oauth_apps(rep, sysdoc, conns):
+    """Contract 0090 §3.2: system.rk oauth_apps client_secret is a ${VAR} reference, no value reads a platform
+    variable, and connectors: names connectors."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("oauth_apps"), dict):
+        return
+    p, apps = sysdoc[0], sysdoc[1]["oauth_apps"]
+    conns = conns or {}
+    for app in sorted(apps):
+        a = apps[app]
+        if not isinstance(a, dict):
+            continue
+        for key in ("client_id", "client_secret"):
+            ref = SECRET_REF.match(a[key]) if isinstance(a.get(key), str) else None
+            where = f"oauth_apps/{app}/{key}"
+            if ref and platform_env(ref.group(1)):
+                rep.add("error", p, where, "platform_env", f'oauth_apps.{app}.{key} reads ${{{ref.group(1)}}}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)')
+            elif key == "client_secret" and key in a and not ref:
+                rep.add("error", p, where, "secret_literal", f"oauth_apps.{app}.client_secret is secret: bind it to a ${{VAR}} reference, not a literal (contract 0090 §3.2)")
+        for i, x in enumerate(a.get("connectors") if isinstance(a.get("connectors"), list) else []):
+            if isinstance(x, str) and x not in conns:
+                rep.add("error", p, f"oauth_apps/{app}/connectors/{i}", "unknown_connector", f'"{x}" is not a connector{suggest(x, conns)}')
+
+
 def check_mail(rep, p, c):
     """Contract 0068 §1: a mail: action needs the connector's mail: block; mail.password is exactly {auth.<secret
-    field>}, and no other value in mail: names a secret field."""
+    field>}, and no other value in mail: names a secret field. With mail.auth xoauth2 or oauthbearer (contract 0091)
+    the connector is oauth2 with a secret access_token, mail.username is set and mail.password is absent."""
     block = c.get("mail") if isinstance(c.get("mail"), dict) else None
     for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
         if isinstance(a, dict) and isinstance(a.get("mail"), str) and block is None:
@@ -1131,9 +2061,25 @@ def check_mail(rep, p, c):
     fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
     secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
     pw = block.get("password")
-    m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
-    if "password" in block and not (m and m.group(1) in secret):
-        rep.add("error", p, "mail/password", "mail_password_not_secret", f'mail.password must be {{auth.<field>}} of a secret auth field, not "{pw}" (contract 0068)')
+    mech = block.get("auth")
+    if mech in ("xoauth2", "oauthbearer"):
+        # contract 0091 §1: the token is the connector's OAuth2 access_token, sent for mail.username
+        t = c["auth"].get("type") if isinstance(c.get("auth"), dict) else None
+        if t != "oauth2":
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs auth.type oauth2, not "{t}" (contract 0091)')
+        if "access_token" not in secret:
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs the auth field access_token, declared secret: the kernel sends and refreshes that token (contract 0091)')
+        u = block.get("username")
+        if not isinstance(u, str) or not u.strip():
+            rep.add("error", p, "mail/auth", "mail_oauth_invalid", f'mail.auth {mech} needs mail.username, the mailbox the token belongs to (contract 0091)')
+        if "password" in block:
+            rep.add("error", p, "mail/password", "mail_oauth_invalid", f"mail.password must be absent with mail.auth {mech}: the token is the connector's access_token (contract 0091)")
+    elif "password" not in block:
+        rep.add("error", p, "mail", "mail_password_not_secret", "mail.password is required with mail.auth password: {auth.<field>} of a secret auth field (contract 0068)")
+    else:
+        m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
+        if not (m and m.group(1) in secret):
+            rep.add("error", p, "mail/password", "mail_password_not_secret", f'mail.password must be {{auth.<field>}} of a secret auth field, not "{pw}" (contract 0068)')
 
     def walk(x, path):
         for k in sorted(x):
@@ -1145,6 +2091,590 @@ def check_mail(rep, p, c):
                 if used:
                     rep.add("error", p, "mail/" + "/".join(path + [k]), "secret_misplaced", f'mail.{".".join(path + [k])} names secret {", ".join(used)}: only mail.password may carry it (contract 0068)')
     walk(block, [])
+
+
+def check_request_bodies(rep, p, cn, c):
+    """Contract 0083 section 9: request.encoding sends a body (never on a GET), arrays and json_fields belong to form and
+    multipart, the body has the encoding's shape, a literal Content-Type agrees with the encoding, and a file input
+    goes only in a multipart body value or a whole raw body."""
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict) or not isinstance(a.get("request"), dict):
+            continue
+        req = a["request"]
+        name = a.get("name")
+
+        def at(x, i=i):
+            return f"actions/{i}/request/{x}"
+        enc = req.get("encoding") if isinstance(req.get("encoding"), str) else "json"
+        method = req.get("method").upper() if isinstance(req.get("method"), str) else ""
+        has_body = "body" in req
+        body = req.get("body")
+        if enc != "json" and method == "GET":
+            rep.add("error", p, at("encoding"), "request_encoding", f'action "{name}" sends no body on a GET: drop encoding: {enc} (contract 0083 §1)')
+        for k in ("arrays", "json_fields"):
+            if k in req and enc not in ("form", "multipart"):
+                rep.add("error", p, at(k), "request_encoding", f'action "{name}": {k} applies to form and multipart bodies, not {enc} (contract 0083 §2)')
+        is_map = isinstance(body, dict)
+        if has_body:
+            if enc in ("form", "multipart") and not is_map:
+                rep.add("error", p, at("body"), "request_encoding", f'action "{name}": a {enc} body is a map of fields (contract 0083 §2)')
+            elif enc in ("raw", "xml") and not isinstance(body, str):
+                rep.add("error", p, at("body"), "request_encoding", f'action "{name}": a {enc} body is text: a template, or {{input.<file input>}} for raw (contract 0083 §4, §5)')
+        if enc in ("form", "multipart") and is_map:
+            types = {f["name"]: f.get("type") for f in a.get("input") if isinstance(f, dict) and isinstance(f.get("name"), str)} if isinstance(a.get("input"), list) else {}
+            for f in req.get("json_fields") if isinstance(req.get("json_fields"), list) else []:
+                if not isinstance(f, str):
+                    continue
+                if f not in body:
+                    rep.add("error", p, at("json_fields"), "request_encoding", f'action "{name}": json_fields names "{f}", which is not a body key (contract 0083 §2)')
+                    continue
+                m = re.fullmatch(r"\{input\.([a-z_][a-z0-9_]*)\}", body[f]) if isinstance(body[f], str) else None
+                t = types.get(m.group(1)) if m else None
+                if isinstance(t, str) and t != "json":
+                    rep.add("error", p, at("json_fields"), "request_encoding", f'action "{name}": json_fields names "{f}", which sends input {m.group(1)} of type {t}: make it type json, or leave it out of json_fields (contract 0083 §2)')
+        headers = req.get("headers") if isinstance(req.get("headers"), dict) else {}
+        if method != "GET" and has_body:
+            for k in sorted(headers):
+                ct = headers[k]
+                if k.lower() != "content-type" or not isinstance(ct, str) or "{" in ct:
+                    continue
+                mt = ct.split(";", 1)[0].strip().lower()
+                bad = {"json": mt != "application/json" and not mt.endswith("+json"),
+                       "form": mt != "application/x-www-form-urlencoded",
+                       "multipart": mt != "multipart/form-data"}.get(enc, False)
+                if bad:
+                    # a company connector gets a warning for one release (contract 0083 section 9)
+                    rep.add("warn" if cn.startswith("x_") else "error", p, at("headers/" + k), "request_content_type", f'action "{name}" declares Content-Type {ct} but sends a {enc} body: set request.encoding, or drop the header (contract 0083 §6)')
+                break
+        files = [f["name"] for f in a.get("input") if isinstance(f, dict) and isinstance(f.get("name"), str) and f.get("type") == "file"] if isinstance(a.get("input"), list) else []
+        if not files:
+            continue
+
+        def uses(x, files=files):
+            return [n for n in files if any("{input." + n + "}" in s for s in _strings(x))]
+
+        def misplaced(path, where, used, name=name, at=at):
+            if used:
+                rep.add("error", p, at(path), "file_input_misplaced", f'action "{name}" uses file input {", ".join(used)} in {where}: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)')
+        misplaced("url", "the URL", uses(req.get("url")))
+        misplaced("query", "the query", uses(req.get("query")))
+        misplaced("headers", "the headers", uses(req.get("headers")))
+
+        def whole(x, files=files):
+            return isinstance(x, str) and any(x == "{input." + n + "}" for n in files)
+        if enc == "multipart" and is_map:
+            for k in sorted(body):
+                x = body[k]
+                ok = whole(x) or (isinstance(x, list) and len(x) > 0 and all(whole(e) for e in x))
+                if not ok:
+                    misplaced("body/" + k, "the body", uses(x))
+        elif not (enc == "raw" and whole(body)):
+            misplaced("body", "the body", uses(body))
+
+
+def graphql_operations(doc):
+    """The kinds of the top-level definitions of a GraphQL document (kernel meta.GraphQLOperations): query (named or a
+    bare selection set), mutation, subscription, fragment, and unknown for anything not read with certainty. Comments
+    end at LF or CR; strings are skipped. Fails closed."""
+    out, depth, start, i, n = set(), 0, True, 0, len(doc)
+
+    def is_word(ch):
+        return ch == "_" or "a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9"
+    while i < n:
+        c = doc[i]
+        if c == "#":
+            while i < n and doc[i] not in "\n\r":
+                i += 1
+        elif c in " \t\n\r,":
+            i += 1
+        elif doc.startswith('"""', i):
+            j = i + 3
+            while j < n and not doc.startswith('"""', j):
+                if doc.startswith('\\"""', j):
+                    j += 4
+                    continue
+                j += 1
+            if j >= n:
+                out.add("unknown")
+                return out
+            if depth == 0:
+                out.add("unknown")
+            i = j + 3
+        elif c == '"':
+            i += 1
+            while i < n and doc[i] != '"':
+                if doc[i] in "\n\r":
+                    break
+                if doc[i] == "\\":
+                    i += 1
+                i += 1
+            if i >= n or doc[i] != '"':
+                out.add("unknown")
+                return out
+            if depth == 0:
+                out.add("unknown")
+            i += 1
+        elif c in "{([":
+            if depth == 0 and start:
+                out.add("query" if c == "{" else "unknown")
+            start = False
+            depth += 1
+            i += 1
+        elif c in "})]":
+            depth -= 1
+            if depth < 0:
+                out.add("unknown")
+                return out
+            if depth == 0 and c == "}":
+                start = True
+            i += 1
+        elif is_word(c):
+            j = i
+            while j < n and is_word(doc[j]):
+                j += 1
+            if depth == 0 and start:
+                w = doc[i:j]
+                out.add(w if w in ("query", "mutation", "subscription", "fragment") else "unknown")
+                start = False
+            i = j
+        else:
+            if depth == 0 and start:
+                out.add("unknown")
+            i += 1
+    if depth != 0 or not out:
+        out.add("unknown")
+    return out
+
+
+EXACT_AUTH = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}")
+ANY_PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\}")
+GQL_PLACEHOLDER = re.compile(r"\{(input|auth|settings)\.[a-z_][a-z0-9_]*\}")
+XML_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*")
+NS_PREFIX = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+HOST_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}=?")
+HOST_KEY_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,2}( .*)?", re.S)
+
+
+def check_transports(rep, p, c):
+    """Contract 0093 §7: response:, request.soap, request.graphql and the sftp: block with its actions."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
+
+    def used(x):
+        return [n for n in secret if any("{auth." + n + "}" in t for t in _strings(x))]
+
+    def exact_secret(x):
+        m = EXACT_AUTH.fullmatch(x) if isinstance(x, str) else None
+        return bool(m and m.group(1) in secret)
+    block = c.get("sftp") if isinstance(c.get("sftp"), dict) else None
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict):
+            continue
+        name, base = pystr_opt(a.get("name")), f"actions/{i}"
+        is_sftp = isinstance(a.get("sftp"), str)
+        if is_sftp and block is None:
+            rep.add("error", p, base + "/sftp", "sftp_missing", f'action "{name}" is an sftp action but connector {pystr_opt(c.get("name"))} has no sftp: block (contract 0093 §6)')
+        req = a.get("request") if isinstance(a.get("request"), dict) else {}
+        soap = req.get("soap") if isinstance(req.get("soap"), dict) else None
+        gql = req.get("graphql") if isinstance(req.get("graphql"), dict) else None
+        if "response" in a:
+            r = a["response"]
+            fmt, lists = "", []
+            if isinstance(r, str):
+                fmt = r
+            elif isinstance(r, dict):
+                fmt = r.get("format") if isinstance(r.get("format"), str) else ""
+                lists = r.get("lists") if isinstance(r.get("lists"), list) else []
+            if isinstance(a.get("mail"), str) or is_sftp:
+                rep.add("error", p, base + "/response", "response_format", f'action "{name}" is not an HTTP action: response applies to request: actions (contract 0093 §1)')
+            elif soap is not None and fmt != "soap":
+                rep.add("error", p, base + "/response", "response_format", f'action "{name}" has request.soap: its response is soap, not "{fmt}" (contract 0093 §3)')
+            elif lists and fmt == "json":
+                rep.add("error", p, base + "/response/lists", "response_format", f'action "{name}": lists go with response xml or soap (contract 0093 §1)')
+            for j, entry in enumerate(lists):
+                if not (isinstance(entry, str) and XML_PATH.fullmatch(entry)):
+                    rep.add("error", p, f"{base}/response/lists/{j}", "response_format", f'action "{name}": lists entry "{pystr_opt(entry)}" is not a dotted path of element names (contract 0093 §2)')
+        method = req.get("method") if isinstance(req.get("method"), str) else ""
+        has_body_or_enc = "body" in req or "encoding" in req
+        if soap is not None:
+            at = base + "/request/soap"
+            if method.upper() != "POST":
+                rep.add("error", p, base + "/request/method", "soap_invalid", f'action "{name}" sends SOAP: its method must be POST (contract 0093 §3)')
+            if has_body_or_enc:
+                rep.add("error", p, at, "soap_invalid", f'action "{name}" has request.soap: leave out request.body and request.encoding (contract 0093 §3)')
+            nss = soap.get("namespaces") if isinstance(soap.get("namespaces"), dict) else {}
+            for k in sorted(nss):
+                val = nss[k] if isinstance(nss[k], str) else ""
+                if not NS_PREFIX.fullmatch(k) or k in ("soap", "wsse", "wsu") or k.lower().startswith("xml"):
+                    rep.add("error", p, f"{at}/namespaces/{k}", "soap_invalid", f'action "{name}": namespace prefix "{k}" is reserved or malformed (contract 0093 §3)')
+                elif ANY_PLACEHOLDER.search(val):
+                    rep.add("error", p, f"{at}/namespaces/{k}", "soap_invalid", f'action "{name}": namespace {k} is a literal URI, without placeholders (contract 0093 §3)')
+            act = soap.get("action")
+            if isinstance(act, str):
+                bad = '"' in act or any(not re.fullmatch(r"settings\.[a-z_][a-z0-9_]*", m) for m in ANY_PLACEHOLDER.findall(act))
+                if bad:
+                    rep.add("error", p, at + "/action", "soap_invalid", f'action "{name}": soap.action is a literal or {{settings.x}}, without a quote (contract 0093 §3)')
+            sec = soap.get("security") if isinstance(soap.get("security"), dict) else {}
+            if "password" in sec and not exact_secret(sec["password"]):
+                rep.add("error", p, at + "/security/password", "soap_invalid", f'action "{name}": soap.security.password must be {{auth.<field>}} of a secret auth field, not "{pystr_opt(sec["password"])}" (contract 0093 §3)')
+            for k in ("action", "namespaces", "header", "body"):
+                if used(soap.get(k)):
+                    rep.add("error", p, f"{at}/{k}", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(soap.get(k)))} in soap.{k}: only soap.security.password may carry it (contract 0093 §3)')
+            if used(sec.get("username")):
+                rep.add("error", p, at + "/security/username", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(sec.get("username")))} in soap.security.username: only soap.security.password may carry it (contract 0093 §3)')
+        if gql is not None:
+            at = base + "/request/graphql"
+            if method.upper() != "POST":
+                rep.add("error", p, base + "/request/method", "graphql_invalid", f'action "{name}" sends GraphQL: its method must be POST (contract 0093 §4)')
+            if has_body_or_enc:
+                rep.add("error", p, at, "graphql_invalid", f'action "{name}" has request.graphql: leave out request.body and request.encoding (contract 0093 §4)')
+            q = gql.get("query") if isinstance(gql.get("query"), str) else ""
+            if not q.strip():
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": graphql.query is empty (contract 0093 §4)')
+            elif GQL_PLACEHOLDER.search(q):
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": graphql.query is sent as written; pass {GQL_PLACEHOLDER.search(q).group(0)} in variables (contract 0093 §4)')
+            elif "subscription" in graphql_operations(q):
+                rep.add("error", p, at + "/query", "graphql_invalid", f'action "{name}": a subscription is not supported; poll a query instead (contract 0093 §4)')
+            for k in ("query", "variables"):
+                if used(gql.get(k)):
+                    rep.add("error", p, f"{at}/{k}", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(gql.get(k)))} in graphql.{k}: send it in a header (contract 0093 §4)')
+    if block is None:
+        return
+    has_pw, has_key, has_pass = "password" in block, "private_key" in block, "passphrase" in block
+    if not has_pw and not has_key:
+        rep.add("error", p, "sftp", "sftp_auth", "sftp needs password or private_key (contract 0093 §6)")
+    elif has_pw and has_key:
+        rep.add("error", p, "sftp", "sftp_auth", "sftp has both password and private_key: use one (contract 0093 §6)")
+    if has_pass and not has_key:
+        rep.add("error", p, "sftp/passphrase", "sftp_auth", "sftp.passphrase goes with private_key (contract 0093 §6)")
+    for k in ("password", "private_key", "passphrase"):
+        if k in block and not exact_secret(block[k]):
+            rep.add("error", p, "sftp/" + k, "sftp_auth", f'sftp.{k} must be {{auth.<field>}} of a secret auth field, not "{pystr_opt(block[k])}" (contract 0093 §6)')
+    if "host_key" not in block:
+        rep.add("error", p, "sftp", "sftp_host_key", "sftp.host_key is required: pin the server's key, there is no trust on first use (contract 0093 §6)")
+    elif isinstance(block["host_key"], str) and not ANY_PLACEHOLDER.search(block["host_key"]):
+        for e in re.split(r"[,\n\r]", block["host_key"]):
+            e = e.strip()
+            if e and not HOST_FINGERPRINT.fullmatch(e) and not HOST_KEY_LINE.fullmatch(e):
+                rep.add("error", p, "sftp/host_key", "sftp_host_key", f'sftp.host_key entry "{e}" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)')
+    if isinstance(block.get("root"), str) and ".." in block["root"].replace("\\", "/").split("/"):
+        rep.add("error", p, "sftp/root", "sftp_root", f'sftp.root "{block["root"]}" may not hold .. (contract 0093 §6)')
+    for k in sorted(block):
+        if k in ("password", "private_key", "passphrase"):
+            continue
+        if used(block[k]):
+            rep.add("error", p, "sftp/" + k, "secret_misplaced", f'sftp.{k} names secret {", ".join(used(block[k]))}: only sftp.password, private_key and passphrase may carry it (contract 0093 §6)')
+
+
+SQL_MAX_LEN = 16384
+SQL_DENIED_WORDS = set("""INSERT UPDATE DELETE MERGE TRUNCATE CREATE DROP ALTER RENAME GRANT REVOKE COPY CALL
+    DO EXEC EXECUTE PREPARE DEALLOCATE LOCK UNLOCK SET RESET VACUUM REINDEX CLUSTER REFRESH LOAD HANDLER INTO OUTFILE
+    DUMPFILE LISTEN NOTIFY UNLISTEN SHARE COMMIT ROLLBACK SAVEPOINT KILL SHUTDOWN""".split())
+SQL_DENIED_FUNCS = set("""SLEEP BENCHMARK SET_CONFIG NEXTVAL SETVAL LOAD_FILE TS_STAT GET_LOCK RELEASE_LOCK
+    RELEASE_ALL_LOCKS MASTER_POS_WAIT SOURCE_POS_WAIT WAIT_FOR_EXECUTED_GTID_SET WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS
+    SYS_EXEC SYS_EVAL""".split())
+SQL_DENIED_PREFIXES = ("PG_", "DBLINK", "LO_", "QUERY_TO_XML", "CURSOR_TO_XML", "TABLE_TO_XML", "SCHEMA_TO_XML",
+                       "DATABASE_TO_XML", "TXID_")
+SQL_NUMBER = re.compile(r"(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\.[0-9_]*)?([eE][0-9_]*)?)")
+
+
+def _sql_denied_func(u):
+    return u in SQL_DENIED_FUNCS or u.startswith(SQL_DENIED_PREFIXES)
+
+
+def _sql_call_follows(s, j):
+    while j < len(s) and s[j] in " \t\n\r\f\v":
+        j += 1
+    return j < len(s) and s[j] == "("
+
+
+def _sql_word_start(c):
+    return c == "_" or ("a" <= c <= "z") or ("A" <= c <= "Z") or ord(c) >= 0x80
+
+
+def _sql_word_char(c):
+    return _sql_word_start(c) or ("0" <= c <= "9")
+
+
+def check_db_query(sql):
+    """Twin of kernel internal/sqlcheck.Check (contract 0094 §1.2): (reason, None) for a refused statement, else
+    (None, [parameter names in order of first appearance]). Works on UTF-8 bytes as the kernel does."""
+    b = sql.encode("utf-8")
+    if len(b) > SQL_MAX_LEN:
+        return f"it is longer than {SQL_MAX_LEN} bytes", None
+    s = b.decode("latin-1")  # one character per byte, so indexes match the kernel's
+    n = len(s)
+    state = {"tokens": 0, "first": ""}
+    params, saw_select, prev_word = [], False, ""
+
+    def start(word):
+        state["tokens"] += 1
+        if state["tokens"] > 1:
+            return None
+        state["first"] = word.upper()
+        if state["first"] not in ("SELECT", "WITH"):
+            return "it must start with SELECT or WITH"
+        return None
+
+    i = 0
+    while i < n:
+        c = s[i]
+        nx = s[i + 1] if i + 1 < n else ""
+        if c in " \t\n\r\f\v":
+            i += 1
+            continue
+        elif c == "'":
+            j = i + 1
+            while True:
+                if j >= n:
+                    return "an unterminated string or quoted name", None
+                if s[j] == "\\":
+                    return "a backslash in a string is read differently by MySQL and Postgres", None
+                if s[j] == "'":
+                    if j + 1 < n and s[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            i = j + 1
+        elif c in "\"`":
+            j = i + 1
+            while True:
+                if j >= n:
+                    return "an unterminated string or quoted name", None
+                if s[j] == "\\":
+                    return "a backslash in a string is read differently by MySQL and Postgres", None
+                if s[j] == c:
+                    if j + 1 < n and s[j + 1] == c:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            if _sql_call_follows(s, j + 1):
+                return "a quoted name before ( calls a function: write the function's name unquoted", None
+            i = j + 1
+        elif (c == "-" and nx == "-") or (c == "/" and nx == "*") or c == "#":
+            return "comments are not allowed", None
+        elif c == ";":
+            return "a ; ends the statement: one statement only", None
+        elif c == "$":
+            return "$ is not allowed (dollar quotes, $1 parameters): use :name parameters", None
+        elif c == "?":
+            return "? is not allowed (a MySQL parameter marker): use :name parameters", None
+        elif c in "{}":
+            return "{ or } is not allowed: the statement is fixed, use :name parameters", None
+        elif c == "\\":
+            return "a backslash is not allowed", None
+        elif c == ":":
+            if nx == ":":
+                e = start("")
+                if e:
+                    return e, None
+                i += 2
+                continue
+            if nx and _sql_word_start(nx) and ord(nx) < 0x80:
+                if i > 0 and (_sql_word_char(s[i - 1]) or s[i - 1] in "\"`'"):
+                    return "a :name parameter must not touch the word before it (b:c): put a space before it", None
+                j = i + 1
+                while j < n and _sql_word_char(s[j]) and ord(s[j]) < 0x80:
+                    j += 1
+                e = start("")
+                if e:
+                    return e, None
+                params.append(s[i + 1:j])
+                i = j
+                continue
+            e = start("")
+            if e:
+                return e, None
+            i += 1
+        elif _sql_word_start(c):
+            j = i
+            while j < n and _sql_word_char(s[j]):
+                j += 1
+            w = s[i:j]
+            e = start(w)
+            if e:
+                return e, None
+            u = w.upper() if w.isascii() else "".join(ch.upper() if ch.isascii() else ch for ch in w)
+            if u in SQL_DENIED_WORDS:
+                return f"the word {u} is not allowed (writes, locks, INTO and session changes): quote a column with that name", None
+            if _sql_call_follows(s, j) and _sql_denied_func(u):
+                return f"the function {u} is not allowed", None
+            if prev_word == "NEXT" and u == "VALUE":
+                return "NEXT VALUE FOR (a sequence) is not allowed", None
+            if u == "SELECT":
+                saw_select = True
+            prev_word = u
+            i = j
+            continue
+        elif "0" <= c <= "9":
+            j = i
+            while j < n and (_sql_word_char(s[j]) or s[j] == "."):
+                j += 1
+            e = start("")
+            if e:
+                return e, None
+            if not SQL_NUMBER.fullmatch(s[i:j]):
+                return "a number glued to a word (1INTO): put a space between them", None
+            i = j
+        else:
+            e = start("")
+            if e:
+                return e, None
+            i += 1
+        prev_word = ""
+    if state["tokens"] == 0:
+        return "it is empty", None
+    if state["first"] == "WITH" and not saw_select:
+        return "a WITH must end in a SELECT", None
+    names = []
+    for x in params:
+        if x not in names:
+            names.append(x)
+    return None, names
+
+
+MAX_MQTT_FILTERS = 10
+TOPIC_HOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\}")
+
+
+def db_timeout_ok(t):
+    m = re.fullmatch(r"([0-9]+)(s|m)", t) if isinstance(t, str) else None
+    if not m:
+        return False
+    n = int(m.group(1)) * (60 if m.group(2) == "m" else 1)
+    return 1 <= n <= 60
+
+
+def topic_problem(topic, publish):
+    """Twin of kernel meta.TopicProblem (contract 0094 §2.2, §2.3)."""
+    if not isinstance(topic, str) or not topic.strip():
+        return "it is empty"
+    if topic.startswith("$"):
+        return "a topic starting with $ is the broker's own"
+    bare = TOPIC_HOLDER.sub(lambda m: "x" * len(m.group(0)), topic)
+    for m in TOPIC_HOLDER.finditer(topic):
+        head, dot, _ = m.group(1).partition(".")
+        if not dot or (publish and head not in ("input", "settings")) or (not publish and head != "settings"):
+            if publish:
+                return "{" + m.group(1) + "} is not allowed: a topic takes {input.x} and {settings.x}"
+            return "{" + m.group(1) + "} is not allowed: a filter takes {settings.x}"
+    if "{" in bare or "}" in bare:
+        return "a { or } that is not a placeholder"
+    levels = bare.split("/")
+    for i, l in enumerate(levels):
+        if l == "":
+            return "an empty level"
+        if publish and ("+" in l or "#" in l):
+            return "wildcards (+, #) are for subscriptions"
+        if "+" in l and l != "+":
+            return "+ must be a whole level"
+        if "#" in l and (l != "#" or i != len(levels) - 1):
+            return "# must be the last level"
+    return ""
+
+
+def private_network(c):
+    """Twin of kernel meta.PrivateNetwork (contract 0094 §3)."""
+    return any(isinstance(c.get(k), dict) and c[k].get("network") == "private" for k in ("db", "mqtt"))
+
+
+def check_db_bus(rep, p, cn, c):
+    """Contract 0094 §1, §2, §4: database reads (db:) and MQTT (mqtt:)."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = [f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)]
+
+    def used(x):
+        return [n for n in secret if any("{auth." + n + "}" in t for t in _strings(x))]
+
+    db = c.get("db") if isinstance(c.get("db"), dict) else None
+    mq = c.get("mqtt") if isinstance(c.get("mqtt"), dict) else None
+
+    def block(kind, b):
+        if "password" in b:
+            pw = b["password"]
+            m = re.fullmatch(r"\{auth\.([a-z_][a-z0-9_]*)\}", pw) if isinstance(pw, str) else None
+            if not (m and m.group(1) in secret):
+                rep.add("error", p, f"{kind}/password", f"{kind}_password_not_secret", f'{kind}.password must be {{auth.<field>}} of a secret auth field, not "{pystr(pw)}" (contract 0094)')
+        for k in sorted(b):
+            if k == "password":
+                continue
+            u = used(b[k])
+            if u:
+                rep.add("error", p, f"{kind}/{k}", "secret_misplaced", f'{kind}.{k} names secret {", ".join(u)}: only {kind}.password may carry it (contract 0094)')
+        ca = b.get("ca") if isinstance(b.get("ca"), str) else ""
+        if b.get("tls") == "verify-ca" and not ca.strip():
+            rep.add("error", p, f"{kind}/tls", f"{kind}_tls", f"{kind}.tls verify-ca checks the chain only, so it needs ca: the CA to trust (contract 0094)")
+        if b.get("network") == "private" and not cn.startswith("x_"):
+            rep.add("error", p, f"{kind}/network", "private_network_catalogue", f'connector "{cn}" is a catalogue connector: only a company connector (x_) may reach a private network (contract 0094 §3)')
+
+    if db is not None:
+        block("db", db)
+    if mq is not None:
+        block("mqtt", mq)
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict):
+            continue
+        name = pystr(a.get("name"))
+        d = a.get("db")
+        if isinstance(d, dict):
+            if db is None:
+                rep.add("error", p, f"actions/{i}/db", "db_missing", f'action "{name}" reads a database but connector {pystr(c.get("name"))} has no db: block (contract 0094)')
+            q = d.get("query")
+            if isinstance(q, str):
+                reason, names = check_db_query(q)
+                if reason:
+                    rep.add("error", p, f"actions/{i}/db/query", "db_query", f'the statement of action "{name}" is not allowed: {reason} (contract 0094 §1.2)')
+                else:
+                    inputs = {f.get("name") for f in (a.get("input") if isinstance(a.get("input"), list) else []) if isinstance(f, dict) and isinstance(f.get("name"), str)}
+                    for x in names:
+                        if x not in inputs:
+                            rep.add("error", p, f"actions/{i}/db/query", "db_param", f'parameter :{x} of action "{name}" is not one of its inputs (contract 0094 §1.1)')
+            if "timeout" in d and not db_timeout_ok(d["timeout"]):
+                rep.add("error", p, f"actions/{i}/db/timeout", "db_limits", f'timeout "{pystr(d["timeout"])}" of action "{name}" must be 1s to 60s (contract 0094 §1)')
+        m = a.get("mqtt")
+        is_mq = isinstance(m, dict)
+        if is_mq:
+            if mq is None:
+                rep.add("error", p, f"actions/{i}/mqtt", "mqtt_missing", f'action "{name}" publishes over MQTT but connector {pystr(c.get("name"))} has no mqtt: block (contract 0094)')
+            t = m.get("publish")
+            if isinstance(t, str):
+                prob = topic_problem(t, True)
+                if prob:
+                    rep.add("error", p, f"actions/{i}/mqtt/publish", "mqtt_topic", f'topic of action "{name}": {prob} (contract 0094 §2.2)')
+                u = used(t)
+                if u:
+                    rep.add("error", p, f"actions/{i}/mqtt/publish", "secret_misplaced", f'action "{name}" puts secret {", ".join(u)} in a topic (contract 0094)')
+        if "payload" in a:
+            if not is_mq:
+                rep.add("error", p, f"actions/{i}/payload", "mqtt_payload", f'action "{name}" has a payload but is not an MQTT publish (contract 0094 §2.2)')
+            u = used(a["payload"])
+            if u:
+                rep.add("error", p, f"actions/{i}/payload", "secret_misplaced", f'action "{name}" puts secret {", ".join(u)} in a payload (contract 0094)')
+    filters = 0
+    for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
+        if not isinstance(t, dict) or t.get("via") != "mqtt":
+            continue
+        name = pystr(t.get("name"))
+        if mq is None:
+            rep.add("error", p, f"triggers/{i}/via", "mqtt_missing", f'trigger "{name}" subscribes over MQTT but connector {pystr(c.get("name"))} has no mqtt: block (contract 0094)')
+        filters += 1
+        topic = t.get("topic") if isinstance(t.get("topic"), str) else ""
+        prob = topic_problem(topic, False)
+        if filters > MAX_MQTT_FILTERS:
+            prob = f"more than {MAX_MQTT_FILTERS} MQTT triggers in one connector"
+        if prob:
+            rep.add("error", p, f"triggers/{i}/topic", "mqtt_topic", f'topic of trigger "{name}": {prob} (contract 0094 §2.3)')
+        u = used(t.get("topic"))
+        if u:
+            rep.add("error", p, f"triggers/{i}/topic", "secret_misplaced", f'trigger "{name}" puts secret {", ".join(u)} in a topic (contract 0094)')
 
 
 def check_poll_triggers(rep, p, c):
@@ -1163,6 +2693,33 @@ def check_poll_triggers(rep, p, c):
         if isinstance(each, dict) and isinstance(each.get("action"), str) and each["action"] not in actions:
             rep.add("error", p, f"triggers/{i}/each/action", "unknown_action", f'connector {c.get("name")} has no action "{each["action"]}"{suggest(each["action"], names)}')
     check_confirm_triggers(rep, p, c)
+    check_webhook_verify(rep, p, c)
+    check_body_triggers(rep, p, c)
+
+
+def check_body_triggers(rep, p, c):
+    """Contract 0095 §6: body: is read on a webhook only, and body: edi has no JSON fields for a body-carried signature."""
+    for i, t in enumerate(c.get("triggers") or []):
+        if not isinstance(t, dict) or "body" not in t:
+            continue
+        where = f"triggers/{i}/body"
+        if t.get("via") != "webhook":
+            rep.add("error", p, where, "trigger_body", "body: is for a webhook trigger: a poll reads its action's answer (contract 0095)")
+            continue
+        if t["body"] == "edi":
+            v = t.get("verify") if isinstance(t.get("verify"), dict) else {}
+            sig = v.get("signature") if isinstance(v.get("signature"), dict) else {}
+            if "field" in sig:
+                rep.add("error", p, where, "trigger_body", "body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)")
+
+
+def check_edi_model_call(rep, p, where, x):
+    """Contract 0095 §4: an EDI helper in a model expression is refused (devices compute model expressions offline)."""
+    if not isinstance(x, str):
+        return
+    m = re.search(r"\b(edi_[a-z]+)\s*\(", x)
+    if m and m.group(1) in FUNCTIONS:
+        rep.add("error", p, where, "flow_only_function", f"`{m.group(1)}()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)")
 
 
 def check_confirm_triggers(rep, p, c):
@@ -1195,6 +2752,201 @@ def check_confirm_triggers(rep, p, c):
         for k in inp:
             if not isinstance(inp[k], str):
                 rep.add("error", p, f"{where}/input/{k}", "confirm_invalid", "confirm input values are CEL text over the body (contract 0002)")
+
+
+HOOK_KNOWN = re.compile(r"\{(body\.[^{}]+|header\.[A-Za-z0-9_-]+|request\.(method|url|target|body_sha256_hex)|form\.sorted|auth\.[A-Za-z0-9_]+|timestamp|signature)\}")
+HOOK_BODY_WORD = re.compile(r"(^|[^A-Za-z0-9_.])body([^A-Za-z0-9_]|$)")
+HOOK_RESP_KNOWN = re.compile(r"\{(query|header|body)\.[^{}]+\}")
+
+
+def _hook_duration(s):
+    """Go's time.ParseDuration for the schema's shape [0-9]+(s|m|h), in seconds (None when it does not parse)."""
+    m = re.fullmatch(r"([0-9]+)(s|m|h)", s)
+    if not m:
+        return None
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+HOOK_OTHER_INDEX = re.compile(r"\.([1-9][0-9]*|0[0-9]+)(\.|\})")
+HOOK_RESP_HEADER = re.compile(r"[Xx]-[A-Za-z0-9-]+")
+
+
+def hook_resp_header(name):
+    """connectors.RespondHeaderAllowed: a custom X- header that does not change how a browser treats the answer."""
+    if not HOOK_RESP_HEADER.fullmatch(name):
+        return False
+    n = name.lower()
+    if n in ("x-frame-options", "x-xss-protection", "x-content-type-options", "x-permitted-cross-domain-policies", "x-dns-prefetch-control", "x-download-options", "x-real-ip"):
+        return False
+    return not n.startswith("x-forwarded-")
+
+
+def hook_has(tpl, ph):
+    for x in re.findall(r"\{[^{}]+\}", tpl):
+        if x == ph or (ph.startswith("{header.") and x.lower() == ph.lower()):
+            return True
+    return False
+
+
+def hook_covered(sg, ph):
+    """connectors.Covered: whether a placeholder's value is signed by the signature (contract 0086 §4)."""
+    if ph == "{signature}":
+        return True
+    msg = sg.get("message") if isinstance(sg.get("message"), str) else ""
+    lines = [x for x in sg.get("lines") if isinstance(x, str)] if isinstance(sg.get("lines"), list) else []
+    if ph == "{timestamp}":
+        if hook_has(msg, "{timestamp}"):
+            return True
+        src = (sg.get("timestamp") if isinstance(sg.get("timestamp"), str) else "").strip()
+        return bool(src) and src != "{timestamp}" and hook_covered(sg, src)
+    body = ph.startswith("{body.")
+    if "concat" in sg:
+        return False
+    if msg:
+        return hook_has(msg, ph) or (body and hook_has(msg, "{body.raw}"))
+    if lines:
+        return any(hook_has(x, ph) or (body and hook_has(x, "{request.digest}")) for x in lines)
+    return body
+
+
+def check_webhook_signature(rep, p, where, sg, kind):
+    if "concat" not in sg and sg.get("alg") == "md5":
+        rep.add("error", p, f"{where}/alg", "verify_body_signature", "alg md5 is only a body-field plain hash (concat), never an HMAC (contract 0086 §8)")
+    if isinstance(sg.get("message"), str) and hook_has(sg["message"], "{request.url}"):
+        rep.add("warn", p, f"{where}/message", "verify_request_url", "{request.url} signs the site's public address: set system.rk auth.issuer to the https origin the vendor calls, else the request's Host header is used (contract 0086 §3)")
+    if "message" in sg and "lines" in sg:
+        rep.add("error", p, f"{where}/message", "verify_message", "message and lines do not go together (contract 0086 §3)")
+    if "message" in sg and "concat" in sg:
+        rep.add("error", p, f"{where}/message", "verify_message", "message does not go with concat: a body-field plain hash keeps the rules of contract 0002 (contract 0086 §3)")
+    for k in ("message", "timestamp", "replay"):
+        s = sg.get(k) if isinstance(sg.get(k), str) else ""
+        for ph in re.findall(r"\{[^{}]*\}", s):
+            if not HOOK_KNOWN.fullmatch(ph):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f'unknown placeholder "{ph}" in {k} (contract 0086 §3)')
+            elif ph == "{form.sorted}" and kind != "form":
+                rep.add("error", p, f"{where}/{k}", "verify_message", "{form.sorted} needs body: form (contract 0086 §3)")
+            elif ph.startswith("{body.") and ph != "{body.raw}" and kind in ("text", "none", "edi"):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} reads a field: body: {kind} has none (contract 0086 §3)")
+            elif ph == "{signature}" and k != "replay":
+                rep.add("error", p, f"{where}/{k}", "verify_message", "{signature} is for replay only (contract 0086 §4)")
+            elif ph.startswith("{body.") and HOOK_OTHER_INDEX.search(ph):
+                rep.add("error", p, f"{where}/{k}", "verify_message", f"{ph} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)")
+    f = sg.get("field") if isinstance(sg.get("field"), str) else ""
+    if HOOK_OTHER_INDEX.search("{body." + f + "}"):
+        rep.add("error", p, f"{where}/field", "verify_message", f"{{body.{f}}} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)")
+    parse_ts = False
+    if "parse" in sg:
+        pm = sg["parse"] if isinstance(sg["parse"], dict) else {}
+        roles = pm.get("keys") if isinstance(pm.get("keys"), dict) else {}
+        has_sig = False
+        for n in sorted(roles):
+            r = roles[n]
+            if r == "signature":
+                has_sig = True
+            elif r == "timestamp":
+                parse_ts = True
+            else:
+                rep.add("error", p, f"{where}/parse/keys/{n}", "verify_parse", f'parse role "{pystr(r)}" of "{n}" is not signature or timestamp (contract 0086 §3)')
+        if not has_sig:
+            rep.add("error", p, f"{where}/parse", "verify_parse", "parse needs keys with a signature role (contract 0086 §3)")
+        for k in ("separator", "pair"):
+            if pm.get(k) == "":
+                rep.add("error", p, f"{where}/parse/{k}", "verify_parse", "parse separator and pair are not empty (contract 0086 §3)")
+        if "prefix" in sg or "field" in sg:
+            rep.add("error", p, f"{where}/parse", "verify_parse", "parse does not go with prefix or field (contract 0086 §3)")
+    ts = sg.get("timestamp") if isinstance(sg.get("timestamp"), str) else ""
+    if ts and not re.fullmatch(r"\{[^{}]+\}", ts.strip()):
+        rep.add("error", p, f"{where}/timestamp", "verify_timestamp", "timestamp is exactly one placeholder ({header.X} or {body.<path>}) (contract 0086 §4)")
+    if ts and parse_ts:
+        rep.add("error", p, f"{where}/timestamp", "verify_timestamp", "the timestamp comes from timestamp: or a parse timestamp role, not both (contract 0086 §4)")
+    if "max_age" in sg:
+        ma = sg["max_age"] if isinstance(sg["max_age"], str) else ""
+        d = _hook_duration(ma)
+        if d is not None and (d < 1 or d > 24 * 3600):
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", f'max_age "{pystr(sg["max_age"])}" is a duration from 1s to 24h (contract 0086 §4)')
+        if not ts and not parse_ts:
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", "max_age needs a timestamp (timestamp: or a parse timestamp role) (contract 0086 §4)")
+        elif not hook_covered(sg, "{timestamp}"):
+            rep.add("error", p, f"{where}/max_age", "verify_timestamp", "max_age needs a signed timestamp: the message must name {timestamp} or the timestamp's placeholder (contract 0086 §4)")
+    if "replay" in sg and "max_age" not in sg:
+        rep.add("error", p, f"{where}/replay", "verify_timestamp", "replay needs max_age: seen values are kept for a bounded time (contract 0086 §4)")
+    rs = sg.get("replay") if isinstance(sg.get("replay"), str) else ""
+    for ph in re.findall(r"\{[^{}]*\}", rs):
+        if HOOK_KNOWN.fullmatch(ph) and not hook_covered(sg, ph):
+            rep.add("error", p, f"{where}/replay", "verify_timestamp", f'replay placeholder "{ph}" is not signed: use {{signature}} or a value the message signs (contract 0086 §4)')
+
+
+def check_webhook_handshake(rep, p, where, t, hs, vf):
+    if t.get("via") != "webhook":
+        rep.add("error", p, where, "verify_handshake", "handshake: is for a webhook trigger (contract 0086 §6)")
+    signed = hs.get("signed") is True
+    m = hs.get("method") if isinstance(hs.get("method"), str) else ""
+    if signed and m.upper() != "POST":
+        rep.add("error", p, f"{where}/signed", "verify_handshake", "a signed handshake is a POST (contract 0086 §6)")
+    w = hs.get("when") if isinstance(hs.get("when"), str) else ""
+    if not signed and HOOK_BODY_WORD.search(w):
+        rep.add("error", p, f"{where}/when", "verify_handshake", "when reads body only with signed: true (contract 0086 §6)")
+    resp = hs.get("respond") if isinstance(hs.get("respond"), dict) else {}
+    tpls = [resp["body"]] if isinstance(resp.get("body"), str) else []
+    hdrs = resp.get("headers") if isinstance(resp.get("headers"), dict) else {}
+    for k in sorted(hdrs):
+        if not hook_resp_header(k):
+            rep.add("error", p, f"{where}/respond/headers/{k}", "verify_handshake", f'respond header "{k}" is not allowed: a handshake sets custom X- headers only (contract 0086 §6)')
+        if isinstance(hdrs[k], str):
+            tpls.append(hdrs[k])
+    for s in tpls:
+        for ph in re.findall(r"\{[^{}]*\}", s):
+            if ph.startswith("{auth."):
+                rep.add("error", p, f"{where}/respond", "verify_handshake", "a handshake never answers a secret: respond takes no {auth.*} (contract 0086 §6)")
+            elif not HOOK_RESP_KNOWN.fullmatch(ph):
+                rep.add("error", p, f"{where}/respond", "verify_handshake", f'unknown placeholder "{ph}" in respond (contract 0086 §6)')
+            elif ph.startswith("{body.") and not signed:
+                rep.add("error", p, f"{where}/respond", "verify_handshake", "respond reads {body.*} only with signed: true (contract 0086 §6)")
+    if "challenge" in vf:
+        rep.add("error", p, where, "verify_handshake", "a trigger has handshake or verify.challenge, not both (contract 0086 §6)")
+
+
+def check_webhook_verify(rep, p, c):
+    """Contract 0086 §9: webhook bodies, signed messages, freshness, replay, body values and handshakes (webhookVerify
+    in validate_webhooks.go, same codes and messages)."""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    secret = {f.get("name") for f in fields or [] if isinstance(f, dict) and f.get("secret") is True and isinstance(f.get("name"), str)}
+    known = {f.get("name") for f in fields or [] if isinstance(f, dict) and isinstance(f.get("name"), str)}
+    for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
+        if not isinstance(t, dict):
+            continue
+        where = f"triggers/{i}"
+        kind = t.get("body") if isinstance(t.get("body"), str) and t.get("body") else "json"
+        vf = t.get("verify") if isinstance(t.get("verify"), dict) else {}
+        if isinstance(vf.get("signature"), dict):
+            check_webhook_signature(rep, p, f"{where}/verify/signature", vf["signature"], kind)
+        if "verify" in t:
+            hd = vf.get("header") if isinstance(vf.get("header"), str) else ""
+            fd = vf.get("field") if isinstance(vf.get("field"), str) else ""
+            eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
+            if hd and not eq:
+                rep.add("error", p, f"{where}/verify/header", "verify_field", "verify.header needs equals, the secret auth field it must equal (contract 0086 §7)")
+            if eq and not hd and not fd:
+                rep.add("error", p, f"{where}/verify/equals", "verify_field", "verify.equals needs header or field (contract 0086 §7)")
+            if hd and eq and eq.removeprefix("auth.") not in known:
+                rep.add("error", p, f"{where}/verify/equals", "verify_field", f'verify.equals "{eq}" is not an auth field of this connector (contract 0086 §7)')
+            sg = vf.get("signature")
+            if isinstance(sg, dict) and not (isinstance(sg.get("header"), str) and sg["header"]) and not (isinstance(sg.get("field"), str) and sg["field"]):
+                rep.add("error", p, f"{where}/verify/signature", "verify_none", "verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)")
+            # a signature that is not a map is no check either, whatever else the block declares (contract 0002,
+            # refinement of 28 Nov 2026: the runtime refuses it)
+            if ("signature" in vf and not isinstance(vf["signature"], dict)) or (not isinstance(vf.get("signature"), dict) and (not eq or (not hd and not fd))):
+                rep.add("error", p, f"{where}/verify", "verify_none", "verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)")
+        if "field" in vf:
+            eq = vf.get("equals") if isinstance(vf.get("equals"), str) else ""
+            if not eq:
+                rep.add("error", p, f"{where}/verify/field", "verify_field", "verify.field needs equals, the secret auth field it must equal (contract 0086 §7)")
+            elif eq.removeprefix("auth.") not in secret:
+                rep.add("error", p, f"{where}/verify/equals", "sign_key_not_secret", f'verify.equals "{eq}" must name a secret auth field (contract 0086)')
+            if "header" in vf:
+                rep.add("error", p, f"{where}/verify/field", "verify_field", "verify.field and verify.header do not go together (contract 0086 §7)")
+        if isinstance(t.get("handshake"), dict):
+            check_webhook_handshake(rep, p, f"{where}/handshake", t, t["handshake"], vf)
 
 
 def check_connector_auth(rep, sysdoc, conns):
@@ -1242,6 +2994,18 @@ def check_auth_upstream(rep, sysdoc):
                 rep.add("error", p, f"auth/upstream/{i}/{key}", "platform_env", f'auth.upstream {key} reads ${{{ref.group(1)}}}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)')
 
 
+def check_two_factor_roles(rep, sysdoc, apps):
+    """Contract 0100 §1: every role in auth.two_factor_roles is a role of a module or app."""
+    if not sysdoc or not isinstance(sysdoc[1], dict):
+        return
+    p, auth = sysdoc[0], sysdoc[1].get("auth")
+    rs = auth.get("two_factor_roles") if isinstance(auth, dict) else None
+    roles = all_role_names(apps)
+    for i, r in enumerate(rs if isinstance(rs, list) else []):
+        if isinstance(r, str) and r not in roles:
+            rep.add("error", p, f"auth/two_factor_roles/{i}", "unknown_role", f'role "{r}" is not a role of any module or app{suggest(r, roles)}')
+
+
 def check_notify_email(rep, sysdoc):
     """notify.email: the password is a ${VAR} reference, and no setting reads a platform variable (contract 0017 §2)."""
     if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("notify"), dict):
@@ -1255,6 +3019,16 @@ def check_notify_email(rep, sysdoc):
             rep.add("error", p, f"notify/email/{key}", "platform_env", f'notify.email.{key} reads ${{{ref.group(1)}}}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)')
         elif key == "password" and key in em and not ref:
             rep.add("error", p, "notify/email/password", "secret_literal", 'notify.email.password is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)')
+
+
+def check_files_unread_keys(rep, sysdoc):
+    """Contract 0097 §1: system.rk files.bucket, endpoint, access_key and secret_key are never read."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("files"), dict):
+        return
+    p, f = sysdoc[0], sysdoc[1]["files"]
+    for key in ("bucket", "endpoint", "access_key", "secret_key"):
+        if f.get(key) not in (None, ""):
+            rep.add("warning", p, f"files/{key}", "files_key_unread", f"files.{key} is not read: S3 storage is the operator's setting (RANGKA_FILES_DRIVER=s3 and RANGKA_S3_*); remove it (contract 0097 §1)")
 
 
 NOMINATIM_PUBLIC = "nominatim.openstreetmap.org"
@@ -1282,13 +3056,105 @@ def check_maps(rep, sysdoc):
             rep.add("error", p, "maps/geocoder/rate_per_second", "maps_rate_limit", f"maps.geocoder.rate_per_second is {rate}: public Nominatim allows at most 1 request per second; lower it, or point maps.geocoder.url at your own Nominatim (contract 0072 §3)")
 
 
+# ---------- outbound webhooks (contract 0092 §12); mirrors kernel/internal/meta/validate_webhooks.go
+WEBHOOK_OPS = {"created", "updated", "submitted", "cancelled", "deleted"}
+WEBHOOK_FILTER_MAX = 1000
+WEBHOOK_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+WEBHOOK_QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+WEBHOOK_CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+
+def webhook_url_problem(u):
+    if not u.startswith("https://"):
+        return "must start with https://"
+    if any(c <= " " or c == "\x7f" for c in u):
+        return "must not contain spaces or control characters"
+    if "${" in u:
+        return "must not hold ${VAR}: every member can read it, and the body is signed instead"
+    if "#" in u:
+        return "must not have a fragment (#...)"
+    auth = re.split(r"[/?]", u[len("https://"):], maxsplit=1)[0]
+    if "@" in auth:
+        return "must not carry user info (user:password@)"
+    if auth.startswith("["):
+        return "must name a DNS host, not an IP address"
+    host = auth.split(":", 1)[0].lower()
+    if host == "":
+        return "has no host"
+    if re.fullmatch(r"[0-9.]+", host):
+        return "must name a DNS host, not an IP address"
+    if host == "localhost" or host.endswith(".localhost"):
+        return "must not point at localhost"
+    return ""
+
+
+def webhook_event_problem(ev, models):
+    bad = f'event "{ev}" is not <model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>'
+    if ev.startswith("custom:"):
+        return "" if WEBHOOK_NAME.fullmatch(ev[len("custom:"):]) else bad
+    i = ev.rfind(".")
+    if i <= 0:
+        return bad
+    model, op = ev[:i], ev[i + 1:]
+    if op != "*" and op not in WEBHOOK_OPS:
+        return bad
+    if model not in models:
+        return f'event "{ev}": "{model}" is not a model{suggest(model, sorted(models))}'
+    return ""
+
+
+def webhook_filter_problem(f):
+    if len(f) > WEBHOOK_FILTER_MAX:
+        return "filter is longer than 1,000 characters (contract 0092 §5)"
+    if f.count("(") != f.count(")"):
+        return f"unbalanced parentheses in `{f}`"
+    for m in WEBHOOK_CALL.finditer(WEBHOOK_QUOTED.sub("''", f)):
+        if m.group(1) not in ("has", "in"):
+            return f"filter calls {m.group(1)}(): webhook filters allow no function or method calls (contract 0092 §5)"
+    return ""
+
+
+def check_webhooks(rep, sysdoc, allmodels, apps):
+    """Contract 0092 §12: system.rk webhooks."""
+    if not sysdoc or not isinstance(sysdoc[1], dict) or not isinstance(sysdoc[1].get("webhooks"), list):
+        return
+    p = sysdoc[0]
+    roles = {"owner"}.union(*[a["roles"] for a in apps.values()])
+    seen = set()
+    for i, w in enumerate(sysdoc[1]["webhooks"]):
+        if not isinstance(w, dict):
+            continue
+        at = f"webhooks/{i}"
+        n = w.get("name")
+        if isinstance(n, str):
+            if n in seen:
+                rep.add("error", p, f"{at}/name", "webhook_duplicate", f'webhook "{n}" is declared twice; names are unique')
+            seen.add(n)
+        if isinstance(w.get("url"), str):
+            why = webhook_url_problem(w["url"])
+            if why:
+                rep.add("error", p, f"{at}/url", "webhook_url_invalid", f"webhook url {why} (contract 0092 §1)")
+        for j, e in enumerate(w.get("events") if isinstance(w.get("events"), list) else []):
+            if isinstance(e, str):
+                why = webhook_event_problem(e, allmodels)
+                if why:
+                    rep.add("error", p, f"{at}/events/{j}", "webhook_event_unknown", why)
+        r = w.get("role")
+        if isinstance(r, str) and r not in roles:
+            rep.add("error", p, f"{at}/role", "webhook_role_unknown", f'role "{r}" is not a role of any module or app{suggest(r, sorted(roles))}')
+        if isinstance(w.get("filter"), str):
+            why = webhook_filter_problem(w["filter"])
+            if why:
+                rep.add("error", p, f"{at}/filter", "webhook_filter_invalid", why)
+
+
 def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     # load (in this order, so syntax problems are reported the same way everywhere)
     flows, roles, conns, sdocs, overlays = {}, [], {}, {}, {}
     conn_origin, conn_dup = {}, set()  # where each connector came from: "shared" directory or "site"
     app_overlays = {}  # <site>/custom/app.<app>.rk by app name (contract 0049)
     app_imports, site_imports, prints, letterheads, processes, screens = [], [], [], {}, [], []
-    portals = []
+    portals, mappings = [], []
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -1308,6 +3174,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_processes(rep, processes, name, a["dir"])
         load_screens(rep, screens, name, a["dir"])
         load_portals(rep, portals, name, a["dir"])
+        load_mappings(rep, mappings, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -1343,6 +3210,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             if d is not None:
                 sdocs["letterheads/" + org + ".rk" if org else "letterhead.rk"] = (p, d)
                 letterheads[org] = (p, d)
+        load_mappings(rep, mappings, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -1366,6 +3234,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                     conns[cn] = (p, d)
                     conn_origin[cn] = "site"
 
+    mapping_by = resolve_mappings(mappings)
     check_module_notices(rep, apps, allmodels, only)  # contract 0066 §1.1
     check_limit_scopes(rep, apps, allmodels, only)  # contract 0057 §5
     # flows
@@ -1394,7 +3263,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                          for t in conns[head][1].get("triggers", [])):
                     rep.add("warn", p, "on", "poll_action_missing", f'poll trigger {on} names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)')
         parens(rep, p, "if", f.get("if"))
-        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns)
+        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "")
         check_flow_notices(rep, p, app, f, apps, allmodels)  # contract 0066 §1.2, §6
 
     # imports
@@ -1425,11 +3294,20 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         if not cn.startswith("x_") and isinstance(c, dict) and not c.get("summary"):
             rep.add("warn", p, "(root)", "catalogue_summary_missing", f'connector "{cn}" has no summary: add one sentence in plain words for the catalogue (contract 0036)')
         if isinstance(c, dict):
-            check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels)
+            check_company_connector(rep, p, cn, c, conn_origin.get(cn), cn in conn_dup, flows, allmodels,
+                                    lambda n: (mapping_by[n][3].get("target") if n in mapping_by and isinstance(mapping_by[n][3], dict) and isinstance(mapping_by[n][3].get("target"), str) else ""))
             check_host_connector(rep, p, cn, c)
+            check_certification(rep, p, cn, c)
+            check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
+            check_oauth_grants(rep, p, c)
+            check_account_hosts(rep, p, cn, c)
+            check_consent(rep, p, cn, c)
             check_poll_triggers(rep, p, c)
             check_mail(rep, p, c)
+            check_request_bodies(rep, p, cn, c)
+            check_transports(rep, p, c)
+            check_db_bus(rep, p, cn, c)
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)
@@ -1441,6 +3319,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_processes(rep, V, allmodels, only, processes)
     check_screens(rep, V, apps, allmodels, only, screens, prints)
     check_portals(rep, V, apps, allmodels, only, portals, prints)
+    check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -1621,7 +3500,33 @@ def check_import(rep, V, allmodels, stem, p, d):
             rep.add("warn", p, "per", "import_no_key", "per: outlet imports should set key so overlapping files are not imported twice")
 
 
-def check_steps(rep, p, at, steps, allmodels, conns):
+def check_transition_step(rep, p, at, tr, allmodels):
+    """Contract 0107 §5: a transition: step names a model with a workflow and an auto transition (validate_ext.go transitionStep)."""
+    parens(rep, p, f"{at}/name", tr.get("name"))
+    mn = tr.get("model")
+    if not isinstance(mn, str) or mn == "":
+        return
+    if mn not in allmodels:
+        rep.add("error", p, f"{at}/model", "unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
+        return
+    wf = allmodels[mn][2].get("workflow")
+    if not isinstance(wf, dict):
+        rep.add("error", p, f"{at}/model", "workflow_step_unknown", f'"{mn}" has no workflow')
+        return
+    trs = [t for t in wf.get("transitions", []) if isinstance(t, dict)]
+    name = tr.get("transition")
+    if isinstance(name, str):
+        t = next((t for t in trs if t.get("name") == name), None)
+        if t is None:
+            rep.add("error", p, f"{at}/transition", "workflow_step_unknown", f'"{name}" is not a transition of {mn}')
+        elif not t.get("auto"):
+            rep.add("error", p, f"{at}/transition", "workflow_step_not_auto", f'"{name}" is not auto: true; a flow can only run auto transitions (contract 0107 §5)')
+    to = tr.get("to")
+    if isinstance(to, str) and not any(t.get("auto") and t.get("to") == to for t in trs):
+        rep.add("error", p, f"{at}/to", "workflow_step_unknown", f'no auto transition of {mn} goes to "{to}"')
+
+
+def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on=""):
     if not isinstance(steps, list):
         return
     for i, st in enumerate(steps):
@@ -1638,6 +3543,8 @@ def check_steps(rep, p, at, steps, allmodels, conns):
                     for fk in sorted(st["set"]):
                         if fk not in known:
                             rep.add("error", p, f"{w}/set/{fk}", "unknown_field", f'"{fk}" is not a field of {mn}')
+        if isinstance(st.get("transition"), dict):
+            check_transition_step(rep, p, f"{w}/transition", st["transition"], allmodels)
         call = st.get("call")
         if isinstance(call, str) and "." in call and conns:
             cn, act = call.split(".", 1)
@@ -1645,15 +3552,19 @@ def check_steps(rep, p, at, steps, allmodels, conns):
                 rep.add("error", p, f"{w}/call", "unknown_connector", f'"{cn}" is not a connector{suggest(cn, conns)}')
             elif act not in [x.get("name") for x in conns[cn][1].get("actions", [])]:
                 rep.add("error", p, f"{w}/call", "unknown_action", f'connector {cn} has no action "{act}"')
-        for k in ("where", "if", "for_each"):
+        check_mapping_step(rep, p, w, st, mappings or {}, on)  # contract 0081 §3
+        for k in ("where", "if", "for_each", "from"):
             parens(rep, p, f"{w}/{k}", st.get(k))
         if isinstance(st.get("approve"), dict):
             parens(rep, p, f"{w}/approve/when", st["approve"].get("when"))
         if isinstance(st.get("set"), dict):
             for fk in sorted(st["set"]):
                 parens(rep, p, f"{w}/set/{fk}", st["set"][fk])
+        if isinstance(st.get("values"), dict):  # an emit step (contract 0092 §6)
+            for fk in sorted(st["values"]):
+                parens(rep, p, f"{w}/values/{fk}", st["values"][fk])
         for k in ("then", "else", "do"):
-            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns)
+            check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on)
         if isinstance(st.get("do"), list):
             no_pause(rep, p, f"{w}/do", st["do"])
 
@@ -2156,8 +4067,12 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
                 rep.add("error", p, "name", "name_mismatch", f'{kind} name "{d.get("name")}" must match the file name "{stem}"')
     check_connector_auth(rep, sdocs.get("system.rk"), conns)
     check_auth_upstream(rep, sdocs.get("system.rk"))
+    check_two_factor_roles(rep, sdocs.get("system.rk"), apps)
     check_notify_email(rep, sdocs.get("system.rk"))
+    check_oauth_apps(rep, sdocs.get("system.rk"), conns)
+    check_files_unread_keys(rep, sdocs.get("system.rk"))
     check_maps(rep, sdocs.get("system.rk"))
+    check_webhooks(rep, sdocs.get("system.rk"), allmodels, apps)
     themes = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("themes/")}
     layouts = {k.split("/", 1)[1][:-3]: v for k, v in sdocs.items() if k.startswith("layouts/")}
     config = sdocs.get("config.rk", (None, {}))
@@ -2245,6 +4160,8 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
             rep.add("error", mp, "naming/series", "unknown_series", f'series "{series}" is not defined in config.rk numbering and the model gives no default pattern')
         orgs = cfg.get("orgs") if isinstance(cfg.get("orgs"), dict) else {}
         for oid in sorted(orgs):
+            if oid == "all" or oid.startswith("_"):
+                rep.add("warning", cp, f"orgs/{oid}", "org_id_reserved", f'org id "{oid}" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)')
             oc = orgs[oid].get("config") if isinstance(orgs[oid], dict) else None
             if isinstance(oc, dict) and "orgs" in oc:
                 rep.add("error", cp, f"orgs/{oid}/config/orgs", "nested_orgs", f'org "{oid}" config cannot contain orgs')
@@ -2775,6 +4692,7 @@ def check_overlays(rep, V, apps, allmodels, overlays):
                 rep.add("error", p, f"fields/{i}", "duplicate_field", f'"{n}" is already a field of {mn}')
             seen.add(n)
             check_set_once(rep, p, i, f, m.get("is_child") is True)  # an overlay may not unlock what a module may not
+            check_on_delete(rep, p, i, f, m)
             for key in ("to", "of"):
                 t = f.get(key)
                 if t and t not in visible:
@@ -2986,12 +4904,25 @@ SCREEN_TYPES = ["counter", "queue", "roll", "route", "handover", "clock", "entry
 OFFLINE_TYPES = {"counter", "roll", "route", "clock", "entry"}
 
 PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "order_page"]
-PORTAL_BUILT = {"document", "order_page"}
-PORTAL_DOCUMENT_ONLY = ["customer", "amount", "due", "fields", "print", "payment"]
-PORTAL_ORDER_ONLY = ["anchor", "menu", "guest", "note", "status", "options", "requests", "estimate", "session"]
+PORTAL_BUILT = {"document", "order_page", "catalogue", "intake"}
+PORTAL_SLOT_ORDER = ["customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status", "options",
+                     "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
+                     "daily_max", "lifetime_days", "lines"]
+PORTAL_SLOTS = {
+    "document": {"customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"},
+    "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
+    "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
+    "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max"},
+}
+PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
+               "intake": ["fields", "thanks"]}
+PORTAL_LINES = {"document": (["columns"], ["item", "qty", "note", "key", "later"]), "order_page": (["item", "qty"], ["columns"]),
+                "catalogue": (["item", "qty"], ["columns", "later"])}
 PORTAL_TEXT = {"data", "text", "small_text"}
 PORTAL_REFUSED = {"attach", "image", "json", "signature", "geo", "dynamic_link", "table", "password"}
 PORTAL_NUMERIC = {"currency", "int", "float", "percent", "rating"}
+PORTAL_VISITOR_TYPES = PORTAL_TEXT | {"phone"}
+PORTAL_INTAKE_REFUSED = {"link", "multiselect", "daterange", "money"}   # with PORTAL_REFUSED: the types a visitor cannot fill (contract 0109 §4)
 
 
 def load_portals(rep, portals, app, root):
@@ -3066,8 +4997,11 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
         return
     m = allmodels[mn][2]
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
-    if raw.get("type") == "order_page":
+    if raw.get("type") in ("order_page", "catalogue"):
         check_order_page(rep, p, raw, m, allmodels)
+        return
+    if raw.get("type") == "intake":
+        check_intake(rep, p, raw, m, allmodels)
         return
     f = portal_field(rep, p, "customer", m, raw.get("customer"))
     if f is not None and ftype(f) != "link":
@@ -3079,6 +5013,9 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
     if f is not None and ftype(f) not in ("date", "datetime"):
         rep.add("error", p, "due", "portal_field_type", f'due "{f["name"]}" must be a date field, not {ftype(f)}')
     for i, x in enumerate(raw.get("fields") if isinstance(raw.get("fields"), list) else []):
+        if not isinstance(x, str):
+            rep.add("error", p, f"fields/{i}", "portal_field_type", "fields of a document page are field names")
+            continue
         portal_field(rep, p, f"fields/{i}", m, x)
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else None
     if lines is not None and isinstance(lines.get("field"), str):
@@ -3122,27 +5059,27 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
 
 
 def portal_slots(rep, p, raw):
-    """The slots of a page's type and none of another (contract 0073 §1, §9); the document lifetime cap."""
+    """The slots of a page's type and none of another (contract 0073 §1, §9, 0109 §1); the document lifetime cap."""
     t = raw.get("type")
     if not isinstance(t, str):
         return False
+    key = t if t in PORTAL_SLOTS else "document"   # a reserved type is held to the document rules until it is built
+    allowed, need = PORTAL_SLOTS[key], PORTAL_NEED[key]
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else None
-    if t == "order_page":
-        unused, need, line_need, line_unused = PORTAL_DOCUMENT_ONLY, ["anchor", "menu", "lines", "status"], ["item", "qty"], ["columns"]
-    else:
-        unused, need, line_need, line_unused = PORTAL_ORDER_ONLY, [], ["columns"], ["item", "qty", "note", "key", "later"]
+    if key == "document":
         n = raw.get("lifetime_days")
         if isinstance(n, int) and not isinstance(n, bool) and n > 90:
             rep.add("error", p, "lifetime_days", "schema", "a document link lives at most 90 days")
     ok = True
-    for k in unused:
-        if k in raw:
+    for k in PORTAL_SLOT_ORDER:
+        if k in raw and k not in allowed:
             rep.add("error", p, k, "portal_slot_unused", f'"{k}" is not a slot of {t} pages')
     for k in need:
         if k not in raw:
             rep.add("error", p, "(root)", "portal_slot_missing", f'{t} pages need "{k}"')
             ok = False
-    if lines is not None:
+    if lines is not None and key in PORTAL_LINES:
+        line_need, line_unused = PORTAL_LINES[key]
         for k in line_unused:
             if k in lines:
                 rep.add("error", p, "lines/" + k, "portal_slot_unused", f'"lines.{k}" is not a slot of {t} pages')
@@ -3150,15 +5087,24 @@ def portal_slots(rep, p, raw):
             if k not in lines:
                 rep.add("error", p, "lines", "portal_slot_missing", f'{t} pages need "lines.{k}"')
                 ok = False
+    anchor = raw.get("anchor") if isinstance(raw.get("anchor"), dict) else None
+    if anchor is not None and "anchor" in allowed:
+        for k in ("model", "field"):
+            if k not in anchor:
+                rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.{k}"')
+                ok = False
+        if t in ("catalogue", "intake") and "title" not in anchor:
+            rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.title"')
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    if "guest" in raw and "guest" in allowed and "name" in visitor:
+        rep.add("error", p, "guest", "portal_slot_conflict", '"guest" and "visitor.name" both name the visitor; keep one')
     return ok
 
 
-def check_order_page(rep, p, raw, m, allmodels):
-    """The slots of an order_page (contract 0073 §9): the same checks as orderPage in validate_portal.go."""
+def portal_anchor(rep, p, raw, m, allmodels, type_err):
+    """The anchor record of a page (order_page, catalogue, intake); returns the anchor model name."""
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
     sget = lambda d, k: d.get(k) if isinstance(d, dict) and isinstance(d.get(k), str) else ""
-    def type_err(where, name, want, got):
-        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
     anchor = raw.get("anchor") if isinstance(raw.get("anchor"), dict) else {}
     amn = sget(anchor, "model")
     if amn not in allmodels:
@@ -3171,6 +5117,95 @@ def check_order_page(rep, p, raw, m, allmodels):
             f = portal_field(rep, p, "anchor/title", allmodels[amn][2], sget(anchor, "title"))
             if f is not None and ftype(f) not in PORTAL_TEXT:
                 type_err("anchor/title", f["name"], "a text field", ftype(f))
+    return amn
+
+
+def check_menu_extras(rep, p, raw, allmodels, type_err):
+    """menu.description of a catalogue: a text field of the menu model."""
+    menu = raw.get("menu") if isinstance(raw.get("menu"), dict) else {}
+    mm = allmodels.get(menu.get("model")) if isinstance(menu.get("model"), str) else None
+    if mm is not None and isinstance(menu.get("description"), str):
+        f = portal_field(rep, p, "menu/description", mm[2], menu["description"])
+        t = f.get("type") if f is not None and isinstance(f.get("type"), str) else ""
+        if f is not None and t not in PORTAL_TEXT:
+            type_err("menu/description", f["name"], "a text field", t)
+
+
+def check_visitor(rep, p, raw, m, type_err):
+    """visitor.name, phone, email: text or phone fields of the page's model (contract 0109 §1)."""
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    for k in ("name", "phone", "email"):
+        v = visitor.get(k)
+        if not isinstance(v, dict):
+            continue
+        f = portal_field(rep, p, f"visitor/{k}/field", m, v.get("field"))
+        t = f.get("type") if f is not None and isinstance(f.get("type"), str) else ""
+        if f is not None and t not in PORTAL_VISITOR_TYPES:
+            type_err(f"visitor/{k}", f["name"], "a text or phone field", t)
+
+
+def check_catalogue(rep, p, raw, m, type_err):
+    """visitor.phone, fulfilment and receipt of a catalogue (contract 0109 §1)."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    ph = visitor.get("phone")
+    if not (isinstance(ph, dict) and ph.get("required") is True):
+        rep.add("error", p, "visitor", "portal_visitor_contact",
+                "catalogue pages need a required visitor.phone: an order is fulfilled away from the counter")
+    fu = raw.get("fulfilment") if isinstance(raw.get("fulfilment"), dict) else None
+    if fu is not None:
+        values = [v for v in (fu.get("values") if isinstance(fu.get("values"), list) else []) if isinstance(v, str)]
+        f = portal_field(rep, p, "fulfilment/field", m, fu.get("field"))
+        if f is not None:
+            if ftype(f) != "select":
+                type_err("fulfilment/field", f["name"], "a select field", ftype(f))
+            else:
+                opts = {o.get("value") if isinstance(o, dict) else o for o in (f.get("options") or [])}
+                for i, v in enumerate(fu.get("values") if isinstance(fu.get("values"), list) else []):
+                    if v not in opts:
+                        rep.add("error", p, f"fulfilment/values/{i}", "portal_unknown_field", f'"{v}" is not an option of {m.get("name")}.{f["name"]}')
+        ad = fu.get("address") if isinstance(fu.get("address"), dict) else None
+        if ad is not None:
+            f = portal_field(rep, p, "fulfilment/address/field", m, ad.get("field"))
+            if f is not None and ftype(f) not in PORTAL_TEXT:
+                type_err("fulfilment/address/field", f["name"], "a text field", ftype(f))
+            w = ad.get("when")
+            if isinstance(w, str) and w not in values:
+                rep.add("error", p, "fulfilment/address/when", "portal_unknown_field", f'"{w}" is not one of fulfilment.values')
+    for i, x in enumerate(raw.get("receipt") if isinstance(raw.get("receipt"), list) else []):
+        portal_field(rep, p, f"receipt/{i}", m, x)
+
+
+def check_intake(rep, p, raw, m, allmodels):
+    """An intake page (contract 0109 §1): anchor, visitor, the fields a visitor fills and prefill."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    def type_err(where, name, want, got):
+        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
+    if "anchor" in raw:
+        portal_anchor(rep, p, raw, m, allmodels, type_err)
+    check_visitor(rep, p, raw, m, type_err)
+    names = set()
+    for i, x in enumerate(raw.get("fields") if isinstance(raw.get("fields"), list) else []):
+        if not isinstance(x, dict):
+            rep.add("error", p, f"fields/{i}", "portal_field_type", "fields of an intake page are {field, required}")
+            continue
+        if isinstance(x.get("field"), str):
+            names.add(x["field"])
+        f = portal_field(rep, p, f"fields/{i}/field", m, x.get("field"))
+        if f is not None and ftype(f) in PORTAL_INTAKE_REFUSED:
+            type_err(f"fields/{i}/field", f["name"], "a field that does not name records", ftype(f))
+    for i, x in enumerate(raw.get("prefill") if isinstance(raw.get("prefill"), list) else []):
+        if isinstance(x, str) and x not in names:
+            rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')
+
+
+def check_order_page(rep, p, raw, m, allmodels):
+    """The slots of an order_page or catalogue (contract 0073 §9, 0109): the same checks as orderPage in validate_portal.go."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    sget = lambda d, k: d.get(k) if isinstance(d, dict) and isinstance(d.get(k), str) else ""
+    def type_err(where, name, want, got):
+        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
+    amn = portal_anchor(rep, p, raw, m, allmodels, type_err) if "anchor" in raw else ""
     menu = raw.get("menu") if isinstance(raw.get("menu"), dict) else {}
     mmn = sget(menu, "model")
     if mmn not in allmodels:
@@ -3191,6 +5226,7 @@ def check_order_page(rep, p, raw, m, allmodels):
             f = portal_field(rep, p, "menu/sold_out", mm, sget(menu, "sold_out"))
             if f is not None and ftype(f) != "check":
                 type_err("menu/sold_out", f["name"], "a check field", ftype(f))
+    check_menu_extras(rep, p, raw, allmodels, type_err)
     lines = raw.get("lines") if isinstance(raw.get("lines"), dict) else {}
     lfn = sget(lines, "field")
     f = fields_of(m).get(lfn)
@@ -3229,6 +5265,9 @@ def check_order_page(rep, p, raw, m, allmodels):
             for v in vals:
                 if v not in opts:
                     rep.add("error", p, "status", "portal_unknown_field", f'"{v}" is not an option of {m.get("name")}.{f["name"]}')
+    check_visitor(rep, p, raw, m, type_err)
+    if raw.get("type") == "catalogue":
+        check_catalogue(rep, p, raw, m, type_err)
 
 
 def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, type_err):
@@ -3297,7 +5336,8 @@ def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, t
                 x = fields(allmodels[t["of"]][2]).get(sget(gs, "link"))
                 if x is None or ftype(x) != "link" or x.get("to") != sget(g, "model"):
                     rep.add("error", p, "options/groups/link", "portal_field_type", f'options groups link "{sget(gs, "link")}" must be a link to {sget(g, "model")}')
-    rq = raw.get("requests") if isinstance(raw.get("requests"), dict) else None
+    allowed = PORTAL_SLOTS.get(raw.get("type"), set())   # a slot of another type is reported once, not checked
+    rq = raw.get("requests") if isinstance(raw.get("requests"), dict) and "requests" in allowed else None
     if rq is not None:
         f = fields(m).get(sget(rq, "field"))
         if f is None or ftype(f) != "select":
@@ -3316,7 +5356,7 @@ def check_order_page_more(rep, p, raw, m, allmodels, menu_model, anchor_model, t
         f = portal_field(rep, p, f"estimate/{i}", m, n)
         if f is not None and ftype(f) not in PORTAL_NUMERIC:
             type_err(f"estimate/{i}", f["name"], "a number field", ftype(f))
-    se = raw.get("session") if isinstance(raw.get("session"), dict) else None
+    se = raw.get("session") if isinstance(raw.get("session"), dict) and "session" in allowed else None
     if se is not None:
         smn = sget(se, "model")
         sm = model("session/model", smn)
@@ -3800,6 +5840,9 @@ def check_screen_counter(rep, p, b, visible, prints):
             slot_field(rep, p, "counter/document/line/price", ln, lf, line.get("price"), NUMERIC_KINDS)
             slot_field(rep, p, "counter/document/line/note", ln, lf, line.get("note"))
             slot_field(rep, p, "counter/document/line/amount", ln, lf, line.get("amount"), NUMERIC_KINDS)
+            asg = slot_field(rep, p, "counter/document/line/assignee", ln, lf, line.get("assignee"), ["link"])
+            if asg is not None and asg.get("to") != "user":
+                rep.add("error", p, "counter/document/line/assignee", "screen_slot_type", f'"{line.get("assignee")}" links to {asg.get("to")}; the assignee is a user')
             fl = slot_field(rep, p, "counter/document/line/flag", ln, lf, line.get("flag"), ["check"])
             if fl is not None and (fl.get("compute") is not None or fl.get("read_only") is True):
                 rep.add("error", p, "counter/document/line/flag", "screen_slot_type", f'"{line.get("flag")}" is computed or read-only; the cashier cannot switch it')
@@ -4067,6 +6110,224 @@ def check_print_template(rep, p, raw, uroot):
     except OSError:
         rep.add("error", p, "template", "template_missing", f'template file "{t}" does not exist')
 
+# ---------- connector field mappings (contract 0081 §3); mirrors kernel/internal/meta/validate_mapping.go
+MAPPING_NUMBER = {"int", "float", "currency", "percent", "rating", "money"}
+MAPPING_TEXT = {"data", "text", "select", "link", "date", "datetime", "phone"}
+CEL_TEXT_LIT = re.compile(r"""^(?:'([^'\\]*)'|"([^"\\]*)")$""")
+CEL_NUMBER_LIT = re.compile(r"^-?[0-9]+(?:\.[0-9]+)?$")
+MAPPING_SOURCE_REF = re.compile(r"\bsource\.([A-Za-z_][A-Za-z0-9_]*)")
+LITERAL_WORD = {"text": "text", "number": "a number", "bool": "true/false"}
+
+
+def load_mappings(rep, mappings, app, root):
+    """Mapping files (contract 0081 §1) in <root>/mappings of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "mappings")):
+        d = rep.load(p)
+        if d is not None:
+            mappings.append((app, st, p, d))
+
+
+def resolve_mappings(mappings):
+    """By name: a site mapping replaces a unit's; of two units the first keeps the name."""
+    out = {}
+    for m in mappings:
+        old = out.get(m[1])
+        if old is None or (m[0] == "" and old[0] != ""):
+            out[m[1]] = m
+    return out
+
+
+def mapping_source(d):
+    """(is_trigger, "<connector>.<trigger or action>") of a mapping's source."""
+    src = d.get("source") if isinstance(d, dict) and isinstance(d.get("source"), dict) else {}
+    s = lambda k: src.get(k) if isinstance(src.get(k), str) else ""
+    trig = s("trigger")
+    return trig != "", s("connector") + "." + (trig if trig else s("action"))
+
+
+def connector_source_fields(c, trigger, action):
+    """The declared keys (file order) of a trigger's emit: or an action's output:, or None."""
+    lst, key, name = ("triggers", "emit", trigger) if trigger else ("actions", "output", action)
+    for x in c.get(lst, []) if isinstance(c.get(lst), list) else []:
+        if isinstance(x, dict) and x.get("name") == name:
+            return list(x[key]) if isinstance(x.get(key), dict) else None
+    return None
+
+
+def cel_literal(expr):
+    e = expr.strip()
+    m = CEL_TEXT_LIT.match(e)
+    if m:
+        return "text", (m.group(1) or "") + (m.group(2) or "")
+    if CEL_NUMBER_LIT.match(e):
+        return "number", e
+    if e in ("true", "false"):
+        return "bool", e
+    return None, None
+
+
+def yaml_literal(v):
+    if isinstance(v, str):
+        return "text", v
+    if isinstance(v, bool):
+        return "bool", str(v).lower()
+    if isinstance(v, (int, float)):
+        return "number", str(v)
+    return None, None
+
+
+def mapping_options(target, f, overlays):
+    out = [o["value"] for o in f.get("options", []) if isinstance(o, dict) and isinstance(o.get("value"), str)] if isinstance(f.get("options"), list) else []
+    o = overlays.get(target, (None, None))[1]
+    if isinstance(o, dict) and o.get("model") == target and isinstance(o.get("options"), dict):
+        extra = o["options"].get(f.get("name"))
+        out += [x["value"] for x in extra if isinstance(x, dict) and isinstance(x.get("value"), str)] if isinstance(extra, list) else []
+    return out
+
+
+def check_mappings(rep, V, allmodels, only, mappings, conns, overlays):
+    seen = {}
+    for app, stem, p, d in mappings:
+        first, dup = None, False
+        if app != "":
+            dup = stem in seen
+            first = seen.get(stem)
+            if not dup:
+                seen[stem] = app
+        if only and app not in only:
+            continue
+        if dup:
+            rep.add("error", p, "(root)", "duplicate_mapping", f'mapping "{stem}" is already shipped by {first}; a site file mappings/{stem}.rk may replace it, a second unit may not')
+            continue
+        check_mapping(rep, V, allmodels, stem, p, d, conns, overlays)
+
+
+def check_mapping(rep, V, allmodels, stem, p, d, conns, overlays):
+    schema_errors(rep, V, "mapping", p, d)
+    if not isinstance(d, dict):
+        return
+    if d.get("name") != stem:
+        rep.add("error", p, "name", "name_mismatch", f'mapping name "{d.get("name")}" must match the file name "{stem}"')
+    declared, src = None, d.get("source")
+    if isinstance(src, dict) and conns and isinstance(src.get("connector"), str):
+        cn = src["connector"]
+        trig, act = src.get("trigger"), src.get("action")
+        if cn not in conns:
+            rep.add("error", p, "source/connector", "unknown_connector", f'"{cn}" is not a connector{suggest(cn, sorted(conns))}')
+        elif isinstance(trig, str):
+            c = conns[cn][1]
+            if trig not in [t.get("name") for t in c.get("triggers", []) if isinstance(t, dict)] if isinstance(c, dict) and isinstance(c.get("triggers"), list) else True:
+                rep.add("error", p, "source/trigger", "unknown_trigger", f'connector {cn} has no trigger "{trig}"')
+            else:
+                declared = connector_source_fields(c, trig, "")
+        elif isinstance(act, str):
+            c = conns[cn][1]
+            if act not in [t.get("name") for t in c.get("actions", []) if isinstance(t, dict)] if isinstance(c, dict) and isinstance(c.get("actions"), list) else True:
+                rep.add("error", p, "source/action", "unknown_action", f'connector {cn} has no action "{act}"')
+            else:
+                declared = connector_source_fields(c, "", act)
+    target = d.get("target")
+    if not isinstance(target, str):
+        return
+    if target not in allmodels:
+        rep.add("error", p, "target", "unknown_model", f'"{target}" is not a model{suggest(target, sorted(allmodels))}')
+        return
+    tm = allmodels[target][2]
+    fmap = {}
+    for f in tm.get("fields", []) if isinstance(tm.get("fields"), list) else []:
+        if isinstance(f, dict) and "name" in f:
+            fmap[str(f["name"])] = f
+    fields = d.get("fields") if isinstance(d.get("fields"), dict) else None
+    source_name = mapping_source(d)[1]
+
+    def refs(where, expr):
+        if not isinstance(expr, str):
+            return
+        parens(rep, p, where, expr)
+        if declared is None:
+            return
+        for ref in dict.fromkeys(MAPPING_SOURCE_REF.findall(expr)):
+            if ref not in declared:
+                rep.add("error", p, where, "mapping_source_field", f'"{ref}" is not a field of {source_name}{suggest(ref, sorted(declared))}')
+
+    def literal(where, fk, f, val, expr):
+        kind, lit = yaml_literal(val)
+        if isinstance(val, str) and expr:
+            kind, lit = cel_literal(val)
+        if kind is None:
+            return
+        t = f.get("type") if isinstance(f.get("type"), str) else ""
+        fits = True
+        if t in MAPPING_NUMBER:
+            fits = kind == "number"
+        elif t == "check":
+            fits = kind == "bool"
+        elif t in MAPPING_TEXT:
+            fits = kind == "text"
+        if not fits:
+            rep.add("error", p, where, "mapping_field_type", f'"{fk}" is a {t} field: {LITERAL_WORD[kind]} does not fit')
+            return
+        if kind == "text" and t == "select":
+            opts = mapping_options(target, f, overlays)
+            if opts and lit not in opts:
+                rep.add("error", p, where, "mapping_option", f'"{lit}" is not an option of {fk} ({", ".join(opts)})')
+
+    for fk in sorted(fields or {}):
+        w = "fields/" + fk
+        val = fields[fk]
+        f = fmap.get(fk)
+        writable = f is not None
+        if f is None:
+            rep.add("error", p, w, "unknown_field", f'"{fk}" is not a field of {target}')
+        elif f.get("type") == "table" or f.get("compute"):
+            rep.add("error", p, w, "mapping_field_type", f'"{fk}" is a {"table" if f.get("type") == "table" else "computed"} field: a mapping cannot write it')
+            writable = False
+        if isinstance(val, dict):
+            refs(w + "/from", val.get("from"))
+        else:
+            refs(w, val)
+        if not writable:
+            continue
+        if isinstance(val, dict):
+            values = val.get("values") if isinstance(val.get("values"), dict) else {}
+            for k in sorted(values):
+                literal(f"{w}/values/{k}", fk, f, values[k], False)
+            if "default" in val:
+                literal(w + "/default", fk, f, val["default"], False)
+            continue
+        literal(w, fk, f, val, True)
+    key = d.get("key")
+    if isinstance(key, str):
+        if key not in fmap:
+            rep.add("error", p, "key", "unknown_field", f'"{key}" is not a field of {target}')
+        elif key not in (fields or {}):
+            rep.add("error", p, "key", "mapping_key", f'key "{key}" is not one of the mapped fields')
+        elif fmap[key].get("unique") is not True:
+            rep.add("warn", p, "key", "mapping_key_unique", f'key "{key}" is not unique: true on {target}; two records may share it and the first found is updated')
+    if fields is not None:
+        done = set()
+        for f in tm.get("fields", []) if isinstance(tm.get("fields"), list) else []:
+            n = f.get("name") if isinstance(f, dict) else None
+            if not isinstance(n, str) or n in done:
+                continue
+            done.add(n)
+            if n in fields or f.get("required") is not True or f.get("default") not in (None, "") or f.get("compute") or f.get("type") == "table":
+                continue
+            rep.add("error", p, "fields", "mapping_required", f'required field "{n}" of {target} is not mapped: a new record would be refused')
+
+
+def check_mapping_step(rep, p, w, st, mappings, on):
+    name = st.get("map")
+    if not isinstance(name, str):
+        return
+    m = mappings.get(name)
+    if m is None:
+        rep.add("error", p, f"{w}/map", "unknown_mapping", f'"{name}" is not a mapping{suggest(name, sorted(mappings))}')
+        return
+    is_trig, source = mapping_source(m[3])
+    if "from" not in st and (not is_trig or on != source):
+        rep.add("error", p, f"{w}/map", "mapping_source_mismatch", f'mapping {name} reads {source} but this flow runs on {on or "no connector trigger"}; add from: or use a mapping of that trigger')
+
 
 if __name__ == "__main__":
     args, opts = [], {"--site": None, "--connectors": None, "--modules": None}
@@ -4079,4 +6340,7 @@ if __name__ == "__main__":
         else:
             args.append(a)
     root = args[0] if args else "apps"
+    if opts["--site"] and os.path.isfile(os.path.join(opts["--site"], "rangka.lock")):
+        # contract 0004: package units live in the package cache, which this validator does not read
+        print("note: the site has a rangka.lock; package units are not checked here (models they provide may show as unknown); run `rangka validate` for the full check", file=sys.stderr)
     sys.exit(1 if validate(root, set(args[1:]) or None, opts["--site"], opts["--connectors"], opts["--modules"]).print() else 0)

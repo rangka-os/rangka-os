@@ -1,0 +1,6 @@
+{"openapi":"3.0.3","info":{"title":"h"},"servers":[{"url":"https://api.example.com"}],
+"components":{"securitySchemes":{"k":{"type":"apiKey","in":"header","name":"X-Api-Key"}}},"security":[{"k":[]}],
+"paths":{"/a":{"get":{"operationId":"list_v2","parameters":[{"name":"X-Api-Key","in":"header","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"x"}}}},
+"/b":{"get":{"operationId":"listV2","responses":{"200":{"description":"x"}}}},
+"/c":{"get":{"operationId":"list-v2","responses":{"200":{"description":"x"}}}},
+"/d":{"get":{"operationId":"list_v_2","responses":{"200":{"description":"x"}}}}}}

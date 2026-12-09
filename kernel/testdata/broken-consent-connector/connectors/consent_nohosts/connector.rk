@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0090 §1, broken: consent on a token connector, without hosts:.
+name: consent_nohosts
+label: {id: Tanpa hosts}
+summary:
+  id: Persetujuan tanpa hosts.
+  en: Consent without hosts.
+category: operations
+icon: plug-line
+version: 0.1.0
+vendor: Example
+auth:
+  type: token
+  consent:
+    authorize_url: https://auth.example.com/authorize
+    scopes: [read]
+    scope_separator: ','
+  fields:
+    - {name: client_id, label: {id: Client ID}, required: false}
+    - {name: client_secret, label: {id: Client secret}, secret: true, required: false}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true, required: false}
+actions:
+  - name: me
+    label: {id: Saya}
+    request:
+      method: GET
+      url: https://api.example.com/me

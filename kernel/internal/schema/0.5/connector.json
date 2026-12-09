@@ -59,7 +59,212 @@
         "token_url": {
           "type": "string",
           "pattern": "^https://",
-          "description": "oauth2: where the kernel refreshes the access token with refresh_token, client_id and client_secret (contract 0017 §8)"
+          "description": "oauth2: where the kernel obtains the access token (contract 0017 §8, 0084 §1); may carry {auth.<field>} of a field that is not secret (a tenant in the path; in the host only to pick one of hosts:)"
+        },
+        "grant": {
+          "enum": [
+            "refresh_token",
+            "client_credentials",
+            "jwt_bearer"
+          ],
+          "description": "oauth2: how the kernel obtains the access token (contract 0084 §1); refresh_token by default"
+        },
+        "scope": {
+          "type": "string",
+          "description": "oauth2: sent as scope=; text with {auth.<field>} (not secret) and {settings.<name>} (contract 0084 §1)"
+        },
+        "audience": {
+          "type": "string",
+          "description": "oauth2: sent as audience= (contract 0084 §1)"
+        },
+        "resource": {
+          "type": "string",
+          "description": "oauth2: sent as resource= (contract 0084 §1)"
+        },
+        "client_auth": {
+          "enum": [
+            "post",
+            "basic",
+            "none"
+          ],
+          "description": "oauth2: client_id and client_secret in the body (post, the default), as HTTP Basic (basic), or not at all (none: the assertion or token_sign identifies the client)"
+        },
+        "token_body": {
+          "enum": [
+            "form",
+            "json"
+          ],
+          "description": "oauth2: the token request body, form-encoded (the default) or one JSON object of strings"
+        },
+        "token_params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "oauth2: more token request parameters, text with {auth.<field>} and {settings.<name>}; a name of a standard parameter replaces it, null removes it (contract 0084 §1)"
+        },
+        "token_headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "oauth2: headers of the token request, text with {auth.<field>} and {settings.<name>}"
+        },
+        "token_sign": {
+          "$ref": "#/properties/auth/properties/sign",
+          "description": "oauth2: sign the token request with the auth.sign shape (SNAP BI's B2B token, contract 0084 §1)"
+        },
+        "token_response": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "access_token": {
+              "type": "string"
+            },
+            "expires_in": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "refresh_token": {
+              "type": "string"
+            }
+          },
+          "description": "oauth2: dotted paths into the token answer (data.accessToken); the RFC names by default (contract 0084 §1)"
+        },
+        "assertion": {
+          "type": "object",
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false,
+          "description": "oauth2 grant jwt_bearer: the RS256 JWT the kernel signs and posts as assertion (RFC 7523, contract 0084 §2)",
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "secret auth field holding a PEM RSA private key or a service account's JSON key file"
+            },
+            "key_id": {
+              "type": "string",
+              "description": "auth field holding the JWT header's kid"
+            },
+            "iss": {
+              "type": "string"
+            },
+            "sub": {
+              "type": "string"
+            },
+            "aud": {
+              "type": "string",
+              "description": "the rendered token_url by default"
+            },
+            "ttl": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "seconds between iat and exp, 3600 by default"
+            },
+            "claims": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "more claims (Google's scope, Box's box_sub_type); not iss, sub, aud, iat, exp or jti"
+            }
+          }
+        },
+        "consent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "authorize_url",
+            "scopes"
+          ],
+          "description": "oauth2: the vendor's consent screen, run from the Console's Sambungkan button (contract 0090 §1). The kernel stores the state and PKCE verifier, exchanges the code at token_url and stores the tokens as secrets of the org.",
+          "properties": {
+            "app": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "the shared OAuth app this connector may use: system.rk oauth_apps.<app>, RANGKA_OAUTH_APP_<APP>_*, or the host's (contract 0090 §3). Catalogue connectors only"
+            },
+            "authorize_url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "the vendor's authorization endpoint, without query string; its path may carry {auth.<field>} of a non-secret field (a tenant)"
+            },
+            "scopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              },
+              "description": "scopes requested, joined with scope_separator"
+            },
+            "scope_separator": {
+              "type": "string",
+              "enum": [
+                " ",
+                ","
+              ],
+              "description": "default ' '"
+            },
+            "pkce": {
+              "type": "boolean",
+              "description": "default true: PKCE S256 on every consent"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "extra authorization parameters, literal text (access_type: offline, prompt: consent)"
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "the authorization server's issuer: a callback's iss (RFC 9207) must equal it"
+            },
+            "userinfo": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "account"
+              ],
+              "description": "read the connected account's label after the exchange (GET with the new access token)",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "account": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+                  "description": "dotted path of the label in the answer (email)"
+                }
+              }
+            },
+            "revoke_url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "RFC 7009 revocation endpoint, called on Putuskan"
+            },
+            "revoke_token": {
+              "enum": [
+                "refresh_token",
+                "access_token"
+              ],
+              "description": "which token revoke_url receives; default refresh_token"
+            }
+          }
         },
         "fields": {
           "type": "array",
@@ -71,11 +276,36 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "header",
-            "key",
-            "lines"
+            "key"
           ],
-          "description": "Sign every request with an HMAC over canonical lines (DOKU Non-SNAP; contract 0002, refinement of 11 Nov 2026). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC), {request.method}, {request.target} (path), {request.digest} (base64 SHA-256 of the body; its line is left out without a body)",
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "alg"
+                ],
+                "properties": {
+                  "alg": {
+                    "const": "aws-sigv4"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "region",
+                  "key_id"
+                ]
+              },
+              "else": {
+                "required": [
+                  "header",
+                  "lines"
+                ]
+              }
+            }
+          ],
+          "description": "Sign every request: an HMAC or RSA-SHA256 signature over canonical lines (DOKU Non-SNAP, contract 0002 refinement of 11 Nov 2026; SNAP BI, contract 0077), or AWS Signature Version 4 (alg aws-sigv4, contract 0077). Placeholders: {auth.x}, {settings.x}, {request.id} (UUID v4), {request.timestamp} (UTC, or in timestamp_offset), {request.method}, {request.target} (path), {request.target_query} (path and query string as sent, contract 0085), {request.date_rfc7231} (HTTP-date, GMT), {request.http_version} (HTTP/1.1; the request is then sent over HTTP/1.1), {request.digest} (base64 SHA-256 of the body; its line is left out without a body), {request.digest_hex} (lowercase hex SHA-256 of the body; of nothing without one), and (contract 0087) {request.epoch} (Unix seconds), {request.epoch_ms} (Unix milliseconds), {request.timestamp_compact} (YYYYMMDDHHmmss, in timestamp_offset or UTC), {request.body} (the body as sent, in lines only, at most 1 MiB)",
           "properties": {
             "alg": {
               "enum": [
@@ -84,12 +314,38 @@
                 "hmac-sha1",
                 "sha1",
                 "hmac-sha512",
-                "sha512"
-              ]
+                "sha512",
+                "rsa-sha256",
+                "aws-sigv4"
+              ],
+              "description": "hmac-*: HMAC over the lines; rsa-sha256: SHA256withRSA (RSASSA-PKCS1-v1_5) over the lines; aws-sigv4: AWS Signature Version 4 (contract 0077)"
             },
             "key": {
               "type": "string",
-              "description": "auth field holding the HMAC key"
+              "description": "secret auth field holding the key: the HMAC key, the PEM private key (rsa-sha256, PKCS#1 or PKCS#8, not encrypted) or the AWS secret access key; an rsa-sha256 or aws-sigv4 key is never sent"
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "description": "aws-sigv4: the signing name of the AWS service (ses, s3, redshift-data, bedrock)"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "description": "aws-sigv4: the region, a literal or a template over {auth.x} and {settings.x} ('{auth.region}')"
+            },
+            "key_id": {
+              "type": "string",
+              "description": "aws-sigv4: auth field holding the access key id"
+            },
+            "session_token": {
+              "type": "string",
+              "description": "aws-sigv4: secret auth field holding a temporary session token, sent as X-Amz-Security-Token when set"
+            },
+            "timestamp_offset": {
+              "type": "string",
+              "pattern": "^[+-](0[0-9]|1[0-4]):[0-5][0-9]$",
+              "description": "{request.timestamp} in this UTC offset (+07:00 gives 2026-11-27T17:00:00+07:00, SNAP BI) instead of UTC with Z"
             },
             "encoding": {
               "enum": [
@@ -104,6 +360,10 @@
             "prefix": {
               "type": "string",
               "description": "text before the signature, e.g. HMACSHA256="
+            },
+            "value": {
+              "type": "string",
+              "description": "the whole header value, a template with {signature} exactly once and no secret auth field, instead of prefix: hmac username=\"{auth.client_id}\", algorithm=\"hmac-sha256\", headers=\"date request-line\", signature=\"{signature}\" (contract 0085)"
             },
             "lines": {
               "type": "array",
@@ -120,6 +380,35 @@
               },
               "description": "headers sent with the request, each a line template (Request-Id: '{request.id}')"
             }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "client_cert",
+            "client_key"
+          ],
+          "description": "mTLS: every action presents this client certificate on its TLS connection (contract 0077)",
+          "properties": {
+            "client_cert": {
+              "type": "string",
+              "description": "auth field holding the PEM certificate (with any intermediates)"
+            },
+            "client_key": {
+              "type": "string",
+              "description": "secret auth field holding the certificate's PEM private key; never sent"
+            }
+          }
+        },
+        "basic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["username", "password"],
+          "description": "type basic: the user name and password of the Basic credential, templates over {auth.<field>}, {settings.<field>} and literal text naming at least one secret auth field (Twilio: {username: '{auth.account_sid}', password: '{auth.auth_token}'}); without it the first secret field is the user name with an empty password (contract 0087)",
+          "properties": {
+            "username": {"type": "string", "description": "no ':' (RFC 7617)"},
+            "password": {"type": "string"}
           }
         }
       }
@@ -143,8 +432,20 @@
           "via": {
             "enum": [
               "webhook",
-              "poll"
+              "poll",
+              "mqtt"
             ]
+          },
+          "topic": {
+            "type": "string",
+            "description": "mqtt: the topic filter to subscribe to: literal levels, + and a trailing #, and {settings.x} placeholders (contract 0094 §2.3)"
+          },
+          "qos": {
+            "enum": [
+              0,
+              1
+            ],
+            "description": "mqtt: the subscription's QoS, 1 by default; a QoS 1 message is acknowledged only after its events are stored (contract 0094 §2.4)"
           },
           "every": {
             "type": "string",
@@ -199,9 +500,205 @@
             "type": "string",
             "description": "poll: CEL over the answer giving the next page (a next_url or /path on the action's host, or a page value bound as page for input:); null or empty stops. At most 50 pages per poll; a cut poll keeps its cursor"
           },
+          "body": {
+            "enum": [
+              "json",
+              "form",
+              "text",
+              "none",
+              "edi"
+            ],
+            "description": "webhook: how the body is read: json (default; an object or an array), form (urlencoded or multipart text fields), text (a string), none (headers only) (contract 0086 §1), edi (an EDIFACT or X12 interchange parsed into its tree: standard, interchange, groups, messages; for_each: 'messages[]' gives one event per message, contract 0095 §5)"
+          },
+          "handshake": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when"
+            ],
+            "description": "webhook: a subscription check answered with its own body, status and content type, starting nothing (contract 0086 §6)",
+            "properties": {
+              "method": {
+                "enum": [
+                  "GET",
+                  "POST"
+                ],
+                "description": "GET (default) or POST"
+              },
+              "when": {
+                "type": "string",
+                "description": "CEL over query, headers, empty, auth.<field>, and body with signed: true; true makes the request the handshake"
+              },
+              "signed": {
+                "type": "boolean",
+                "description": "true: the request is verified (verify:) before when is evaluated, and when and respond may read body (Slack url_verification)"
+              },
+              "respond": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 299
+                  },
+                  "content_type": {
+                    "enum": [
+                      "text/plain",
+                      "application/json"
+                    ]
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "a template over {query.<name>}, {header.<Name>} and, signed, {body.<path>}; never {auth.*}"
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "verify": {
             "type": "object",
-            "description": "webhook: signature (an HMAC of the raw body or of canonical lines in a header; or, with field and concat, a plain hash carried in the body: contract 0002), or header + equals (a shared token), or challenge"
+            "description": "webhook: signature (an HMAC or ECDSA signature of the raw body, canonical lines or a message, in a header or a body field; or, with field and concat, a plain hash carried in the body: contracts 0002, 0086), header + equals (a shared token), field + equals (a body value that equals a secret), or challenge. A verify block with no usable check refuses every request (contract 0002, refinement of 28 Nov 2026)",
+            "additionalProperties": false,
+            "properties": {
+              "header": {
+                "type": "string"
+              },
+              "equals": {
+                "type": "string",
+                "description": "the secret auth field a header or body value equals"
+              },
+              "field": {
+                "type": "string",
+                "description": "with equals: a body path ([] walks a list; every value must equal) (contract 0086 §7)"
+              },
+              "challenge": {
+                "type": "string",
+                "description": "CEL over the GET query and auth.<field>: true echoes hub.challenge (Meta)"
+              },
+              "signature": {
+                "type": "object",
+                "properties": {
+                  "header": {
+                    "type": "string",
+                    "description": "the header carrying the signature"
+                  },
+                  "field": {
+                    "type": "string",
+                    "description": "a body path carrying the signature (with concat: a plain hash; with message: an HMAC or ECDSA signature)"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "description": "exact text before the signature (v0=, sha256=)"
+                  },
+                  "parse": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "keys"
+                    ],
+                    "description": "a composite header such as t=<ts>,v1=<sig>[,v1=...] (contract 0086 §3)",
+                    "properties": {
+                      "separator": {
+                        "type": "string",
+                        "description": "between items, default ','"
+                      },
+                      "pair": {
+                        "type": "string",
+                        "description": "between a name and its value, default '='"
+                      },
+                      "keys": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "vendor name -> role: signature or timestamp"
+                      }
+                    }
+                  },
+                  "alg": {
+                    "enum": [
+                      "hmac-sha256",
+                      "hmac-sha1",
+                      "hmac-sha512",
+                      "sha1",
+                      "sha256",
+                      "sha512",
+                      "md5",
+                      "ecdsa-sha256",
+                      "rsa-sha256"
+                    ],
+                    "description": "hmac-* (default hmac-sha256), or ecdsa-sha256 / rsa-sha256 with a public key; with concat a plain hash sha1, sha256, sha512 or md5"
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "the auth field of the key (a secret; a public key for ecdsa-sha256 and rsa-sha256)"
+                  },
+                  "key_encoding": {
+                    "enum": [
+                      "text",
+                      "hex",
+                      "base64"
+                    ],
+                    "description": "how the key text becomes bytes, after key_prefix is removed"
+                  },
+                  "key_prefix": {
+                    "type": "string",
+                    "description": "removed from the key before key_encoding (whsec_)"
+                  },
+                  "encoding": {
+                    "enum": [
+                      "hex",
+                      "base64"
+                    ]
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "canonical lines joined with \\n (contract 0002)"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "a template over {body.raw}, {body.<path>}, {header.<Name>}, {request.method}, {request.url}, {request.target}, {request.body_sha256_hex}, {form.sorted}, {timestamp} and {auth.<field>} (contract 0086 §3)"
+                  },
+                  "concat": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "a plain hash of body fields and the key (contract 0002)"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "description": "exactly one placeholder giving the request's timestamp ({header.X}, {body.<path>}), unless parse has a timestamp role"
+                  },
+                  "timestamp_format": {
+                    "enum": [
+                      "unix",
+                      "unix_ms",
+                      "rfc3339"
+                    ]
+                  },
+                  "max_age": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(s|m|h)$",
+                    "description": "refuse a timestamp older (or further in the future) than this, at most 24h (contract 0086 §4)"
+                  },
+                  "replay": {
+                    "type": "string",
+                    "description": "a template (message placeholders and {signature}) naming what a genuine delivery uses once; the same value with another body is refused (needs max_age)"
+                  }
+                }
+              }
+            }
           },
           "confirm": {
             "type": "object",
@@ -242,6 +739,21 @@
             "required": [
               "mail"
             ]
+          },
+          {
+            "required": [
+              "sftp"
+            ]
+          },
+          {
+            "required": [
+              "db"
+            ]
+          },
+          {
+            "required": [
+              "mqtt"
+            ]
           }
         ],
         "additionalProperties": false,
@@ -258,6 +770,102 @@
               "send"
             ],
             "description": "A mail action instead of request: (contract 0068): fetch reads new messages from the receive server (a poll trigger's action), send sends one over SMTP. Needs the connector's mail: block"
+          },
+          "sftp": {
+            "enum": [
+              "put",
+              "get",
+              "list",
+              "move",
+              "delete"
+            ],
+            "description": "An SFTP action instead of request: (contract 0093 §6): put uploads a file or text, get downloads one to an attachment or text, list gives the files not seen yet (a poll trigger's action), move and delete tidy up. Needs the connector's sftp: block"
+          },
+          "response": {
+            "description": "How the answer is read (contract 0093 §1): json (default; text when it does not parse), xml (elements to maps, attributes as @name, repeated elements as lists, text as #text beside children), or soap (the content of Body; a Fault fails the call). The object form adds lists: dotted element paths that are always lists",
+            "oneOf": [
+              {
+                "enum": [
+                  "json",
+                  "xml",
+                  "soap"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "format"
+                ],
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "json",
+                      "xml",
+                      "soap"
+                    ]
+                  },
+                  "lists": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Dotted paths of local element names from the top of response, e.g. EnumerationResults.Blobs.Blob, made lists even with one element"
+                  }
+                }
+              }
+            ]
+          },
+          "db": {
+            "type": "object",
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false,
+            "description": "A database read instead of request: (contract 0094 §1): one fixed SELECT with :name parameters bound from the action's inputs, run in a read-only transaction. Answers {rows, count, truncated}. Needs the connector's db: block",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "one SELECT (or WITH ... SELECT): no ;, comments, writes, locks or INTO; values only as :name parameters (validator db_query, db_param)"
+              },
+              "max_rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5000,
+                "description": "500 by default; more rows set truncated: true and come on the next poll"
+              },
+              "timeout": {
+                "type": "string",
+                "description": "1s-60s, 10s by default"
+              }
+            }
+          },
+          "mqtt": {
+            "type": "object",
+            "required": [
+              "publish"
+            ],
+            "additionalProperties": false,
+            "description": "An MQTT publish instead of request: (contract 0094 §2.2). The message is the action's payload:. Needs the connector's mqtt: block",
+            "properties": {
+              "publish": {
+                "type": "string",
+                "description": "the topic, a template over {input.x} and {settings.x} (each filled value is one level); no wildcards"
+              },
+              "qos": {
+                "enum": [
+                  0,
+                  1
+                ],
+                "description": "1 by default: the call succeeds when the broker acknowledged the message"
+              },
+              "retain": {
+                "type": "boolean"
+              }
+            }
+          },
+          "payload": {
+            "description": "mqtt: the message, a JSON template like a request body, or a text template (contract 0094 §2.2)"
           },
           "request": {
             "type": "object",
@@ -279,15 +887,123 @@
               "url": {
                 "type": "string"
               },
+              "encoding": {
+                "enum": ["json", "form", "multipart", "raw", "xml"],
+                "default": "json",
+                "description": "How the body is sent (contract 0083): json (default), form (application/x-www-form-urlencoded, nested maps as a[b]), multipart (multipart/form-data, file inputs as file parts), raw (one file input's bytes, or a text template) or xml (a text template whose values are XML-escaped). Not on a GET"
+              },
+              "arrays": {
+                "enum": ["indexed", "brackets", "repeat"],
+                "default": "indexed",
+                "description": "form and multipart: how a list of scalars is named: indexed a[0]=x, brackets a[]=x, repeat a=x&a=y (contract 0083 §2)"
+              },
+              "json_fields": {
+                "type": "array",
+                "items": {"type": "string"},
+                "uniqueItems": true,
+                "description": "form and multipart: top-level body keys sent as one compact JSON text instead of nested names (contract 0083 §2, §3)"
+              },
               "headers": {
                 "type": "object",
                 "additionalProperties": {
-                  "type": "string"
-                }
+                  "oneOf": [{"type": "string"}, {"type": "object"}]
+                },
+                "description": "Each value a template. A map value is sent as compact JSON with non-ASCII as \\uXXXX, built by the kernel (Dropbox-API-Arg, contract 0083 §6). Content-Type follows request.encoding"
               },
-              "body": {},
+              "body": {
+                "description": "json: any value; form and multipart: a map; raw: {input.<file input>} or a text template; xml: a text template (contract 0083)"
+              },
               "query": {
                 "type": "object"
+              },
+              "soap": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "body"
+                ],
+                "description": "A SOAP call (contract 0093 §3): the kernel builds the envelope around body (an XML template whose values are escaped), sets SOAPAction (1.1) or the action parameter (1.2), and adds a WS-Security UsernameToken. No body or encoding next to it; the method is POST; the answer is read as soap",
+                "properties": {
+                  "version": {
+                    "enum": [
+                      "1.1",
+                      "1.2",
+                      1.1,
+                      1.2
+                    ],
+                    "description": "1.1 (default): text/xml and SOAPAction; 1.2: application/soap+xml with action="
+                  },
+                  "action": {
+                    "type": "string",
+                    "description": "The SOAP action URI: literal or {settings.x}"
+                  },
+                  "namespaces": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Prefixes declared on the Envelope, e.g. {sfin: http://sap.com/xi/SAPSCORE/SFIN}; soap, wsse, wsu and xml* are reserved"
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "XML template put in soap:Header after the WS-Security header"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "XML template put in soap:Body; every placeholder value is XML-escaped"
+                  },
+                  "security": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "username",
+                      "password"
+                    ],
+                    "description": "WS-Security UsernameToken (OASIS UsernameToken Profile 1.0); the kernel puts the password in",
+                    "properties": {
+                      "username": {
+                        "type": "string"
+                      },
+                      "password": {
+                        "type": "string",
+                        "description": "exactly {auth.<field>} of a secret auth field"
+                      },
+                      "password_type": {
+                        "enum": [
+                          "text",
+                          "digest"
+                        ],
+                        "description": "text (default): PasswordText; digest: PasswordDigest with a nonce and created"
+                      }
+                    }
+                  }
+                }
+              },
+              "graphql": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "query"
+                ],
+                "description": "A GraphQL call (contract 0093 §4): {query, variables, operationName} sent as JSON. The query is sent as written (no placeholders); variables are rendered like a JSON body. errors in the answer fail the call. No body or encoding next to it; the method is POST",
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  },
+                  "variables": {
+                    "type": "object"
+                  },
+                  "operation_name": {
+                    "type": "string"
+                  },
+                  "partial": {
+                    "enum": [
+                      "fail",
+                      "allow"
+                    ],
+                    "description": "fail (default): errors fail the call even with data; allow: an answer with data keeps it, and output: reads errors"
+                  }
+                }
               }
             }
           },
@@ -320,11 +1036,22 @@
                 "items": {
                   "type": "integer"
                 }
+              },
+              "codes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Vendor error codes that are retried (contract 0093 §5): a GraphQL error's extensions.code (THROTTLED), a SOAP fault code's local name or subcode"
               }
             }
           },
           "idempotency": {
             "type": "string"
+          },
+          "sign": {
+            "const": false,
+            "description": "false: auth.sign does not sign this action (contract 0087); Basic, OAuth2 and the action's own headers still apply"
           },
           "allow_secret_in": {
             "type": "array",
@@ -348,11 +1075,16 @@
     "mail": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "password"
-      ],
       "description": "The mail servers of a mail connector (contract 0068): every value a template over {auth.x} and {settings.x}, or a literal. Its actions say mail: fetch or mail: send",
       "properties": {
+        "auth": {
+          "enum": [
+            "password",
+            "xoauth2",
+            "oauthbearer"
+          ],
+          "description": "How the kernel logs in (contract 0091): password (default) sends mail.password; xoauth2 or oauthbearer send the connector's OAuth2 access_token over SASL (auth.type oauth2, mail.username set, no mail.password; validator mail_oauth_invalid)"
+        },
         "receive": {
           "type": "object",
           "additionalProperties": false,
@@ -404,7 +1136,7 @@
         },
         "password": {
           "type": "string",
-          "description": "exactly {auth.<field>} of a secret auth field (validator mail_password_not_secret)"
+          "description": "exactly {auth.<field>} of a secret auth field (validator mail_password_not_secret); required with auth: password, absent with xoauth2 or oauthbearer"
         },
         "from": {
           "type": "string",
@@ -415,18 +1147,232 @@
         }
       }
     },
+    "sftp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "username",
+        "host_key"
+      ],
+      "description": "The SFTP server of an SFTP connector (contract 0093 §6): every value a template over {auth.x} and {settings.x}, or a literal. Its actions say sftp: put | get | list | move | delete",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string",
+          "description": "22 when empty"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field; or private_key"
+        },
+        "private_key": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field holding a PEM key (Ed25519, ECDSA, RSA of 2048 bits or more)"
+        },
+        "passphrase": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field, with private_key"
+        },
+        "host_key": {
+          "type": "string",
+          "description": "Required pin of the server's key: SHA256:<base64> fingerprints or public key lines (ssh-ed25519 AAAA...), separated by commas or new lines. There is no trust on first use"
+        },
+        "root": {
+          "type": "string",
+          "description": "The folder every path is inside (the login folder when empty); no .."
+        }
+      }
+    },
+    "db": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "driver",
+        "password"
+      ],
+      "description": "The database of a db connector (contract 0094 §1): read-only, over TLS. Every value but driver, tls and network a template over {auth.x} and {settings.x}, or a literal. Its actions say db: {query}",
+      "properties": {
+        "driver": {
+          "enum": [
+            "postgres",
+            "mysql"
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string",
+          "description": "5432 (postgres) or 3306 (mysql) when empty"
+        },
+        "database": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field (validator db_password_not_secret)"
+        },
+        "tls": {
+          "enum": [
+            "verify-full",
+            "verify-ca"
+          ],
+          "description": "verify-full (default) checks the chain and the server's name; verify-ca the chain only and needs ca. There is no plain-text mode"
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM of the CA (or CAs) to trust instead of the system roots"
+        },
+        "server_name": {
+          "type": "string",
+          "description": "the name in the server's certificate when host is an address"
+        },
+        "network": {
+          "enum": [
+            "public",
+            "private"
+          ],
+          "description": "private: a company connector's server on the company's network, reachable only when the kernel's operator lists it in RANGKA_CONNECTOR_PRIVATE_NETS (contract 0094 §3)"
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broker"
+      ],
+      "description": "The MQTT 3.1.1 broker of a bus connector (contract 0094 §2), over TLS. Every value but tls and network a template over {auth.x} and {settings.x}, or a literal. Actions say mqtt: {publish}, triggers via: mqtt",
+      "properties": {
+        "broker": {
+          "type": "string",
+          "description": "the broker's host name"
+        },
+        "port": {
+          "type": "string",
+          "description": "8883 when empty"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "exactly {auth.<field>} of a secret auth field (validator mqtt_password_not_secret)"
+        },
+        "tls": {
+          "enum": [
+            "verify-full",
+            "verify-ca"
+          ]
+        },
+        "ca": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "network": {
+          "enum": [
+            "public",
+            "private"
+          ]
+        }
+      }
+    },
     "hosts": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9.-]+$"
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.*{}_-]+$",
+            "description": "A fixed host (graph.facebook.com), or an account host whose first label comes from a non-secret auth field: '{auth.subdomain}.zendesk.com' (contract 0082 §1)."
+          },
+          {
+            "type": "object",
+            "required": [
+              "pattern"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.*{}_-]+$",
+                "description": "'{auth.<field>}<fixed text>.<vendor domain>', or '{auth.<field>}' with any_domain (contract 0082 §1)."
+              },
+              "labels": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4,
+                "description": "The most DNS labels the owner's value may have (default 1), e.g. 3 for <id>.<region>.<provider>.clickhouse.cloud (contract 0082 §1)."
+              },
+              "any_domain": {
+                "type": "boolean",
+                "description": "The value is a whole host on a domain the owner owns (a store's own domain): https only, public addresses only, reported as a warning (contract 0082 §4)."
+              }
+            }
+          }
+        ]
       },
       "uniqueItems": true,
-      "description": "Hosts the connector talks to, e.g. [graph.facebook.com]. An action that carries a secret may only send it to these hosts (contract 0017 §5)."
+      "description": "Hosts the connector talks to, e.g. [graph.facebook.com]. An action that carries a secret may only send it to these hosts (contract 0017 §5), or to an account host resolved with the org's own value (contract 0082)."
     },
     "money": {
       "type": "boolean",
       "description": "Marks a payment, bank or tax service: a company connector that touches money is flagged and gets a higher risk (contract 0033 §4)."
+    },
+    "certification": {
+      "type": "object",
+      "required": ["tier"],
+      "additionalProperties": false,
+      "description": "How far the catalogue vouches for this connector (contract 0079 §1). Without it the tier is community. Supersedes experimental.risk.",
+      "properties": {
+        "tier": {
+          "enum": ["verified", "community", "unofficial"],
+          "description": "verified: the Rangka team ran it against the live vendor on verified_at. community: written from a spec or docs, never run live by the team (the default). unofficial: the vendor does not sanction the API, so numbers or accounts may be banned."
+        },
+        "verified_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "verified only, required: the day the team last ran it against the live vendor (YYYY-MM-DD)."
+        },
+        "verified_by": {"type": "string", "description": "verified only: who ran it."},
+        "reason": {
+          "$ref": "model.json#/$defs/label",
+          "description": "unofficial only, required: why the vendor may ban numbers or accounts, shown to the owner before they install it."
+        }
+      }
+    },
+    "environments": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Named environments with their own hosts, e.g. sandbox and production (contract 0079 §2). An action reads the active environment's values as {env.<key>}. The owner switches the active one per org; without a choice it is the first test environment, else the first listed. hosts: must list every host of every environment.",
+      "items": {
+        "type": "object",
+        "required": ["name", "values"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "label": {"$ref": "model.json#/$defs/label"},
+          "test": {"type": "boolean", "description": "An environment that moves no real money or messages (a vendor sandbox)."},
+          "values": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+            "additionalProperties": {"type": "string", "minLength": 1},
+            "description": "Plain values the connector fixes for this environment (a host, a base URL), read as {env.<key>}. Never secrets."
+          }
+        }
+      }
     },
     "experimental": {
       "type": "object",
@@ -439,6 +1385,26 @@
           ],
           "default": "owner",
           "description": "Who provides the auth fields (contract 0063 §2). host: the platform that runs the kernel serves this catalogue connector and writes every auth field with a secrets:host token; the owner sets none of them, and a kernel serves it only when RANGKA_HOST_CONNECTORS names it. owner (the default): the owner sets them."
+        },
+        "risk": {
+          "type": "object",
+          "required": [
+            "level"
+          ],
+          "additionalProperties": false,
+          "description": "Deprecated (contract 0079 §1): use certification: {tier: unofficial, reason}. Still read: marks a connector that talks to a vendor through an unofficial API, so numbers or accounts may be banned (WhatsApp gateways that drive a personal session, for example). The validator warns connector_unofficial and experimental_risk_deprecated, and the catalogue exposes it. Not a security boundary.",
+          "properties": {
+            "level": {
+              "enum": [
+                "unofficial"
+              ],
+              "description": "unofficial: the vendor does not sanction this API."
+            },
+            "reason": {
+              "$ref": "model.json#/$defs/label",
+              "description": "Why it is risky, shown to the owner before they install it."
+            }
+          }
         },
         "source": {
           "type": "object",
@@ -502,7 +1468,8 @@
           "$ref": "model.json#/$defs/label"
         },
         "type": {
-          "type": "string"
+          "type": "string",
+          "description": "A field type (data, int, json, ...). An action input of type file holds an attachment of the org: its id or an object with id, sent as a multipart file part or a raw body (contract 0083 §3)"
         },
         "required": {
           "type": "boolean"

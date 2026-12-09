@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +47,25 @@ type Service struct {
 	UpstreamHTTP *http.Client
 	// Log receives operator messages; it never gets a token, code, secret or claim value.
 	Log func(format string, args ...any)
+	// TwoFactor reads system.rk auth.two_factor (contract 0100 §1); nil means off (the server always sets it, and an
+	// absent key reads as owners). TwoFactorRoles reads auth.two_factor_roles.
+	TwoFactor      func() any
+	TwoFactorRoles func() []string
+	// PasswordMin reads auth.password_min_length (0 = DefaultPasswordMinLength); Breach builds the check of
+	// auth.breached_passwords (nil or a nil result = no check). Contract 0099 §1.
+	PasswordMin func() int
+	Breach      func() *BreachCheck
+	// Sealer encrypts TOTP secrets at rest (secrets.Service); nil keeps them unsealed.
+	Sealer Sealer
+	// Notify sends a kernel notice to one person in every organisation they belong to (contract 0066); nil = none.
+	Notify func(ctx context.Context, n Notice)
+	// MailCode mails a short message to one address, now (the kernel's notify.email SMTP); nil when the kernel does
+	// not mail. Contract 0100 §3: the proof before a first enrolment.
+	MailCode func(ctx context.Context, to, subject, body string) error
+	// CanMail reports whether MailCode can send now (nil: whenever MailCode is set).
+	CanMail func() bool
+	// ClientIP is the client address of a request (RANGKA_TRUSTED_PROXIES aware); nil uses the connection's.
+	ClientIP func(r *http.Request) string
 	// OnFirstSignIn runs after the account's first session set rk_users.signed_in_at (contract 0056 §2: the member
 	// record turns active). nil = nothing to do.
 	OnFirstSignIn func(ctx context.Context, userID int64)
@@ -68,9 +89,15 @@ type Principal struct {
 	Chat bool
 	// System marks a system session (contract 0055 §2): nothing it does counts as the member's activity.
 	System bool
+	// TokenID is the rk_tokens.id of an API token (Via "token" or "ai"), else 0; the record history names it
+	// (contract 0101 §5).
+	TokenID int64
 	// Device is the paired device the request came from (contract 0058 §2): set with Via "device" (the device
 	// alone, no User) and on a person's session sent from a paired browser.
 	Device *Device
+	// Session is the rk_sessions id (sha256 of the cookie) for Via "session" and "pin". Push devices are tied to it or
+	// to TokenID (contract 0098 §2).
+	Session string
 }
 
 // Kind names the principal for a client that must know what it was given (MCP _meta "rangka/principal"): chat
@@ -99,6 +126,9 @@ func (p *Principal) Human() bool { return p.Via == "session" || p.Via == "dev" }
 // submit, actions, document approvals) treats both as that person.
 func (p *Principal) Person() bool { return p.Human() || p.Via == "pin" }
 
+// Clock is the service's time (Now, else the wall clock).
+func (s *Service) Clock() time.Time { return s.now() }
+
 func (s *Service) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -106,51 +136,138 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Login checks credentials and opens a session; it returns the cookie value.
+// Login checks credentials and opens a session; it returns the cookie value. A sign-in that needs its second step
+// (contract 0100) answers *ErrSecondStep with the pending session's cookie value.
 func (s *Service) Login(ctx context.Context, email, password, org string) (string, *User, error) {
 	return s.LoginAs(ctx, email, password, org, false)
 }
 
 // LoginAs is Login that may open a system session (contract 0055 §2): the same session, except that nothing it does
-// counts as activity. Signing in with a person's session counts as their activity.
+// counts as activity. Signing in with a person's session counts as their activity. It is SignIn without a client
+// address (only the account key of the throttle counts).
 func (s *Service) LoginAs(ctx context.Context, email, password, org string, system bool) (string, *User, error) {
-	id, err := Authenticate(ctx, s.DB, email, password)
+	res, err := s.SignIn(ctx, SignIn{Email: email, Password: password, Org: org, System: system})
 	if err != nil {
-		store.Audit(ctx, s.DB, org, strings.ToLower(email), "auth.login_failed", "user/"+strings.ToLower(email), "wrong email or password", nil)
 		return "", nil, err
 	}
-	u, err := LoadUser(ctx, s.DB, id, org)
-	if errors.Is(err, ErrNoMembership) && org != "" {
+	if res.Step != "" {
+		return res.Token, nil, &ErrSecondStep{Step: res.Step, Token: res.Token}
+	}
+	return res.Token, res.User, nil
+}
+
+// SignIn checks a password under the throttle (contract 0099 §3) and opens a session: full, or pending when the
+// account needs its second step (contract 0100 §4). Refusals: *ErrTooManyAttempts, ErrBadLogin, ErrNoMembership,
+// *ErrPasswordDisabled.
+func (s *Service) SignIn(ctx context.Context, in SignIn) (*SignInResult, error) {
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	att := attempt{email: email, ip: in.IP}
+	if in.KnownUser != 0 { // only a request with a verified rk_known cookie reads the account here
+		if r, err := s.DB.Query(ctx, "select known_gen from rk_users where id = $1 and email = $2", in.KnownUser, email); err == nil && len(r.Rows) > 0 {
+			att.known = true
+			att.knownKey = "k:" + strconv.FormatInt(in.KnownUser, 10) + ":" + strconv.FormatInt(toInt64(r.Rows[0][0]), 10)
+		}
+	}
+	res, err := s.reserve(ctx, att)
+	if err != nil {
+		return nil, err
+	}
+	id, err := Authenticate(ctx, s.DB, email, in.Password)
+	if errors.Is(err, ErrBadLogin) {
+		store.Audit(ctx, s.DB, in.Org, email, "auth.login_failed", "user/"+email, "wrong email or password", nil)
+		s.failed(ctx, res)
+		return nil, err
+	}
+	if err != nil {
+		s.giveBack(ctx, res)
+		return nil, err
+	}
+	if err := s.giveBack(ctx, res); err != nil {
+		return nil, err
+	}
+	u, err := LoadUser(ctx, s.DB, id, in.Org)
+	if errors.Is(err, ErrNoMembership) && in.Org != "" {
 		u, err = LoadUser(ctx, s.DB, id, "")
 	}
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	if err := s.checkPasswordPolicy(u); err != nil {
-		return "", nil, err
+	if err := s.checkPasswordPolicy(ctx, u); err != nil {
+		// an organisation that requires SSO (contract 0096 §4) refuses this member there; another of their
+		// organisations that allows a password is entered instead
+		var pd *ErrPasswordDisabled
+		if !errors.As(err, &pd) || !pd.SSO {
+			return nil, err
+		}
+		alt, aerr := s.passwordOrg(ctx, u)
+		if aerr != nil {
+			return nil, aerr
+		}
+		if alt == nil {
+			store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login_failed", "user/"+u.Email, "password sign-in refused: the organisation requires SSO", nil)
+			return nil, err
+		}
+		u = alt
 	}
-	ttl := s.SessionTTL
-	if ttl <= 0 {
-		ttl = 24 * time.Hour
+	return s.openSignIn(ctx, u, SessionPassword, in.System, att)
+}
+
+// RequestIP is the client address of r: ClientIP when set, else the connection's host.
+func (s *Service) RequestIP(r *http.Request) string {
+	if s.ClientIP != nil {
+		return s.ClientIP(r)
 	}
-	tok, err := s.openSession(ctx, u, ttl, SessionPassword, system, "")
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return "", nil, err
+		return r.RemoteAddr
 	}
-	var data map[string]any
-	if system {
-		data = map[string]any{"system": true}
-	}
-	store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login", "user/"+u.Email, "signed in", data)
-	return tok, u, nil
+	return host
 }
 
 // How a session was opened (rk_sessions.method).
 const (
 	SessionPassword = "password"
 	SessionUpstream = "upstream"
-	SessionPin      = "pin" // a cashier PIN on a paired device (contract 0058 §2)
+	SessionPin      = "pin"  // a cashier PIN on a paired device (contract 0058 §2)
+	SessionSAML     = "saml" // an organisation's SAML provider (contract 0096 §3.5): pinned to that organisation
 )
+
+// SAMLSessionTTL is the longest a SAML session lasts (contract 0096 §3.5); the assertion's SessionNotOnOrAfter may
+// shorten it.
+const SAMLSessionTTL = 12 * time.Hour
+
+// ErrSSOSessionPinned refuses moving a SAML session to another organisation (contract 0096 §3.5).
+var ErrSSOSessionPinned = errors.New("Sesi SSO hanya berlaku di usaha tempatmu masuk. Masuk lagi di usaha lain.")
+
+// OpenSAMLSession opens a session for u in u.Org after a verified SAML sign-in (contract 0096 §3.5). ttl is capped
+// at SAMLSessionTTL.
+func (s *Service) OpenSAMLSession(ctx context.Context, u *User, ttl time.Duration) (string, error) {
+	if ttl <= 0 || ttl > SAMLSessionTTL {
+		ttl = SAMLSessionTTL
+	}
+	return s.openSession(ctx, u, ttl, SessionSAML, false, "")
+}
+
+// passwordOrg is another membership of u where a password sign-in is allowed (contract 0096 §4); nil when none.
+func (s *Service) passwordOrg(ctx context.Context, u *User) (*User, error) {
+	ms, err := Memberships(ctx, s.DB, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if m.ID == u.Org || m.Sandbox {
+			continue
+		}
+		alt, err := LoadUser(ctx, s.DB, u.ID, m.ID)
+		if err != nil {
+			continue
+		}
+		if s.checkPasswordPolicy(ctx, alt) == nil {
+			return alt, nil
+		}
+	}
+	return nil, nil
+}
 
 // openSession stores a session for u in its organisation and returns the cookie value. Password sessions last
 // auth.session_ttl; upstream sessions UpstreamSessionTTL; PIN sessions at most PinSessionTTL. method is SessionPassword,
@@ -160,10 +277,15 @@ const (
 // (contract 0055 §2) is Cloud acting on its own: it is not the person signing in, so it neither ends their sign-in
 // links nor marks them signed in.
 func (s *Service) openSession(ctx context.Context, u *User, ttl time.Duration, method string, system bool, deviceID string) (string, error) {
+	return s.startSession(ctx, u, ttl, method, system, deviceID, false)
+}
+
+// startSession is openSession with twoFactor: the session passed a second step (contract 0100 §4).
+func (s *Service) startSession(ctx context.Context, u *User, ttl time.Duration, method string, system bool, deviceID string, twoFactor bool) (string, error) {
 	tok := RandomToken("", 32)
 	now := s.now()
-	if _, err := s.DB.Query(ctx, "insert into rk_sessions (id, user_id, org_id, created_at, expires_at, method, system, device_id) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-		HashToken(tok), u.ID, u.Org, now, now.Add(ttl), method, system, nullIf(deviceID)); err != nil {
+	if _, err := s.DB.Query(ctx, "insert into rk_sessions (id, user_id, org_id, created_at, expires_at, method, system, device_id, two_factor) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		HashToken(tok), u.ID, u.Org, now, now.Add(ttl), method, system, nullIf(deviceID), twoFactor); err != nil {
 		return "", err
 	}
 	if system {
@@ -204,7 +326,7 @@ func (s *Service) touch(ctx context.Context, userID int64, org string) {
 // otherwise); an upstream session is not limited.
 func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, error) {
 	id := HashToken(cookie)
-	res, err := s.DB.Query(ctx, "select user_id, method from rk_sessions where id = $1 and expires_at > $2", id, s.now())
+	res, err := s.DB.Query(ctx, "select user_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", id, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +336,9 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 	if res.Rows[0][1].(string) == SessionPin { // a PIN session belongs to its device's organisation (contract 0058 §2)
 		return nil, ErrNoMembership
 	}
+	if res.Rows[0][1].(string) == SessionSAML { // one organisation's provider vouches for nobody elsewhere (contract 0096 §3.5)
+		return nil, ErrSSOSessionPinned
+	}
 	u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), org)
 	if err != nil {
 		return nil, err
@@ -222,8 +347,12 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 		return nil, ErrNoMembership
 	}
 	if res.Rows[0][1].(string) != SessionUpstream {
-		if err := s.checkPasswordPolicy(u); err != nil {
+		if err := s.checkPasswordPolicy(ctx, u); err != nil {
 			return nil, err
+		}
+		// a password session without the second step does not enter an organisation where the role must have it
+		if passed, _ := res.Rows[0][2].(bool); !passed && len(u.Roles) > 0 && s.RoleMustUseTwoFactor(u.Roles[0]) {
+			return nil, ErrSwitchNeedsTwoFactor
 		}
 	}
 	if _, err := s.DB.Query(ctx, "update rk_sessions set org_id = $1 where id = $2", u.Org, id); err != nil {
@@ -232,6 +361,10 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 	store.Audit(ctx, s.DB, u.Org, u.Email, "auth.org_switched", "org/"+u.Org, "switched organisation", nil)
 	return u, nil
 }
+
+// ErrSwitchNeedsTwoFactor refuses moving a session without the second step into an organisation where the role must
+// use it (contract 0100 §4).
+var ErrSwitchNeedsTwoFactor = errors.New("Peranmu di organisasi ini wajib memakai verifikasi dua langkah. Keluar, lalu masuk lagi.")
 
 // Logout ends a session.
 func (s *Service) Logout(ctx context.Context, cookie string) error {
@@ -286,8 +419,12 @@ const ScopeMembersWrite = "members:write"
 // treats its holder as Zafdoz acting for the person who minted it.
 const ScopeAssistant = "assistant"
 
+// ScopeWebhooksWrite lets an API token create, change, rotate and redeliver outbound webhooks (contract 0092 §9).
+// Only an owner with a browser session can mint it; a token without it may only read them.
+const ScopeWebhooksWrite = "webhooks:write"
+
 // TokenScopes are the scopes an API token may carry.
-var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true}
+var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true, ScopeWebhooksWrite: true}
 
 // ValidTokenScope reports whether scope is one an API token may carry: a fixed scope of TokenScopes, or an
 // integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0106 §3).
@@ -333,7 +470,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		tok := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 		if strings.HasPrefix(tok, "rk_") {
 			res, err := s.DB.Query(ctx, `update rk_tokens set last_used_at = now(), req_count = case when req_day = current_date then req_count + 1 else 1 end, req_day = current_date where token_hash = $1 and (expires_at is null or expires_at > $2)
-				returning user_id, org_id, array_to_string(scopes, ' ')`, HashToken(tok), s.now())
+				returning user_id, org_id, array_to_string(scopes, ' '), id`, HashToken(tok), s.now())
 			if err != nil {
 				return nil, err
 			}
@@ -351,7 +488,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 				return nil, err
 			}
 			scope := res.Rows[0][2].(string)
-			p := &Principal{User: u, Via: "token", Scope: scope}
+			p := &Principal{User: u, Via: "token", Scope: scope, TokenID: res.Rows[0][3].(int64)}
 			if p.HasScope(ScopeAssistant) {
 				p.Via = "ai"
 			}
@@ -384,13 +521,18 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		return &Principal{User: u, Via: "oidc", Scope: scope}, nil
 	}
 	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, '') from rk_sessions where id = $1 and expires_at > $2", HashToken(c.Value), s.now())
+		// a pending session (contract 0100 §4) is no session here
+		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, ''), method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", HashToken(c.Value), s.now())
 		if err != nil {
 			return nil, err
 		}
 		if len(res.Rows) > 0 {
 			if res.Rows[0][1].(string) == "" {
 				return nil, ErrUnauthenticated
+			}
+			// a session that never passed the second step while its person now must (contract 0100 §4)
+			if err := s.holdStaleSession(ctx, HashToken(c.Value), res.Rows[0][0].(int64), res.Rows[0][4].(string), res.Rows[0][5].(bool)); err != nil {
+				return nil, err
 			}
 			u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), res.Rows[0][1].(string))
 			if errors.Is(err, ErrNoMembership) {
@@ -400,7 +542,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 				return nil, err
 			}
 			system, _ := res.Rows[0][2].(bool)
-			p := &Principal{User: u, Via: "session", System: system}
+			p := &Principal{User: u, Via: "session", System: system, Session: HashToken(c.Value)}
 			if devID := res.Rows[0][3].(string); devID != "" { // a PIN session: the device's outlet only (contract 0058 §2)
 				d, err := s.pinSessionDevice(ctx, devID, u)
 				if err != nil {
@@ -426,7 +568,41 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		}
 		return &Principal{Via: "device", Device: d}, nil
 	}
+	// a pending session (no device either) answers with its step every time, so the web app keeps the second step
+	// open. It comes before dev-open: a person half-way through signing in to one organisation is never served as
+	// the dev principal of the default one (contract 0100 §4).
+	c, err := r.Cookie(CookieName)
+	cookie := ""
+	if err == nil {
+		cookie = c.Value
+	}
+	if cookie != "" {
+		pend, err := s.PendingSession(ctx, cookie)
+		if err != nil {
+			return nil, err
+		}
+		if pend != nil {
+			step := StepTwoFactor
+			if pend.Stage == stageEnrol {
+				step = StepEnrol
+			}
+			return nil, &ErrNeedsSecondStep{Step: step}
+		}
+	}
 	if s.DevOpen {
+		// dev-open stands in for anonymous requests only. A cookie that names a session row the kernel issued
+		// (expired, full or pending) belongs to a person who signed in, perhaps to another organisation: it is
+		// refused (sign in again), never answered as the default org's owner. A cookie naming no row (signed out,
+		// or left over from an earlier demo database) is anonymous and gets the dev principal, as before.
+		if cookie != "" {
+			res, err := s.DB.Query(ctx, "select 1 from rk_sessions where id = $1", HashToken(cookie))
+			if err != nil {
+				return nil, err
+			}
+			if len(res.Rows) > 0 {
+				return nil, ErrUnauthenticated
+			}
+		}
 		return s.devPrincipal(ctx)
 	}
 	return nil, nil
@@ -498,4 +674,28 @@ func (s *Service) Client(id string) *Client {
 		}
 	}
 	return nil
+}
+
+// SessionMethod returns how the session of cookie was opened and when (contract 0096 §3.2 asks for a recent
+// non-SAML sign-in before linking); ErrUnauthenticated when the session is gone.
+func (s *Service) SessionMethod(ctx context.Context, cookie string) (method string, created time.Time, err error) {
+	res, err := s.DB.Query(ctx, "select method, created_at from rk_sessions where id = $1 and expires_at > $2", HashToken(cookie), s.now())
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if len(res.Rows) == 0 {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	created, _ = res.Rows[0][1].(time.Time)
+	return res.Rows[0][0].(string), created, nil
+}
+
+// CheckOwnPassword reports whether password is the account's own (a re-authentication; never audited as a sign-in).
+func (s *Service) CheckOwnPassword(ctx context.Context, userID int64, password string) (bool, error) {
+	res, err := s.DB.Query(ctx, "select coalesce(password_hash, '') from rk_users where id = $1", userID)
+	if err != nil || len(res.Rows) == 0 {
+		return false, err
+	}
+	h := res.Rows[0][0].(string)
+	return h != "" && password != "" && CheckPassword(h, password), nil
 }

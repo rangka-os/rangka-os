@@ -33,6 +33,9 @@ URL before `console.js` loads:
 <script>window.RANGKA_CONSOLE_CONFIG = { baseUrl: "http://localhost:8080" }</script>
 ```
 
+A Console on another origin needs that origin in the kernel's `RANGKA_CORS_ORIGINS` (for the example above,
+`RANGKA_CORS_ORIGINS=http://localhost:8000`); otherwise the kernel sends no CORS headers and refuses its writes.
+
 The adapter probes `GET /api/v1/system/status` (2.5 s). 200 + JSON → kernel mode; 401/403 → kernel mode with a sign-in
 form (`POST /auth/login`); network error, timeout, 404 or a non-JSON answer → demo mode. `?demo=1` forces demo.
 The sidebar footer shows **Mode demo** (purple) or **Terhubung** (green) and says why.
@@ -63,6 +66,14 @@ removed on sign-out. Never in demo mode.
   `PUT …/layout`; a 403 keeps the local state quietly. Demo mode lists `lead_to_cash` and `quote_to_cash` from
   `../canvas/testdata/` and answers an edit with a fake change set `cs_demo`. Adapter: `api.processes / process /
   processOps / saveProcessLayout`.
+- **Paket** (`#/packages`; Lapis 5, next to Katalog; contract 0004 §9): tables Terpasang (source, signing key, check),
+  Pembaruan (changelog, "major" when a range change is needed) and Dilepas (rows kept per model, read-only rows and CSV for
+  the owner), plus the index line and Muat ulang indeks. Pasang lagi, Perbarui, Lepas and Hapus data each open a change
+  set. Hapus data is owner only: the owner types the unit name, a backup is taken first, and an operator applies it on the
+  host (`rangka purge --changeset <id>`; apply from the Console answers 409 `purge_needs_operator`). On a request-only
+  kernel Muat ulang indeks and Hapus data are disabled with the reason. The change-set page shows **Rencana paket**
+  (`preview.packages`). Katalog gains a source column and "Versi baru tersedia". Demo mode: `?demo=1&request_only=1` shows
+  the request-only gates.
 - **Change set** (`#/changesets`, `#/changesets/<id>`): filterable list; detail with lifecycle Steps, ops (readable
   JSON Patch before preview, line diff of the `.rk` text after), validation findings, preview SQL + affected counts,
   risk and layers, history timeline. Buttons Validasi / Pratinjau / Tolak / Setujui / Terapkan / Kembalikan follow
@@ -70,11 +81,34 @@ removed on sign-out. Never in demo mode.
   high and the user is not the owner, or the user's role is not in `config.ai.approvers`. **Usulkan perubahan**
   (top bar) proposes a `replace` of any layer 2–6 file.
 - **Konektor**: installed connectors, health, triggers/actions, credentials (secret flags only), used by, recent events.
+  Health comes from `GET /api/v1/connectors/health` and `/connectors/<c>/health` (contract 0080): the Kesehatan column
+  says the state in a word (Sehat, Terganggu, Gagal, Perlu disambung ulang, Belum diatur, Nonaktif), and the drawer's
+  Kesehatan section gives the reason, last success and error, 24-hour and 7-day windows with latency, webhooks, polls,
+  the provider's limit with the 24-hour peak, the queue and the recent errors. A 403 or a 404 (older kernel) falls back to
+  the `/system/status` counts; other failures are said above the table.
+
+- **Webhook keluar** (`#/webhooks`, `#/webhooks/<id>`; Lapis 3, contract 0092): owner only. The subscriptions (made
+  here or declared in `system.rk` `webhooks:`) with status (Aktif, Mati, Dimatikan otomatis, Belum diaktifkan) and the
+  last delivery. **Buat webhook**: name, https URL, events (searchable list of model × op and the flows' `emit`
+  events), the role whose permissions shape the payload, an optional filter and a rate; the signing secret is shown
+  once, with Salin. Per subscription: settings, Kirim uji, Nyalakan/Matikan, Ganti rahasia (or Aktifkan for a declared
+  one), Konfirmasi ulang when a declaration changed since this org activated it, Hapus, the delivery log (attempts, codes, the body sent, the scrubbed answer, Kirim ulang) and a Python
+  verification snippet. Demo mode simulates two subscriptions and a receiver. Adapter: `api.webhooks / createWebhook /
+  patchWebhook / deleteWebhook / rotateWebhookSecret / testWebhook / webhookDeliveries / webhookDelivery /
+  redeliverWebhook`.
 - **Organisasi & member** (`#/orgs/<id>`): plan from `features.rk` (with `extends`), limit usage bars, capabilities,
   `config.rk` defaults, members with roles and 2FA.
+- **Masuk dengan SSO** (`#/sso`, owner; contract 0096): the SP values to give the identity provider (entityID, ACS
+  URL, metadata URL, certificate, each with Salin), provider metadata by URL, pasted XML or file, the provider fields,
+  attribute names, group → role rows, e-mail domains, "Buat anggota otomatis", "Peran bawaan SCIM", "Aktifkan" and
+  "Wajibkan SSO" (owners keep their password as the way in), "Coba masuk", "Hubungkan akun SSO saya", and **Token SCIM**
+  (base URL, create with the value shown once, list, revoke). When the kernel regenerated the SP key pair (an
+  organisation restored from its archive) a "Sertifikat SP berubah" notice asks the owner to update the provider and
+  confirm ("Sudah diperbarui di penyedia", `POST /api/v1/sso/sp-key/ack`). Demo mode keeps the settings in memory.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),
   layout settings and a shell preview painted with the theme's tokens.
 - **Audit log**: filter by kind, actor, organisation; paginated.
+- **Sampah** (`#/sampah`, Lapis 4, contract 0104): deleted records waiting in the restore bin, newest first, with who deleted each, when, and when it is purged. A row opens the entry in the app (`/app/#/sampah/<model>/<uid>`), where it is restored or purged; demo mode shows two sample entries.
 
 Demo mode adds a role switch (Pemilik / Manajer sales) in the side panel to show the owner-only rule.
 

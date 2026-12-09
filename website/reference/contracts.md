@@ -45,6 +45,25 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0037](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0037-nested-navigation.md) | Nested navigation: sub-levels in menus and nav.side | accepted and implemented |
 | [0038](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0038-responsive-layout.md) | Responsive behaviour in layout.rk | accepted and implemented |
 | [0039](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0039-counter-stock-per-outlet.md) | Counter: stock per outlet on the catalogue | proposed |
+| [0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md) | Password policy and login protection | as built |
+| [0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md) | Two-factor sign-in (TOTP) with recovery codes | as built |
+| [0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md) | Record history: field-level before and after on every write | implemented |
+| [0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md) | Sampah: deleted records go to a restore bin | implemented |
+| [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
+| [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
+| [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
+| [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |
+| [0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md) | Connector account hosts: a host per customer account | proposed |
+| [0084](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0084-connector-oauth-grants.md) | Connector OAuth2 grants: client credentials, JWT bearer, scopes and token request shapes | proposed |
+| [0085](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0085-connector-composed-signatures.md) | Connector composed signatures (HTTP-date, query in the target, signature inside a header) | proposed |
+| [0086](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0086-connector-webhook-bodies-and-verify.md) | Connector webhook bodies, signed messages, freshness, replay and handshakes | proposed |
+| [0087](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0087-connector-small-gaps.md) | Connector small gaps (text and hash functions, answer headers, epoch and body placeholders, per-action signing, Basic with a password) | proposed |
+| [0089](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0089-connector-sdk-cli.md) | Connector SDK CLI: `rangka connector new`, `test`, `pack` | proposed |
+| [0090](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0090-connector-oauth-consent.md) | Connector OAuth consent: app registry and the authorization code flow | proposed |
+| [0095](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0095-connector-edi.md) | Connector EDI: EDIFACT and X12 messages as a payload format | proposed |
+| [0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md) | S3-compatible storage for attachments and backups | proposed |
+| [0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md) | Push notifications (Web Push and FCM) with per-device subscriptions | proposed |
+| [0110](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0110-action-calls.md) | Action calls: a button that asks a connector and writes the answer back | proposed |
 
 The base contract (v0) follows.
 

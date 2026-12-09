@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0079: an unofficial connector says why.
+name: wa_unofficial
+label: {id: WhatsApp tidak resmi}
+summary: {id: Penghubung contoh lewat API tidak resmi.}
+version: 0.1.0
+hosts: [api.example.com]
+certification:
+  tier: unofficial
+  reason: {id: API tidak resmi; nomor bisa diblokir., en: Unofficial API; numbers may be banned.}
+auth:
+  type: token
+  fields:
+    - name: access_token
+      label: {id: Access token}
+      secret: true
+actions:
+  - name: send
+    label: {id: Kirim pesan}
+    request:
+      method: POST
+      url: https://api.example.com/send
+      headers: {Authorization: 'Bearer {auth.access_token}'}

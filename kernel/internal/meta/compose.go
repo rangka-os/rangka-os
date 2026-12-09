@@ -69,7 +69,7 @@ func (r *Registry) selected(cfg map[string]any, mods []string) []string {
 		return want
 	}
 	for _, a := range r.Apps {
-		if a.Kind != KindSite {
+		if a.Kind != KindSite && !a.Detached {
 			want = append(want, a.Name)
 		}
 	}
@@ -85,7 +85,9 @@ func (r *Registry) InstalledFor(cfg map[string]any) map[string]bool {
 	}
 	out := map[string]bool{}
 	for _, n := range r.Closure(r.selected(cfg, mods)) {
-		out[n] = true
+		if !r.App[n].Detached { // never installed (contract 0004 §7)
+			out[n] = true
+		}
 	}
 	if u := r.App[SiteUnit]; u != nil && u.Kind == KindSite {
 		out[SiteUnit] = true

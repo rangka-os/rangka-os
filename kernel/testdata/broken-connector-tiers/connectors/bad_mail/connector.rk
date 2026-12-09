@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# environment_mail: a mail connector's servers come from mail:, so it has no environments. Also an environment that
+# lacks a key the URL uses (environment_values_mismatch only, no host message in either validator).
+name: bad_mail
+label: {id: Surel dua lingkungan}
+summary: {id: Penghubung contoh untuk uji kode validator.}
+version: 0.1.0
+hosts: [api.sandbox.example.com, api.example.com]
+environments:
+  - name: sandbox
+    test: true
+    values: {api_host: api.sandbox.example.com}
+  - name: production
+    values: {base: api.example.com}
+auth:
+  type: basic
+  fields:
+    - {name: username, label: {id: Nama pengguna}}
+    - {name: password, label: {id: Kata sandi}, secret: true}
+mail:
+  send: {host: smtp.example.com}
+  username: '{auth.username}'
+  password: '{auth.password}'
+  from: '{auth.username}'
+actions:
+  - name: send_email
+    label: {id: Kirim email}
+    mail: send
+    input:
+      - {name: to, label: {id: Kepada}, required: true}
+      - {name: subject, label: {id: Subjek}, required: true}
+  - name: get
+    label: {id: Ambil}
+    request: {method: GET, url: 'https://{env.api_host}/x'}

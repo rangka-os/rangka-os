@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087: epoch, epoch_ms and body placeholders, sign: false, answer headers in output, the new CEL
+# functions; nothing to report
+name: small_gaps_ok
+label: {id: Small gaps ok}
+summary: {id: 'Tanda tangan epoch dan isi, header jawaban, fungsi teks.'}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: hmac
+  fields:
+    - {name: api_key, label: {id: API key}}
+    - {name: api_secret, label: {id: API secret}, secret: true}
+  sign:
+    alg: hmac-sha256
+    key: api_secret
+    encoding: hex
+    header: Authorization
+    value: 'hmac {auth.api_key}:{request.epoch_ms}:{signature}'
+    headers: {Request-ID: '{request.id}', X-Epoch: '{request.epoch}', X-Time: '{request.timestamp_compact}'}
+    lines: ["{request.epoch_ms}\r", "{request.method}\r", "{request.target}\r", "\r", "{request.body}"]
+actions:
+  - name: list_orders
+    request: {method: GET, url: https://api.vendor.example.com/orders}
+    output:
+      orders: response
+      total_pages: "int(http.headers['x-total-pages'])"
+      next_url: http.links.next
+      status: http.status
+      token: "url_query(http.headers['location'], 'token')"
+      first_word: "string(response).split(' ')[0].substring(0, 1).lowerAscii()"
+      hashed: "sha256(string(response), 'base64')"
+  - name: health
+    sign: false
+    request: {method: GET, url: https://api.vendor.example.com/health}

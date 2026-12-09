@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -84,6 +85,40 @@ func golden(t *testing.T, goldenFile string, o Options) {
 	}
 }
 
+// The Python validator reads directories only (contract 0004): with a rangka.lock in the site it says, in one line on
+// stderr, that package units are not checked, and its report is the same as without the lock.
+func TestPythonLockNotice(t *testing.T) {
+	site := t.TempDir()
+	if err := os.WriteFile(filepath.Join(site, "config.rk"), []byte("locale: id-ID\ncurrency: IDR\ntimezone: Asia/Jakarta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, string) {
+		cmd := exec.Command("python3", "../tools/rangka_validate.py", "testdata/modules-apps/apps", "--site", site)
+		cmd.Dir = "../.."
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		cmd.Run()
+		return out.String(), errb.String()
+	}
+	before, beforeErr := run()
+	if before == "" {
+		t.Skipf("python reference not run: %s", beforeErr)
+	}
+	if err := os.WriteFile(filepath.Join(site, "rangka.lock"), []byte("lock: 1\nunits: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, afterErr := run()
+	if after != before {
+		t.Errorf("the lock changed the report:\n--- with lock\n%s\n--- without\n%s", after, before)
+	}
+	if lines := strings.Split(strings.TrimSpace(afterErr), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "rangka.lock") || !strings.Contains(lines[0], "rangka validate") {
+		t.Errorf("stderr with a lock: %q", afterErr)
+	}
+	if strings.Contains(beforeErr, "rangka.lock") {
+		t.Errorf("stderr without a lock: %q", beforeErr)
+	}
+}
+
 func TestBrokenAppsMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-apps.expected.txt", Options{AppsDir: "testdata/broken-apps"})
 }
@@ -102,6 +137,37 @@ func TestBrokenHostConnectorMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-host-connector.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-host-connector/site", ConnectorsDir: "testdata/broken-host-connector/connectors"})
 }
 
+// Certification tiers and environments (contract 0079): every certification_* and environment_* code.
+func TestBrokenConnectorTiersMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-connector-tiers.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-connector-tiers/site", ConnectorsDir: "testdata/broken-connector-tiers/connectors"})
+}
+
+// The valid tier fixture warns only connector_unofficial.
+func TestConnectorTiersValid(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/connector-tiers/site", ConnectorsDir: "../../testdata/connector-tiers/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	rep.Print(&buf)
+	if all := rep.All(); len(all) != 1 || all[0].Code != "connector_unofficial" {
+		t.Fatalf("expected only connector_unofficial:\n%s", buf.String())
+	}
+}
+
+// Account hosts (contract 0082 §3): every account host code once, and the token_url codes.
+func TestBrokenAccountHostsMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-account-hosts.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-account-hosts/site", ConnectorsDir: "testdata/broken-account-hosts/connectors"})
+}
+
+// The valid account host fixture has only the any_domain warning (contract 0082 §4).
+func TestAccountHostsValid(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/account-hosts/site", ConnectorsDir: "../../testdata/account-hosts/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	rep.Print(&buf)
+	all := rep.All()
+	if len(all) != 1 || all[0].Code != "account_host_any_domain" || all[0].Level != "warn" {
+		t.Fatalf("expected only the any_domain warning:\n%s", buf.String())
+	}
+}
+
 // The valid host connector fixture has no problems, and its manifest says provided_by: host.
 func TestHostConnectorValid(t *testing.T) {
 	reg, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/host-connector/site", ConnectorsDir: "../../testdata/host-connector/connectors"}, nil, schema.Embedded())
@@ -114,6 +180,24 @@ func TestHostConnectorValid(t *testing.T) {
 	}
 	if got := ProvidedBy(map[string]any{"name": "x"}); got != "owner" {
 		t.Fatalf("ProvidedBy without the key = %q, want owner", got)
+	}
+}
+
+// Connector OAuth consent (contract 0090 §7): every consent code, and secret_literal, platform_env and
+// unknown_connector in system.rk oauth_apps.
+func TestBrokenConsentConnectorMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-consent-connector.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-consent-connector/site", ConnectorsDir: "testdata/broken-consent-connector/connectors"})
+}
+
+// The valid consent fixture has only the pkce warning, and Consent reads auth.consent.
+func TestConsentConnectorValid(t *testing.T) {
+	reg, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/consent-connector/site", ConnectorsDir: "../../testdata/consent-connector/connectors"}, nil, schema.Embedded())
+	var buf bytes.Buffer
+	if rep.Print(&buf); len(rep.All()) != 1 || rep.All()[0].Code != "oauth_consent_no_pkce" {
+		t.Fatalf("expected only oauth_consent_no_pkce:\n%s", buf.String())
+	}
+	if cs := Consent(AsMap(reg.Connectors["sheets_demo"].Data)); cs == nil || cs["app"] != "google" {
+		t.Fatalf("Consent(sheets_demo) = %v", cs)
 	}
 }
 
@@ -464,6 +548,19 @@ func TestMapsSettings(t *testing.T) {
 	}
 }
 
+// Contract 0092: system.rk webhooks and the emit step. The valid site (two declarations, a site flow that emits) has
+// no problems; the broken one has every webhook code and the shapes the schema refuses.
+func TestWebhooksSettings(t *testing.T) {
+	_, rep := ValidateOpts(Options{AppsDir: "../../testdata/modules-apps/apps", SiteDir: "../../testdata/webhooks/site"}, nil, schema.Embedded())
+	if n := len(rep.All()); n != 0 {
+		t.Fatalf("problems: %+v", rep.All())
+	}
+}
+
+func TestBrokenWebhooksMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-webhooks.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-webhooks/site"})
+}
+
 func TestBrokenMapsMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-maps.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-maps/site"})
 	golden(t, "testdata/broken-maps-subdomains.expected.txt", Options{AppsDir: "testdata/modules-apps/apps", SiteDir: "testdata/broken-maps/site-subdomains"})
@@ -487,5 +584,63 @@ func TestQueueWidgets(t *testing.T) {
 	want := []string{"widgets/2/model", "widgets/3/field", "widgets/3/aggregate", "widgets/3/sort", "widgets/3/columns", "widgets/4/group_by", "widgets/4/chart"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("source_conflict at %q, want %q", got, want)
+	}
+}
+
+func TestOpenPortalValid(t *testing.T) { // contract 0109: the valid fixture has no finding
+	wd, _ := os.Getwd()
+	os.Chdir("../..")
+	defer os.Chdir(wd)
+	_, rep := ValidateOpts(Options{AppsDir: "testdata/open-portal/apps", SiteDir: "testdata/open-portal/site"}, nil, schema.Embedded())
+	if items := withoutDeprecations(rep); len(items) != 0 {
+		t.Fatalf("%v", items)
+	}
+}
+
+func TestBrokenOpenPortalMatchPython(t *testing.T) {
+	golden(t, "testdata/broken-open-portal.expected.txt", Options{AppsDir: "testdata/broken-open-portal/apps", SiteDir: "testdata/broken-open-portal/site"})
+}
+
+// on_delete (contract 0106 §1): the validator refuses cascade into a submittable model, a child model or a ledger,
+// set_null on a required field or a ledger, and on_delete on a field that is not a link.
+func TestOnDeleteValidation(t *testing.T) {
+	var got []string
+	add := func(level, path, where, code, msg string) { got = append(got, code) }
+	link := func(od string, extra map[string]any) map[string]any {
+		f := map[string]any{"name": "customer", "type": "link", "to": "customer", "on_delete": od}
+		for k, v := range extra {
+			f[k] = v
+		}
+		return f
+	}
+	cases := []struct {
+		f     map[string]any
+		model map[string]any
+		want  string
+	}{
+		{link("cascade", nil), map[string]any{"is_submittable": true}, "on_delete_cascade_submittable"},
+		{link("cascade", nil), map[string]any{"is_child": true}, "on_delete_cascade_child"},
+		{link("cascade", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
+		{link("set_null", nil), map[string]any{"append_only": true}, "on_delete_ledger"},
+		{link("set_null", map[string]any{"required": true}), map[string]any{}, "on_delete_required"},
+		{link("set_null", map[string]any{"set_once": true}), map[string]any{}, "on_delete_set_once"},
+		{map[string]any{"name": "note", "type": "data", "on_delete": "restrict"}, map[string]any{}, "on_delete_not_link"},
+		{link("cascade", nil), map[string]any{}, ""},
+		{link("set_null", nil), map[string]any{"is_submittable": true}, ""},
+		{link("restrict", map[string]any{"required": true}), map[string]any{"append_only": true}, ""},
+	}
+	for _, c := range cases {
+		got = nil
+		onDeleteCheck(add, "m.rk", 0, c.f, c.model)
+		want := []string{}
+		if c.want != "" {
+			want = []string{c.want}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%v on %v: got %v, want %v", c.f, c.model, got, want)
+		}
+	}
+	if (&Field{Raw: map[string]any{}}).OnDelete() != "restrict" || (&Field{Raw: map[string]any{"on_delete": "set_null"}}).OnDelete() != "set_null" {
+		t.Error("OnDelete default or value")
 	}
 }

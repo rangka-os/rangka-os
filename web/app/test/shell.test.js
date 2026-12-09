@@ -50,6 +50,7 @@ test("parseRoute covers every hash form", () => {
   assert.strictEqual(p("#/nope/x").kind, "notfound");
   assert.deepStrictEqual(plain(p("#/pengaturan/tim")), { kind: "team" });
   assert.deepStrictEqual(plain(p("#/pengaturan/tampilan")), { kind: "appearance" });
+  assert.deepStrictEqual(plain(p("#/pengaturan/publik")), { kind: "publicPages" });
   assert.deepStrictEqual(plain(p("#/masuk/tautan?t=abc")), { kind: "signinLink" });
 });
 
@@ -62,6 +63,17 @@ test("Tim (contract 0056 §4): only an owner gets the entry, after Modul dan sam
     assert.ok(!plain(A.sideNav(m, { catalogue: true })).pinned.some((i) => i.id === "pengaturan/tim"));
   }
   assert.strictEqual(A.navId({ kind: "team" }), "pengaturan/tim");
+});
+
+test("Halaman publik: shown when meta.portals has a page", () => {
+  const none = plain(A.sideNav({ ...META, portals: [] }, {}));
+  assert.ok(!none.pinned.some((i) => i.id === "pengaturan/publik"));
+  assert.ok(!plain(A.sideNav(META, {})).pinned.some((i) => i.id === "pengaturan/publik"));
+  const on = plain(A.sideNav({ ...META, portals: [{ name: "katalog", type: "catalogue", label: "Katalog" }] }, {}));
+  const e = on.pinned.find((i) => i.id === "pengaturan/publik");
+  assert.strictEqual(e.label, "Halaman publik");
+  assert.strictEqual(e.icon, "globe");
+  assert.strictEqual(A.navId({ kind: "publicPages" }), "pengaturan/publik");
 });
 
 test("homeHash is the first dashboard of the first app with dashboards, else the first menu list", () => {
@@ -181,6 +193,12 @@ test("orgByLabel finds the org a user-menu item names", () => {
   assert.strictEqual(A.orgByLabel(orgs, "Contoh Kedua").id, "contoh-kedua");
   assert.strictEqual(A.orgByLabel(orgs, "tanpa-nama").id, "tanpa-nama");
   assert.strictEqual(A.orgByLabel(orgs, "Lain"), null);
+});
+
+test("parseRoute reads a list's filter from Terkait (contract 0106 §9)", () => {
+  assert.deepStrictEqual(plain(A.parseRoute("#/r/sales_invoice?filter=customer%20%3D%3D%20'CUST-1'&ket=menautkan%20CUST-1")),
+    { kind: "list", model: "sales_invoice", filter: "customer == 'CUST-1'", ket: "menautkan CUST-1" });
+  assert.deepStrictEqual(plain(A.parseRoute("#/r/lead?ubah=1")), { kind: "list", model: "lead" });
 });
 
 test("parseRoute ignores the hash query", () => {

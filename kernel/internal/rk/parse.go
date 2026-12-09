@@ -49,7 +49,22 @@ type parser struct {
 	starts  []int
 	li      int
 	anchors map[string]bool
+	depth   int // nesting of the node being parsed
 }
+
+// MaxNesting is how deep block and flow collections may nest. The parser recurses per level, so a document of
+// `- - - …` or `[[[…` would otherwise exhaust the goroutine stack, a fatal error no recover catches.
+const MaxNesting = 256
+
+// enter counts one level of nesting and fails past MaxNesting; the caller defers p.leave().
+func (p *parser) enter(li, col int) {
+	p.depth++
+	if p.depth > MaxNesting {
+		panic(syntaxErr{li + 1, col + 1, "nested deeper than " + strconv.Itoa(MaxNesting) + " levels"})
+	}
+}
+
+func (p *parser) leave() { p.depth-- }
 
 // Parse parses one strict-YAML document. It returns the root node (nil for an empty document).
 // Syntax errors carry code yaml_syntax; strictness problems carry their own codes (see Check).
@@ -93,6 +108,54 @@ func Parse(text, path string) (root *Node, err *Error) {
 		e := *probs[0]
 		e.All = probs
 		return nil, &e
+	}
+	return root, nil
+}
+
+// ParseLoose reads YAML written by another tool (an OpenAPI document, contract 0078) with the same reader, without
+// the .rk strictness rules: ambiguous plain values stay text and a repeated key keeps its last value. Tabs in the
+// indentation, anchors and aliases are still refused, so an alias cannot expand the document.
+func ParseLoose(text, path string) (root *Node, err *Error) {
+	root, err = Parse(text, path)
+	if err == nil || err.Code == "yaml_syntax" || err.Code == "tab_indent" || err.Code == "anchor" || len(err.All) == 0 {
+		return root, err
+	}
+	for _, e := range err.All {
+		switch e.Code {
+		case "duplicate_key", "merge_key", "ambiguous_value":
+		default:
+			return nil, e
+		}
+	}
+	return parseUnchecked(text, path)
+}
+
+// parseUnchecked is Parse without Check (anchors are still refused).
+func parseUnchecked(text, path string) (root *Node, err *Error) {
+	text = strings.TrimPrefix(text, "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	p := &parser{src: text, lines: strings.Split(text, "\n"), anchors: map[string]bool{}}
+	off := 0
+	for _, l := range p.lines {
+		p.starts = append(p.starts, off)
+		off += len(l) + 1
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			se, ok := r.(syntaxErr)
+			if !ok {
+				panic(r)
+			}
+			root, err = nil, newErr(path, se.line, se.col, "yaml_syntax", se.msg)
+		}
+	}()
+	root = p.document()
+	if root == nil {
+		return nil, nil
+	}
+	p.charCols(root)
+	if probs := anchorProblem(root, path); probs != nil {
+		return nil, probs
 	}
 	return root, nil
 }
@@ -211,6 +274,8 @@ func isBlankRest(s string) bool {
 }
 
 func (p *parser) parseNodeAt(li, col, parent int) *Node {
+	p.enter(li, col)
+	defer p.leave()
 	line := p.lines[li]
 	rest := line[col:]
 	switch rest[0] {
@@ -777,6 +842,8 @@ func (p *parser) flowNode(off int) (*Node, int) {
 		p.failAt(off, "found unexpected end of stream in a flow collection")
 	}
 	l, c := p.pos(off)
+	p.enter(l, c)
+	defer p.leave()
 	switch s[off] {
 	case '[':
 		node := &Node{Kind: SeqNode, Line: l + 1, Col: c + 1, Style: '['}

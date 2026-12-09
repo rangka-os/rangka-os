@@ -258,3 +258,35 @@ func hash() string {
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
+
+// packagesDir holds the release's pinned official .rkpkg files, their index.json and index.sig (contract 0004 §2).
+const packagesDir = "files/packages"
+
+// bundled is what Packages reads: the embedded files, or a test's replacement.
+var bundled fs.FS = files
+
+// Packages lists the bundled .rkpkg files (file name → bytes) and the bundled index.json; empty when the build
+// bundled none. The kernel verifies them exactly like downloaded ones.
+func Packages() (files map[string][]byte, index []byte) {
+	files = map[string][]byte{}
+	entries, err := fs.ReadDir(bundled, packagesDir)
+	if err != nil {
+		return files, nil
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".rkpkg") {
+			continue
+		}
+		if b, err := fs.ReadFile(bundled, path.Join(packagesDir, e.Name())); err == nil {
+			files[e.Name()] = b
+		}
+	}
+	index, _ = fs.ReadFile(bundled, path.Join(packagesDir, "index.json"))
+	return files, index
+}
+
+// PackagesIndexSig is the bundled index.sig, which signs the bundled index.json; nil when none is bundled.
+func PackagesIndexSig() []byte {
+	b, _ := fs.ReadFile(bundled, path.Join(packagesDir, "index.sig"))
+	return b
+}

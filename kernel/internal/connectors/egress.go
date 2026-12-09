@@ -30,6 +30,9 @@ var ErrEgressRefused = errors.New("egress_refused")
 type Egress struct {
 	Public bool
 	Allow  []*net.IPNet
+	// Private is RANGKA_CONNECTOR_PRIVATE_NETS: networks the db: and mqtt: connections of company connectors whose
+	// block says network: private may reach (contract 0094 §3); HTTP, mail and SFTP never use it
+	Private []*net.IPNet
 	// lookup replaces DNS for names (tests); the resolved address is still checked on the connection
 	lookup func(ctx context.Context, host string) ([]string, error)
 }
@@ -55,16 +58,31 @@ func EgressFromEnv(getenv func(string) string) (Egress, error) {
 		}
 		e.Allow = append(e.Allow, n)
 	}
+	p, err := ParsePrivateNets(getenv("RANGKA_CONNECTOR_PRIVATE_NETS"))
+	if err != nil {
+		return e, err
+	}
+	e.Private = p
 	return e, nil
 }
 
-// blocked are ranges the net.IP predicates do not cover: "this network" 0.0.0.0/8, carrier-grade NAT, IETF protocol
-// assignments, benchmarking, reserved 240.0.0.0/4, and IPv6 prefixes that embed an IPv4 address the gateway reaches
-// (NAT64 64:ff9b::/96 and 64:ff9b:1::/48, 6to4 2002::/16)
+// blocked are the IANA special-purpose address registries (IPv4 RFC 6890 and iana-ipv4-special-registry, IPv6
+// iana-ipv6-special-registry) plus the deprecated site-local and documentation prefixes and SIIT ::ffff:0:0:0/96: every range that is not a
+// plain public unicast destination. The net.IP predicates in Allowed cover some of them again; the list is the
+// reference. IPv4-compatible ::/96 (::7f00:1 is 127.0.0.1), Teredo (in 2001::/23), NAT64 and 6to4 embed an IPv4
+// address a gateway would reach, so they are refused too (audit 18.9 L1). IPv4-mapped ::ffff:0:0/96 is not listed:
+// Allowed checks its IPv4 form, and as a CIDR here it would match every IPv4 address.
 var blocked = func() []*net.IPNet {
 	var out []*net.IPNet
-	for _, c := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
-		"64:ff9b::/96", "64:ff9b:1::/48", "2002::/16"} {
+	for _, c := range []string{
+		// IPv4
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+		"192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.168.0.0/16", "192.175.48.0/24",
+		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+		// IPv6
+		"::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16",
+		"3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
+	} {
 		_, n, _ := net.ParseCIDR(c)
 		out = append(out, n)
 	}
@@ -204,8 +222,60 @@ func (e Egress) Transport() http.RoundTripper {
 	return e.guard(&http.Client{}, &transportCache{}).Transport
 }
 
+// PublicTransport dials public addresses only, whatever the platform's policy says (with its allow-list still
+// honoured), for outbound calls an organisation's owner steers from the browser: the SAML metadata URL (contract
+// 0096 §1.1).
+func (e Egress) PublicTransport() http.RoundTripper {
+	return e.forCompany().guard(&http.Client{}, &transportCache{}).Transport
+}
+
 // forCompany is the policy for a company connector (contract 0033 §2): always public addresses only, whatever the
 // platform's RANGKA_CONNECTOR_EGRESS says, with the platform's allow-list (RANGKA_CONNECTOR_EGRESS_ALLOW) still honoured.
 func (e Egress) forCompany() Egress {
-	return Egress{Public: true, Allow: e.Allow, lookup: e.lookup}
+	return Egress{Public: true, Allow: e.Allow, Private: e.Private, lookup: e.lookup}
 }
+
+// WithLookup returns e with host names resolved by f instead of DNS (tests: a name that resolves, or re-resolves, to
+// an internal address). The resolved address is still checked on the connection.
+func (e Egress) WithLookup(f func(ctx context.Context, host string) ([]string, error)) Egress {
+	e.lookup = f
+	return e
+}
+
+// OwnerClients makes HTTP clients for addresses an organisation's owner chose (outbound webhooks, contract 0092 §7):
+// always the public policy with the platform's allow-list, as for a company connector, whatever
+// RANGKA_CONNECTOR_EGRESS says; no proxy; redirects are never followed. One pool per base transport.
+type OwnerClients struct {
+	e     Egress
+	cache transportCache
+}
+
+// ForOwner is the policy of e for addresses an organisation's owner chose.
+func (e Egress) ForOwner() *OwnerClients { return &OwnerClients{e: e.forCompany()} }
+
+// Allowed reports whether the policy lets a connection reach ip.
+func (o *OwnerClients) Allowed(ip net.IP) bool { return o.e.Allowed(ip) }
+
+// Client returns base (nil = the default transport) dialling through the policy, with timeout (0 = base's) and
+// without following redirects: a 3xx answer is returned as it is.
+func (o *OwnerClients) Client(base *http.Client, timeout time.Duration) *http.Client {
+	if base == nil {
+		base = &http.Client{}
+	}
+	c := *o.e.guard(base, &o.cache)
+	if timeout > 0 {
+		c.Timeout = timeout
+	}
+	c.Jar = nil
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
+// Strict is the policy for URLs that people supply, not the operator (Web Push endpoints, contract 0098 §4): public
+// addresses only whatever RANGKA_CONNECTOR_EGRESS says, with RANGKA_CONNECTOR_EGRESS_ALLOW still honoured, as for a
+// company connector.
+func (e Egress) Strict() Egress { return e.forCompany() }
+
+// Guard returns c with a transport that dials through the policy (c itself when the policy is open). Call it once
+// per client: each call starts its own connection pool.
+func (e Egress) Guard(c *http.Client) *http.Client { return e.guard(c, &transportCache{}) }

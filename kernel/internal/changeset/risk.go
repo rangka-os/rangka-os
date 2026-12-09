@@ -16,9 +16,9 @@ func Layer(path string) int {
 		return 2
 	case strings.HasPrefix(path, "connectors/"):
 		return 3
-	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path):
+	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/"):
 		return 4
-	case unitPath(path):
+	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
 	}
 	return 6 // themes, layouts, site processes
@@ -93,6 +93,14 @@ type Env struct {
 	// Flows are the installed flows' files by name (the file's stem), for the money-touching rule of a company
 	// connector (contract 0033 §4); flows in the change set replace or remove them by the same name. May be nil.
 	Flows func() map[string]map[string]any
+	// Connector returns a live connector's manifest by name (nil when unknown) and Used the connectors the site uses
+	// now (a flow triggers or calls it, notify or config.connectors names it), for the unofficial-connector rule
+	// (contract 0079 §1). Either may be nil.
+	Connector func(name string) map[string]any
+	Used      func() map[string]bool
+	// Mapping is an installed connector field mapping's file by name (the site's when it replaces a unit's), and
+	// UnitMapping the unit's own file of that name, without the site override (contract 0081 §4). Either may be nil.
+	Mapping, UnitMapping func(name string) map[string]any
 
 	after func(path string) (map[string]any, bool) // the files after the change set, set by AssessWith
 }
@@ -117,6 +125,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			continue
 		}
 		switch {
+		case p == LockPath: // contract 0004 §5: every package operation is the owner's
+			a.raise("high", "changes installed packages")
 		case p == "system.rk":
 			a.raise("high", "changes system capabilities (system.rk)")
 		case strings.Contains(p, "/roles/"):
@@ -162,6 +172,9 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			switch {
 			case kind == "dashboards":
 				a.raise("low", "new dashboard "+p)
+			case kind == "mappings": // contract 0081 §4
+				a.raise("medium", "new connector field mapping "+p)
+				assessMapping(a, p, nw, env)
 			case kind == "screens": // UI over the record API; offered only once an app binds it (contract 0030)
 				a.raise("low", "new work screen "+p)
 			case kind == "flows":
@@ -170,6 +183,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 				assessCompanyFlow(a, p, nw, env)
 			case kind == "models":
 				newHooks(a, p, nil, nw)
+				assessWorkflow(a, p, nil, nw)
 				if strings.HasPrefix(p, "models/") && (nw["is_submittable"] == true || nw["append_only"] == true || nw["stock"] != nil) {
 					a.raise("high", "new company model "+p+" is submittable, append-only or moves stock")
 				}
@@ -186,6 +200,9 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			default:
 				a.raise("medium", "new file "+p)
 			}
+		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
+			a.raise("medium", "connector field mapping "+p)
+			assessMapping(a, p, nw, env)
 		case strings.HasPrefix(p, "dashboards/"):
 			a.raise("low", "site dashboard ("+p+")")
 		case strings.HasPrefix(p, "themes/") || strings.HasPrefix(p, "layouts/"):
@@ -200,6 +217,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			a.raise("medium", "changes "+p)
 		}
 	}
+	unofficialUses(a, ops, before, env)
 	for l := range layers {
 		a.Layers = append(a.Layers, l)
 	}
@@ -208,6 +226,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 }
 
 func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[string]any) map[string]bool) {
+	assessRetention(a, old, nw) // contracts 0101 §10, 0104 §7: a lower retention erases history or Sampah
 	changed := changedKeys(old, nw)
 	if len(changed) == 0 {
 		a.raise("low", "config.rk unchanged")
@@ -229,6 +248,79 @@ func assessConfig(a *Assessment, old, nw map[string]any, installed func(map[stri
 		}
 		a.raise(configKeyRisk(k), "changes config."+k)
 	}
+}
+
+// unofficialUses rates high a change set after which the site uses an unofficial connector it did not use before
+// (contract 0079 §1): config.connectors (the site's or an org's) names it, or a flow in the change set triggers on or
+// calls it. A connector the site already uses (Env.Used) is no news. The manifest is the change set's own
+// connectors/<name>.rk when it writes one, else the live one. Only the owner approves such a change set.
+func unofficialUses(a *Assessment, ops []Op, before func(string) (map[string]any, bool), env Env) {
+	added := map[string]bool{}
+	for _, op := range ops {
+		p := op.Path
+		if op.Op == "delete" {
+			continue
+		}
+		old, _ := before(p)
+		nw, _ := env.after(p)
+		var was, now map[string]bool
+		switch {
+		case p == "config.rk":
+			was, now = configConnectors(old), configConnectors(nw)
+		case strings.HasPrefix(p, "flows/") || unitPath(p) && unitKind(p) == "flows":
+			was, now = setOf(flowConnectors(old)), setOf(flowConnectors(nw))
+		default:
+			continue
+		}
+		for n := range now {
+			if !was[n] {
+				added[n] = true
+			}
+		}
+	}
+	var used map[string]bool
+	if env.Used != nil {
+		used = env.Used()
+	}
+	names := make([]string, 0, len(added))
+	for n := range added {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if used[n] {
+			continue
+		}
+		m, ok := env.after("connectors/" + n + ".rk")
+		if !ok && env.Connector != nil {
+			m = env.Connector(n)
+		}
+		if m != nil && meta.ConnectorCertification(m).Tier == meta.TierUnofficial {
+			a.raise("high", "installs unofficial connector "+n+" (the vendor may ban numbers or accounts)")
+		}
+	}
+}
+
+func setOf(names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
+}
+
+// configConnectors are the connectors a config.rk names: connectors:, and each org's config.connectors (contract 0010).
+func configConnectors(cfg map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range meta.StrList(cfg["connectors"]) {
+		out[n] = true
+	}
+	for _, o := range meta.AsMap(cfg["orgs"]) {
+		for _, n := range meta.StrList(meta.AsMap(meta.AsMap(o)["config"])["connectors"]) {
+			out[n] = true
+		}
+	}
+	return out
 }
 
 // configKeyRisk is the risk of changing one config.rk key, of the site or of an org (orgs.<id>.config.<key>).
@@ -467,6 +559,15 @@ func assessModel(a *Assessment, p string, old, nw map[string]any) {
 	if ao, an := old["append_only"] == true, nw["append_only"] == true; ao != an {
 		a.raise("high", "changes append_only of "+p+" (a ledger's rows become editable or stop being so, contract 0026)")
 	}
+	assessWorkflow(a, p, old, nw)
+}
+
+// assessWorkflow raises high for any change to a model's workflow: (contract 0107 §8): like permissions, it decides who
+// may change and submit documents. Labels too, and adding or removing one.
+func assessWorkflow(a *Assessment, p string, old, nw map[string]any) {
+	if !reflect.DeepEqual(normalize(old["workflow"]), normalize(nw["workflow"])) {
+		a.raise("high", "changes workflow of "+p+" (who may change and submit documents, contract 0107)")
+	}
 }
 
 // modelHooks are the kernel hooks a model file calls (on_submit, on_cancel, automations' do, actions' hook): named Go
@@ -534,6 +635,7 @@ func assessOverlay(a *Assessment, p string, old map[string]any, existed bool, nw
 		}
 	}
 	assessFields(a, p, old, nw, submittable && existed)
+	assessWorkflow(a, p, old, nw)
 	// an overlay that names a set_once field of the model with set_once off: the loader keeps the model's own field
 	// (applyOverlays skips names it has), so this is the intent to make evidence editable; rated high to be safe
 	base, _ := fieldsByName(target)
@@ -673,6 +775,25 @@ func assessCompanyFlow(a *Assessment, p string, flow map[string]any, env Env) {
 		}
 	}
 	walkFlowSteps(a, p, meta.AsList(flow["steps"]), vars, env)
+	if name := firstEmit(meta.AsList(flow["steps"])); name != "" {
+		a.raise("high", "flow "+p+" emits webhook event "+name+": its values leave the kernel through the org's outbound webhooks (contract 0092 §11)")
+	}
+}
+
+// firstEmit is the name of the first emit step in steps, nested ones included ("" when none).
+func firstEmit(steps []any) string {
+	for _, x := range steps {
+		st := meta.AsMap(x)
+		if n := meta.Str(st, "emit"); n != "" {
+			return n
+		}
+		for _, k := range []string{"then", "else", "do"} {
+			if n := firstEmit(meta.AsList(st[k])); n != "" {
+				return n
+			}
+		}
+	}
+	return ""
 }
 
 // copyVars is a deep copy of a flow's variable bindings.
@@ -689,7 +810,7 @@ func copyVars(vars map[string]map[string]bool) map[string]map[string]bool {
 }
 
 // recordEvents are the <model>.<event> suffixes flow.json names for a record's own event.
-var recordEvents = map[string]bool{"created": true, "updated": true, "submitted": true, "cancelled": true}
+var recordEvents = map[string]bool{"created": true, "updated": true, "submitted": true, "cancelled": true, "transitioned": true}
 
 // bind adds model to the models a variable may hold: a variable bound in both branches of an if, or bound twice,
 // may hold either at runtime, so a write is judged against all of them.
@@ -723,6 +844,22 @@ func walkFlowSteps(a *Assessment, p string, steps []any, vars map[string]map[str
 			}
 			flowWrites(a, p, m, st["set"], env, vars)
 			bind(vars, as, m)
+		case st["map"] != nil: // contract 0081: rated as the create: or update: it runs (any from: is flow-chosen data)
+			name, _ := st["map"].(string)
+			doc := mappingDoc(env, name)
+			if doc == nil {
+				a.raise("high", "company automation "+p+" applies mapping "+name+", which it cannot resolve")
+				continue
+			}
+			mappingWrites(a, p, doc, env, vars)
+			// from: is flow-chosen data and a source key may reach any mapped field: a hidden field it reads is copied
+			// into fields the hiding roles may see (as a create: set: that reads it, audit copy-hidden)
+			if from, ok := st["from"].(string); ok {
+				for _, src := range hiddenReads(from, vars, "", env) {
+					a.raise("high", fmt.Sprintf("company automation %s copies %s (hidden from some roles) through mapping %s", p, src.path, name))
+				}
+			}
+			bind(vars, as, meta.Str(doc, "target"))
 		case st["update"] != nil:
 			v, _ := st["update"].(string)
 			if len(vars[v]) == 0 {
@@ -988,7 +1125,8 @@ func assessCompanyConnector(a *Assessment, p string, existed bool, c map[string]
 		reason = "has triggers"
 	case len(meta.WriteActions(c)) > 0:
 		reason = "has write actions " + strings.Join(meta.WriteActions(c), ", ")
-	case meta.MoneyTouchingOf(strings.TrimSuffix(pathBase(p), ".rk"), c, flowsAfter(ops, env), func(model string) bool { return sensitiveModel(env, model) }):
+	case meta.MoneyTouchingOf(strings.TrimSuffix(pathBase(p), ".rk"), c, flowsAfter(ops, env), func(model string) bool { return sensitiveModel(env, model) },
+		func(name string) string { return meta.Str(mappingDoc(env, name), "target") }):
 		reason = "touches money or stock (contract 0033 §4)"
 	}
 	if reason != "" {
@@ -1039,4 +1177,45 @@ func sensitiveModel(env Env, model string) bool {
 		}
 	}
 	return false
+}
+
+// mappingDoc resolves a mapping by name after the change set: its site file mappings/<name>.rk, else the installed one.
+func mappingDoc(env Env, name string) map[string]any {
+	if name == "" {
+		return nil
+	}
+	if env.after != nil {
+		if doc, ok := env.after("mappings/" + name + ".rk"); ok && doc != nil {
+			return doc
+		}
+	}
+	if env.Mapping != nil {
+		return env.Mapping(name)
+	}
+	return nil
+}
+
+// mappingWrites rates what a mapping writes exactly as the create: step it may run (contract 0081 §4, 0045 §2b): a
+// draft in a core module, money, stock, set_once and role-limited fields of the target (company overlay fields
+// included), and a target it cannot resolve, are high.
+func mappingWrites(a *Assessment, p string, doc map[string]any, env Env, vars map[string]map[string]bool) {
+	target := meta.Str(doc, "target")
+	if env.ModuleOf != nil {
+		if mod := env.ModuleOf(target); coreDraftModules[mod] {
+			a.raise("high", "company automation "+p+" creates a draft in "+mod+" through a mapping")
+		}
+	}
+	flowWrites(a, p, target, doc["fields"], env, vars)
+}
+
+// assessMapping rates a mapping file (contract 0081 §4): as the create: it runs, and high when a site file replaces a
+// unit's mapping with another target (the unit's flows that update the mapped record would write elsewhere).
+func assessMapping(a *Assessment, p string, nw map[string]any, env Env) {
+	mappingWrites(a, p, nw, env, map[string]map[string]bool{})
+	if !strings.HasPrefix(p, "mappings/") || env.UnitMapping == nil {
+		return
+	}
+	if base := env.UnitMapping(strings.TrimSuffix(strings.TrimPrefix(p, "mappings/"), ".rk")); base != nil && meta.Str(base, "target") != meta.Str(nw, "target") {
+		a.raise("high", "mapping "+p+" replaces a module mapping and changes its target from "+meta.Str(base, "target")+" to "+meta.Str(nw, "target"))
+	}
 }

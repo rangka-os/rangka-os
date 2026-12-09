@@ -30,7 +30,7 @@ func (s *Service) SandboxRegistry(ctx context.Context, org, id string) (*meta.Re
 	if err := CheckPreviewable(cs); err != nil {
 		return nil, cs, err
 	}
-	v, reg, _, cleanup, err := s.check(cs)
+	v, reg, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, cs, err
 	}

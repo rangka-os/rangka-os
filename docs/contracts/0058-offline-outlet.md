@@ -183,6 +183,28 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 - **When the number is taken.** The basket stays local on the device until payment; the device name is taken at
   payment (submit). An abandoned basket uses no number. (Author's call.)
 
+### 11. Heartbeat and device status (amendment, 30 Nov 2026, rangka-edge#8)
+- `POST /api/v1/edge/heartbeat` (device cookie, PIN session on a device, or Edge token; header `Rangka-Edge-Sync: v1`),
+  sent by every paired device about once a minute while it runs:
+  `{version, platform, queue: {pending, rejected, oldest_pending_at}, last_push_at, last_pull_at, shift_open,
+  printers: [{name, status: ok | error | unknown, error}]}` (at most 16 KB, 8 printers, counts 0 to 1 000 000; text is
+  cut to 64 / 200 bytes on a character boundary). Answer `200 {ok, server_time, offline_after_s}`; a malformed body
+  (null, trailing data, out of range) is `400 payload_invalid`. `shift_open` is true while a cashier has a shift open on
+  the device (the browser keeps it from the counter's session, and stops counting a shift marked more than 16 hours
+  ago); being unlocked is not a shift.
+- The kernel keeps the last heartbeat on the device (`rk_devices.status`, `status_at`, and `last_seen_at`) and
+  `GET /api/v1/devices` returns them (`status`, `status_at`), so head office sees per device how many events wait, when
+  it last pulled, and which printer failed.
+- **Offline notice.** Every minute the kernel raises a `device_offline` exception (§10, `ref` the device code, detail
+  `{name, last_heartbeat_at, pending, shift_open}`) for a device whose last heartbeat is older than 15 minutes **and**
+  said a shift was open or events were queued; at most one open per device (a partial unique index, so several kernel
+  processes sweeping at once insert one), and one per silence: after head office resolves it, it comes back only after
+  a newer heartbeat. Revoking the device resolves it (`resolved_by: revoked`). A device that goes quiet with its shift
+  closed and its queue empty (the outlet closed for the night) raises nothing. The next heartbeat resolves it
+  (`resolved_by: device`, `back_at` added to detail). The hourly exception notice (0066 as built) tells owner and head
+  office. A device that never sent a heartbeat (an older app) raises nothing.
+- Nothing in a heartbeat changes money, stock or numbering; it is status only.
+
 ## Conflict rules (0006 §5, restated for this path)
 1. Sales win: the kernel accepts the prices and discounts the device charged; a difference with the current price
    list is an exception (`edge_price_drift`), not a correction.
@@ -213,6 +235,7 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 | 7 | Printer layer and Pengaturan → Perangkat (§8, after the spike) | rangka-os web app |
 | 8 | Sync pill and queue panel (§9) | rangka-os web app |
 | 9 | `pos_sale`, `pos_shift` to `naming_on: device` | rangka-apps |
+| 10 | Heartbeat, device status, `device_offline` (§11) | rangka-os (kernel, web app), rangka-edge |
 
 ## Implementation notes (web device layer, rangka-os#262 slice a)
 - **Where it lives.** `web/app/deviceoutbox.js` (the device queue, §4–§5), `pair.js` (`#/pasang` pairing and unlock,
@@ -243,6 +266,16 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   never for a copy, a void, card, transfer, e-wallet or QRIS.
   Each try queues `print.done` or `print.failed` on a paired device. No transport has been certified on real
   hardware yet: the spike (Work row 0) waits for the pilot printers.
+- **Receipt content (F&B pilot G1, G2).** The thermal receipt follows module pos's HTML `pos_receipt` (it adds each line's options, whose
+  price extras are already inside the line's rate): options and promos under each line, subtotal, bill promo, member and points discounts, bill discount, service charge, PBJT,
+  rounding, TOTAL, deposit, split payments, change. The print job carries `cashier` (the unlocked person's name),
+  `time` (the sale's "HH.MM" in the outlet's zone; else the wall clock written in `sold_at`) and `table` (the open
+  bill's table name when the device prints one; else the record's link value: device sales do not carry table bills
+  yet, so a device receipt prints the link value). `/edge/config` carries `receipt_header` (the org letterhead's `legal_name`, `address`,
+  `phone`, `npwp`; never the logo path, bank accounts or signatory) so a device receipt has the same head as the
+  browser's. Emoji in names are dropped (escpos.Clean). Checked on paper on a Panda PRJ-58B (Rongta RPP210A) over USB;
+  over macOS Bluetooth serial a write to a printer that is off still "succeeds", so `print.done` there is not proof of
+  paper (pilot finding F-P1).
 - **Not wired yet (slice a).** Superseded by the slice b notes below.
 
 ## Implementation notes (paired counter, rangka-os#262 slice b)
@@ -271,8 +304,12 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   same scheme.
 - **Numbers (§3).** `deviceData.takeName(model)` renders the pattern with the device code, the outlet's fields
   (`code`) and the date in the outlet's time zone, and counts per rendered prefix (so per device, model and month) in
-  IndexedDB meta `numbers` under a Web Lock. A cleared browser starts its counters again at 1 and the next names come
-  back `duplicate_name` (follow-up: seed the counters from the kernel's last device number at pull).
+  IndexedDB meta `numbers` under a Web Lock. `/edge/config` carries `numbers`
+  ({model: {period: last}}, this device's series only, for the periods it may still name in: this one and the one
+  before, or "" without a reset), and the next number is max(local counter, kernel's last) + 1. That covers a counter
+  that fell behind the kernel while the pairing stayed (storage restored from an older copy, the counter lost alone).
+  Clearing the browser's storage also clears the pairing: the device pairs again with a new id and code and its
+  series starts at 1 without clashing; sales still queued on it are lost with the storage (F&B pilot G8).
 - **The counter on a paired device (Work rows 5, 6).** With a paired device, an unlocked cashier and a pulled config
   that names the document model, the counter computes the cart with `prepare()` over the pulled records (no
   "perkiraan": the totals are binding), shows rule errors except those that read `user.` or a link whose records the

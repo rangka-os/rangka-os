@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0090 §1: a tenant in the authorize URL's path (a non-secret auth field), commas between scopes, and a
+# vendor without PKCE support (a warning).
+name: ms_demo
+label: {id: Mail demo}
+summary:
+  id: Baca kotak masuk.
+  en: Read the inbox.
+category: operations
+icon: mail-line
+version: 0.1.0
+vendor: Example
+hosts: [graph.example.com, login.example.com]
+auth:
+  type: oauth2
+  token_url: https://login.example.com/organizations/oauth2/v2.0/token
+  consent:
+    app: microsoft
+    authorize_url: https://login.example.com/{auth.tenant}/oauth2/v2.0/authorize
+    scopes: [offline_access, Mail.Read]
+    scope_separator: ','
+    pkce: false
+  fields:
+    - {name: tenant, label: {id: Tenant}, default: organizations}
+    - {name: client_id, label: {id: Client ID}, required: false}
+    - {name: client_secret, label: {id: Client secret}, secret: true, required: false}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true, required: false}
+actions:
+  - name: inbox
+    label: {id: Kotak masuk}
+    request:
+      method: GET
+      url: https://graph.example.com/v1.0/me/messages

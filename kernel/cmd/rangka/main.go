@@ -18,10 +18,18 @@ Usage:
   rangka migrate  --apps <dir> [--site <dir>] --db <url> [--dry-run] [--allow-destructive] [--rollback n]
   rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
   rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open]
-  rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file] [--org id] [--files dir]
-  rangka restore  <file> --db <url> [--into dir] [--files dir]
+  rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file | --to s3 [--keep N] [--keep-days D]] [--org id] [--files dir]
+  rangka backup list [--org id] [--json]
+    (archives in the backup bucket, contract 0097)
+  rangka restore  <file> | --s3 <archive name> --db <url> [--into dir] [--files dir]
+  rangka files migrate --to s3|local --db <url> [--files-dir dir] [--org id] [--verify] [--delete-source]
+    (moves attachments between the files dir and the S3 bucket; resumable, checksums verified, contract 0097)
   rangka user add <email> --org <id> --role <role> [--outlets a,b] [--record USR-001] [--name "..."] [--reset-password] [--create-org] [--db <url>]
   rangka user remove <email> --org <id> [--db <url>]
+  rangka user unlock <email> [--ip <address>] [--db <url>]
+    (clears a sign-in lock, contract 0099; --ip also clears that address's lock)
+  rangka user two-factor-reset <email> [--db <url>]
+    (removes an account's two-factor sign-in and ends its sessions, contract 0100)
     (the email may also be --email <e>; the password comes from RANGKA_USER_PASSWORD or --password, new accounts or --reset-password only)
   rangka numbering set <org> <series> <next> [--period 2026|2026-11] [--apps <dir>] [--site <dir>] [--db <url>]
     (once at go-live: continue the client's own numbering; never lowers a counter or reissues a name)
@@ -31,20 +39,45 @@ Usage:
     (pauses the scheduled flows and connector polls, at most 30 days; queued jobs still run, contract 0070)
   rangka sandbox create|reset|delete [--org <id>] [--fixtures <dir>] [--email <owner>] [--apps <dir>] [--site <dir>] [--db <url>]
     (the ruang coba, contract 0052: a sandbox org <org>-coba with demo data that sends nothing outside)
+  rangka install <name ...> [--offline] | install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
+  rangka install --adopt [--offline] | install --adopt --clean
+    (contract 0004 §10: move unit folders equal to an official version into rangka.lock; --clean removes what is left)
+  rangka upgrade [name ...] [--to <range>] [--offline]
+  rangka uninstall <name ...>
+    (package change sets, contract 0004: each stops at previewed and prints the Console link; the owner approves there, no --yes)
+  rangka rollback
+    (prints the last applied package change set and its Console link; the owner presses Kembalikan there)
+  rangka purge <name> --confirm <name> | purge --changeset <id>
+    (proposes dropping a detached package's data; --changeset: the operator applies an owner-approved purge after a verified backup)
+  rangka packages list [--json] | verify [--refresh-signatures] | fetch [--all] [name@version ...] | gc [--all]
+    (the package cache: list, re-verify, fetch from the index, remove what no lock of the last 20 package change sets needs)
+  rangka package build <srcdir> [--out <dir>] | package sign <file.rkpkg> --key-file <file> --key-id <id>
+    (for package authors: build an unsigned .rkpkg, sign it with an ed25519 key file readable only by its owner)
   rangka catalogue [--json] [--apps <dir>] [--site <dir>]
     (apps, modules and connectors with their state for the site; per app what it shares and adds, contract 0035)
+  rangka connector import-openapi <file|https-url> [--name x_<slug>] [--tags a,b] [--ops id,...] [--server <url>] [--max 25] [--list] [-o <dir>]
+    (drafts a connector.rk from an OpenAPI 3.0/3.1 document, contract 0078; review it, then the owner tests it)
   rangka skills list|install|pack|check [--to <dir> | --harness claude|agents] [--out <file.zip>] [dir ...]
     (Rangka skills for AI agents, contract 0035: list, install into a harness's folder, pack the zip, lint)
+  rangka connector new <name> [--auth token|oauth2|basic|hmac|none] [--category <group>] [-o <dir>]
+  rangka connector test <dir> [<dir> ...] [--fixture <file>] [--auth <field>=<value>] [--json] [-q]
+  rangka connector pack <dir> [-o <file.tar.gz>] | pack --verify <file.tar.gz>
+    (connector SDK, contract 0089: scaffold a connector, check its fixtures with the kernel's own code, archive it)
   rangka keygen
     (prints a new key-encryption key for RANGKA_MASTER_KEY: the db secrets driver, contract 0017)
   rangka secrets rewrap --new-key-file <file> [--db <url>]
     (re-wraps every org data key under a new key-encryption key; the values stay as they are)
+  rangka push keys
+    (prints a new VAPID key pair for Web Push: RANGKA_VAPID_PUBLIC_KEY and RANGKA_VAPID_PRIVATE_KEY, contract 0098)
   rangka version
 
 Settings can also come from the environment or a .env file in the current directory:
   DATABASE_URL, RANGKA_APPS, RANGKA_SITE, RANGKA_CONNECTORS, RANGKA_FIXTURES, RANGKA_ORG, RANGKA_ORG_NAME (serve: display name), RANGKA_ADDR,
   RANGKA_OWNER_EMAIL, RANGKA_OWNER_PASSWORD (seed), RANGKA_USER_PASSWORD (user add: new accounts or --reset-password),
-  RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver). Values already set in the environment win.
+  RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver),
+  RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups),
+  RANGKA_FILES_DRIVER (local or s3) and RANGKA_S3_* (the bucket, endpoint and key pair, contract 0097),
+  RANGKA_VAPID_PUBLIC_KEY, RANGKA_VAPID_PRIVATE_KEY, RANGKA_VAPID_SUBJECT, RANGKA_FCM_CREDENTIALS (serve: push notifications). Values already set in the environment win.
 
 Start a new project: npm create @rangka-os@latest my-shop
 `)
@@ -55,6 +88,10 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
+	}
+	// rangka connector new|test|pack (contract 0089); import-openapi (contract 0078) goes on to the switch
+	if code, ok := connectorSDK(os.Args[1:]); ok {
+		os.Exit(code)
 	}
 	var code int
 	switch os.Args[1] {
@@ -76,18 +113,38 @@ func main() {
 		code = cmdBackup(os.Args[2:])
 	case "restore":
 		code = cmdRestore(os.Args[2:])
+	case "files":
+		code = cmdFiles(os.Args[2:])
 	case "scheduler":
 		code = cmdScheduler(os.Args[2:])
 	case "sandbox":
 		code = cmdSandbox(os.Args[2:])
 	case "catalogue":
 		code = cmdCatalogue(os.Args[2:])
+	case "install":
+		code = cmdInstall(os.Args[2:])
+	case "upgrade":
+		code = cmdUpgrade(os.Args[2:])
+	case "uninstall":
+		code = cmdUninstall(os.Args[2:])
+	case "rollback":
+		code = cmdRollback(os.Args[2:])
+	case "purge":
+		code = cmdPurge(os.Args[2:])
+	case "packages":
+		code = cmdPackages(os.Args[2:])
+	case "package":
+		code = cmdPackage(os.Args[2:])
+	case "connector":
+		code = cmdConnector(os.Args[2:])
 	case "skills":
 		code = cmdSkills(os.Args[2:])
 	case "keygen":
 		code = cmdKeygen(os.Args[2:])
 	case "secrets":
 		code = cmdSecrets(os.Args[2:])
+	case "push":
+		code = cmdPush(os.Args[2:])
 	case "version", "--version":
 		fmt.Println("rangka", Version)
 	case "help", "-h", "--help":

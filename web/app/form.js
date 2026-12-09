@@ -6,10 +6,13 @@
  *
  * Page (Frappe document page): the header has the breadcrumb (app / model), the document number as title (a draft or
  * a non-submittable record: its title), the status pill and the actions; the form layout's tabs (a section's `tab`
- * holds for the sections after it) sit under it. Sections are titled groups divided by a line, fields in two columns
+ * holds for the sections after it) sit under it; a saved record of a tracked model adds Riwayat last (history.js, contract
+ * 0101 §9), with "Rincian" first when the form has no tabs of its own. Sections are titled groups divided by a line, fields in two columns
  * from 900px, child tables inline. Rangka.DocPanel on the right (below the form at <= 1100px) holds the sections of
  * docPanelSections: Info (lifecycle steps, number, amended from, created by/at, modified at), Lampiran (docs.js),
- * Persetujuan (approvals.js) and Cetak (docs.js DocTools).
+ * Komentar (comments.js), Persetujuan (approvals.js), Terkait (what links to the record, GET …/links, each count opening
+ * the filtered list; contract 0106 §9) and Cetak (docs.js DocTools). A delete refused with 409 linked opens "Belum bisa
+ * dihapus", listing what blocks it with links to those lists.
  *
  * Buttons: one primary verb is a button, the other steps and the model's actions are in the ⋯ menu ("Tindakan lain").
  * A draft has Simpan draf and Ajukan (saves first when there are unsaved edits); a submitted document Batalkan in the
@@ -29,7 +32,7 @@
  * the record the server answered is handed to the next view, so it shows exactly that answer.
  *
  * Pure helpers (unit-tested in test/form.test.js): writableBody, ruleField, mapServerErrors, lifecycleSteps, docPanelSections,
- * formTabs.
+ * formTabs, withHistoryTab, linkHref, linkCount, blockerLines.
  */
 (function (global) {
   "use strict";
@@ -95,15 +98,18 @@
   }
 
   /** The side panel's sections for a record, in order: info always; on a saved record attachments (on unless the kernel
-   *  said files are off: features.attachments === false), approvals (features.approvals) and print (model.prints, the
-   *  formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
+   *  said files are off: features.attachments === false), comments (contract 0103; off with features.comments === false),
+   *  approvals (features.approvals), Terkait (features.links: what links to the record, contract 0106 §9) and print
+   *  (model.prints, the formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
   function docPanelSections(record, features, model) {
     record = record || {};
     features = features || {};
     model = model || {};
     var saved = !!record.name, out = [{ id: "info", title: "Info" }];
     if (saved && features.attachments !== false) out.push({ id: "attachments", title: "Lampiran" });
+    if (saved && features.comments !== false) out.push({ id: "comments", title: "Komentar" });
     if (saved && features.approvals) out.push({ id: "approvals", title: "Persetujuan" });
+    if (saved && features.links) out.push({ id: "links", title: "Terkait" });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? "Unduh" : "Cetak" });
     return out;
   }
@@ -111,6 +117,25 @@
   function labelText(v) {
     if (v && typeof v === "object") return v.id || v.en || "";
     return v == null ? "" : String(v);
+  }
+
+  var HISTORY_TAB = "__riwayat", TIMELINE_TAB = "__linimasa";
+
+  /** The form's tabs plus Linimasa (contract 0105 §7) and then Riwayat (0101 §9) when on; a form without tabs gets
+   *  "Rincian" (every section) first. */
+  function withRecordTabs(tabs, layout, on) {
+    on = on || {};
+    if (!on.timeline && !on.history) return tabs;
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
+    if (on.timeline) base.push({ value: TIMELINE_TAB, label: "Linimasa", sections: [] });
+    if (on.history) base.push({ value: HISTORY_TAB, label: "Riwayat", sections: [] });
+    return base;
+  }
+
+  /** The form's tabs plus Riwayat last (contract 0101 §9); a form without tabs gets "Rincian" (every section) first. */
+  function withHistoryTab(tabs, layout) {
+    var base = tabs && tabs.length ? tabs.slice() : [{ value: "Rincian", label: "Rincian", sections: (layout || []).map(function (s, i) { return i; }) }];
+    return base.concat([{ value: HISTORY_TAB, label: "Riwayat", sections: [] }]);
   }
 
   /** The form layout's tabs: [{value, label, sections: [index]}], [] when no section names a tab. A section's `tab` holds
@@ -229,7 +254,34 @@
   RA.mapServerErrors = mapServerErrors;
   RA.lifecycleSteps = lifecycleSteps;
   RA.docPanelSections = docPanelSections;
+
+  /** Terkait and the refused delete (contract 0106 §9): a group's list route (#/r/<model>?filter=…&ket=…), its count
+   *  ("200+" when the kernel stopped counting) and a blocker's line. */
+  function linkHref(g, note) {
+    return "#/r/" + encodeURIComponent(g.model) + "?filter=" + encodeURIComponent(g.filter || "") + (note ? "&ket=" + encodeURIComponent(note) : "");
+  }
+  function linkCount(g) { return String((g && g.count) || 0) + (g && g.more ? "+" : ""); }
+  function blockerText(g) {
+    var what = linkCount(g) + " " + (g.model_label || g.model) + " · " + (g.field_label || g.field);
+    if (g.reason === "submitted") return what + ": sudah diajukan, batalkan dulu";
+    if (g.reason === "denied") return what + ": tidak boleh kamu ubah atau hapus";
+    return what;
+  }
+  /** The refused delete's lines from a 409 linked body ({blockers, hidden}): [{text, href}], and the hidden note last. */
+  function blockerLines(err, name) {
+    var out = ((err && err.blockers) || []).map(function (g) {
+      var via = g.record && g.record !== name ? " (lewat " + g.record + ")" : "";
+      return { text: blockerText(g) + via, href: linkHref(g, "menautkan " + (g.record || name)) };
+    });
+    if (err && err.hidden) out.push({ text: "Ada juga record lain yang tidak bisa kamu lihat; minta pemilik memeriksanya.", href: null });
+    return out;
+  }
+  RA.linkHref = linkHref;
+  RA.linkCount = linkCount;
+  RA.blockerLines = blockerLines;
   RA.formTabs = formTabs;
+  RA.withHistoryTab = withHistoryTab;
+  RA.withRecordTabs = withRecordTabs;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -257,6 +309,15 @@
      changes and the view remounts): the new view shows that answer instead of asking again. */
   var handoff = null;
   function handOff(m, rec, extra) { handoff = Object.assign({ key: m + "/" + rec.name, rec: rec }, extra || {}); }
+  // the tab to open on the next form of m/name: the Linimasa tab follows a draft that a submit elsewhere numbered (the
+  // shell mounts a new form for the new address)
+  var nextTab = null;
+  function takeNextTab(m, name) {
+    if (!nextTab || nextTab.key !== m + "/" + name) return null;
+    var t = nextTab.tab;
+    nextTab = null;
+    return t;
+  }
   function takeHandoff(m, name) {
     if (!handoff || handoff.key !== m + "/" + name) return null;
     var x = handoff;
@@ -291,6 +352,7 @@
   function FormBody(p) {
     var ctx = p.ctx, m = p.model, routeName = p.name, eng = ctx.eng, mm = ctx.meta.models[m], label = L(mm.label);
     var can = mm.can || {};
+    var wf = mm.workflow && mm.workflow.field && RA.lockedFields ? mm.workflow : null;
     function allowed(k) { return can[k] !== false; }
 
     var rs = useState(null), rec = rs[0], setRecState = rs[1];
@@ -302,6 +364,7 @@
     var ses = useState(NO_ERRORS), srvErr = ses[0], setSrvErr = ses[1];
     var ws = useState(null), warn = ws[0], setWarn = ws[1];
     var ccs = useState(false), confirmCancel = ccs[0], setConfirmCancel = ccs[1];
+    var cds = useState(false), confirmDel = cds[0], setConfirmDel = cds[1];
     var aps = useState(null), approval = aps[0], setApproval = aps[1];
     var pps = useState(null), pend = pps[0], setPend = pps[1]; // pending requests the banner found (null: not asked yet)
     var ars = useState(0), apRev = ars[0], setApRev = ars[1]; // bumped by every server answer: the banner asks again
@@ -309,9 +372,13 @@
     var genRef = useRef(0); // bumped by every server answer: late browser-side work started before it must not touch the record
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation"
-    var tbs = useState(null), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
+    var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
+    var lks = useState(false), linksOff = lks[0], setLinksOff = lks[1]; // nothing visible links to the record: drop "Terkait"
+    var bls = useState(null), blocked = bls[0], setBlocked = bls[1]; // a delete refused with 409 linked (contract 0106 §9)
+    var trs = useState([]), transitions = trs[0], setTransitions = trs[1]; // GET …/transitions: what the caller may run now
+    var tds = useState(null), tdlg = tds[0], setTdlg = tds[1]; // the dialog of a transition with fields: {t, values, errors}
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
 
     function put(n) { recRef.current = n; setRecState(n); }
@@ -332,7 +399,12 @@
     useEffect(function () {
       var dead = false;
       setLoadErr(null);
-      if (!routeName) { put(Object.assign(eng.blank(m), newValues(m, mm, p.prefill))); return undefined; }
+      if (!routeName) {
+        var nb = Object.assign(eng.blank(m), newValues(m, mm, p.prefill));
+        if (wf && !nb[wf.field] && wf.initial) nb[wf.field] = wf.initial;
+        put(nb);
+        return undefined;
+      }
       var ho = takeHandoff(m, routeName);
       if (ho) {
         accept(ho.rec);
@@ -343,6 +415,15 @@
       ctx.api.get(m, routeName).then(function (r) { if (!dead) accept(r); }, function (e) { if (!dead) setLoadErr(e); });
       return function () { dead = true; };
     }, [m, routeName, retry]);
+
+    // The transitions the caller may run now; asked again after every server answer (apRev) and every stage change.
+    var recName = rec && rec.name, recState = rec && wf ? rec[wf.field] : null;
+    useEffect(function () {
+      if (!wf || !recName || ctx.readOnly || !ctx.api.transitions) { setTransitions([]); return undefined; }
+      var dead = false;
+      ctx.api.transitions(m, recName).then(function (r) { if (!dead) setTransitions(r || []); }, function () { if (!dead) setTransitions([]); });
+      return function () { dead = true; };
+    }, [m, recName, recState, apRev]);
 
     // A load refused with 401 runs again once the user has signed in (the shell refreshes ctx.me).
     useEffect(function () { if (loadErr && loadErr.status === 401) setRetry(function (x) { return x + 1; }); }, [ctx.me]);
@@ -384,13 +465,18 @@
       setBusy(kind);
       setSrvErr(NO_ERRORS);
       function done() { busyRef.current = null; setBusy(null); }
-      Promise.resolve().then(fn).then(done, function (e) { done(); fail(e); });
+      Promise.resolve().then(fn).then(done, function (e) { done(); fail(e, kind); });
     }
 
-    function fail(e) {
+    function fail(e, kind) {
       if (!e) return;
       if (e.status === 401) return; // the shell shows the sign-in dialog; the draft stays, the user presses the button again
+      if (/^transition:/.test(kind || "") && RA.transitionFailure) {
+        var tf = RA.transitionFailure(e);
+        if (tf.kind === "reload") { setTdlg(null); reloadAfterMove(tf); return; }
+      }
       if (e.needsForce) { setWarn(e.warnings && e.warnings.length ? e.warnings : [{ message: e.message }]); return; }
+      if (e.status === 409 && e.code === "linked" && e.body && e.body.error) { setBlocked(e.body.error); return; }
       if (e.status === 422) {
         var mapped = mapServerErrors(mm, (e.body && e.body.errors) || []);
         if (!Object.keys(mapped.fields).length && !mapped.rest.length) mapped.rest.push(e.message);
@@ -399,6 +485,16 @@
       }
       var msg = e.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : e.status === 403 ? "Kamu tidak punya akses untuk ini. " + e.message : e.message;
       setSrvErr({ fields: {}, rest: [msg] });
+    }
+
+    /** The stage moved under us (or the record is gone): say so, load the record again; on a 404 go back to the list. */
+    function reloadAfterMove(tf) {
+      ctx.toast("warn", tf.message);
+      setSrvErr({ fields: {}, rest: [tf.message] });
+      if (!routeName) return;
+      ctx.api.get(m, routeName).then(function (r) { accept(r); }, function (e) {
+        if (e && e.status === 404) ctx.navigate("#/r/" + m);
+      });
     }
 
     function persist() {
@@ -486,6 +582,20 @@
       });
     }
 
+    /** Hapus: a model with a bin moves the record to Sampah (contract 0104 §10), one without deletes it for good. */
+    function removeDoc() {
+      setConfirmDel(false);
+      run("delete", function () {
+        var cur = recRef.current;
+        return ctx.api.remove(m, cur.name).then(function () {
+          markDirty(false);
+          if (mm.trash) ctx.toast("info", label + " " + cur.name + " dipindahkan ke Sampah", "Bisa dipulihkan dari menu Sampah sebelum terhapus permanen.");
+          else ctx.toast("info", label + " " + cur.name + " dihapus");
+          back();
+        });
+      });
+    }
+
     function amend() {
       run("amend", function () {
         var cur = recRef.current;
@@ -495,6 +605,44 @@
           settle(r);
         });
       });
+    }
+
+    /** Run a transition; unsaved edits are saved first, as Ajukan does. values: what its dialog collected. */
+    function runTransition(t, values) {
+      run("transition:" + t.name, function () {
+        var cur = recRef.current;
+        var first = !cur.name || dirtyRef.current ? persist().then(function (res) { return res.rec; }) : Promise.resolve(cur);
+        return first.then(function (s) {
+          return ctx.api.transition(m, s.name, t.name, values || {});
+        }).then(function (res) {
+          setTdlg(null);
+          var r = res.record ? accept(res.record) : recRef.current;
+          if (res.approval) {
+            ctx.toast("info", "Menunggu persetujuan", L(t.label) + " " + (isDraftName(r.name) ? "ini" : r.name) + " menunggu persetujuan.");
+            settle(r, { approval: res.approval });
+            return;
+          }
+          ctx.toast("ok", L(t.label) + " berhasil", label + " " + (isDraftName(r.name) ? "ini" : r.name) + " sekarang di tahap " + RA.stateLabel(mm, r[wf.field]) + ".");
+          settle(r);
+        });
+      });
+    }
+
+    /** A transition button: with fields it opens the dialog, else it runs at once. */
+    function startTransition(t) {
+      if (busyRef.current) return;
+      var d = RA.transitionDialog(t);
+      if (!d.fields.length) { runTransition(t, {}); return; }
+      var vals = {};
+      d.fields.forEach(function (n) { if (recRef.current && recRef.current[n] != null) vals[n] = recRef.current[n]; });
+      setTdlg({ t: t, values: vals, errors: {} });
+    }
+
+    function sendTransitionDialog() {
+      if (busyRef.current || !tdlg) return;
+      var req = RA.transitionRequest(tdlg.t, tdlg.values);
+      if (req.errors) { setTdlg(Object.assign({}, tdlg, { errors: req.errors })); return; }
+      runTransition(tdlg.t, req.body.values);
     }
 
     function runAction(a) {
@@ -522,8 +670,10 @@
       if (loadErr.status === 403) return h(RA.ForbiddenState, { what: label });
       if (loadErr.status === 401) return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Menunggu masuk" }));
       if (loadErr.status === 404) {
-        return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: label + " " + routeName + " tidak ditemukan", actions: h(R.Button, { onClick: back }, "Ke daftar " + lower(label)) },
-          "Mungkin sudah dihapus, atau alamatnya salah."));
+        var toTrash = mm.trash && ctx.features && ctx.features.trash ? h(R.Button, { key: "t", variant: "quiet", onClick: function () { ctx.navigate("#/sampah"); } }, "Cari di Sampah") : null;
+        return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: label + " " + routeName + " tidak ditemukan",
+          actions: toTrash ? [h(R.Button, { key: "l", onClick: back }, "Ke daftar " + lower(label)), toTrash] : h(R.Button, { onClick: back }, "Ke daftar " + lower(label)) },
+          mm.trash ? "Mungkin sudah dihapus (lihat Sampah), atau alamatnya salah." : "Mungkin sudah dihapus, atau alamatnya salah."));
       }
       return h("div", { className: "rk-shell-content" }, h(R.Alert, { tone: "bad", title: label + " tidak bisa dimuat",
         actions: h(R.Button, { onClick: function () { setRetry(retry + 1); } }, "Coba lagi") }, loadErr.status === 0 ? "Server tidak terjangkau." : loadErr.message));
@@ -540,11 +690,23 @@
     var docstatus = Number(rec.docstatus || 0);
     var bannerOn = !isNew && typeof RA.ApprovalBanner === "function" && !!((ctx.features && ctx.features.approvals) || approval);
     var verbs = RA.waitingVerbs ? RA.waitingVerbs(mm, rec) : ["submit"];
+    // a transition held for approval waits under the verb "transition:<name>" (contract 0107 §5)
+    if (wf) verbs = verbs.concat(transitions.map(function (t) { return "transition:" + t.name; }));
     var own = approval && verbs.indexOf(approval.verb || "submit") >= 0 ? approval : null; // the 202 we just had, if it still applies
     var held = bannerOn && pend ? RA.pendingFor(pend, verbs) : own ? [own] : [];
     var heldVerbs = held.map(function (x) { return x.verb || "submit"; });
     var waiting = held.length > 0;
-    var locked = (sub && docstatus !== 0) || (!bannerOn && !!own);
+    // Workflow (contract 0107 §7): the fields the stage locks for this caller. A hint only: the server refuses what the
+    // state does not allow and its message shows. A new record locks just the state field.
+    var lockSet = null, wfState = null;
+    if (wf) {
+      wfState = RA.stateOf(mm, rec);
+      lockSet = isNew ? new Set([wf.field]) : RA.lockedFields(mm, rec, ctx.me && ctx.me.roles, ctx.me ? [ctx.me.email, ctx.me.id] : []);
+    }
+    // a submitted stage may leave fields open (editable): then the form is not read only as a whole
+    var wfEdit = !!lockSet && sub && docstatus === 1 && !isNew && allowed("write") && !ctx.readOnly && !(!bannerOn && !!own) &&
+      mm.fields.some(function (f) { return !lockSet.has(f.name) && !f.compute && !f.read_only; });
+    var locked = (sub && docstatus !== 0 && !wfEdit) || (!bannerOn && !!own);
     var ro = locked || !allowed(isNew ? "create" : "write") || !!ctx.readOnly;
     var lockText = own && !bannerOn ? "Menunggu persetujuan, isi tidak bisa diubah." : docstatus === 2 ? "Dibatalkan. Buat amandemen untuk mengoreksi." : "Sudah diajukan, baris tidak bisa diubah.";
 
@@ -572,7 +734,15 @@
     if (extra.length) layout = layout.concat([{ section: { id: "Lainnya" }, fields: extra }]);
 
     var tabs = formTabs(layout);
+    // Riwayat (contract 0101 §9): a saved record of a tracked model gets the tab after the form's own ("Rincian" alone
+    // when the form has none)
+    var histOn = !isNew && mm.track_changes !== false && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
+    // Linimasa (contract 0105 §7): every saved record, tracked or not (comments, approvals, files, notices)
+    var tlOn = !isNew && !!RA.RecordTimeline && !!(ctx.api && ctx.api.timeline);
+    tabs = withRecordTabs(tabs, layout, { timeline: tlOn, history: histOn });
     var activeTab = tabs.filter(function (t) { return t.value === tab; })[0] || tabs[0] || null;
+    var onTimeline = !!activeTab && activeTab.value === TIMELINE_TAB;
+    var onHistory = (!!activeTab && activeTab.value === HISTORY_TAB) || onTimeline;
     function onTab(i) { return !activeTab || activeTab.sections.indexOf(i) >= 0; }
     function namesOf(s) { return s.columns ? [].concat.apply([], s.columns) : s.fields || []; }
     function srvErrIn(i) { return namesOf(layout[i]).some(function (n) { return srvErr.fields[n]; }); }
@@ -592,7 +762,9 @@
     function fieldEl(n) {
       var f = eng.field(m, n);
       if (!f || !visible(f)) return null;
-      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: f, rec: rec, readOnly: ro, lockText: lockText,
+      var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
+      return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: f, rec: rec, readOnly: ro || wfLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
+        lockNote: wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
     }
     /** One cell of the two-column grid: child tables and long text take the whole row. */
@@ -661,6 +833,7 @@
     if (appName) crumbs.push({ label: appName });
     crumbs.push({ label: label, onClick: back });
     var pills = [
+      wfState ? h(R.Lozenge, { key: "wf", tone: Number(wfState.docstatus) === 1 ? "ok" : Number(wfState.docstatus) === 2 ? "bad" : "info", title: "Tahap" }, L(wfState.label) || wfState.name) : null,
       waiting ? h(R.Lozenge, { key: "s", tone: "warn" }, "Menunggu persetujuan") : status ? h(R.StatusChip, { key: "s", status: status }) : null,
       dirty ? h("span", { key: "d", className: "pv-unsaved" }, "Belum disimpan") : null
     ];
@@ -670,6 +843,8 @@
     }
     // The one primary verb is a button; the other lifecycle steps and the model's actions sit in the ⋯ menu.
     var acts = [], more = [];
+    var shownTransitions = !wf || isNew || ctx.readOnly || (own && !bannerOn) || docstatus === 2 ? [] :
+      transitions.filter(function (t) { return heldVerbs.indexOf("transition:" + t.name) < 0; });
     if (ctx.readOnly) {
       // preview: nothing is written. Offline (a device copy, or no connection): say why there is nothing to press.
       if (ctx.offline && !isNew) acts.push(btn("offline", "Simpan saat online", { icon: "offline", onClick: function () {
@@ -681,10 +856,13 @@
       else if (docstatus === 0) {
         // While a request is pending, submitting the unchanged draft again would only ask again: Ajukan returns once it changes.
         var canSubmit = allowed("submit") && (heldVerbs.indexOf("submit") < 0 || dirty);
-        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan draf", { variant: canSubmit ? undefined : "primary", onClick: save }));
+        // a workflow moves the document on by its own transitions: no plain Ajukan
+        if (wf) canSubmit = false;
+        if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan draf", { variant: canSubmit || (wf && shownTransitions.length) ? undefined : "primary", onClick: save }));
         if (canSubmit) acts.push(btn("submit", "Ajukan", { variant: "primary", icon: "check", onClick: function () { submit(false); } }));
       } else if (docstatus === 1) {
-        if (allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: "Batalkan", icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
+        if (wfEdit) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+        if (!wf && allowed("cancel") && heldVerbs.indexOf("cancel") < 0) more.push({ label: "Batalkan", icon: "close", danger: true, onSelect: function () { if (!busyRef.current) setConfirmCancel(true); } });
       } else if (allowed("amend")) {
         acts.push(btn("amend", "Amandemen", { variant: "primary", icon: "amend", onClick: amend }));
       }
@@ -696,7 +874,21 @@
           more.push({ label: L(a.label), icon: a.icon, disabled: dirty, onSelect: function () { runAction(a); } });
         });
       }
-      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: "primary", icon: "check", onClick: save }));
+      if (allowed(isNew ? "create" : "write")) acts.push(btn("save", "Simpan", { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
+    }
+    // the workflow's transitions, one button each: the primary one beside the save button, the rest in the ⋯ menu
+    if (shownTransitions.length) {
+      var tb = RA.transitionButtons(shownTransitions);
+      var tkey = function (t) { return "transition:" + t.name; };
+      acts.push(btn(tkey(tb.primary), L(tb.primary.label), { variant: "primary", title: tb.primary.held ? "Perlu persetujuan" : undefined,
+        onClick: function () { startTransition(tb.primary); } }));
+      tb.more.forEach(function (t) {
+        more.push({ label: L(t.label), disabled: !!busy, onSelect: function () { startTransition(t); } });
+      });
+    }
+    // Hapus: a saved record that is not submitted, for who may delete it; never while its request waits
+    if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
+      more.push({ label: "Hapus", icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });
     }
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
@@ -723,12 +915,16 @@
     }
     var feats = Object.assign({}, ctx.features || {}, { approvals: bannerOn });
     if (!RA.Attachments || filesOff) feats.attachments = false;
+    feats.links = !linksOff && !isNew && !!ctx.api.links && !ctx.readOnly;
+    if (!RA.Comments) feats.comments = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     var panel = docPanelSections(rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
       var content = s.id === "info" ? infoBody()
         // Files belong to a saved record: never on /new.
         : s.id === "attachments" ? h(RA.Attachments, { key: "att:" + rec.name, model: m, name: rec.name, record: rec, panel: true,
             onOff: function () { setFilesOff(true); } })
+        : s.id === "links" ? h(RelatedLinks, { key: "lk:" + rec.name + ":" + apRev, ctx: ctx, model: m, name: rec.name, onNone: function () { setLinksOff(true); } })
+        : s.id === "comments" ? h(RA.Comments, { key: "cm:" + rec.name, model: m, name: rec.name })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };
@@ -793,6 +989,29 @@
         ubahDialog === "automation" ? h(RA.AddAutomationDialog, dlgProps) : null);
     }
 
+    /** The dialog of a transition with fields: `require` ones are required, the rest are optional. */
+    function transitionDialogEl() {
+      var t = tdlg.t, d = RA.transitionDialog(t);
+      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: !!busy, onClick: function () { setTdlg(null); } }, "Batal");
+      var okB = h(R.Button, { key: "o", variant: "primary", disabled: !!busy, loading: busy === "transition:" + t.name, onClick: sendTransitionDialog }, L(t.label));
+      var dv = Object.assign({}, rec, tdlg.values);
+      return h(R.Dialog, { title: L(t.label) + " " + (isDraftName(rec.name) ? lower(label) + " ini" : rec.name) + "?", onClose: function () { if (!busyRef.current) setTdlg(null); }, footer: [cancelB, okB] },
+        h("div", { className: "ap-tdlg" },
+          summary.length ? h(R.Alert, { tone: "bad", title: summary[0] }) : null,
+          d.fields.map(function (n) {
+            var f = eng.field(m, n);
+            if (!f) return null;
+            var fd = d.require.indexOf(n) >= 0 ? Object.assign({}, f, { required: true }) : f;
+            return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: dv, readOnly: false, error: tdlg.errors[n] || srvErr.fields[n],
+              onChange: function (name, v) {
+                var vals = Object.assign({}, tdlg.values), errs = Object.assign({}, tdlg.errors);
+                vals[name] = v;
+                delete errs[name];
+                setTdlg(Object.assign({}, tdlg, { values: vals, errors: errs }));
+              } });
+          })));
+    }
+
     return h(React.Fragment, null,
       h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: acts, tabs: tabBar }),
       h("div", { className: "rk-shell-content" },
@@ -804,9 +1023,13 @@
             sumEl,
             lockNote,
             // While a request is in flight every editor is disabled: an edit typed now would be replaced by the answer.
+            onTimeline ? h(RA.RecordTimeline, { ctx: ctx, model: m, name: rec.name, rev: apRev,
+              // a submit elsewhere numbered the draft: follow it to its number (the draft name is gone)
+              onRenamed: function (to) { nextTab = { key: m + "/" + to, tab: TIMELINE_TAB }; ctx.navigate("#/r/" + m + "/" + enc(to)); } }) :
+            onHistory ? h(RA.RecordHistory, { ctx: ctx, model: m, name: rec.name, rev: apRev }) :
             h("fieldset", { className: "ap-form-fields", disabled: !!busy, "aria-busy": busy ? "true" : undefined },
               sectionEls),
-            hiddenBlank || (ro && showEmpty) ? h("div", { className: "ap-docempty" },
+            !onHistory && (hiddenBlank || (ro && showEmpty)) ? h("div", { className: "ap-docempty" },
               h(R.Button, { variant: "quiet", size: "sm", onClick: function () { setShowEmpty(!showEmpty); } },
                 showEmpty ? "Sembunyikan kolom kosong" : "Tampilkan " + hiddenBlank + " kolom kosong")) : null),
           h(R.DocPanel, { sections: panel }))),
@@ -814,9 +1037,45 @@
         onClose: closeWarn, onConfirm: function () { submit(true); } },
         h("ul", { className: "ap-errlist" }, warn.map(function (w, i) { return h("li", { key: i }, w.message); })),
         h("p", { className: "ap-muted" }, "Persetujuanmu dicatat di riwayat dokumen.")) : null,
+      tdlg ? transitionDialogEl() : null,
       confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: "Ya, batalkan", cancelLabel: "Kembali",
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
-        "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null);
+        "Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.") : null,
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: "Ya, hapus", cancelLabel: "Kembali",
+        onClose: function () { setConfirmDel(false); }, onConfirm: removeDoc },
+        mm.trash ? "Data ini dipindahkan ke Sampah bersama baris dan lampirannya, dan bisa dipulihkan dari sana sebelum terhapus permanen."
+          : "Data ini dihapus permanen dan tidak bisa dikembalikan.") : null,
+      blocked ? h(R.Dialog, { title: "Belum bisa dihapus", onClose: function () { setBlocked(null); },
+        footer: [h(R.Button, { key: "c", variant: "primary", onClick: function () { setBlocked(null); } }, "Mengerti")] },
+        h("p", { className: "ap-blocked-lead" }, (titleText || rec.name) + " masih ditautkan record lain. Lepaskan tautannya, batalkan dokumennya, atau biarkan data ini tetap ada."),
+        h("ul", { className: "ap-blocked" }, blockerLines(blocked, rec.name).map(function (x, i) {
+          return h("li", { key: i }, x.href ? h("a", { href: x.href, onClick: function () { setBlocked(null); } }, x.text) : h("span", { className: "ap-muted" }, x.text));
+        }))) : null);
+  }
+
+  /** Terkait (contract 0106 §9): per linking model and field, how many records the person can see link this one, each
+   *  opening that model's list filtered to them. onNone hides the section when nothing visible links it, or the kernel
+   *  has no links route. */
+  function RelatedLinks(p) {
+    var ctx = p.ctx;
+    var gs = useState(null), groups = gs[0], setGroups = gs[1];
+    useEffect(function () {
+      var dead = false;
+      ctx.api.links(p.model, p.name).then(function (r) {
+        if (dead) return;
+        var d = (r && r.data) || [];
+        setGroups(d);
+        if (!d.length) p.onNone();
+      }, function () { if (!dead) p.onNone(); });
+      return function () { dead = true; };
+    }, [p.model, p.name]);
+    if (!groups) return h(R.Spinner, { size: "sm", label: "Memuat yang terkait" });
+    return h("ul", { className: "ap-links" }, groups.map(function (g) {
+      return h("li", { key: g.model + "/" + g.field },
+        h("a", { href: linkHref(g, "menautkan " + p.name) },
+          h("span", { className: "ap-links-t" }, h("b", null, g.model_label || g.model), h("small", null, g.field_label || g.field)),
+          h("span", { className: "ap-links-n" }, linkCount(g))));
+    }));
   }
 
   /** The ⋯ button of the header and its menu of secondary steps and actions. */

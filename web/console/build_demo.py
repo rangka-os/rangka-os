@@ -698,11 +698,58 @@ def build_catalogue():
         conns.append({"name": name, "label": c.get("label"), "summary": summary, "category": category or "other", "icon": icon, "vendor": c.get("vendor"),
                       "docs": c.get("docs"), "version": c.get("version"), "company": name.startswith("x_"), "money": c.get("money") is True,
                       "hosts": c.get("hosts") or hosts, "provides": sorted(c.get("provides") or {}), "ports_selected": [], "used_by": used_by.get(name, []),
-                      "auth": auth, "installed": installed, "state": state, "errors_24h": (h or {}).get("errors_24h", 0), "last_event_at": (h or {}).get("last_event_at")})
+                      "auth": auth, "installed": installed, "state": state, "errors_24h": (h or {}).get("errors_24h", 0), "last_event_at": (h or {}).get("last_event_at"),
+                      # contract 0090 §2: the demo serves a consent connector as if the site had its app installed
+                      **({"consent": {"app": "site", "connected": False}} if (c.get("auth") or {}).get("consent") else {})})
     return {"modules": [], "apps": apps_out, "connectors": conns}
 
 
 catalogue = build_catalogue()
+
+
+# ------------------------------------------------------------------ packages (/api/v1/packages, contract 0004 §5, §9)
+def build_packages():
+    """The kernel's packages.Status plus a canned upgrade plan with an overlay conflict (changeset.PackagesDiff). The demo
+    site has no rangka.lock, so this is a fixed story: pipeline 1.0.0 -> 2.0.0 renames deal.value and breaks custom/deal.rk."""
+    def unit(name, kind, version, source, key, installed_by=()):
+        return {"name": name, "kind": kind, "version": version, "source": source, "key": key, "check": "ok", "installed_by": list(installed_by)}
+    status_ = {
+        "installed": [unit("pipeline", "module", "1.0.0", "index", "rangka-2026-a", ["config"]), unit("parties", "module", "1.2.0", "bundled", "rangka-2026-a", ["pipeline"]),
+                      unit("reports", "module", "0.4.0", "local", "", ["config"])],
+        "detached": [{"name": "campaigns", "kind": "module", "version": "0.9.0", "detached_at": iso(NOW - dt.timedelta(days=9)),
+                      "rows": {"campaign": 128, "campaign_member": 940}}],
+        "updates": [{"name": "pipeline", "from": "1.0.0", "to": "2.0.0", "major": False,
+                     "changelog": {"id": "Tahap deal bisa diatur per tim. Field value diganti nama menjadi amount."}},
+                    {"name": "parties", "from": "1.2.0", "to": "2.0.0", "major": True, "changelog": {"id": "Pelanggan dan pemasok dipisah. Perlu mengubah rentang versi di config.rk."}}],
+        "index": {"url": "https://packages.rangka.dev/index", "serial": 412, "refreshed_at": iso(NOW - dt.timedelta(hours=5)), "offline": False, "request_only": False},
+    }
+    upgrade = {
+        "units": [{"name": "pipeline", "kind": "module", "from": "1.0.0", "to": "2.0.0", "change": "upgrade", "source": "index", "key": "rangka-2026-a",
+                   "changelog": {"id": "Tahap deal bisa diatur per tim. Field value diganti nama menjadi amount."}}],
+        "steps": [{"sql": "ALTER TABLE r_deal ADD COLUMN team text", "reverse": "ALTER TABLE r_deal DROP COLUMN team", "risk": "medium", "destructive": False},
+                  {"sql": "CREATE INDEX r_deal_team_idx ON r_deal (org, team)", "reverse": "DROP INDEX r_deal_team_idx", "risk": "low", "destructive": False}],
+        "data_steps": [{"id": "deal-value-to-amount", "since": "2.0.0", "rename_field": {"model": "deal", "from": "value", "to": "amount"}}],
+        "conflicts": [{"level": "error", "file": "custom/deal.rk", "pos": "14:9", "path": "/rules/0/check", "code": "unknown_field",
+                       "message": "rule margin_minimal: field \"value\" tidak ada di model deal", "unit": "pipeline", "change": "1.0.0\u21922.0.0"},
+                      {"level": "error", "file": "custom/deal.rk", "pos": "22:7", "path": "/views/list/add/0", "code": "unknown_field",
+                       "message": "view list: field \"value\" tidak ada di model deal", "unit": "pipeline", "change": "1.0.0\u21922.0.0"}],
+        "changed": [{"level": "warn", "file": "custom/deal.rk", "pos": "5:5", "path": "/fields/x_margin", "code": "overlay_field_changed",
+                     "message": "x_margin memakai tipe currency, sedangkan deal.amount memakai desimal 2 digit", "unit": "pipeline", "change": "1.0.0\u21922.0.0"}],
+        "dormant": [{"level": "warn", "file": "custom/campaign.rk", "pos": "1:8", "path": "model", "code": "detached_model",
+                     "message": "campaign dilepas bersama paket campaigns; overlay ini disimpan dan tidak dimuat"}],
+        "rows": {}, "risks": ["high: changes installed packages"],
+    }
+    rows = {"campaign": [{"name": "CMP-%05d" % i, "title": "Promo Lebaran %d" % i, "status": "selesai", "budget": 1500000 + i * 25000} for i in range(1, 9)],
+            "campaign_member": [{"name": "CMM-%05d" % i, "campaign": "CMP-00001", "email": "pelanggan%d@contoh.id" % i} for i in range(1, 9)]}
+    modules = [{"name": "pipeline", "kind": "module", "title": {"id": "Pipeline penjualan"}, "summary": {"id": "Tahap deal, target dan prakiraan"}, "category": "sales", "icon": "store",
+                "version": "1.0.0", "installed": True, "installed_by": ["config"], "requires": ["parties"], "required_by": [], "models": [], "in_plan": True, "plan": "", "source": "index"},
+               {"name": "parties", "kind": "module", "title": {"id": "Pelanggan dan pemasok"}, "summary": {"id": "Data mitra bisnis"}, "category": "sales", "icon": "building",
+                "version": "1.2.0", "installed": True, "installed_by": ["pipeline"], "requires": [], "required_by": ["pipeline"], "models": [], "in_plan": True, "plan": "", "source": "bundled"}]
+    return {"status": status_, "upgrade": upgrade, "rows": rows, "catalogue_modules": modules}
+
+
+packages = build_packages()
+catalogue["modules"] = packages.pop("catalogue_modules")
 
 # ------------------------------------------------------------------ jobs (/api/v1/system/jobs)
 jobs = []
@@ -795,7 +842,7 @@ demo = {"generated_at": iso(dt.datetime.now(dt.timezone.utc)), "now": iso(NOW), 
         "me": {"user": {"id": 1, "email": "ceo@saga.co.id", "full_name": "Dede Kurniawan", "org": "kopi-senja", "roles": ["owner"], "record": "USR-001"},
                "via": "session", "approver": True, "human": True},
         "meta": meta, "files": files, "status": status, "jobs": jobs, "audit": audit, "changesets": CS, "orgs": orgs, "members": members,
-        "live_events": live_events, "catalogue": catalogue, "base_tokens": {"light": lt, "dark": dk}, "app_models": app_models,
+        "live_events": live_events, "catalogue": catalogue, "packages": packages, "base_tokens": {"light": lt, "dark": dk}, "app_models": app_models,
         "record_counts": {k: len(v) for k, v in fixtures.items() if isinstance(v, list)}}
 out = os.path.join(args.out, "demo-data.js")
 with open(out, "w", encoding="utf-8") as fh:

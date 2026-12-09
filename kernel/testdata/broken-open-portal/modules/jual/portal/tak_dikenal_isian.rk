@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# an intake field that is not a field
+type: intake
+model: prospek
+label: {id: Tak dikenal isian}
+fields:
+  - {field: tidak_ada}
+thanks: {id: Terima kasih}

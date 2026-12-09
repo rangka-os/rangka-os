@@ -45,7 +45,9 @@ func (v *validator) companyConnector(cn string, d *rk.Doc, c map[string]any, all
 		v.rep.extra("error", d.Path, "(root)", "hosts_required", fmt.Sprintf(`company connector "%s" must declare hosts: the domains it may call (contract 0033 §2)`, cn))
 	}
 	for i, h := range hosts {
-		if s, ok := h.(string); ok && HostPrivate(s) {
+		if s, ok := h.(string); ok && HostPrivate(s) && PrivateNetwork(c) {
+			v.rep.extra("warn", d.Path, fmt.Sprintf("hosts/%d", i), "private_network", fmt.Sprintf(`host "%s" is on a private network: reachable only when the kernel's operator lists that network in RANGKA_CONNECTOR_PRIVATE_NETS, and every connection is audited (contract 0094 §3)`, s))
+		} else if s, ok := h.(string); ok && HostPrivate(s) {
 			v.rep.extra("error", d.Path, fmt.Sprintf("hosts/%d", i), "connector_host_private", fmt.Sprintf(`host "%s" is an IP address, localhost or a private name: a connector may only call public domains (contract 0033 §2)`, s))
 		}
 	}
@@ -53,7 +55,7 @@ func (v *validator) companyConnector(cn string, d *rk.Doc, c map[string]any, all
 		v.rep.extra("warn", d.Path, "(root)", "connector_source_missing", fmt.Sprintf(`company connector "%s" has no experimental.source: say where the draft came from (contract 0062 §5)`, cn))
 	}
 	// money_unflagged (contract 0033 §4): a flow ties the connector to a model with money or stock fields, but money: true is missing
-	if c["money"] != true && MoneyByFlow(cn, v.reg.flowRaws(), func(m string) bool { x, ok := all[m]; return ok && SensitiveModel(x.m.Raw["fields"]) }) {
+	if c["money"] != true && MoneyByFlow(cn, v.reg.flowRaws(), func(m string) bool { x, ok := all[m]; return ok && SensitiveModel(x.m.Raw["fields"]) }, v.reg.MappingTarget) {
 		v.rep.extra("warn", d.Path, "(root)", "money_unflagged", fmt.Sprintf(`company connector "%s" is called or triggered by a flow that creates or updates a model with money or stock fields: add money: true so writes need the owner's confirmation (contract 0033 §4)`, cn))
 	}
 }

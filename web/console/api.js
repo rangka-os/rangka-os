@@ -40,8 +40,8 @@
   function layerOf(path) {
     if (path === "system.rk") return 2;
     if (/^connectors\//.test(path)) return 3;
-    if (/^(features|config)\.rk$/.test(path) || /^custom\//.test(path)) return 4;
-    if (/^apps\//.test(path)) return 5;
+    if (/^(features|config)\.rk$/.test(path) || /^(custom|mappings)\//.test(path)) return 4;
+    if (/^(apps|modules)\//.test(path) || path === "rangka.lock") return 5;
     return 6;
   }
 
@@ -64,6 +64,12 @@
       if (p === "system.rk" || /\/roles\//.test(p)) return up("high");
       if (p === "features.rk") return up("medium");
       if (/^connectors\//.test(p)) return up("medium");
+      if (/^mappings\//.test(p)) { // contract 0081 §4: medium, high when a money or stock field is mapped
+        var mm = /^target:\s*(\w+)/m.exec(op.content || ""), tm = mm && meta && meta.models && meta.models[mm[1]];
+        return up(tm && (tm.fields || []).some(function (f) { return moneyField(f) && new RegExp("^  " + f.name + ":", "m").test(op.content || ""); }) ? "high" : "medium");
+      }
+      // a flow with an emit step sends its values out through the outbound webhooks (contract 0092 §11)
+      if (/(^|\/)flows\//.test(p) && (/(^|\n)\s*-?\s*emit:/.test(op.content || "") || /"emit"/.test(JSON.stringify(op.patch || [])))) return up("high");
       if (p === "config.rk") {
         var c = op.content || "", pt = JSON.stringify(op.patch || []);
         if (/^(tax|ai):/m.test(c) || /"\/(tax|ai)/.test(pt)) return up("high");
@@ -185,18 +191,129 @@
     return obj;
   }
 
+  /* ---------- connector field mappings (contract 0081) */
+
+  /** A YAML scalar for a .rk file (strict YAML: plain only when it cannot be read as anything but text). */
+  function yamlScalar(v) {
+    if (typeof v === "number" || typeof v === "boolean") return String(v);
+    var t = v == null ? "" : String(v);
+    if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(t) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(t)) return t;
+    if (t.indexOf("'") < 0 && !/[\n\\]/.test(t)) return "'" + t + "'";
+    return JSON.stringify(t);
+  }
+  function yamlLabel(l) {
+    var keys = Object.keys(l || {}).filter(function (k) { return l[k] != null && l[k] !== ""; });
+    return "{" + keys.map(function (k) { return k + ": " + yamlScalar(l[k]); }).join(", ") + "}";
+  }
+  /** The comment lines at the top of a .rk text (after the $schema line, before the first key): kept on a rewrite. */
+  function leadingComments(text) {
+    var out = [], lines = String(text || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (/^#\s*yaml-language-server:/.test(l)) continue;
+      if (/^#/.test(l) || (l.trim() === "" && out.length)) { out.push(l); continue; }
+      break;
+    }
+    while (out.length && out[out.length - 1].trim() === "") out.pop();
+    return out;
+  }
+  /** The text of mappings/<name>.rk for a mapping object {name, label, description, source, target, key, fields}.
+   *  opts.comments: comment lines to keep under the $schema line (the file's own header). */
+  function mappingText(m, opts) {
+    var out = ["# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json"].concat((opts && opts.comments) || []).concat(["name: " + m.name]);
+    if (m.label && Object.keys(m.label).length) out.push("label: " + yamlLabel(typeof m.label === "string" ? { id: m.label } : m.label));
+    if (m.description && Object.keys(m.description).length) out.push("description: " + yamlLabel(typeof m.description === "string" ? { id: m.description } : m.description));
+    var src = m.source || {};
+    out.push("source: {connector: " + src.connector + (src.trigger ? ", trigger: " + src.trigger : ", action: " + src.action) + "}");
+    out.push("target: " + m.target);
+    if (m.key) out.push("key: " + m.key);
+    out.push("fields:");
+    Object.keys(m.fields || {}).forEach(function (k) {
+      var v = m.fields[k];
+      if (v && typeof v === "object") {
+        out.push("  " + k + ":", "    from: " + yamlScalar(v.from));
+        out.push("    values: {" + Object.keys(v.values || {}).map(function (x) { return yamlScalar(x) + ": " + yamlScalar(v.values[x]); }).join(", ") + "}");
+        if (v["default"] != null && v["default"] !== "") out.push("    default: " + yamlScalar(v["default"]));
+      } else out.push("  " + k + ": " + yamlScalar(v));
+    });
+    return out.join("\n") + "\n";
+  }
+
+  /* Demo mappings: the real kernel serves GET /api/v1/mappings from mappings/*.rk files. */
+  var DEMO_MAPPINGS = [
+    { name: "hubspot_deal", label: { id: "Deal HubSpot jadi peluang" }, description: { id: "Deal yang berubah di HubSpot masuk sebagai peluang; tahapnya diterjemahkan." }, app: "pipeline",
+      header: ["# HubSpot deal_modified ke peluang (modul pipeline). Tahap HubSpot per pipeline: cek di Settings > Objects > Deals."], file: "modules/pipeline/mappings/hubspot_deal.rk",
+      source: { connector: "hubspot", trigger: "deal_modified" }, connector_label: { id: "HubSpot CRM" }, target: "deal", key: "contact_person",
+      source_fields: ["deal_ref", "hubspot_id", "modified_at", "archived", "deal_name", "amount", "stage", "pipeline", "close_date", "probability", "lost_reason", "owner_id"],
+      fields: { contact_person: "source.hubspot_id", customer: "'CUST-0012'", deal_name: "source.deal_name", value: "source.amount", expected_close: "source.close_date", lost_reason: "source.lost_reason",
+        stage: { from: "source.stage", values: { appointmentscheduled: "qualified", presentationscheduled: "proposal", contractsent: "negotiation", closedwon: "won", closedlost: "lost" }, "default": "prospect" } },
+      used_by: [], sample: { at: "2026-10-30T01:40:00Z", event: { deal_ref: "1902:2026-10-30T01:40:00Z", hubspot_id: "1902", modified_at: "2026-10-30T01:40:00Z", archived: false,
+        deal_name: "Kopi susu untuk kantor Sudirman", amount: "4500000", stage: "contractsent", pipeline: "default", close_date: "2026-11-20", probability: "0.8", lost_reason: null, owner_id: "77" } } },
+    { name: "whatsapp_lead", label: { id: "Chat WhatsApp jadi lead" }, app: "pipeline", file: "modules/pipeline/mappings/whatsapp_lead.rk",
+      source: { connector: "whatsapp_business", trigger: "message_received" }, target: "lead", key: "phone",
+      source_fields: ["message_id", "from", "text", "profile_name", "at"],
+      fields: { phone: "source.from", lead_name: "source.profile_name", notes: "source.text", source: "'whatsapp'" },
+      used_by: [], sample: null }
+  ];
+  function demoEval(expr, src) {
+    var e = String(expr).trim(), m;
+    if ((m = /^source\.([A-Za-z_]\w*)$/.exec(e))) return { v: src[m[1]] == null ? null : src[m[1]] };
+    if ((m = /^'([^'\\]*)'$/.exec(e) || /^"([^"\\]*)"$/.exec(e))) return { v: m[1] };
+    if (/^-?\d+(\.\d+)?$/.test(e)) return { v: Number(e) };
+    if (e === "true" || e === "false") return { v: e === "true" };
+    return { err: "Mode demo hanya menghitung source.<kolom> dan nilai tetap; ekspresi ini dihitung kernel" };
+  }
+
   function DemoBackend(seed, opts) {
     if (!seed) throw ApiError(0, "no_demo_data", "demo-data.js belum dimuat. Jalankan python3 build_demo.py.");
     var db = clone(seed), shift = Date.now() - Date.parse(seed.now), started = Date.now(), listeners = [], timer = null, tick = 0, seq = 0;
     var latency = opts && opts.latency != null ? opts.latency : 140;
-    ["status", "jobs", "audit", "changesets", "orgs", "members"].forEach(function (k) { rebase(db[k], shift); });
+    ["status", "jobs", "audit", "changesets", "orgs", "members", "packages"].forEach(function (k) { rebase(db[k], shift); });
     db.role = "owner";
 
     var SECRETS_FORBIDDEN = "Kunci penghubung hanya bisa diatur oleh pemilik atau peran yang diberi izin connector_auth";
+    var HEALTH_FORBIDDEN = "Kesehatan penghubung hanya bisa dilihat oleh pemilik atau peran yang diberi izin connector_auth";
+    /** A health answer shaped like GET /connectors/{c}/health (contract 0080 §2), from the simulated status counts. */
+    function demoHealth(name, detail) {
+      var st = (db.status.connectors || []).filter(function (x) { return x.name === name; })[0], cat = demoConnector(name), m = (db.meta.connectors || {})[name] || {};
+      var installed = !!st || !!(cat && cat.installed), calls = st ? st.calls_24h : 0, errs = st ? st.errors_24h : 0;
+      var missing = !!cat && (cat.auth || []).some(function (f) { return f.required && !f.set; });
+      var state = "healthy", reason = calls || errs ? "ok" : "idle";
+      if (!installed) { state = "disabled"; reason = "not_installed"; }
+      else if (missing && !calls) { state = "not_configured"; reason = "keys_missing"; } // the demo site binds its keys in system.rk
+      else if (st && st.ok === false) { state = "failing"; reason = "errors"; }
+      else if (errs) { state = "degraded"; reason = "rate_limited"; }
+      var at = st && st.last_event_at, errAt = at && new Date(Date.parse(at) - 40 * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+      var err = errs ? { at: errAt, code: "call_failed", action: "send_template", status: 429, message: "send_template: HTTP 429: too many requests" } : null;
+      function win(n, e) { return { calls: n, errors: e, error_rate: n + e ? e / (n + e) : null, rate_limited: e, p50_ms: n ? 240 : null, p95_ms: n ? 910 : null }; }
+      var h = { connector: name, label: m.label || (cat && cat.label) || null, installed: installed, state: state, reason: reason,
+        last_success_at: at || null, last_error: err, window_24h: win(calls, errs), window_7d: win(calls * 7, errs * 3),
+        webhooks: (m.triggers || []).length ? { received_24h: st ? st.events_24h : 0, refused_24h: errs ? 1 : 0, last_at: at || null } : null,
+        polls: [], quota: name === "whatsapp_business" ? { rate: "80/s per phone number", note: { id: "Pesan template di luar jendela 24 jam dikenai biaya oleh Meta" },
+          limit: { count: 80, per: "second" }, used_peak_24h: 3, near: false } : null,
+        queue: { pending: installed ? 1 : 0, failed_7d: errs } };
+      if (detail) h.recent_errors = err ? [err, { at: errAt, code: "webhook_refused", trigger: "message_received", message: "message_received: webhook refused (signature mismatch)" }] : [];
+      return h;
+    }
     function demoConnector(name) { return ((db.catalogue || {}).connectors || []).filter(function (c) { return c.name === name; })[0] || null; }
     function demoConnectorState(c) {
       if (!c.installed || c.state === "error") return;
-      c.state = (c.auth || []).some(function (f) { return f.required && !f.set; }) ? "needs_auth" : "ready";
+      c.state = (c.auth || []).some(function (f) { return f.required && !f.set; }) || (c.consent && !c.consent.connected) ? "needs_auth" : "ready"; // contract 0090 §2
+    }
+    var SSO_FORBIDDEN = "Hanya pemilik usaha yang bisa mengatur SSO, lewat browser.";
+    var DEMO_CERT = "-----BEGIN CERTIFICATE-----\nMIIC (contoh sertifikat penyedia, mode demo)\n-----END CERTIFICATE-----\n";
+    function newSSOState() {
+      return { saved: false, tokens: [], settings: { org: "kopi-senja", enabled: false, label: "", idp_entity_id: "", idp_sso_url: "", idp_certs: [], metadata_url: "", attr_email: "", attr_name: "", attr_groups: "",
+        role_map: [], jit: false, jit_role: "", domains: [], sso_required: false, scim_role: "" } };
+    }
+    var ssoState = newSSOState();
+    function ssoView() {
+      var b = "https://kopisenja.contoh.example", o = "kopi-senja";
+      return { saved: ssoState.saved, settings: ssoState.settings,
+        sp: { entity_id: b + "/auth/saml/" + o + "/metadata", acs_url: b + "/auth/saml/" + o + "/acs", metadata_url: b + "/auth/saml/" + o + "/metadata", login_url: b + "/auth/saml/" + o + "/login",
+          certificate: ssoState.saved ? "-----BEGIN CERTIFICATE-----\nMIIC (sertifikat SP usaha ini, mode demo)\n-----END CERTIFICATE-----\n" : "", certificate_regenerated_at: null },
+        scim: { url: b + "/scim/v2", tokens: ssoState.tokens },
+        roles: [{ name: "sales_manager", label: "Manajer sales" }, { name: "sales_rep", label: "Sales" }] };
     }
     function nowIso() { return new Date().toISOString().replace(/\.\d{3}Z$/, "Z"); }
     function reply(v) { return new Promise(function (res) { setTimeout(function () { res(clone(v)); }, latency + Math.random() * latency * 0.6); }); }
@@ -278,6 +395,24 @@
       return { migrations: [], affected: {}, reversible: true, notes: ["Mode demo: migrasi dan jumlah data dihitung kernel saat pratinjau"], files: files };
     }
 
+    function requestOnly() { return !!(global.location && /[?&]request_only=(1|true)\b/.test(global.location.search || "")); }
+    /** A package change set built in memory: a replace of rangka.lock, validated and previewed (an overlay conflict leaves it invalid). */
+    function packageCs(title, d, valid, source) {
+      var at = nowIso(), id = "cs_" + Math.random().toString(36).slice(2, 10), who = me().user.email;
+      var after = "lock: 1\nunits:\n" + d.units.map(function (u) { return "  " + u.name + ": {version: " + (u.to || u.from) + ", source: " + (u.source || "index") + "}\n"; }).join("");
+      var before = "lock: 1\nunits:\n" + d.units.map(function (u) { return u.from ? "  " + u.name + ": {version: " + u.from + ", source: " + (u.source || "index") + "}\n" : ""; }).join("");
+      var errors = d.conflicts.map(function (x) { return clone(x); });
+      var cs = { id: id, title: title, reason: source === "package-purge" ? "Menghapus permanen data paket yang sudah dilepas" : "Dari layar Paket", author: { kind: "user", id: who }, org: null,
+        ops: [{ op: "replace", path: "rangka.lock", content: after }], layers: [5], risk: "high", status: valid ? "previewed" : "invalid", created_at: at, updated_at: at, source: source,
+        validation: { errors: errors, warnings: d.changed.concat(d.dormant) },
+        preview: { migrations: d.steps.map(function (x) { return x.sql; }), affected: d.rows, reversible: source !== "package-purge", notes: [], files: [{ path: "rangka.lock", before: before, after: after, parsed_before: null, parsed_after: null }], packages: d },
+        history: [{ status: "proposed", at: at, by: who }, { status: valid ? "validated" : "invalid", at: at, by: "kernel" }].concat(valid ? [{ status: "previewed", at: at, by: "kernel" }] : []) };
+      db.changesets.unshift(cs);
+      audit(who, "changeset.proposed", cs.id, cs.title + " · proposed", cs.org);
+      emit("changeset", { id: cs.id, status: cs.status });
+      return reply(publicCs(cs));
+    }
+
     function transition(id, action, body) {
       var cs = findCs(id);
       if (!cs) return fail(404, "not_found", "Change set " + id + " tidak ada");
@@ -298,6 +433,7 @@
         cs.preview = cs._sim && cs._sim.preview ? clone(cs._sim.preview) : quickPreview(cs);
         by = "kernel"; note = (cs.preview.migrations.length ? cs.preview.migrations.length + " migrasi" : "Tanpa migrasi") + " · dry run di salinan";
       }
+      if (action === "apply" && cs.source === "package-purge") return fail(409, "purge_needs_operator", "Penghapusan data dijalankan operator di host: rangka purge --changeset " + cs.id);
       if (action === "apply") (cs.preview && cs.preview.files || quickPreview(cs).files).forEach(function (f) { writeFile(f.path, f.after, f.parsed_after || (db.files[f.path] || {}).parsed); });
       if (action === "revert") ((cs.preview && cs.preview.files) || []).forEach(function (f) { writeFile(f.path, f.before, f.parsed_before); });
       cs.status = to; cs.updated_at = nowIso();
@@ -326,6 +462,207 @@
       }, 3500);
     }
 
+    db.mappings = clone(DEMO_MAPPINGS);
+    function demoMapping(name) {
+      var m = db.mappings.filter(function (x) { return x.name === name; })[0], site = db.files["mappings/" + name + ".rk"];
+      if (m && site && site.parsed) { m = Object.assign(clone(m), site.parsed, { app: "site", file: site.path }); }
+      return m;
+    }
+    function demoMappingEntry(m) { var e = clone(demoMapping(m.name)); delete e.source_fields; delete e.sample; delete e.connector_label; delete e.header; return e; }
+    function demoTargetFields(model) {
+      return (((db.meta.models || {})[model] || {}).fields || []).filter(function (f) { return f.type !== "table" && !f.compute; }).map(function (f) {
+        var o = { name: f.name, label: f.label, type: f.type, required: !!f.required && !f["default"], unique: !!f.unique, money: f.type === "currency" || f.money === true || f.stock === true };
+        if (f.to) o.to = f.to;
+        if ((f.options || []).length) o.options = f.options.map(function (x) { return { value: x.value, label: x.label }; });
+        return o;
+      });
+    }
+    function demoMappingDetail(m) {
+      var d = clone(m), site = db.files["mappings/" + m.name + ".rk"];
+      d.source_declared = true; d.target_fields = demoTargetFields(m.target);
+      d.target_label = ((db.meta.models || {})[m.target] || {}).label;
+      if (!d.connector_label) d.connector_label = ((db.meta.connectors || {})[m.source.connector] || {}).label || m.source.connector;
+      d.site_path = "mappings/" + m.name + ".rk"; d.site_file = !!site;
+      d.text = site ? site.text : mappingText(m, { comments: m.header }); d.sha = site ? site.sha : "demo-" + m.name;
+      delete d.header;
+      return d;
+    }
+    function demoMappingPreview(body) {
+      var base = body.name ? demoMapping(body.name) : null, m = body.mapping || base;
+      if (!m) return fail(404, "not_found", "no mapping " + body.name);
+      var info = base || demoMapping(m.name) || m, tf = demoTargetFields(m.target), byName = {}, problems = [];
+      tf.forEach(function (f) { byName[f.name] = f; });
+      function opts(f) { return (f.options || []).map(function (o) { return o.value; }); }
+      Object.keys(m.fields || {}).forEach(function (k) {
+        var f = byName[k], v = m.fields[k];
+        if (!f) return problems.push({ level: "error", file: "mappings/" + m.name + ".rk", path: "fields/" + k, code: "unknown_field", message: "\"" + k + "\" is not a field of " + m.target });
+        if (v && typeof v === "object" && f.type === "select") {
+          Object.keys(v.values || {}).concat(v["default"] != null && v["default"] !== "" ? ["(default)"] : []).forEach(function (x) {
+            var to = x === "(default)" ? v["default"] : v.values[x];
+            if (opts(f).indexOf(to) < 0) problems.push({ level: "error", file: "mappings/" + m.name + ".rk", path: "fields/" + k + (x === "(default)" ? "/default" : "/values/" + x), code: "mapping_option", message: "\"" + to + "\" is not an option of " + k + " (" + opts(f).join(", ") + ")" });
+          });
+        }
+      });
+      var out = { problems: problems };
+      if (problems.length) return reply(out);
+      var sample = body.sample, from = "body";
+      if (!sample) { sample = info.sample ? info.sample.event : {}; from = info.sample ? "last_event" : "none"; }
+      var values = {}, unmapped = [], errors = [];
+      Object.keys(m.fields || {}).sort().forEach(function (k) {
+        var v = m.fields[k], r;
+        if (v && typeof v === "object") {
+          r = demoEval(v.from, sample);
+          if (r.err) return errors.push({ field: k, code: "mapping_eval", message: r.err });
+          if (r.v == null) return;
+          var key = String(r.v);
+          if (Object.prototype.hasOwnProperty.call(v.values || {}, key)) values[k] = v.values[key];
+          else if (v["default"] != null && v["default"] !== "") values[k] = v["default"];
+          else unmapped.push({ field: k, value: r.v });
+          return;
+        }
+        r = typeof v === "string" ? demoEval(v, sample) : { v: v };
+        if (r.err) return errors.push({ field: k, code: "mapping_eval", message: r.err });
+        if (r.v != null) values[k] = r.v;
+      });
+      tf.forEach(function (f) { if (f.required && (values[f.name] == null || values[f.name] === "")) errors.push({ field: f.name, code: "required", message: L(f.label) + " wajib diisi" }); });
+      Object.assign(out, { sample: sample, sample_from: from, values: values, unmapped: unmapped, action: "create", match: null, errors: errors, warnings: [],
+        record: errors.length ? null : Object.assign({ name: "DRAFT-DEMO" }, values) });
+      return reply(out);
+    }
+    function L(x) { return x == null ? "" : typeof x === "string" ? x : (x.id || x.en || ""); }
+
+    /* Webhook keluar (contract 0092), simulated: two subscriptions, a short delivery log, secrets shown once. */
+    var HOOK_OK = { "msg_demo0003": 1 };
+    function hookCatalogue() {
+      var models = Object.keys(db.meta.models || {}).sort().filter(function (n) { return !(db.meta.models[n] || {}).is_child; }).map(function (n) {
+        var m = db.meta.models[n];
+        return { name: n, label: (m.label && (m.label.id || m.label.en)) || n, ops: m.is_submittable ? ["created", "updated", "submitted", "cancelled", "deleted"] : ["created", "updated", "deleted"] };
+      });
+      return { models: models, custom: [] };
+    }
+    function demoSecret() { var a = "", c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (var i = 0; i < 43; i++) a += c[Math.floor(Math.random() * 64)]; return "whsec_" + a + "="; }
+    function minsAgo(n) { return new Date(Date.now() - n * 60000).toISOString().replace(/\.\d{3}Z$/, "Z"); }
+    function hookDelivery(id, type, record, status, attempts, code, mins, log) {
+      return { id: id, type: type, model: type.split(".")[0], record: record, status: status, attempts: attempts, last_code: code, last_error: status === "failed" ? "HTTP " + code + " from wms.contoh.id" : "",
+        test: false, event_at: minsAgo(mins), created_at: minsAgo(mins), next_at: null, finished_at: minsAgo(mins - 1), attempt_log: log,
+        last_response: status === "delivered" ? "{\"ok\":true}" : "<html>502 Bad Gateway</html>",
+        body: { id: id, type: type, timestamp: minsAgo(mins), org: "kopi-senja", webhook: "wh_3b1f0a9c2d4e", data: { model: type.split(".")[0], name: record, op: type.split(".")[1], record: { name: record, customer: "CUST-0001", grand_total: 125000, docstatus: 1 } } } };
+    }
+    if (!db.webhooks) db.webhooks = {
+      list: [
+        { id: "wh_3b1f0a9c2d4e", source: "api", name: "", label: "Gudang pusat", url: "https://wms.contoh.id/rangka/events?token=***", events: ["sales_invoice.submitted", "sales_invoice.cancelled"],
+          filter: "outlet == 'OUT-01'", role: "sales_manager", rate_per_minute: 60, enabled: true, active: true, disabled_reason: "", consecutive_failures: 0,
+          secret: { set: true, created_at: minsAgo(60 * 24 * 9), previous_valid_until: null }, created_by: "ceo@saga.co.id", created_at: minsAgo(60 * 24 * 9) },
+        { id: "site.data_harian", source: "site", name: "data_harian", declared: true, declaration_hash: "5d1f0c9a7e3b2a4c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e", label: "Gudang data harian", url: "https://data.contoh.id/masuk", events: ["deal.*"],
+          filter: "", role: "owner", rate_per_minute: 120, enabled: true, active: false, disabled_reason: "", consecutive_failures: 0,
+          secret: { set: false, created_at: null, previous_valid_until: null }, created_by: "", created_at: null },
+        { id: "site.laporan_harian", source: "site", name: "laporan_harian", declared: true, declaration_changed: true, declaration_hash: "9a8b7c6d5e4f30211a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081", label: "Laporan harian", url: "https://laporan.contoh.id/masuk", events: ["sales_invoice.submitted"],
+          filter: "", role: "owner", rate_per_minute: 60, enabled: true, active: false, disabled_reason: "", consecutive_failures: 0,
+          secret: { set: true, created_at: minsAgo(60 * 24 * 30), previous_valid_until: null }, created_by: "ceo@saga.co.id", created_at: minsAgo(60 * 24 * 30) }],
+      deliveries: { "wh_3b1f0a9c2d4e": [
+        hookDelivery("msg_demo0003", "sales_invoice.submitted", "SI-2026-00012", "delivered", 1, 200, 12, [{ at: minsAgo(12), status: "delivered", code: 200, ms: 184, error: "" }]),
+        hookDelivery("msg_demo0002", "sales_invoice.cancelled", "SI-2026-00009", "failed", 8, 502, 60 * 14, [{ at: minsAgo(60 * 14), status: "retrying", code: 502, ms: 1020, error: "HTTP 502 from wms.contoh.id" }, { at: minsAgo(60 * 3), status: "failed", code: 502, ms: 998, error: "HTTP 502 from wms.contoh.id" }]),
+        hookDelivery("msg_demo0001", "sales_invoice.submitted", "SI-2026-00008", "delivered", 2, 200, 60 * 26, [{ at: minsAgo(60 * 26), status: "retrying", code: 503, ms: 640, error: "HTTP 503 from wms.contoh.id" }, { at: minsAgo(60 * 26 - 1), status: "delivered", code: 200, ms: 201, error: "" }])] }
+    };
+    function hookOf(id) { return db.webhooks.list.filter(function (w) { return w.id === id; })[0]; }
+    function hookPublic(w) {
+      var c = clone(w), ds = db.webhooks.deliveries[w.id] || [];
+      c.active = c.enabled && c.secret.set && (c.source !== "site" || (c.declared !== false && !c.declaration_changed));
+      c.last_delivery = ds.length ? { id: ds[0].id, status: ds[0].status, at: ds[0].created_at } : null;
+      return c;
+    }
+    function hookOwner() { return db.role === "owner" ? null : fail(403, "forbidden", "Webhook keluar hanya bisa diatur oleh pemilik usaha."); }
+    function hookDeliveryPublic(d, full) {
+      var c = clone(d);
+      if (!full) { delete c.body; delete c.attempt_log; delete c.last_response; }
+      return c;
+    }
+    function hookSend(w, d) { // the simulated receiver answers after a moment
+      setTimeout(function () {
+        d.attempts += 1; d.status = "delivered"; d.last_code = 200; d.finished_at = nowIso();
+        d.attempt_log = (d.attempt_log || []).concat([{ at: nowIso(), status: "delivered", code: 200, ms: 120 + Math.round(Math.random() * 90), error: "" }]);
+        d.last_response = "{\"ok\":true}"; d.last_error = "";
+      }, 1200);
+    }
+    var hooks = {
+      list: function () { return hookOwner() || reply({ data: db.webhooks.list.map(hookPublic), catalogue: hookCatalogue(), roles: ["owner"].concat(Object.keys(db.meta.roles || {})).sort(), secrets_ready: true }); },
+      create: function (b) {
+        var no = hookOwner(); if (no) return no;
+        var errs = [];
+        if (!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:[0-9]+)?(\/|$|\?)/i.test(b.url || "")) errs.push({ field: "url", code: "webhook_url_invalid", message: "webhook url must start with https:// and name a DNS host (contract 0092 §1)" });
+        if (!(b.events || []).length) errs.push({ field: "events", code: "webhook_event_unknown", message: "pilih paling sedikit satu kejadian" });
+        if (b.filter && /[A-Za-z_][A-Za-z0-9_]*\s*\(/.test(b.filter.replace(/'[^']*'/g, "''")) && !/^\s*has\(/.test(b.filter)) errs.push({ field: "filter", code: "webhook_filter_invalid", message: "webhook filters allow no function or method calls (contract 0092 §5)" });
+        if (errs.length) return fail(422, "invalid", "invalid webhook", { errors: errs });
+        var id = "wh_" + Math.random().toString(16).slice(2, 14), secret = demoSecret(), host = b.url.replace(/^https:\/\//, "").replace(/[/?:].*$/, "");
+        var w = { id: id, source: "api", name: "", label: b.label || host, url: b.url.replace(/=([^&]*)/g, "=***"), events: b.events, filter: b.filter || "", role: b.role || "owner", rate_per_minute: b.rate_per_minute || 60,
+          enabled: true, disabled_reason: "", consecutive_failures: 0, secret: { set: true, created_at: nowIso(), previous_valid_until: null }, created_by: me().user.email, created_at: nowIso() };
+        db.webhooks.list.push(w); db.webhooks.deliveries[id] = [];
+        audit(me().user.email, "webhook.created", "webhook/" + id, "webhook " + w.label + " → " + host);
+        var out = hookPublic(w); out.secret_value = secret; return reply(out);
+      },
+      patch: function (id, b) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site" && Object.keys(b).some(function (k) { return k !== "enabled"; })) return fail(409, "webhook_declared", "Webhook ini dideklarasikan di system.rk: ubah lewat change set.");
+        if (b.enabled === true && !w.enabled) { w.disabled_reason = ""; w.consecutive_failures = 0; }
+        if (b.enabled === false && w.enabled) w.disabled_reason = "owner";
+        Object.keys(b).forEach(function (k) { w[k] = b[k]; });
+        audit(me().user.email, b.enabled === false ? "webhook.disabled" : b.enabled === true ? "webhook.enabled" : "webhook.updated", "webhook/" + id, "webhook " + w.label);
+        return reply(hookPublic(w));
+      },
+      remove: function (id) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site") return fail(409, "webhook_declared", "Webhook ini dideklarasikan di system.rk: hapus lewat change set.");
+        db.webhooks.list = db.webhooks.list.filter(function (x) { return x.id !== id; }); delete db.webhooks.deliveries[id];
+        audit(me().user.email, "webhook.deleted", "webhook/" + id, "webhook " + w.label + " dihapus");
+        return reply({});
+      },
+      rotate: function (id, expect) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (w.source === "site" && !w.secret.set && expect !== w.declaration_hash) return fail(409, "declaration_changed", "Deklarasi webhook ini berubah sejak halaman ini dimuat.", { declaration_hash: w.declaration_hash });
+        var had = w.secret.set, until = had ? new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
+        w.secret = { set: true, created_at: nowIso(), previous_valid_until: until };
+        audit(me().user.email, "webhook.secret_rotated", "webhook/" + id, had ? "rahasia webhook " + w.label + " diganti" : "rahasia webhook " + w.label + " dibuat");
+        return reply({ id: id, secret_value: demoSecret(), previous_valid_until: until });
+      },
+      confirm: function (id, expect) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w || w.source !== "site") return fail(404, "not_found", "no webhook " + id);
+        if (expect !== w.declaration_hash) return fail(409, "declaration_changed", "Deklarasi webhook ini berubah sejak halaman ini dimuat.", { declaration_hash: w.declaration_hash });
+        w.declaration_changed = false;
+        audit(me().user.email, "webhook.confirmed", "webhook/" + id, "deklarasi webhook " + w.label + " dikonfirmasi ulang");
+        return reply(hookPublic(w));
+      },
+      test: function (id) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id); if (!w) return fail(404, "not_found", "no webhook " + id);
+        if (!w.secret.set) return fail(409, "webhook_no_secret", "Buat rahasia webhook ini dulu, baru kirim uji.");
+        var mid = "msg_" + Math.random().toString(16).slice(2, 14);
+        var d = { id: mid, type: "webhook:test", model: "", record: "", status: "pending", attempts: 0, last_code: null, last_error: "", test: true, event_at: nowIso(), created_at: nowIso(), next_at: null, finished_at: null,
+          attempt_log: [], last_response: "", body: { id: mid, type: "webhook:test", timestamp: nowIso(), org: "kopi-senja", webhook: id, data: { test: true } } };
+        (db.webhooks.deliveries[id] = db.webhooks.deliveries[id] || []).unshift(d); hookSend(w, d);
+        return reply({ delivery: hookDeliveryPublic(d) });
+      },
+      deliveries: function (id) { var no = hookOwner(); return no || reply({ data: (db.webhooks.deliveries[id] || []).map(function (d) { return hookDeliveryPublic(d); }) }); },
+      delivery: function (id, mid) {
+        var no = hookOwner(); if (no) return no;
+        var d = (db.webhooks.deliveries[id] || []).filter(function (x) { return x.id === mid; })[0];
+        return d ? reply(hookDeliveryPublic(d, true)) : fail(404, "not_found", "no delivery " + mid);
+      },
+      redeliver: function (id, mid) {
+        var no = hookOwner(); if (no) return no;
+        var w = hookOf(id), d = (db.webhooks.deliveries[id] || []).filter(function (x) { return x.id === mid; })[0];
+        if (!w || !d) return fail(404, "not_found", "no delivery " + mid);
+        if (d.status === "pending" || d.status === "retrying") return fail(409, "webhook_delivery_pending", "Pengiriman ini masih berjalan.");
+        if (!(w.enabled && w.secret.set)) return fail(409, "webhook_inactive", "Nyalakan webhook ini sebelum mengirim ulang.");
+        d.status = "pending"; d.attempts = 0; d.finished_at = null; hookSend(w, d);
+        audit(me().user.email, "webhook.redelivered", "webhook/" + id, "pengiriman " + mid + " dikirim ulang");
+        return reply({ delivery: hookDeliveryPublic(d) });
+      }
+    };
+
     function fileList() { return Object.keys(db.files).sort().map(function (k) { var f = db.files[k], o = { path: f.path, kind: f.kind, layer: f.layer, lines: f.lines, sha: f.sha }; if (f.app) o.app = f.app; return o; }); }
     function prefixMatch(kind, q) { return !q || kind === q || kind.indexOf(q + ".") === 0 || kind.indexOf(q) === 0; }
 
@@ -339,7 +676,28 @@
         return reply({ data: db.audit.filter(function (a) { return prefixMatch(a.kind, q.kind) && (!q.actor || a.actor === q.actor) && (!q.org || a.org === q.org); }).slice(0, q.limit || 50) });
       },
       changesets: function () { return reply({ data: db.changesets.map(publicCs) }); },
+      /** Sampah (contract 0104): two deleted records of kopi-senja; restoring and purging happen in the app. */
+      trash: function () {
+        var day = 86400000, now = Date.now();
+        return reply({ retention_days: 30, next: null, data: [
+          { id: "12", uid: "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f", model: "customer", model_label: "Pelanggan", name: "CUST-0031", title: "Warung Bu Sari",
+            deleted_at: new Date(now - 2 * day).toISOString(), deleted_by: "kasir@kopisenja.id", actor_kind: "person", via: "api",
+            purge_at: new Date(now + 28 * day).toISOString(), attachments: 1, can_restore: true, can_purge: true },
+          { id: "9", uid: "0b7c2d4e-5f60-4a71-8b92-a3b4c5d6e7f8", model: "sales_invoice", model_label: "Faktur penjualan", name: "DRAFT-K7Q2M", title: "CV Maju Jaya",
+            deleted_at: new Date(now - 26 * day).toISOString(), deleted_by: "ceo@saga.co.id", actor_kind: "person", via: "api",
+            purge_at: new Date(now + 4 * day).toISOString(), attachments: 0, can_restore: true, can_purge: true }] });
+      },
       catalogue: function () { return reply(clone(db.catalogue || { modules: [], apps: [], connectors: [] })); },
+      /** Connector health in demo mode (contract 0080), made from the simulated /system/status counts. */
+      connectorsHealth: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", HEALTH_FORBIDDEN);
+        return reply({ org: "kopi-senja", at: nowIso(), connectors: (db.status.connectors || []).map(function (c) { return demoHealth(c.name, false); }) });
+      },
+      connectorHealth: function (name) {
+        if (db.role !== "owner") return fail(403, "forbidden", HEALTH_FORBIDDEN);
+        if (!(db.meta.connectors || {})[name] && !demoConnector(name)) return fail(404, "not_found", "no connector " + name);
+        return reply(demoHealth(name, true));
+      },
       /** Connector secrets in demo mode (contract 0017 §3): the db driver, write-only. Only set/hint/version are kept,
        *  never the value. */
       connectorAuth: function (name) {
@@ -369,6 +727,39 @@
         demoConnectorState(c);
         db.audit.unshift({ at: nowIso(), org: "kopi-senja", actor: me().user.email, kind: "secret.delete", target: "connector/" + name, summary: "secret " + field + " deleted" });
         return reply({});
+      },
+      /** OAuth consent in demo mode (contract 0090 §4): Sambungkan connects at once (there is no vendor to visit) and
+       *  Putuskan clears the tokens; nothing holds a token value. */
+      connectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c) return fail(404, "not_found", "no connector " + name);
+        var cs = c.consent, k = c.oauth || {};
+        return reply({ connector: name, supported: !!cs, app: cs && cs.app ? { source: cs.app, name: name } : null, connected: !!(cs && cs.connected),
+          account: cs && cs.connected ? k.account || null : null, scopes: cs && cs.connected ? k.scopes || [] : [], connected_at: cs && cs.connected ? k.at : null,
+          connected_by: cs && cs.connected ? k.by : null, redirect_uri: "https://demo.rangka.local/api/v1/connectors/oauth/callback", revocable: !!cs, driver_writable: true });
+      },
+      startConnectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c || !c.consent) return fail(409, "consent_unsupported", "Konektor ini belum bisa disambungkan lewat tombol; isi kuncinya di bagian Kunci.");
+        if (!c.consent.app) return fail(409, "oauth_app_missing", "Belum ada aplikasi OAuth untuk konektor ini. Isi Client ID (dan Client secret) aplikasimu di bagian Kunci, atau minta pengelola situs memasang aplikasi bersama.");
+        c.consent.connected = true;
+        c.oauth = { account: "pemilik@kopisenja.id", scopes: ["read"], at: nowIso(), by: me().user.email };
+        (c.auth || []).forEach(function (f) { if (f.name === "access_token" || f.name === "refresh_token") { f.set = true; f.version = (f.version || 0) + 1; f.set_by = me().user.email; f.set_at = nowIso(); } });
+        demoConnectorState(c);
+        audit(me().user.email, "connector.oauth_connected", "connector/" + name, "OAuth consent connected", "kopi-senja");
+        return reply({ authorize_url: null, demo: true });
+      },
+      disconnectConnectorOAuth: function (name) {
+        var c = demoConnector(name);
+        if (db.role !== "owner") return fail(403, "forbidden", SECRETS_FORBIDDEN);
+        if (!c || !c.consent) return fail(409, "consent_unsupported", "Konektor ini tidak disambungkan lewat tombol; hapus kuncinya di bagian Kunci.");
+        c.consent.connected = false; c.oauth = null;
+        (c.auth || []).forEach(function (f) { if (f.name === "access_token" || f.name === "refresh_token") { f.set = false; f.hint = f.version = f.set_by = f.set_at = undefined; } });
+        demoConnectorState(c);
+        audit(me().user.email, "connector.oauth_disconnected", "connector/" + name, "OAuth consent disconnected", "kopi-senja");
+        return reply({ revoked: true });
       },
       changeset: function (id) { var c = findCs(id); return c ? reply(publicCs(c)) : fail(404, "not_found", "Change set " + id + " tidak ada"); },
       propose: function (body) {
@@ -423,11 +814,116 @@
           return transition(cs.id, "validate");
         }).then(function (v) { return v.status === "validated" ? transition(v.id, "preview") : v; });
       },
+      /** GET /api/v1/packages in demo mode: installed, detached, updates and the index line (contract 0004 §5). ?request_only=1 shows the gates. */
+      packages: function () {
+        var st = clone((db.packages || {}).status || { installed: [], detached: [], updates: [], index: {} });
+        st.index.request_only = requestOnly(); st.index.offline = st.index.offline || requestOnly();
+        return reply(st);
+      },
+      packagesRefresh: function () {
+        if (requestOnly()) return fail(409, "package_fetch_unavailable", "Kernel ini hanya menerima usulan (request-only): indeks paket tidak diambil dari jaringan");
+        var ix = db.packages.status.index; ix.serial += 1; ix.refreshed_at = nowIso();
+        return reply({ serial: ix.serial, refreshed_at: ix.refreshed_at });
+      },
+      packagesDetached: function (model, q) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Baris paket yang dilepas hanya untuk pemilik");
+        var rows = ((db.packages || {}).rows || {})[model];
+        if (!rows) return fail(404, "not_found", model + " bukan model paket yang dilepas");
+        var off = (q && q.offset) || 0, lim = (q && q.limit) || 50;
+        return reply({ data: clone(rows.slice(off, off + lim)), total: rows.length });
+      },
+      /** POST /api/v1/packages/plan and /purge in demo mode: one canned story (pipeline 1.0.0 to 2.0.0 breaks custom/deal.rk), the other
+       *  operations are generic. The change sets carry preview.packages (changeset.PackagesDiff). */
+      packagesPlan: function (body) {
+        body = body || {};
+        var ins = body.install || [], up = body.upgrade, un = body.uninstall || [], st = db.packages.status;
+        var kinds = (ins.length ? 1 : 0) + (up ? 1 : 0) + (un.length ? 1 : 0);
+        if (kinds > 1) return fail(422, "bad_request", "Pasang dan lepas tidak bisa dalam satu change set; usulkan satu per satu");
+        if (!kinds) return fail(422, "bad_request", "Pilih paket yang mau dipasang, diperbarui atau dilepas");
+        var d = { units: [], steps: [], data_steps: [], conflicts: [], changed: [], dormant: [], rows: {}, risks: ["high: changes installed packages"] }, title, valid = true;
+        function inst(n) { return st.installed.filter(function (u) { return u.name === n; })[0]; }
+        function upd(n) { return st.updates.filter(function (u) { return u.name === n; })[0]; }
+        if (up) {
+          var names = up.length ? up : st.updates.map(function (u) { return u.name; }), parts = [];
+          for (var i = 0; i < names.length; i++) {
+            var u = upd(names[i]), cur = inst(names[i]);
+            if (!cur) return fail(422, "bad_request", names[i] + " belum terpasang");
+            if (!u) return fail(422, "bad_request", "Tidak ada versi baru untuk " + names[i]);
+            if (u.major && !body.to) return fail(422, "bad_request", names[i] + " " + u.to + " di luar rentang versi di config.rk; sebutkan rentang baru (to)");
+            if (names[i] === "pipeline") { d = clone(db.packages.upgrade); valid = false; }
+            else d.units.push({ name: u.name, kind: cur.kind, from: u.from, to: u.to, change: "upgrade", source: cur.source, key: cur.key, changelog: u.changelog });
+            parts.push(u.name + " " + u.from + " \u2192 " + u.to);
+          }
+          title = "Perbarui " + parts.join(", ");
+        } else if (ins.length) {
+          d.units = ins.map(function (n) { return { name: n, kind: "module", to: "1.0.0", change: inst(n) ? "reattach" : "install", source: "index", key: "rangka-2026-a" }; });
+          title = "Pasang " + ins.join(", ");
+        } else {
+          for (var j = 0; j < un.length; j++) {
+            var c = inst(un[j]);
+            if (!c) return fail(422, "bad_request", un[j] + " belum terpasang");
+            d.units.push({ name: c.name, kind: c.kind, from: c.version, change: "uninstall", source: c.source, key: c.key });
+          }
+          title = "Lepas " + un.join(", ");
+        }
+        return packageCs(title, d, valid, "package");
+      },
+      packagesPurge: function (name, confirm) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Hapus data hanya bisa diusulkan pemilik");
+        var u = db.packages.status.detached.filter(function (x) { return x.name === name; })[0];
+        if (confirm !== name) return fail(422, "bad_request", "Ketik nama paket (" + name + ") untuk mengonfirmasi");
+        if (!u) return fail(409, "purge_refused", name + " belum dilepas; lepas dulu");
+        var d = { units: [{ name: u.name, kind: u.kind, from: u.version, change: "purge" }], steps: [], data_steps: [], conflicts: [], changed: [], dormant: [], rows: clone(u.rows),
+          risks: ["high: menghapus permanen tabel " + u.name + " (" + Object.keys(u.rows).join(", ") + ") setelah cadangan seluruh instalasi; tidak bisa dikembalikan"] };
+        return packageCs("Hapus data " + u.name, d, true, "package-purge");
+      },
+      mappings: function (q) { return reply({ data: db.mappings.filter(function (m) { return !q.connector || m.source.connector === q.connector; }).map(demoMappingEntry) }); },
+      mapping: function (name) { var m = demoMapping(name); return m ? reply(demoMappingDetail(m)) : fail(404, "not_found", "no mapping " + name); },
+      mappingPreview: function (body) { return demoMappingPreview(body || {}); },
+      /** Identity settings in demo mode (contract 0096 §1): the same shapes as GET/PUT /api/v1/sso, kept in memory. */
+      sso: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        return reply(ssoView());
+      },
+      saveSSO: function (body) {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        if (body.enabled && (!body.idp_entity_id || !body.idp_sso_url || !(body.idp_certs || []).length)) return fail(422, "bad_request", "Entity ID, alamat SSO dan sertifikat penyedia wajib diisi.", { error: { code: "bad_request", message: "Entity ID, alamat SSO dan sertifikat penyedia wajib diisi.", field: !body.idp_entity_id ? "idp_entity_id" : !body.idp_sso_url ? "idp_sso_url" : "idp_certs" } });
+        if (body.sso_required && !body.enabled) return fail(422, "bad_request", "Aktifkan masuk dengan SSO dulu sebelum mewajibkannya.", { error: { code: "bad_request", message: "Aktifkan masuk dengan SSO dulu sebelum mewajibkannya.", field: "sso_required" } });
+        ssoState.settings = Object.assign({}, body, { org: "kopi-senja", updated_by: me().user.email, updated_at: nowIso() });
+        ssoState.saved = true;
+        db.audit.unshift({ at: nowIso(), org: "kopi-senja", actor: me().user.email, kind: "sso.updated", target: "org/kopi-senja", summary: "identity settings changed" });
+        return reply(ssoView());
+      },
+      deleteSSO: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        ssoState = newSSOState();
+        return reply({});
+      },
+      ssoMetadata: function () {
+        return reply({ idp_entity_id: "https://sts.contoh.example/adfs/services/trust", idp_sso_url: "https://sts.contoh.example/adfs/ls/", idp_certs: [DEMO_CERT] });
+      },
+      createSCIMToken: function (body) {
+        if (!ssoState.saved) return fail(409, "sso_not_configured", "Simpan pengaturan SSO dulu sebelum membuat token SCIM.");
+        var t = { id: ++seq, name: body.name || "", created_by: me().user.email, created_at: nowIso(), last_used_at: null, expires_at: null };
+        ssoState.tokens.push(t);
+        return reply(Object.assign({ token: "rks_demo" + Math.random().toString(36).slice(2, 12) + "xxxxxxxxxxxxxxxxxxxxxxxxxxxx" }, t));
+      },
+      revokeSCIMToken: function (id) {
+        ssoState.tokens = ssoState.tokens.filter(function (t) { return t.id !== id; });
+        return reply({});
+      },
+      linkSSO: function () { return fail(409, "demo_only", "Mode demo: hubungkan akun SSO hanya di kernel sungguhan."); },
+      ackSPKey: function () { return reply({}); },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
+      unlockMember: function (userId) {
+        Object.keys(db.members).forEach(function (org) { db.members[org].forEach(function (m) { if (String(m.id) === String(userId)) m.locked = false; }); });
+        return reply(null);
+      },
       file: function (path) { var f = db.files[path]; return f ? reply({ path: f.path, kind: f.kind, layer: f.layer, text: f.text, parsed: f.parsed, sha: f.sha, source: f.source }) : fail(404, "not_found", "no metadata file " + path); },
       files: function () { return reply({ data: fileList() }); },
       subscribe: function (fn, models) { var l = { fn: fn, models: models }; listeners.push(l); startStream(); return function () { listeners = listeners.filter(function (x) { return x !== l; }); if (!listeners.length && timer) { clearInterval(timer); timer = null; } }; },
+      webhooks: hooks,
       setRole: function (r) { db.role = r; emit("session", { role: r }); }
     };
   }
@@ -471,6 +967,13 @@
             return data;
           });
         }, function (err) { if (t) clearTimeout(t); throw ApiError(0, "network", err && err.name === "AbortError" ? "Kernel tidak menjawab" : "Kernel tidak bisa dihubungi", null); });
+    }
+    /** GET as a Blob with the same credentials and error mapping as http (cookie or Authorization: Bearer). */
+    function httpBlob(path) {
+      return fetch(base + path, { credentials: "include", headers: Object.assign({ Accept: "text/csv" }, opts.token ? { Authorization: "Bearer " + opts.token } : {}) }).then(function (r) {
+        if (r.ok) return r.blob();
+        return r.text().then(function (t) { var e = {}; try { e = (JSON.parse(t) || {}).error || {}; } catch (x) {} throw ApiError(r.status, e.code || "http_" + r.status, e.message || r.statusText, null); });
+      }, function () { throw ApiError(0, "network", "Kernel tidak bisa dihubungi", null); });
     }
     function get(p) { return http("GET", p); }
     function post(p, b) { return http("POST", p, b || {}); }
@@ -524,18 +1027,73 @@
       catalogue: pick(function () { return get("/api/v1/catalogue"); }, function () { return demo.catalogue(); }),
       /** POST /api/v1/catalogue/propose {add, remove} → the change set, validated and previewed (contract 0036 §4). */
       catalogueChange: pick(function (body) { return post("/api/v1/catalogue/propose", body); }, function (body) { return demo.catalogueChange(body); }),
+      /** GET /api/v1/packages → {installed, detached, updates, index} (contract 0004 §5). Needs the right to propose changes. */
+      packages: pick(function () { return get("/api/v1/packages"); }, function () { return demo.packages(); }),
+      /** POST /api/v1/packages/plan {install|upgrade|uninstall: [names], to?} → the change set, validated and previewed with preview.packages.
+       *  Install mixed with uninstall is 422. */
+      packagesPlan: pick(function (body) { return post("/api/v1/packages/plan", body); }, function (body) { return demo.packagesPlan(body); }),
+      /** POST /api/v1/packages/refresh → {serial, refreshed_at}. 409 package_fetch_unavailable on a request-only kernel. */
+      packagesRefresh: pick(function () { return post("/api/v1/packages/refresh"); }, function () { return demo.packagesRefresh(); }),
+      /** POST /api/v1/packages/purge {name, confirm} → the purge change set (owner only). Apply stays with the operator: 409 purge_needs_operator. */
+      packagesPurge: pick(function (name, confirm) { return post("/api/v1/packages/purge", { name: name, confirm: confirm }); }, function (name, confirm) { return demo.packagesPurge(name, confirm); }),
+      /** GET /api/v1/packages/detached/{model}?limit=&offset= → {data, total}: the owner's read-only rows of a detached model. */
+      packagesDetached: pick(function (model, q) { return get("/api/v1/packages/detached/" + encodeURIComponent(model) + qs({ limit: q && q.limit, offset: q && q.offset })); },
+        function (model, q) { return demo.packagesDetached(model, q); }),
+      /** The same rows as a CSV file, fetched through the adapter (cookie or bearer token) and saved from a blob. Resolves to false in demo mode. */
+      packagesDetachedCsv: function (model) {
+        if (mode === "demo") return Promise.resolve(false);
+        return httpBlob("/api/v1/packages/detached/" + encodeURIComponent(model) + "?format=csv").then(function (blob) {
+          var url = URL.createObjectURL(blob), a = document.createElement("a");
+          a.href = url; a.download = model + ".csv"; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          return true;
+        });
+      },
       /** GET /api/v1/connectors/{c}/auth → {driver, writable, fields: [{field, label, secret, required, set, hint, version, set_by, set_at}]}.
        *  Write-only API (contract 0017 §3): no answer ever carries a secret value. */
       connectorAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/auth"); }, function (name) { return demo.connectorAuth(name); }),
+      /** GET /api/v1/connectors/health → {org, at, connectors: [health]} (contract 0080 §6); owner or connector_auth roles. */
+      connectorsHealth: pick(function () { return get("/api/v1/connectors/health"); }, function () { return demo.connectorsHealth(); }),
+      /** GET /api/v1/connectors/{c}/health → one health with recent_errors (scrubbed). */
+      connectorHealth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/health"); }, function (name) { return demo.connectorHealth(name); }),
       /** PUT /api/v1/connectors/{c}/auth/{field} {value} → 204. The value goes to the kernel and is never read back. */
-      setConnectorAuth: pick(function (name, field, value) { return http("PUT", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field), { value: value }); },
+      /** expectAccount: the account GET …/auth answered, sent with a secret of a connector with account hosts
+       *  (contract 0082 §5): the kernel stores the key only while the connector still points at that account. */
+      setConnectorAuth: pick(function (name, field, value, expectAccount) {
+        var body = { value: value };
+        if (expectAccount) body.expect_account = expectAccount;
+        return http("PUT", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field), body); },
         function (name, field, value) { return demo.setConnectorAuth(name, field, value); }),
       /** DELETE /api/v1/connectors/{c}/auth/{field} → 204. */
       clearConnectorAuth: pick(function (name, field) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/auth/" + encodeURIComponent(field)); },
         function (name, field) { return demo.clearConnectorAuth(name, field); }),
+      /** GET /api/v1/connectors/{c}/oauth → {supported, app: {source, name} | null, connected, account, scopes, connected_at,
+       *  connected_by, redirect_uri, revocable, driver_writable} (contract 0090 §4). No credential in it. */
+      connectorOAuth: pick(function (name) { return get("/api/v1/connectors/" + encodeURIComponent(name) + "/oauth"); }, function (name) { return demo.connectorOAuth(name); }),
+      /** POST /api/v1/connectors/{c}/oauth/start {return_to} → {authorize_url, expires_at}: the Console then goes to the vendor. */
+      startConnectorOAuth: pick(function (name, returnTo) { return post("/api/v1/connectors/" + encodeURIComponent(name) + "/oauth/start", { return_to: returnTo }); },
+        function (name) { return demo.startConnectorOAuth(name); }),
+      /** DELETE /api/v1/connectors/{c}/oauth → {revoked}: revoke at the vendor when it can, then delete the tokens. */
+      disconnectConnectorOAuth: pick(function (name) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/oauth"); },
+        function (name) { return demo.disconnectConnectorOAuth(name); }),
       jobs: pick(function (state) { return get("/api/v1/system/jobs" + qs({ state: state, limit: 200 })).then(list); }, function (state) { return demo.jobs({ state: state }).then(list); }),
       /** q: {limit, kind (prefix), actor, org} */
       audit: pick(function (q) { return get("/api/v1/system/audit" + qs(q || { limit: 50 })).then(list); }, function (q) { return demo.audit(q || {}).then(list); }),
+
+      /** GET /api/v1/trash → {data, next, retention_days}: deleted records in Sampah the caller may see (contract 0104). */
+      trash: pick(function (q) { return get("/api/v1/trash" + qs(q || { limit: 100 })); }, function () { return demo.trash(); }),
+      /* outbound webhooks (contract 0092): owner only; secret_value appears only in the answer that made the secret */
+      webhooks: pick(function () { return get("/api/v1/webhooks"); }, function () { return demo.webhooks.list(); }),
+      createWebhook: pick(function (body) { return post("/api/v1/webhooks", body); }, function (body) { return demo.webhooks.create(body); }),
+      patchWebhook: pick(function (id, body) { return http("PATCH", "/api/v1/webhooks/" + encodeURIComponent(id), body); }, function (id, body) { return demo.webhooks.patch(id, body); }),
+      deleteWebhook: pick(function (id) { return http("DELETE", "/api/v1/webhooks/" + encodeURIComponent(id)); }, function (id) { return demo.webhooks.remove(id); }),
+      /* expect: the declaration_hash the owner was viewing; required to activate or confirm a declared webhook (409 declaration_changed when stale) */
+      rotateWebhookSecret: pick(function (id, expect) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/secret", expect ? { expect_declaration: expect } : {}); }, function (id, expect) { return demo.webhooks.rotate(id, expect); }),
+      confirmWebhook: pick(function (id, expect) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/confirm", { expect_declaration: expect }); }, function (id, expect) { return demo.webhooks.confirm(id, expect); }),
+      testWebhook: pick(function (id) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/test"); }, function (id) { return demo.webhooks.test(id); }),
+      webhookDeliveries: pick(function (id) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries?limit=100").then(list); }, function (id) { return demo.webhooks.deliveries(id).then(list); }),
+      webhookDelivery: pick(function (id, msg) { return get("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries/" + encodeURIComponent(msg)); }, function (id, msg) { return demo.webhooks.delivery(id, msg); }),
+      redeliverWebhook: pick(function (id, msg) { return post("/api/v1/webhooks/" + encodeURIComponent(id) + "/deliveries/" + encodeURIComponent(msg) + "/redeliver"); }, function (id, msg) { return demo.webhooks.redeliver(id, msg); }),
 
       /* change sets */
       changesets: pick(function () { return get("/api/v1/changesets").then(list); }, function () { return demo.changesets().then(list); }),
@@ -550,9 +1108,31 @@
         function (name, edits) { return Promise.resolve({ title: "Ubah " + edits.length + " nilai di kanvas (demo)", ops: [{ op: "demo" }] }); }),
       saveProcessLayout: pick(function (name, layout) { return http("PUT", "/api/v1/processes/" + encodeURIComponent(name) + "/layout", layout); }, function (name, layout) { return Promise.resolve(layout); }),
 
+      /* connector field mappings (contract 0081 §5) */
+      /** GET /api/v1/mappings[?connector=] → [{name, label, file, app, source, target, key, fields, used_by}] */
+      mappings: pick(function (q) { return get("/api/v1/mappings" + qs(q || {})).then(list); }, function (q) { return demo.mappings(q || {}).then(list); }),
+      /** GET /api/v1/mappings/{name} → the entry + source_fields, target_fields, text, sha, site_path, site_file, sample */
+      mapping: pick(function (name) { return get("/api/v1/mappings/" + encodeURIComponent(name)); }, function (name) { return demo.mapping(name); }),
+      /** POST /api/v1/mappings/preview {name?, mapping?, sample?} → {problems, values, unmapped, action, match, record, errors, warnings, sample, sample_from} */
+      mappingPreview: pick(function (body) { return post("/api/v1/mappings/preview", body); }, function (body) { return demo.mappingPreview(body); }),
+
+      /* identity settings and SCIM tokens of the signed-in organisation (contract 0096 §1) */
+      sso: pick(function () { return get("/api/v1/sso"); }, function () { return demo.sso(); }),
+      saveSSO: pick(function (body) { return http("PUT", "/api/v1/sso", body); }, function (body) { return demo.saveSSO(body); }),
+      deleteSSO: pick(function () { return http("DELETE", "/api/v1/sso"); }, function () { return demo.deleteSSO(); }),
+      ssoMetadata: pick(function (body) { return post("/api/v1/sso/metadata", body); }, function (body) { return demo.ssoMetadata(body); }),
+      createSCIMToken: pick(function (body) { return post("/api/v1/sso/scim-tokens", body); }, function (body) { return demo.createSCIMToken(body); }),
+      revokeSCIMToken: pick(function (id) { return http("DELETE", "/api/v1/sso/scim-tokens/" + encodeURIComponent(id)); }, function (id) { return demo.revokeSCIMToken(id); }),
+      /** POST /auth/saml/{org}/link (contract 0096 §3.2): {location} to navigate to. */
+      ackSPKey: pick(function () { return post("/api/v1/sso/sp-key/ack", {}); }, function () { return demo.ackSPKey(); }),
+      linkSSO: pick(function (org, to, password) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to, password: password }); }, function () { return demo.linkSSO(); }),
+
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),
       members: pick(function (id) { return get("/api/v1/orgs/" + encodeURIComponent(id) + "/members").then(list); }, function (id) { return demo.members(id).then(list); }),
+      /** DELETE /api/v1/members/{user_id}/lock → 204: an owner unlocks a member's sign-in in the session's org (contract 0099 §3). */
+      unlockMember: pick(function (userId) { return http("DELETE", "/api/v1/members/" + encodeURIComponent(String(userId)) + "/lock"); },
+        function (userId) { return demo.unlockMember(userId); }),
 
       /** SSE: fn({event, data, at}). Returns an unsubscribe function. */
       subscribe: function (fn, o) {
@@ -573,6 +1153,8 @@
   }
 
   RangkaConsoleAPI.layerOf = layerOf;
+  RangkaConsoleAPI.mappingText = mappingText;
+  RangkaConsoleAPI.leadingComments = leadingComments;
   RangkaConsoleAPI.computeRisk = computeRisk;
   RangkaConsoleAPI.diffLines = diffLines;
   RangkaConsoleAPI.deriveDark = deriveDark;

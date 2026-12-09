@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0085: sign_invalid (value without {signature}), sign_http_version in headers and in value
+name: composed_sign_version_bad
+label: {id: Composed sign version bad}
+summary: {id: Versi HTTP ditulis langsung dan value tanpa tanda tangan.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: hmac
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+  sign:
+    alg: hmac-sha256
+    key: client_secret
+    encoding: base64
+    header: Authorization
+    value: 'hmac username="{auth.client_id}", line="HTTP/1.1"'
+    headers: {Date: '{request.date_rfc7231}', X-Line: '{request.method} {request.target_query} HTTP/1.1'}
+    lines: ['date: {request.date_rfc7231}', '{request.method} {request.target_query} {request.http_version}']
+actions:
+  - name: ping
+    request: {method: GET, url: https://api.vendor.example.com/ping}

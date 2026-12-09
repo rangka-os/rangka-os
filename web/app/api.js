@@ -281,16 +281,45 @@
 
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
     api.login = function (email, password) { return json("POST", "/auth/login", { email: email, password: password }); };
-    /** GET /auth/providers (contract 0042): {password: true|false|"owners", upstream: [{id, label}]}. Anything the
-     *  kernel does not answer (an older kernel, a network error) reads as the password form alone, as before. */
+    /** GET /auth/providers (contract 0042, 0096 §7): {password: true|false|"owners", upstream: [{id, label}],
+     *  saml: [{org, label, href}], minLength} (minLength: the kernel's password_min_length, contract 0099 §1, 12 when
+     *  not said). Anything the kernel does not answer (an older kernel, a network error) reads as the password form
+     *  alone, as before. A saml href is kept only when it is this kernel's /auth/saml/<org>/login. */
     api.providers = function () {
       return json("GET", "/auth/providers").then(function (b) {
         var pw = b && (b.password === false || b.password === "owners") ? b.password : true;
         var ups = b && Array.isArray(b.upstream) ? b.upstream.filter(function (u) { return u && u.id; }) : [];
-        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }) };
-      }, function () { return { password: true, upstream: [] }; });
+        var min = b && typeof b.password_min_length === "number" ? b.password_min_length : 12;
+        var saml = b && Array.isArray(b.saml) ? b.saml.filter(function (x) { return x && x.org && /^\/auth\/saml\/[^/?#]+\/login$/.test(String(x.href || "")); }) : [];
+        return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }),
+          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }), minLength: min };
+      }, function () { return { password: true, upstream: [], saml: [], minLength: 12 }; });
     };
     api.logout = function () { return json("POST", "/auth/logout"); };
+    /* ----- two-factor sign-in and Pengaturan → Keamanan (contracts 0099, 0100). api.login answers {user}, or {step:
+     *  "two_factor" | "two_factor_enrol"} with a pending session that only these calls accept. */
+    /** POST /auth/two-factor/verify {code}: a 6-digit code or a recovery code → {user, recovery_left?}. */
+    api.verifyTwoFactor = function (code) { return json("POST", "/auth/two-factor/verify", { code: String(code || "").trim() }); };
+    /** POST /auth/two-factor/enrol {password?, enrol_code?, email_code?} → {secret, uri, qr}, or 202 {step: "email_code", to}
+     *  when the kernel just mailed a code; the password only from a full session, the codes only from a pending one. */
+    api.enrolTwoFactor = function (password, extra) {
+      var b = Object.assign({}, extra || {});
+      if (password) b.password = password;
+      return json("POST", "/auth/two-factor/enrol", b);
+    };
+    /** POST /api/v1/me/sign-out-everywhere: every session of the person ends, this one too, and known browsers are forgotten. */
+    api.signOutEverywhere = function () { return json("POST", "/api/v1/me/sign-out-everywhere"); };
+    /** POST /auth/two-factor/confirm {code} → {recovery_codes, user?} (user when it signed a pending session in). */
+    api.confirmTwoFactor = function (code) { return json("POST", "/auth/two-factor/confirm", { code: String(code || "").trim() }); };
+    /** GET /api/v1/me/security → {two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {...}}. */
+    api.security = function () { return json("GET", "/api/v1/me/security"); };
+    api.disableTwoFactor = function (code) { return json("DELETE", "/api/v1/me/two-factor", { code: code }); };
+    api.renewRecoveryCodes = function (code) { return json("POST", "/api/v1/me/two-factor/recovery-codes", { code: code }); };
+    api.changePassword = function (current, password) { return json("POST", "/api/v1/me/password", { current: current, password: password }); };
+    /** The owner's member actions: reset a member's two-factor (→ {enrol_code, expires_in}: the one-time code to hand
+     *  over), unlock a member's sign-in. */
+    api.resetMemberTwoFactor = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/two-factor"); };
+    api.unlockMember = function (userId) { return json("DELETE", "/api/v1/members/" + enc(String(userId)) + "/lock"); };
     /** POST /auth/link {token, password} (contract 0056 §4): sets the first password of a new member from Tim's
      *  sign-in link and opens a session. Rejects 400 link_invalid (unknown, used or expired) or 422 weak_password. */
     api.signinWithLink = function (token, password) { return json("POST", "/auth/link", { token: token, password: password }); };
@@ -342,6 +371,18 @@
         return { record: r.body, approval: null };
       });
     };
+    /** GET …/transitions (contract 0107 §6) → [{name, label, to, fields, require, held, primary}]: what the caller may
+     *  run on this record now. */
+    api.transitions = function (model, name) { return json("GET", wrec(model, name) + "/transitions").then(function (r) { return Array.isArray(r) ? r : (r && r.data) || []; }); };
+    /** POST …/transition {transition, values} → {record, approval}: a 202 {approval, approvals, record} means the
+     *  transition waits for approval. 409 state_changed, 403 state_locked / transition_forbidden, 422 transition_condition /
+     *  field_not_allowed / unknown_transition reject as ApiError. */
+    api.transition = function (model, name, transition, values) {
+      return call("POST", wrec(model, name) + "/transition", { transition: transition, values: values || {} }).then(function (r) {
+        if (r.status === 202) return { record: r.body && r.body.record, approval: (r.body && r.body.approval) || null };
+        return { record: r.body, approval: null };
+      });
+    };
     /** POST /r/{model}/submit {names, force} (Kernel v0 additions, Nov 2026) → {results: [{name, status, new_name |
      *  approval | error}], submitted, held, failed}: each draft on its own, one refusal does not stop the others. */
     api.submitMany = function (model, names, force) { return json("POST", wrec(model) + "/submit", { names: names, force: !!force }); };
@@ -368,6 +409,22 @@
     /** GET /api/v1/screens/{name} (contract 0030) → {name, screen, set}: set: evaluated for the caller now. */
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };
     api.dashboard = function (name, period) { return json("GET", root() + "/dashboards/" + enc(name) + qs([["period", period]])); };
+
+    /* ----- saved views (contract 0102) */
+    /** GET /api/v1/views/{model} → {data: [view], default: id | null, can_share}; while a change set is previewed, none
+     *  (the views name the live fields). */
+    api.views = function (model) {
+      if (previewing) return Promise.resolve({ data: [], default: null, can_share: false });
+      return json("GET", "/api/v1/views/" + enc(model));
+    };
+    /** POST /api/v1/views/{model} {name, view_type, filter_rows, filter, columns, sort, group_by, board, shared_with} → the view
+     *  (with warnings when a role it is shared with cannot use it). */
+    api.createView = function (model, body) { return json("POST", "/api/v1/views/" + enc(model), body); };
+    api.updateView = function (model, id, body) { return json("PATCH", "/api/v1/views/" + enc(model) + "/" + enc(id), body); };
+    api.deleteView = function (model, id) { return json("DELETE", "/api/v1/views/" + enc(model) + "/" + enc(id)); };
+    /** PUT /api/v1/views/{model}/defaults/{role} {view}: the role's default view (owner and head office only). */
+    api.setViewDefault = function (model, role, id) { return json("PUT", "/api/v1/views/" + enc(model) + "/defaults/" + enc(role), { view: id }); };
+    api.clearViewDefault = function (model, role) { return json("DELETE", "/api/v1/views/" + enc(model) + "/defaults/" + enc(role)); };
 
     /* ----- approvals */
     api.approvals = function (o) {
@@ -429,6 +486,37 @@
       });
     };
 
+    /* ----- record history (contract 0101 §7): newest first; before is the next of the previous page */
+    api.versions = function (model, name, before, limit) {
+      var q = [];
+      if (before) q.push("before=" + enc(before));
+      if (limit) q.push("limit=" + enc(limit));
+      return json("GET", wrec(model, name) + "/versions" + (q.length ? "?" + q.join("&") : ""));
+    };
+
+    /* ----- what links to a record (contract 0106 §7): {data: [{model, model_label, field, field_label, count, more, on_delete, filter}]} */
+    api.links = function (model, name) { return json("GET", wrec(model, name) + "/links"); };
+
+    /* ----- Sampah, the restore bin (contract 0104): list newest first, one entry, restore, purge (the owner) */
+    api.trash = function (o) {
+      o = o || {};
+      var q = [];
+      ["model", "q", "before", "limit"].forEach(function (k) { if (o[k]) q.push(k + "=" + enc(o[k])); });
+      return json("GET", "/api/v1/trash" + (q.length ? "?" + q.join("&") : ""));
+    };
+    api.trashEntry = function (model, uid) { return json("GET", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
+    api.restoreTrash = function (model, uid) { return json("POST", "/api/v1/trash/" + enc(model) + "/" + enc(uid) + "/restore"); };
+    api.purgeTrash = function (model, uid) { return json("DELETE", "/api/v1/trash/" + enc(model) + "/" + enc(uid)); };
+    /** Kosongkan Sampah (the owner): every entry, or one model's; entries [{model, uid}] purges a selection instead. */
+    api.purgeTrashMany = function (o) { return json("POST", "/api/v1/trash/purge", o || { all: true }); };
+    /* ----- record timeline (contract 0105 §4): newest first; before is the next of the previous page */
+    api.timeline = function (model, name, before, limit) {
+      var q = [];
+      if (before) q.push("before=" + enc(before));
+      if (limit) q.push("limit=" + enc(limit));
+      return json("GET", wrec(model, name) + "/timeline" + (q.length ? "?" + q.join("&") : ""));
+    };
+
     /* ----- attachments */
     api.attachments = function (model, name) {
       return json("GET", wrec(model, name) + "/attachments").then(function (r) { return r; }, function (e) {
@@ -443,6 +531,13 @@
     };
     api.attachmentUrl = function (id) { return base + "/api/v1/attachments/" + enc(id); };
     api.removeAttachment = function (id) { return json("DELETE", "/api/v1/attachments/" + enc(id)); };
+
+    /* ----- comments (contract 0103) */
+    api.comments = function (model, name, before) { return call("GET", wrec(model, name) + "/comments" + qs([["before", before]])).then(function (r) { return r.body; }); };
+    api.addComment = function (model, name, body) { return json("POST", wrec(model, name) + "/comments", { body: body }); };
+    api.editComment = function (model, name, id, body) { return json("PATCH", wrec(model, name) + "/comments/" + enc(id), { body: body }); };
+    api.removeComment = function (model, name, id) { return json("DELETE", wrec(model, name) + "/comments/" + enc(id)); };
+    api.mentionable = function (model, name, q) { return json("GET", wrec(model, name) + "/comments/mentionable" + qs([["q", q]])); };
 
     /* ----- imports */
     api.importUpload = function (name, file, o) {
@@ -520,6 +615,26 @@
       return api.latest("appearance", function (signal) { return json("PUT", "/api/v1/me/appearance", b, signal); });
     };
 
+    /* ----- push notifications from this kernel (contract 0098 §2): the person's own devices */
+    /** GET /api/v1/me/push → {enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices}. */
+    api.pushInfo = function () { return json("GET", "/api/v1/me/push"); };
+    /** POST /api/v1/me/push/devices {kind: "webpush", endpoint, keys: {p256dh, auth}, label} → the device (201 new, 200 known). */
+    api.pushSubscribe = function (body) { return json("POST", "/api/v1/me/push/devices", body); };
+    /** POST /api/v1/me/push/devices/remove {endpoint} → {removed}: forget this browser's subscription. */
+    api.pushRemove = function (endpoint) { return json("POST", "/api/v1/me/push/devices/remove", { endpoint: endpoint }); };
+    /** POST /api/v1/me/push/devices/check {endpoint, auth} → {mine, expired, stale}: whether this browser's
+     *  subscription is the person's here and delivered to now (and, when it is, ties it to the current session).
+     *  Other people's subscriptions of this browser end (in other organisations only where auth, the subscription's
+     *  keys.auth, proves it is the same browser); stale: made with an older VAPID key and gone; expired: nothing is
+     *  delivered to it. Either way the menu offers to turn notifications on. */
+    api.pushCheck = function (endpoint, auth) {
+      var body = { endpoint: endpoint };
+      if (auth) body.auth = auth;
+      return json("POST", "/api/v1/me/push/devices/check", body);
+    };
+    /** DELETE /api/v1/me/push/devices/{id}: remove one of the person's devices. */
+    api.pushDelete = function (id) { return json("DELETE", "/api/v1/me/push/devices/" + encodeURIComponent(id)); };
+
     /* ----- Pengaturan → Tim (contract 0056 §4): the owner's browser session only; 403 for everyone else */
     /** GET /api/v1/team → {managed_by: "kernel" | "host", members: [{user_id, email, full_name, role, outlets, record, access}]}. */
     api.team = function () { return json("GET", "/api/v1/team"); };
@@ -529,11 +644,20 @@
     api.teamUpdate = function (id, patch) { return json("PATCH", "/api/v1/team/" + enc(id), patch); };
     /** DELETE /api/v1/team/{user_id} → 204 (409 owner_protected for the owner). */
     api.teamRemove = function (id) { return json("DELETE", "/api/v1/team/" + enc(id)); };
+    /* ----- Halaman publik (contract 0109 §7) */
+    /** GET /api/v1/portal → {data: [{name, type, label, model, lifetime_days, index, anchor: {model, title}|null}]}. */
+    api.portalPages = function () { return json("GET", "/api/v1/portal"); };
+    /** GET /api/v1/portal/{page}/links → {data: [{id, slug, record, title, url, path, qr, views, last_view_at, closed_at}], page, label}. */
+    api.portalOpenLinks = function (page) { return json("GET", "/api/v1/portal/" + enc(page) + "/links"); };
+    /** POST /api/v1/portal/{page}/open {record?, slug?} → the link; 201 new, 200 switched back on (409 portal_slug_taken, 400 portal_slug). */
+    api.portalOpen = function (page, body) { return json("POST", "/api/v1/portal/" + enc(page) + "/open", body || {}); };
+    /** POST /api/v1/portal/{page}/open/close {id} → {closed: 1}. The row and its slug stay. */
+    api.portalClose = function (page, id) { return json("POST", "/api/v1/portal/" + enc(page) + "/open/close", { id: id }); };
     /* ----- preview mode: reads go to /preview/{id}, every write is refused */
     api.setPreview = function (id) { previewing = id || null; };
     api.previewId = function () { return previewing; };
-    [ "create", "update", "remove", "submit", "submitMany", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
-      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove" ].forEach(function (name) {
+    [ "create", "update", "remove", "submit", "submitMany", "transition", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
+      "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {
         if (previewing) return Promise.reject(ApiError(405, "preview_read_only", "Pratinjau hanya untuk dilihat"));
@@ -596,7 +720,9 @@
         attachments: attachmentsOK,
         imports: Object.keys(meta.imports || {}).length > 0,
         processes: false,
-        catalogue: false
+        catalogue: false,
+        // Sampah (contract 0104 §10): a kernel that keeps a bin says so per model in /meta
+        trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; })
       };
       return api.approvals({ state: "pending", limit: 1 }).then(function () {
         f.approvals = true;

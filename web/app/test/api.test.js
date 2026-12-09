@@ -598,6 +598,18 @@ test("read-through cache: a kept GET is stored, served from the device copy with
   assert.strictEqual((await rejected(api2.meta())).status, 403);
 });
 
+test("providers: saml buttons keep only this kernel's /auth/saml/<org>/login (contract 0096 §7)", async () => {
+  const body = { password: true, upstream: [], saml: [
+    { org: "kopi-senja", label: "SSO Kopi Senja", href: "/auth/saml/kopi-senja/login" },
+    { org: "evil", label: "Evil", href: "https://evil.example/auth/saml/x/login" },
+    { org: "sneaky", label: "Sneaky", href: "//evil.example/auth/saml/x/login" },
+    { org: "", href: "/auth/saml/x/login" }] };
+  const p = await RA({ fetch: stub([json(200, body)]) }).providers();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.saml)), [{ org: "kopi-senja", label: "SSO Kopi Senja", href: "/auth/saml/kopi-senja/login" }]);
+  assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [] })]) }).providers()).saml.length, 0);
+  assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).saml.length, 0);
+});
+
 test("providers: password policy and upstream list, defaults when unanswered", async () => {
   const body = { password: "owners", upstream: [{ id: "kantor", label: "Kantor" }, { id: "x" }, {}] };
   const p = await RA({ fetch: stub([json(200, body)]) }).providers();
@@ -609,6 +621,56 @@ test("providers: password policy and upstream list, defaults when unanswered", a
   assert.strictEqual(old.password, true);
   assert.strictEqual(old.upstream.length, 0);
   assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).password, true);
+  // the password minimum (contract 0099 §1): the kernel's, else 12
+  assert.strictEqual(p.minLength, 12);
+  assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [], password_min_length: 16 })]) }).providers()).minLength, 16);
+  assert.strictEqual(old.minLength, 12);
+});
+
+test("two-factor and Keamanan calls (contracts 0099, 0100)", async () => {
+  const f = stub((url, init) => (init.method === "DELETE" ? json(204) : json(200, { ok: true })));
+  const api = RA({ fetch: f });
+  await api.verifyTwoFactor(" 123456 ");
+  await api.enrolTwoFactor();
+  await api.enrolTwoFactor("rahasia");
+  await api.confirmTwoFactor("654321");
+  await api.security();
+  await api.disableTwoFactor("111111");
+  await api.renewRecoveryCodes("222222");
+  await api.changePassword("lama", "baru-yang-panjang");
+  await api.resetMemberTwoFactor(7);
+  await api.unlockMember(8);
+  await api.enrolTwoFactor(undefined, { email_code: "123456" });
+  await api.signOutEverywhere();
+  assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["POST", "/auth/two-factor/verify"], ["POST", "/auth/two-factor/enrol"],
+    ["POST", "/auth/two-factor/enrol"], ["POST", "/auth/two-factor/confirm"], ["GET", "/api/v1/me/security"], ["DELETE", "/api/v1/me/two-factor"],
+    ["POST", "/api/v1/me/two-factor/recovery-codes"], ["POST", "/api/v1/me/password"], ["DELETE", "/api/v1/members/7/two-factor"], ["DELETE", "/api/v1/members/8/lock"],
+    ["POST", "/auth/two-factor/enrol"], ["POST", "/api/v1/me/sign-out-everywhere"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[10].init.body), { email_code: "123456" });
+  assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { code: "123456" });
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), {});
+  assert.deepStrictEqual(JSON.parse(f.calls[2].init.body), { password: "rahasia" });
+  assert.deepStrictEqual(JSON.parse(f.calls[7].init.body), { current: "lama", password: "baru-yang-panjang" });
+  // a limited sign-in keeps its code and message
+  const g = stub([json(429, { error: { code: "too_many_attempts", message: "Terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit." } })]);
+  const e = await rejected(RA({ fetch: g }).login("a@b.id", "x"));
+  assert.deepStrictEqual([e.status, e.code], [429, "too_many_attempts"]);
+});
+
+test("Halaman publik calls", async () => {
+  const f = stub((url, init) => json(init.method === "POST" ? 201 : 200, { data: [] }));
+  const api = RA({ fetch: f });
+  await api.portalPages();
+  await api.portalOpenLinks("katalog");
+  await api.portalOpen("katalog", { record: "OUT-1" });
+  await api.portalClose("katalog", "L1");
+  assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["GET", "/api/v1/portal"], ["GET", "/api/v1/portal/katalog/links"],
+    ["POST", "/api/v1/portal/katalog/open"], ["POST", "/api/v1/portal/katalog/open/close"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[2].init.body), { record: "OUT-1" });
+  assert.deepStrictEqual(JSON.parse(f.calls[3].init.body), { id: "L1" });
+  api.setPreview("cs_1");
+  assert.strictEqual((await rejected(api.portalOpen("katalog", {}))).code, "preview_read_only");
+  assert.strictEqual((await rejected(api.portalClose("katalog", "L1"))).code, "preview_read_only");
 });
 
 test("Tim (contract 0056 §4): team calls and the sign-in link", async () => {
@@ -695,4 +757,15 @@ test("latest: the newest call's own AbortError is not swallowed; a GET without a
   assert.strictEqual(api.isStale(e), false);
   const n = await rejected(api.list("lead"));
   assert.strictEqual(n.status, 0, "no signal: an AbortError reads as a lost connection (the offline cache path)");
+});
+
+test("pushCheck sends the endpoint and, when given, keys.auth", async () => {
+  const f = stub(() => json(200, { mine: true, expired: false, stale: false }));
+  const api = RA({ fetch: f });
+  assert.deepStrictEqual(plain(await api.pushCheck("https://push.example/a", "c2Vj")), { mine: true, expired: false, stale: false });
+  await api.pushCheck("https://push.example/b");
+  assert.strictEqual(f.calls[0].url, "/api/v1/me/push/devices/check");
+  assert.strictEqual(f.calls[0].init.method, "POST");
+  assert.deepStrictEqual(JSON.parse(f.calls[0].init.body), { endpoint: "https://push.example/a", auth: "c2Vj" });
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { endpoint: "https://push.example/b" });
 });

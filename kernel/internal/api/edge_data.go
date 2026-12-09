@@ -235,21 +235,45 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 	// and session models with naming_on: device, after the org's numbering override. A pattern with {outlet.code} is
 	// left out while the outlet has no code: the kernel would refuse every such name (device_name_invalid), so the
 	// device writes through the REST path until head office sets the code.
-	naming := map[string]any{}
+	naming, numbers := map[string]any{}, map[string]any{}
 	if len(p.screens) > 0 {
 		for _, m := range s.Engine.Reg().InstalledModels() {
 			if pat := s.Engine.DevicePattern(m.Name, d.Org); pat != "" && (codeSet || !strings.Contains(pat, "{outlet.code}")) {
 				naming[m.Name] = pat
+				// the last numbers the kernel accepted from this device in the periods it may still name in ("2026-11"
+				// and "2026-10", "2026" and "2025", or ""): a counter that fell behind the kernel (its storage restored
+				// from an older copy, a counter lost while the pairing stayed) continues after them, not into duplicate_name
+				periods := store.SeedPeriods(store.DefaultReset(pat), s.Engine.Now().In(s.Engine.Location()))
+				lasts, err := store.DeviceNumberLasts(ctx, s.DB, d.Org, "device:"+d.ID+":"+m.Name, periods)
+				if err != nil {
+					fail(w, err)
+					return
+				}
+				if len(lasts) > 0 {
+					numbers[m.Name] = lasts
+				}
+			}
+		}
+	}
+	// the receipt's head (contract 0058 §8): the org's letterhead as module pos's HTML receipt prints it (legal name,
+	// address, phone, NPWP), text only; a logo path, bank accounts and signatory stay on the server
+	header := map[string]any{}
+	if lh := s.Engine.Reg().Letterhead(d.Org); lh != nil {
+		for _, k := range []string{"legal_name", "address", "phone", "npwp"} {
+			if v := str(lh[k]); v != "" {
+				header[k] = v
 			}
 		}
 	}
 	body := map[string]any{
-		"naming":    naming,
-		"outlet":    outlet,
-		"device":    map[string]any{"id": d.ID, "code": d.Code},
-		"screens":   p.screens,
-		"data_sets": p.sets,
-		"sync":      edgeSync,
+		"receipt_header": header,
+		"naming":         naming,
+		"numbers":        numbers,
+		"outlet":         outlet,
+		"device":         map[string]any{"id": d.ID, "code": d.Code},
+		"screens":        p.screens,
+		"data_sets":      p.sets,
+		"sync":           edgeSync,
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

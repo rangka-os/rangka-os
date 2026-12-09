@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,15 +22,18 @@ import (
 
 // Notification is what a notify step produced. Every step writes the audit entry notify.<channel> and a kernel log
 // line. With system.rk notify.email driver smtp, an email step also queues one notify_email job per member address
-// (notify.go); every other channel, and email without smtp, stays on the "log" driver.
+// (notify.go); with push configured (contract 0098), a push step queues one notice_push job per recipient of its
+// notice; every other channel, and email without smtp or push without configuration, stays on the "log" driver.
 type Notification struct {
 	Channel    string   `json:"channel"`
 	To         string   `json:"to"`
 	Recipients []string `json:"recipients"`
 	Text       string   `json:"text"`
-	Driver     string   `json:"driver"`            // log or smtp
-	Jobs       []int64  `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address
+	Driver     string   `json:"driver"`            // log, smtp or push
+	Jobs       []int64  `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address; push: notice_push jobs, one per member
 	Dropped    int      `json:"dropped,omitempty"` // smtp: targets that matched no member of the organisation
+	// PushSkipped counts recipients past the per-notice push cap (contract 0098 §3): they still have the inbox
+	PushSkipped int `json:"push_skipped,omitempty"`
 }
 
 // FlowResult summarises a flow run.
@@ -92,7 +96,7 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 	}
 	name, _ := body["name"].(string)
 	if name == "" {
-		return nil, &StatusError{422, "event_name", "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
+		return nil, &StatusError{Status: 422, Code: "event_name", Msg: "flow " + model + "." + op + ": event.name (nama " + model + ") wajib diisi"}
 	}
 	rec, err := e.Get(ctx, a, model, name)
 	if err != nil {
@@ -123,6 +127,8 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 // A flow runs as its actor: find, create and update steps are authorized like the public entry points
 // (read, create, write), so a person running a flow can do no more than they could by hand. Flows the
 // kernel starts (schedules, events) run as a System actor; a wait: resumes as the actor that started the run.
+// A transition: step is the exception (contract 0107 §5): whoever the flow runs as, it runs the transition as the
+// system, which may run auto transitions only.
 func (e *Engine) RunFlowFrom(ctx context.Context, a Actor, flowName string, event map[string]any, start int, vars map[string]any) (*FlowResult, error) {
 	return e.runFlowFrom(ctx, a, flowName, event, start, vars, false, nil, FlowResume{})
 }
@@ -234,6 +240,9 @@ func (e *Engine) flowIn(o *op, f *meta.Flow, event map[string]any, start int, va
 	o.inFlow = true
 	defer func() { o.inFlow = prevInFlow }()
 	r := &flowRun{o: o, e: e, a: a, f: f, vars: vars, out: out, reg: o.registry(), runID: newFlowToken(), start: start, startDeadline: res.WaitDeadline}
+	prevFlow, prevRun := o.flow, o.flowRun // the record history names the run behind its writes (contract 0101 §5)
+	o.flow, o.flowRun = f.Name, r.runID
+	defer func() { o.flow, o.flowRun = prevFlow, prevRun }()
 	if c := flowConnector(e, f); !resumed && c != "" && len(event) > 0 {
 		if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "connector.event", "connector/"+c, f.On+" → flow "+f.Name, nil); err != nil {
 			return err
@@ -315,7 +324,7 @@ func (r *flowRun) claimKey() (dup bool, err error) {
 		if err != nil {
 			msg += " (" + err.Error() + ")"
 		}
-		return false, &StatusError{422, "idempotency_key", msg}
+		return false, &StatusError{Status: 422, Code: "idempotency_key", Msg: msg}
 	}
 	fresh, docs, err := store.ClaimFlowKey(r.o.ctx, r.o.tx, r.a.Org, r.f.Name, key)
 	if err != nil {
@@ -756,6 +765,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			r.vars[str(st["update"])] = record(mn, res.Record)
 			r.out.Updated = append(r.out.Updated, mn+"/"+name)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: update %s %s", i, mn, name))
+		case st["transition"] != nil:
+			if err := r.transitionStep(st, i, as); err != nil {
+				return err
+			}
 		case st["notify"] != nil:
 			to := str(st["notify"])
 			ch := str(st["channel"])
@@ -775,20 +788,32 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
-			r.out.Notifications = append(r.out.Notifications, n)
-			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text) // contract 0066 §1.3
+			var push *pushTally
+			if ch == "push" && r.pushOn() { // each recipient of the notice also gets a notice_push job (contract 0098 §3)
+				push = &pushTally{}
+			}
+			dropped, err := r.flowNotice(st, i, to, n.Recipients, n.Text, push) // contract 0066 §1.3
 			if err != nil {
 				return fmt.Errorf("step %s notify: %w", i, err)
 			}
+			if push != nil {
+				n.Driver, n.Jobs, n.PushSkipped = "push", push.jobs, push.skipped
+			}
+			r.out.Notifications = append(r.out.Notifications, n)
 			var data any = n
 			if dropped > 0 { // values that name no member of the organisation (§1.3)
-				data = map[string]any{"channel": n.Channel, "to": n.To, "recipients": n.Recipients, "text": n.Text, "dropped": dropped}
+				data = map[string]any{"channel": n.Channel, "to": n.To, "recipients": n.Recipients, "text": n.Text, "dropped": dropped,
+					"driver": n.Driver, "jobs": n.Jobs, "push_skipped": n.PushSkipped}
 			}
 			if err := store.Audit(o.ctx, o.tx, a.Org, a.ID, "notify."+ch, "flow/"+r.f.Name, n.Text, data); err != nil {
 				return err
 			}
 			o.tx.AfterCommit(func() { e.Log("notify[%s/%s] %s %v: %s", ch, n.Driver, to, n.Recipients, n.Text) }) // once, not per retried attempt
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: notify %s via %s", i, to, ch))
+		case st["map"] != nil: // contract 0081 §2
+			if err := r.mapStep(st, i, as); err != nil {
+				return err
+			}
 		case st["call"] != nil:
 			call := str(st["call"])
 			conn, action, _ := strings.Cut(call, ".")
@@ -815,7 +840,17 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				if opts.UniqueKey != "" {
 					opts.UniqueKey = "call:" + a.Org + ":" + c + "." + act + ":" + opts.UniqueKey
 				}
-				id, err := e.Queue.Enqueue(o.ctx, o.tx, "call", a.Org, map[string]any{"connector": c, "action": act, "input": input, "flow": r.f.Name}, opts)
+				args := map[string]any{"connector": c, "action": act, "input": input, "flow": r.f.Name}
+				if e.CallEnvironment != nil { // pinned at enqueue: a retry after a switch goes where the call was meant to go
+					env, err := e.CallEnvironment(o.ctx, o.tx, r.registry(), a.Org, c)
+					if err != nil {
+						return err
+					}
+					if env != "" {
+						args["environment"] = env
+					}
+				}
+				id, err := e.Queue.Enqueue(o.ctx, o.tx, "call", a.Org, args, opts)
 				if err != nil {
 					return err
 				}
@@ -837,6 +872,28 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			r.out.Calls = append(r.out.Calls, call)
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: call %s (recorded)", i, call))
+		case st["emit"] != nil:
+			// emit: <name>, values: {field: CEL}: offers custom:<name> to the org's outbound webhook subscriptions in the
+			// flow's transaction (contract 0092 §6); it sends nothing itself
+			name := str(st["emit"])
+			values := map[string]any{}
+			vals := meta.AsMap(st["values"])
+			for _, k := range sortedKeys(vals) {
+				if src, ok := vals[k].(string); ok {
+					v, err := cel.Eval(src, r.env())
+					if err != nil {
+						return fmt.Errorf("step %s values %s: %w", i, k, err)
+					}
+					values[k] = cel.Unwrap(v)
+				} else {
+					values[k] = vals[k]
+				}
+			}
+			n, err := o.webhookCustom(name, r.f.Name, values)
+			if err != nil {
+				return fmt.Errorf("step %s emit %s: %w", i, name, err)
+			}
+			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: emit %s → %d deliveries", i, name, n))
 		case st["for_each"] != nil:
 			// for_each: <list expression>, as: <var>, do: [steps]. The steps run once per item with the item in the
 			// variable, in the flow's one transaction (a failing item rolls the whole run back); wait and approve are
@@ -912,7 +969,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				}
 			}
 			if e.Queue == nil {
-				return &StatusError{503, "no_queue", "wait needs the queue"}
+				return &StatusError{Status: 503, Code: "no_queue", Msg: "wait needs the queue"}
 			}
 			args := map[string]any{"flow": r.f.Name, "event": r.vars["event"], "resume": next, resumedArg: true, "vars": r.saved(), "actor": a.JobArgs(), "manual": o.manualRun, flowKeyArg: r.keyArgs()}
 			if !deadline.IsZero() {
@@ -949,6 +1006,65 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			return badRequest(fmt.Sprintf("flow %s step %s: unknown step", r.f.Name, i))
 		}
 	}
+	return nil
+}
+
+// transitionStep runs a transition: step as the system (contract 0107 §5). Only auto transitions run; to: picks the
+// one auto transition from the record's state to that state. A transition held for approval is not an error: the
+// request stands and the flow goes on, with the record as it is.
+func (r *flowRun) transitionStep(st map[string]any, i, as string) error {
+	spec := meta.AsMap(st["transition"])
+	m, err := r.o.model(str(spec["model"]))
+	if err != nil {
+		return err
+	}
+	if m.Workflow == nil {
+		return badRequest(fmt.Sprintf("flow %s step %s: %s has no workflow", r.f.Name, i, m.Name))
+	}
+	v, err := cel.Eval(str(spec["name"]), r.env())
+	if err != nil {
+		return fmt.Errorf("step %s transition name: %w", i, err)
+	}
+	name := str(cel.Unwrap(v))
+	if name == "" {
+		return badRequest(fmt.Sprintf("flow %s step %s: transition needs the name of a record", r.f.Name, i))
+	}
+	var t *meta.Transition
+	if tn := str(spec["transition"]); tn != "" {
+		if t = m.Workflow.Transition(tn); t == nil {
+			return &StatusError{Status: 422, Code: "unknown_transition", Msg: "Tombol tahap " + tn + " tidak ada di " + m.Name,
+				Detail: map[string]any{"transition": tn}}
+		}
+	} else {
+		cur, err := r.o.load(m, name)
+		if err != nil {
+			return err
+		}
+		from, to := str(cur[m.Workflow.Field]), str(spec["to"])
+		n := 0
+		for k := range m.Workflow.Transitions {
+			c := &m.Workflow.Transitions[k]
+			if c.Auto && c.To == to && slices.Contains(c.From, from) {
+				t, n = c, n+1
+			}
+		}
+		if n != 1 {
+			return badRequest(fmt.Sprintf("flow %s step %s: %d auto transitions of %s go from %q to %q, want exactly 1", r.f.Name, i, n, m.Name, from, to))
+		}
+	}
+	res, err := r.o.transition(m, name, t, nil, true)
+	if err != nil {
+		return fmt.Errorf("step %s transition %s %s %s: %w", i, m.Name, name, t.Name, err)
+	}
+	if as != "" {
+		r.vars[as] = record(m.Name, res.Record)
+	}
+	if len(res.Held) > 0 {
+		r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s held for approval", i, m.Name, name, t.Name))
+		return nil
+	}
+	r.out.Updated = append(r.out.Updated, m.Name+"/"+name)
+	r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: transition %s %s %s", i, m.Name, name, t.Name))
 	return nil
 }
 
@@ -1098,6 +1214,12 @@ func sortedKeys(m map[string]any) []string {
 // with model, name, op, record (the record) and before (the stored record before the write; null on created)
 // on top. Writes made by a flow do not start flows again. ran reports whether a flow ran (not skipped by if:).
 func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) (ran bool, err error) {
+	return o.recordFlowsWith(m, before, rec, event, nil)
+}
+
+// recordFlowsWith is recordFlows with extra keys on the event (transitioned: from, to and transition, contract 0107
+// §5).
+func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event string, extra map[string]any) (ran bool, err error) {
 	if o.inFlow {
 		return false, nil
 	}
@@ -1121,6 +1243,9 @@ func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) 
 		}
 		ev["model"], ev["name"], ev["op"] = m.Name, str(rec["name"]), event
 		ev["record"], ev["before"] = map[string]any(copyRecord(rec)), prev
+		for k, v := range extra {
+			ev[k] = v
+		}
 		out := newFlowResult(n)
 		if err := o.e.flowIn(o, reg.Flows[n], ev, 0, nil, nil, FlowResume{}, out); err != nil {
 			return ran, fmt.Errorf("flow %s: %w", n, err)

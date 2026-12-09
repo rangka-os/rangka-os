@@ -20,4 +20,5 @@ sso: {domains: [kopisenja.id], required: false}
 ai: {enabled: true, auto_apply: never, approvers: [owner, sales_manager]}
 orgs:
   pt_beta: {name: PT Beta, code: BETA, config: {orgs: {pt_gamma: {name: PT Gamma}}, tax: {dpp_ratio: 0/12}}}
+  all: {name: Semua Lama}
   pt_delta: {name: PT Delta, config: {tax: {ppn_rate: 11, dpp_ratio: " 11 / 12 "}, org: {legal_name: PT Delta, pkp: false}}}

@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,10 +42,44 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	}
 	for i, x := range asList(c["triggers"]) {
 		if sg := asMap(asMap(asMap(x)["verify"])["signature"]); sg != nil {
+			// a public key (contract 0086 §5) need not be a secret
+			if alg, _ := sg["alg"].(string); alg == "ecdsa-sha256" || alg == "rsa-sha256" {
+				v.bodySignature(d, fmt.Sprintf("triggers/%d/verify/signature", i), sg)
+				continue
+			}
 			if k, _ := sg["key"].(string); k != "" && !isSecret(strings.TrimPrefix(k, "auth.")) {
 				v.rep.extra("error", d.Path, fmt.Sprintf("triggers/%d/verify/signature/key", i), "sign_key_not_secret", fmt.Sprintf(`verify.signature.key "%s" must name a secret auth field (contract 0002)`, k))
 			}
 			v.bodySignature(d, fmt.Sprintf("triggers/%d/verify/signature", i), sg)
+		}
+	}
+	v.signingKeys(d, c, isSecret)
+	v.smallGaps(d, c, isSecret)
+	// the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5,
+	// connectors/oauth.go): a token_url on a host hosts: leaves out fails at the first refresh. An authority templated with
+	// {auth.x} is accountHosts' check (contract 0082 §1)
+	if auth := asMap(c["auth"]); auth["type"] == "oauth2" {
+		tu, ok1 := auth["token_url"].(string)
+		hl, ok2 := c["hosts"].([]any)
+		if ok1 && ok2 && !authAuthority(tu) {
+			// an error for a company connector; a warning for a catalogue one (contract 0078 §7)
+			level := "warn"
+			if n, _ := c["name"].(string); IsCompanyConnector(n) {
+				level = "error"
+			}
+			h, plain := TokenURLHost(tu)
+			in := false
+			for _, x := range hl {
+				if s, ok := x.(string); ok && strings.ToLower(s) == h {
+					in = true
+				}
+			}
+			switch {
+			case !plain:
+				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url "%s" has no plain host the kernel can read (a placeholder other than {auth.<field>}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)`, tu))
+			case !in:
+				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
+			}
 		}
 	}
 	if len(secret) == 0 {
@@ -117,18 +152,275 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 		}
 		host := URLHost(u)
 		if strings.ContainsAny(host, "{$") {
+			// templated with auth, input or settings: the kernel checks the rendered host at send time, against the
+			// fixed hosts and the org's resolved account hosts (contract 0082 §6)
 			continue
 		}
 		found := false
-		names := []string{}
 		for _, h := range hostList {
-			names = append(names, pyStr(h))
 			if s, ok := h.(string); ok && strings.ToLower(s) == host {
 				found = true
 			}
 		}
 		if !found {
-			v.rep.extra("error", d.Path, where, "secret_host_undeclared", fmt.Sprintf(`action "%s" sends a secret to %s, which is not in hosts (%s) (contract 0017 §5)`, name, host, strings.Join(names, ", ")))
+			v.rep.extra("error", d.Path, where, "secret_host_undeclared", fmt.Sprintf(`action "%s" sends a secret to %s, which is not in hosts (%s) (contract 0017 §5)`, name, host, hostNames(hostList)))
+		}
+	}
+}
+
+// composedSign is contract 0085 (check_composed_sign in rangka_validate.py): auth.sign.value holds {signature} once,
+// never with prefix and never with a secret auth field; {signature} appears nowhere else; an HTTP version is the
+// {request.http_version} placeholder, not literal text.
+func (v *validator) composedSign(d *rk.Doc, sg map[string]any, names []string, isSecret func(string) bool) {
+	if val, ok := sg["value"].(string); ok {
+		if strings.Count(val, "{signature}") != 1 {
+			v.rep.extra("error", d.Path, "auth/sign/value", "sign_invalid", "auth.sign.value must contain {signature} exactly once (contract 0085)")
+		}
+		if _, has := sg["prefix"]; has {
+			v.rep.extra("error", d.Path, "auth/sign/prefix", "sign_invalid", "auth.sign takes value or prefix, not both (contract 0085)")
+		}
+		var named []string
+		for _, n := range names {
+			if isSecret(n) && strings.Contains(val, "{auth."+n+"}") {
+				named = append(named, "auth."+n)
+			}
+		}
+		if len(named) > 0 {
+			v.rep.extra("error", d.Path, "auth/sign/value", "sign_invalid", fmt.Sprintf("auth.sign.value names secret %s: only the signature is computed from a secret (contract 0085)", strings.Join(named, ", ")))
+		}
+	}
+	has := func(x any, re *regexp.Regexp) bool {
+		for _, s := range stringsIn(x) {
+			if re.MatchString(s) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, k := range []string{"lines", "headers"} {
+		if has(sg[k], signatureRef) {
+			v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("{signature} goes in auth.sign.value only, not in auth.sign.%s (contract 0085)", k))
+		}
+	}
+	for _, k := range []string{"lines", "headers", "value"} {
+		if has(sg[k], httpVersion) {
+			v.rep.extra("warn", d.Path, "auth/sign/"+k, "sign_http_version", fmt.Sprintf("auth.sign.%s spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)", k))
+		}
+	}
+}
+
+// stringsIn lists the strings of a YAML value (a map's values in key order).
+func stringsIn(x any) []string {
+	switch t := x.(type) {
+	case string:
+		return []string{t}
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var out []string
+		for _, k := range keys {
+			out = append(out, stringsIn(t[k])...)
+		}
+		return out
+	case []any:
+		var out []string
+		for _, e := range t {
+			out = append(out, stringsIn(e)...)
+		}
+		return out
+	}
+	return nil
+}
+
+// smallGaps is contract 0087 (check_small_gaps in rangka_validate.py): {request.body} is signed, never sent; an action
+// that turns signing off needs an auth.sign to turn off; auth.basic goes with type basic, fills {auth.<field>} and
+// {settings.<field>} only, names a secret field and has no literal ':' in the user name.
+func (v *validator) smallGaps(d *rk.Doc, c map[string]any, isSecret func(string) bool) {
+	auth := asMap(c["auth"])
+	sg, hasSign := auth["sign"].(map[string]any)
+	if hasSign {
+		for _, k := range []string{"headers", "value", "region", "service"} {
+			for _, s := range stringsIn(sg[k]) {
+				if strings.Contains(s, "{request.body}") {
+					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("{request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.%s (contract 0087)", k))
+					break
+				}
+			}
+		}
+	}
+	for i, x := range asList(c["actions"]) {
+		if a, ok := x.(map[string]any); ok && a["sign"] == false && !hasSign {
+			v.rep.extra("error", d.Path, fmt.Sprintf("actions/%d/sign", i), "sign_invalid", fmt.Sprintf(`action "%s" sets sign: false, but the connector has no auth.sign (contract 0087)`, pyStr(a["name"])))
+		}
+	}
+	bs, ok := auth["basic"].(map[string]any)
+	if !ok {
+		return
+	}
+	if auth["type"] != "basic" {
+		v.rep.extra("error", d.Path, "auth/basic", "basic_invalid", fmt.Sprintf(`auth.basic goes with auth.type basic, not "%s" (contract 0087)`, pyStr(auth["type"])))
+	}
+	fields, settings := map[string]bool{}, map[string]bool{}
+	for _, x := range asList(auth["fields"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			fields[n] = true
+		}
+	}
+	for _, x := range asList(c["settings"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			settings[n] = true
+		}
+	}
+	namedSecret := false
+	for _, k := range []string{"username", "password"} {
+		tpl, _ := bs[k].(string)
+		for _, ph := range regionBrace.FindAllString(tpl, -1) {
+			m := basicKnown.FindStringSubmatch(ph)
+			switch {
+			case m == nil:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.basic.%s: it takes {auth.<field>} and {settings.<field>} (contract 0087)`, ph, k))
+			case m[1] == "auth" && !fields[m[2]]:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`auth.basic.%s names auth.%s, which is not an auth field (contract 0087)`, k, m[2]))
+			case m[1] == "settings" && !settings[m[2]]:
+				v.rep.extra("error", d.Path, "auth/basic/"+k, "basic_invalid", fmt.Sprintf(`auth.basic.%s names settings.%s, which is not a setting (contract 0087)`, k, m[2]))
+			case m[1] == "auth" && isSecret(m[2]):
+				namedSecret = true
+			}
+		}
+	}
+	if !namedSecret {
+		v.rep.extra("error", d.Path, "auth/basic", "basic_invalid", "auth.basic names no secret auth field: a Basic credential needs one (contract 0087)")
+	}
+	if u, _ := bs["username"].(string); strings.Contains(regionBrace.ReplaceAllString(u, ""), ":") {
+		v.rep.extra("error", d.Path, "auth/basic/username", "basic_invalid", "auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)")
+	}
+}
+
+var (
+	basicKnown   = regexp.MustCompile(`^\{(auth|settings)\.([A-Za-z0-9_-]+)\}$`)
+	signatureRef = regexp.MustCompile(`\{signature\}`)
+	httpVersion  = regexp.MustCompile(`HTTP/[0-9]`)
+	regionBrace  = regexp.MustCompile(`\{[^{}]*\}`)
+	regionKnown  = regexp.MustCompile(`^\{(auth|settings)\.[A-Za-z0-9_-]+\}$`)
+)
+
+// signingKeys is contract 0077 (check_signing_keys in rangka_validate.py): aws-sigv4 takes service, region, key_id and
+// key only; a session token and an mTLS client key are secret fields; the client certificate is an auth field; a key
+// that only signs (rsa-sha256 or aws-sigv4 key, auth.tls client_key) is never named in a request or a sign template.
+func (v *validator) signingKeys(d *rk.Doc, c map[string]any, isSecret func(string) bool) {
+	auth := asMap(c["auth"])
+	var names []string
+	for _, x := range asList(auth["fields"]) {
+		if n, ok := asMap(x)["name"].(string); ok {
+			names = append(names, n)
+		}
+	}
+	isField := func(n string) bool {
+		for _, x := range names {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	sg, _ := auth["sign"].(map[string]any)
+	tl, _ := auth["tls"].(map[string]any)
+	var never []string
+	keyOf := func(x any) string {
+		k, _ := x.(string)
+		return strings.TrimPrefix(strings.TrimSpace(k), "auth.")
+	}
+	if sg != nil {
+		if st, _ := sg["session_token"].(string); st != "" && !isSecret(strings.TrimPrefix(st, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/sign/session_token", "sign_key_not_secret", fmt.Sprintf(`auth.sign.session_token "%s" must name a secret auth field (contract 0077)`, st))
+		}
+		alg, _ := sg["alg"].(string)
+		if alg == "aws-sigv4" {
+			for _, k := range []string{"header", "lines", "prefix", "encoding", "headers", "value"} {
+				if _, has := sg[k]; has {
+					v.rep.extra("error", d.Path, "auth/sign/"+k, "sign_invalid", fmt.Sprintf("auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no %s (contract 0077)", k))
+				}
+			}
+			if kid, _ := sg["key_id"].(string); kid != "" && !isField(strings.TrimPrefix(kid, "auth.")) {
+				v.rep.extra("error", d.Path, "auth/sign/key_id", "sign_invalid", fmt.Sprintf(`auth.sign.key_id "%s" must name an auth field (contract 0077)`, kid))
+			}
+			region, _ := sg["region"].(string)
+			for _, ph := range regionBrace.FindAllString(region, -1) {
+				if !regionKnown.MatchString(ph) {
+					v.rep.extra("error", d.Path, "auth/sign/region", "sign_invalid", fmt.Sprintf(`unknown placeholder "%s" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)`, ph))
+				}
+			}
+		}
+		if alg != "aws-sigv4" {
+			v.composedSign(d, sg, names, isSecret)
+		}
+		if k := keyOf(sg["key"]); (alg == "rsa-sha256" || alg == "aws-sigv4") && k != "" {
+			if _, ok := sg["key"].(string); ok {
+				never = append(never, k)
+			}
+		}
+	}
+	if tl != nil {
+		ck, ckOK := tl["client_key"].(string)
+		cc, _ := tl["client_cert"].(string)
+		if ck != "" && !isSecret(strings.TrimPrefix(ck, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/tls/client_key", "tls_key_not_secret", fmt.Sprintf(`auth.tls.client_key "%s" must name a secret auth field (contract 0077)`, ck))
+		}
+		if cc != "" && !isField(strings.TrimPrefix(cc, "auth.")) {
+			v.rep.extra("error", d.Path, "auth/tls/client_cert", "tls_invalid", fmt.Sprintf(`auth.tls.client_cert "%s" must name an auth field (contract 0077)`, cc))
+		}
+		if k := keyOf(ck); ckOK && k != "" && !slices.Contains(never, k) {
+			never = append(never, k)
+		}
+	}
+	if len(never) == 0 {
+		return
+	}
+	used := func(x any) string {
+		var out []string
+		for _, n := range never {
+			if carriesSecret(x, []string{n}) {
+				out = append(out, "auth."+n)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	if sg != nil {
+		for _, k := range []string{"headers", "lines", "region"} {
+			if u := used(sg[k]); u != "" {
+				v.rep.extra("error", d.Path, "auth/sign/"+k, "private_key_sent", fmt.Sprintf("auth.sign.%s names %s: a key that only signs is never sent (contract 0077)", k, u))
+			}
+		}
+	}
+	for i, x := range asList(c["actions"]) {
+		a, _ := x.(map[string]any)
+		if req, ok := a["request"].(map[string]any); ok {
+			if u := used(req); u != "" {
+				v.rep.extra("error", d.Path, fmt.Sprintf("actions/%d/request", i), "private_key_sent", fmt.Sprintf(`action "%s" sends %s: a key that only signs is never sent (contract 0077)`, pyStr(a["name"]), u))
+			}
+		}
+	}
+	if bs, ok := auth["basic"].(map[string]any); ok {
+		if u := used(bs); u != "" {
+			v.rep.extra("error", d.Path, "auth/basic", "private_key_sent", fmt.Sprintf("auth.basic names %s: a key that only signs is never sent (contract 0077)", u))
+		}
+	} else if auth["type"] == "basic" {
+		fields, _ := auth["fields"].([]any)
+		for i, x := range fields {
+			if f, ok := x.(map[string]any); ok && f["secret"] == true {
+				if n, ok := f["name"].(string); ok && slices.Contains(never, n) {
+					v.rep.extra("error", d.Path, fmt.Sprintf("auth/fields/%d", i), "private_key_sent", fmt.Sprintf("auth.type basic sends the first secret field, auth.%s: a key that only signs is never sent (contract 0077)", n))
+				}
+				break
+			}
+		}
+	}
+	if m, ok := c["mail"].(map[string]any); ok {
+		if u := used(m); u != "" {
+			v.rep.extra("error", d.Path, "mail", "private_key_sent", fmt.Sprintf("mail names %s: a key that only signs is never sent (contract 0077)", u))
 		}
 	}
 }
@@ -176,6 +468,48 @@ func URLHost(u string) string {
 		}
 	}
 	return strings.ToLower(rest)
+}
+
+// URLAuthority is the authority of a URL as written: after the scheme, before /, ? and #, user info and port included,
+// lower case. A placeholder in it is in the host (contract 0084 §1).
+func URLAuthority(u string) string {
+	rest := u
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.ToLower(rest)
+}
+
+// authAuthority reports whether a URL's authority is templated with {auth.<field>} placeholders only: an account host
+// or a tenant the kernel renders (contracts 0082 §1, 0084 §1), checked by accountHosts and oauthGrants.
+func authAuthority(u string) bool {
+	a := URLAuthority(u)
+	if !strings.Contains(a, "{") {
+		return false
+	}
+	return !strings.ContainsAny(authPlaceholder.ReplaceAllString(a, "x"), "{}")
+}
+
+var authPlaceholder = regexp.MustCompile(`\{auth\.[a-z0-9_]+\}`)
+
+// plainAuthority is an authority the kernel's url.Parse reads to a host: optional user info, a name of letters,
+// digits, dots and hyphens, and an optional numeric port (rangka_validate.py PLAIN_AUTHORITY).
+var plainAuthority = regexp.MustCompile(`^([^@/\\\[\]{}]*@)?[A-Za-z0-9.-]+(:[0-9]+)?$`)
+
+// TokenURLHost is the host of an auth.token_url as URLHost reads it, and whether its authority is plain
+// (token_url_host in rangka_validate.py).
+func TokenURLHost(u string) (string, bool) {
+	rest := u
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return URLHost(u), plainAuthority.MatchString(rest)
 }
 
 var secretRef = regexp.MustCompile(`^\$\{([A-Z][A-Z0-9_]*)\}$`)
@@ -277,6 +611,21 @@ func (v *validator) authUpstream() {
 	}
 }
 
+// twoFactorRoles is contract 0100 §1 (check_two_factor_roles in rangka_validate.py): every role in system.rk
+// auth.two_factor_roles is a role of a module or app.
+func (v *validator) twoFactorRoles() {
+	d := v.reg.Site.Docs["system.rk"]
+	if d == nil {
+		return
+	}
+	roles := v.allRoleNames()
+	for i, x := range asList(asMap(asMap(d.Data)["auth"])["two_factor_roles"]) {
+		if r, ok := x.(string); ok && !roles[r] {
+			v.rep.extra("error", d.Path, fmt.Sprintf("auth/two_factor_roles/%d", i), "unknown_role", fmt.Sprintf(`role "%s" is not a role of any module or app%s`, r, suggest(r, keys(roles))))
+		}
+	}
+}
+
 // notifyEmail is contract 0017 §2 for system.rk notify.email (check_notify_email in rangka_validate.py): the password
 // is a ${VAR} reference, and no setting reads a platform variable.
 func (v *validator) notifyEmail() {
@@ -299,6 +648,24 @@ func (v *validator) notifyEmail() {
 			v.rep.extra("error", d.Path, "notify/email/"+key, "platform_env", fmt.Sprintf(`notify.email.%s reads ${%s}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)`, key, m[1]))
 		case key == "password" && has && m == nil:
 			v.rep.extra("error", d.Path, "notify/email/password", "secret_literal", `notify.email.password is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)`)
+		}
+	}
+}
+
+// filesUnreadKeys is contract 0097 §1 (check_files_unread_keys in rangka_validate.py): system.rk files.bucket,
+// endpoint, access_key and secret_key are never read; the S3 bucket is the operator's environment.
+func (v *validator) filesUnreadKeys() {
+	d := v.reg.Site.Docs["system.rk"]
+	if d == nil {
+		return
+	}
+	f, ok := asMap(d.Data)["files"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, key := range []string{"bucket", "endpoint", "access_key", "secret_key"} {
+		if val, has := f[key]; has && val != nil && val != "" {
+			v.rep.extra("warning", d.Path, "files/"+key, "files_key_unread", fmt.Sprintf(`files.%s is not read: S3 storage is the operator's setting (RANGKA_FILES_DRIVER=s3 and RANGKA_S3_*); remove it (contract 0097 §1)`, key))
 		}
 	}
 }
@@ -327,6 +694,33 @@ func (v *validator) pollTriggers(d *rk.Doc, c map[string]any) {
 		}
 	}
 	v.confirmTriggers(d, c)
+	v.webhookVerify(d, c)
+	v.bodyTriggers(d, c)
+}
+
+// bodyTriggers is contract 0095 §6 (check_body_triggers in rangka_validate.py): body: is read on a webhook only, and
+// body: edi has no JSON fields for a body-carried signature.
+func (v *validator) bodyTriggers(d *rk.Doc, c map[string]any) {
+	for i, x := range asList(c["triggers"]) {
+		t := asMap(x)
+		if t == nil {
+			continue
+		}
+		b, has := t["body"]
+		if !has {
+			continue
+		}
+		where := fmt.Sprintf("triggers/%d/body", i)
+		if t["via"] != "webhook" {
+			v.rep.extra("error", d.Path, where, "trigger_body", "body: is for a webhook trigger: a poll reads its action's answer (contract 0095)")
+			continue
+		}
+		if b == "edi" {
+			if _, field := asMap(asMap(t["verify"])["signature"])["field"]; field {
+				v.rep.extra("error", d.Path, where, "trigger_body", "body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)")
+			}
+		}
+	}
 }
 
 // confirmTriggers (contract 0002, refinement of 19 Nov 2026; check_confirm_triggers in rangka_validate.py): a webhook
@@ -390,7 +784,17 @@ var (
 func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 	_, hasField := sg["field"]
 	_, hasConcat := sg["concat"]
+	_, hasMsg := sg["message"]
 	if !hasField && !hasConcat {
+		return
+	}
+	if !hasConcat && hasMsg {
+		// field + message: an HMAC or public-key signature carried in the body (contract 0086 §3)
+		for _, k := range []string{"header", "lines"} {
+			if _, has := sg[k]; has {
+				v.rep.extra("error", d.Path, where+"/"+k, "verify_body_signature", fmt.Sprintf("a body signature (field) takes no %s (contract 0086)", k))
+			}
+		}
 		return
 	}
 	field, _ := sg["field"].(string)
@@ -404,7 +808,7 @@ func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 		}
 	}
 	if field == "" || !isList || len(parts) == 0 || !texts || key == "" {
-		v.rep.extra("error", d.Path, where, "verify_body_signature", "a body signature needs field, concat (a list of text parts) and key (contract 0002)")
+		v.rep.extra("error", d.Path, where, "verify_body_signature", "a body signature needs field, key and either concat (a list of text parts) or message (contracts 0002, 0086)")
 		return
 	}
 	for _, k := range []string{"header", "lines"} {
@@ -412,8 +816,8 @@ func (v *validator) bodySignature(d *rk.Doc, where string, sg map[string]any) {
 			v.rep.extra("error", d.Path, where+"/"+k, "verify_body_signature", fmt.Sprintf("a body signature (field, concat) takes no %s (contract 0002)", k))
 		}
 	}
-	if alg, _ := sg["alg"].(string); alg != "" && alg != "sha1" && alg != "sha256" && alg != "sha512" {
-		v.rep.extra("error", d.Path, where+"/alg", "verify_body_signature", fmt.Sprintf(`a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "%s" (contract 0002)`, alg))
+	if alg, _ := sg["alg"].(string); alg != "" && alg != "sha1" && alg != "sha256" && alg != "sha512" && alg != "md5" {
+		v.rep.extra("error", d.Path, where+"/alg", "verify_body_signature", fmt.Sprintf(`a body signature is a plain hash of the parts: alg sha1, sha256, sha512 or md5, not "%s" (contract 0002)`, alg))
 	}
 	if enc, _ := sg["encoding"].(string); enc != "" && enc != "hex" && enc != "base64" {
 		v.rep.extra("error", d.Path, where+"/encoding", "verify_body_signature", fmt.Sprintf(`a body signature is hex or base64, not "%s" (contract 0002)`, enc))

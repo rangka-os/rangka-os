@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: peluang
+label: {id: Peluang}
+naming: PLG-{#####}
+title_field: judul
+fields:
+  - {name: judul, type: data, label: {id: Judul}, required: true, in_list: true}
+  - {name: hubspot_id, type: data, label: {id: ID HubSpot}, unique: true}
+  - name: tahap
+    type: select
+    label: {id: Tahap}
+    default: "'baru'"
+    options:
+      - {value: baru, label: {id: Baru}}
+      - {value: menang, label: {id: Menang}}
+      - {value: kalah, label: {id: Kalah}}
+  - {name: nilai, type: currency, label: {id: Nilai}}
+  - {name: tutup, type: date, label: {id: Perkiraan tutup}}
+  - {name: prioritas, type: check, label: {id: Prioritas}}
+  - {name: skor, type: percent, label: {id: Skor}, compute: "nilai > 0 ? 50 : 0"}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - {name: urutan, type: int, label: {id: Urutan}, required: true, default: "0"}
+  - {name: aktif, type: check, label: {id: Aktif}, required: true, default: "false"}

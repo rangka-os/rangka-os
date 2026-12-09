@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("UNB+++++9'UNH+1+'A00+'UNT+3+1'UNZ+1+9'")

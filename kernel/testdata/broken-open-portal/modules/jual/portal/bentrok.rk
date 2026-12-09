@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# guest and visitor.name both name the visitor
+type: order_page
+model: pesanan_web
+label: {id: Bentrok}
+anchor: {model: cabang, field: cabang, title: nama}
+menu: {model: barang, title: nama, price: harga}
+lines: {field: baris, item: barang, qty: qty}
+status: {field: status, open: [baru], cancel: batal}
+guest: nama_pelanggan
+visitor:
+  name: {field: nama_pelanggan}

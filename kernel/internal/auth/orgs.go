@@ -49,6 +49,9 @@ func OrgCode(ctx context.Context, q pg.Querier, org string) (string, error) {
 
 // EnsureOrgCode creates or updates an organisation's name and code (site sync).
 func EnsureOrgCode(ctx context.Context, q pg.Querier, id, name, code string) error {
+	if err := refuseNewReserved(ctx, q, id); err != nil {
+		return err
+	}
 	_, err := q.Query(ctx, `insert into rk_orgs (id, name, code) values ($1, $2, $3)
 		on conflict (id) do update set name = excluded.name, code = excluded.code`, id, name, code)
 	return err
@@ -89,6 +92,10 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	}
 	// the person's tour states in this org go with the membership (contract 0053 §7)
 	if _, err := q.Exec(ctx, "delete from rk_tours where org_id = $1 and email = (select email from rk_users where id = $2)", org, userID); err != nil {
+		return err
+	}
+	// and their personal saved views: a later member with the same address must not find them (contract 0102 §2)
+	if err := store.DeleteMemberViews(ctx, q, org, userID); err != nil {
 		return err
 	}
 	// and so does their inbox there (contract 0066 §4.1)

@@ -1,0 +1,4 @@
+model: lead
+labels: {lead_name: {id: Nama calon}}
+fields:
+  - {name: x_referrer, type: data, label: {id: Direferensikan oleh}}

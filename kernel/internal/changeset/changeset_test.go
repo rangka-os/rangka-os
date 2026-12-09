@@ -106,6 +106,11 @@ func TestAssess(t *testing.T) {
 		{"overlay of a model named app with money", []Op{{Op: "create", Path: "custom/app.rk"}}, with("custom/app.rk", map[string]any{"model": "app", "fields": []any{map[string]any{"name": "x_fee", "type": "currency"}}}), "high", 4},
 		{"theme", []Op{{Op: "replace", Path: "themes/kopi_senja.rk"}}, before, "low", 6},
 		{"new site process", []Op{{Op: "create", Path: "processes/kopi_senja.rk"}}, with("processes/kopi_senja.rk", map[string]any{"name": "kopi_senja"}), "low", 6},
+		// contract 0081 §4: a site mapping is medium, high when it writes a money or stock field
+		{"site mapping", []Op{{Op: "create", Path: "mappings/hubspot_deal.rk"}}, with("mappings/hubspot_deal.rk", map[string]any{"name": "hubspot_deal", "target": "deal", "fields": map[string]any{"notes": "source.note"}}), "medium", 4},
+		{"site mapping with money", []Op{{Op: "replace", Path: "mappings/hubspot_deal.rk"}}, with("mappings/hubspot_deal.rk", map[string]any{"name": "hubspot_deal", "target": "deal", "fields": map[string]any{"value": "source.amount"}}), "high", 4},
+		{"new module mapping", []Op{{Op: "create", Path: "modules/crm/mappings/hubspot_deal.rk"}}, with("modules/crm/mappings/hubspot_deal.rk", map[string]any{"name": "hubspot_deal", "target": "deal", "fields": map[string]any{"notes": "source.note"}}), "medium", 5},
+		{"delete site mapping", []Op{{Op: "delete", Path: "mappings/hubspot_deal.rk"}}, before, "high", 4},
 		{"replace site process", []Op{{Op: "replace", Path: "processes/kopi_senja.rk"}}, with("processes/kopi_senja.rk", map[string]any{"name": "kopi_senja"}), "low", 6},
 		{"system", []Op{{Op: "patch", Path: "system.rk"}}, before, "high", 2},
 		{"delete", []Op{{Op: "delete", Path: "custom/sales_invoice.rk"}}, before, "high", 4},
@@ -287,7 +292,7 @@ func TestSandboxFollowsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{AppsDir: apps, ConnectorsDir: link}
-	r, cleanup, _, err := s.sandbox(nil)
+	r, cleanup, _, err := s.sandbox(nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

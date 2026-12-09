@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084: valid grants report nothing (Microsoft app-only with a tenant in the path, a host picked from hosts:)
+name: oauth_ok
+label: {id: OAuth ok}
+summary: {id: Akses aplikasi Microsoft Graph.}
+version: 1.0.0
+hosts: [graph.microsoft.com, login.microsoftonline.com, login.microsoftonline.us]
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://{auth.login_host}/{auth.tenant}/oauth2/v2.0/token'
+  scope: https://graph.microsoft.com/.default
+  client_auth: basic
+  token_body: form
+  token_params: {client_info: '1'}
+  token_response: {access_token: access_token, expires_in: expires_in}
+  fields:
+    - {name: login_host, label: {id: Login host}}
+    - {name: tenant, label: {id: Tenant ID}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+actions:
+  - name: users
+    request: {method: GET, url: https://graph.microsoft.com/v1.0/users}

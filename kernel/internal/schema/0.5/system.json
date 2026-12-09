@@ -386,7 +386,38 @@
             "owners",
             "everyone"
           ],
-          "default": "owners"
+          "default": "owners",
+          "description": "TOTP second step at password sign-in (contract 0100 §1). off: never. optional: anyone may turn it on. owners: owners and two_factor_roles must. everyone: every member must."
+        },
+        "two_factor_roles": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true,
+          "description": "More roles that must use two-factor sign-in under optional and owners (contract 0100 §1)."
+        },
+        "password_min_length": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64,
+          "default": 12,
+          "description": "Shortest password, in characters, accepted when a password is set or changed (contract 0099 §1)."
+        },
+        "breached_passwords": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Refuse a known leaked password when one is set or changed, never at sign-in (contract 0099 §1). Fails open.",
+          "properties": {
+            "online": {
+              "type": "boolean",
+              "default": false,
+              "description": "Ask the public breached-password range API (k-anonymity: only 5 hex characters of the SHA-1 leave the kernel). Off by default: it contacts an outside service."
+            },
+            "list": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A file of SHA-1 hashes, one per line (HASH or HASH:count), sorted by hash."
+            }
+          }
         },
         "upstream": {
           "type": "array",
@@ -509,6 +540,37 @@
       },
       "additionalProperties": {
         "$ref": "#/$defs/auth_binding"
+      }
+    },
+    "oauth_apps": {
+      "type": "object",
+      "description": "The installation's OAuth apps for connector consent (contract 0090 §3.2): app name (a connector's auth.consent.app) → client. RANGKA_OAUTH_APP_<APP>_CLIENT_ID and _CLIENT_SECRET in the environment win over this.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "a ${VAR} reference read with the secrets driver; leave out for a public client (PKCE only)"
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "only these connectors may use the app; default every catalogue connector that names it"
+          }
+        }
       }
     },
     "audit": {
@@ -674,6 +736,98 @@
               ],
               "description": "ISO 3166-1 alpha-2 codes, lower case, that results are limited to."
             }
+          }
+        }
+      }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Package trust and catalogue for this site (contract 0004 §1). Layer 2: high risk, owner-approved. keys adds trusted public keys for a private catalogue; index overrides the official index URL.",
+      "properties": {
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "pub"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pub": {
+                "type": "string",
+                "minLength": 1,
+                "description": "ed25519 public key, base64"
+              }
+            }
+          }
+        },
+        "index": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "https URL of index.json"
+        }
+      }
+    },
+    "webhooks": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Outbound webhooks declared for the site (contract 0092 §1): signed POSTs of record events to a system the business runs. Each one stays inactive in an org until that org's owner creates its secret in the Console. Never put a secret in url: every member can read this file.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "url",
+          "events",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "description": "Unique name; the subscription's id is site.<name>"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Shown in the Console"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "https:// and a DNS host name; no user info, fragment or ${VAR}"
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "<model>.<op> (created, updated, submitted, cancelled, deleted), <model>.* or custom:<name>"
+          },
+          "filter": {
+            "type": "string",
+            "description": "CEL over the redacted record without function or method calls, at most 1,000 characters (contract 0092 §5)"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "The role whose permissions shape the payload: events it may not read are not sent, fields hidden from it are dropped (contract 0092 §4)"
+          },
+          "rate_per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 60,
+            "description": "At most this many attempts per minute"
           }
         }
       }

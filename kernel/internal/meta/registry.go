@@ -32,6 +32,7 @@ type Registry struct {
 	Processes        map[string]*Process // processes by name (contract 0014); a site process replaces a unit's one
 	Screens          map[string]*Screen  // work screens by name (contract 0030); the first unit that ships a name keeps it
 	Portals          map[string]*Portal  // portal pages by name (contract 0073); the first unit that ships a name keeps it
+	Mappings         map[string]*Mapping // connector field mappings by name (contract 0081); a site mapping replaces a unit's one
 	Orgs             map[string]*OrgDoc  // config.rk orgs: by org id
 	ConnectorsDir    string
 	connectorFiles   map[string]string // connector name -> absolute path of the loaded file
@@ -43,10 +44,30 @@ type Registry struct {
 	processFiles     []*Process // every loaded process file, units first (validation)
 	screenFiles      []*Screen  // every loaded screen file, in unit order (validation)
 	portalFiles      []*Portal  // every loaded portal page file, in unit order (validation)
+	mappingFiles     []*Mapping // every loaded mapping file, units first, then the site (validation)
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
 func (r *Registry) AppOrder() []string { return r.order }
+
+// IsPackage reports whether unit was loaded from the package cache (contract 0004 §3), detached or not.
+func (r *Registry) IsPackage(unit string) bool {
+	a := r.App[unit]
+	return a != nil && a.Source != "" && a.Source != SourceDirectory
+}
+
+// DetachedModels maps each model of a detached unit to its unit (contract 0004 §7). Empty without packages.
+func (r *Registry) DetachedModels() map[string]string {
+	out := map[string]string{}
+	for _, a := range r.Apps {
+		if a.Detached {
+			for _, m := range a.Models {
+				out[m] = a.Name
+			}
+		}
+	}
+	return out
+}
 
 // IsInstalled reports whether app is installed.
 func (r *Registry) IsInstalled(app string) bool { return r.Installed[app] }
@@ -125,6 +146,9 @@ func Load(appsDir, siteDir string, rep *Report) *Registry {
 // when it exists (DefaultModulesDir).
 type Options struct {
 	AppsDir, SiteDir, ConnectorsDir, ModulesDir string
+	// Packages are the units of rangka.lock, read from the package cache (pkg.Units, contract 0004 §3). A name that
+	// is also a directory unit is package_shadowed and the package unit is loaded. Nil means no packages.
+	Packages []PackageUnit
 }
 
 // DefaultModulesDir is <parent of appsDir>/modules when that directory exists, else "".
@@ -156,17 +180,44 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		Dashboards: map[string]*Dashboard{}, BaseDashboards: map[string]*Dashboard{}, Flows: map[string]*Flow{}, Imports: map[string]*Import{}, Installed: map[string]bool{}, Docs: map[string]*rk.Doc{},
 		Roles: map[string]*rk.Doc{}, Connectors: map[string]*rk.Doc{}, Overlays: map[string]*rk.Doc{}, AppOverlays: map[string]*rk.Doc{}, Prints: map[string]*Print{}, Processes: map[string]*Process{}, Screens: map[string]*Screen{}}
 	ld := &loader{rep: rep}
-	// modules first, then apps (rangka_validate.py order); a name in both is reported on the app
-	type unit struct{ name, dir, stem, prefix string }
+	// modules first, then apps (rangka_validate.py order); a name in both is reported on the app. Package units
+	// (contract 0004 §3) take their place by name among the modules or the apps; a directory unit of the same name
+	// is package_shadowed and not loaded.
+	type unit struct {
+		name, dir, stem, prefix string
+		pkg                     *PackageUnit
+	}
+	pkgs := map[string]*PackageUnit{}
+	for i := range o.Packages {
+		pkgs[o.Packages[i].Name] = &o.Packages[i]
+	}
 	var units []unit
-	if o.ModulesDir != "" {
-		for _, n := range sortedDir(o.ModulesDir) {
-			units = append(units, unit{n, filepath.Join(o.ModulesDir, n), "module", "modules/" + n})
+	dirUnits := func(root, stem, prefix string) {
+		var list []unit
+		for _, n := range sortedDir(root) {
+			dir := filepath.Join(root, n)
+			if pkgs[n] != nil {
+				if f := rk.Find(dir, stem); f != "" && rep != nil {
+					rep.add("error", f, "(root)", "package_shadowed", fmt.Sprintf(`"%s" is in rangka.lock and also on disk (%s); remove the copy so the package is the only one (contract 0004 §3)`, n, rep.rel(dir)))
+				}
+				continue
+			}
+			list = append(list, unit{name: n, dir: dir, stem: stem, prefix: prefix + n})
 		}
+		for _, p := range o.Packages {
+			if p.Kind == stem {
+				pp := pkgs[p.Name]
+				list = append(list, unit{name: p.Name, dir: p.Dir, stem: stem, prefix: prefix + p.Name, pkg: pp})
+				if rep != nil {
+					rep.prefix(p.Dir, prefix+p.Name)
+				}
+			}
+		}
+		sort.SliceStable(list, func(i, j int) bool { return list[i].name < list[j].name })
+		units = append(units, list...)
 	}
-	for _, n := range sortedDir(appsDir) {
-		units = append(units, unit{n, filepath.Join(appsDir, n), "app", "apps/" + n})
-	}
+	dirUnits(o.ModulesDir, "module", "modules/") // no modules directory: package modules only
+	dirUnits(appsDir, "app", "apps/")
 	for _, u := range units {
 		name, dir := u.name, u.dir
 		ap := rk.Find(dir, u.stem)
@@ -176,7 +227,10 @@ func LoadOpts(o Options, rep *Report) *Registry {
 			}
 			continue
 		}
-		a := &App{Name: name, Dir: dir, Prefix: u.prefix, File: ap}
+		a := &App{Name: name, Dir: dir, Prefix: u.prefix, File: ap, Source: SourceDirectory}
+		if p := u.pkg; p != nil {
+			a.Source, a.Tree, a.Key, a.Detached, a.DataSteps = p.Source, p.Tree, p.Key, p.Detached, p.DataSteps
+		}
 		if d := ld.load(ap); d != nil {
 			a.Doc, a.Raw = d, asMap(d.Data)
 		}
@@ -266,6 +320,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadProcesses(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadScreens(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadPortals(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadMappings(ld, a.Name, a.Dir, a.Prefix+"/")
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -313,6 +368,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 	r.resolveInstalled()
 	r.resolvePrints()
 	r.resolveProcesses()
+	r.resolveMappings()
 	return r
 }
 
@@ -454,6 +510,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadPrints(ld, "", dir, "")
 	r.loadProcesses(ld, "", dir, "")
 	loadLetterheads(dir, ld, s, r)
+	r.loadMappings(ld, "", dir, "")
 	return s
 }
 
@@ -535,7 +592,7 @@ func (r *Registry) resolveInstalled() {
 	var visit func(string, int)
 	visit = func(name string, depth int) {
 		a := r.App[name]
-		if a == nil || r.Installed[name] || depth > 20 {
+		if a == nil || a.Detached || r.Installed[name] || depth > 20 { // a detached unit is never installed (0004 §7)
 			return
 		}
 		r.Installed[name] = true // before the dependencies, so a cycle ends

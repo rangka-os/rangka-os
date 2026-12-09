@@ -836,6 +836,20 @@ def test_sign_in_providers(page, ctx):
     expect_signed_in(page, ctx)
 
 
+def test_sign_in_saml(page, ctx):
+    """An organisation with SAML sign-in shows its button (contract 0096 §7); an href that is not this kernel's
+    /auth/saml/<org>/login is dropped."""
+    body = {"password": True, "upstream": [], "saml": [{"org": "kopi-senja", "label": "SSO Kopi Senja", "href": "/auth/saml/kopi-senja/login"},
+                                                      {"org": "evil", "label": "Evil", "href": "https://evil.example/login"}]}
+    page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, body))
+    page.goto(ctx.base + "/app/")
+    btn = page.get_by_role("link", name="Masuk dengan SSO Kopi Senja", exact=True)
+    btn.wait_for(timeout=15000)
+    assert (btn.get_attribute("href") or "") == "/auth/saml/kopi-senja/login?to=%2Fapp%2F", btn.get_attribute("href")
+    assert not page.get_by_role("link", name="Masuk dengan Evil").count(), "a foreign href is not shown"
+    assert page.get_by_label("Kata sandi").is_visible(), "the password form stays for owners and other members"
+
+
 def test_sign_in_password_disabled(page, ctx):
     page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, {"password": False, "upstream": [{"id": "kantor", "label": "Kantor"}]}))
     page.goto(ctx.base + "/app/")
@@ -1212,7 +1226,7 @@ def test_layout_nav_top(page, ctx):
     page.unroute(re.compile(r".*/api/v1/meta$"))
     page.route(re.compile(r".*/api/v1/meta$"), meta("side-only"))
     # leaving the page cuts the first screen's reads still in flight (net::ERR_ABORTED): the next load asks again
-    ctx.allowed_failed.append(re.compile(r"/api/v1/(onboarding|approvals|notices|r/)"))
+    ctx.allowed_failed.append(re.compile(r"/api/v1/(onboarding|approvals|notices|r/|views/)"))
     page.goto("about:blank")  # a fresh load, so the app asks for /meta again (a hash change would not)
     page.goto(ctx.base + "/app/")
     page.locator(".ap-shell").wait_for(timeout=10000)
@@ -1586,6 +1600,88 @@ def test_list_prefs_persist(page, ctx):
     wait_rows(page)
 
 
+def view_picker(page):
+    """The "Tampilan" picker of the list bar (views.js, contract 0102)."""
+    return page.locator(".ap-view-picker .ap-toolmenu > .rk-btn")
+
+
+def pick_menu(page, label):
+    view_picker(page).click()
+    page.locator(".ap-view-picker .ap-toolmenu-pop").get_by_text(label, exact=True).click()
+
+
+def test_saved_views(page, ctx):
+    """Contract 0102 at the person's width (CI 1280, and --width 400 for phones): the owner saves the Lunas filter as a
+    view shared with everybody, changes it to the report and saves the change, reopens the list on it; a sales rep
+    finds it under Tampilan tim, applies it and may not change or delete it; the view list names nobody's hidden
+    fields. The owner deletes it at the end."""
+    h = Http(ctx.base).login(*ctx.owner)
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/sales_invoice")
+    wait_rows(page)
+    picker = view_picker(page)
+    picker.wait_for(timeout=10000)
+    assert picker.inner_text().strip() == "Tampilan: Semua data", picker.inner_text()
+    box = picker.bounding_box()
+    assert box and box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width, f"the picker fits the screen: {box}"
+    page.locator(".rk-filterbar").get_by_role("button", name="Status").click()
+    page.locator(".rk-fopt", has_text="Lunas").click()
+    page.keyboard.press("Escape")
+    wait_rows(page)
+    pick_menu(page, "Simpan tampilan\u2026")
+    dlg = page.locator(".ap-view-dialog")
+    dlg.get_by_label("Nama tampilan").fill("Lunas semua")
+    dlg.get_by_text("Semua anggota", exact=True).click()
+    shot(page, ctx, "saved-view-dialog")
+    dlg.get_by_role("button", name="Simpan", exact=True).click()
+    dlg.wait_for(state="detached", timeout=5000)
+    page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=5000)
+    _, vs = h.call("GET", "/api/v1/views/sales_invoice")
+    v = next(x for x in vs["data"] if x["name"] == "Lunas semua")
+    assert v["shared_with"] == ["*"] and v["filter_rows"] == [{"field": "status", "op": "in", "value": ["paid"]}] and v["view_type"] == "list", v
+    try:
+        # a change marks the picker; Simpan perubahan stores it
+        switch_view(page, "Laporan")
+        page.wait_for_function("() => /\\(diubah\\)$/.test((document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText || '')", timeout=5000)
+        pick_menu(page, "Simpan perubahan")
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=5000)
+        _, got = h.call("GET", "/api/v1/views/sales_invoice/" + v["id"])
+        assert got["view_type"] == "report", got
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(500)  # the list and its totals settle before the reload
+        # the list opens on the picked view again ("terakhir dipakai")
+        n = len(reqs)
+        page.reload()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Lunas semua'", timeout=10000)
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+        assert any("/r/sales_invoice" in u and "filter=status in ['paid']" in u for m, u in reqs[n:]), f"the reopened view sends its filter, saw {reqs[n:]}"
+        pick_menu(page, "Semua data")
+        page.wait_for_function("() => (document.querySelector('.ap-view-picker .ap-toolmenu > .rk-btn') || {}).innerText === 'Tampilan: Semua data'", timeout=5000)
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+
+        # a sales rep sees it under Tampilan tim, applies it, and cannot change it
+        page.context.clear_cookies()
+        open_route(page, ctx, "#/r/sales_invoice", who=SALES)
+        view_picker(page).wait_for(timeout=10000)
+        view_picker(page).click()
+        pop = page.locator(".ap-view-picker .ap-toolmenu-pop")
+        pop.get_by_text("Tampilan tim", exact=True).wait_for(timeout=5000)
+        assert pop.get_by_text("Hapus tampilan", exact=True).count() == 0
+        pop.get_by_text("Lunas semua", exact=True).click()
+        page.locator(".rk-report-total").wait_for(timeout=10000)
+        shot(page, ctx, "saved-view-sales")
+        chips = page.locator(".rk-report .rk-chip, .rk-table tbody .rk-chip, .ap-lc-item .rk-chip").all_inner_texts()
+        assert chips and {c.lower() for c in chips} == {"lunas"}, f"the shared view shows Lunas rows to the rep, got {sorted(set(chips))}"
+        view_picker(page).click()
+        assert pop.get_by_text("Simpan perubahan", exact=True).count() == 0 and pop.get_by_text("Hapus tampilan", exact=True).count() == 0, "a rep cannot change a team view"
+        page.keyboard.press("Escape")
+    finally:
+        h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])
+
+
 def test_forbidden_list(page, ctx):
     ctx.allow_http(403, r"/api/v1/r/deal")
     page.route(re.compile(r".*/api/v1/r/deal(\?.*)?$"), lambda route: _json(route, 403, {"error": {"code": "permission_denied", "message": "Peran kamu tidak boleh membaca peluang"}}))
@@ -1697,7 +1793,7 @@ def test_team_invite_link(page, ctx):
         p2.get_by_role("heading", name="Buat kata sandi").wait_for(timeout=10000)
         p2.get_by_label("Kata sandi baru").fill("pendek")
         p2.get_by_role("button", name="Simpan dan masuk").click()
-        p2.get_by_text("Kata sandi minimal 8 karakter.").wait_for(timeout=5000)
+        p2.get_by_text("Kata sandi minimal 12 karakter.").wait_for(timeout=5000)
         if ctx.args.shots:
             p2.screenshot(path=os.path.join(ctx.args.shots, f"team-signin-link-{ctx.args.width}.png"))
         p2.get_by_label("Kata sandi baru").fill("rahasia-tim-123")
@@ -1961,6 +2057,86 @@ def test_cancel_amend(page, ctx):
     link.wait_for(timeout=5000)
     assert link.get_attribute("href") == "#/r/sales_invoice/" + number, "amended_from links back"
     wait_form(page)
+
+
+def test_trash_delete_and_restore(page, ctx):
+    """Contract 0104: Hapus on the form moves a draft to Sampah with its rows; Sampah lists it and Pulihkan brings it back
+    under its own name."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    name = rec["name"]
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name))
+    wait_form(page)
+    more_item(page, "Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    assert "Sampah" in dlg.inner_text(), f"the prompt says where the record goes: {dlg.inner_text()}"
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
+    assert h.call("GET", "/api/v1/r/sales_invoice/" + name)[0] == 404, "deleted on the server"
+    assert page.locator('[data-nav="sampah"]').count() > 0, "the sidebar has Sampah"  # in the drawer on a phone
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    row = main_area(page).locator(".ap-trash-list li", has_text=name)
+    row.wait_for(timeout=10000)
+    assert "Terhapus permanen dalam" in row.inner_text(), f"days left on the row: {row.inner_text()}"
+    row.get_by_role("button", name="Buka").click()
+    main_area(page).locator(".ap-trash-sec h2", has_text="1 baris").wait_for(timeout=10000)
+    page.get_by_role("button", name="Pulihkan").click()
+    page.wait_for_function("(n) => location.hash === '#/r/sales_invoice/' + encodeURIComponent(n)", arg=name, timeout=10000)
+    wait_form(page)
+    st, back = h.call("GET", "/api/v1/r/sales_invoice/" + name)
+    assert st == 200 and back["docstatus"] == 0 and len(back["items"]) == 1, f"restored on the server: {st} {back}"
+    st, l = h.call("GET", "/api/v1/trash?model=sales_invoice&q=" + urllib.parse.quote(name))
+    assert st == 200 and not [x for x in l["data"] if x["name"] == name], f"left Sampah: {l}"
+    # the owner empties Sampah: the entry is gone for good
+    assert h.call("DELETE", "/api/v1/r/sales_invoice/" + name)[0] == 204, "deleted again"
+    page.evaluate("() => { location.hash = '#/sampah'; }")
+    main_area(page).locator(".ap-trash-list li", has_text=name).wait_for(timeout=10000)
+    page.get_by_role("button", name="Kosongkan Sampah").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus permanen").click()
+    main_area(page).get_by_text("Sampah kosong").wait_for(timeout=10000)
+    st, l = h.call("GET", "/api/v1/trash")
+    assert st == 200 and l["data"] == [], f"Sampah emptied: {l}"
+
+
+def test_delete_blocked_by_links(page, ctx):
+    """Contract 0106 §9: a customer with invoices shows them under Terkait; Hapus is refused, and the dialog lists what
+    blocks it with a link to the invoices that link the customer, which opens the list filtered to them."""
+    ctx.allow_http(409, r"/api/v1/r/customer/CUST-0012$")
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0012", "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"draft: {st} {rec}"
+    st, links = h.call("GET", "/api/v1/r/customer/CUST-0012/links")
+    inv = [g for g in (links or {}).get("data", []) if g["model"] == "sales_invoice" and g["field"] == "customer"]
+    assert st == 200 and inv and inv[0]["count"] >= 1, f"links: {st} {links}"
+    open_route(page, ctx, "#/r/customer/CUST-0012")
+    wait_form(page, "Simpan")
+    panel = main_area(page).locator(".ap-links")
+    panel.wait_for(timeout=10000)
+    assert "Faktur penjualan" in panel.inner_text(), f"Terkait lists the invoices: {panel.inner_text()}"
+    more_item(page, "Hapus").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Ya, hapus").click()
+    dlg = page.get_by_role("dialog", name="Belum bisa dihapus")
+    dlg.wait_for(timeout=10000)
+    line = dlg.locator(".ap-blocked a", has_text="Faktur penjualan · Pelanggan")
+    line.wait_for(timeout=5000)
+    assert h.call("GET", "/api/v1/r/customer/CUST-0012")[0] == 200, "the customer is still there"
+    line.click()
+    page.wait_for_function("() => location.hash.startsWith('#/r/sales_invoice?filter=')", timeout=10000)
+    note = main_area(page).locator(".ap-routefilter")
+    note.wait_for(timeout=10000)
+    assert "CUST-0012" in note.inner_text(), f"the list says why it is filtered: {note.inner_text()}"
+    st, want = h.call("GET", "/api/v1/r/sales_invoice?limit=1&filter=" + urllib.parse.quote("customer == 'CUST-0012'"))
+    assert st == 200 and want["total"] >= 1, f"filtered list: {st} {want}"
+    count = main_area(page).locator(".ap-headcount")
+    count.wait_for(timeout=10000)
+    page.wait_for_function("(n) => (document.querySelector('.ap-main .ap-headcount') || {}).textContent === n.toLocaleString('id-ID') + ' data'",
+                           arg=want["total"], timeout=10000)
+    note.get_by_role("button", name="Hapus saringan").click()
+    page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
 
 
 def test_server_errors_win(page, ctx):
@@ -2636,6 +2812,62 @@ def test_reject_needs_reason(page, ctx):
     assert rec["docstatus"] == 0, "still a draft"
 
 
+def test_timeline_live_approval(page, ctx):
+    """Contract 0105 at the person's width: the sales rep watches a held invoice's Linimasa tab; the manager approves it
+    in another browser session; without a reload the rep's tab follows the draft to its number and shows the decision,
+    the submit and the request, newest first. The page never scrolls sideways."""
+    if approvals_mocked(page, ctx):
+        return  # the live update needs the kernel's event stream
+    sales = Http(ctx.base).login(*SALES)
+    st, draft = sales.call("POST", "/api/v1/r/sales_invoice", {"customer": "CUST-0031", "outlet": "OUT-01", "items": [{"item": "BRG-0210", "qty": 1}]})
+    assert st == 201, f"create draft as sales: {st} {draft}"
+    name = draft["name"]
+    st, held = sales.call("POST", "/api/v1/r/sales_invoice/" + urllib.parse.quote(name) + "/submit", {"force": True})
+    assert st == 202, f"held submit: {st} {held}"
+    # the draft name is gone once the submit numbers it: a reload in flight then may answer 404
+    ctx.allow_http(404, r"/api/v1/r/sales_invoice/" + re.escape(urllib.parse.quote(name)) + r"(/[a-z]+)?(\?.*)?$")
+
+    open_route(page, ctx, "#/r/sales_invoice/" + urllib.parse.quote(name), who=SALES)
+    wait_form(page)
+    page.get_by_role("tab", name="Linimasa").click()
+    tl = main_area(page).locator(".ap-tl")
+    req = tl.locator(".ap-tl-item[data-kind=approval]", has_text="meminta persetujuan")
+    req.wait_for(timeout=10000)
+    assert "Persetujuan manajer" in req.inner_text(), req.inner_text()
+    assert tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui").count() == 0
+    shot(page, ctx, "timeline-held")
+    page.evaluate("() => { window.__tlSame = 1; }")  # gone if the page reloads
+
+    # the manager, in another browser session, approves from the inbox
+    other = page.context.browser.new_context(viewport=page.viewport_size, locale="id-ID")
+    try:
+        p2 = other.new_page()
+        # the tours count as seen: a first visit's tour would cover the inbox
+        p2.route("**/api/v1/onboarding/tours", lambda r: _json(r, 200, TOURS_SEEN) if r.request.method == "GET" else r.continue_())
+        p2.goto(ctx.base + "/app/")
+        sign_in_as(p2, ctx, MANAGER, "#/approvals")
+        wait_inbox(p2)
+        decide_scope(p2, name).get_by_role("button", name="Setujui").click()
+        inbox_row(p2, name).wait_for(state="detached", timeout=10000)
+    finally:
+        other.close()
+
+    # live in the rep's session: the tab follows the number and the decision arrives, no reload
+    page.wait_for_function("() => /^#\\/r\\/sales_invoice\\/INV-\\d{4}-\\d{5}$/.test(location.hash)", timeout=15000)
+    done = tl.locator(".ap-tl-item[data-kind=approval]", has_text="menyetujui")
+    done.wait_for(timeout=15000)
+    assert MANAGER[0] in done.inner_text() and "Persetujuan manajer" in done.inner_text(), done.inner_text()
+    assert page.evaluate("() => window.__tlSame === 1"), "the entry came without a page reload"
+    tl.locator(".ap-tl-item[data-kind=status]", has_text="mengajukan dokumen ini").wait_for(timeout=10000)
+    kinds = tl.locator(".ap-tl-item").evaluate_all("els => els.map(e => e.dataset.id)")
+    number = page.evaluate("location.hash").rsplit("/", 1)[-1]
+    _, body = sales.call("GET", "/api/v1/r/sales_invoice/" + number + "/timeline")
+    assert kinds[:3] == [x["id"] for x in body["data"]][:3], f"the tab shows the kernel's order: {kinds} vs {body['data']}"
+    assert any(x["kind"] == "notice" and x["notice"]["kind"] == "kernel.approval.decided" for x in body["data"]), "the rep's own decided notice is there"
+    shot(page, ctx, "timeline-live")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+
+
 def test_cancel_needs_approval(page, ctx):
     """A held cancel (202 {approval, record}) keeps the submitted invoice as it is and shows the waiting banner."""
     approvals_mocked(page, ctx)
@@ -3153,6 +3385,90 @@ def test_attachment_serving(page, ctx):
 
 
 # ---------------------------------------------------------------------------------------------- imports (Task 10)
+def test_record_comments(page, ctx):
+    """Contract 0103 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 (USR-003, the manager's
+    deal; the sales rep may not read it) the owner mentions the manager through the @ picker, which leaves out the rep;
+    the picker asks the kernel for each query; the body is drawn as markup, never as HTML; a hand-typed mention of the
+    rep is refused under the composer; the
+    owner edits and deletes a comment; the manager gets the notice. Nothing scrolls sideways."""
+    h = owner_http(ctx)
+    _, mem = h.call("GET", f"/api/v1/orgs/{ORG}/members")
+    rep_id = next(m["id"] for m in mem["data"] if m["email"] == SALES[0])
+    ctx.allow_http(422, r"/api/v1/r/deal/DEAL-00011/comments$")
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/deal/DEAL-00011")
+    wait_form(page, "Simpan")
+    sec = panel_section(page, "Komentar")
+    sec.locator(".ap-cm").wait_for(timeout=10000)
+    sec.get_by_text("Belum ada komentar", exact=False).wait_for(timeout=10000)
+    box = sec.get_by_label("Tulis komentar")
+    box.scroll_into_view_if_needed()
+    # the @ picker: members who may read the deal only
+    box.click()
+    box.type("Tolong @Man")
+    picker = sec.locator(".ap-cm-picker")
+    picker.get_by_text("Manajer Contoh", exact=True).wait_for(timeout=10000)
+    assert any("/comments/mentionable?q=Man" in u for m, u in reqs), f"the picker searched in the kernel, saw {reqs}"
+    assert picker.get_by_text("Sales Contoh").count() == 0, "the rep cannot read the deal, so the picker leaves them out"
+    pb = picker.bounding_box()
+    assert pb and pb["x"] >= 0 and pb["x"] + pb["width"] <= ctx.args.width + 1, f"the picker fits the screen: {pb}"
+    shot(page, ctx, "comments-picker")
+    page.keyboard.press("Enter")
+    assert box.input_value() == "Tolong @Manajer Contoh ", box.input_value()
+    box.type("cek **stok** besok")
+    sec.get_by_role("button", name="Kirim").click()
+    item = sec.locator(".ap-cm-item").first
+    item.locator(".ap-cm-mention", has_text="@Manajer Contoh").wait_for(timeout=10000)
+    assert item.locator(".ap-cm-body strong").inner_text() == "stok"
+    assert box.input_value() == "", "the box empties after a send"
+    _, page_ = h.call("GET", "/api/v1/r/deal/DEAL-00011/comments")
+    assert re.match(r"^Tolong @\[Manajer Contoh\]\(user:\d+\) cek \*\*stok\*\* besok$", page_["data"][0]["body"]), page_["data"][0]
+    # markup only: HTML and unsafe links stay text
+    box.fill("<img src=x onerror=\"window.__xss=1\"> [klik](javascript:window.__xss=1) [aman](https://contoh.id)")
+    sec.get_by_role("button", name="Kirim").click()
+    xss = sec.locator(".ap-cm-item", has_text="<img src=x")
+    xss.wait_for(timeout=10000)
+    assert xss.locator("img").count() == 0 and xss.locator("a", has_text="klik").count() == 0, "no element from the text"
+    safe = xss.locator("a", has_text="aman")
+    assert safe.get_attribute("href") == "https://contoh.id" and safe.get_attribute("rel") == "noopener noreferrer" and safe.get_attribute("target") == "_blank"
+    assert page.evaluate("() => window.__xss === undefined"), "nothing ran"
+    # a hand-typed mention of someone who may not read the deal is refused without naming them; the text stays
+    typed = f"@[Sales Contoh](user:{rep_id}) lihat"
+    box.fill(typed)
+    sec.get_by_role("button", name="Kirim").click()
+    err = sec.locator(".ap-cm-err", has_text="tidak bisa membuka DEAL-00011")
+    err.wait_for(timeout=10000)
+    assert "Sales Contoh" not in err.inner_text(), "the refusal names nobody"
+    assert box.input_value() == typed
+    box.fill("")
+    # edit and delete the owner's own comment
+    xss.get_by_role("button", name="Ubah").click()
+    ed = sec.get_by_label("Ubah komentar")
+    ed.fill("sudah diganti")
+    sec.get_by_role("button", name="Simpan", exact=True).click()
+    changed = sec.locator(".ap-cm-item", has_text="sudah diganti")
+    changed.get_by_text("(diubah)").wait_for(timeout=10000)
+    changed.get_by_role("button", name="Hapus").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_role("button", name="Ya, hapus").click()
+    sec.get_by_text("Komentar ini dihapus").wait_for(timeout=10000)
+    shot(page, ctx, "comments")
+    # every button on the phone is a finger wide, and the page never scrolls sideways
+    if ctx.args.width < 600:
+        for b in sec.locator(".ap-cm-foot .rk-btn, .ap-cm-acts .rk-btn").all():
+            bb = b.bounding_box()
+            assert bb and bb["height"] >= 40, f"button height {bb}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+    # the manager heard about it; the rep did not
+    _, inbox = Http(ctx.base).login(*MANAGER).call("GET", "/api/v1/notices")
+    n = next(x for x in inbox["data"] if x["kind"] == "kernel.comment.mentioned")
+    assert n["title"] == "Dede Kurniawan menyebutmu di DEAL-00011" or n["title"].endswith("menyebutmu di DEAL-00011"), n
+    assert n["text"] == "Tolong @Manajer Contoh cek stok besok", n
+    _, rep_inbox = Http(ctx.base).login(*SALES).call("GET", "/api/v1/notices")
+    assert not [x for x in rep_inbox["data"] if x["kind"] == "kernel.comment.mentioned"], rep_inbox
+
+
 def write_csv(ctx, tmp, filename, rows):
     text = csv_text(rows)
     register_csv(ctx, filename, text)
@@ -3401,6 +3717,93 @@ def test_import_file_too_large(page, ctx):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_workflow_purchase_request(page, ctx):
+    """Contract 0107 end to end: ajukan, tolak with a reason, ajukan again, a held setujui decided by the owner, and a
+    payment that moves the record to Dibayar through the lunas flow; then the list's Tahap filter."""
+    h = Http(ctx.base).login(*ctx.owner)
+    state = lambda: page.locator(".rk-pagehead .rk-chip", has_text=re.compile("^(Draft|Diperiksa|Disetujui|Dibayar|Batal)$"))
+    open_route(page, ctx, "#/r/pengajuan_beli/new", who=SALES)
+    wait_form(page)
+    by_label(page, "Perihal").fill("Kursi kantor")
+    by_label(page, "Total").fill("12500000")
+    assert page.get_by_role("button", name="Ajukan", exact=True).count() == 0, "a new record has no transitions yet"
+    page.get_by_role("button", name="Simpan draf", exact=True).click()
+    page.wait_for_function("() => /^#\\/r\\/pengajuan_beli\\/(?!new$)[^/]+$/.test(location.hash)", timeout=10000)
+    draft = urllib.parse.unquote(page.evaluate("location.hash").rsplit("/", 1)[-1])
+    page.get_by_role("button", name="Ajukan", exact=True).click()
+    state().filter(has_text="Diperiksa").wait_for(timeout=10000)
+    st, rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    assert rec.get("state") == "diperiksa", (st, rec)
+    assert page.get_by_role("button", name="Ajukan", exact=True).count() == 0, "no Ajukan once it is with the checker"
+
+    # the checker refuses it; the dialog wants a reason
+    sign_out(page)
+    sign_in_as(page, ctx, MANAGER, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    page.get_by_role("button", name="Tolak", exact=True).wait_for(timeout=10000)
+    page.get_by_role("button", name="Tolak", exact=True).click()
+    dlg = page.get_by_role("dialog")
+    dlg.get_by_role("button", name="Tolak", exact=True).click()
+    assert dlg.count() == 1, "no reason: the dialog stays open"
+    by_label(dlg, "Alasan tolak").fill("Harga terlalu tinggi")
+    dlg.get_by_role("button", name="Tolak", exact=True).click()
+    state().filter(has_text="Draft").wait_for(timeout=10000)
+    rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))[1]
+    assert rec["state"] == "draft" and rec["alasan_tolak"] == "Harga terlalu tinggi", rec
+    main_area(page).get_by_text("Harga terlalu tinggi").first.wait_for(timeout=5000)  # the manager only reads a draft: the reason shows as text
+    shot(page, ctx, "workflow-rejected")
+
+    # the staff member sends it again
+    sign_out(page)
+    sign_in_as(page, ctx, SALES, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    page.get_by_role("button", name="Ajukan", exact=True).click()
+    state().filter(has_text="Diperiksa").wait_for(timeout=10000)
+
+    # a total above 10 M: Setujui waits for the director
+    sign_out(page)
+    sign_in_as(page, ctx, MANAGER, "#/r/pengajuan_beli/" + urllib.parse.quote(draft))
+    more_item(page, "Setujui").click()  # the second transition from Diperiksa sits in the ⋯ menu
+    main_area(page).locator(".rk-pagehead .rk-chip", has_text="Menunggu persetujuan").wait_for(timeout=10000)
+    rec = h.call("GET", "/api/v1/r/pengajuan_beli/" + urllib.parse.quote(draft))[1]
+    assert rec["state"] == "diperiksa" and rec["docstatus"] == 0, f"held: not moved, {rec['state']} {rec['docstatus']}"
+    shot(page, ctx, "workflow-held")
+
+    # the owner decides it: Disetujui, renamed and submitted
+    sign_out(page)
+    sign_in_as(page, ctx, ctx.owner)
+    open_inbox(page)
+    wait_inbox(page)
+    where = decide_scope(page, draft)
+    assert where.get_by_text("Persetujuan direktur").count() >= 1, "the policy label shows"
+    where.get_by_role("button", name="Setujui", exact=True).click()
+    inbox_row(page, draft).wait_for(state="detached", timeout=10000)
+    st, items = h.call("GET", "/api/v1/r/pengajuan_beli?filter=" + urllib.parse.quote("state == 'disetujui'"))
+    assert st == 200 and len(items["data"]) == 1, items
+    number = items["data"][0]["name"]
+    assert re.match(r"^PBL-\d{4}-\d{4}$", number) and items["data"][0]["docstatus"] == 1, f"renamed and submitted: {items['data'][0]}"
+    page.evaluate("(h) => { location.hash = h; }", "#/r/pengajuan_beli/" + number)
+    state().filter(has_text="Disetujui").wait_for(timeout=10000)
+
+    # a submitted payment settles it
+    st, pay = h.call("POST", "/api/v1/r/bukti_bayar", {"against": number})
+    assert st == 201, f"{st} {pay}"
+    st, res = h.call("POST", f"/api/v1/r/bukti_bayar/{pay['name']}/submit", {})
+    assert st == 200, f"{st} {res}"
+    page.reload()
+    state().filter(has_text="Dibayar").wait_for(timeout=10000)
+    assert h.call("GET", "/api/v1/r/pengajuan_beli/" + number)[1]["state"] == "dibayar"
+    shot(page, ctx, "workflow-paid")
+
+    # the list's Tahap chip filters to Dibayar
+    page.evaluate("(h) => { location.hash = h; }", "#/r/pengajuan_beli")
+    wait_rows(page)
+    page.locator(".rk-filterbar").get_by_role("button", name="Tahap").click()
+    page.locator(".rk-fopt", has_text="Dibayar").click()
+    page.wait_for_timeout(500)
+    wait_rows(page)
+    texts = table_rows(page).all_inner_texts()
+    assert len(texts) == 1 and number in texts[0], texts
+
+
 # ---------------------------------------------------------------------------------------------- runner
 CTX = None
 PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|r/[^/]+/[^/]+/attachments)(\?|$)")
@@ -3465,6 +3868,83 @@ def enable_approval_policy(site):
     with open(os.path.join(site, "custom", "lead.rk"), "w") as f:
         f.write(LEAD_APPROVAL_OVERLAY)
     return True
+
+
+PENGAJUAN_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pengajuan_beli
+label: {id: Pengajuan beli}
+icon: invoice
+is_submittable: true
+naming: PBL-{YYYY}-{####}
+title_field: perihal
+fields:
+  - {name: perihal, type: data, label: {id: Perihal}, required: true, in_list: true}
+  - {name: total, type: currency, label: {id: Total}, in_list: true}
+  - {name: catatan_periksa, type: text, label: {id: Catatan periksa}}
+  - {name: tgl_rencana_bayar, type: date, label: {id: Tanggal rencana bayar}}
+  - {name: alasan_tolak, type: text, label: {id: Alasan tolak}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    default: "'draft'"
+    options:
+      - {value: draft, label: {id: Draft}}
+      - {value: diperiksa, label: {id: Diperiksa}}
+      - {value: disetujui, label: {id: Disetujui}}
+      - {value: dibayar, label: {id: Dibayar}}
+      - {value: batal, label: {id: Batal}}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true}
+  - {role: sales_manager, read: true, create: true, write: true, submit: true, cancel: true}
+workflow:
+  field: state
+  initial: draft
+  states:
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, sales_rep]}
+    - {name: diperiksa, label: Diperiksa, docstatus: 0, editable_by: [sales_manager], editable: [catatan_periksa]}
+    - {name: disetujui, label: Disetujui, docstatus: 1, editable: [tgl_rencana_bayar]}
+    - {name: dibayar, label: Dibayar, docstatus: 1}
+    - {name: batal, label: Batal, docstatus: 2}
+  transitions:
+    - {name: ajukan, label: Ajukan, from: [draft], to: diperiksa, roles: [creator, sales_rep]}
+    - {name: tolak, label: Tolak, from: [diperiksa], to: draft, roles: [sales_manager], fields: [alasan_tolak], require: [alasan_tolak]}
+    - name: setujui
+      label: Setujui
+      from: [diperiksa]
+      to: disetujui
+      roles: [sales_manager]
+      if: "total > 0"
+      approve: {when: "total > 10000000", approvers: [owner], label: Persetujuan direktur}
+    - {name: lunas, label: Lunas, from: [disetujui], to: dibayar, auto: true}
+    - {name: batalkan, label: Batalkan, from: [disetujui], to: batal, roles: [sales_manager]}
+"""
+
+BUKTI_BAYAR_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: bukti_bayar
+label: {id: Bukti bayar}
+is_submittable: true
+fields:
+  - {name: against, type: data, label: {id: Untuk pengajuan}}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true, submit: true}
+"""
+
+LUNAS_FLOW_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: lunas
+label: {id: Pengajuan beli lunas}
+on: bukti_bayar.submitted
+steps:
+  - transition: {model: pengajuan_beli, name: event.record.against, to: dibayar}
+"""
+
+
+def enable_workflow(apps):
+    """Contract 0107: a four-state purchase request (pengajuan_beli) next to the crm models, a bukti_bayar that settles
+    it through the `lunas` flow, and nothing else: no other scenario touches either model."""
+    crm = os.path.join(apps, "crm")
+    for rel, text in (("models/pengajuan_beli.rk", PENGAJUAN_RK), ("models/bukti_bayar.rk", BUKTI_BAYAR_RK), ("flows/lunas.rk", LUNAS_FLOW_RK)):
+        with open(os.path.join(crm, rel), "w") as f:
+            f.write(text)
 
 
 def enable_item_active(apps):
@@ -5141,6 +5621,69 @@ def test_approvals_system_tab(page, ctx):
     shot(page, ctx, "approvals-system-empty")
 
 
+def totp(secret, at=None):
+    """RFC 6238 SHA-1, 6 digits, 30-second steps: the code an authenticator app shows for a base32 secret."""
+    import base64, hmac
+    key = base64.b32decode(secret.replace(" ", "").upper() + "=" * (-len(secret.replace(" ", "")) % 8))
+    step = int((time.time() if at is None else at) // 30)
+    mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    off = mac[-1] & 0x0F
+    return "%06d" % ((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def test_two_factor_enrol_and_sign_in(page, ctx):
+    """Contract 0100 end to end in the browser: the owner turns two-factor on in Pengaturan → Keamanan (password, the
+    kernel's QR and secret, the first code, the 10 recovery codes), signs out, and signs in again with a code. The
+    enrolment is removed afterwards so other scenarios keep signing in with a password alone."""
+    ctx.allow_http(422, r"/auth/two-factor/confirm$")  # the wrong first code, on purpose
+    try:
+        page.goto(ctx.base + "/app/#/pengaturan/keamanan")
+        sign_in(page)
+        page.get_by_role("heading", name="Verifikasi dua langkah").wait_for(timeout=15000)
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-password-{ctx.args.width}.png"), full_page=True)
+        page.locator("#ap-sec-enrol-pw").fill(ctx.password)
+        page.get_by_role("button", name="Lanjut", exact=True).click()
+        page.locator("img.ap-enrol-qr").wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-qr-{ctx.args.width}.png"), full_page=True)
+        secret = page.locator("code[data-secret]").get_attribute("data-secret")
+        assert secret and len(secret) == 32, f"secret {secret!r}"
+        page.get_by_label("Kode verifikasi").fill("000000")
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        page.get_by_text("Kode salah atau sudah dipakai").wait_for(timeout=10000)
+        confirmed_at = time.time()
+        page.get_by_label("Kode verifikasi").fill(totp(secret, confirmed_at))
+        page.get_by_role("button", name="Aktifkan", exact=True).click()
+        codes = page.locator(".ap-recovery-codes li")
+        codes.first.wait_for(timeout=10000)
+        assert codes.count() == 10, f"{codes.count()} recovery codes"
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-codes-{ctx.args.width}.png"), full_page=True)
+        page.get_by_label("Saya sudah menyimpan kode ini").check()
+        page.get_by_role("button", name="Selesai", exact=True).click()
+        page.locator(".ap-security-title", has_text=re.compile(r"^Aktif$")).wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"keamanan-aktif-{ctx.args.width}.png"), full_page=True)
+        account_menu(page).get_by_role("menuitem", name="Keluar").click()
+        page.get_by_role("button", name="Masuk", exact=True).wait_for(timeout=10000)
+        sign_in(page)
+        page.get_by_label("Kode verifikasi").wait_for(timeout=10000)
+        assert me_status(page) == 401, "a pending sign-in is no session"
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"masuk-kode-{ctx.args.width}.png"))
+        wait = 30 - (time.time() % 30) + 1  # the confirming code's step is used: the next one
+        if int(time.time() // 30) == int(confirmed_at // 30):
+            time.sleep(wait)
+        page.get_by_label("Kode verifikasi").fill(totp(secret))
+        page.get_by_role("button", name="Lanjut", exact=True).click()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        assert me_status(page) == 200, "signed in after the second step"
+    finally:
+        psql(ctx, "delete from rk_two_factor where user_id = (select id from rk_users where email = '" + ctx.owner[0] + "')")
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()
@@ -5207,6 +5750,7 @@ def main():
         use_side_only(SITE)
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
+        enable_workflow(APPS)
         enable_queue_dashboard(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)

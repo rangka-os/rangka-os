@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: emit_rusak
+on: deal.updated
+steps:
+  - emit: Bukan-Nama
+    values: {deal: "string(event.name"}
+  - emit: oke
+    values: {deal: "string(event.name"}

@@ -22,9 +22,10 @@ const (
 
 // Edge kinds.
 const (
-	EdgeFlow      = "flow"      // inside a flow or automation, and from a guard condition to what it guards
-	EdgeLifecycle = "lifecycle" // between consecutive status steps of a model
-	EdgeHandoff   = "handoff"   // from the last step (else node) of a stage to the first node of the next
+	EdgeFlow       = "flow"       // inside a flow or automation, and from a guard condition to what it guards
+	EdgeLifecycle  = "lifecycle"  // between consecutive status steps of a model
+	EdgeHandoff    = "handoff"    // from the last step (else node) of a stage to the first node of the next
+	EdgeTransition = "transition" // between two workflow states (contract 0107); one edge per from state of a transition
 )
 
 // Kinds lists the node kinds in the order a group shows them; every group's counts carry all of them.
@@ -74,6 +75,11 @@ type Edge struct {
 	To    string     `json:"to"`
 	Kind  string     `json:"kind"`
 	Label meta.Label `json:"label,omitempty"`
+	// ID, Source and Editable are set on transition edges only: a transition with several from states draws one
+	// edge each, all with the transition's id, so an edit of one key reaches the single transition in the file.
+	ID       string         `json:"id,omitempty"`
+	Source   *Source        `json:"source,omitempty"`
+	Editable map[string]any `json:"editable,omitempty"`
 }
 
 // Graph is the canvas of one process (contract 0014 §4). Layout is filled by the caller from the site's
@@ -429,6 +435,9 @@ func (b *builder) lifecycle(m *meta.Model, srcs []src) {
 			prev = id
 		}
 	}
+	if m.Workflow != nil && b.workflow(m, srcs, link) {
+		return
+	}
 	if name := lifecycleField(m); name != "" {
 		for _, s := range srcs {
 			for k, fv := range meta.AsList(s.data["fields"]) {
@@ -532,7 +541,7 @@ func stepModel(st map[string]any, vars map[string]string) string {
 	return ""
 }
 
-var stepVerbs = []string{"find", "find_all", "create", "update", "notify", "call"}
+var stepVerbs = []string{"find", "find_all", "create", "update", "notify", "call", "emit"}
 
 func stepDetail(st map[string]any) string {
 	for _, v := range stepVerbs {
@@ -690,4 +699,59 @@ func text(v any) string {
 		return x
 	}
 	return fmt.Sprint(v)
+}
+
+// workflow draws a model's workflow (contract 0107): a step node per state and a transition edge per from state of
+// each transition. It reports false when no source file holds the workflow: key (a company overlay is not merged).
+// A state is terminal when its docstatus is 2 or no transition leaves it.
+func (b *builder) workflow(m *meta.Model, srcs []src, link func(id string, chain, terminal bool, field, value string)) bool {
+	var s src
+	var wm map[string]any
+	for _, c := range srcs {
+		if wm = meta.AsMap(c.data["workflow"]); wm != nil {
+			s = c
+			break
+		}
+	}
+	if wm == nil {
+		return false
+	}
+	leaves := map[string]bool{}
+	for _, t := range m.Workflow.Transitions {
+		for _, f := range t.From {
+			leaves[f] = true
+		}
+	}
+	ids := map[string]string{}
+	for i, sv := range meta.AsList(wm["states"]) {
+		sm := meta.AsMap(sv)
+		if sm == nil {
+			continue
+		}
+		p := fmt.Sprintf("/workflow/states/%d", i)
+		name := meta.Str(sm, "name")
+		id := b.node(KindStep, s, p, p, labelOr(nil, nil, nonEmpty(meta.Str(sm, "label"), name)), name, nil)
+		ids[name] = id
+		link(id, false, text(sm["docstatus"]) == "2" || !leaves[name], m.Workflow.Field, name)
+		b.chain[id] = true
+	}
+	for i, tv := range meta.AsList(wm["transitions"]) {
+		tm := meta.AsMap(tv)
+		if tm == nil {
+			continue
+		}
+		p := fmt.Sprintf("/workflow/transitions/%d", i)
+		src := &Source{File: s.file, Path: p}
+		src.Line, src.Col = position(s.doc, p)
+		for _, f := range meta.AsList(tm["from"]) {
+			from, to := ids[text(f)], ids[meta.Str(tm, "to")]
+			if from == "" || to == "" {
+				continue
+			}
+			b.edges = append(b.edges, Edge{From: from, To: to, Kind: EdgeTransition,
+				Label: labelOr(nil, nil, nonEmpty(meta.Str(tm, "label"), meta.Str(tm, "name"))),
+				ID:    s.file + "#" + p, Source: src, Editable: editable(tm, "label", "roles", "if")})
+		}
+	}
+	return true
 }

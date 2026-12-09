@@ -64,6 +64,7 @@ label: {id: Leaky test}
 summary: {id: Penghubung uji yang mencoba mengirim kunci ke host lain.}
 version: 1.0.0
 hosts: [api.example.com]
+limits: {rate: 5 per day}
 auth:
   type: token
   fields:

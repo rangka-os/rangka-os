@@ -26,6 +26,8 @@ func (v *validator) configModules(path string, rng map[string]any, keys []string
 		where := "modules/" + k
 		u := v.reg.App[k]
 		switch {
+		case v.detached(k):
+			v.rep.extra("error", path, where, "unknown_module", detachedNamedMsg(k))
 		case k == SiteUnit:
 			v.rep.extra("error", path, where, "unknown_module", fmt.Sprintf(`"%s" is the company module (contract 0016): it comes with the site and cannot be named`, k))
 		case u != nil && u.IsApp():
@@ -61,9 +63,26 @@ func uninstalledMsg(model, unit string) string {
 	return fmt.Sprintf(`"%s" comes from module "%s", which this site does not install; add the module to config.modules`, model, unit)
 }
 
+func detachedMsg(model, unit string) string {
+	return fmt.Sprintf(`"%s" comes from "%s", which is detached (uninstalled, its data kept); this lies dormant and applies again when the unit is reinstalled`, model, unit)
+}
+
+// detachedNamedMsg is the message for naming a detached unit as if it were installable (contract 0004 §7).
+func detachedNamedMsg(name string) string {
+	return fmt.Sprintf(`"%s" is detached (uninstalled, data kept); reinstall it before naming it`, name)
+}
+
+// detached reports whether unit is a detached package unit (contract 0004 §7).
+func (v *validator) detached(unit string) bool {
+	a := v.reg.App[unit]
+	return a != nil && a.Detached
+}
+
 // uninstalledModels reports uses_uninstalled_model on any site (config.apps, config.modules or the plan's apps):
 // overlays, company models and flows, and site dashboards naming a model of a unit the site does not install. Layouts
-// and numbering report it where they check models, on sites that name modules.
+// and numbering report it where they check models, on sites that name modules. An overlay, layout entry or numbering
+// key on a model of a detached unit is the warning detached_model instead (contract 0004 §7); company models, flows
+// and dashboards over one stay errors.
 func (v *validator) uninstalledModels(all map[string]vis, installed map[string]bool) {
 	gone := func(x any) (string, bool) {
 		mn, ok := x.(string)
@@ -80,7 +99,9 @@ func (v *validator) uninstalledModels(all map[string]vis, installed map[string]b
 	for _, st := range sortedKeysM(v.reg.Overlays) {
 		d := v.reg.Overlays[st]
 		if mn := asMap(d.Data)["model"]; d != nil {
-			if _, g := gone(mn); g {
+			if unit, g := gone(mn); g && v.detached(unit) { // dormant, not broken (contract 0004 §7)
+				v.rep.extra("warn", d.Path, "model", "detached_model", detachedMsg(mn.(string), unit))
+			} else if g {
 				say(d.Path, "model", mn)
 			}
 		}

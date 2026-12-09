@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084: jwt_bearer whose assertion key is sent (an action, a token parameter, a claim), a reserved claim, a
+# key_id naming no field, a secret in iss, and a ttl out of range
+name: oauth_jwt_bad
+label: {id: OAuth JWT bad}
+summary: {id: Assertion JWT yang salah tulis.}
+version: 1.0.0
+hosts: [oauth2.googleapis.com, storage.googleapis.com]
+auth:
+  type: oauth2
+  grant: jwt_bearer
+  token_url: https://oauth2.googleapis.com/token
+  client_auth: none
+  token_params: {leak: '{auth.sa_key}'}
+  assertion:
+    key: sa_key
+    key_id: kid_field
+    iss: '{auth.other_secret}'
+    ttl: 7200
+    claims: {exp: '1', scope: 'x {auth.sa_key}'}
+  fields:
+    - {name: sa_key, label: {id: Service account key}, secret: true}
+    - {name: other_secret, label: {id: Other}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+actions:
+  - name: list
+    request:
+      method: GET
+      url: https://storage.googleapis.com/storage/v1/b
+      headers: {X-Key: '{auth.sa_key}'}

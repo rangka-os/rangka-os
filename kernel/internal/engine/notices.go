@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -48,6 +49,13 @@ type NoticeEvent struct {
 
 // NoticeConfig is how this kernel delivers notices beyond its inbox.
 type NoticeConfig struct {
+	// Push is true when the operator configured a push transport (contract 0098 §1: RANGKA_VAPID_* or
+	// RANGKA_FCM_CREDENTIALS); system.rk notify.push can still turn it off for the site.
+	Push bool
+	// PushKinds are the transports that are on (webpush, fcm) and PushKey the VAPID KeyID: a notice_push job is queued
+	// only for a member with a device they can deliver to.
+	PushKinds []string
+	PushKey   string
 	// Host is true when RANGKA_HOST_NOTICES_URL and RANGKA_HOST_NOTICES_SECRET are both set: every event is posted
 	// to the host by a notice_host job (§3).
 	Host bool
@@ -73,6 +81,17 @@ type noticeOpts struct {
 	except []string // emails that never get it (the requester of an approval)
 	// mail is the kind's mail default from the step's channel (email on, in_app off); nil = by severity (§4.2)
 	mail *bool
+	// noMail never mails, whatever the recipient chose, and is not posted to the host (which would mail it): inbox
+	// only (a mention the assistant wrote, 0103 §5)
+	noMail bool
+	// push is set for a channel: push step with push enabled: each recipient also gets a notice_push job
+	push *pushTally
+}
+
+// pushTally collects the notice_push jobs a channel: push step queued (contract 0098 §3).
+type pushTally struct {
+	jobs    []int64
+	skipped int // recipients past PushMaxRecipients
 }
 
 const (
@@ -111,11 +130,12 @@ func ValidNoticeKind(kind string) bool {
 	return true
 }
 
-// NoticePlain is a title or text as plain text: control characters removed, whitespace runs made one space, cut to
-// max runes (an ellipsis marks a cut).
+// NoticePlain is a title or text as plain text: control characters and format characters (bidi controls, zero-width
+// characters; the zero-width joiner of emoji sequences stays) removed, whitespace runs made one space, cut to max runes
+// (an ellipsis marks a cut).
 func NoticePlain(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+		if (unicode.IsControl(r) && !unicode.IsSpace(r)) || IsHiddenFormat(r) {
 			return -1
 		}
 		return r
@@ -126,6 +146,14 @@ func NoticePlain(s string, max int) string {
 		s = strings.TrimSpace(string(r[:max-1])) + "…"
 	}
 	return s
+}
+
+// IsHiddenFormat reports an invisible format character that can disguise text: bidi embeddings, overrides and
+// isolates, zero-width spaces, the BOM, the soft hyphen, tag characters (Unicode Cf). The zero-width joiner (U+200D,
+// emoji sequences) and non-joiner (U+200C, needed by Persian and several Indic scripts) are not. The web app strips the
+// same set (comments.js HIDDEN).
+func IsHiddenFormat(r rune) bool {
+	return unicode.Is(unicode.Cf, r) && r != '\u200d' && r != '\u200c'
 }
 
 // noticeID makes an event id of §2: [A-Za-z0-9._:-], at most 128 chars, the same for the same input.
@@ -212,15 +240,30 @@ func (o *op) noticeMembers() ([]noticeMember, error) {
 	return out, nil
 }
 
-// notice emits one event: it keeps only the roles that may read the record (§6) and the emails of members, writes a
+// noticeBudget is the per-minute budget a kind counts against (0066 §3, 0103 §5).
+func noticeBudget(kind string) string {
+	if kind == CommentNoticeKind {
+		return store.NoticeBudgetMention
+	}
+	return store.NoticeBudgetSystem
+}
+
+// notice is emit without the count of rows written.
+func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
+	_, err := o.emit(ev, opt)
+	return err
+}
+
+// emit emits one event: it keeps only the roles that may read the record (§6) and the emails of members, writes a
 // row in the inbox of every member it reaches (§4.1) and publishes it to them (SSE notice), and posts it to the host
 // when one is configured. All of it happens in o's transaction: a rolled-back write tells nobody. Past the per-minute
-// cap (§3) the event is dropped and counted. A notice never fails the work that raised it: its errors are logged.
-func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
+// cap (§3) the event is dropped and counted. The per-minute slot is taken in o's transaction (never a second
+// connection, which deadlocked a full pool, 0103 review H1). sent is the number of inbox rows written.
+func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	e := o.e
 	if !ValidNoticeKind(ev.Kind) {
 		e.Log("notice: kind %q is not a notice kind; not sent", ev.Kind)
-		return nil
+		return 0, nil
 	}
 	ev.Org = o.actor.Org
 	if ev.At == "" {
@@ -229,7 +272,7 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 	ev.normalize()
 	members, err := o.noticeMembers()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	byEmail := map[string]noticeMember{}
 	for _, m := range members {
@@ -253,7 +296,7 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 			if r, err := o.load(m, opt.record.name); err == nil {
 				recModel, rec = m, o.e.Output(m, copyRecord(r))
 			} else if !IsNotFound(err) {
-				return err
+				return 0, err
 			}
 		}
 	}
@@ -268,13 +311,20 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 		ev.To.Roles = kept
 	}
 	if !ev.To.Owner && len(ev.To.Roles) == 0 && len(ev.To.Emails) == 0 {
-		return nil // nobody to tell
+		return 0, nil // nobody to tell
 	}
-	ok, err := store.TakeNoticeSlot(context.WithoutCancel(o.ctx), e.DB, ev.Org, ev.Kind, e.Now())
+	if o.dryRun { // a mapping preview is rolled back: it sends no notice and takes no rate slot (contract 0081 §5)
+		return 0, nil
+	}
+	if o.noticeDrops == nil {
+		o.noticeDrops = store.NoticeDrops{}
+	}
+	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, noticeBudget(ev.Kind), e.Now(), o.noticeDrops)
 	if err != nil {
-		e.Log("notice %s: rate count: %v", ev.ID, err)
-	} else if !ok {
-		return nil
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 	roles := map[string]bool{}
 	for _, r := range ev.To.Roles {
@@ -303,22 +353,40 @@ func (o *op) notice(ev NoticeEvent, opt noticeOpts) error {
 			}
 		}
 		n := store.Notice{Kind: ev.Kind, Severity: ev.Severity, Title: ev.Title, Text: ev.Text, Link: ev.Link, Data: ev.Data, At: at}
+		if recModel != nil && !recModel.IsChild { // the record's incarnation: the timeline lists the notice there (contract 0105 §2)
+			n.RID = str(rec[store.RIDKey])
+		}
 		id, err := store.InsertNotice(o.ctx, o.tx, ev.Org, ev.ID, m.user, n)
 		if err != nil {
-			return err
+			return sent, err
 		}
 		if id == "" {
 			continue // already told
 		}
+		sent++
 		item := map[string]any{"id": id, "kind": n.Kind, "severity": n.Severity, "title": n.Title, "text": n.Text, "link": n.Link, "at": ev.At, "read": false}
 		if err := store.Notify(o.ctx, o.tx, store.Event{Type: "notice", Org: ev.Org, ID: m.email, Notice: item}); err != nil {
-			return err
+			return sent, err
 		}
-		if err := o.noticeMail(ev, m, opt.mail); err != nil {
-			return err
+		if !opt.noMail {
+			if err := o.noticeMail(ev, m, opt.mail); err != nil {
+				return sent, err
+			}
+		}
+		if err := o.noticePush(ev, m, opt.push); err != nil {
+			return sent, err
 		}
 	}
-	return o.noticeDeliver(ev)
+	if opt.noMail { // the host would mail it: an inbox-only notice stays in the kernel
+		return sent, nil
+	}
+	return sent, o.noticeDeliver(ev)
+}
+
+// KernelNotice raises a kernel notice outside any write (the outbound webhook job's automatic disable, contract
+// 0092 §8), in a transaction of its own, as the kernel.
+func (e *Engine) KernelNotice(ctx context.Context, org string, ev NoticeEvent) error {
+	return e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error { return o.notice(ev, noticeOpts{}) })
 }
 
 // noticeDeliver queues what leaves the kernel: the host call (§3).
@@ -436,12 +504,85 @@ func (o *op) approvalNotices(ap *store.Approval, kind string) error {
 	return nil
 }
 
+// ConnectorNeedsAuthKind is the notice of contract 0080 §8.
+const ConnectorNeedsAuthKind = "kernel.connector.needs_auth"
+
+// ConnectorNeedsAuth tells the owner that a connector which worked before had its keys refused (contract 0080
+// §8): at most once per connector, org and day in the site's time zone. The day's event id is looked up (a process
+// memo, then the inbox) before anything else, so a burst of refused calls spends one slot of the org's per-minute
+// notice budget (§3 of 0066), not one per call.
+func (e *Engine) ConnectorNeedsAuth(ctx context.Context, org, connector string) error {
+	day := e.Now().In(e.Location()).Format("2006-01-02")
+	id := ConnectorNeedsAuthKind + ":" + connector + ":" + day
+	memo := org + "|" + connector
+	if e.connectorNotices.seen(day, memo) {
+		return nil
+	}
+	ctx = pg.WithOrg(ctx, org)
+	// already told today (another instance, or before a restart); else only a connector that worked before
+	ever := func(kind string) string {
+		return `exists (select 1 from rk_audit where org_id = $1 and target = $3 and target like 'connector/%' and kind = '` + kind + `' and actor = $4)`
+	}
+	res, err := e.DB.Query(ctx, `select exists (select 1 from rk_notices where org_id = $1 and event_id = $2), `+
+		ever("connector.call")+" or "+ever("connector.event"), org, id, "connector/"+connector, "connector:"+connector)
+	if err != nil {
+		return err
+	}
+	if told, _ := res.Rows[0][0].(bool); told {
+		e.connectorNotices.mark(day, memo)
+		return nil
+	}
+	if worked, _ := res.Rows[0][1].(bool); !worked {
+		return nil // keys that never worked are not news (§8)
+	}
+	label := connector
+	if c := e.Reg().Connectors[connector]; c != nil {
+		if l := meta.LabelOf(meta.AsMap(c.Data)["label"]).Text(); l != "" {
+			label = l
+		}
+	}
+	err = e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+		return o.notice(NoticeEvent{
+			ID: id, Kind: ConnectorNeedsAuthKind, Severity: "warn",
+			To:    NoticeTo{Owner: true},
+			Title: label + " perlu disambung ulang", Text: "Panggilan ke " + label + " ditolak karena kuncinya tidak berlaku lagi.",
+			Link: "/console/#/connectors", Data: map[string]any{"connector": connector},
+		}, noticeOpts{})
+	})
+	if err == nil {
+		e.connectorNotices.mark(day, memo)
+	}
+	return err
+}
+
+// dayMemo is a set of keys for one day: a new day starts empty, so it holds at most one day of entries.
+type dayMemo struct {
+	mu   sync.Mutex
+	day  string
+	keys map[string]bool
+}
+
+func (m *dayMemo) seen(day, key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.day == day && m.keys[key]
+}
+
+func (m *dayMemo) mark(day, key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.day != day {
+		m.day, m.keys = day, map[string]bool{}
+	}
+	m.keys[key] = true
+}
+
 // flowNotice is the notice of a notify step (§1.2, §1.3). With notice: it is the module's declaration (kind
 // app.<module>.<notice>, its severity, roles, can: and label) plus the step's own target; without, the implicit kind
 // of the flow. A role target (or owner) tells that role; a target that resolved to field values tells the members
 // those values name (their email or their user record), and other values are dropped and counted (dropped). The
 // step's title, record, outlet and id keys apply to both.
-func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string) (dropped int, err error) {
+func (r *flowRun) flowNotice(st map[string]any, index, target string, values []string, text string, push *pushTally) (dropped int, err error) {
 	reg := r.registry()
 	kind := r.noticeKind()
 	decl := r.noticeDecl(str(st["notice"]))
@@ -517,7 +658,7 @@ func (r *flowRun) flowNotice(st map[string]any, index, target string, values []s
 		}
 	}
 	ev := NoticeEvent{Kind: kind, Severity: severity, To: to, Title: title, Text: text}
-	opt := noticeOpts{mail: channelMail(str(st["channel"]))}
+	opt := noticeOpts{mail: channelMail(str(st["channel"])), push: push}
 	if v := str(st["record"]); v != "" { // the record the notice is about: its link and who may read it
 		rec := meta.AsMap(r.vars[v])
 		if mn, name := str(rec["_model"]), str(rec["name"]); mn != "" && name != "" {
@@ -634,8 +775,12 @@ type NoticeKind struct {
 func (e *Engine) NoticeKinds() []NoticeKind {
 	reg := e.Reg()
 	byKind := map[string]*NoticeKind{
-		"kernel.approval.requested": {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
-		"kernel.approval.decided":   {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
+		"kernel.approval.requested":          {Kind: "kernel.approval.requested", Label: "Permintaan persetujuan", Severity: "warn", Mail: true},
+		"kernel.approval.decided":            {Kind: "kernel.approval.decided", Label: "Keputusan persetujuan", Severity: "info"},
+		CommentNoticeKind:                    {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
+		ConnectorNeedsAuthKind:               {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
+		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
+		"kernel.webhook.declaration_changed": {Kind: "kernel.webhook.declaration_changed", Label: "Deklarasi webhook keluar berubah", Severity: "high", Mail: true},
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {
@@ -774,7 +919,8 @@ func (e *Engine) NoticeChangesetProposed(ctx context.Context, org string, c Chan
 
 // exceptionWords names an exception kind for the head-office notice (contract 0058 §10).
 var exceptionWords = map[string]string{"edge_price_drift": "harga kasir beda", "negative_stock": "stok minus",
-	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati"}
+	"device_number_gap": "nomor perangkat loncat", "rule_overridden": "aturan dilewati",
+	"device_offline": "perangkat kasir tidak terhubung"}
 
 // NoticeExceptionDigest raises the hourly kernel.exceptions.new (contract 0066 as built): the exceptions raised and
 // still open and not yet told (rk_exceptions.notified_at, at most a day back), as one notice to the owner and head
@@ -844,4 +990,46 @@ func (e *Engine) ExceptionDigestDue(ctx context.Context, org string, now time.Ti
 		e.Log("exception digest due check %s: %v", org, err)
 	}
 	return err == nil && due
+}
+
+// NoticeAccount raises a kernel.auth.* notice (contracts 0099 §5, 0100 §7) to one person, in every organisation they
+// belong to, severity high (so it is mailed when the kernel mails). It never fails its caller: errors are logged.
+func (e *Engine) NoticeAccount(ctx context.Context, userID int64, kind, id, title, text, link string) {
+	res, err := e.DB.Query(pg.WithOrg(ctx, ""), `select m.org_id, u.email from rk_members m join rk_users u on u.id = m.user_id
+		where m.user_id = $1 order by m.org_id`, userID)
+	if err != nil {
+		e.Log("notice: %s: members of account %d: %v", kind, userID, err)
+		return
+	}
+	for _, r := range res.Rows {
+		org, email := str(r[0]), str(r[1])
+		err := e.run(pg.WithOrg(ctx, org), Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+			return o.notice(NoticeEvent{ID: id, Kind: kind, Severity: "high", To: NoticeTo{Emails: []string{email}},
+				Title: title, Text: text, Link: link}, noticeOpts{})
+		})
+		if err != nil {
+			e.Log("notice: %s %s: %v", kind, id, err)
+		}
+	}
+}
+
+// NoticeOwners raises a kernel.auth.* notice to the other owners of every organisation where userID is an owner
+// (contract 0100 §3: an owner turned two-factor on), severity high. It never fails its caller: errors are logged.
+func (e *Engine) NoticeOwners(ctx context.Context, userID int64, kind, id, title, text, link string) {
+	res, err := e.DB.Query(pg.WithOrg(ctx, ""), `select m.org_id, u.email from rk_members m join rk_users u on u.id = m.user_id
+		where m.user_id = $1 and m.role = 'owner' order by m.org_id`, userID)
+	if err != nil {
+		e.Log("notice: %s: owner memberships of account %d: %v", kind, userID, err)
+		return
+	}
+	for _, r := range res.Rows {
+		org, email := str(r[0]), str(r[1])
+		err := e.run(pg.WithOrg(ctx, org), Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+			return o.notice(NoticeEvent{ID: id, Kind: kind, Severity: "high", To: NoticeTo{Owner: true},
+				Title: title, Text: text, Link: link}, noticeOpts{except: []string{email}})
+		})
+		if err != nil {
+			e.Log("notice: %s %s: %v", kind, id, err)
+		}
+	}
 }

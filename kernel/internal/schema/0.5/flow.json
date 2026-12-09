@@ -25,7 +25,7 @@
     },
     "on": {
       "type": "string",
-      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled, or omitted with schedule"
+      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled|transitioned, or omitted with schedule"
     },
     "schedule": {
       "type": "string",
@@ -250,6 +250,33 @@
         },
         {
           "type": "object",
+          "title": "map",
+          "description": "Apply a mapping (contract 0081): create the target record, or update the one its key finds",
+          "required": [
+            "map"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "map": {
+              "$ref": "model.json#/$defs/name",
+              "description": "A mapping (mappings/<name>.rk)"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "from": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "The source object; event by default"
+            },
+            "as": {
+              "$ref": "model.json#/$defs/name",
+              "description": "Variable that holds the record created or updated"
+            }
+          }
+        },
+        {
+          "type": "object",
           "title": "call",
           "description": "",
           "required": [
@@ -280,6 +307,39 @@
             "as": {
               "$ref": "model.json#/$defs/name",
               "description": "Variable that holds the result"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "emit",
+          "description": "Offer a custom event to the org's outbound webhook subscriptions (contract 0092 §6). Sends nothing itself; a subscription to custom:<name> receives it.",
+          "required": [
+            "emit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "emit": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+              "description": "Event name; subscriptions name it custom:<name>"
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "values": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "description": "field → CEL expression: the event's values (data.values in the payload). They leave the kernel, so the step is high risk in a change set."
             }
           }
         },
@@ -380,6 +440,62 @@
             "if": {
               "$ref": "model.json#/$defs/cel",
               "description": "Run the step only when this is true"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "title": "transition",
+          "description": "Run an auto transition of a workflow record as the system (contract 0107 §5)",
+          "required": [
+            "transition"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "transition": {
+              "type": "object",
+              "required": [
+                "model",
+                "name"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "transition"
+                  ]
+                },
+                {
+                  "required": [
+                    "to"
+                  ]
+                }
+              ],
+              "properties": {
+                "model": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "Model with a workflow"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Expression that gives the record name"
+                },
+                "transition": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "The auto transition to run"
+                },
+                "to": {
+                  "$ref": "model.json#/$defs/name",
+                  "description": "The state to move to: the single auto transition from the record's state to it"
+                }
+              }
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            },
+            "as": {
+              "$ref": "model.json#/$defs/name"
             }
           }
         },

@@ -1,0 +1,6 @@
+name: contact
+label: {id: Kontak, en: Contact}
+title_field: contact_name
+fields:
+  - {name: contact_name, type: data, label: {id: Nama}, required: true}
+  - {name: phone, type: phone, label: {id: Nomor WhatsApp}}

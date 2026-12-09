@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/pkg"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -54,6 +56,17 @@ func cmdMigrate(args []string) int {
 		if err := server.SeedDefaultsAll(ctx, db, reg, func(f string, a ...any) { fmt.Printf("-- "+f+"\n", a...) }); err != nil {
 			return fail(err)
 		}
+		// the record uids of rows from before contract 0101, in batches with the tables online (serve does it too)
+		done, n, err := store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, time.Hour)
+		if err != nil {
+			return fail(err)
+		}
+		if n > 0 {
+			fmt.Printf("-- %d record uids filled\n", n)
+		}
+		if !done {
+			fmt.Println("-- some record uids are still empty (rows held, or a large table): rangka serve finishes them")
+		}
 	}
 	printSteps(res.Steps, res.Refused)
 	for _, n := range res.Notes {
@@ -94,8 +107,19 @@ func migrateRollback(ctx context.Context, c *common, filesDir string, o store.Ro
 		return fail(err)
 	}
 	defer db.Close()
+	reg, rerr := c.registry()
+	if o.Keep == nil {
+		if reg != nil {
+			o.Keep = store.KeepTables(reg) // the detached units' tables are never dropped (contract 0004 §7)
+		} else {
+			keep, err := lockKeep(c)
+			if err != nil {
+				return fail(fmt.Errorf("rollback refused: %w", err))
+			}
+			o.Keep = keep
+		}
+	}
 	if o.Before == nil {
-		reg, rerr := c.registry()
 		if rerr != nil && server.Production() {
 			fmt.Fprintln(os.Stderr, "rangka: warning: metadata did not load, the backup uses the default files dir:", rerr)
 		}
@@ -115,6 +139,49 @@ func migrateRollback(ctx context.Context, c *common, filesDir string, o store.Ro
 		return fail(err)
 	}
 	return 0
+}
+
+// lockKeep is the keep set of a rollback whose metadata did not load: the tables of every unit rangka.lock names,
+// installed or detached, since without a registry nothing says which locked units are still installed (fail closed).
+// Each unit's models come from its cached manifest, else, for a detached entry, from the lock's own models. A lock
+// that cannot be read, or a locked unit whose models cannot be known, refuses the rollback.
+func lockKeep(c *common) (map[string]bool, error) {
+	keep := map[string]bool{}
+	if c.site == "" {
+		return keep, nil
+	}
+	set, err := loadSchemas(c.schemas)
+	if err != nil {
+		return nil, err
+	}
+	l, err := pkg.ReadLock(c.site, set)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Units) == 0 && len(l.Detached) == 0 {
+		return keep, nil
+	}
+	cache := pkg.NewCache(c.packagesDir())
+	cache.Keys, _ = pkg.SiteKeys(c.site) // a key that does not read only means a manifest falls back below
+	add := func(models []string) {
+		for _, m := range models {
+			keep[store.TableName(m)] = true
+		}
+	}
+	for name, u := range l.Units {
+		m, _, err := cache.Check(name, u)
+		if err != nil {
+			return nil, fmt.Errorf("%s: models of %s %s unknown (%v)", pkg.LockFile, name, u.Version, err)
+		}
+		add(m.Models)
+	}
+	for name, d := range l.Detached {
+		if m, _, err := cache.Check(name, d.LockUnit); err == nil {
+			add(m.Models)
+		}
+		add(d.Models)
+	}
+	return keep, nil
 }
 
 func cmdSeed(args []string) int {
@@ -157,7 +224,12 @@ func cmdSeed(args []string) int {
 // filesDir is --files-dir ($RANGKA_FILES_DIR), resolved like serve.
 func preBackup(db *pg.Pool, c *common, reg *meta.Registry, filesDir string) func(context.Context, []store.Step) error {
 	files := backup.FilesDir(reg, filesDir) // the directory serve uses
+	// with the s3 driver the blobs are in the bucket, not the files dir (contract 0097 §6)
+	blobs, err := blobStore(reg, c.db)
+	if err != nil {
+		return func(context.Context, []store.Step) error { return fmt.Errorf("backup: attachments store: %w", err) }
+	}
 	return server.PreMigrateBackup(db, backup.Options{SiteDir: c.site, AppsDir: c.apps, ModulesDir: c.modulesDir(), ConnectorsDir: c.connectorsDir(),
-		FilesDir: files, Version: Version},
+		FilesDir: files, Blobs: blobs, Version: Version},
 		server.BackupDir(c.site))
 }

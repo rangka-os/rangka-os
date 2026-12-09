@@ -54,6 +54,7 @@ func failBody(err error) (int, any) {
 	var ve *engine.ValidationError
 	var se *engine.StatusError
 	var pe *engine.PermissionError
+	var le *engine.LinkedError
 	errOf := func(code, msg string) any {
 		var b errorBody
 		b.Error.Code, b.Error.Message = code, msg
@@ -65,8 +66,20 @@ func failBody(err error) (int, any) {
 			"code": "permission_denied", "message": pe.Error(), "model": pe.Model, "action": pe.Action}}
 	case errors.As(err, &ve):
 		return http.StatusUnprocessableEntity, ve
+	case errors.As(err, &le): // contract 0106 §3: what blocks a delete, as the caller may see it
+		return http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": "linked", "message": le.Msg, "blockers": le.Blockers, "hidden": le.Hidden}}
 	case errors.As(err, &se):
-		return se.Status, errOf(se.Code, se.Msg)
+		if len(se.Detail) == 0 {
+			return se.Status, errOf(se.Code, se.Msg)
+		}
+		// Detail adds keys to the error object; code and message stay the error's own
+		e := make(map[string]any, len(se.Detail)+2)
+		for k, v := range se.Detail {
+			e[k] = v
+		}
+		e["code"], e["message"] = se.Code, se.Msg
+		return se.Status, map[string]any{"error": e}
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, errOf("not_found", err.Error())
 	// the request ended while it waited (a metadata reload, a lock): not a server fault (card t_0214482d A4)

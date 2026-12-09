@@ -77,6 +77,15 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 | GET | `/changesets/{id}` | full change set incl. history |
 | | Ubah mode, `meta.changesets` and the read-only live preview (`/preview…`) | see contract 0015 (`docs/contracts/0015-ubah-mode-and-live-preview.md`) |
 | POST | `/changesets/{id}/{validate,preview,approve,reject,apply,revert}` | validate → `validated`/`invalid`; preview → dry run on a copy, `preview:{migrations,affected,reversible}`; approve needs a human session with an approver role (config.ai.approvers or owner); apply only after approve (or `auto_apply: low_risk` and risk low); revert re-applies the previous file versions |
+| GET | `/r/{model}/{name}/timeline` | `?limit=30&before=<cursor>` → `{data: [entry], next}`: versions, status changes, comments, approvals, attachments and the caller's own notices, newest first, each filtered by its source's rule (contract 0105) |
+| GET/POST | `/r/{model}/{name}/transitions` · `/r/{model}/{name}/transition` | workflow (contract 0107): GET lists the transitions the caller may run now; POST `{transition, values?}` → 200 record, 202 held for approval, 403 `transition_forbidden`/`state_locked`, 404, 409 `state_changed`, 422 `transition_condition`/`field_not_allowed`/`unknown_transition` |
+| GET/POST/PATCH/DELETE | `/r/{model}/{name}/comments[/{id}]`, `/r/{model}/{name}/comments/mentionable` | comments and @mentions on a record; read permission on the record decides (contract 0103) |
+| GET/POST/PATCH/DELETE | `/views/{model}[/{id}]`, `/views/{model}/defaults/{role}` | saved views, personal and shared, applied with `?view=` on `/r`, `/aggregate`, `/export` (contract 0102) |
+| GET | `/packages` | installed and detached packages, updates, index state `{installed, detached, updates, index}` (contract 0004 §5); needs `meta.changesets.propose`; the assistant reads it through MCP `rangka_packages` |
+| POST | `/packages/plan` | `{install?, upgrade?, uninstall?, to?}` → 201, the package change set, `previewed` or `invalid` with `preview.packages.conflicts`; `upgrade: []` means every unit; the assistant gets 403 `ai_forbidden` |
+| POST | `/packages/refresh` | fetch and verify the index → `{serial, refreshed_at}`; 409 `package_fetch_unavailable` when request-only |
+| POST | `/packages/purge` | `{name, confirm: name}` → 201, the purge change set of a detached package (owner only); only an operator applies it (`rangka purge --changeset <id>`), so apply answers 409 `purge_needs_operator` |
+| GET | `/packages/detached/{model}` | owner only: read-only paged rows of a detached model (`X-Total-Count`; `?format=csv`) |
 | GET | `/processes` · `/processes/{name}` | process canvas graph (contract 0014 §4); only stages the caller may read; unknown or fully hidden → 404 |
 | POST | `/processes/{name}/ops` | `{edits:[{node,key,value}]}` → `{title,ops}`, compute only (400 `bad_edit`); the client proposes the ops as a change set |
 | PUT | `/processes/{name}/layout` | `{groups,nodes}` → stored in `site/canvas/<name>.json`; owner only, 400 `bad_layout` |
@@ -90,14 +99,15 @@ Computed fields recomputed on every save. Status for invoices: draft, submitted,
 Auth: `POST /auth/login {email,password}` → `rk_session` cookie; `POST /auth/logout`; `GET /auth/me`;
 `POST /api/v1/tokens` → `rk_…` bearer token. Rangka ID OIDC provider: `/.well-known/openid-configuration`,
 `/oauth/authorize` (code + PKCE S256), `/oauth/token`, `/oauth/userinfo`, `/oauth/jwks` (RS256). Clients come from
-`system.rk auth.clients`. Seed user: `ceo@saga.co.id` / `rangka-demo` (owner of org `kopi-senja`).
+`system.rk auth.clients`. Per organisation SAML 2.0 sign-in (`/auth/saml/{org}/…`), SSO required and SCIM 2.0
+(`/scim/v2`, `rks_…` tokens): contract 0096. Seed user: `ceo@saga.co.id` / `rangka-demo` (owner of org `kopi-senja`).
 
 ## MCP (`POST /mcp`, JSON-RPC 2.0, Streamable HTTP, bearer token)
 
 Tools (names fixed): `rangka_meta`, `rangka_get_file {path}`, `rangka_query {model, filter?, sort?, limit?}`,
 `rangka_get_record {model, name}`, `rangka_dashboard {name, period?}`, `rangka_system_status`,
 `rangka_changeset_propose {title, reason, ops}`, `rangka_changeset_validate {id}`, `rangka_changeset_preview {id}`,
-`rangka_changeset_status {id}`. No approve/apply tools: a person approves in Console or the app.
+`rangka_changeset_status {id}`, `rangka_record_timeline {model, name, limit?, before?}` (contract 0105), `rangka_comments {model, name, before?}`, `rangka_comment_add {model, name, body}` (contract 0103), `rangka_transitions {model, name}` and `rangka_transition {model, name, transition, values?}` (contract 0107; the embedded assistant cannot call the write), `rangka_views {model}` (saved views, contract 0102; `rangka_query` takes `view?`). No approve/apply tools: a person approves in Console or the app.
 
 ## Change set paths
 

@@ -148,6 +148,33 @@
         }
       }
     },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Record history (contract 0101)",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "minimum": 30,
+          "default": 3650,
+          "description": "Days the field-level history of records is kept; older versions are purged hourly"
+        }
+      }
+    },
+    "trash": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Sampah, the restore bin of deleted records (contract 0104)",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 30,
+          "description": "Days a deleted record stays in Sampah before it is purged for good"
+        }
+      }
+    },
     "onboarding": {
       "type": "object",
       "additionalProperties": false,

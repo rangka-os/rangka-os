@@ -88,7 +88,8 @@ const where = {
   changeset: 'sent to /api/v1/changesets (not a file on disk)', import: 'modules/<module>/imports/<name>.rk',
   print: 'modules/<module>/print/<name>.rk or <site>/print/<name>.rk', letterhead: '<site>/letterhead.rk or <site>/letterheads/<org>.rk',
   process: 'apps/<app>/processes/<name>.rk, modules/<module>/processes/<name>.rk or <site>/processes/<name>.rk',
-  screen: 'modules/<module>/screens/<name>.rk'
+  screen: 'modules/<module>/screens/<name>.rk',
+  mapping: 'modules/<module>/mappings/<name>.rk or <site>/mappings/<name>.rk (replaces the module one of that name)'
 }
 const workspace = join(root, '..')
 const index = []

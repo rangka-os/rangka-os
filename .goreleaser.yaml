@@ -6,7 +6,8 @@ project_name: rangka
 
 before:
   hooks:
-    - sh kernel/scripts/bundle-assets.sh   # carry web/ and templates/ inside the binary
+    # carry web/, templates/ and the official packages pinned in kernel/packages.pin inside the binary
+    - sh kernel/scripts/bundle-assets.sh --packages
 
 builds:
   - id: rangka
@@ -25,7 +26,7 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: "rangka_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [README.md, LICENSE*]
+    files: [README.md, LICENSE*, docs/third-party.md]
 
 checksum:
   name_template: checksums.txt
@@ -36,6 +37,7 @@ dockers:
     goos: linux
     goarch: amd64
     dockerfile: deploy/Dockerfile
+    extra_files: [docs/third-party.md]
     build_flag_templates:
       - --platform=linux/amd64
       - --label=org.opencontainers.image.source=https://github.com/rangka-os/rangka-os
@@ -46,6 +48,7 @@ dockers:
     goos: linux
     goarch: arm64
     dockerfile: deploy/Dockerfile
+    extra_files: [docs/third-party.md]
     build_flag_templates:
       - --platform=linux/arm64
       - --label=org.opencontainers.image.source=https://github.com/rangka-os/rangka-os

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# the row of wf_sensitive: holds a currency, so its table is a money field
+name: wf_sensitive_baris
+label: {id: Baris}
+is_child: true
+fields:
+  - {name: harga, type: currency, label: {id: Harga}}

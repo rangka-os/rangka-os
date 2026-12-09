@@ -121,7 +121,41 @@ func (e *Engine) RunAction(ctx context.Context, a Actor, model, name, action str
 		out, err = o.runAction(model, name, action, args, opts)
 		return err
 	})
+	if out != nil {
+		e.redactActionResult(a, model, out.Result)
+	}
 	return out, err
+}
+
+// redactActionResult makes a hook's result leave like a GET: the record it returns under "record" (the action's own
+// record, by the hooks' convention) through Redact, and no record's incarnation id anywhere in it.
+func (e *Engine) redactActionResult(a Actor, model string, res map[string]any) {
+	if res == nil {
+		return
+	}
+	if r, ok := res["record"].(store.Record); ok {
+		e.Redact(a, e.Reg().Model(model), r)
+	}
+	stripRID(res)
+}
+
+// stripRID deletes the incarnation id from every map inside v.
+func stripRID(v any) {
+	switch x := v.(type) {
+	case store.Record:
+		delete(x, store.RIDKey)
+		for _, y := range x {
+			stripRID(y)
+		}
+	case []any:
+		for _, y := range x {
+			stripRID(y)
+		}
+	case []store.Record:
+		for _, y := range x {
+			stripRID(y)
+		}
+	}
 }
 
 func (o *op) runAction(model, name, action string, args map[string]any, opts ActionOpts) (*ActionResult, error) {
@@ -168,7 +202,7 @@ func (o *op) runAction(model, name, action string, args map[string]any, opts Act
 	}
 	if act.Queue != nil && !opts.FromQueue {
 		if e.Queue == nil {
-			return nil, &StatusError{503, "no_queue", "this action runs in the background but the queue is not running"}
+			return nil, &StatusError{Status: 503, Code: "no_queue", Msg: "this action runs in the background but the queue is not running"}
 		}
 		attempts := 0
 		if r, ok := act.Queue["retries"]; ok {
@@ -186,9 +220,9 @@ func (o *op) runAction(model, name, action string, args map[string]any, opts Act
 	}
 	hook := e.Hooks[act.Hook]
 	if hook == nil {
-		return nil, &StatusError{501, "hook_not_implemented", "hook " + act.Hook + " is not implemented in this kernel"}
+		return nil, &StatusError{Status: 501, Code: "hook_not_implemented", Msg: "hook " + act.Hook + " is not implemented in this kernel"}
 	}
-	res, err := callHook(hook, &HookCtx{op: o, Model: m, Record: rec, Args: args})
+	res, err := callHook(act.Hook, hook, &HookCtx{op: o, Model: m, Record: rec, Args: args})
 	if err != nil {
 		return nil, err
 	}

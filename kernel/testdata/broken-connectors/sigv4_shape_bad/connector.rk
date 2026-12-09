@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# schema (contract 0077): aws-sigv4 without service and key_id
+name: sigv4_shape_bad
+label: {id: SigV4 shape bad}
+summary: {id: Tanda tangan AWS tanpa service.}
+version: 1.0.0
+hosts: [sts.amazonaws.com]
+auth:
+  type: hmac
+  fields:
+    - {name: secret_access_key, label: {id: Secret access key}, secret: true}
+  sign: {alg: aws-sigv4, region: us-east-1, key: secret_access_key}
+actions:
+  - name: ping
+    request: {method: GET, url: https://sts.amazonaws.com/}

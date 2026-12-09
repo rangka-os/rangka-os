@@ -70,6 +70,8 @@ type Preview struct {
 	// LockedFlows lists installed company flows that write a field this change newly locks for some roles
 	// (read_only_for/hidden_for; audit flow-locked F4). The change is at least medium.
 	LockedFlows []LockedFlowWrite `json:"locked_flows,omitempty"`
+	// Packages is the upgrade plan of a change set that writes rangka.lock (contract 0004 §6); nil otherwise.
+	Packages *PackagesDiff `json:"packages,omitempty"`
 }
 
 // Requirement is one auth field a newly installed connector still needs.
@@ -131,6 +133,8 @@ type ChangeSet struct {
 	// loaded is the status as read from the database: a step saves only while the row still has it, so a step that
 	// loaded the change set before another one moved it on does not write its status back (apply-rows audit note 2)
 	loaded string
+	// restore marks the change set checkRevert validates: the ops put back a revert's files (sandbox restore)
+	restore bool
 }
 
 // Actor is who acts on a change set.
@@ -181,7 +185,26 @@ type Service struct {
 	// OnProposed runs after a change set is saved as proposed (contract 0066 as built: kernel.changeset.proposed). It
 	// cannot fail the proposal. Nil = nothing.
 	OnProposed func(ctx context.Context, cs *ChangeSet, a Actor)
-	mu         sync.Mutex
+	// Packages loads a site's rangka.lock and returns the loader's units from the read-only package cache, trusting the
+	// site's system.rk packages.keys (pkg.SitePackages; contract 0004 §3, §4). check calls it on the sandbox's site, so
+	// a change set is validated with the lock and keys it writes. Nil = no packages.
+	Packages PackageUnits
+	// Backup writes a verified archive of the whole installation and returns its path; a purge takes one before it
+	// drops anything (contract 0004 §7). Nil = purge is refused.
+	Backup func(ctx context.Context) (string, error)
+	// RequestOnly is a kernel run with --request-only (contract 0040 §1). Purge apply needs an operator in every mode
+	// (ApplyPurge); package planning reads it (contract 0004 §11).
+	RequestOnly bool
+	// KernelVersion is this kernel's version, checked against each package's rangka range (kernel_too_old); "" or
+	// "dev" meets every range.
+	KernelVersion string
+	// Hooks reports whether this kernel registers a hook (engine.Hooks), checked against each package's manifest
+	// hooks (hook_unavailable). Nil = no check.
+	Hooks func(name string) bool
+	// UsedConnectors lists the connectors a registry uses (a flow triggers or calls it, notify or config.connectors
+	// names it), for the unofficial-connector risk rule (contract 0079 §1); nil = none known.
+	UsedConnectors func(reg *meta.Registry) []string
+	mu             sync.Mutex
 }
 
 func (s *Service) now() string {
@@ -204,9 +227,101 @@ func newID() string {
 
 // ---------- paths and files
 
-type roots struct{ apps, site, connectors, modules string }
+type roots struct {
+	apps, site, connectors, modules string
+	// pkgs are the units the live registry loads from the package cache: their files are read-only (contract 0004 §5)
+	pkgs map[string]bool
+}
 
-func (s *Service) live() roots { return roots{s.AppsDir, s.SiteDir, s.ConnectorsDir, s.modulesDir()} }
+// live are the roots apply, propose and revert write through. Their pkgs are the live registry's package units, never
+// narrowed with pinnedAfter: whatever lock a change set writes, the files of a unit the live site loads from the cache
+// stay read-only here (contract 0004 §5), which is what refuses a change set that swaps a package for a fork of it.
+// Only Revert narrows them, with pinnedBy and the lock it restores.
+func (s *Service) live() roots {
+	return roots{apps: s.AppsDir, site: s.SiteDir, connectors: s.ConnectorsDir, modules: s.modulesDir(), pkgs: s.packageNames()}
+}
+
+// packageNames are the units the live registry loaded from the package cache, installed or detached.
+func (s *Service) packageNames() map[string]bool {
+	if s.Reg == nil || s.Reg() == nil {
+		return nil
+	}
+	reg := s.Reg()
+	var out map[string]bool
+	for _, a := range reg.Apps {
+		if reg.IsPackage(a.Name) {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[a.Name] = true
+		}
+	}
+	return out
+}
+
+// lockAfter is the text of rangka.lock the ops leave: the last create or replace (nil after a delete); found is false
+// when no op touches the lock.
+func lockAfter(ops []Op) (text *string, found bool) {
+	for _, op := range ops {
+		if op.Path != LockPath {
+			continue
+		}
+		switch op.Op {
+		case "create", "replace":
+			c := op.Content
+			text, found = &c, true
+		case "delete":
+			text, found = nil, true
+		}
+	}
+	return text, found
+}
+
+// pinnedAfter narrows the sandbox's pkgs to the units the lock the ops leave still pins, for a unit no op writes:
+// package_read_only guards a unit the lock pins before and after the change, so a change set that moves a unit into
+// the lock may delete its directory copy (adopt, contract 0004 §10). A unit any op creates, replaces or patches a file
+// of stays guarded, so the sandbox may only delete: a change set cannot drop a package and write a fork of it in its
+// place. (The live roots already refuse that, because they are never narrowed; this is a second guard.) A revert,
+// which restores the copy the restored lock no longer pins, narrows with pinnedBy instead (sandbox, restore).
+func pinnedAfter(pkgs map[string]bool, ops []Op) map[string]bool {
+	if len(pkgs) == 0 {
+		return pkgs
+	}
+	text, found := lockAfter(ops)
+	if !found {
+		return pkgs
+	}
+	out := pinnedBy(pkgs, text)
+	for n := range pkgs {
+		if out[n] {
+			continue
+		}
+		for _, op := range ops {
+			if op.Op != "delete" && unitPath(op.Path) && strings.SplitN(op.Path, "/", 3)[1] == n {
+				out[n] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
+// pinnedBy keeps the names of pkgs the lock text pins, installed or detached; an unreadable lock keeps them all.
+func pinnedBy(pkgs map[string]bool, text *string) map[string]bool {
+	l, err := parseLock(textBytes(text))
+	if err != nil {
+		return pkgs
+	}
+	out := map[string]bool{}
+	for n := range pkgs {
+		_, u := l.Units[n]
+		_, d := l.Detached[n]
+		if u || d {
+			out[n] = true
+		}
+	}
+	return out
+}
 
 // modulesDir is ModulesDir, else the modules directory next to the apps directory (created by the first
 // change set that adds a module).
@@ -217,8 +332,12 @@ func (s *Service) modulesDir() string {
 	return filepath.Join(filepath.Dir(filepath.Clean(s.AppsDir)), "modules")
 }
 
-// file maps a change-set path to a file under the roots.
+// file maps a change-set path to a file under the roots. A file of a package unit is refused (package_read_only):
+// it lives in the read-only cache, and the company changes its models through custom/<model>.rk.
 func (r roots) file(p string) (string, error) {
+	if err := r.readOnly(p); err != nil {
+		return "", err
+	}
 	switch {
 	case strings.HasPrefix(p, "apps/"):
 		return filepath.Join(r.apps, filepath.FromSlash(strings.TrimPrefix(p, "apps/"))), nil
@@ -247,6 +366,23 @@ func (r roots) file(p string) (string, error) {
 		return "", fmt.Errorf("no site directory configured for %s", p)
 	}
 	return filepath.Join(r.site, filepath.FromSlash(p)), nil
+}
+
+// readOnly refuses a path under apps/<u>/ or modules/<u>/ when <u> is a package unit.
+func (r roots) readOnly(p string) error {
+	if !unitPath(p) || len(r.pkgs) == 0 {
+		return nil
+	}
+	parts := strings.SplitN(p, "/", 3)
+	if len(parts) < 2 || !r.pkgs[parts[1]] {
+		return nil
+	}
+	model := "<model>"
+	if len(parts) == 3 && strings.HasPrefix(parts[2], "models/") {
+		model = strings.TrimSuffix(pathBase(parts[2]), ".rk")
+	}
+	return &Error{422, "package_read_only", "Berkas paket hanya-baca; ubah model lewat custom/" + model + ".rk (" + p + " milik paket " + parts[1] + ").",
+		map[string]any{"path": p, "unit": parts[1]}}
 }
 
 func fileExists(p string) bool {
@@ -285,7 +421,14 @@ func writeFile(p string, content *string) error {
 	return os.Rename(tmp, p)
 }
 
-func copyDir(src, dst string) error {
+func copyDir(src, dst string) error { return copyDirSkip(src, dst, nil) }
+
+// siteSkip are the site's top-level folders a sandbox never copies, as backup.Write leaves them out of an archive:
+// uploads and backup archives are not metadata and can be large.
+var siteSkip = map[string]bool{"data": true, "backups": true}
+
+// copyDirSkip is copyDir without the top-level entries named in skip.
+func copyDirSkip(src, dst string, skip map[string]bool) error {
 	if src == "" {
 		return nil
 	}
@@ -293,12 +436,13 @@ func copyDir(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return copyTree(root, dst, map[string]bool{})
+	return copyTree(root, dst, map[string]bool{}, skip)
 }
 
 // copyTree copies the directory dir into dst, following symlinks to files and directories. active holds the
 // resolved directories on the current path, so a link back to an ancestor is skipped instead of looping.
-func copyTree(dir, dst string, active map[string]bool) error {
+// skip names entries of dir itself (not of its subfolders) to leave out.
+func copyTree(dir, dst string, active map[string]bool, skip map[string]bool) error {
 	if active[dir] {
 		return nil
 	}
@@ -312,6 +456,9 @@ func copyTree(dir, dst string, active map[string]bool) error {
 		return err
 	}
 	for _, e := range entries {
+		if skip[e.Name()] {
+			continue
+		}
 		p := filepath.Join(dir, e.Name())
 		target := filepath.Join(dst, e.Name())
 		st, err := os.Stat(p) // follows a symlink
@@ -326,7 +473,7 @@ func copyTree(dir, dst string, active map[string]bool) error {
 			if err != nil {
 				return err
 			}
-			if err := copyTree(real, target, active); err != nil {
+			if err := copyTree(real, target, active, nil); err != nil {
 				return err
 			}
 			continue
@@ -363,6 +510,9 @@ func (r roots) result(ops []Op) (map[string]*string, error) {
 		}
 		switch op.Op {
 		case "create":
+			if cur != nil && op.Path == LockPath { // another package change set wrote the lock first
+				return nil, staleBase(op.Path)
+			}
 			if cur != nil {
 				return nil, fmt.Errorf("op %d: %s already exists; use replace or patch", i, op.Path)
 			}
@@ -421,14 +571,20 @@ func headerURL(kind string, data any) string {
 	return schema.Base + kind + ".json"
 }
 
-// sandbox copies the installation into a temp dir and applies the ops there.
-func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
+// sandbox copies the installation into a temp dir and applies the ops there. restore is a revert's restore: its
+// read-only units are the ones the restored lock still pins (pinnedBy), as in Revert's live roots.
+func (s *Service) sandbox(ops []Op, restore bool) (roots, func(), map[string]*string, error) {
 	dir, err := os.MkdirTemp("", "rangka-cs-*")
 	if err != nil {
 		return roots{}, nil, nil, err
 	}
 	cleanup := func() { os.RemoveAll(dir) }
-	r := roots{apps: filepath.Join(dir, "apps")}
+	// the package cache is not copied: the sandbox's lock names units in the read-only cache, and a sandbox op can no
+	// more write into a package unit than a live one
+	r := roots{apps: filepath.Join(dir, "apps"), pkgs: pinnedAfter(s.packageNames(), ops)}
+	if text, found := lockAfter(ops); restore && found {
+		r.pkgs = pinnedBy(s.packageNames(), text)
+	}
 	if err := copyDir(s.AppsDir, r.apps); err != nil {
 		cleanup()
 		return roots{}, nil, nil, err
@@ -442,7 +598,7 @@ func (s *Service) sandbox(ops []Op) (roots, func(), map[string]*string, error) {
 	}
 	if s.SiteDir != "" {
 		r.site = filepath.Join(dir, "site", filepath.Base(s.SiteDir))
-		if err := copyDir(s.SiteDir, r.site); err != nil {
+		if err := copyDirSkip(s.SiteDir, r.site, siteSkip); err != nil {
 			cleanup()
 			return roots{}, nil, nil, err
 		}
@@ -554,6 +710,20 @@ func str(v any) string {
 		return ""
 	}
 	return fmt.Sprint(v)
+}
+
+// getByID loads a change set of any org (the operator's purge apply).
+func (s *Service) getByID(ctx context.Context, id string) (*ChangeSet, error) {
+	res, err := s.DB.Query(ctx, "select * from rk_changesets where id = $1", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, &Error{404, "not_found", "change set " + id + " not found", nil}
+	}
+	cs := fromRow(res.Maps()[0])
+	cs.ApprovableBy = s.ApprovableBy(cs)
+	return cs, nil
 }
 
 // Get loads a change set.

@@ -54,20 +54,29 @@ type EnqueueOpts struct {
 
 // Engine is the lifecycle runtime. The registry can be swapped while serving (change sets reload it).
 type Engine struct {
-	reg   atomic.Pointer[meta.Registry]
-	gate  regGate // a reload waits for running units of work (reggate.go)
-	DB    *pg.Pool
-	Now   func() time.Time
-	Hooks map[string]Hook
-	Cache cache.Cache
-	Queue Enqueuer
+	// cursorKey seals timeline cursors (contract 0105 §4), loaded from rk_keys on first use
+	cursorMu  sync.Mutex
+	cursorKey []byte
+	reg       atomic.Pointer[meta.Registry]
+	gate      regGate // a reload waits for running units of work (reggate.go)
+	DB        *pg.Pool
+	Now       func() time.Time
+	Hooks     map[string]Hook
+	Cache     cache.Cache
+	Queue     Enqueuer
 	// Notices is how notices leave the kernel beyond its inbox (contract 0066 §3, §4.2).
 	Notices NoticeConfig
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job
 	// options (retry.max, idempotency); nil = calls are only recorded (no connector runtime).
 	CallTarget func(reg *meta.Registry, call string, input map[string]any) (connector, action string, opts EnqueueOpts, err error)
-	OnWrite    func(org, model string)
-	Log        func(format string, args ...any)
+	// CallEnvironment is the connector environment a queued call is pinned to (contract 0079 §2): the one active for
+	// the org when the flow ran, read in the flow's transaction; "" = none (nil = calls are not pinned).
+	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)
+	OnWrite         func(org, model string)
+	Log             func(format string, args ...any)
+	// Webhooks offers record events and emit steps to the org's outbound webhook subscriptions (contract 0092); the
+	// server turns it on. Off: no subscription is read and no delivery is made.
+	Webhooks bool
 
 	// TolerateMissingTables makes a dashboard widget over a table that does not exist yet carry an error
 	// instead of failing the dashboard (live preview of a change set, contract 0015 §4).
@@ -79,7 +88,10 @@ type Engine struct {
 	permCache   sync.Map // *meta.Model → *modelPerms
 	dashGens    sync.Map // org → *atomic.Uint64, the write generation of its dashboards (dashboard.go)
 	dashGenAll  atomic.Uint64
-	parentCache sync.Map // child *meta.Model → parent *meta.Model
+	parentCache sync.Map                      // child *meta.Model → parent *meta.Model
+	wfMigrated  atomic.Pointer[meta.Registry] // the registry whose workflow migration finished (workflow_migrate.go)
+	// connectorNotices remembers the kernel.connector.needs_auth events of the current day (contract 0080 §8)
+	connectorNotices dayMemo
 }
 
 // New makes an engine with the built-in hooks.
@@ -172,20 +184,24 @@ func (v *ValidationError) Error() string {
 	return strings.Join(parts, "; ")
 }
 
-// StatusError carries an HTTP status (404, 409, 400, 501).
+// StatusError carries an HTTP status (404, 409, 400, 501). Detail, when set, adds keys to the error body beside code
+// and message (state_locked carries state and field, contract 0107 §4).
 type StatusError struct {
 	Status int
 	Code   string
 	Msg    string
+	Detail map[string]any
 }
 
 func (s *StatusError) Error() string { return s.Msg }
 
-func notFound(what string) error { return &StatusError{404, "not_found", what + " not found"} }
-func conflict(code, msg string) error {
-	return &StatusError{409, code, msg}
+func notFound(what string) error {
+	return &StatusError{Status: 404, Code: "not_found", Msg: what + " not found"}
 }
-func badRequest(msg string) error { return &StatusError{400, "bad_request", msg} }
+func conflict(code, msg string) error {
+	return &StatusError{Status: 409, Code: code, Msg: msg}
+}
+func badRequest(msg string) error { return &StatusError{Status: 400, Code: "bad_request", Msg: msg} }
 
 // ---------- transactions
 
@@ -206,6 +222,9 @@ type op struct {
 	inFlow bool
 	// manualRun is set for a flow a caller started through REST with an event of their own (contract 0026).
 	manualRun bool
+	// dryRun: the unit of work is always rolled back (a mapping preview, contract 0081 §5); nothing it does may leave a
+	// trace outside the transaction, so notices are not sent and take no rate slot
+	dryRun bool
 	// first is the first record the unit of work wrote (<model>/<name>); primary the first document it submitted or
 	// cancelled (the verb's own document, written after its hooks). The target of an idempotency key is primary, else
 	// first.
@@ -228,6 +247,28 @@ type op struct {
 	override bool
 	// exceptions are the head-office exceptions of a device write, written when the unit commits
 	exceptions []pendingException
+	// hist is the record history of the unit (contract 0101), shared by every op of it and written just before it
+	// commits; flow, flowRun and hook attribute its versions to the flow run or hook writing at the time
+	hist                *historyBuf
+	flow, flowRun, hook string
+	// cascadeOf is the uid of the record whose delete is cascading while a cascaded record's delete steps run (its
+	// Sampah entry is tied to it, contract 0106 §4); unbinned the cascaded records deleted without a bin, whose
+	// attachments the caller removes after the commit
+	cascadeOf string
+	unbinned  []RecordRef
+	// inTransition is set while a workflow transition writes its own record (contract 0107 §3): the write passes
+	// the workflow field lock and the per-state edit rights
+	inTransition bool
+	// transitionNote is the transition the next version of its record records; overlay the state and values a
+	// transition hands to the submit or cancel it runs (workflow.go)
+	transitionNote *transitionNote
+	overlay        *verbOverlay
+	// noticeDrops are the notice drop rows this attempt wrote (store.TakeNoticeSlot)
+	noticeDrops store.NoticeDrops
+	// hooks are the org's active outbound webhook subscriptions, read once per unit of work (contract 0092)
+	hooks *[]WebhookSub
+	// hookCount is how many webhook deliveries this unit of work made (WebhookMaxPerUnit)
+	hookCount int
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -343,7 +384,7 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 	if err != nil {
 		return false, err
 	}
-	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}}
+	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}, hist: &historyBuf{}}
 	defer tx.Rollback(ctx)
 	if err := fn(o); err != nil {
 		if tx.Conflicted() {
@@ -355,6 +396,12 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 		}
 		if len(o.counters) > 0 && nameTaken(err) {
 			return false, &staleCounter{refs: o.counters, err: err}
+		}
+		return false, err
+	}
+	if err := o.flushVersions(); err != nil { // contract 0101 §2: the unit's history, one statement
+		if tx.Conflicted() {
+			return true, fmt.Errorf("%w: %v", errConflict, err)
 		}
 		return false, err
 	}
@@ -403,6 +450,11 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 }
 
 func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
+	return o.eventWas(m, rec, opName, "")
+}
+
+// eventWas is event for a write that renamed the record from was ("" when it kept its name).
+func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error {
 	o.touched[m.Name] = true
 	if o.first == "" {
 		o.first = m.Name + "/" + fmt.Sprint(rec["name"])
@@ -411,6 +463,9 @@ func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
 		o.primary = m.Name + "/" + fmt.Sprint(rec["name"])
 	}
 	ev := store.Event{Type: "record", Org: o.actor.Org, Model: m.Name, Name: fmt.Sprint(rec["name"]), Op: opName}
+	if was != ev.Name {
+		ev.Was = was
+	}
 	if m.IsSubmittable {
 		d := toInt(rec["docstatus"])
 		ev.Docstatus = &d
@@ -432,7 +487,10 @@ func (o *op) event(m *meta.Model, rec store.Record, opName string) error {
 		m["via"], m["device"] = "device", d.Code
 		data = m
 	}
-	return store.Audit(o.ctx, o.tx, o.actor.Org, o.actor.ID, "record."+opName, m.Name+"/"+fmt.Sprint(rec["name"]), summary, data)
+	if err := store.Audit(o.ctx, o.tx, o.actor.Org, o.actor.ID, "record."+opName, m.Name+"/"+fmt.Sprint(rec["name"]), summary, data); err != nil {
+		return err
+	}
+	return o.webhookRecord(m, rec, opName) // outbound webhooks (contract 0092 §2)
 }
 
 func (e *Engine) model(name string) (*meta.Model, error) {

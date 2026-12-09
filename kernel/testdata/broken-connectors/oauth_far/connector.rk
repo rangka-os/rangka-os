@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0017 §5 (and 0078): the kernel sends the OAuth2 refresh only to a declared host, so a token_url on a host
+# hosts: leaves out is reported (token_url_host_undeclared: a warning for a catalogue connector, an error for x_).
+name: oauth_far
+label: {id: OAuth jauh}
+summary: {id: Penghubung contoh yang memperbarui token di host yang tidak dideklarasikan.}
+version: 1.0.0
+hosts: [api.example.com]
+auth:
+  type: oauth2
+  token_url: https://auth.example.com/oauth/token
+  fields:
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+actions:
+  - name: me
+    request: {method: GET, url: https://api.example.com/me}

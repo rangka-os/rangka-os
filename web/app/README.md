@@ -5,7 +5,7 @@ attachments and CSV imports. It is plain React (UMD) plus the design system, wit
 a Rangka kernel over `/api/v1`. The kernel serves this folder at `/app/` (`/` redirects there). Routes are hash routes,
 so deep links survive a reload and the kernel needs no SPA fallback:
 
-`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
+`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
 
 The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 
@@ -82,6 +82,21 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
   toast, or "Muat versi baru" in the account menu, switches over and reloads.
 - **When the worker is off.** `pwa.js` does not register the worker inside a frame (Rangka Cloud embeds the app), on
   plain HTTP other than localhost (a LAN address), or with `?sw=0`. The app then works as a normal website.
+- **Brand of the installed app.** A deployment can install the app under its own name and icon: `rangka serve
+  --brand-dir <dir>` (or `$RANGKA_BRAND_DIR`) serves `<dir>/manifest.webmanifest` and `<dir>/icons/*` in place of the
+  bundled ones (only those paths). `pwa.js` reads the manifest's `short_name` for iOS's home-screen name
+  (`apple-mobile-web-app-title`) and the install and offline messages. Without it the app is "Rangka". A brand
+  directory should hold all five icons the page and manifest name (`icons/icon-192.png`, `icon-512.png`,
+  `maskable-512.png`, `apple-touch-icon.png`, `favicon.svg`): a missing one falls back to Rangka's, so Android and
+  iOS would show different brands.
+- **Push notifications.** Framed by Rangka Cloud, the account menu's "Nyalakan notifikasi" asks the parent (contract
+  0074 §6). Not framed, it uses the kernel (contract 0098 §5) when the operator set the `RANGKA_VAPID_*` variables:
+  the browser asks permission, the worker subscribes with the kernel's key (`GET /api/v1/me/push`), and the device is
+  registered with `POST /api/v1/me/push/devices`; "Matikan notifikasi" unsubscribes and removes it. The menu says
+  "on" only when the kernel confirms the subscription is this person's here (`…/devices/check`; that check also ends
+  a previous person's subscription of the same browser, and one made with an older key), and signing out removes
+  and unsubscribes it. Pengaturan › Notifikasi lists the person's devices with "Hapus". `sw.js` shows the
+  push and opens its link on click. Without push on the kernel, the menu shows nothing.
 - **Kernel headers.** The kernel serves `sw.js`, the manifest and the page with `Cache-Control: no-cache`.
 - **Adding a file.** A new local file in `index.html` must also go into `PRECACHE` in `sw.js`. `test/sw.test.js`
   fails until it does.
@@ -116,13 +131,19 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `shell.js` | Router, sign-in, the shell from `layout.shell` (sidebar or top nav), ⌘K, density, org switcher, 401 handling, Ubah state and the menu editor; mounts last |
 | `ubah.js` | Change-set op builders (pure), Ubah helpers, and the shared Ubah UI: mode toggle, bar, preview banner, change-set card, add dialogs |
 | `list.js` | List (server search, quick filters, sort, pages) and kanban |
+| `views.js` | Saved views in lists (contract 0102): the Tampilan picker, Simpan tampilan, rename, share, role defaults, delete |
 | `form.js` | Form, field editors, link search, child grid, live preview, lifecycle bar, actions, server errors |
 | `fields.js` | Field editors and read-only renderers |
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |
 | `approvals.js` | Approval inbox and the "Menunggu persetujuan" banner |
 | `docs.js` | Print menu and attachments panel |
+| `events.js` | The page's one event stream (`/api/v1/events`), shared by notices and Linimasa; `state()` says when views must poll instead (contract 0040 §4) |
+| `timeline.js` | The form's Linimasa tab: versions, status changes, comments, approvals, attachments and the viewer's own notices in one list, live from the event stream (contract 0105) |
+| `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
+| `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
+| `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
-| `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour |
+| `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour, push subscription |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |
 | `manifest.webmanifest`, `icons/` | Web app manifest and the Sendi icons (192, 512, maskable, Apple touch) |
 | `outbox.js` | Safe writes for work screens: idempotency keys, the IndexedDB outbox and the read cache (contract 0030 §6, §7) |
@@ -155,6 +176,9 @@ absent meta key turns it off and its buttons disappear.
 | Approvals | `GET /api/v1/approvals` exists |
 | Print | `meta.models[m].prints` (or a top-level `meta.prints`) lists formats and `can.print` is not `false`. Cetak checks with `HEAD …/print?as=html` (403/404 become a message), then opens the HTML view in a new tab; on `501 pdf_unavailable` Unduh PDF offers "Cetak dari browser" (HTML view + `window.print()`) |
 | Attachments | `GET /api/v1/r/<model>/<name>/attachments` exists and is not `501 files_disabled` |
+| Riwayat tab | A saved record whose model does not set `track_changes: false`; it reads `GET /api/v1/r/<model>/<name>/versions` |
+| Sampah | `meta.models[m].trash` is `true` for some model (the kernel keeps a bin); the form's Hapus says whether the record goes to Sampah or is deleted for good |
+| Hapus on the form | A saved record that is not submitted, when `can.delete` is not `false`; the record goes to Sampah when its model keeps a bin |
 | Imports | `meta.imports` is not empty |
 | Processes | `GET /api/v1/processes` answers 200 with at least one process; 404, 403 or any failure turns the "Proses bisnis" entry and `#/proses` off. The canvas is read only: no edit form, no layout save |
 | Buttons per action | `meta.models[m].can[action]` when present |

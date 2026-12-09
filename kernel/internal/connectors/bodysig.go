@@ -29,12 +29,6 @@ import (
 
 var concatPlaceholder = regexp.MustCompile(`\{(auth|body)\.([A-Za-z0-9_.-]+)\}`)
 
-// bodySigned reports whether verify.signature is a body-field signature.
-func bodySigned(sig map[string]any) bool {
-	_, hasConcat := sig["concat"]
-	return meta.Str(sig, "field") != "" || hasConcat
-}
-
 // bodyText reads a dotted path of the parsed body as signing text: a string as it is, a number in the text the
 // vendor sent it (the body is decoded with UseNumber). Anything else, and an empty string, is no value.
 func bodyText(body any, path string) (string, bool) {

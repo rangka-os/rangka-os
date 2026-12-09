@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: salah_nama
+source: {connector: hubspot, trigger: deal_changed}
+target: peluang
+key: tutup
+fields:
+  judul: "42"
+  tidak_ada: source.deal_name
+  skor: "10"
+  nilai: "'banyak'"
+  prioritas: "'ya'"
+  catatan: "(source.deal_name"
+  tahap: "'menang_besar'"

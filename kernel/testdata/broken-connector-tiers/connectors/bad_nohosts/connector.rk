@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# environment_host_undeclared: environments without hosts:.
+name: bad_nohosts
+label: {id: Tanpa host}
+summary: {id: Penghubung contoh untuk uji kode validator.}
+version: 0.1.0
+environments:
+  - name: sandbox
+    test: true
+    values: {base_url: 'https://api.sandbox.example.com/v1'}
+auth:
+  type: none
+actions:
+  - name: ping
+    label: {id: Ping}
+    request:
+      method: GET
+      url: '{env.base_url}/ping'

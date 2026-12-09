@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0090 §1: a consent connector. The owner presses Sambungkan; the kernel runs the vendor's consent with the
+# installation's google app (or the owner's own client), exchanges the code and stores the tokens.
+name: sheets_demo
+label: {id: Sheets demo}
+summary:
+  id: Baca rentang sel dari spreadsheet.
+  en: Read a range from a spreadsheet.
+category: operations
+icon: file-excel-2-line
+version: 0.1.0
+vendor: Google
+hosts: [sheets.googleapis.com, oauth2.googleapis.com, accounts.google.com, openidconnect.googleapis.com]
+auth:
+  type: oauth2
+  token_url: https://oauth2.googleapis.com/token
+  consent:
+    app: google
+    authorize_url: https://accounts.google.com/o/oauth2/v2/auth
+    scopes: [https://www.googleapis.com/auth/spreadsheets.readonly, openid, email]
+    params: {access_type: offline, prompt: consent}
+    issuer: https://accounts.google.com
+    userinfo: {url: https://openidconnect.googleapis.com/v1/userinfo, account: email}
+    revoke_url: https://oauth2.googleapis.com/revoke
+  fields:
+    - {name: client_id, label: {id: Client ID OAuth}, required: false}
+    - {name: client_secret, label: {id: Client secret OAuth}, secret: true, required: false}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Kedaluwarsa}, required: false}
+actions:
+  - name: get_values
+    label: {id: Baca rentang}
+    request:
+      method: GET
+      url: https://sheets.googleapis.com/v4/spreadsheets/{input.spreadsheet_id}/values/{input.range}
+    input:
+      - {name: spreadsheet_id, type: data, required: true}
+      - {name: range, type: data, required: true}
+    output:
+      values: "'values' in response ? values : []"

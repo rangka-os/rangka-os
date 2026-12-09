@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/system.json
+# Contract 0090 §3.2, broken: a literal client secret, a platform variable, an unknown connector.
+db: {driver: postgres, url: '${DATABASE_URL}'}
+secrets: {driver: db}
+oauth_apps:
+  google:
+    client_id: 1234-abc.apps.googleusercontent.com
+    client_secret: GOCSPX-literal-secret
+    connectors: [consent_bad, sheets_nope]
+  zoho:
+    client_id: '${RANGKA_ZOHO_ID}'
+    client_secret: '${RANGKA_OAUTH_APP_ZOHO_CLIENT_SECRET}'

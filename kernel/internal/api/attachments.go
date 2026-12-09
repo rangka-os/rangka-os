@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
@@ -107,7 +108,42 @@ func (s *Server) attachmentRecord(w http.ResponseWriter, r *http.Request, c *cal
 	return row, rec, true
 }
 
-// dropBlobIfUnused removes a blob that no row of the org points at. Callers hold blobMu.
+// keyedLocks is a mutex per key, held only while a key is in use: the S3 round trips of one blob never wait for
+// another blob's (review 18.14a L5).
+type keyedLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyedLock
+}
+
+type keyedLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedLocks) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[string]*keyedLock{}
+	}
+	l := k.m[key]
+	if l == nil {
+		l = &keyedLock{}
+		k.m[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(k.m, key)
+		}
+		k.mu.Unlock()
+	}
+}
+
+// dropBlobIfUnused removes a blob that no row of the org points at. Callers hold the blob's lock (blobLocks).
 func (s *Server) dropBlobIfUnused(ctx context.Context, org, sum string) error {
 	n, err := store.CountBlobRefs(ctx, s.DB, org, sum)
 	if err != nil || n > 0 {
@@ -182,22 +218,21 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, c *cal
 	}
 	a := &store.Attachment{Org: c.actor.Org, Model: model, Record: name, Filename: filename,
 		ContentType: files.SniffType(cr.head, filename), Size: size, SHA256: sum, CreatedBy: c.actor.ID}
-	s.blobMu.Lock()
+	a.RID, _ = store.RecordRID(ctx, s.DB, c.actor.Org, model, name) // the timeline's key (contract 0105 §2); "" until backfilled
+	unlock := s.blobLocks.lock(a.Org + "/" + sum)
 	// a delete of another row with the same bytes may have removed the blob between Put and here
-	f, err := s.Files.Open(c.actor.Org, sum)
-	if err != nil {
-		s.blobMu.Unlock()
+	if _, err := s.Files.Stat(c.actor.Org, sum); err != nil {
+		unlock()
 		fail(w, fmt.Errorf("blob vanished during upload, try again: %w", err))
 		return
 	}
-	f.Close()
 	err = store.InsertAttachment(ctx, s.DB, a)
 	if err != nil {
 		if derr := s.dropBlobIfUnused(ctx, a.Org, sum); derr != nil {
 			s.logf("attachments: cleanup %s: %v", sum, derr)
 		}
 	}
-	s.blobMu.Unlock()
+	unlock()
 	if err != nil {
 		fail(w, err)
 		return
@@ -205,6 +240,9 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, c *cal
 	if err := store.Audit(ctx, s.DB, a.Org, c.actor.ID, "attachment.added", model+"/"+name, filename,
 		map[string]any{"id": a.ID, "filename": filename, "size": size, "sha256": sum}); err != nil {
 		s.logf("attachments: audit %s: %v", a.ID, err)
+	}
+	if err := s.Engine.TimelineEvent(ctx, c.actor, model, name); err != nil { // contract 0105 §5
+		s.logf("attachments: timeline event %s: %v", a.ID, err)
 	}
 	writeJSON(w, http.StatusCreated, attachmentItem(a))
 }
@@ -244,6 +282,9 @@ func contentDisposition(disp, filename string) string {
 	return disp + "; filename*=UTF-8''" + b.String()
 }
 
+// maxRanges is the most ranges one download may ask for; more are answered with the whole file.
+const maxRanges = 5
+
 // GET /api/v1/attachments/{id}
 func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !s.filesOn(w) {
@@ -253,7 +294,7 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request, c *caller
 	if !ok {
 		return
 	}
-	f, err := s.Files.Open(row.Org, row.SHA256)
+	f, err := files.OpenFor(r.Context(), s.Files, row.Org, row.SHA256)
 	if errors.Is(err, os.ErrNotExist) {
 		attachmentNotFound(w)
 		return
@@ -275,6 +316,10 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request, c *caller
 	}
 	h.Set("Cache-Control", "private, max-age=0")
 	h.Set("Content-Disposition", contentDisposition(disp, row.Filename))
+	if strings.Count(r.Header.Get("Range"), ",") >= maxRanges {
+		// many ranges would each cost a read from the store (review 18.14a L2): serve the whole file instead
+		r.Header.Del("Range")
+	}
 	http.ServeContent(w, r, "", row.CreatedAt, f) // sets Content-Length, honours Range
 }
 
@@ -326,14 +371,14 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, c *cal
 		writeError(w, http.StatusConflict, "in_use", "Lampiran ini dipakai sebagai foto atau tanda tangan catatan; kosongkan field itu dulu")
 		return
 	}
-	s.blobMu.Lock()
 	err := store.DeleteAttachment(ctx, s.DB, row.Org, row.ID)
 	if err == nil {
+		unlock := s.blobLocks.lock(row.Org + "/" + row.SHA256)
 		if derr := s.dropBlobIfUnused(ctx, row.Org, row.SHA256); derr != nil {
 			s.logf("attachments: remove blob %s: %v", row.SHA256, derr)
 		}
+		unlock()
 	}
-	s.blobMu.Unlock()
 	if err != nil {
 		fail(w, err)
 		return
@@ -342,14 +387,15 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, c *cal
 		map[string]any{"id": row.ID, "filename": row.Filename, "size": row.Size, "sha256": row.SHA256}); err != nil {
 		s.logf("attachments: audit %s: %v", row.ID, err)
 	}
+	if err := s.Engine.TimelineEvent(ctx, c.actor, row.Model, row.Record); err != nil { // contract 0105 §5
+		s.logf("attachments: timeline event %s: %v", row.ID, err)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // removeRecordAttachments runs after a record delete committed: rows go, then blobs nothing else uses.
 // Errors are logged, the record is already gone.
 func (s *Server) removeRecordAttachments(ctx context.Context, org, model, name string) {
-	s.blobMu.Lock()
-	defer s.blobMu.Unlock()
 	rows, err := store.DeleteRecordAttachments(ctx, s.DB, org, model, name)
 	if err != nil {
 		s.logf("attachments: delete rows of %s/%s: %v", model, name, err)
@@ -364,8 +410,10 @@ func (s *Server) removeRecordAttachments(ctx context.Context, org, model, name s
 			continue
 		}
 		done[a.SHA256] = true
+		unlock := s.blobLocks.lock(org + "/" + a.SHA256)
 		if err := s.dropBlobIfUnused(ctx, org, a.SHA256); err != nil {
 			s.logf("attachments: remove blob %s: %v", a.SHA256, err)
 		}
+		unlock()
 	}
 }

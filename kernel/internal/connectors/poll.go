@@ -85,8 +85,11 @@ func (rt *Runtime) Poll(ctx context.Context, org, connector, trigger string) (*P
 		}
 	}
 	if meta.Str(meta.AsMap(c["auth"]), "type") == "oauth2" {
+		var ce *CallError
 		if err := rt.refreshIfDue(ctx, org, connector); errors.Is(err, ErrNeedsAuth) {
 			return &PollResult{Skipped: "needs_auth"}, nil
+		} else if errors.As(err, &ce) && ce.Retryable {
+			return nil, err // the token service is down (contract 0090 §3.3): the next slot tries again
 		}
 	}
 	if company {
@@ -205,6 +208,8 @@ func (rt *Runtime) pollOne(ctx context.Context, org, connector, trigger string, 
 		return &PollResult{Skipped: "needs_auth"}, nil
 	}
 	res := &PollResult{}
+	_, pa, _ := rt.Action(connector, action)
+	gql := graphqlSpec(pa) != nil
 	var merged map[string]any
 	callCtx := ctx
 	seen := map[string]bool{}
@@ -235,7 +240,12 @@ func (rt *Runtime) pollOne(ctx context.Context, org, connector, trigger string, 
 			break
 		}
 		seen[next] = true
-		if strings.Contains(next, "://") || strings.HasPrefix(next, "/") {
+		if gql {
+			// a GraphQL cursor is always a page value, never a URL or a number (contract 0093 §4)
+			if input, err = inputFor(next); err != nil {
+				return nil, err
+			}
+		} else if strings.Contains(next, "://") || strings.HasPrefix(next, "/") {
 			callCtx = context.WithValue(ctx, pageURLKey{}, next)
 		} else {
 			callCtx = ctx

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087: sign_invalid (sign: false without auth.sign)
+name: sign_off_bad
+label: {id: Sign off bad}
+summary: {id: sign false tanpa auth.sign.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: token
+  fields:
+    - {name: token, label: {id: Token}, secret: true}
+actions:
+  - name: ping
+    sign: false
+    request: {method: GET, url: https://api.vendor.example.com/ping, headers: {Authorization: 'Bearer {auth.token}'}}

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -41,8 +42,21 @@ func (s *Server) mayManageSecrets(c *caller) bool {
 	return false
 }
 
-// connectorAuthGuard checks the caller and the connector, and answers when either is refused.
+// connectorAuthGuard checks the caller and that secrets are configured, and answers when either is refused.
 func (s *Server) connectorAuthGuard(w http.ResponseWriter, c *caller, write bool) bool {
+	if !s.connectorCallerGuard(w, c, write) {
+		return false
+	}
+	if s.Secrets == nil {
+		writeError(w, 501, "secrets_disabled", "secrets are not configured on this kernel")
+		return false
+	}
+	return true
+}
+
+// connectorCallerGuard is the caller rule of a secret read or write (§3): the owner or a connector_auth role; never
+// the assistant or an OIDC helper; a token writes only with secrets:write or secrets:host. It answers a refusal.
+func (s *Server) connectorCallerGuard(w http.ResponseWriter, c *caller, write bool) bool {
 	switch c.p.Via {
 	case "ai", "oidc": // agents and helpers never reach connector secrets (§3, §4)
 		writeError(w, 403, "ai_forbidden", "Zafdoz dan helper tidak bisa membaca atau mengatur kunci penghubung; minta pemilik usaha.")
@@ -54,10 +68,6 @@ func (s *Server) connectorAuthGuard(w http.ResponseWriter, c *caller, write bool
 	}
 	if !s.mayManageSecrets(c) {
 		writeError(w, 403, "forbidden", msgConnectorAuthForbidden)
-		return false
-	}
-	if s.Secrets == nil {
-		writeError(w, 501, "secrets_disabled", "secrets are not configured on this kernel")
 		return false
 	}
 	return true
@@ -111,8 +121,16 @@ func (s *Server) getConnectorAuth(w http.ResponseWriter, r *http.Request, c *cal
 	if s.isHostConnector(name) {
 		providedBy = secrets.ByHost
 	}
+	// the account the keys are for (contract 0082 §5): a secret PUT sends it back as expect_account
+	var account any
+	if _, binding, _, err := s.Secrets.Account(r.Context(), c.actor.Org, name); err != nil {
+		fail(w, err)
+		return
+	} else if fp := secrets.Fingerprint(binding); fp != "" {
+		account = fp
+	}
 	writeJSON(w, 200, map[string]any{"connector": name, "org": c.actor.Org, "driver": s.Secrets.Driver(),
-		"writable": s.Secrets.Writable(), "provided_by": providedBy, "fields": list})
+		"writable": s.Secrets.Writable(), "provided_by": providedBy, "fields": list, "account": account})
 }
 
 func (s *Server) putConnectorAuth(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -128,16 +146,20 @@ func (s *Server) putConnectorAuth(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	var body struct {
-		Value *string `json:"value"`
+		Value         *string `json:"value"`
+		ExpectAccount string  `json:"expect_account"`
 	}
 	if err := readJSON(r, &body); err != nil || body.Value == nil {
 		writeError(w, 400, "bad_json", `send {"value": "…"}`)
 		return
 	}
-	_, err := s.Secrets.SetFrom(r.Context(), c.actor.Org, name, field, *body.Value, c.actor.ID, source)
+	// a secret of a connector with account hosts says which account it is for: the one GET …/auth showed
+	// (contract 0082 §5), so a host changed while the person typed the key never receives it
+	_, err := s.Secrets.SetExpect(r.Context(), c.actor.Org, name, field, *body.Value, c.actor.ID, source, body.ExpectAccount)
 	if secretsFail(w, err) {
 		return
 	}
+	s.forgetConsent(r, c, name, field)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -156,6 +178,7 @@ func (s *Server) deleteConnectorAuth(w http.ResponseWriter, r *http.Request, c *
 	if secretsFail(w, s.Secrets.DeleteFrom(r.Context(), c.actor.Org, name, field, c.actor.ID, source)) {
 		return
 	}
+	s.forgetConsent(r, c, name, field)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -170,6 +193,14 @@ func secretsFail(w http.ResponseWriter, err error) bool {
 		writeError(w, 409, "secrets_key_missing", "Kernel belum punya kunci enkripsi (RANGKA_MASTER_KEY); jalankan rangka keygen lalu mulai ulang.")
 	case errors.Is(err, secrets.ErrUnknownField):
 		writeError(w, 404, "unknown_field", "Penghubung ini tidak punya field itu.")
+	case errors.Is(err, meta.ErrAccountHostInvalid): // contract 0082 §2: the value is a host name, never a secret
+		writeError(w, 400, "account_host_invalid", "Alamat akun tidak sah: "+strings.TrimPrefix(err.Error(), "account_host_invalid: "))
+	case errors.Is(err, secrets.ErrAccountExpected): // contract 0082 §5: a key says which account it is for
+		writeError(w, 428, "account_expected", "Muat ulang kunci penghubung ini lalu simpan lagi: kunci harus menyebut akun yang dituju (expect_account dari GET …/auth).")
+	case errors.Is(err, secrets.ErrAccountChanged): // contract 0082 §5: the account changed since the form was read
+		writeError(w, 409, "account_host_changed", "Alamat akun penghubung ini berubah sejak halaman dibuka. Periksa alamatnya, lalu isi kuncinya lagi.")
+	case errors.Is(err, secrets.ErrAccountHostFirst): // contract 0082 §5
+		writeError(w, 409, "account_host_first", "Isi dulu alamat akun penghubung ini, baru kuncinya ("+strings.TrimPrefix(err.Error(), "account_host_first: ")+").")
 	case errors.Is(err, secrets.ErrEmptyValue):
 		writeError(w, 400, "empty_value", "Nilai tidak boleh kosong; untuk menghapus pakai DELETE.")
 	default:

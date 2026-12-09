@@ -69,6 +69,7 @@ type Column struct {
 // Index of a table.
 type Index struct {
 	Name, Def string
+	suffix    string // ModelTable's name suffix: Name is identName(<table>_<suffix>)
 }
 
 // Table is the desired shape of a model's table.
@@ -130,6 +131,10 @@ func ModelTable(m *meta.Model) Table {
 		col("parent_field", "text", true, "")
 		col("idx", "integer", true, "0")
 	} else {
+		// the record's incarnation (contract 0101 §1): set on insert, kept by a submit's renaming, never reused; the record
+		// history is keyed on it, so a name used again is another record. No field can be called _rid (names start with
+		// a letter).
+		col(RIDColumn, "uuid", true, "gen_random_uuid()")
 		col("created_by", "text", false, "")
 		if m.NamingOn == "device" { // the paired device the record was made on (contract 0058 §6)
 			col("created_device", "text", false, "")
@@ -151,7 +156,7 @@ func ModelTable(m *meta.Model) Table {
 	tn := t.Name
 	idx := func(suffix, def string) {
 		name := identName(tn + "_" + suffix)
-		t.Indexes = append(t.Indexes, Index{name, strings.ReplaceAll(def, "{name}", pg.QuoteIdent(name))})
+		t.Indexes = append(t.Indexes, Index{name, strings.ReplaceAll(def, "{name}", pg.QuoteIdent(name)), suffix})
 	}
 	if m.IsChild {
 		idx("parent_idx", fmt.Sprintf("create index if not exists {name} on %s (org_id, parent)", pg.QuoteIdent(tn)))
@@ -345,7 +350,9 @@ func expired(name string, now time.Time) bool {
 // older than 30 days are dropped; without it they are reported as notes.
 // Every model table gets row-level security (policy rk_org): a new table in its create step, an existing
 // table without it in a low-risk step of its own that rolls back to no row-level security.
-func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool) (steps []Step, notes []string) {
+// Tables in keep (the detached units' r_<model> tables, KeepTables) and their soft-deleted twins are never renamed
+// or dropped, whatever allowDestructive says (contract 0004 §7); a note says so.
+func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool, keep map[string]bool) (steps []Step, notes []string) {
 	add := func(sql, reverse, risk string, destructive bool) {
 		steps = append(steps, Step{SQL: sql, Reverse: reverse, Risk: risk, Destructive: destructive})
 	}
@@ -382,6 +389,15 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 				want[c.Name] = true
 				cq := pg.QuoteIdent(c.Name)
 				dt, ok := cols[c.Name]
+				if !ok && c.Name == RIDColumn {
+					// online (contract 0101 §1a): a volatile default would rewrite the table under an exclusive lock, so
+					// the column comes nullable with the default for new rows only; BackfillRIDs fills the old rows in
+					// batches outside this transaction and then makes it not null
+					add(fmt.Sprintf("alter table %s add column %s %s;\nalter table %s alter column %s set default %s", tq, cq, c.Type, tq, cq, c.Default),
+						fmt.Sprintf("alter table %s drop column %s", tq, cq), RiskMedium, false)
+					notes = append(notes, fmt.Sprintf("%s gets a record uid (%s): existing rows are filled in the background, in batches", t.Name, RIDColumn))
+					continue
+				}
 				if !ok {
 					s := fmt.Sprintf("alter table %s add column %s %s", tq, cq, c.Type)
 					if c.Default != "" {
@@ -446,6 +462,12 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 	sort.Strings(gone)
 	for _, t := range gone {
 		tq := pg.QuoteIdent(t)
+		if kept := keptTable(t, keep); kept != "" {
+			if !strings.HasPrefix(t, softDeletePrefix) || (allowDestructive && expired(t, now)) {
+				notes = append(notes, fmt.Sprintf("%s belongs to a detached unit (%s); the table and its data are kept", t, kept))
+			}
+			continue
+		}
 		switch {
 		case strings.HasPrefix(t, softDeletePrefix):
 			if allowDestructive && expired(t, now) {
@@ -462,9 +484,59 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 	return steps, notes
 }
 
+// keptTable returns the kept table that table is, or is a soft-deleted twin of (_del_<YYYYMMDD>_<kept>, shortened
+// by identName when long), or "".
+func keptTable(table string, keep map[string]bool) string {
+	if keep[table] {
+		return table
+	}
+	if _, ok := softDeletedOn(table); !ok {
+		return ""
+	}
+	prefix, rest := table[:14], table[14:]
+	if keep[rest] {
+		return rest
+	}
+	if len(table) == 63 {
+		for k := range keep {
+			if identName(prefix+k) == table {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// KeepTables is the set of r_<model> tables never renamed or dropped (contract 0004 §7): the models of the detached
+// units and of every package unit the lock still names that is not installed (dropped from config.rk without an
+// uninstall), without any table an installed model also has.
+func KeepTables(reg *meta.Registry) map[string]bool {
+	installed := map[string]bool{}
+	for _, t := range Tables(reg) {
+		installed[t.Name] = true
+	}
+	out := map[string]bool{}
+	for m := range reg.DetachedModels() {
+		if t := TableName(m); !installed[t] {
+			out[t] = true
+		}
+	}
+	for _, a := range reg.Apps {
+		if a.Detached || !reg.IsPackage(a.Name) || reg.IsInstalled(a.Name) {
+			continue
+		}
+		for _, m := range a.Models {
+			if t := TableName(m); !installed[t] {
+				out[t] = true
+			}
+		}
+	}
+	return out
+}
+
 // Plan returns the statements of PlanSteps (without soft deletes or drops) and its notes.
 func Plan(desired []Table, live *Live) (stmts, notes []string) {
-	steps, notes := PlanSteps(desired, live, time.Now(), false)
+	steps, notes := PlanSteps(desired, live, time.Now(), false, nil)
 	for _, s := range steps {
 		stmts = append(stmts, s.SQL)
 	}
@@ -527,6 +599,9 @@ type MigrateOpts struct {
 	// `rangka migrate` and once by `serve` at boot, not by a change set's reload, a restore or a cold start, which
 	// would pay the count and drop the notes (audit 14 Nov N1)
 	SubmittedNotes bool
+	// Keep are extra tables never renamed or dropped; MigrateWith always adds KeepTables(reg), the detached units'
+	// tables (contract 0004 §7)
+	Keep map[string]bool
 }
 
 // Migrate creates kernel tables, applies the model diff in one transaction and records file hashes.
@@ -535,7 +610,9 @@ func Migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, dryRun bool, 
 }
 
 // MigrateWith plans the model diff as steps, refuses destructive steps unless allowed, and applies the rest in
-// one transaction, recording them with their reverses in rk_migrations.
+// one transaction, recording them with their reverses in rk_migrations. The installed package units' pending data
+// steps (contract 0004 §6.4) run in the same transaction and are recorded in rk_package_steps: renames before the
+// model diff, which is planned as if they had run, and copies after it. The detached units' tables are kept.
 func MigrateWith(ctx context.Context, db *pg.Pool, reg *meta.Registry, o MigrateOpts) (*MigrateResult, error) {
 	return migrate(ctx, db, reg, Tables(reg), o)
 }
@@ -554,11 +631,43 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	if o.Now != nil {
 		now = o.Now
 	}
-	steps, notes := PlanSteps(desired, live, now(), o.AllowDestructive)
+	keep := KeepTables(reg)
+	for t := range o.Keep {
+		keep[t] = true
+	}
+	renames, copies, err := planDataSteps(ctx, q, reg, live, desired, nil)
+	if err != nil {
+		return nil, err
+	}
+	planned, notes := PlanSteps(desired, live, now(), o.AllowDestructive, keep)
 	if o.SubmittedNotes {
-		// counted on the pool, not q: a count that fails in a dry run's transaction would abort it (audit N4)
+		// counted on the pool, not q: a count that fails in a dry run's transaction would abort it (audit N4); a
+		// table a rename step moves is no longer in live, so it is not counted as left
 		notes = append(notes, submittedLeftNotes(ctx, db, desired, live)...)
 	}
+	// order: renames, the additive model diff, then copies (their target columns exist and their sources are not
+	// soft-deleted yet), then the destructive model diff
+	var steps []Step
+	for _, p := range renames {
+		if p.Step.SQL != "" {
+			steps = append(steps, p.migrationStep())
+		}
+	}
+	var destructive []Step
+	for _, s := range planned {
+		if s.Destructive {
+			destructive = append(destructive, s)
+		} else {
+			steps = append(steps, s)
+		}
+	}
+	nPre := len(steps)
+	for _, p := range copies {
+		if p.Step.SQL != "" {
+			steps = append(steps, p.migrationStep())
+		}
+	}
+	steps = append(steps, destructive...)
 	res := &MigrateResult{Notes: notes, Risk: HighestRisk(steps)}
 	for _, s := range steps {
 		if s.Destructive && !o.AllowDestructive {
@@ -597,7 +706,10 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	for _, s := range res.Steps {
+	// the field backfill runs after the additive steps and before the copies, so a compute does not overwrite the
+	// copied values; the destructive steps run last (nothing before nPre is ever refused)
+	pre, post := res.Steps[:nPre], res.Steps[nPre:]
+	for _, s := range pre {
 		if _, err := tx.Exec(ctx, s.SQL); err != nil {
 			return nil, fmt.Errorf("%s: %w", firstLine(s.SQL), err)
 		}
@@ -611,6 +723,16 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	}
 	if err := backfillFields(ctx, tx, reg, desired, res.Steps); err != nil {
 		return nil, err
+	}
+	for _, s := range post {
+		if _, err := tx.Exec(ctx, s.SQL); err != nil {
+			return nil, fmt.Errorf("%s: %w", firstLine(s.SQL), err)
+		}
+	}
+	for _, p := range append(renames, copies...) {
+		if err := p.record(ctx, tx); err != nil {
+			return nil, fmt.Errorf("record data step %s %s: %w", p.Unit, p.PendingStep.Step.ID, err)
+		}
 	}
 	if len(res.Steps) > 0 {
 		if _, err := tx.Query(ctx, "insert into rk_migrations (source, statements, steps, risk) values ($1, $2, $3, $4)",
@@ -820,6 +942,8 @@ type RollbackOpts struct {
 	N                        int // how many of the latest migrations to undo
 	DryRun, AllowDestructive bool
 	Before                   func(ctx context.Context, steps []Step) error // runs before any statement is applied
+	// Keep are tables a rollback never drops: the detached units' tables (KeepTables, contract 0004 §7)
+	Keep map[string]bool
 }
 
 // RollbackResult reports what a rollback did.
@@ -828,6 +952,31 @@ type RollbackResult struct {
 	Statements []string `json:"statements"`
 	Steps      []Step   `json:"steps"`             // the reverse steps, in the order they run
 	Refused    []Step   `json:"refused,omitempty"` // destructive reverse steps not allowed; nothing was applied
+}
+
+// dropsKept returns the kept table (or soft-deleted twin of one) a statement of sql drops, or drops a column of, or "".
+func dropsKept(sql string, keep map[string]bool) string {
+	if len(keep) == 0 {
+		return ""
+	}
+	for _, stmt := range strings.Split(sql, ";\n") {
+		stmt = strings.TrimSpace(stmt)
+		var rest string
+		if r, ok := strings.CutPrefix(stmt, "drop table "); ok {
+			rest = r
+		} else if r, ok := strings.CutPrefix(stmt, "alter table "); ok && strings.Contains(r, " drop column ") {
+			rest = strings.TrimPrefix(r, "only ")
+		} else {
+			continue
+		}
+		rest = strings.TrimPrefix(rest, "if exists ")
+		rest = strings.TrimPrefix(rest, "only ")
+		name := strings.ReplaceAll(strings.Trim(strings.Fields(rest + " ")[0], `"`), `""`, `"`)
+		if keptTable(name, keep) != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // dropsData reports whether a statement drops a table or a column.
@@ -914,6 +1063,9 @@ func planRollback(ctx context.Context, q pg.Querier, o RollbackOpts, lock bool) 
 			s := steps[i]
 			if s.Reverse == "" {
 				return nil, fmt.Errorf("migration %d: %s has no reverse: %w", id, firstLine(s.SQL), ErrIrreversible)
+			}
+			if t := dropsKept(s.Reverse, o.Keep); t != "" {
+				return nil, fmt.Errorf("rollback: migration %d would drop %s, which belongs to a detached or locked package unit and is kept", id, t)
 			}
 			rs := Step{SQL: s.Reverse, Reverse: s.SQL, Risk: s.Risk, Destructive: s.Destructive || dropsData(s.Reverse)}
 			if rs.Destructive {

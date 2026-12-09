@@ -502,6 +502,8 @@ test("opsAddTable writes into the site company module (fixtures for the kernel c
 
 test("riskReasonText says the kernel's risk reasons in Bahasa Indonesia", () => {
   assert.strictEqual(RA.riskReasonText("installs catatan (with what they require)"), "Memasang catatan beserta yang dibutuhkannya");
+  assert.strictEqual(RA.riskReasonText("installs unofficial connector wablas (the vendor may ban numbers or accounts)"),
+    "Memasang sambungan tidak resmi wablas: penyedianya bisa memblokir nomor atau akun usaha");
   assert.strictEqual(RA.riskReasonText("removes stock (preview counts their rows; rows stay, tables are kept)"),
     "Melepas stock (pratinjau menghitung datanya; data dan tabelnya tetap disimpan)");
   assert.strictEqual(RA.riskReasonText("contacts leaves config.modules but stays installed (another unit requires it)"),

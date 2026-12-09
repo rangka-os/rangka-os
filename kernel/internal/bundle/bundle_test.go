@@ -341,3 +341,27 @@ func waitReady(t *testing.T, dir string, n int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestPackages(t *testing.T) {
+	// A development build bundles no packages: empty, not an error.
+	old := bundled
+	t.Cleanup(func() { bundled = old })
+	bundled = fstest.MapFS{"files/README.md": {Data: []byte("x")}}
+	if f, idx := Packages(); len(f) != 0 || idx != nil || PackagesIndexSig() != nil {
+		t.Fatalf("empty bundle: %d files, index %q", len(f), idx)
+	}
+	bundled = fstest.MapFS{
+		"files/packages/crm-0.2.0.rkpkg":      {Data: []byte("crm")},
+		"files/packages/contacts-1.3.0.rkpkg": {Data: []byte("contacts")},
+		"files/packages/index.json":           {Data: []byte(`{"serial":1}`)},
+		"files/packages/index.sig":            {Data: []byte(`[]`)},
+		"files/packages/notes.txt":            {Data: []byte("skip")},
+	}
+	f, idx := Packages()
+	if len(f) != 2 || string(f["crm-0.2.0.rkpkg"]) != "crm" || string(f["contacts-1.3.0.rkpkg"]) != "contacts" {
+		t.Fatalf("files %v", f)
+	}
+	if string(idx) != `{"serial":1}` || string(PackagesIndexSig()) != `[]` {
+		t.Fatalf("index %q sig %q", idx, PackagesIndexSig())
+	}
+}

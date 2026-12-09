@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# private_key_sent (contract 0077): an RSA key as basic auth's first secret field and as the mail password
+name: signing_leak_bad
+label: {id: Signing leak bad}
+summary: {id: Kunci privat yang ikut terkirim.}
+version: 1.0.0
+hosts: [api.bank.example.com]
+auth:
+  type: basic
+  fields:
+    - {name: private_key, label: {id: Private key}, secret: true}
+    - {name: client_id, label: {id: Client ID}}
+  sign: {alg: rsa-sha256, key: private_key, header: X-SIGNATURE, lines: ['{auth.client_id}']}
+mail:
+  username: '{auth.client_id}'
+  password: '{auth.private_key}'
+  send: {host: smtp.bank.example.com}
+actions:
+  - name: ping
+    request: {method: GET, url: https://api.bank.example.com/ping}

@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Synthetic connector for TestDumpRoundTrip (rangka-os#420): the string shapes that a literal block scalar (|)
+# cannot carry. A courier API that signs "{time}\r\n{method}\r\n{path}\r\n\r\n{body}" with HMAC needs the CR LF
+# pairs kept; Dump used to write that as a block, which reads back with plain LF and so a wrong signature.
+name: courier_sign
+label: {id: Kurir bertanda tangan}
+version: 0.1.0
+auth:
+  type: hmac
+  sign:
+    algorithm: sha256
+    message: "{time}\r\n{method}\r\n{path}\r\n\r\n{body}"
+    header: "hmac {key}:{time}:{signature}"
+  carriage_return: "line one\rline two"
+actions:
+  - name: quote
+    label: {id: Cek ongkir}
+    body: "  indented first line\nsecond line\n"
+    note: "\n  blank first line then indented\n"
+    only_breaks: "\n\n"
+    template: |
+      plain block
+        with a nested line
+      kept as is
+    steps:
+      - "\r\n"
+      - "tab\tinside\nand a newline"

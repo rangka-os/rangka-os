@@ -74,6 +74,10 @@ Full rules: [contract 0013](https://github.com/rangka-os/rangka-os/blob/main/doc
 `label` (Bahasa Indonesia required, English optional), `required`, `default` and `compute` (CEL), `read_only`,
 `hidden`, `in_list`, `in_filter`, `unique`, `index`, `help`, `depends_on` (CEL: show the field only when true).
 `money: true` and `stock: true` mark fields whose changes are high risk; `currency` and `money` fields are money by default.
+`track_changes: false` keeps a field's values out of the [change history](/concepts/documents#change-history) (it reads
+"changed"); on the model it turns the history off for that model.
+On a model, `trash: false` makes deletes permanent instead of moving the record to
+[Sampah](/concepts/documents#sampah-restoring-a-deleted-record).
 
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends
 is dropped and the default or the stored value stays. A table's `min_rows` is checked when a client saves the

@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0084 §2: the kid names the assertion key itself (sent in the JWT header), and auth.sign sends the key in a
+# header
+name: oauth_kid_bad
+label: {id: OAuth kid bad}
+summary: {id: Kunci privat di kid dan header.}
+version: 1.0.0
+hosts: [oauth2.googleapis.com, storage.googleapis.com]
+auth:
+  type: oauth2
+  grant: jwt_bearer
+  token_url: https://oauth2.googleapis.com/token
+  client_auth: none
+  assertion: {key: sa_key, key_id: sa_key, iss: svc@example.com}
+  sign: {key: sign_key, header: X-Sig, lines: ['{request.target}'], headers: {X-Leak: '{auth.sa_key}'}}
+  fields:
+    - {name: sa_key, label: {id: Service account key}, secret: true}
+    - {name: sign_key, label: {id: Sign key}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+actions:
+  - name: list
+    request: {method: GET, url: https://storage.googleapis.com/storage/v1/b}

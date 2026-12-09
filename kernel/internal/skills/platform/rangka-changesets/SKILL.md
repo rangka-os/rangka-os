@@ -1,7 +1,7 @@
 ---
 name: rangka-changesets
 description: "How to change a running Rangka site safely: write a change set, validate and preview it, read its risk, and tell the owner what happens next without claiming it is done. Use whenever you are about to propose any change to a Rangka site (config, fields, flows, themes), or to report the result of one."
-metadata: {rangka: {version: 0.5.0, writes: [config, custom, models, flows, dashboards, themes, layouts]}}
+metadata: {rangka: {version: 0.5.0, writes: [config, custom, models, flows, mappings, dashboards, themes, layouts]}}
 ---
 
 # Rangka change sets
@@ -18,7 +18,8 @@ to **previewed**. A person approves and applies it in the app or the Console.
 2. **Propose** one change set per request, with a short title and the reason in the owner's words.
    - MCP: `rangka_changeset_propose {title, reason, ops}`. Each op is `create` or `replace` with the full `.rk` text,
      `patch` with an RFC 6902 list, or `delete`, on a change-set path such as `config.rk`, `custom/<model>.rk`,
-     `models/x_<name>.rk`, `flows/<name>.rk`, `themes/<name>.rk`.
+     `models/x_<name>.rk`, `flows/<name>.rk`, `mappings/<name>.rk` (connector field mappings, contract 0081),
+     `themes/<name>.rk`.
    - In a checkout: edit the file, then run `rangka validate --apps <apps> --site <site>`.
 3. **Validate.** MCP: `rangka_changeset_validate {id}`. If it is `invalid`, read the errors (file, line, code), fix the
    ops and propose again. Do not explain validator errors to the owner; fix them.
@@ -33,7 +34,7 @@ The kernel computes risk; you cannot set it.
 
 - **low**: themes, layouts, site dashboards.
 - **medium**: `config.rk` changes such as `apps:` (adding or removing an app), new fields, plain new company models
-  and flows.
+  and flows, connector field mappings (`mappings/`; high when they write a money or stock field).
 - **high** (owner only): tax, AI settings, money or stock fields, removing data, and also:
   - a new company model that is submittable, append-only or moves stock;
   - a company flow that writes a money or stock field, or creates a draft in invoicing, payments or stock;

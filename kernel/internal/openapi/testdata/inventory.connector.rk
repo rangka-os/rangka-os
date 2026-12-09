@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Drafted by rangka connector import-openapi (contract 0078) from https://demo.inventory.example.com/openapi.json,
+#   OpenAPI 3.1.0. Review before use:
+# the owner sets the keys and runs the test; the notes below are things a person must check.
+# - server_variables: the server https://{tenant}.inventory.example.com/api has variables; the draft uses their
+#   defaults (https://demo.inventory.example.com/api). A per-account host is not supported: write the real host in
+#   hosts and the action URLs
+# - oauth2_first_token: OAuth2 authorization code (oauth): the kernel refreshes the token at
+#   https://login.inventory.example.com/token but cannot run the sign-in; the owner pastes the first access and
+#   refresh token
+# - token_host: the OAuth2 token URL is on login.inventory.example.com; it is in hosts so the kernel may send the
+#   refresh there
+# - response_not_json itemLabel: the 200 response is application/pdf; no output mapping (the kernel keeps the whole
+#   answer)
+# - ref_unresolved remoteThing: the 200 response schema is unknown ($ref https://example.com/schemas/thing.json is
+#   not inside the document (remote references are not followed))
+# - labels: labels and help are copied from the document as written; translate them to Bahasa Indonesia
+name: x_gudang_inventory_api
+label: {id: Gudang Inventory API}
+summary: {id: Stock levels for warehouses.}
+category: other
+icon: plug-line
+version: 0.1.0
+hosts: [demo.inventory.example.com, login.inventory.example.com]
+experimental:
+  source:
+    kind: openapi
+    url: https://demo.inventory.example.com/openapi.json
+    sha256: e3308cf4c4d1a4b906c41bbd0e07ca37c50cc79bdf0d72b50be4e0f1e1f0e55f
+    fetched_at: 2026-11-27T09:00:00+07:00
+  openapi:
+    version: 3.1.0
+    server:
+      url: https://{tenant}.inventory.example.com/api
+      defaults: {tenant: demo}
+    notes:
+      - 'server_variables: the server https://{tenant}.inventory.example.com/api has variables; the draft uses their defaults (https://demo.inventory.example.com/api). A per-account host is not supported: write the real host in hosts and the action URLs'
+      - 'oauth2_first_token: OAuth2 authorization code (oauth): the kernel refreshes the token at https://login.inventory.example.com/token but cannot run the sign-in; the owner pastes the first access and refresh token'
+      - 'token_host: the OAuth2 token URL is on login.inventory.example.com; it is in hosts so the kernel may send the refresh there'
+      - 'response_not_json itemLabel: the 200 response is application/pdf; no output mapping (the kernel keeps the whole answer)'
+      - 'ref_unresolved remoteThing: the 200 response schema is unknown ($ref https://example.com/schemas/thing.json is not inside the document (remote references are not followed))'
+      - 'labels: labels and help are copied from the document as written; translate them to Bahasa Indonesia'
+auth:
+  type: oauth2
+  token_url: https://login.inventory.example.com/token
+  fields:
+    - name: client_id
+      label: {id: Client ID}
+    - name: client_secret
+      label: {id: Client secret}
+      secret: true
+    - name: access_token
+      label: {id: Access token}
+      secret: true
+    - name: refresh_token
+      label: {id: Refresh token}
+      secret: true
+    - name: x_app_key
+      label: {id: API key (X-App-Key)}
+      secret: true
+actions:
+  - name: list_items
+    label: {id: List items}
+    request:
+      method: GET
+      url: https://demo.inventory.example.com/api/items
+      headers: {X-App-Key: '{auth.x_app_key}'}
+      query: {updated_since: '{input.updated_since}', page_size: '{input.page_size}'}
+    input:
+      - {name: updated_since, type: datetime}
+      - {name: page_size, type: int}
+    output: {odata_count: 'response["@odata.count"]', value: value, next_link: next_link}
+  - name: bulk_adjust
+    label: {id: Adjust many items}
+    request:
+      method: POST
+      url: https://demo.inventory.example.com/api/items
+      headers: {X-App-Key: '{auth.x_app_key}'}
+      body: '{input.body}'
+    input:
+      - {name: body, type: json, required: true}
+    output: {job_id: job_id, status: status}
+  - name: replace_item
+    label: {id: Replace an item}
+    request:
+      method: PUT
+      url: https://demo.inventory.example.com/api/items/{input.sku}
+      headers: {X-App-Key: '{auth.x_app_key}'}
+      body:
+        name: '{input.name}'
+        quantity: '{input.quantity}'
+        price: '{input.price}'
+        updated_at: '{input.updated_at}'
+    input:
+      - {name: sku, type: data, required: true}
+      - {name: name, type: data, required: true}
+      - {name: quantity, type: int}
+      - {name: price, type: float}
+      - {name: updated_at, type: datetime}
+    output: {sku: sku, name: name, quantity: quantity, price: price, updated_at: updated_at}
+  - name: item_label
+    label: {id: Printable label}
+    request:
+      method: GET
+      url: https://demo.inventory.example.com/api/items/{input.sku}/label
+      headers: {X-App-Key: '{auth.x_app_key}'}
+    input:
+      - {name: sku, type: data, required: true}
+  - name: remote_thing
+    label: {id: GET /remote}
+    request:
+      method: GET
+      url: https://demo.inventory.example.com/api/remote
+      headers: {X-App-Key: '{auth.x_app_key}'}

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/mapping.json
+name: hubspot_peluang
+label: {id: Deal HubSpot ke peluang (perusahaan)}
+source: {connector: hubspot, trigger: deal_modified}
+target: peluang
+key: hubspot_id
+fields:
+  hubspot_id: source.hubspot_id
+  judul: source.deal_name
+  nilai: source.amount
+  tahap:
+    from: source.stage
+    values: {closedwon: menang, closedlost: kalah, onhold: ditunda}
+    default: baru

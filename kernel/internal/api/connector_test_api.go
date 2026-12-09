@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,12 +79,13 @@ func (s *Server) postConnectorTest(w http.ResponseWriter, r *http.Request, c *ca
 		return
 	}
 	ctx := r.Context()
-	_, act, err := s.Connectors.Action(name, body.Action)
+	conn, _, err := s.Connectors.Action(name, body.Action)
 	if err != nil {
 		writeError(w, 404, "unknown_action", "Penghubung ini tidak punya aksi "+body.Action+".")
 		return
 	}
-	if m, _ := meta.AsMap(act["request"])["method"].(string); strings.ToUpper(m) != "GET" {
+	// a read: a GET request, a mail fetch or a database read (contract 0094 §1.7); a write is confirmed after the test
+	if slices.Contains(meta.WriteActions(conn), body.Action) {
 		writeError(w, 422, "test_get_only", "Uji hanya memakai aksi yang membaca (GET); aksi yang menulis dikonfirmasi pemilik setelah uji berhasil.")
 		return
 	}

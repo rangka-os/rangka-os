@@ -39,9 +39,9 @@ BASE = f"http://127.0.0.1:{port}/console/index.html"
 
 REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.production.min.js"),
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
-ROUTES = ["ringkasan", "system", "system/source", "connectors", "orgs", "orgs/cv-maju-jaya", "apps", "apps/model/deal", "apps/model/deal/views",
+ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "sso", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
-          "apps/app/crm", "processes", "catalogue", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit"]
+          "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
 failures, notes = [], []
 
 
@@ -204,6 +204,17 @@ with sync_playwright() as pw:
     txt = page.locator(".cn-main").inner_text()
     if "Belum dipasang" not in txt or "whatsapp_business" not in txt:
         fail("connectors: not-installed connectors are not listed")
+    # Kesehatan (contract 0080): the health column says the state in a word, the drawer has the reason, the windows,
+    # the provider's limit and the recent errors
+    page.wait_for_function("[...document.querySelectorAll('.rk-table tbody tr')].some(function (r) { return r.innerText.includes('whatsapp_business') && r.innerText.includes('Terganggu'); })", timeout=5000)
+    page.locator(".rk-table tbody tr", has_text="whatsapp_business").first.click()
+    page.wait_for_selector(".rk-drawer .cn-health-line", timeout=5000)
+    hsec = page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Kesehatan")).first.inner_text()
+    for want in ["Terganggu", "HTTP 429", "Batas penyedia", "80 per detik", "24 jam", "7 hari", "Galat terbaru", "webhook_refused", "ditolak (tanda tangan atau token salah)"]:
+        if want not in hsec:
+            fail(f"connectors health: {want!r} missing in {hsec[:400]!r}")
+    page.locator(".rk-drawer").get_by_role("button", name="Tutup", exact=True).click()
+    page.wait_for_selector(".rk-drawer", state="detached", timeout=5000)
     page.locator(".rk-table tbody tr", has_text="xendit").first.click()
     page.wait_for_selector(".rk-drawer", timeout=5000)
     dt_ = page.locator(".rk-drawer").inner_text()
@@ -222,8 +233,275 @@ with sync_playwright() as pw:
         fail("Kunci: the page still holds the secret value after Simpan")
     keys.locator("tr", has_text="secret_key").get_by_role("button", name="Hapus", exact=True).click()
     page.wait_for_function("[...document.querySelectorAll('.rk-drawer tr')].some(function (r) { return r.innerText.includes('secret_key') && r.innerText.includes('Belum diisi'); })", timeout=5000)
+    # Sambungkan (contract 0090): a consent connector connects from the drawer and shows the account; Putuskan asks
+    # first, then clears the tokens and offers Sambungkan again
+    page.locator(".rk-drawer").get_by_role("button", name="Tutup").first.click()
+    page.locator(".rk-table tbody tr", has_text="moka").first.click()
+    page.wait_for_selector(".rk-drawer", timeout=5000)
+    consent = page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Sambungkan akun")).first
+    consent.get_by_role("button", name="Sambungkan", exact=True).wait_for(timeout=5000)
+    consent.get_by_role("button", name="Sambungkan", exact=True).click()
+    page.wait_for_function("[...document.querySelectorAll('.rk-drawer .cn-consent')].some(function (e) { return e.innerText.includes('Tersambung') && e.innerText.includes('pemilik@kopisenja.id'); })", timeout=5000)
+    if "Terisi" not in page.locator(".rk-drawer section.rk-dw-sec", has=page.locator("h3", has_text="Kunci")).first.locator("tr", has_text="refresh_token").inner_text():
+        fail("Sambungkan: Kunci does not show refresh_token as set")
+    consent.get_by_role("button", name="Putuskan", exact=True).click()
+    page.wait_for_function("document.activeElement && document.activeElement.innerText === 'Ya, putuskan'", timeout=5000)  # focus moves into the confirmation
+    consent.get_by_role("button", name="Ya, putuskan", exact=True).click()
+    consent.get_by_role("button", name="Sambungkan", exact=True).wait_for(timeout=5000)
     if errs:
         fail(f"catalogue: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1d. packages (contract 0004 §9): Paket lists installed, updates and detached units and the index line; Perbarui opens
+    #     the change set with "Rencana paket"; Hapus data needs the unit name; request-only disables refresh and purge
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.wait_for_function("document.querySelector('.cn-main').innerText.includes('Terpasang')", timeout=5000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Terpasang", "Pembaruan", "Dilepas", "Indeks", "412", "pipeline", "campaigns", "bundled"):
+            if want not in txt:
+                fail(f"{width} packages: missing {want!r}")
+        if page.locator(".cn-nav, .rk-sidebar").first.count() and width >= 1280 and "Paket" not in page.locator(".rk-sidebar, nav").first.inner_text():
+            fail(f"{width} packages: no Paket entry in the sidebar")
+        # Lepas follows installed_by membership (a list): enabled when it holds "config", disabled when only required
+        lepas = lambda name: page.locator("tr", has_text=name).filter(has=page.get_by_role("button", name="Lepas", exact=True)).first.get_by_role("button", name="Lepas", exact=True)
+        if lepas("pipeline").is_disabled():
+            fail(f"{width} packages: Lepas disabled for pipeline (installed_by [config])")
+        if not lepas("parties").is_disabled():
+            fail(f"{width} packages: Lepas enabled for parties (installed_by [pipeline])")
+        page.locator("tr", has_text="pipeline").filter(has=page.get_by_role("button", name="Perbarui", exact=True)).first.get_by_role("button", name="Perbarui", exact=True).click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-pkgplan", timeout=5000)
+        pl = page.locator(".cn-pkgplan").inner_text()
+        for want in ("Rencana paket", "1.0.0 \u2192 2.0.0", "sedang", "deal-value-to-amount", "custom/deal.rk", "Buka di Ubah", "tidak ada di model deal"):
+            if want not in pl.replace("\n", " ") and want not in pl:
+                fail(f"{width} packages plan: missing {want!r} in {pl[:400]!r}")
+        page.locator(".cn-pkgplan").get_by_role("button", name="Buka di Ubah").first.click()
+        page.wait_for_selector(".rk-dialog", timeout=5000)
+        try:
+            page.wait_for_function("document.querySelector('.rk-dialog select') && document.querySelector('.rk-dialog select').value === 'custom/deal.rk'", timeout=5000)
+        except Exception:
+            fail(f"{width} packages plan: Buka di Ubah did not select custom/deal.rk")
+        page.locator(".rk-dialog").get_by_role("button", name="Batal").click()
+        page.wait_for_selector(".rk-dialog", state="detached", timeout=5000)
+        # Hapus data: the owner types the unit name; the button stays disabled until it matches
+        page.goto(BASE + "?demo=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator("tr", has_text="campaigns").get_by_role("button", name="Hapus data", exact=True).click()
+        page.wait_for_selector(".rk-dialog", timeout=5000)
+        dlg_txt = page.locator(".rk-dialog").inner_text()
+        if "Cadangan diambil dulu" not in dlg_txt or "rangka purge" not in dlg_txt:
+            fail(f"{width} packages purge dialog: {dlg_txt[:300]!r}")
+        go = page.locator(".rk-dialog").get_by_role("button", name="Usulkan penghapusan")
+        if not go.is_disabled():
+            fail(f"{width} packages purge: confirm enabled before the name is typed")
+        page.locator(".rk-dialog input").first.fill("campaign")
+        if not go.is_disabled():
+            fail(f"{width} packages purge: confirm enabled for a partial name")
+        page.locator(".rk-dialog input").first.fill("campaigns")
+        if go.is_disabled():
+            fail(f"{width} packages purge: confirm still disabled after the full name")
+        go.click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-pkgplan", timeout=5000)
+        # apply is the operator's: the Console says which command to run
+        page.locator("[data-action=approve]").click()
+        page.locator(".rk-dialog .rk-btn-primary").last.click()
+        page.wait_for_function("document.querySelector('.rk-pagehead .rk-chip').textContent.toLowerCase().includes('disetujui')", timeout=5000)
+        if "rangka purge --changeset cs_" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} packages purge change set: no operator command shown")
+        page.locator("[data-action=apply]").click()
+        page.locator(".rk-dialog .rk-btn-primary, .rk-dialog .rk-btn-danger-solid").last.click()
+        page.wait_for_function("[...document.querySelectorAll('.rk-toast')].some(function (t) { return t.innerText.includes('Console tidak menerapkannya'); })", timeout=5000)
+        if page.locator(".rk-pagehead .rk-chip").first.inner_text().strip().lower() != "disetujui":
+            fail(f"{width} packages purge: status after apply is {page.locator('.rk-pagehead .rk-chip').first.inner_text()!r}, want Disetujui")
+        # request-only: refresh and purge are disabled and the reason is shown
+        page.goto(BASE + "?demo=1&request_only=1#/packages")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.wait_for_function("document.querySelector('.cn-main').innerText.includes('request-only')", timeout=5000)
+        if "tidak mengambil dari jaringan" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} packages request-only: reason not shown")
+        if not page.get_by_role("button", name="Muat ulang indeks", exact=True).is_disabled():
+            fail(f"{width} packages request-only: Muat ulang indeks is enabled")
+        if not page.locator("tr", has_text="campaigns").get_by_role("button", name="Hapus data", exact=True).is_disabled():
+            fail(f"{width} packages request-only: Hapus data is enabled")
+        if errs:
+            fail(f"{width} packages: console errors {errs[:3]}")
+        ctx.close()
+
+    # Katalog: source column and the "Versi baru tersedia" badge (0004 §9)
+    ctx, page, errs = new_page(browser, 1440, "light")
+    page.goto(BASE + "?demo=1#/catalogue")
+    page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+    page.wait_for_function("document.querySelector('.cn-main').innerText.includes('Versi baru tersedia')", timeout=5000)
+    heads = page.locator(".rk-table thead").first.inner_text()
+    if "Sumber" not in heads:
+        fail(f"catalogue: no Sumber column in {heads!r}")
+    prow = page.locator(".rk-table tbody tr", has_text="pipeline").first
+    if "Versi baru tersedia" not in prow.inner_text() or "index" not in prow.inner_text():
+        fail(f"catalogue: pipeline row has no badge or source: {prow.inner_text()!r}")
+    if "Versi baru tersedia" in page.locator(".rk-table tbody tr", has_text="crm").first.inner_text():
+        fail("catalogue: crm has a new-version badge")
+    if errs:
+        fail(f"catalogue badge: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1e. Pemetaan data (contract 0081): the WhatsApp drawer links its mapping; the HubSpot mapping shows its value map,
+    #     previews the last event without saving, and an edited value map is proposed as a change set to mappings/<name>.rk
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/connectors")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-table tbody tr", has_text="whatsapp_business").first.click()
+        try:
+            page.locator(".rk-drawer a[href='#/mappings/whatsapp_lead']").click(timeout=5000)
+            page.wait_for_function("(() => { const t = document.querySelector('.rk-pagehead h1'); return !!t && t.innerText.includes('Chat WhatsApp jadi lead'); })()", timeout=5000)
+        except Exception as e:
+            fail(f"{width} mappings: the connector drawer does not link its mapping ({str(e)[:200]})")
+        page.goto(BASE + "?demo=1#/connectors")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-pagehead").get_by_role("button", name="Pemetaan data").click()  # Konektor's header opens the list
+        page.wait_for_function("location.hash === '#/mappings'", timeout=5000)
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        page.locator(".rk-table tbody tr", has_text="hubspot_deal").first.click()
+        page.wait_for_selector(".cn-map-row", timeout=5000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Peta nilai: Tahap", "closedwon", "Menang", "Dicocokkan lewat", "deal_name"):
+            if want not in txt:
+                fail(f"{width} mapping detail: {want!r} not shown")
+        page.get_by_role("button", name="Coba", exact=True).click()
+        page.wait_for_selector(".cn-map-verdict", timeout=5000)
+        out = page.locator(".cn-main").inner_text()
+        if "Membuat data baru" not in out or "Negosiasi" not in out or "Tidak ada yang disimpan" not in out:
+            fail(f"{width} mapping preview: {out[-400:]!r}")
+        page.get_by_role("button", name="Ubah pemetaan").click()
+        page.get_by_label("Jadi Tahap (3)").select_option("won")
+        page.get_by_role("button", name="Coba pemetaan yang diubah").click()
+        try:
+            page.wait_for_function("(() => { const v = document.querySelector('.cn-map-verdict'); const t = v && v.parentElement.querySelector('table'); return !!t && t.innerText.includes('Menang'); })()", timeout=5000)
+        except Exception:
+            fail(f"{width} mapping preview after edit: {page.locator('.cn-map-verdict').locator('..').inner_text()!r}")
+        if width < 1280:
+            small = page.evaluate(SMALL_JS)
+            if small:
+                fail(f"{width} mapping editor: tap targets under 44px {small[:6]}")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} mapping editor: overflow {ov}")
+        page.get_by_role("button", name="Usulkan perubahan").click()
+        page.wait_for_selector(".rk-dialog .cn-diff tr.ins", timeout=5000)
+        dlg = page.locator(".rk-dialog").inner_text()
+        if "contractsent: won" not in dlg:
+            fail(f"{width} mapping propose: the diff does not show the new value")
+        # review M2: the description and the file's header comment survive the rewrite
+        if "description: {id: 'Deal yang berubah di HubSpot" not in dlg or "# HubSpot deal_modified ke peluang" not in dlg:
+            fail(f"{width} mapping propose: the description or the header comment is dropped: {dlg[:600]!r}")
+        page.locator(".rk-dialog .rk-btn-primary").click()
+        page.wait_for_function("location.hash.indexOf('#/changesets/cs_') === 0", timeout=5000)
+        page.wait_for_selector(".cn-diff tr.ins", timeout=5000)
+        if "mappings/hubspot_deal.rk" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} mapping propose: the change set does not write mappings/hubspot_deal.rk")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"mapping-changeset-{width}.png"))
+        if errs:
+            fail(f"{width} mappings: console errors {errs[:3]}")
+        ctx.close()
+
+    # 1f. back from the vendor (contract 0090 §4): the result opens the connector, says what happened, and leaves the
+    #     address bar
+    ctx, page, errs = new_page(browser, 390, "light")
+    page.goto(BASE + "?demo=1&oauth=error&code=consent_denied&connector=moka#/connectors")
+    page.wait_for_selector(".rk-drawer", timeout=15000)
+    page.wait_for_function("document.body.innerText.includes('Persetujuan dibatalkan di halaman penyedia.')", timeout=5000)
+    if "oauth=" in page.evaluate("location.href") or "Moka" not in page.locator(".rk-drawer").inner_text():
+        fail(f"consent return: {page.evaluate('location.href')}")
+    if errs:
+        fail(f"consent return: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1d. Webhook keluar (contract 0092): create one (the secret shows once), send a test, open a delivery, turn it off;
+    #     a declared one activates with its secret; a non-owner gets the owner-only notice; at both widths
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/webhooks")
+        page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+        txt = page.locator(".cn-main").inner_text()
+        if "Gudang pusat" not in txt or "Belum diaktifkan" not in txt:
+            fail(f"{width} webhooks: list {txt[:200]!r}")
+        page.get_by_role("button", name="Buat webhook").first.click()
+        page.wait_for_selector(".rk-drawer form", timeout=5000)
+        dw = page.locator(".rk-drawer")
+        dw.get_by_label("Nama").fill("Gudang uji")
+        dw.get_by_label("Alamat penerima").fill("http://10.0.0.5/x")
+        dw.locator(".rk-select-btn").first.click()
+        page.locator(".rk-pop-search input").fill("Faktur penjualan diajukan")
+        page.locator(".rk-pop .rk-opt").first.click()
+        page.keyboard.press("Escape")
+        dw.get_by_role("button", name="Buat webhook").click()
+        page.wait_for_selector(".rk-field-error", timeout=5000)  # http and an IP address are refused at the field
+        dw.get_by_label("Alamat penerima").fill("https://hook.contoh.id/rangka?token=abc")
+        dw.get_by_role("button", name="Buat webhook").click()
+        page.wait_for_selector(".cn-secret code", timeout=5000)
+        secret = page.locator(".cn-secret code").inner_text()
+        if not secret.startswith("whsec_"):
+            fail(f"{width} webhooks: secret {secret!r}")
+        if "token=abc" in page.locator(".rk-drawer").inner_text():
+            fail(f"{width} webhooks: URL query shown in the clear")
+        # Salin: "Tersalin" only when the clipboard took it; else the text is selected and the person copies it (L6)
+        page.get_by_role("button", name="Salin").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.match(/Tersalin|salin manual/)", timeout=5000)
+        if "salin manual" in page.locator(".rk-drawer").inner_text() and page.evaluate("String(window.getSelection())") != secret:
+            fail(f"{width} webhooks: copy failed and the secret is not selected")
+        page.get_by_role("button", name="Kirim uji").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('Terkirim')", timeout=8000)
+        page.locator(".rk-drawer .rk-table tbody tr").first.click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('webhook:test')", timeout=5000)
+        page.get_by_role("button", name="Matikan").click()
+        page.wait_for_function("document.querySelector('.rk-drawer').innerText.includes('Nyalakan')", timeout=5000)
+        # close and reopen: the secret is never shown again
+        page.get_by_role("button", name="Tutup").first.click()
+        page.locator(".rk-table tbody tr", has_text="Gudang uji").first.click()
+        page.wait_for_selector(".rk-drawer", timeout=5000)
+        if page.locator(".cn-secret code").count():
+            fail(f"{width} webhooks: the secret shows twice")
+        page.get_by_role("button", name="Tutup").first.click()
+        # a declaration changed since activation: it says so and sends again only after Konfirmasi ulang (H1)
+        page.locator(".rk-table tbody tr", has_text="Laporan harian").first.click()
+        page.wait_for_selector(".rk-drawer .rk-alert:has-text('berubah sejak diaktifkan')", timeout=5000)
+        # a stale view is refused (re-review 18.9): confirm and activate carry the declaration_hash the page showed
+        r = page.evaluate("""async () => { const a = RangkaConsole.api;
+          const c = await a.confirmWebhook('site.laporan_harian', 'stale').then(() => 'ok', e => e.status + ' ' + e.code);
+          const s = await a.rotateWebhookSecret('site.data_harian').then(() => 'ok', e => e.status + ' ' + e.code); return c + '|' + s; }""")
+        if r != "409 declaration_changed|409 declaration_changed":
+            fail(f"{width} webhooks: stale confirm/activate gave {r}")
+        page.get_by_role("button", name="Konfirmasi ulang").click()
+        page.wait_for_function("!document.querySelector('.rk-drawer').innerText.includes('berubah sejak diaktifkan')", timeout=5000)
+        page.get_by_role("button", name="Tutup").first.click()
+        page.locator(".rk-table tbody tr", has_text="Gudang data harian").first.click()
+        page.get_by_role("button", name="Aktifkan (buat rahasia)").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Buat rahasia").click()
+        page.wait_for_selector(".cn-secret code", timeout=5000)
+        if page.locator(".rk-drawer").get_by_role("button", name="Hapus").count():
+            fail(f"{width} webhooks: a declared webhook offers Hapus")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} webhooks drawer: overflow {ov}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"webhooks-{width}.png"))
+        if errs:
+            fail(f"{width} webhooks: console errors {errs[:3]}")
+        ctx.close()
+    ctx, page, errs = new_page(browser, 1440, "light")  # only the owner: a sales manager sees why, and no Buat webhook
+    page.goto(BASE + "?demo=1#/webhooks")
+    page.wait_for_selector(".rk-table tbody tr", timeout=15000)
+    page.locator(".cn-demo-note .rk-seg button", has_text="Manajer sales").click()
+    page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
+    if page.get_by_role("button", name="Buat webhook").count():
+        fail("webhooks: Buat webhook offered to a sales manager")
+    if errs:
+        fail(f"webhooks non-owner: console errors {errs[:3]}")
     ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo

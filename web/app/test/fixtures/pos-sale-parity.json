@@ -1,118 +1,617 @@
 {
  "about": "A cashier sale (rangka-apps pos_sale with promotions and loyalty) computed by the kernel's own compute path (kernel/internal/engine/pos_parity_test.go, which writes want with -update) and by engine.js prepare() (web/app/test/engine.test.js), which must agree: a paired device's totals are binding (contract 0058 §10). models is a snapshot of rangka-apps (tools/pos_parity_models.py keeps it in step); records are what the computes look up; each case is a new sale with the apps installed and the org's tax. records are as the kernel holds them; a paired device holds the data sets minus fields hidden from the cashier (e.g. promotion.code), so the counter takes the kernel's own preview (POST /compute) while online and refuses non-record checkout values (codes, points, deposit) offline: the cases with a shared code describe the online numbers.",
  "models": {
-  "customer": {
+  "pos_sale": {
+   "name": "pos_sale",
    "fields": [
     {
-     "name": "customer_name",
+     "name": "shift",
+     "type": "link",
+     "to": "pos_shift"
+    },
+    {
+     "name": "outlet",
+     "type": "link",
+     "to": "outlet",
+     "default": "shift.outlet"
+    },
+    {
+     "name": "date",
+     "type": "date",
+     "default": "today()"
+    },
+    {
+     "name": "sold_at",
+     "type": "datetime",
+     "default": "now()"
+    },
+    {
+     "name": "buyer",
      "type": "data"
     },
     {
-     "name": "city",
+     "name": "table",
+     "type": "link",
+     "to": "dining_table"
+    },
+    {
+     "name": "guests",
+     "type": "int",
+     "default": "0"
+    },
+    {
+     "name": "rev",
+     "type": "int",
+     "default": "0"
+    },
+    {
+     "name": "bill_asked",
+     "type": "check"
+    },
+    {
+     "name": "qr_closed",
+     "type": "check"
+    },
+    {
+     "name": "send_kitchen",
+     "type": "check"
+    },
+    {
+     "name": "sent_to_kitchen",
+     "type": "json",
+     "default": "[]"
+    },
+    {
+     "name": "merge_into",
+     "type": "link",
+     "to": "pos_sale"
+    },
+    {
+     "name": "merged",
+     "type": "check"
+    },
+    {
+     "name": "split_lines",
+     "type": "json",
+     "default": "[]"
+    },
+    {
+     "name": "split_of",
+     "type": "link",
+     "to": "pos_sale"
+    },
+    {
+     "name": "customer",
+     "type": "link",
+     "to": "customer"
+    },
+    {
+     "name": "promotion",
+     "type": "link",
+     "to": "promotion"
+    },
+    {
+     "name": "promo_code",
      "type": "data"
     },
     {
-     "name": "address",
-     "type": "text"
+     "name": "member",
+     "type": "link",
+     "to": "loyalty_account"
     },
     {
-     "name": "phone",
+     "name": "points_redeemed",
+     "type": "int",
+     "default": "0"
+    },
+    {
+     "name": "deposit_used",
+     "type": "currency",
+     "default": "0"
+    },
+    {
+     "name": "wa_phone",
      "type": "phone"
     },
     {
+     "name": "wa_receipt",
+     "type": "check",
+     "default": "false"
+    },
+    {
      "name": "wa_number",
-     "type": "data"
+     "type": "data",
+     "compute": "(wa_phone.trim().startsWith('+') ? ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x620', 'x62').replace('x', '') : ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x8', 'x628').replace('x00', 'x').replace('x0', 'x62').replace('x620', 'x62').replace('x', '')).matches('^[1-9][0-9]{7,14}$') ? (wa_phone.trim().startsWith('+') ? ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x620', 'x62').replace('x', '') : ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x8', 'x628').replace('x00', 'x').replace('x0', 'x62').replace('x620', 'x62').replace('x', '')) : ''"
     },
     {
-     "name": "wa_opt_out",
-     "type": "check"
+     "name": "staff",
+     "type": "link",
+     "to": "user"
     },
     {
-     "name": "email",
-     "type": "data"
+     "name": "order_type",
+     "type": "select",
+     "default": "table != '' ? 'dine_in' : 'takeaway'",
+     "options": [
+      {
+       "value": "dine_in"
+      },
+      {
+       "value": "takeaway"
+      },
+      {
+       "value": "online"
+      }
+     ]
     },
     {
-     "name": "payment_days",
-     "type": "int"
+     "name": "service_pct",
+     "type": "float",
+     "compute": "outlet.service_pct"
     },
     {
-     "name": "credit_limit",
+     "name": "pbjt_pct",
+     "type": "float",
+     "compute": "outlet.pbjt_pct"
+    },
+    {
+     "name": "rounding_unit",
+     "type": "int",
+     "compute": "outlet.rounding_unit.replace('.', '').matches('^[0-9]+$') ? int(outlet.rounding_unit.replace('.', '')) : 0"
+    },
+    {
+     "name": "rounding_mode",
+     "type": "data",
+     "compute": "outlet.rounding_mode"
+    },
+    {
+     "name": "parties",
+     "type": "int",
+     "default": "1"
+    },
+    {
+     "name": "split_mode",
+     "type": "select",
+     "default": "'equal'",
+     "options": [
+      {
+       "value": "equal"
+      },
+      {
+       "value": "amount"
+      }
+     ]
+    },
+    {
+     "name": "options",
+     "type": "table",
+     "of": "pos_sale_option"
+    },
+    {
+     "name": "items",
+     "type": "table",
+     "of": "pos_sale_item"
+    },
+    {
+     "name": "gross_total",
+     "type": "currency",
+     "compute": "items.map(l, l.gross).sum()"
+    },
+    {
+     "name": "subtotal",
+     "type": "currency",
+     "compute": "items.map(l, l.amount).sum()"
+    },
+    {
+     "name": "discount_amount",
+     "type": "currency",
+     "default": "0"
+    },
+    {
+     "name": "line_promo_total",
+     "type": "currency",
+     "compute": "items.map(l, l.promo_discount).sum()"
+    },
+    {
+     "name": "gift_value",
+     "type": "currency",
+     "compute": "items.map(l, l.is_gift ? l.gross : 0).sum()"
+    },
+    {
+     "name": "bill_promo_offer",
+     "type": "currency",
+     "compute": "promotion == '' || subtotal < promotion.min_spend || !promotion.active || promotion.valid_from > date || promotion.valid_until < date || (promotion.only_outlet != '' && promotion.only_outlet != outlet) || (promotion.code_mode == 'shared' && promo_code.trim().upperAscii() != promotion.code) ? 0 : (promotion.kind == 'bill_pct' ? (promotion.max_discount > 0 ? min(promotion.max_discount, round(subtotal * promotion.pct / 100)) : round(subtotal * promotion.pct / 100)) : (promotion.kind == 'bill_off' ? min(subtotal, promotion.amount_off) : 0))"
+    },
+    {
+     "name": "member_discount_offer",
+     "type": "currency",
+     "compute": "!app_installed('loyalty') || member == '' ? 0 : round(subtotal * member.member_discount_pct / 100)"
+    },
+    {
+     "name": "member_discount",
+     "type": "currency",
+     "compute": "member_discount_offer > bill_promo_offer + gift_value ? member_discount_offer : 0"
+    },
+    {
+     "name": "bill_promo",
+     "type": "currency",
+     "compute": "member_discount_offer > bill_promo_offer + gift_value ? 0 : bill_promo_offer"
+    },
+    {
+     "name": "points_discount",
+     "type": "currency",
+     "compute": "!app_installed('loyalty') || member == '' ? 0 : round(points_redeemed * member.point_value)"
+    },
+    {
+     "name": "points_cap",
+     "type": "currency",
+     "compute": "!app_installed('loyalty') || member == '' ? 0 : round((subtotal - bill_promo - member_discount) * member.max_redeem_pct / 100)"
+    },
+    {
+     "name": "points_earned",
+     "type": "int",
+     "compute": "!app_installed('loyalty') || member == '' || member.earn_spend <= 0 || grand_total - service_charge - pbjt - rounding <= 0 ? 0 : int((grand_total - service_charge - pbjt - rounding) * member.earn_multiplier_pct / (member.earn_spend * 100))"
+    },
+    {
+     "name": "points_left",
+     "type": "int",
+     "compute": "!app_installed('loyalty') || member == '' ? 0 : member.points_balance - points_redeemed + points_earned"
+    },
+    {
+     "name": "deposit_left",
+     "type": "currency",
+     "compute": "!app_installed('loyalty') || member == '' ? 0 : member.deposit_balance - deposit_used"
+    },
+    {
+     "name": "promo_shortfall",
+     "type": "currency",
+     "compute": "promotion == '' ? 0 : max(0, promotion.min_spend - subtotal)"
+    },
+    {
+     "name": "promo_name",
+     "type": "data",
+     "compute": "promotion != '' ? promotion.promo_name : ''"
+    },
+    {
+     "name": "promo_total",
+     "type": "currency",
+     "compute": "line_promo_total + gift_value + bill_promo"
+    },
+    {
+     "name": "discount_total",
+     "type": "currency",
+     "compute": "gross_total - subtotal + discount_amount + bill_promo + member_discount + points_discount"
+    },
+    {
+     "name": "manual_discount_total",
+     "type": "currency",
+     "compute": "discount_total - promo_total - member_discount - points_discount"
+    },
+    {
+     "name": "net_before_charges",
+     "type": "currency",
+     "compute": "subtotal - bill_promo - member_discount - points_discount - discount_amount"
+    },
+    {
+     "name": "service_charge",
+     "type": "currency",
+     "compute": "order_type == 'dine_in' ? round(net_before_charges * service_pct / 100) : 0"
+    },
+    {
+     "name": "pbjt",
+     "type": "currency",
+     "compute": "round((net_before_charges + service_charge) * pbjt_pct / 100)"
+    },
+    {
+     "name": "raw_total",
+     "type": "currency",
+     "compute": "net_before_charges + service_charge + pbjt"
+    },
+    {
+     "name": "rounding",
+     "type": "currency",
+     "compute": "rounding_unit <= 0 ? 0 : (rounding_mode == 'down' ? int(raw_total / rounding_unit) * rounding_unit : (rounding_mode == 'up' ? (int(raw_total / rounding_unit) * rounding_unit < raw_total ? int(raw_total / rounding_unit) * rounding_unit + rounding_unit : int(raw_total / rounding_unit) * rounding_unit) : round(raw_total * 1.0 / rounding_unit) * rounding_unit)) - raw_total"
+    },
+    {
+     "name": "grand_total",
+     "type": "currency",
+     "compute": "raw_total + rounding"
+    },
+    {
+     "name": "amount_due",
+     "type": "currency",
+     "compute": "grand_total - deposit_used"
+    },
+    {
+     "name": "payments",
+     "type": "table",
+     "of": "pos_payment"
+    },
+    {
+     "name": "qris_amount",
+     "type": "currency",
+     "compute": "payments.map(p, p.method == 'qris' ? p.amount : 0).sum()"
+    },
+    {
+     "name": "cash_received",
+     "type": "currency",
+     "compute": "payments.size() == 0 ? amount_due : payments.map(p, p.method == 'cash' ? p.amount : 0).sum()"
+    },
+    {
+     "name": "cash_amount",
+     "type": "currency",
+     "compute": "amount_due - qris_amount"
+    },
+    {
+     "name": "change_amount",
+     "type": "currency",
+     "compute": "cash_received + qris_amount - amount_due"
+    },
+    {
+     "name": "party_share",
+     "type": "currency",
+     "compute": "parties <= 1 ? amount_due : int(amount_due / parties)"
+    },
+    {
+     "name": "party_first_share",
+     "type": "currency",
+     "compute": "parties <= 1 ? amount_due : amount_due - (parties - 1) * party_share"
+    },
+    {
+     "name": "method",
+     "type": "select",
+     "compute": "amount_due == 0 && deposit_used > 0 ? 'deposit' : (qris_amount == 0 ? 'cash' : (qris_amount >= amount_due ? 'qris' : 'split'))",
+     "options": [
+      {
+       "value": "cash"
+      },
+      {
+       "value": "qris"
+      },
+      {
+       "value": "split"
+      },
+      {
+       "value": "deposit"
+      }
+     ]
+    },
+    {
+     "name": "cogs_total",
      "type": "currency"
     },
     {
-     "name": "outstanding",
-     "type": "currency"
+     "name": "margin",
+     "type": "currency",
+     "compute": "grand_total - cogs_total"
     },
     {
-     "name": "salesman",
-     "to": "user",
-     "type": "link"
+     "name": "ppn_in_sales",
+     "type": "currency",
+     "compute": "tax.pkp && pbjt_pct <= 0 ? round(grand_total * tax.ppn_rate * tax.dpp_num / (100 * tax.dpp_den + tax.ppn_rate * tax.dpp_num)) : 0"
     },
     {
-     "name": "route_day",
-     "type": "select"
-    },
-    {
-     "name": "price_tier",
-     "type": "select"
-    },
-    {
-     "name": "credit_hold",
-     "type": "check"
-    },
-    {
-     "name": "credit_hold_reason",
-     "type": "data"
-    },
-    {
-     "name": "oldest_open_due",
-     "type": "date"
-    },
-    {
-     "name": "open_orders",
-     "type": "currency"
-    },
-    {
-     "name": "uninvoiced_deliveries",
-     "type": "currency"
-    },
-    {
-     "name": "npwp",
-     "type": "npwp"
-    },
-    {
-     "name": "nitku",
-     "type": "data"
-    },
-    {
-     "name": "nik",
-     "type": "data"
-    },
-    {
-     "name": "passport_no",
-     "type": "data"
-    },
-    {
-     "name": "country",
-     "type": "data"
-    },
-    {
-     "name": "vat_collector",
-     "type": "select"
-    },
-    {
-     "name": "contacts",
-     "of": "contact_person",
-     "type": "table"
-    },
-    {
-     "name": "active",
-     "type": "check"
+     "name": "pph_final",
+     "type": "currency",
+     "compute": "round((grand_total - pbjt - ppn_in_sales) * 5 / 1000)"
     }
    ],
-   "name": "customer"
+   "is_submittable": true
+  },
+  "pos_sale_item": {
+   "name": "pos_sale_item",
+   "fields": [
+    {
+     "name": "line_key",
+     "type": "data"
+    },
+    {
+     "name": "item",
+     "type": "link",
+     "to": "item"
+    },
+    {
+     "name": "category",
+     "type": "link",
+     "to": "item_category",
+     "compute": "item.category"
+    },
+    {
+     "name": "variant_group",
+     "type": "data",
+     "compute": "item.variant_group"
+    },
+    {
+     "name": "description",
+     "type": "text",
+     "default": "item.item_name"
+    },
+    {
+     "name": "packing",
+     "type": "link",
+     "to": "uom_conversion"
+    },
+    {
+     "name": "packing_item",
+     "type": "link",
+     "to": "item",
+     "compute": "packing != '' ? packing.item : item"
+    },
+    {
+     "name": "uom",
+     "type": "link",
+     "to": "uom",
+     "compute": "packing != '' ? packing.uom : item.stock_uom"
+    },
+    {
+     "name": "qty",
+     "type": "float",
+     "default": "1"
+    },
+    {
+     "name": "stock_qty",
+     "type": "float",
+     "compute": "packing == '' ? qty : qty * packing.factor"
+    },
+    {
+     "name": "option_delta",
+     "type": "currency",
+     "compute": "line_key == '' ? 0 : parent.options.map(o, o.line == line_key ? o.price_delta : 0).sum()"
+    },
+    {
+     "name": "rate",
+     "type": "currency",
+     "compute": "(packing == '' ? item.rate : (packing.rate > 0 ? packing.rate : round(item.rate * packing.factor))) + option_delta"
+    },
+    {
+     "name": "gross",
+     "type": "currency",
+     "compute": "round(qty * rate)"
+    },
+    {
+     "name": "discount_pct",
+     "type": "float",
+     "default": "0"
+    },
+    {
+     "name": "promo_slot",
+     "type": "data",
+     "compute": "is_gift ? '' : (item.promo_o != '' && item.promo_o_outlet == parent.outlet ? 'o' : (item.promo != '' && (item.promo_outlet == '' || item.promo_outlet == parent.outlet) ? 'a' : ''))"
+    },
+    {
+     "name": "promotion",
+     "type": "data",
+     "compute": "promo_slot == 'o' ? item.promo_o : (promo_slot == 'a' ? item.promo : '')"
+    },
+    {
+     "name": "promo_name",
+     "type": "data",
+     "compute": "promo_slot == 'o' ? item.promo_o_name : (promo_slot == 'a' ? item.promo_name : '')"
+    },
+    {
+     "name": "promo_kind",
+     "type": "data",
+     "compute": "promo_slot == 'o' ? item.promo_o_kind : (promo_slot == 'a' ? item.promo_kind : '')"
+    },
+    {
+     "name": "promo_pct",
+     "type": "float",
+     "compute": "promo_slot == 'o' ? item.promo_o_pct : (promo_slot == 'a' ? item.promo_pct : 0)"
+    },
+    {
+     "name": "promo_off",
+     "type": "currency",
+     "compute": "promo_slot == 'o' ? item.promo_o_off : (promo_slot == 'a' ? item.promo_off : 0)"
+    },
+    {
+     "name": "promo_buy",
+     "type": "int",
+     "compute": "promo_slot == 'o' ? item.promo_o_buy : (promo_slot == 'a' ? item.promo_buy : 0)"
+    },
+    {
+     "name": "promo_get",
+     "type": "int",
+     "compute": "promo_slot == 'o' ? item.promo_o_get : (promo_slot == 'a' ? item.promo_get : 0)"
+    },
+    {
+     "name": "promo_until",
+     "type": "date",
+     "compute": "promo_slot == 'o' ? item.promo_o_until : (promo_slot == 'a' ? item.promo_until : null)"
+    },
+    {
+     "name": "promo_discount",
+     "type": "currency",
+     "compute": "promotion == '' ? 0 : (promo_kind == 'pct' ? round(gross * promo_pct / 100) : (promo_kind == 'off' ? min(gross, round(stock_qty * promo_off)) : (promo_kind == 'buy_get' && promo_buy + promo_get > 0 ? min(gross, round(int(stock_qty / (promo_buy + promo_get)) * promo_get * item.rate)) : 0)))"
+    },
+    {
+     "name": "is_gift",
+     "type": "check",
+     "default": "false"
+    },
+    {
+     "name": "amount",
+     "type": "currency",
+     "compute": "is_gift ? 0 : (promo_discount == 0 ? round(qty * rate * (100 - discount_pct) / 100) : round((gross - promo_discount) * (100 - discount_pct) / 100))"
+    },
+    {
+     "name": "note",
+     "type": "data"
+    },
+    {
+     "name": "staff",
+     "type": "link",
+     "to": "user"
+    },
+    {
+     "name": "kitchen_hold",
+     "type": "check"
+    },
+    {
+     "name": "cogs",
+     "type": "currency"
+    }
+   ],
+   "is_child": true
+  },
+  "pos_payment": {
+   "name": "pos_payment",
+   "fields": [
+    {
+     "name": "method",
+     "type": "select",
+     "default": "'cash'",
+     "options": [
+      {
+       "value": "cash"
+      },
+      {
+       "value": "qris"
+      }
+     ]
+    },
+    {
+     "name": "amount",
+     "type": "currency"
+    },
+    {
+     "name": "ref",
+     "type": "data"
+    },
+    {
+     "name": "party",
+     "type": "int",
+     "default": "1"
+    }
+   ],
+   "is_child": true
+  },
+  "pos_sale_option": {
+   "name": "pos_sale_option",
+   "fields": [
+    {
+     "name": "line",
+     "type": "data"
+    },
+    {
+     "name": "option",
+     "type": "link",
+     "to": "item_option"
+    },
+    {
+     "name": "label",
+     "type": "data",
+     "compute": "option.label"
+    },
+    {
+     "name": "price_delta",
+     "type": "currency",
+     "compute": "option.price_delta"
+    }
+   ],
+   "is_child": true
   },
   "item": {
+   "name": "item",
    "fields": [
     {
      "name": "item_name",
@@ -128,8 +627,8 @@
     },
     {
      "name": "category",
-     "to": "item_category",
-     "type": "link"
+     "type": "link",
+     "to": "item_category"
     },
     {
      "name": "variant_group",
@@ -149,13 +648,13 @@
     },
     {
      "name": "stock_uom",
-     "to": "uom",
-     "type": "link"
+     "type": "link",
+     "to": "uom"
     },
     {
      "name": "sales_uom",
-     "to": "uom",
-     "type": "link"
+     "type": "link",
+     "to": "uom"
     },
     {
      "name": "rate",
@@ -171,8 +670,8 @@
     },
     {
      "name": "default_bom",
-     "to": "bom",
-     "type": "link"
+     "type": "link",
+     "to": "bom"
     },
     {
      "name": "shelf_life_days",
@@ -196,8 +695,8 @@
     },
     {
      "name": "consignor",
-     "to": "vendor",
-     "type": "link"
+     "type": "link",
+     "to": "vendor"
     },
     {
      "name": "consignment_cost",
@@ -213,8 +712,8 @@
     },
     {
      "name": "default_vendor",
-     "to": "vendor",
-     "type": "link"
+     "type": "link",
+     "to": "vendor"
     },
     {
      "name": "notes",
@@ -309,19 +808,27 @@
      "type": "check"
     },
     {
+     "name": "sell_online",
+     "type": "check"
+    },
+    {
+     "name": "web_description",
+     "type": "text"
+    },
+    {
      "name": "option_groups",
-     "of": "item_option_group_row",
-     "type": "table"
+     "type": "table",
+     "of": "item_option_group_row"
     }
-   ],
-   "name": "item"
+   ]
   },
   "item_option": {
+   "name": "item_option",
    "fields": [
     {
      "name": "group",
-     "to": "item_option_group",
-     "type": "link"
+     "type": "link",
+     "to": "item_option_group"
     },
     {
      "name": "label",
@@ -339,10 +846,150 @@
      "name": "active",
      "type": "check"
     }
-   ],
-   "name": "item_option"
+   ]
+  },
+  "uom_conversion": {
+   "name": "uom_conversion",
+   "fields": [
+    {
+     "name": "item",
+     "type": "link",
+     "to": "item"
+    },
+    {
+     "name": "uom",
+     "type": "link",
+     "to": "uom"
+    },
+    {
+     "name": "factor",
+     "type": "float"
+    },
+    {
+     "name": "rate",
+     "type": "currency"
+    }
+   ]
+  },
+  "promotion": {
+   "name": "promotion",
+   "fields": [
+    {
+     "name": "promo_name",
+     "type": "data"
+    },
+    {
+     "name": "kind",
+     "type": "select"
+    },
+    {
+     "name": "is_bill",
+     "type": "check"
+    },
+    {
+     "name": "scope",
+     "type": "select"
+    },
+    {
+     "name": "item",
+     "type": "link",
+     "to": "item"
+    },
+    {
+     "name": "category",
+     "type": "link",
+     "to": "item_category"
+    },
+    {
+     "name": "pct",
+     "type": "float"
+    },
+    {
+     "name": "amount_off",
+     "type": "currency"
+    },
+    {
+     "name": "max_discount",
+     "type": "currency"
+    },
+    {
+     "name": "buy_qty",
+     "type": "int"
+    },
+    {
+     "name": "get_qty",
+     "type": "int"
+    },
+    {
+     "name": "gift_item",
+     "type": "link",
+     "to": "item"
+    },
+    {
+     "name": "gift_qty",
+     "type": "int"
+    },
+    {
+     "name": "min_spend",
+     "type": "currency"
+    },
+    {
+     "name": "only_outlet",
+     "type": "link",
+     "to": "outlet"
+    },
+    {
+     "name": "valid_from",
+     "type": "date"
+    },
+    {
+     "name": "valid_until",
+     "type": "date"
+    },
+    {
+     "name": "days",
+     "type": "data"
+    },
+    {
+     "name": "time_from",
+     "type": "data"
+    },
+    {
+     "name": "time_until",
+     "type": "data"
+    },
+    {
+     "name": "code_mode",
+     "type": "select"
+    },
+    {
+     "name": "code",
+     "type": "data"
+    },
+    {
+     "name": "max_uses",
+     "type": "int"
+    },
+    {
+     "name": "priority",
+     "type": "int"
+    },
+    {
+     "name": "channel",
+     "type": "select"
+    },
+    {
+     "name": "active",
+     "type": "check"
+    },
+    {
+     "name": "live",
+     "type": "check"
+    }
+   ]
   },
   "loyalty_account": {
+   "name": "loyalty_account",
    "fields": [
     {
      "name": "member_name",
@@ -358,13 +1005,13 @@
     },
     {
      "name": "customer",
-     "to": "customer",
-     "type": "link"
+     "type": "link",
+     "to": "customer"
     },
     {
      "name": "joined_outlet",
-     "to": "outlet",
-     "type": "link"
+     "type": "link",
+     "to": "outlet"
     },
     {
      "name": "joined_on",
@@ -376,8 +1023,8 @@
     },
     {
      "name": "tier",
-     "to": "member_tier",
-     "type": "link"
+     "type": "link",
+     "to": "member_tier"
     },
     {
      "name": "tier_name",
@@ -439,10 +1086,10 @@
      "name": "points_expire_on",
      "type": "date"
     }
-   ],
-   "name": "loyalty_account"
+   ]
   },
   "outlet": {
+   "name": "outlet",
    "fields": [
     {
      "name": "outlet_name",
@@ -470,13 +1117,13 @@
     },
     {
      "name": "parent_location",
-     "to": "outlet",
-     "type": "link"
+     "type": "link",
+     "to": "outlet"
     },
     {
      "name": "supply_from",
-     "to": "outlet",
-     "type": "link"
+     "type": "link",
+     "to": "outlet"
     },
     {
      "name": "address",
@@ -520,7 +1167,7 @@
     },
     {
      "name": "rounding_unit",
-     "type": "select"
+     "type": "data"
     },
     {
      "name": "rounding_mode",
@@ -529,6 +1176,10 @@
     {
      "name": "wa_orders",
      "type": "check"
+    },
+    {
+     "name": "online_delivery_fee",
+     "type": "currency"
     },
     {
      "name": "lat",
@@ -562,614 +1213,15 @@
      "name": "late_grace_min",
      "type": "int"
     }
-   ],
-   "name": "outlet"
-  },
-  "pos_payment": {
-   "fields": [
-    {
-     "default": "'cash'",
-     "name": "method",
-     "options": [
-      {
-       "value": "cash"
-      },
-      {
-       "value": "qris"
-      }
-     ],
-     "type": "select"
-    },
-    {
-     "name": "amount",
-     "type": "currency"
-    },
-    {
-     "name": "ref",
-     "type": "data"
-    },
-    {
-     "default": "1",
-     "name": "party",
-     "type": "int"
-    }
-   ],
-   "is_child": true,
-   "name": "pos_payment"
-  },
-  "pos_sale": {
-   "fields": [
-    {
-     "name": "shift",
-     "to": "pos_shift",
-     "type": "link"
-    },
-    {
-     "default": "shift.outlet",
-     "name": "outlet",
-     "to": "outlet",
-     "type": "link"
-    },
-    {
-     "default": "today()",
-     "name": "date",
-     "type": "date"
-    },
-    {
-     "default": "now()",
-     "name": "sold_at",
-     "type": "datetime"
-    },
-    {
-     "name": "buyer",
-     "type": "data"
-    },
-    {
-     "name": "table",
-     "to": "dining_table",
-     "type": "link"
-    },
-    {
-     "default": "0",
-     "name": "guests",
-     "type": "int"
-    },
-    {
-     "default": "0",
-     "name": "rev",
-     "type": "int"
-    },
-    {
-     "name": "bill_asked",
-     "type": "check"
-    },
-    {
-     "name": "qr_closed",
-     "type": "check"
-    },
-    {
-     "name": "send_kitchen",
-     "type": "check"
-    },
-    {
-     "default": "[]",
-     "name": "sent_to_kitchen",
-     "type": "json"
-    },
-    {
-     "name": "merge_into",
-     "to": "pos_sale",
-     "type": "link"
-    },
-    {
-     "name": "merged",
-     "type": "check"
-    },
-    {
-     "default": "[]",
-     "name": "split_lines",
-     "type": "json"
-    },
-    {
-     "name": "split_of",
-     "to": "pos_sale",
-     "type": "link"
-    },
-    {
-     "name": "customer",
-     "to": "customer",
-     "type": "link"
-    },
-    {
-     "name": "promotion",
-     "to": "promotion",
-     "type": "link"
-    },
-    {
-     "name": "promo_code",
-     "type": "data"
-    },
-    {
-     "name": "member",
-     "to": "loyalty_account",
-     "type": "link"
-    },
-    {
-     "default": "0",
-     "name": "points_redeemed",
-     "type": "int"
-    },
-    {
-     "default": "0",
-     "name": "deposit_used",
-     "type": "currency"
-    },
-    {
-     "name": "wa_phone",
-     "type": "phone"
-    },
-    {
-     "default": "false",
-     "name": "wa_receipt",
-     "type": "check"
-    },
-    {
-     "compute": "(wa_phone.trim().startsWith('+') ? ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x620', 'x62').replace('x', '') : ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x8', 'x628').replace('x00', 'x').replace('x0', 'x62').replace('x620', 'x62').replace('x', '')).matches('^[1-9][0-9]{7,14}$') ? (wa_phone.trim().startsWith('+') ? ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x620', 'x62').replace('x', '') : ('x' + wa_phone.replace(' ', '').replace('-', '').replace('.', '').replace('(', '').replace(')', '').replace('+', '')).replace('x8', 'x628').replace('x00', 'x').replace('x0', 'x62').replace('x620', 'x62').replace('x', '')) : ''",
-     "name": "wa_number",
-     "type": "data"
-    },
-    {
-     "default": "table != '' ? 'dine_in' : 'takeaway'",
-     "name": "order_type",
-     "options": [
-      {
-       "value": "dine_in"
-      },
-      {
-       "value": "takeaway"
-      },
-      {
-       "value": "online"
-      }
-     ],
-     "type": "select"
-    },
-    {
-     "compute": "outlet.service_pct",
-     "name": "service_pct",
-     "type": "float"
-    },
-    {
-     "compute": "outlet.pbjt_pct",
-     "name": "pbjt_pct",
-     "type": "float"
-    },
-    {
-     "compute": "int(outlet.rounding_unit)",
-     "name": "rounding_unit",
-     "type": "int"
-    },
-    {
-     "compute": "outlet.rounding_mode",
-     "name": "rounding_mode",
-     "type": "data"
-    },
-    {
-     "default": "1",
-     "name": "parties",
-     "type": "int"
-    },
-    {
-     "default": "'equal'",
-     "name": "split_mode",
-     "options": [
-      {
-       "value": "equal"
-      },
-      {
-       "value": "amount"
-      }
-     ],
-     "type": "select"
-    },
-    {
-     "name": "options",
-     "of": "pos_sale_option",
-     "type": "table"
-    },
-    {
-     "name": "items",
-     "of": "pos_sale_item",
-     "type": "table"
-    },
-    {
-     "compute": "items.map(l, l.gross).sum()",
-     "name": "gross_total",
-     "type": "currency"
-    },
-    {
-     "compute": "items.map(l, l.amount).sum()",
-     "name": "subtotal",
-     "type": "currency"
-    },
-    {
-     "default": "0",
-     "name": "discount_amount",
-     "type": "currency"
-    },
-    {
-     "compute": "items.map(l, l.promo_discount).sum()",
-     "name": "line_promo_total",
-     "type": "currency"
-    },
-    {
-     "compute": "items.map(l, l.is_gift ? l.gross : 0).sum()",
-     "name": "gift_value",
-     "type": "currency"
-    },
-    {
-     "compute": "promotion == '' || subtotal \u003c promotion.min_spend || !promotion.active || promotion.valid_from \u003e date || promotion.valid_until \u003c date || (promotion.only_outlet != '' \u0026\u0026 promotion.only_outlet != outlet) || (promotion.code_mode == 'shared' \u0026\u0026 promo_code.trim().upperAscii() != promotion.code) ? 0 : (promotion.kind == 'bill_pct' ? (promotion.max_discount \u003e 0 ? min(promotion.max_discount, round(subtotal * promotion.pct / 100)) : round(subtotal * promotion.pct / 100)) : (promotion.kind == 'bill_off' ? min(subtotal, promotion.amount_off) : 0))",
-     "name": "bill_promo_offer",
-     "type": "currency"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' ? 0 : round(subtotal * member.member_discount_pct / 100)",
-     "name": "member_discount_offer",
-     "type": "currency"
-    },
-    {
-     "compute": "member_discount_offer \u003e bill_promo_offer + gift_value ? member_discount_offer : 0",
-     "name": "member_discount",
-     "type": "currency"
-    },
-    {
-     "compute": "member_discount_offer \u003e bill_promo_offer + gift_value ? 0 : bill_promo_offer",
-     "name": "bill_promo",
-     "type": "currency"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' ? 0 : round(points_redeemed * member.point_value)",
-     "name": "points_discount",
-     "type": "currency"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' ? 0 : round((subtotal - bill_promo - member_discount) * member.max_redeem_pct / 100)",
-     "name": "points_cap",
-     "type": "currency"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' || member.earn_spend \u003c= 0 || grand_total - service_charge - pbjt - rounding \u003c= 0 ? 0 : int((grand_total - service_charge - pbjt - rounding) * member.earn_multiplier_pct / (member.earn_spend * 100))",
-     "name": "points_earned",
-     "type": "int"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' ? 0 : member.points_balance - points_redeemed + points_earned",
-     "name": "points_left",
-     "type": "int"
-    },
-    {
-     "compute": "!app_installed('loyalty') || member == '' ? 0 : member.deposit_balance - deposit_used",
-     "name": "deposit_left",
-     "type": "currency"
-    },
-    {
-     "compute": "promotion == '' ? 0 : max(0, promotion.min_spend - subtotal)",
-     "name": "promo_shortfall",
-     "type": "currency"
-    },
-    {
-     "compute": "promotion != '' ? promotion.promo_name : ''",
-     "name": "promo_name",
-     "type": "data"
-    },
-    {
-     "compute": "line_promo_total + gift_value + bill_promo",
-     "name": "promo_total",
-     "type": "currency"
-    },
-    {
-     "compute": "gross_total - subtotal + discount_amount + bill_promo + member_discount + points_discount",
-     "name": "discount_total",
-     "type": "currency"
-    },
-    {
-     "compute": "discount_total - promo_total - member_discount - points_discount",
-     "name": "manual_discount_total",
-     "type": "currency"
-    },
-    {
-     "compute": "subtotal - bill_promo - member_discount - points_discount - discount_amount",
-     "name": "net_before_charges",
-     "type": "currency"
-    },
-    {
-     "compute": "order_type == 'dine_in' ? round(net_before_charges * service_pct / 100) : 0",
-     "name": "service_charge",
-     "type": "currency"
-    },
-    {
-     "compute": "round((net_before_charges + service_charge) * pbjt_pct / 100)",
-     "name": "pbjt",
-     "type": "currency"
-    },
-    {
-     "compute": "net_before_charges + service_charge + pbjt",
-     "name": "raw_total",
-     "type": "currency"
-    },
-    {
-     "compute": "rounding_unit \u003c= 0 ? 0 : (rounding_mode == 'down' ? int(raw_total / rounding_unit) * rounding_unit : round(raw_total * 1.0 / rounding_unit) * rounding_unit) - raw_total",
-     "name": "rounding",
-     "type": "currency"
-    },
-    {
-     "compute": "raw_total + rounding",
-     "name": "grand_total",
-     "type": "currency"
-    },
-    {
-     "compute": "grand_total - deposit_used",
-     "name": "amount_due",
-     "type": "currency"
-    },
-    {
-     "name": "payments",
-     "of": "pos_payment",
-     "type": "table"
-    },
-    {
-     "compute": "payments.map(p, p.method == 'qris' ? p.amount : 0).sum()",
-     "name": "qris_amount",
-     "type": "currency"
-    },
-    {
-     "compute": "payments.size() == 0 ? amount_due : payments.map(p, p.method == 'cash' ? p.amount : 0).sum()",
-     "name": "cash_received",
-     "type": "currency"
-    },
-    {
-     "compute": "amount_due - qris_amount",
-     "name": "cash_amount",
-     "type": "currency"
-    },
-    {
-     "compute": "cash_received + qris_amount - amount_due",
-     "name": "change_amount",
-     "type": "currency"
-    },
-    {
-     "compute": "parties \u003c= 1 ? amount_due : int(amount_due / parties)",
-     "name": "party_share",
-     "type": "currency"
-    },
-    {
-     "compute": "parties \u003c= 1 ? amount_due : amount_due - (parties - 1) * party_share",
-     "name": "party_first_share",
-     "type": "currency"
-    },
-    {
-     "compute": "amount_due == 0 \u0026\u0026 deposit_used \u003e 0 ? 'deposit' : (qris_amount == 0 ? 'cash' : (qris_amount \u003e= amount_due ? 'qris' : 'split'))",
-     "name": "method",
-     "options": [
-      {
-       "value": "cash"
-      },
-      {
-       "value": "qris"
-      },
-      {
-       "value": "split"
-      },
-      {
-       "value": "deposit"
-      }
-     ],
-     "type": "select"
-    },
-    {
-     "name": "cogs_total",
-     "type": "currency"
-    },
-    {
-     "compute": "grand_total - cogs_total",
-     "name": "margin",
-     "type": "currency"
-    },
-    {
-     "compute": "tax.pkp \u0026\u0026 pbjt_pct \u003c= 0 ? round(grand_total * tax.ppn_rate * tax.dpp_num / (100 * tax.dpp_den + tax.ppn_rate * tax.dpp_num)) : 0",
-     "name": "ppn_in_sales",
-     "type": "currency"
-    },
-    {
-     "compute": "round((grand_total - pbjt - ppn_in_sales) * 5 / 1000)",
-     "name": "pph_final",
-     "type": "currency"
-    }
-   ],
-   "is_submittable": true,
-   "name": "pos_sale"
-  },
-  "pos_sale_item": {
-   "fields": [
-    {
-     "name": "line_key",
-     "type": "data"
-    },
-    {
-     "name": "item",
-     "to": "item",
-     "type": "link"
-    },
-    {
-     "compute": "item.category",
-     "name": "category",
-     "to": "item_category",
-     "type": "link"
-    },
-    {
-     "compute": "item.variant_group",
-     "name": "variant_group",
-     "type": "data"
-    },
-    {
-     "default": "item.item_name",
-     "name": "description",
-     "type": "text"
-    },
-    {
-     "name": "packing",
-     "to": "uom_conversion",
-     "type": "link"
-    },
-    {
-     "compute": "packing != '' ? packing.item : item",
-     "name": "packing_item",
-     "to": "item",
-     "type": "link"
-    },
-    {
-     "compute": "packing != '' ? packing.uom : item.stock_uom",
-     "name": "uom",
-     "to": "uom",
-     "type": "link"
-    },
-    {
-     "default": "1",
-     "name": "qty",
-     "type": "float"
-    },
-    {
-     "compute": "packing == '' ? qty : qty * packing.factor",
-     "name": "stock_qty",
-     "type": "float"
-    },
-    {
-     "compute": "line_key == '' ? 0 : parent.options.map(o, o.line == line_key ? o.price_delta : 0).sum()",
-     "name": "option_delta",
-     "type": "currency"
-    },
-    {
-     "compute": "(packing == '' ? item.rate : (packing.rate \u003e 0 ? packing.rate : round(item.rate * packing.factor))) + option_delta",
-     "name": "rate",
-     "type": "currency"
-    },
-    {
-     "compute": "round(qty * rate)",
-     "name": "gross",
-     "type": "currency"
-    },
-    {
-     "default": "0",
-     "name": "discount_pct",
-     "type": "float"
-    },
-    {
-     "compute": "is_gift ? '' : (item.promo_o != '' \u0026\u0026 item.promo_o_outlet == parent.outlet ? 'o' : (item.promo != '' \u0026\u0026 (item.promo_outlet == '' || item.promo_outlet == parent.outlet) ? 'a' : ''))",
-     "name": "promo_slot",
-     "type": "data"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o : (promo_slot == 'a' ? item.promo : '')",
-     "name": "promotion",
-     "type": "data"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_name : (promo_slot == 'a' ? item.promo_name : '')",
-     "name": "promo_name",
-     "type": "data"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_kind : (promo_slot == 'a' ? item.promo_kind : '')",
-     "name": "promo_kind",
-     "type": "data"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_pct : (promo_slot == 'a' ? item.promo_pct : 0)",
-     "name": "promo_pct",
-     "type": "float"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_off : (promo_slot == 'a' ? item.promo_off : 0)",
-     "name": "promo_off",
-     "type": "currency"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_buy : (promo_slot == 'a' ? item.promo_buy : 0)",
-     "name": "promo_buy",
-     "type": "int"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_get : (promo_slot == 'a' ? item.promo_get : 0)",
-     "name": "promo_get",
-     "type": "int"
-    },
-    {
-     "compute": "promo_slot == 'o' ? item.promo_o_until : (promo_slot == 'a' ? item.promo_until : null)",
-     "name": "promo_until",
-     "type": "date"
-    },
-    {
-     "compute": "promotion == '' ? 0 : (promo_kind == 'pct' ? round(gross * promo_pct / 100) : (promo_kind == 'off' ? min(gross, round(stock_qty * promo_off)) : (promo_kind == 'buy_get' \u0026\u0026 promo_buy + promo_get \u003e 0 ? min(gross, round(int(stock_qty / (promo_buy + promo_get)) * promo_get * item.rate)) : 0)))",
-     "name": "promo_discount",
-     "type": "currency"
-    },
-    {
-     "default": "false",
-     "name": "is_gift",
-     "type": "check"
-    },
-    {
-     "compute": "is_gift ? 0 : (promo_discount == 0 ? round(qty * rate * (100 - discount_pct) / 100) : round((gross - promo_discount) * (100 - discount_pct) / 100))",
-     "name": "amount",
-     "type": "currency"
-    },
-    {
-     "name": "note",
-     "type": "data"
-    },
-    {
-     "name": "kitchen_hold",
-     "type": "check"
-    },
-    {
-     "name": "cogs",
-     "type": "currency"
-    }
-   ],
-   "is_child": true,
-   "name": "pos_sale_item"
-  },
-  "pos_sale_option": {
-   "fields": [
-    {
-     "name": "line",
-     "type": "data"
-    },
-    {
-     "name": "option",
-     "to": "item_option",
-     "type": "link"
-    },
-    {
-     "compute": "option.label",
-     "name": "label",
-     "type": "data"
-    },
-    {
-     "compute": "option.price_delta",
-     "name": "price_delta",
-     "type": "currency"
-    }
-   ],
-   "is_child": true,
-   "name": "pos_sale_option"
+   ]
   },
   "pos_shift": {
+   "name": "pos_shift",
    "fields": [
     {
      "name": "outlet",
-     "to": "outlet",
-     "type": "link"
+     "type": "link",
+     "to": "outlet"
     },
     {
      "name": "opening_date",
@@ -1181,13 +1233,13 @@
     },
     {
      "name": "employee",
-     "to": "user",
-     "type": "link"
+     "type": "link",
+     "to": "user"
     },
     {
      "name": "work_shift",
-     "to": "shift_assignment",
-     "type": "link"
+     "type": "link",
+     "to": "shift_assignment"
     },
     {
      "name": "no_schedule",
@@ -1279,8 +1331,8 @@
     },
     {
      "name": "closed_by",
-     "to": "pos_shift_close",
-     "type": "link"
+     "type": "link",
+     "to": "pos_shift_close"
     },
     {
      "name": "close_date",
@@ -1298,148 +1350,118 @@
      "name": "cash_difference",
      "type": "currency"
     }
-   ],
-   "name": "pos_shift"
+   ]
   },
-  "promotion": {
+  "customer": {
+   "name": "customer",
    "fields": [
     {
-     "name": "promo_name",
+     "name": "customer_name",
      "type": "data"
     },
     {
-     "name": "kind",
-     "type": "select"
+     "name": "city",
+     "type": "data"
     },
     {
-     "name": "is_bill",
+     "name": "address",
+     "type": "text"
+    },
+    {
+     "name": "phone",
+     "type": "phone"
+    },
+    {
+     "name": "wa_number",
+     "type": "data"
+    },
+    {
+     "name": "wa_opt_out",
      "type": "check"
     },
     {
-     "name": "scope",
+     "name": "email",
+     "type": "data"
+    },
+    {
+     "name": "payment_days",
+     "type": "int"
+    },
+    {
+     "name": "credit_limit",
+     "type": "currency"
+    },
+    {
+     "name": "outstanding",
+     "type": "currency"
+    },
+    {
+     "name": "salesman",
+     "type": "link",
+     "to": "user"
+    },
+    {
+     "name": "route_day",
      "type": "select"
     },
     {
-     "name": "item",
-     "to": "item",
-     "type": "link"
+     "name": "price_tier",
+     "type": "select"
     },
     {
-     "name": "category",
-     "to": "item_category",
-     "type": "link"
+     "name": "credit_hold",
+     "type": "check"
     },
     {
-     "name": "pct",
-     "type": "float"
+     "name": "credit_hold_reason",
+     "type": "data"
     },
     {
-     "name": "amount_off",
-     "type": "currency"
-    },
-    {
-     "name": "max_discount",
-     "type": "currency"
-    },
-    {
-     "name": "buy_qty",
-     "type": "int"
-    },
-    {
-     "name": "get_qty",
-     "type": "int"
-    },
-    {
-     "name": "gift_item",
-     "to": "item",
-     "type": "link"
-    },
-    {
-     "name": "gift_qty",
-     "type": "int"
-    },
-    {
-     "name": "min_spend",
-     "type": "currency"
-    },
-    {
-     "name": "only_outlet",
-     "to": "outlet",
-     "type": "link"
-    },
-    {
-     "name": "valid_from",
+     "name": "oldest_open_due",
      "type": "date"
     },
     {
-     "name": "valid_until",
-     "type": "date"
+     "name": "open_orders",
+     "type": "currency"
     },
     {
-     "name": "days",
+     "name": "uninvoiced_deliveries",
+     "type": "currency"
+    },
+    {
+     "name": "npwp",
+     "type": "npwp"
+    },
+    {
+     "name": "nitku",
      "type": "data"
     },
     {
-     "name": "time_from",
+     "name": "nik",
      "type": "data"
     },
     {
-     "name": "time_until",
+     "name": "passport_no",
      "type": "data"
     },
     {
-     "name": "code_mode",
+     "name": "country",
+     "type": "data"
+    },
+    {
+     "name": "vat_collector",
      "type": "select"
     },
     {
-     "name": "code",
-     "type": "data"
-    },
-    {
-     "name": "max_uses",
-     "type": "int"
-    },
-    {
-     "name": "priority",
-     "type": "int"
-    },
-    {
-     "name": "channel",
-     "type": "select"
+     "name": "contacts",
+     "type": "table",
+     "of": "contact_person"
     },
     {
      "name": "active",
      "type": "check"
-    },
-    {
-     "name": "live",
-     "type": "check"
     }
-   ],
-   "name": "promotion"
-  },
-  "uom_conversion": {
-   "fields": [
-    {
-     "name": "item",
-     "to": "item",
-     "type": "link"
-    },
-    {
-     "name": "uom",
-     "to": "uom",
-     "type": "link"
-    },
-    {
-     "name": "factor",
-     "type": "float"
-    },
-    {
-     "name": "rate",
-     "type": "currency"
-    }
-   ],
-   "name": "uom_conversion"
+   ]
   }
  },
  "records": {
@@ -1541,6 +1563,13 @@
     "name": "GANJIL",
     "rate": 100001,
     "stock_uom": "Porsi"
+   },
+   {
+    "category": "MAKANAN",
+    "item_name": "Paket keluarga",
+    "name": "MENU",
+    "rate": 120120,
+    "stock_uom": "Porsi"
    }
   ],
   "item_option": [
@@ -1628,6 +1657,33 @@
     "rounding_mode": "nearest",
     "rounding_unit": "0",
     "service_pct": 0
+   },
+   {
+    "code": "RUP",
+    "location_type": "store",
+    "name": "OUT-06",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "1000",
+    "service_pct": 0
+   },
+   {
+    "code": "RUC",
+    "location_type": "store",
+    "name": "OUT-07",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "2.500",
+    "service_pct": 0
+   },
+   {
+    "code": "RUS",
+    "location_type": "store",
+    "name": "OUT-08",
+    "pbjt_pct": 0,
+    "rounding_mode": "up",
+    "rounding_unit": "100",
+    "service_pct": 0
    }
   ],
   "pos_shift": [
@@ -1659,6 +1715,24 @@
     "cashier": "kasir@contoh.id",
     "name": "SESI-RZ-K1-2611-0001",
     "outlet": "OUT-05",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUP-K1-2611-0001",
+    "outlet": "OUT-06",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUC-K1-2611-0001",
+    "outlet": "OUT-07",
+    "state": "open"
+   },
+   {
+    "cashier": "kasir@contoh.id",
+    "name": "SESI-RUS-K1-2611-0001",
+    "outlet": "OUT-08",
     "state": "open"
    }
   ],
@@ -4500,6 +4574,576 @@
     "service_charge": 0,
     "service_pct": 0,
     "subtotal": 65333,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 1.000: 120.120 -> 121.000 (owner default, 1 Dec 2026)",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 121000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 121000,
+    "cash_received": 121000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 121000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 121000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 121000,
+    "party_share": 121000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 545,
+    "ppn_in_sales": 11991,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 880,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 1.000 on an exact total: 100.000 stays",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "PAKET",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 100000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 100000,
+    "cash_received": 100000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 100000,
+    "gross_total": 100000,
+    "items": [
+     {
+      "amount": 100000,
+      "category": "MAKANAN",
+      "gross": 100000,
+      "option_delta": 0,
+      "packing_item": "PAKET",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 100000,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 100000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 100000,
+    "party_first_share": 100000,
+    "party_share": 100000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 450,
+    "ppn_in_sales": 9910,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 100000,
+    "rounding": 0,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 100000,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at a custom Rp 2.500 typed with a thousands dot: 120.120 -> 122.500",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-07",
+    "shift": "SESI-RUC-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 122500,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 122500,
+    "cash_received": 122500,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 122500,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 122500,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 122500,
+    "party_share": 122500,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 552,
+    "ppn_in_sales": 12140,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 2380,
+    "rounding_mode": "up",
+    "rounding_unit": 2500,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 100: 120.120 -> 120.200",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-08",
+    "shift": "SESI-RUS-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 120200,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 120200,
+    "cash_received": 120200,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 120200,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 120200,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 120200,
+    "party_share": 120200,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 541,
+    "ppn_in_sales": 11912,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": 80,
+    "rounding_mode": "up",
+    "rounding_unit": 100,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding up at Rp 100 on a half rupiah: 1.666,5 -> 1.700",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "AIR",
+      "qty": 0.5
+     }
+    ],
+    "outlet": "OUT-08",
+    "shift": "SESI-RUS-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 1700,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 1700,
+    "cash_received": 1700,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 1700,
+    "gross_total": 1667,
+    "items": [
+     {
+      "amount": 1667,
+      "category": "MINUMAN",
+      "gross": 1667,
+      "option_delta": 0,
+      "packing_item": "AIR",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 3333,
+      "stock_qty": 0.5,
+      "uom": "Botol",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 1700,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 1667,
+    "party_first_share": 1700,
+    "party_share": 1700,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 8,
+    "ppn_in_sales": 168,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 1667,
+    "rounding": 33,
+    "rounding_mode": "up",
+    "rounding_unit": 100,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 1667,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "rounding nearest at Rp 1.000: 120.120 -> 120.000",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-04",
+    "shift": "SESI-RK-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 120000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 120000,
+    "cash_received": 120000,
+    "change_amount": 0,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 120000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 120000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "cash",
+    "net_before_charges": 120120,
+    "party_first_share": 120000,
+    "party_share": 120000,
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 541,
+    "ppn_in_sales": 11892,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 0,
+    "raw_total": 120120,
+    "rounding": -120,
+    "rounding_mode": "nearest",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
+    "wa_number": ""
+   }
+  },
+  {
+   "name": "split bill in 2 at Rp 1.000 up, QRIS and cash: 121.000, change on the cash part",
+   "sale": {
+    "date": "2026-11-21",
+    "items": [
+     {
+      "item": "MENU",
+      "qty": 1
+     }
+    ],
+    "outlet": "OUT-06",
+    "parties": 2,
+    "payments": [
+     {
+      "amount": 60500,
+      "method": "qris",
+      "party": 1
+     },
+     {
+      "amount": 70000,
+      "method": "cash",
+      "party": 2
+     }
+    ],
+    "shift": "SESI-RUP-K1-2611-0001"
+   },
+   "want": {
+    "amount_due": 121000,
+    "bill_promo": 0,
+    "bill_promo_offer": 0,
+    "cash_amount": 60500,
+    "cash_received": 70000,
+    "change_amount": 9500,
+    "deposit_left": 0,
+    "discount_total": 0,
+    "gift_value": 0,
+    "grand_total": 121000,
+    "gross_total": 120120,
+    "items": [
+     {
+      "amount": 120120,
+      "category": "MAKANAN",
+      "gross": 120120,
+      "option_delta": 0,
+      "packing_item": "MENU",
+      "promo_buy": 0,
+      "promo_discount": 0,
+      "promo_get": 0,
+      "promo_kind": "",
+      "promo_name": "",
+      "promo_off": 0,
+      "promo_pct": 0,
+      "promo_slot": "",
+      "promo_until": "",
+      "promotion": "",
+      "rate": 120120,
+      "stock_qty": 1,
+      "uom": "Porsi",
+      "variant_group": ""
+     }
+    ],
+    "line_promo_total": 0,
+    "manual_discount_total": 0,
+    "margin": 121000,
+    "member_discount": 0,
+    "member_discount_offer": 0,
+    "method": "split",
+    "net_before_charges": 120120,
+    "party_first_share": 60500,
+    "party_share": 60500,
+    "payments": [
+     {},
+     {}
+    ],
+    "pbjt": 0,
+    "pbjt_pct": 0,
+    "points_cap": 0,
+    "points_discount": 0,
+    "points_earned": 0,
+    "points_left": 0,
+    "pph_final": 545,
+    "ppn_in_sales": 11991,
+    "promo_name": "",
+    "promo_shortfall": 0,
+    "promo_total": 0,
+    "qris_amount": 60500,
+    "raw_total": 120120,
+    "rounding": 880,
+    "rounding_mode": "up",
+    "rounding_unit": 1000,
+    "service_charge": 0,
+    "service_pct": 0,
+    "subtotal": 120120,
     "wa_number": ""
    }
   }

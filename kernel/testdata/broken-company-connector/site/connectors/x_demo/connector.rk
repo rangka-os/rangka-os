@@ -21,3 +21,10 @@ actions:
       method: POST
       url: https://api.example.com/ping
       headers: {Authorization: 'Bearer {auth.access_token}'}
+  - name: form_header_on_json
+    label: {id: Header form di badan JSON}
+    request:
+      method: POST
+      url: https://api.example.com/charge
+      headers: {Authorization: 'Bearer {auth.access_token}', Content-Type: application/x-www-form-urlencoded}
+      body: {amount: '1'}

@@ -206,6 +206,9 @@ func isMember(a Actor) bool {
 // unrestricted reports actors every check lets through: kernel-internal actors and owners.
 func unrestricted(a Actor) bool { return a.System || hasRole(a, "owner") }
 
+// HasRole reports whether a holds role.
+func HasRole(a Actor, role string) bool { return hasRole(a, role) }
+
 // Unrestricted reports whether a passes every check: a kernel-internal actor or an owner.
 func Unrestricted(a Actor) bool { return unrestricted(a) }
 

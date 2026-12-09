@@ -43,7 +43,11 @@
     var parts = String(hash || "").replace(/^#/, "").split("?")[0].split("/").filter(Boolean).map(dec);
     if (!parts.length) return { kind: "home" };
     if (parts[0] === "d" && parts.length === 2) return { kind: "dash", dash: parts[1] };
-    if (parts[0] === "r" && parts.length === 2) return { kind: "list", model: parts[1] };
+    if (parts[0] === "r" && parts.length === 2) { // #/r/<model>?filter=<cel>&ket=<text>: a list opened from Terkait (contract 0106 §9)
+      var lq = { kind: "list", model: parts[1] }, lqs = String(hash || "").split("?")[1] || "";
+      lqs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 0 && /^(filter|ket)$/.test(kv.slice(0, i))) lq[kv.slice(0, i)] = dec(kv.slice(i + 1)); });
+      return lq;
+    }
     if (parts[0] === "r" && parts.length === 3) {
       return parts[2] === "new" ? { kind: "form", model: parts[1], name: null, isNew: true } : { kind: "form", model: parts[1], name: parts[2], isNew: false };
     }
@@ -54,9 +58,13 @@
     if (parts[0] === "pengaturan" && parts[1] === "katalog" && parts.length === 2) return { kind: "catalogue" };
     if (parts[0] === "pengaturan" && parts[1] === "tim" && parts.length === 2) return { kind: "team" };
     if (parts[0] === "pengaturan" && parts[1] === "tampilan" && parts.length === 2) return { kind: "appearance" };
+    if (parts[0] === "pengaturan" && parts[1] === "publik" && parts.length === 2) return { kind: "publicPages" }; // contract 0109 §7
     if (parts[0] === "pengaturan" && parts[1] === "notifikasi" && parts.length === 2) return { kind: "noticePrefs" }; // contract 0066 §4.1
+    if (parts[0] === "pengaturan" && parts[1] === "keamanan" && parts.length === 2) return { kind: "security" }; // contracts 0099, 0100
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
+    if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
+    if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
     if (parts[0] === "w" && parts.length === 2) { // #/w/<screen>?stop=<model>/<name>&doc=<name> (contract 0030 §3)
       var q = {}, qs = String(hash || "").split("?")[1] || "";
@@ -306,8 +314,8 @@
     return q.source.filter ? "(" + q.source.filter + ") && " + own : own;
   }
 
-  /** The entries the kernel's features add: Persetujuan (counts.approvals as a badge), Proses bisnis, and Impor data
-   *  (one entry for a single import, else a group of the imports by label). */
+  /** The entries the kernel's features add: Persetujuan (counts.approvals as a badge), Proses bisnis, Impor data (one
+   *  entry for a single import, else a group of the imports by label) and Sampah (contract 0104). */
   function featureNav(meta, features, counts) {
     var more = [], imports = null;
     if (features.approvals) more.push({ id: "approvals", label: "Persetujuan", icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
@@ -317,6 +325,8 @@
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tim", label: "Tim", icon: "team" });
     // Tampilan (contract 0067 §8): the owner's business theme; everyone else reaches their own part from the account menu
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: "Tampilan", icon: "palette" });
+    // Halaman publik (contract 0109 §7): shown when the member may share at least one open page
+    if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: "Halaman publik", icon: "globe" });
     var imps = features.imports ? Object.keys(meta.imports || {}) : [];
     if (imps.length === 1) more.push({ id: "import/" + imps[0], label: "Impor data", icon: "download" });
     if (imps.length > 1) {
@@ -325,6 +335,7 @@
         return { id: "import/" + k, label: L(l) || k, icon: "download" };
       }).sort(function (a, b) { return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; }) };
     }
+    if (features.trash) more.push({ id: "sampah", label: "Sampah", icon: "delete" }); // contract 0104 §10
     return { more: more, imports: imports };
   }
 
@@ -525,10 +536,13 @@
       case "approvals": return "approvals";
       case "processes": case "process": return "proses";
       case "import": return "import/" + route.import;
+      case "trash": return "sampah";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
+      case "publicPages": return "pengaturan/publik";
       case "noticePrefs": return "pengaturan/notifikasi";
+      case "security": return "pengaturan/keamanan";
       case "mulai": return "mulai";
       case "work": return home && home === "#/w/" + route.screen ? "home" : "w/" + route.screen;
       default: return null;
@@ -661,7 +675,8 @@
       if (res.status === 401 && !/\/auth\/(login|logout)$/.test(String(url))) {
         // a session that ended takes the device's copy of its pages with it (readcache.js)
         if (RA.readCache) RA.readCache.clear();
-        if (onExpired) onExpired();
+        // a session that now waits for its second step (contract 0100 §4) opens the dialog at that step
+        if (onExpired) res.clone().json().then(function (b) { onExpired(RA.secondStepOf ? RA.secondStepOf(b) : ""); }, function () { onExpired(""); });
       }
       return res;
     });
@@ -762,7 +777,12 @@
       if (busy) return;
       setBusy(true);
       setErr(null);
-      api.login(email, pw).then(function () { setBusy(false); p.onDone(); }, function (x) {
+      api.login(email, pw).then(function (b) {
+        setBusy(false);
+        // a second step (contract 0100 §4): the kernel holds a pending session until the code or the enrolment
+        var step = RA.signInStep ? RA.signInStep(b) : "";
+        if (step && p.onStep) p.onStep(step, email); else p.onDone();
+      }, function (x) {
         setBusy(false);
         setErr(x.status === 401 ? "Email atau kata sandi salah" : x.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : x.message);
       });
@@ -782,6 +802,12 @@
     return "/auth/upstream/" + encodeURIComponent(id) + "/start?to=" + encodeURIComponent(to);
   }
 
+  /** Where an organisation's SAML sign-in starts (contract 0096 §2.1), returning to the page the person is on. */
+  function samlHref(href) {
+    var loc = global.location || {}, to = (loc.pathname || "/app/") + (loc.search || "");
+    return href + "?to=" + encodeURIComponent(to);
+  }
+
   /** How long the sign-in screen waits for /auth/providers before it shows the password form alone. */
   var PROVIDERS_WAIT_MS = 5000;
 
@@ -791,18 +817,31 @@
   function SignInOptions(p) {
     var ps = useState(null), prov = ps[0], setProv = ps[1];
     var os = useState(false), ownerForm = os[0], setOwnerForm = os[1];
+    var ss = useState(p.initialStep ? { step: p.initialStep, email: p.email } : null), step = ss[0], setStep = ss[1]; // {step, email} while a second step is asked
+    function restart() { api.logout().then(null, function () {}); setStep(null); }
     useEffect(function () {
       var live = true, settled = false, timer;
       function settle(x) { global.clearTimeout(timer); if (live && !settled) { settled = true; setProv(x); } }
-      timer = global.setTimeout(function () { settle({ password: true, upstream: [] }); }, PROVIDERS_WAIT_MS);
+      timer = global.setTimeout(function () { settle({ password: true, upstream: [], saml: [] }); }, PROVIDERS_WAIT_MS);
       api.providers().then(settle);
       return function () { live = false; global.clearTimeout(timer); };
     }, []);
+    if (step && step.step === "two_factor" && RA.TwoFactorStep) {
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Verifikasi dua langkah"),
+        h(RA.TwoFactorStep, { api: api, idPrefix: p.idPrefix, onDone: function () { p.onDone(); }, onRestart: restart }));
+    }
+    if (step && step.step === "two_factor_enrol" && RA.TwoFactorEnrol) {
+      return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, "Aktifkan verifikasi dua langkah"),
+        h("p", { className: "ap-muted" }, "Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja."),
+        h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", onDone: function () { p.onDone(); }, onCancel: restart }));
+    }
     if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
-    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone });
+    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em) { setStep({ step: st, email: em }); } });
     var buttons = prov.upstream.map(function (u) {
       return h("a", { key: u.id, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream", href: upstreamHref(u.id) }, "Masuk dengan " + u.label);
-    });
+    }).concat((prov.saml || []).map(function (x) {
+      return h("a", { key: "saml-" + x.org, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream ap-signin-saml", href: samlHref(x.href) }, "Masuk dengan " + x.label);
+    }));
     var showForm = prov.password === true || (prov.password === "owners" && ownerForm);
     var ownerLink = prov.password === "owners" && !ownerForm
       ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setOwnerForm(true); } }, "Masuk sebagai pemilik") : null;
@@ -814,20 +853,20 @@
   function SignInScreen(p) {
     return h("div", { className: "ap-signin" }, h(R.AuthLayout, { title: "Masuk ke akunmu", subtitle: "Pakai email dan kata sandi akunmu.",
       footer: [h("span", { key: "id" }, "Rangka ID")] },
-      h(SignInOptions, { idPrefix: "ap-signin", onDone: p.onDone })));
+      h(SignInOptions, { idPrefix: "ap-signin", onDone: p.onDone, initialStep: p.step || null })));
   }
 
   function SignInDialog(p) {
     return h(React.Fragment, null, h("div", { className: "rk-scrim ap-signin-scrim" }),
       h("div", { className: "rk-dialog ap-signin-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "ap-expired-t" },
-        h("div", { className: "rk-dialog-head" }, h("h2", { id: "ap-expired-t" }, "Sesi kamu berakhir")),
+        h("div", { className: "rk-dialog-head" }, h("h2", { id: "ap-expired-t" }, p.step ? "Lanjutkan dengan verifikasi dua langkah" : "Sesi kamu berakhir")),
         h("div", { className: "rk-dialog-main" },
           h("p", { className: "ap-muted" }, "Masuk lagi untuk melanjutkan. Halaman dan isian yang belum disimpan tetap ada."),
-          h(SignInOptions, { idPrefix: "ap-expired", email: p.email, onDone: p.onDone }))));
+          h(SignInOptions, { idPrefix: "ap-expired", email: p.email, onDone: p.onDone, initialStep: p.step || null }))));
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", noticePrefs: "NoticePrefsPage", work: "WorkScreenView", mulai: "MulaiPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, "Ke beranda") : null }, p.children));
@@ -839,8 +878,9 @@
     if (route.kind === "import") return !!(meta.imports || {})[route.import];
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
+    if (route.kind === "trash") return !!(features && features.trash);
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "noticePrefs" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "mulai";
   }
 
   function Page(p) {
@@ -1056,7 +1096,7 @@
 
     useEffect(function () {
       boot.cacheListener.fn = function () { setCacheRev(function (x) { return x + 1; }); };
-      onExpired = function () { setExpired(true); };
+      onExpired = function (step) { setExpired(function (prev) { return RA.nextExpired ? RA.nextExpired(prev, step) : step || true; }); };
       toastImpl = toast;
       // ?preview=<id> that could not be opened (403, 404, 409 preview_permissions …): say why, the live app is shown
       if (boot.previewErr) toast("bad", "Pratinjau tidak bisa dibuka", RA.ubahError ? RA.ubahError(boot.previewErr) : boot.previewErr.message);
@@ -1079,6 +1119,7 @@
     useEffect(function () {
       if (!RA.pwa) return;
       RA.pwa.start({
+        api: api, // push from this kernel when the page is not framed by Rangka Cloud (contract 0098 §5)
         onChange: setPwa,
         onUpdate: function () {
           toast("info", "Versi baru tersedia", "Muat ulang untuk memakainya.", { action: "Muat ulang", onAction: RA.pwa.applyUpdate });
@@ -1325,7 +1366,9 @@
     function logout() {
       onExpired = null;
       if (RA.readCache) RA.readCache.clear();
-      api.logout().then(null, function () {}).then(function () { p.onSignedOut(); });
+      // this browser's push subscription goes first, while the session can still remove it (contract 0098 §5)
+      var forget = RA.pwa && RA.pwa.push && RA.pwa.push.signOut ? RA.pwa.push.signOut() : Promise.resolve();
+      forget.then(null, function () {}).then(function () { return api.logout(); }).then(null, function () {}).then(function () { p.onSignedOut(); });
     }
 
     /* ---------------------------------------------------------------- Ubah (contract 0015) */
@@ -1452,7 +1495,7 @@
         if ((k === "mode:ubah") !== ubah) toggleUbah(k === "mode:ubah");
       }
       else if (k === "app:update") RA.pwa.applyUpdate();
-      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", "Rangka terpasang", "Buka dari layar utama HP-mu."); });
+      else if (k === "app:install") RA.pwa.install().then(function (r) { if (r === "accepted") toast("ok", RA.pwa.name() + " terpasang", "Buka dari layar utama HP-mu."); });
       else if (k === "app:push") RA.pwa.push.enable().then(function (r) {
         if (r === "on") toast("ok", "Notifikasi menyala", "Kabar penting sampai ke HP-mu, walau aplikasi ditutup.");
         else if (r === "blocked") toast("info", "Notifikasi diblokir", "Izinkan notifikasi untuk situs ini di pengaturan browser, lalu coba lagi.");
@@ -1474,6 +1517,7 @@
       }
       else if (k === "appearance") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/tampilan"); }
       else if (k === "noticePrefs") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/notifikasi"); }
+      else if (k === "security") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/keamanan"); }
       else if (k === "tour") { setNavOpen(false); replayTour(); }
       else if (k === "logout" || k === "switch") logout();
       else if (k.indexOf("co:") === 0) { if (features.orgs) switchOrg(orgByLabel(orgs, k.slice(3))); }
@@ -1527,7 +1571,8 @@
     function topAccountExtra() {
       return accountExtra().concat([{ heading: "Pengaturan", items: [
         { key: "appearance", icon: "palette", label: "Tema dan tampilan" },
-        { key: "noticePrefs", icon: "bell", label: "Notifikasi" }] }],
+        { key: "noticePrefs", icon: "bell", label: "Notifikasi" },
+        { key: "security", icon: "shield", label: "Keamanan" }] }],
         RA.tour ? [{ heading: "Bantuan", items: [{ key: "tour", icon: "map", label: "Ulangi tur" }] }] : []);
     }
 
@@ -1550,7 +1595,8 @@
       }), ["-", { heading: "Tema" }], [["light", "sun", "Terang"], ["dark", "moon", "Gelap"], ["system", "settings", "Ikuti sistem"]].map(function (t) {
         return { label: t[2], icon: t[1], checked: theme === t[0], onSelect: function () { account("theme:" + t[0]); } };
       }), [{ label: "Tema dan tampilan", icon: "palette", onSelect: function () { account("appearance"); } },
-        { label: "Notifikasi", icon: "bell", onSelect: function () { account("noticePrefs"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
+        { label: "Notifikasi", icon: "bell", onSelect: function () { account("noticePrefs"); } },
+        { label: "Keamanan", icon: "shield", onSelect: function () { account("security"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
         return [{ heading: g.heading }].concat(g.items.map(function (it) {
           return { label: it.label, icon: it.icon, checked: it.on, onSelect: function () { account(it.key); } };
         }), ["-"]);
@@ -1700,7 +1746,7 @@
               String((me && (me.name || me.email)) || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join("").toUpperCase())),
 
         switchAt ? h(SwitcherMenu, { at: switchAt, items: switcherItems(true).slice(installed.length ? installed.length + 2 : 0), onClose: function () { setSwitchAt(null); } }) : null,
-        expired ? h(SignInDialog, { email: me && me.email, onDone: afterReSignIn }) : null,
+        expired ? h(SignInDialog, { email: me && me.email, step: typeof expired === "string" ? expired : null, onDone: afterReSignIn }) : null,
         RA.TourRoot ? h(RA.TourRoot) : null,
         toaster);
       return h(RA.Ctx.Provider, { value: ctx }, work);
@@ -1727,7 +1773,7 @@
           onPreview: aiPreview, onOpenUbah: aiOpenUbah, blocked: function () { return expiredRef.current; }, control: aiRef }) : null,
         card && RA.ChangeSetCard ? h(RA.ChangeSetCard, { key: card.list ? "list" : card.cs.id, list: !!card.list, cs: card.cs, meta: meta, api: api, caps: caps,
           onClose: function () { setCard(null); }, onOpen: openCs, onPreview: enterPreview, onApprove: approveCs, onApply: applyCs, onReject: rejectCs, onReload: reloadCs }) : null,
-        expired ? h(SignInDialog, { email: me && me.email, onDone: afterReSignIn }) : null,
+        expired ? h(SignInDialog, { email: me && me.email, step: typeof expired === "string" ? expired : null, onDone: afterReSignIn }) : null,
         RA.TourRoot ? h(RA.TourRoot) : null,
         toaster);
     var inner = RA.UbahCtx ? h(RA.UbahCtx.Provider, { value: uctx }, shell) : shell;
@@ -1758,6 +1804,7 @@
     var ms = useState(null), me = ms[0], setMe = ms[1];
     var bs = useState(null), boot = bs[0], setBoot = bs[1];
     var es = useState(null), err = es[0], setErr = es[1];
+    var sts = useState(null), bootStep = sts[0], setBootStep = sts[1]; // a session waiting for its second step
 
     function start() {
       // a sign-in link (contract 0056 §4) opens its page without asking who is signed in: the visitor has no session yet
@@ -1789,7 +1836,7 @@
           });
         });
       }).then(null, function (e) {
-        if (e && e.status === 401) { setPhase("signin"); return; }
+        if (e && e.status === 401) { setBootStep(RA.secondStepOf ? RA.secondStepOf(e.body) || null : null); setPhase("signin"); return; }
         setErr(e);
         setPhase("error");
       });
@@ -1809,6 +1856,13 @@
     // no connection at start (the installed app opened from the home screen without signal): try again by itself
     // as soon as the phone is back online
     var noNet = phase === "error" && err && err.status === 0;
+    var nameS = useState(RA.pwa ? RA.pwa.name() : "Rangka"), appName = nameS[0], setAppName = nameS[1];
+    useEffect(function () { // the brand name read from the manifest after this screen first drew (pwa.js)
+      function onName() { if (RA.pwa) setAppName(RA.pwa.name()); }
+      global.addEventListener("rangka:appname", onName);
+      onName();
+      return function () { global.removeEventListener("rangka:appname", onName); };
+    }, []);
     useEffect(function () {
       if (!noNet) return undefined;
       global.addEventListener("online", start);
@@ -1816,10 +1870,10 @@
     }, [noNet]);
 
     if (phase === "link") return h(RA.SignInLinkPage, { api: api, token: RA.linkToken(global.location.hash), onDone: leaveLink, onSignIn: leaveLink });
-    if (phase === "signin") return h(SignInScreen, { onDone: start });
+    if (phase === "signin") return h(SignInScreen, { onDone: start, step: bootStep });
     if (phase === "error" && noNet) {
       return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: "Belum ada koneksi" },
-        "Rangka terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
+        appName + " terbuka lagi begitu HP-mu tersambung ke internet atau server bisnismu."), h(R.Button, { variant: "primary", onClick: start }, "Coba lagi"));
     }
     if (phase === "error") return h(BootError, { err: err, onRetry: start });
     if (phase !== "ready") return h("div", { className: "ap-splash" }, h(R.Spinner, { size: "lg", label: "Memuat" }), h("span", null, "Memuat…"));

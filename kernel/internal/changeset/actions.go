@@ -3,12 +3,13 @@ package changeset
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -324,7 +325,52 @@ func (s *Service) moduleOf(name string) string {
 
 // assessEnv is what AssessWith may look up besides the files.
 func (s *Service) assessEnv() Env {
-	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows}
+	return Env{Model: s.appModel, Installed: s.installedFor, ModuleOf: s.moduleOf, Flows: s.installedFlows, Connector: s.connectorManifest, Used: s.usedConnectors, Mapping: s.installedMapping, UnitMapping: s.unitMapping}
+}
+
+// usedConnectors are the connectors the live site uses (UsedConnectors, wired to api.InstalledConnectors).
+func (s *Service) usedConnectors() map[string]bool {
+	out := map[string]bool{}
+	if s.UsedConnectors == nil || s.Reg == nil || s.Reg() == nil {
+		return out
+	}
+	for _, n := range s.UsedConnectors(s.Reg()) {
+		out[n] = true
+	}
+	return out
+}
+
+// connectorManifest returns a connector's manifest by name (contract 0079 §1: the unofficial-connector rule).
+func (s *Service) connectorManifest(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if d := s.Reg().Connectors[name]; d != nil {
+		return meta.AsMap(d.Data)
+	}
+	return nil
+}
+
+// installedMapping is the installed mapping file of that name (contract 0081), the site's when it replaces a unit's.
+func (s *Service) installedMapping(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if m := s.Reg().Mappings[name]; m != nil {
+		return m.Raw
+	}
+	return nil
+}
+
+// unitMapping is a module's or app's own mapping file of that name, ignoring a site override.
+func (s *Service) unitMapping(name string) map[string]any {
+	if s.Reg == nil {
+		return nil
+	}
+	if m := s.Reg().UnitMapping(name); m != nil {
+		return m.Raw
+	}
+	return nil
 }
 
 // installedFlows are the installed flows' files by name (contract 0033 §4: the flows a company connector's
@@ -379,20 +425,26 @@ func relItems(items []meta.Item, r roots) []meta.Item {
 	return out
 }
 
-// check validates the change set's result on a sandbox copy.
-func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func(), error) {
-	r, cleanup, files, err := s.sandbox(cs.Ops)
+// check validates the change set's result on a sandbox copy. The sandbox's packages are loaded the way the server's
+// LoadRegistry loads them (Service.Packages: the sandbox's lock and system.rk keys, the read-only cache); a lock that
+// does not load is the only error. It also returns those units.
+func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func(), []meta.PackageUnit, error) {
+	r, cleanup, files, err := s.sandbox(cs.Ops, cs.restore)
 	if err != nil {
 		if e, ok := err.(*Error); ok && e.Code == "stale_base" {
-			return nil, nil, roots{}, nil, e
+			return nil, nil, roots{}, nil, nil, e
 		}
 		if e, ok := err.(*Error); ok {
 			v := &Validation{Errors: []meta.Item{{Level: "error", File: "", Pos: "1:1", Where: "ops", Code: e.Code, Message: e.Msg}}, Warnings: []meta.Item{}}
-			return v, nil, roots{}, func() {}, nil
+			return v, nil, roots{}, func() {}, nil, nil
 		}
-		return nil, nil, roots{}, nil, err
+		return nil, nil, roots{}, nil, nil, err
 	}
-	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: r.apps, SiteDir: r.site, ModulesDir: r.modules, ConnectorsDir: r.connectors}, nil, s.Schemas)
+	units, bad := s.loadPackages(r.site)
+	if bad != nil {
+		return &Validation{Errors: []meta.Item{*bad}, Warnings: []meta.Item{}}, nil, r, cleanup, nil, nil
+	}
+	reg, rep := meta.ValidateOpts(meta.Options{AppsDir: r.apps, SiteDir: r.site, ModulesDir: r.modules, ConnectorsDir: r.connectors, Packages: units}, nil, s.Schemas)
 	v := &Validation{Errors: []meta.Item{}, Warnings: []meta.Item{}}
 	for _, it := range relItems(rep.All(), r) {
 		if it.Level == "error" {
@@ -403,7 +455,11 @@ func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func
 	}
 	v.Errors = append(v.Errors, splitConnectorFlows(files)...)
 	v.Errors = append(v.Errors, s.hostUnavailable(reg)...)
-	return v, reg, r, cleanup, nil
+	if touchesLock(cs.Ops) { // kernel-dependent checks judge only the change set that picks the versions
+		v.Errors = append(v.Errors, s.packageItems(units)...)
+		v.Errors = append(v.Errors, s.lockItems(r.site, reg)...)
+	}
+	return v, reg, r, cleanup, units, nil
 }
 
 // hostUnavailable reports (connector_host_unavailable) each host connector the change installs that this kernel
@@ -435,7 +491,7 @@ func (s *Service) Validate(ctx context.Context, a Actor, id string) (*ChangeSet,
 	if !in(cs.Status, "proposed", "validated", "invalid", "previewed") {
 		return nil, &Error{409, "bad_status", "a change set that is " + cs.Status + " cannot be validated again", nil}
 	}
-	v, reg, _, cleanup, err := s.check(cs)
+	v, reg, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +525,17 @@ func (s *Service) blockDestructive(ctx context.Context, v *Validation, reg *meta
 	if err != nil {
 		return err
 	}
-	steps, _ := store.PlanSteps(store.Tables(reg), live, time.Now(), false)
+	// planned as the reload would run it: after the pending package data steps (contract 0004 §6.4)
+	steps, _, err := s.plannedSteps(ctx, reg, live)
+	var stepErr *store.DataStepError
+	if errors.As(err, &stepErr) {
+		v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",
+			Message: "a package data step needs an operator: " + err.Error()})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	for _, st := range steps {
 		if st.Destructive {
 			v.Errors = append(v.Errors, meta.Item{Level: "error", Pos: "1:1", Where: "(migration)", Code: "destructive_migration",
@@ -514,7 +580,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	if !in(cs.Status, "proposed", "validated", "previewed") {
 		return nil, false, &Error{409, "bad_status", "a change set that is " + cs.Status + " cannot be previewed", nil}
 	}
-	v, reg, _, cleanup, err := s.check(cs)
+	v, reg, r, cleanup, units, err := s.check(cs)
 	if err != nil {
 		return nil, false, err
 	}
@@ -527,16 +593,39 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	after, _ := live0.result(cs.Ops)
 	if len(v.Errors) > 0 {
 		cs.Preview = nil
+		// a package change set shows its plan even when invalid: the conflicts are what the owner fixes (0004 §6.1)
+		if touchesLock(cs.Ops) && s.DB != nil && r.site != "" {
+			live, err := store.Introspect(ctx, s.DB)
+			if err != nil {
+				return nil, false, err
+			}
+			p := &Preview{Files: []FileDiff{}, Migrations: []string{}, Affected: map[string]int64{}, Reversible: true}
+			if p.Packages, err = s.packagesDiff(ctx, cs, r, reg, units, v, live, p); err != nil {
+				return nil, false, err
+			}
+			cs.Preview = p
+		}
 		if err := s.transition(ctx, cs, a, "invalid", fmt.Sprintf("%d error(s)", len(v.Errors)), false); err != nil {
 			return nil, false, err
 		}
 		return cs, false, &Error{409, "invalid", "the change set has validation errors", cs}
 	}
+	// contract 0107 §8: no record may be left without a state (counted in every org; again at apply)
+	if err := s.workflowInUse(ctx, reg); err != nil {
+		return nil, false, err
+	}
 	live, err := store.Introspect(ctx, s.DB)
 	if err != nil {
 		return nil, false, err
 	}
-	stmts, notes := store.Plan(store.Tables(reg), live)
+	planned, notes, err := s.plannedSteps(ctx, reg, live)
+	if err != nil {
+		return nil, false, err
+	}
+	var stmts []string
+	for _, st := range planned {
+		stmts = append(stmts, st.SQL)
+	}
 	p := &Preview{Migrations: stmts, Affected: map[string]int64{}, Reversible: true, Notes: notes, Files: []FileDiff{}}
 	var paths []string
 	for path := range after {
@@ -565,7 +654,7 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 			return nil, false, err
 		}
 		p.Affected[model] = n
-		if op.Op == "delete" && n > 0 {
+		if op.Op == "delete" && n > 0 && (reg == nil || reg.Models[model] == nil) { // a model a package now defines keeps its rows
 			p.Reversible = false
 			p.Notes = append(p.Notes, fmt.Sprintf("deleting %s hides %d record(s); the table is kept", model, n))
 		}
@@ -586,6 +675,11 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 	}
 	if s.Requires != nil && s.Reg != nil {
 		p.Requires = s.Requires(ctx, cs.Org, s.Reg(), reg)
+	}
+	if touchesLock(cs.Ops) && r.site != "" {
+		if p.Packages, err = s.packagesDiff(ctx, cs, r, reg, units, v, live, p); err != nil {
+			return nil, false, err
+		}
 	}
 	cs.Preview = p
 	if err := s.transition(ctx, cs, a, "previewed", fmt.Sprintf("%d statement(s)", len(stmts)), false); err != nil {
@@ -759,7 +853,9 @@ func (s *Service) operatorPlan(ctx context.Context, ops []Op) error {
 // (audit cloud-package-plan 9). result then answers stale_base for a features.rk changed since.
 func pinPlans(r roots, ops []Op) {
 	for i, op := range ops {
-		if op.Path != "features.rk" || op.Base != "" {
+		// rangka.lock is pinned the same way: two package plans built from one lock, the second apply answers
+		// stale_base (contract 0004 §3)
+		if (op.Path != "features.rk" && op.Path != LockPath) || op.Base != "" {
 			continue
 		}
 		f, err := r.file(op.Path)
@@ -823,6 +919,21 @@ func (s *Service) Reject(ctx context.Context, a Actor, id, note string) (*Change
 // Apply writes the files, migrates and reloads metadata. It needs approval, or config.ai.auto_apply:
 // low_risk for a low-risk validated change set.
 func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, error) {
+	return s.apply(ctx, a, id, false)
+}
+
+// ApplyPurge applies an approved purge change set for an operator (contract 0004 §7, owner decision 2 Dec 2026): an
+// org owner approves the purge in the Console; the apply, which drops tables of every org, runs only from the CLI
+// (`rangka purge --changeset <id>`) by someone with shell access. a must be an operator actor (Kind "operator"). No
+// REST route calls it: Apply refuses every purge with purge_needs_operator.
+func (s *Service) ApplyPurge(ctx context.Context, a Actor, id string) (*ChangeSet, error) {
+	if a.Kind != "operator" || a.Assistant || a.Pin {
+		return nil, &Error{409, "purge_needs_operator", "Hapus data paket hanya diterapkan operator lewat `rangka purge --changeset <id>`.", nil}
+	}
+	return s.apply(ctx, a, id, true)
+}
+
+func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) (*ChangeSet, error) {
 	if err := s.notInSandbox(ctx, a); err != nil {
 		return nil, err
 	}
@@ -834,19 +945,34 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cs, err := s.Get(ctx, a.Org, id)
+	var cs *ChangeSet
+	var err error
+	if operator { // the operator is in no org: the purge change set is the org owner's
+		cs, err = s.getByID(ctx, id)
+	} else {
+		cs, err = s.Get(ctx, a.Org, id)
+	}
 	if err != nil {
 		return nil, err
+	}
+	// a purge (contract 0004 §7) is applied by an operator only, and refused before anything is checked, backed up
+	// or dropped
+	purged := s.purgedBy(cs.Ops)
+	switch {
+	case len(purged) > 0 && !operator:
+		return nil, errPurgeNeedsOperator
+	case len(purged) == 0 && operator:
+		return nil, &Error{409, "bad_status", "change set " + cs.ID + " does not purge a package; apply it in the Console", nil}
 	}
 	// config.ai.auto_apply: low_risk lets the kernel apply a low-risk change set as the system right after its
 	// preview (contract 0020 §4), and an approver apply one without a separate approval; anyone else needs an
 	// approved change set (audit C3-1 F4)
-	autoApply := s.autoApplyLowRisk() && cs.Risk == "low" && in(cs.Status, "validated", "previewed") &&
+	autoApply := !operator && s.autoApplyLowRisk() && cs.Risk == "low" && in(cs.Status, "validated", "previewed") &&
 		(a.Kind == "system" || s.isApprover(a))
 	if cs.Status != "approved" && !autoApply {
 		return nil, &Error{409, "not_approved", "apply needs an approved change set (it is " + cs.Status + ")", nil}
 	}
-	if cs.Status == "approved" && !s.isApprover(a) {
+	if cs.Status == "approved" && !operator && !s.isApprover(a) {
 		return nil, &Error{403, "not_approver", "only an approver applies an approved change set", nil}
 	}
 	if err := s.planReadOnly(a); err != nil {
@@ -856,9 +982,19 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	if err := s.operatorPlan(ctx, cs.Ops); err != nil {
 		return nil, err
 	}
-	v, after, _, cleanup, err := s.check(cs)
+	if len(purged) > 0 {
+		if err := s.purgeGate(purged); err != nil {
+			return nil, err
+		}
+	}
+	v, after, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, err
+	}
+	// apply re-checks the packages it is about to load (contract 0004 §5): the cache, the hooks, the kernel
+	if e := applyRefusal(v); e != nil {
+		cleanup()
+		return nil, e
 	}
 	// the rows of the units the change set removes are counted again now: rows written since the preview, or a
 	// preview from before the kernel kept that risk, would otherwise not raise it (audit changeset-followups 2)
@@ -877,6 +1013,10 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 			return nil, err
 		}
 		return cs, &Error{409, "invalid", "the change no longer validates against the current metadata", cs}
+	}
+	// records written since the preview may sit in a state the change removes (contract 0107 §8)
+	if err := s.workflowInUse(ctx, after); err != nil {
+		return nil, err
 	}
 	live := s.live()
 	// a features.rk op proposed before plans were pinned (pinPlans) carries no base: if the file exists it may hold
@@ -935,15 +1075,47 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 		}
 		prev[p] = c
 	}
+	backupNote := ""
+	if len(purged) > 0 {
+		path, err := s.purge(ctx, cs, a, purged)
+		if err != nil {
+			return nil, err
+		}
+		if cs.Preview == nil {
+			cs.Preview = &Preview{Files: []FileDiff{}, Migrations: []string{}, Affected: map[string]int64{}}
+		}
+		if cs.Preview.Packages == nil {
+			cs.Preview.Packages = &PackagesDiff{}
+		}
+		cs.Preview.Reversible, cs.Preview.Packages.Backup = false, path
+		backupNote = "; data " + strings.Join(purged, ", ") + " dihapus, cadangan: " + path
+	}
+	adopted := s.adoptedSteps(after) // read from the live registry before the reload replaces it
 	if err := s.write(live, files); err != nil {
 		s.write(live, prev)
 		return nil, err
 	}
+	var recorded map[string][]string
+	if len(adopted) > 0 {
+		var err error
+		if recorded, err = store.RecordStepsDone(ctx, s.DB, after, adopted); err != nil {
+			store.ForgetSteps(ctx, s.DB, recorded)
+			s.write(live, prev)
+			return nil, err
+		}
+	}
 	if err := s.Reload(ctx); err != nil {
+		store.ForgetSteps(ctx, s.DB, recorded)
 		s.write(live, prev)
+		// the reload may have run the new versions' data steps before it failed: undo them, or the old models would
+		// find renamed columns
+		uerr := s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 		rerr := s.Reload(ctx)
 		cs.previous = prev
-		note := "apply failed and was rolled back: " + err.Error()
+		note := "apply failed and was rolled back: " + err.Error() + backupNote
+		if uerr != nil {
+			note += "; undoing the data steps failed: " + uerr.Error()
+		}
 		if rerr != nil {
 			note += "; reload after rollback: " + rerr.Error()
 		}
@@ -962,19 +1134,29 @@ func (s *Service) Apply(ctx context.Context, a Actor, id string) (*ChangeSet, er
 	if autoApply && cs.Status != "approved" {
 		note = "applied automatically (config.ai.auto_apply: low_risk)"
 	}
+	note += backupNote
 	if err := s.transition(ctx, cs, a, "applied", note, false); err != nil {
 		// another kernel process moved the change set on (rejected it) while its files were written: the files go
 		// back, so the live metadata matches the row, which does not say applied (audit changeset followup 1; within
 		// one process s.mu keeps every step out while Apply runs)
 		if e, ok := err.(*Error); ok && e.Code == "stale_status" {
+			store.ForgetSteps(ctx, s.DB, recorded)
 			s.write(live, prev)
+			uerr := s.undoDataSteps(ctx, cs.Ops, after, files, prev)
 			msg := "Change set ini diubah langkah lain saat sedang diterapkan; berkasnya dikembalikan. Tabel atau kolom yang sudah ditambahkan tetap ada."
+			if uerr != nil {
+				msg += " " + uerr.Error()
+			}
 			if rerr := s.Reload(ctx); rerr != nil {
 				msg += " Memuat ulang metadata gagal: " + rerr.Error()
 			}
 			return cs, &Error{409, "stale_status", msg, nil}
 		}
 		return cs, err
+	}
+	if next, ok := files["config.rk"]; ok { // contract 0101 §10: who moved the history retention, old → new
+		// the change is applied and its changeset.applied entry written: a failed extra entry does not undo it
+		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, prev["config.rk"], next)
 	}
 	return cs, nil
 }
@@ -1135,8 +1317,33 @@ func (s *Service) write(r roots, files map[string]*string) error {
 		if err := writeFile(f, c); err != nil {
 			return err
 		}
+		if c == nil && unitPath(p) {
+			pruneUnitDirs(f, r)
+		}
 	}
 	return nil
+}
+
+// pruneUnitDirs removes the folders a deleted unit file leaves empty, up to the unit's own folder (apps/<u> or
+// modules/<u>) and never the apps or modules directory. It runs for every delete under apps/ or modules/, not only an
+// adopt (contract 0004 §10): deleting a unit's last flow removes its empty flows/ folder, and deleting every file of a
+// unit removes the unit's folder. A revert writes the files back and recreates the folders.
+func pruneUnitDirs(f string, r roots) {
+	for _, root := range []string{r.apps, r.modules} {
+		if root == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, f)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		for d := filepath.Dir(f); d != filepath.Clean(root) && strings.HasPrefix(d, filepath.Clean(root)+string(filepath.Separator)); d = filepath.Dir(d) {
+			if ents, err := os.ReadDir(d); err != nil || len(ents) > 0 || os.Remove(d) != nil {
+				return
+			}
+		}
+		return
+	}
 }
 
 // Revert restores the file versions from before an applied change set and reloads.
@@ -1166,11 +1373,25 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 		return nil, err
 	}
 	live := s.live()
+	if prev, ok := cs.previous[LockPath]; ok {
+		live.pkgs = pinnedBy(live.pkgs, prev)
+	}
 	current := map[string]*string{}
 	for p := range cs.previous {
 		f, _ := live.file(p)
 		c, _ := readFile(f)
 		current[p] = c
+	}
+	// a purge dropped tables: only the backup it took brings them back (contract 0004 §7)
+	if prev, ok := cs.previous[LockPath]; ok {
+		if units := purgedUnits(textBytes(prev), textBytes(current[LockPath])); len(units) > 0 {
+			backup := ""
+			if cs.Preview != nil && cs.Preview.Packages != nil {
+				backup = cs.Preview.Packages.Backup
+			}
+			return nil, &Error{409, "purge_irreversible", "Data " + strings.Join(units, ", ") + " sudah dihapus permanen dan tidak bisa dikembalikan lewat change set. " +
+				"Cadangan sebelum penghapusan: " + backup + " (pulihkan dengan rangka restore).", map[string]any{"units": units, "backup": backup}}
+		}
 	}
 	// a file changed since the apply (another change set, the operator's plans): restoring the older text would undo
 	// that change unseen (a lost update), so revert refuses; a change set applied before the hashes were kept is not checked
@@ -1217,7 +1438,7 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 	// apply does, so a unit that holds rows is the owner's to remove (apply-rows audit note 3)
 	if prev, ok := cs.previous["config.rk"]; ok && prev != nil && riskRank[risk] < riskRank["high"] {
 		back := &ChangeSet{Ops: []Op{{Op: "replace", Path: "config.rk", Content: *prev}}, Org: cs.Org, Risk: "low"}
-		v, after, _, cleanup, err := s.check(back)
+		v, after, _, cleanup, _, err := s.check(back)
 		if err != nil {
 			return nil, err
 		}
@@ -1232,18 +1453,87 @@ func (s *Service) Revert(ctx context.Context, a Actor, id string) (*ChangeSet, e
 			risk = "high"
 		}
 	}
+	// a revert that lowers the history retention erases history like an apply that lowers it (contract 0101 §10)
+	if prev, ok := cs.previous["config.rk"]; ok {
+		if retentionLowered(current["config.rk"], prev) {
+			risk = "high"
+		}
+	}
 	if risk == "high" && !hasRole(a, "owner") {
 		return nil, &Error{403, "owner_required", "reverting a high-risk change set needs the owner", nil}
 	}
-	if err := s.write(live, cs.previous); err != nil {
+	// the restored workflows may strand records as a change set would (contract 0107 §8): a state the change set added
+	// that records have entered, a docstatus edit taken back under records in that state
+	if err := s.revertWorkflowInUse(ctx, cs); err != nil {
 		return nil, err
+	}
+	if _, ok := cs.previous[LockPath]; ok {
+		if err := s.checkRevert(ctx, cs.previous, current); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.write(live, cs.previous); err != nil {
+		// part of the files may be written: put the current ones back and reload, which also runs again the data steps
+		// checkRevert undid
+		s.write(live, current)
+		if rerr := s.Reload(ctx); rerr != nil {
+			return nil, &Error{500, "revert_failed", "revert failed: " + err.Error() + "; reload after restoring the files: " + rerr.Error(), nil}
+		}
+		return nil, &Error{500, "revert_failed", "revert failed and was undone: " + err.Error(), nil}
 	}
 	if err := s.Reload(ctx); err != nil {
 		s.write(live, current)
 		s.Reload(ctx)
 		return nil, &Error{500, "revert_failed", "revert failed and was undone: " + err.Error(), nil}
 	}
-	return cs, s.transition(ctx, cs, a, "reverted", "previous file versions restored (added columns stay; their data is kept)", false)
+	if err := s.transition(ctx, cs, a, "reverted", "previous file versions restored (added columns stay; their data is kept)", false); err != nil {
+		return cs, err
+	}
+	if prev, ok := cs.previous["config.rk"]; ok { // who moved the retention back, old → new
+		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, current["config.rk"], prev)
+	}
+	return cs, nil
+}
+
+// revertWorkflowInUse runs the workflow in-use check on the registry the revert would load.
+func (s *Service) revertWorkflowInUse(ctx context.Context, cs *ChangeSet) error {
+	if s.DB == nil {
+		return nil
+	}
+	back := &ChangeSet{Org: cs.Org}
+	for p, c := range cs.previous {
+		if c == nil {
+			back.Ops = append(back.Ops, Op{Op: "delete", Path: p})
+		} else {
+			back.Ops = append(back.Ops, Op{Op: "replace", Path: p, Content: *c})
+		}
+	}
+	sort.Slice(back.Ops, func(i, j int) bool { return back.Ops[i].Path < back.Ops[j].Path })
+	v, after, _, cleanup, _, err := s.check(back)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if len(v.Errors) > 0 { // the restore no longer validates: the reload refuses it on its own
+		return nil
+	}
+	return s.workflowInUse(ctx, after)
+}
+
+// CanPropose runs the refusals ProposeFrom makes before it looks at the body: a sandbox org (sandbox_readonly_meta)
+// and a person the plan made read-only (plan_read_only). The package planner calls it before it fetches anything.
+func (s *Service) CanPropose(ctx context.Context, a Actor) error {
+	if err := s.notInSandbox(ctx, a); err != nil {
+		return err
+	}
+	return s.planReadOnly(a)
+}
+
+// Discard deletes a change set of a's org that is still proposed: one whose preview broke right after the kernel
+// itself proposed it (contract 0004 §5), so no orphan is left. Any other status is kept.
+func (s *Service) Discard(ctx context.Context, a Actor, id string) error {
+	_, err := s.DB.Exec(ctx, "delete from rk_changesets where id = $1 and org_id = $2 and status = 'proposed'", id, a.Org)
+	return err
 }
 
 // notInSandbox refuses a change set decided from the ruang coba (contract 0052 §2): metadata belongs to the site

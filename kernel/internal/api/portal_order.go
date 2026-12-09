@@ -30,7 +30,7 @@ const (
 	portalOrderMaxOpen    = 3   // open orders per anchor (a table)
 	portalOrderMaxMenu    = 500 // menu rows on one page
 	portalOrderNoteMax    = 140
-	portalOrderGuestMax   = 40
+	portalOrderGuestMax   = 60
 	portalOrderMineMax    = 10
 	portalOrderBodyMax    = 16 << 10
 	portalOrderCancelSecs = 120
@@ -55,15 +55,16 @@ func (s *Server) portalOrderRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/portal/{page}/qr", s.authed(s.portalQRSheet))
 }
 
-// portalOrderHit resolves a customer request on an order_page; it writes the miss and returns nil otherwise.
-func (s *Server) portalOrderHit(w http.ResponseWriter, r *http.Request) *portalHit {
-	portalHeaders(w)
+// portalTypedHit resolves a customer request on a page of one of types; it writes the miss and returns nil otherwise.
+func (s *Server) portalTypedHit(w http.ResponseWriter, r *http.Request, types ...string) *portalHit {
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
 		return nil
 	}
-	if hit.page.Type != "order_page" {
+	// a receipt opens its own /data and /cancel only: never a create, an estimate, a request or a submit
+	if hit.kind == "receipt" || !contains(types, hit.page.Type) {
 		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return nil
 	}
@@ -95,7 +96,7 @@ func (s *Server) portalOrderData(w http.ResponseWriter, r *http.Request, hit *po
 		"menu":   menu,
 		"limits": map[string]any{"lines": portalOrderMaxLines, "qty": portalOrderMaxQty, "note": portalOrderNoteMax,
 			"guest": portalOrderGuestMax, "cancel_seconds": portalOrderCancelSecs},
-		"fields": map[string]any{"guest": p.Guest != "", "note": p.Note != "", "line_note": p.LinesNote != "", "later": p.LinesLater != "",
+		"fields": map[string]any{"guest": p.Guest != "", "visitor": portalVisitorSpec(p), "note": p.Note != "", "line_note": p.LinesNote != "", "later": p.LinesLater != "",
 			"estimate": len(p.Estimate) > 0},
 		"requests": p.ReqValues,
 		"currency": portalCurrency(reg, hit.org),
@@ -123,7 +124,8 @@ func (s *Server) portalAnchorOutlet(ctx context.Context, hit *portalHit) string 
 	return t
 }
 
-// portalMenu lists the menu rows: name, title, price, group title, sold out. Nothing else of a row leaves the kernel.
+// portalMenu lists the menu rows: name, title, price, group title, sold out, and the description (at most 280
+// characters) when the page names one and the row has it. Nothing else of a row leaves the kernel.
 func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) {
 	if hit.menu != nil {
 		return hit.menu, nil
@@ -135,7 +137,7 @@ func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) 
 	if tf == nil || pf == nil {
 		return []any{}, nil
 	}
-	gf, sf := portalShown(mm, p.MenuGroup), portalShown(mm, p.MenuSoldOut)
+	gf, sf, df := portalShown(mm, p.MenuGroup), portalShown(mm, p.MenuSoldOut), portalShown(mm, p.MenuDescription)
 	rows, _, err := s.Engine.List(ctx, hit.actor, mm.Name, engine.ListOpts{Filter: p.MenuFilter, Sort: tf.Name, Limit: portalOrderMaxMenu,
 		Children: p.Opt.GroupsTable != ""})
 	if err != nil {
@@ -159,6 +161,11 @@ func (s *Server) portalMenu(ctx context.Context, hit *portalHit) ([]any, error) 
 		}
 		if sf != nil {
 			item["sold_out"] = row[sf.Name] == true
+		}
+		if df != nil {
+			if d, _ := row[df.Name].(string); strings.TrimSpace(d) != "" {
+				item["description"] = portalCut(strings.TrimSpace(d), portalMenuDescriptionMax)
+			}
 		}
 		if p.Opt.GroupsTable != "" {
 			item["groups"] = portalRowLinks(row[p.Opt.GroupsTable], p.Opt.GroupsLink)
@@ -276,8 +283,8 @@ func (s *Server) portalOrderView(ctx context.Context, hit *portalHit, m *meta.Mo
 	if p.ReqField != "" {
 		view["kind"] = rec[p.ReqField]
 	}
-	if p.Guest != "" {
-		view["guest"] = rec[p.Guest]
+	if p.Visitor.Name.Field != "" {
+		view["guest"] = rec[p.Visitor.Name.Field]
 	}
 	return view
 }
@@ -299,11 +306,16 @@ func (s *Server) portalOrderBucket(w http.ResponseWriter, r *http.Request, hit *
 // POST /p/{org}/{page}/{token}/order {guest?, note?, lines: [{item, qty, note?}]}: one new order on the anchor. An
 // Idempotency-Key (the page sends one per basket) makes a resend answer the first order instead of a second one.
 func (s *Server) portalOrderCreate(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page", "catalogue")
 	if hit == nil {
 		return
 	}
-	s.portalIdempotent(w, r, hit, func(w http.ResponseWriter, r *http.Request) { s.portalOrderCreateHit(w, r, hit) })
+	if hit.page.Type == "catalogue" { // …/@<slug>/order of an anchored catalogue
+		s.portalCatalogueOrderHit(w, r, hit)
+		return
+	}
+	s.portalIdempotent(w, r, hit, portalIdemOpts{Max: portalOrderBodyMax, Scope: hit.actor.ID},
+		func(w http.ResponseWriter, r *http.Request) { s.portalOrderCreateHit(w, r, hit) })
 }
 
 func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hit *portalHit) {
@@ -317,7 +329,7 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 	}
 	p := hit.page
 	ctx := pg.WithOrg(r.Context(), hit.org)
-	input, perr := s.portalOrderInput(ctx, hit, body)
+	input, perr := s.portalOrderInput(ctx, hit, body, true)
 	if perr != nil {
 		perr.write(w, s)
 		return
@@ -340,7 +352,7 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 		writeError(w, http.StatusConflict, "order_too_many_recent", "Sudah banyak pesanan dari meja ini dalam 10 menit. Panggil pelayan ya.")
 		return
 	}
-	res, err := s.Engine.Create(ctx, hit.actor, p.Model, input)
+	res, err := s.Engine.Create(portalSource(ctx), hit.actor, p.Model, input)
 	if err != nil {
 		status, _ := failBody(err)
 		if status >= 500 {
@@ -367,6 +379,14 @@ func (s *Server) portalOrderCreateHit(w http.ResponseWriter, r *http.Request, hi
 // guard records), that refused the order: written by the module for guests. Any other message (a rule of a document
 // the flows touch, written for staff, a required field, an internal error) never reaches the guest.
 func portalRefusal(reg *meta.Registry, p *meta.Portal, err error) string {
+	if msg, ok := portalRuleMessage(reg, p, err); ok {
+		return msg
+	}
+	return "Pesanan belum bisa dikirim. Panggil pelayan ya."
+}
+
+// portalRuleMessage is that rule message, and whether one matched.
+func portalRuleMessage(reg *meta.Registry, p *meta.Portal, err error) (string, bool) {
 	var ve *engine.ValidationError
 	if errors.As(err, &ve) {
 		mine := map[string]bool{}
@@ -379,11 +399,11 @@ func portalRefusal(reg *meta.Registry, p *meta.Portal, err error) string {
 		}
 		for _, i := range ve.Errors {
 			if i.Rule != "" && i.Message != "" && mine[i.Rule] {
-				return i.Message
+				return i.Message, true
 			}
 		}
 	}
-	return "Pesanan belum bisa dikirim. Panggil pelayan ya."
+	return "", false
 }
 
 // portalText is a guest's free text: trimmed, at most max characters, no control characters.
@@ -407,32 +427,29 @@ func portalText(v any, max int) (string, bool) {
 // portalRecentOrders counts every order and request on the link's anchor in the last 10 minutes, whatever its status:
 // rounds of an open table go straight to the bill and the kitchen, so the open cap alone does not bound them.
 func (s *Server) portalRecentOrders(ctx context.Context, hit *portalHit) (int, error) {
-	m := s.Engine.Reg().Model(hit.page.Model)
-	af := m.Field(hit.page.AnchorField)
-	if af == nil {
-		return 0, fmt.Errorf("order page %s: anchor field missing", hit.page.Name)
-	}
-	col := "(x->>" + pg.QuoteLiteral(af.Name) + ")"
-	if store.IsColumn(af) {
-		col = pg.QuoteIdent(af.Name)
-	}
-	q := fmt.Sprintf("select count(*) from %s where org_id = $1 and %s = $2 and created_at > $3", pg.QuoteIdent(store.TableName(m.Name)), col)
-	res, err := s.DB.Query(ctx, q, hit.org, fmt.Sprint(hit.rec["name"]), s.Engine.Now().UTC().Add(-portalOrderRecentWin))
-	if err != nil || len(res.Rows) != 1 {
-		return 0, err
-	}
-	n, _ := portalNumber(res.Rows[0][0])
-	return int(n), nil
+	return s.portalCountOrders(ctx, hit, portalCount{Field: hit.page.AnchorField, Value: fmt.Sprint(hit.rec["name"]), Since: s.Engine.Now().UTC().Add(-portalOrderRecentWin)})
 }
 
-// portalOpenOrders counts the open orders on the link's anchor made in the last 12 hours.
+// portalOpenOrders counts the open orders on the link's anchor made in the last 3 hours (an empty open list counts none).
 func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, error) {
-	reg := s.Engine.Reg()
+	return s.portalCountOrders(ctx, hit, portalCount{Field: hit.page.AnchorField, Value: fmt.Sprint(hit.rec["name"]), Status: append([]string{}, hit.page.StatusOpen...), Since: s.Engine.Now().UTC().Add(-portalOrderMineHours * time.Hour)})
+}
+
+// portalCount selects the records of the page's model that portalCountOrders counts: made after Since, with Field
+// equal to Value when Field is set, made by CreatedBy when set, and with the page's status field in Status when
+// Status is not nil (an empty, non-nil Status matches nothing).
+type portalCount struct {
+	Field, Value, CreatedBy string
+	Status                  []string
+	Since                   time.Time
+}
+
+// portalCountOrders counts the records of hit.page.Model that c selects, in hit.org.
+func (s *Server) portalCountOrders(ctx context.Context, hit *portalHit, c portalCount) (int, error) {
 	p := hit.page
-	m := reg.Model(p.Model)
-	af, sf := m.Field(p.AnchorField), m.Field(p.StatusField)
-	if af == nil || sf == nil {
-		return 0, fmt.Errorf("order page %s: anchor or status field missing", p.Name)
+	m := s.Engine.Reg().Model(p.Model)
+	if m == nil {
+		return 0, fmt.Errorf("portal page %s: model %s missing", p.Name, p.Model)
 	}
 	col := func(f *meta.Field) string {
 		if store.IsColumn(f) {
@@ -440,10 +457,29 @@ func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, err
 		}
 		return "(x->>" + pg.QuoteLiteral(f.Name) + ")"
 	}
-	q := fmt.Sprintf("select count(*) from %s where org_id = $1 and %s = $2 and %s = any($3) and created_at > $4",
-		pg.QuoteIdent(store.TableName(m.Name)), col(af), col(sf))
-	since := s.Engine.Now().UTC().Add(-portalOrderMineHours * time.Hour)
-	res, err := s.DB.Query(ctx, q, hit.org, fmt.Sprint(hit.rec["name"]), p.StatusOpen, since)
+	q := "select count(*) from " + pg.QuoteIdent(store.TableName(m.Name)) + " where org_id = $1 and created_at > $2"
+	args := []any{hit.org, c.Since}
+	if c.Field != "" {
+		f := m.Field(c.Field)
+		if f == nil {
+			return 0, fmt.Errorf("portal page %s: field %s missing", p.Name, c.Field)
+		}
+		args = append(args, c.Value)
+		q += fmt.Sprintf(" and %s = $%d", col(f), len(args))
+	}
+	if c.CreatedBy != "" {
+		args = append(args, c.CreatedBy)
+		q += fmt.Sprintf(" and created_by = $%d", len(args))
+	}
+	if c.Status != nil {
+		sf := m.Field(p.StatusField)
+		if sf == nil {
+			return 0, fmt.Errorf("portal page %s: status field missing", p.Name)
+		}
+		args = append(args, c.Status)
+		q += fmt.Sprintf(" and %s = any($%d)", col(sf), len(args))
+	}
+	res, err := s.DB.Query(ctx, q, args...)
 	if err != nil || len(res.Rows) != 1 {
 		return 0, err
 	}
@@ -455,31 +491,40 @@ func (s *Server) portalOpenOrders(ctx context.Context, hit *portalHit) (int, err
 // within 2 minutes. The write is a plain update of the status field as the link's actor, so the model's rules and
 // flows decide as for any write.
 func (s *Server) portalOrderCancel(w http.ResponseWriter, r *http.Request) {
-	hit := s.portalOrderHit(w, r)
+	hit := s.portalTypedHit(w, r, "order_page")
 	if hit == nil {
 		return
 	}
 	if !s.portalOrderBucket(w, r, hit) {
 		return
 	}
+	s.portalCancel(w, r, hit, r.PathValue("name"), func(rec store.Record) bool { return s.portalOwnOrder(hit, rec) }, msgOrderNotCancellable)
+}
+
+// msgOrderNotCancellable is an order_page's 409 order_not_cancellable: a table calls a waiter.
+const msgOrderNotCancellable = "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya."
+
+// portalCancel takes back the record name of the page's model when own accepts it and its view can still be
+// cancelled: a conditional update of the status field to the page's cancel value as the link's actor, audited as
+// portal.order.cancel. It answers {order: view}, 404 order_unknown or 409 order_not_cancellable with the message late.
+func (s *Server) portalCancel(w http.ResponseWriter, r *http.Request, hit *portalHit, name string, own func(store.Record) bool, late string) {
 	p := hit.page
 	ctx := pg.WithOrg(r.Context(), hit.org)
 	m := s.Engine.Reg().Model(p.Model)
-	name := r.PathValue("name")
 	rec, err := s.Engine.Get(ctx, hit.actor, m.Name, name)
-	if err != nil || !s.portalOwnOrder(hit, rec) {
+	if err != nil || !own(rec) {
 		writeError(w, http.StatusNotFound, "order_unknown", "Pesanan tidak ditemukan.")
 		return
 	}
 	view := s.portalOrderView(ctx, hit, m, m.Field(p.StatusField), rec)
 	if view["can_cancel"] != true {
-		writeError(w, http.StatusConflict, "order_not_cancellable", "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya.")
+		writeError(w, http.StatusConflict, "order_not_cancellable", late)
 		return
 	}
 	// conditional: a cashier's accept between the read and this write turns the cancel into a conflict
-	if _, err := s.Engine.UpdateIf(ctx, hit.actor, m.Name, name, map[string]any{p.StatusField: p.StatusCancel},
+	if _, err := s.Engine.UpdateIf(portalSource(ctx), hit.actor, m.Name, name, map[string]any{p.StatusField: p.StatusCancel},
 		map[string]any{p.StatusField: rec[p.StatusField]}); err != nil {
-		writeError(w, http.StatusConflict, "order_not_cancellable", "Pesanan sudah diproses kasir. Panggil pelayan untuk mengubahnya.")
+		writeError(w, http.StatusConflict, "order_not_cancellable", late)
 		return
 	}
 	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.order.cancel", m.Name+"/"+name, p.Name,
@@ -542,7 +587,7 @@ func (s *Server) portalQRSheet(w http.ResponseWriter, r *http.Request, c *caller
 			fail(w, err)
 			return
 		}
-		if _, err := s.DB.Exec(r.Context(), `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and revoked_at is null`,
+		if _, err := s.DB.Exec(r.Context(), `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and kind <> 'open' and revoked_at is null`,
 			c.actor.Org, p.Name, n, s.Engine.Now().UTC()); err != nil {
 			fail(w, err)
 			return
@@ -563,4 +608,10 @@ func (s *Server) portalQRSheet(w http.ResponseWriter, r *http.Request, c *caller
 		out = append(out, link)
 	}
 	writeJSON(w, 200, map[string]any{"data": out, "page": p.Name, "label": p.Label.Text()})
+}
+
+// portalSource attributes an order page's writes in the record history: a guest, through the portal (contract 0101
+// §5).
+func portalSource(ctx context.Context) context.Context {
+	return engine.WithSource(ctx, engine.Source{Via: "portal", Kind: "guest"})
 }

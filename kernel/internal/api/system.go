@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/mail"
@@ -56,7 +57,10 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	caps["realtime"] = map[string]any{"driver": sysStr(reg, "realtime.driver", "postgres"), "ok": s.Hub.Listening(), "transports": transports, "connections": s.Hub.Connections()}
 	fc := map[string]any{"driver": sysStr(reg, "files.driver", "local"), "ok": s.Files != nil, "path": "", "max_upload_mb": s.maxUploadMB()}
 	if s.Files != nil {
-		fc["path"] = s.Files.Root()
+		fc["driver"] = s.Files.Driver() // the store in use (RANGKA_FILES_DRIVER wins, contract 0097 §1)
+		if s.Files.Driver() == "local" {
+			fc["path"] = s.Files.Root()
+		} // the operator's bucket name is not shown to an org (review 18.14a I6)
 	}
 	if n, b, aerr := store.AttachmentTotals(ctx, s.DB, org); aerr == nil {
 		fc["attachments"], fc["bytes"] = n, b
@@ -98,6 +102,7 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 		}
 		notify[ch] = n
 	}
+	notify["push"] = s.pushStatus(ctx, org)           // contract 0098 §3
 	notify["notices"] = s.noticeStatus(ctx, reg, org) // contract 0066 §4.2
 	caps["notify"] = notify
 	clients := []any{}
@@ -106,7 +111,21 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 			clients = append(clients, map[string]any{"id": c.ID, "label": c.Label, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "public": c.Public})
 		}
 	}
-	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen}
+	// contracts 0099 §1, 0100 §8: the sign-in rules in force (a breach list is reported as set, never its path)
+	tfRoles := []string{}
+	if s.Auth.TwoFactorRoles != nil {
+		tfRoles = append(tfRoles, s.Auth.TwoFactorRoles()...)
+	}
+	breach := map[string]any{"online": false, "list": false}
+	if s.Auth.Breach != nil {
+		if b := s.Auth.Breach(); b != nil {
+			breach = map[string]any{"online": b.Online, "list": b.List != ""}
+		}
+	}
+	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen, "two_factor": s.Auth.TwoFactorMode(),
+		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach,
+		// contract 0099 §3: requests arrived with forwarding headers while RANGKA_TRUSTED_PROXIES is empty
+		"untrusted_forwarding": s.proxies.untrusted.Load()}
 	apps := []any{}
 	for _, name := range reg.AppOrder() {
 		a := reg.App[name]
@@ -116,6 +135,10 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	if res, err := s.DB.Query(ctx, "select (select count(*) from rk_orgs), (select count(*) from rk_members)"); err == nil {
 		orgs, members = res.Rows[0][0].(int64), res.Rows[0][1].(int64)
 	}
+	unsigned, yanked := []string{}, []string{}
+	if s.PackageWarnings != nil {
+		unsigned, yanked = s.PackageWarnings()
+	}
 	target := s.DeployTarget
 	if target == "" {
 		target = "dev"
@@ -123,7 +146,9 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	return map[string]any{"version": s.Version, "uptime_s": int64(time.Since(s.Started).Seconds()), "site": s.Site, "capabilities": caps,
 		"apps": apps, "orgs": orgs, "members": members, "schema_version": "0.4",
 		"deploy":     map[string]any{"target": target, "started_at": s.Started.UTC().Format(time.RFC3339)},
-		"connectors": s.connectorHealth(ctx)}
+		"connectors": s.connectorHealth(ctx),
+		// contract 0004 §2, §8: unsigned dev packages and yanked pinned versions, which the Console warns about
+		"packages": map[string]any{"unsigned": unsigned, "yanked": yanked}}
 }
 
 // connectorHealth counts connector activity in the last 24 hours from the audit log
@@ -350,14 +375,35 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	tf, locked, err := s.memberSecurity(r.Context(), res.Rows)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	out := []any{}
 	for _, row := range res.Rows {
 		var seen any
 		if t, ok := row[5].(time.Time); ok {
 			seen = t.UTC().Format(time.RFC3339)
 		}
-		out = append(out, map[string]any{"id": row[0], "email": row[1], "name": row[2], "roles": []any{row[3]}, "two_factor": false,
-			"status": "active", "last_seen_at": seen, "record": row[4]})
+		out = append(out, map[string]any{"id": row[0], "email": row[1], "name": row[2], "roles": []any{row[3]}, "two_factor": tf[row[0].(int64)],
+			"locked": locked[row[1].(string)], "status": "active", "last_seen_at": seen, "record": row[4]})
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
+}
+
+// memberSecurity reads, for member rows whose first column is the user id and second the email, which accounts have
+// two-factor on (contract 0100 §8) and which are locked now (contract 0099 §3).
+func (s *Server) memberSecurity(ctx context.Context, rows [][]any) (map[int64]bool, map[string]bool, error) {
+	ids, emails := []int64{}, []string{}
+	for _, r := range rows {
+		ids = append(ids, r[0].(int64))
+		emails = append(emails, r[1].(string))
+	}
+	tf, err := auth.EnabledUsers(ctx, s.DB, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	locked, err := auth.LockedEmails(ctx, s.DB, emails, s.Auth.Clock())
+	return tf, locked, err
 }

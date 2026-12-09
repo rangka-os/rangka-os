@@ -85,9 +85,11 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 | `internal/changeset` | Change sets, JSON Patch, risk/layer assessment. |
 | `internal/mcp` | MCP over Streamable HTTP (JSON responses), tools fixed by CONTRACTS. |
 | `internal/api` | HTTP handlers. |
-| `internal/backup` | `rangka backup` and `rangka restore`: native `COPY` of every table plus site, apps, modules, connectors and files, with checksums. |
+| `internal/backup` | `rangka backup` and `rangka restore`: native `COPY` of every table plus site, apps, modules, connectors and files, with checksums; archives in an S3 bucket with retention (contract 0097). |
+| `internal/s3` | A small SigV4 S3 client (signed payloads, multipart, ranged GET, list) for the s3 files driver and S3 backups; `s3test` is an in-process S3 server for tests. |
 | `internal/mail` (notify) | `mail.NotifyDriver` / `mail.NotifyConfig` read `system.rk notify.email` for `mail.Send`; `notify_email` jobs send flow notifications with it. |
-| `internal/files` | Blob store for attachments: content-addressed files on local disk, per org. |
+| `internal/push` | Push notifications (contract 0098): Web Push with RFC 8291 encryption and VAPID, FCM HTTP v1, payload limits, retries; `notice_push` jobs send with it. |
+| `internal/files` | Blob store for attachments: content-addressed per org, on local disk or in an S3-compatible bucket; `Migrate` moves blobs between the two. |
 | `internal/imports` | CSV/XLSX imports: read, map, preview, commit (contract 0012). |
 | `internal/docprint` | Print formats to HTML, and to PDF through headless Chromium (contract 0008). |
 | `internal/canvas` | The process canvas graph (contract 0014). |
@@ -101,8 +103,10 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 ```
 rangka validate --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir>] [--json] [app ...]
 rangka migrate  --apps <dir> [--site <dir>] --db <url> [--dry-run] [--allow-destructive] [--rollback n] [--files-dir <dir>]
-rangka backup   --db <url> [--apps <dir>] [--site <dir>] [--out <file>] [--org <id>] [--files <dir>]
-rangka restore  <file> --db <url> [--into <dir>] [--files <dir>]
+rangka backup   --db <url> [--apps <dir>] [--site <dir>] [--out <file> | --to s3 [--keep N] [--keep-days D]] [--org <id>] [--files <dir>]
+rangka backup list [--org <id>] [--json]
+rangka restore  <file> | --s3 <archive name> --db <url> [--into <dir>] [--files <dir> | --into-live-bucket]
+rangka files migrate --to s3|local --db <url> [--files-dir <dir>] [--org <id>] [--verify] [--delete-source] [--adopt-bucket]
 rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--templates <dir>] [--connectors <dir>]
                 [--deploy-target dev] [--files-dir <dir>] [--dev-open] [--ai-url <url>] [--ai-callback-url <url>]
@@ -110,8 +114,20 @@ rangka user add    <email> --org <id> --role <role> [--outlets a,b] [--record US
                    [--reset-password] [--create-org] [--allow-linked] [--db <url>]
 rangka user remove <email> --org <id> [--db <url>]
 rangka numbering set <org> <series> <next> [--period 2026|2026-11] [--db <url>]
+rangka install <name ...> [--offline] | install --adopt [--clean] | install --allow-unsigned <dir|file.rkpkg>
+rangka upgrade [name ...] [--to <range>] [--offline]
+rangka uninstall <name ...>
+rangka rollback
+rangka purge <name> --confirm <name> | purge --changeset <id>
+rangka packages list|verify|fetch|gc
+rangka package build|sign
+rangka push keys
 rangka version
 ```
+
+The package commands (contract 0004) propose a change set, print its Console link and stop at `previewed`. The
+owner approves it in the Console; only `purge --changeset` is applied from the CLI, by an operator, after a verified
+backup. See [Packages](../website/reference/cli.md#packages).
 
 Every command reads `.env` in the working directory first (variables already set win). The commands that read
 metadata take `--modules` and `--connectors` too; see the [CLI reference](../website/reference/cli.md) for every flag
@@ -160,7 +176,9 @@ table, site, apps, uploads) and `restore` rebuilds it into an empty database and
   prototype's numbers for the seed data (`testdata/prototype-dashboards.json`, `make proto-expected`).
   Dashboards with `cache:` are cached per org and period and dropped on any write.
 * Flows: `find`, `find_all`, `create`/`update` (with `set:`), `notify` (log driver; `channel: email` queues
-  one `notify_email` job per member address when `system.rk` `notify.email` sets `driver: smtp`, `internal/mail`), `call` (recorded; no
+  one `notify_email` job per member address when `system.rk` `notify.email` sets `driver: smtp`, `internal/mail`;
+  `channel: push` queues one `notice_push` job per recipient of the notice when the operator set the
+  `RANGKA_VAPID_*` or `RANGKA_FCM_CREDENTIALS` variables, `internal/push`, contract 0098), `call` (recorded; no
   connector runtime yet), `if`/`then`/`else`, `wait` (queues the rest), `approve` (the rest waits for a decision),
   each with `if:`/`as:`.
 * Document approvals (contract 0007): a `submit`, `cancel` or action that matches a model's approval policy answers
@@ -176,7 +194,10 @@ table, site, apps, uploads) and `restore` rebuilds it into an empty database and
 `Authorization: Bearer rk_…`) or an OIDC access token issued by `/oauth/token` (on `/mcp` it needs the
 `rangka.mcp` scope). OAuth clients come from `system.rk auth.clients`. Change-set approval needs a person
 with a browser session and an approver role (`config.rk ai.approvers`, always `owner`).
-`--dev-open` makes anonymous requests act as the org owner; it is for local demos only.
+`--dev-open` makes anonymous requests act as the org owner; it is for local demos only. A request with a session
+cookie is never anonymous: a full session acts as its person in its org, a pending one (contract 0100 §4) answers
+401 `two_factor_required`, and an expired one 401 `unauthenticated`. Only a cookie naming no session (signed out, an
+earlier demo database) falls back to the owner.
 
 * `GET /auth/me` returns `user` (with `outlets`, the member's outlets in the current org), `orgs`
   (`[{id, name, code, roles}]`, every membership, sorted by id) and `org` (the current one).
@@ -221,8 +242,13 @@ DELETE /api/v1/attachments/{id}               → 204
 * Bytes live under a root directory, first match wins: `rangka serve --files-dir` / `$RANGKA_FILES_DIR`, then
   `system.rk files.path`, then `./data/files` (relative to where `serve` runs). Content-addressed per org
   (`<root>/<orgdir>/<sha[0:2]>/<sha>`, where `<orgdir>` is the org id, or `_` + 16 hex of its sha256 when the id is not a plain slug); metadata is in `rk_attachments`. Back up the root together with the database.
+* With `RANGKA_FILES_DRIVER=s3` the blobs live in an S3-compatible bucket instead (same layout under
+  `RANGKA_S3_FILES_PREFIX`, contract [0097](../docs/contracts/0097-s3-storage.md)); `rangka files migrate` moves
+  them either way. The bucket settings are environment variables only (`RANGKA_S3_*`). The prefix names the
+  database that owns it (`<prefix>.rangka-owner`, the `rk_installation` id that no archive carries): `serve`,
+  `files migrate` and `restore` refuse another database's prefix unless told to adopt it.
 * Limit `files.max_upload_mb` (default 20): larger uploads get 413 `too_large`. `files: {enabled: false}` answers
-  501 `files_disabled`; `driver: s3` is refused at start-up until a driver exists.
+  501 `files_disabled`; `system.rk` `driver: s3` needs `RANGKA_FILES_DRIVER=s3`.
 * Reading needs `read` on the record (org, row scope and model permissions), upload and delete need `write`. Upload works in any docstatus; delete
   is refused (409 `submitted`) once a submittable record is submitted. Attachments follow the record when submit
   renames it and go with it when it is deleted. Uploads and deletes are audited.
@@ -271,8 +297,11 @@ relays a chat to the rangka-ai sidecar with a short-lived token that acts as the
 `make test` runs unit tests and integration tests (fresh database per test: `internal/testdb`). Without
 `RANGKA_TEST_DATABASE_URL` the database tests skip. Tests and the Makefile find `rangka-apps` and `rangka-connectors` by searching upward from this checkout (so git worktrees work); set `RANGKA_WORKSPACE` to the folder that holds them to override. Tests that need them skip when they are missing, except when `CI` is set (any non-empty value) or `RANGKA_REQUIRE_SIBLINGS=1`: then a missing checkout fails the test (`testdb.Sibling`), so a CI run cannot pass by skipping. Notable tests:
 
-* `internal/rk` compares data, positions and error codes with `rkfile.py` on every workspace `.rk` file
-  and an edge-case corpus (`testdata/yaml`).
+* `internal/rk` compares data, positions and error codes with `rkfile.py` on `templates/` and `kernel/testdata`
+  (edge-case corpus in `testdata/yaml`), and checks that every `.rk` file in this repo survives Load, Dump,
+  Parse unchanged (`testdata/roundtrip` holds the shapes a block scalar cannot carry, such as CR LF). Both read
+  the sibling `rangka-apps` and `rangka-connectors` files only with `RANGKA_ROUNDTRIP_SIBLINGS=1`
+  (`TestDumpRoundTripSiblings`, `TestPythonCompat`), so a catalogue change cannot fail this repo's tests.
 * `internal/meta` checks 0 problems on the real apps + site, byte-identical output with
   `rangka_validate.py` on `testdata/broken-apps` (golden file and live run), and the kernel's site checks
   on `testdata/broken-site`.

@@ -100,14 +100,53 @@ type User struct {
 	Outlets  []string `json:"outlets"`          // outlet codes this membership is limited to (empty: a scoped role sees no scoped records, an unscoped role ignores outlets)
 }
 
+// HasRole reports whether the membership holds role.
+func (u *User) HasRole(role string) bool {
+	for _, r := range u.Roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// ReservedOrgID reports whether id may not name a new organisation: "all" (backup archives of every org are named
+// so, and old whole-database archive names use it) and any id starting with "_" (bucket archive markers and the
+// hashed org directories of the files store use that prefix), contract 0097 §6.
+func ReservedOrgID(id string) bool { return id == "all" || strings.HasPrefix(id, "_") }
+
+// ErrReservedOrgID is a new organisation with a reserved id.
+var ErrReservedOrgID = errors.New(`this organisation id is reserved ("all" and ids starting with "_"); pick another`)
+
+// refuseNewReserved fails when id is reserved and no organisation has it yet (an existing one keeps working).
+func refuseNewReserved(ctx context.Context, q pg.Querier, id string) error {
+	if !ReservedOrgID(id) {
+		return nil
+	}
+	r, err := q.Query(ctx, "select 1 from rk_orgs where id = $1", id)
+	if err != nil {
+		return err
+	}
+	if len(r.Rows) == 0 {
+		return fmt.Errorf("org %q: %w", id, ErrReservedOrgID)
+	}
+	return nil
+}
+
 // SetOrgName creates the organisation when missing and sets its display name (an existing code is kept).
 func SetOrgName(ctx context.Context, q pg.Querier, id, name string) error {
+	if err := refuseNewReserved(ctx, q, id); err != nil {
+		return err
+	}
 	_, err := q.Query(ctx, "insert into rk_orgs (id, name) values ($1, $2) on conflict (id) do update set name = excluded.name", id, name)
 	return err
 }
 
 // EnsureOrg creates an organisation when missing.
 func EnsureOrg(ctx context.Context, q pg.Querier, id, name string) error {
+	if err := refuseNewReserved(ctx, q, id); err != nil {
+		return err
+	}
 	_, err := q.Query(ctx, "insert into rk_orgs (id, name) values ($1, $2) on conflict (id) do nothing", id, name)
 	return err
 }

@@ -88,7 +88,7 @@ test("loadListPrefs drops unknown fields", () => {
   assert.strictEqual(p.sort, "-posting_date", "an unknown sort falls back to views.list.sort");
   assert.strictEqual(p.group, null, "an unknown group is dropped");
   const ok = memStorage({ "rk.list.kopi.sales_invoice": JSON.stringify({ view: "group", sort: "grand_total", columns: ["customer"], group: "status" }) });
-  assert.deepStrictEqual(plain(A.loadListPrefs(ok, "kopi", "sales_invoice", META)), { view: "group", sort: "grand_total", columns: ["customer"], group: "status", board: null });
+  assert.deepStrictEqual(plain(A.loadListPrefs(ok, "kopi", "sales_invoice", META)), { view: "group", sort: "grand_total", columns: ["customer"], group: "status", board: null, saved: null });
   // kanban is not a view of a model without views.kanban and without a select field
   const kb = memStorage({ "rk.list.kopi.lead": JSON.stringify({ view: "kanban" }) });
   assert.strictEqual(A.loadListPrefs(kb, "kopi", "lead", META).view, "list");
@@ -97,7 +97,7 @@ test("loadListPrefs drops unknown fields", () => {
 test("loadListPrefs falls back to views.default", () => {
   const A = load();
   const empty = memStorage();
-  assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "deal", META)), { view: "kanban", sort: null, columns: ["name", "stage", "value"], group: null, board: null });
+  assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "deal", META)), { view: "kanban", sort: null, columns: ["name", "stage", "value"], group: null, board: null, saved: null });
   assert.strictEqual(A.loadListPrefs(empty, "kopi", "sales_invoice", META).view, "list");
   assert.deepStrictEqual(plain(A.loadListPrefs(empty, "kopi", "lead", META).columns), ["name", "lead_name"]);
   // broken JSON, a throwing storage and no storage at all give the defaults too
@@ -113,8 +113,13 @@ test("saveListPrefs writes rk.list.<org>.<model> and loadListPrefs reads it back
   const A = load();
   const st = memStorage();
   A.saveListPrefs(st, "kopi", "deal", { view: "report", sort: "-value", columns: ["name", "value"], group: "stage" });
-  assert.deepStrictEqual(JSON.parse(st.data["rk.list.kopi.deal"]), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null });
-  assert.deepStrictEqual(plain(A.loadListPrefs(st, "kopi", "deal", META)), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null });
+  assert.deepStrictEqual(JSON.parse(st.data["rk.list.kopi.deal"]), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null });
+  assert.deepStrictEqual(plain(A.loadListPrefs(st, "kopi", "deal", META)), { view: "report", sort: "-value", columns: ["name", "value"], group: "stage", board: null, saved: null });
+  // the saved view picked last ("terakhir dipakai", contract 0102 §8); "" is Semua data
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", saved: "vw_1" });
+  assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).saved, "vw_1");
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", saved: "" });
+  assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).saved, "");
   assert.strictEqual(A.loadListPrefs(st, "other-org", "deal", META).view, "kanban", "another org has its own settings");
 });
 
@@ -291,4 +296,29 @@ test("bulkSubmitSummary: per row submitted, held, refused (warn-only can be forc
     { name: "DRAFT-3", message: "Jam wajib diisi", force: false },
     { name: "DRAFT-4", message: "Melebihi plafon", force: true },
     { name: "DRAFT-5", message: "not found", force: false }]);
+});
+
+const WF_META = { models: { tagihan: {
+  fields: [
+    { name: "supplier", type: "link", to: "supplier", in_list: true },
+    { name: "state", type: "select", read_only: true, options: [{ value: "draft", label: { id: "Draf" } }, { value: "diperiksa", label: { id: "Diperiksa" } }] },
+    { name: "jenis", type: "select", options: [{ value: "a", label: { id: "A" } }] }
+  ],
+  workflow: { field: "state", initial: "draft", states: [], transitions: [] }
+} } };
+
+test("the workflow field is a quick-filter chip without chip or in_list", () => {
+  const A = load(), mm = WF_META.models.tagihan;
+  assert.strictEqual(A.isQuickSelect(mm, mm.fields[1]), true);
+  assert.strictEqual(A.isQuickSelect(mm, mm.fields[2]), false, "an ordinary select without chip/in_list is not");
+  assert.strictEqual(A.isQuickSelect(mm, { ...mm.fields[2], chip: true }), true);
+});
+
+test("the workflow field is a board column field even when read_only, and comes first", () => {
+  const A = load();
+  assert.deepStrictEqual([...A.boardFields(WF_META, "tagihan")], ["state", "jenis"]);
+  assert.strictEqual(A.boardSpec(WF_META, "tagihan", "state").group_by, "state");
+  assert.strictEqual(A.boardSpec(WF_META, "tagihan").group_by, "state");
+  assert.strictEqual(A.movableBoard(WF_META, "tagihan", "state"), false, "a card moves by transition, not by dragging");
+  assert.strictEqual(A.movableBoard(WF_META, "tagihan", "jenis"), true);
 });

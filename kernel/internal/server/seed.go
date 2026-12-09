@@ -142,7 +142,7 @@ func SyncOrgs(ctx context.Context, q pg.Querier, reg *meta.Registry) error {
 			name = titleCase(id)
 		}
 		if err := auth.EnsureOrgCode(ctx, q, id, name, o.Code); err != nil {
-			return fmt.Errorf("sync org %s: %w", id, err)
+			return fmt.Errorf("sync org %s (config.rk orgs): %w", id, err)
 		}
 	}
 	return nil

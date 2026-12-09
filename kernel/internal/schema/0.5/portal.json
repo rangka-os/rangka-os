@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/portal.json",
   "title": "Rangka portal page",
-  "description": "One customer-facing page of a module, portal/<name>.rk (contract 0073). Built types: document, order_page.",
+  "description": "One customer-facing page of a module, portal/<name>.rk (contract 0073, 0109). Built types: document, order_page, catalogue, intake.",
   "type": "object",
   "required": [
     "type",
@@ -23,7 +23,7 @@
         "intake",
         "order_page"
       ],
-      "description": "Page type (contract 0073 §1); document and order_page are built, the others are reserved"
+      "description": "Page type (contract 0073 §1, 0109); document, order_page, catalogue and intake are built, the others are reserved"
     },
     "model": {
       "type": "string",
@@ -56,10 +56,30 @@
       "maxItems": 20,
       "uniqueItems": true,
       "items": {
-        "type": "string",
-        "pattern": "^[a-z][a-z0-9_]*$"
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "required": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
       },
-      "description": "Fields shown to the customer (contract 0073 §2); nothing else is"
+      "description": "Fields shown to the customer (contract 0073 §2), or for intake the fields the visitor fills, each a name or {field, required}"
     },
     "lines": {
       "type": "object",
@@ -168,12 +188,8 @@
     },
     "anchor": {
       "type": "object",
-      "required": [
-        "model",
-        "field"
-      ],
       "additionalProperties": false,
-      "description": "order_page: the record a link names (a table) and the order's link field that gets it",
+      "description": "order_page, catalogue, intake: the record a link names and the order's link field that gets it; a missing model or field is reported by the validators (portal_slot_missing)",
       "properties": {
         "model": {
           "type": "string",
@@ -223,6 +239,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]*$",
           "description": "A check field; true shows the row as Habis and refuses it"
+        },
+        "description": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "catalogue: a text field shown under the row title (at most 280 characters)"
         }
       }
     },
@@ -481,6 +502,145 @@
       "minimum": 1,
       "maximum": 3650,
       "description": "Link lifetime; default 30 (at most 90) for document, 365 (at most 3650) for order_page"
+    },
+    "index": {
+      "type": "boolean",
+      "description": "catalogue, intake: list the page for search engines and in the sitemap (contract 0109)"
+    },
+    "visitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "catalogue, intake: the visitor's own details and the fields of the record they fill",
+      "properties": {
+        "name": {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "required": {
+              "type": "boolean"
+            }
+          }
+        },
+        "phone": {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "required": {
+              "type": "boolean"
+            }
+          }
+        },
+        "email": {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "required": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "fulfilment": {
+      "type": "object",
+      "required": [
+        "field",
+        "values"
+      ],
+      "additionalProperties": false,
+      "description": "catalogue: how the order reaches the visitor",
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "address": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "when": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          }
+        }
+      }
+    },
+    "receipt": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "description": "catalogue: fields of the order shown in the receipt view"
+    },
+    "intro": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 400
+      },
+      "description": "intake: text above the form"
+    },
+    "thanks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 400
+      },
+      "description": "intake: the answer after a submit"
+    },
+    "prefill": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "description": "intake: fields a link may fill from the query string"
+    },
+    "daily_max": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
+      "description": "intake: creates per page per day; default 200"
     }
   }
 }

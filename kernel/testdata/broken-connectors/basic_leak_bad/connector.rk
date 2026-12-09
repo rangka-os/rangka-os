@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0087 with 0077: private_key_sent (auth.basic names the RSA signing key)
+name: basic_leak_bad
+label: {id: Basic leak bad}
+summary: {id: Basic memakai kunci tanda tangan.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: basic
+  fields:
+    - {name: secret_key, label: {id: Secret key}, secret: true}
+    - {name: private_key, label: {id: Private key}, secret: true}
+  basic: {username: '{auth.secret_key}', password: '{auth.private_key}'}
+  sign:
+    alg: rsa-sha256
+    key: private_key
+    encoding: base64
+    header: X-Signature
+    lines: ['{request.body}']
+actions:
+  - name: create_disbursement
+    request: {method: POST, url: https://api.vendor.example.com/disbursement, body: {amount: '{input.amount}'}}
+  - name: get_balance
+    sign: false
+    request: {method: GET, url: https://api.vendor.example.com/balance}

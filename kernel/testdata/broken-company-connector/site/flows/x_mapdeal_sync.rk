@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: x_mapdeal_sync
+label: {id: Deal dari connector contoh}
+on: x_mapdeal.changed
+steps:
+  - {map: x_mapdeal_deal}

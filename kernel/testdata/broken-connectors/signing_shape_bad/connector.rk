@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# schema (contract 0077): rsa-sha256 without lines, a timestamp offset that is not ±HH:MM, auth.tls without client_key
+name: signing_shape_bad
+label: {id: Signing shape bad}
+summary: {id: Bentuk tanda tangan RSA dan mTLS yang salah.}
+version: 1.0.0
+hosts: [api.bank.example.com]
+auth:
+  type: hmac
+  fields:
+    - {name: private_key, label: {id: Private key}, secret: true}
+    - {name: client_cert, label: {id: Sertifikat klien}}
+  sign: {alg: rsa-sha256, key: private_key, header: X-SIGNATURE, timestamp_offset: '+7'}
+  tls: {client_cert: client_cert}
+actions:
+  - name: ping
+    request: {method: GET, url: https://api.bank.example.com/ping}

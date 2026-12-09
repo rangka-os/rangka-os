@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Account hosts (contract 0082): every account has its own host under the vendor's domain. The owner enters the
+# subdomain; the token goes only to <subdomain>.helpdesk.example.com, and OAuth refreshes at the account's own host.
+name: helpdesk_test
+label: {id: Helpdesk uji}
+summary: {id: Penghubung uji dengan host per akun.}
+version: 0.1.0
+hosts:
+  - api.example.com
+  - '{auth.subdomain}.helpdesk.example.com'
+  - {pattern: '{auth.region}.cloud.example.com', labels: 2}
+auth:
+  type: oauth2
+  token_url: https://{auth.subdomain}.helpdesk.example.com/oauth/token
+  fields:
+    - {name: subdomain, label: {id: Subdomain}}
+    - {name: region, label: {id: Region}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true}
+    - {name: refresh_token, label: {id: Refresh token}, secret: true}
+actions:
+  - name: get_ticket
+    label: {id: Baca tiket}
+    request:
+      method: GET
+      url: https://{auth.subdomain}.helpdesk.example.com/api/tickets/{input.id}
+      headers: {Authorization: 'Bearer {auth.access_token}'}
+    input:
+      - {name: id, type: data, required: true}
+  - name: export
+    label: {id: Ekspor}
+    request:
+      method: GET
+      url: https://{auth.region}.cloud.example.com:8443/export
+      headers: {Authorization: 'Bearer {auth.access_token}'}

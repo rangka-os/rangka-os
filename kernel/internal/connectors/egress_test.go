@@ -23,6 +23,12 @@ func TestEgressAllowed(t *testing.T) {
 		"127.0.0.1": false, "::1": false, "10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false, "fc00::1": false,
 		"169.254.169.254": false, "fe80::1": false, "100.64.0.1": false, "0.0.0.0": false, "::": false, "224.0.0.1": false,
 		"::ffff:127.0.0.1": false, "::ffff:10.0.0.1": false,
+		// audit 18.9 L1: the IANA special-purpose ranges the predicates miss
+		"::7f00:1": false, "::a9fe:a9fe": false, "fec0::1": false, "2001::1": false, "2001:0:4136:e378:8000:63bf:3fff:fdd2": false,
+		"2001:db8::1": false, "100::1": false, "3fff::1": false, "5f00::1": false, "64:ff9b::7f00:1": false, "2002:7f00:1::1": false,
+		"192.0.2.10": false, "198.51.100.7": false, "203.0.113.9": false, "192.88.99.1": false, "255.255.255.255": false,
+		"240.0.0.1": false, "192.31.196.1": false, "192.175.48.1": false, "fd00:ec2::254": false, "ff02::1": false, "::ffff:0:7f00:1": false, "::ffff:0:a9fe:a9fe": false,
+		"2001:4860:4860::8888": true, "2a00:1450::1": true, "1.1.1.1": true,
 	} {
 		if got := pub.Allowed(net.ParseIP(addr)); got != want {
 			t.Errorf("public %s: %v, want %v", addr, got, want)
@@ -296,4 +302,23 @@ func TestEgressGuardRefusesUnknownTransport(t *testing.T) {
 	if _, err := c.Do(req); err != nil || ct.n.Load() != 1 {
 		t.Fatalf("open policy: %v", err)
 	}
+}
+
+// Strict is public-only even on an open platform policy (contract 0098 §4), and keeps the platform's allow-list.
+func TestEgressStrictGuard(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201) }))
+	defer srv.Close()
+	open := Egress{}
+	if open.Guard(srv.Client()) != srv.Client() || open.Strict().Allowed(net.ParseIP("127.0.0.1")) {
+		t.Fatal("open policy: Guard should pass the client, Strict should refuse loopback")
+	}
+	if _, err := open.Strict().Guard(srv.Client()).Get(srv.URL); err == nil || !errors.Is(err, ErrEgressRefused) {
+		t.Fatalf("strict reached loopback: %v", err)
+	}
+	_, lo, _ := net.ParseCIDR("127.0.0.0/8")
+	res, err := Egress{Allow: []*net.IPNet{lo}}.Strict().Guard(srv.Client()).Get(srv.URL)
+	if err != nil || res.StatusCode != 201 {
+		t.Fatalf("allow-listed loopback: %v", err)
+	}
+	res.Body.Close()
 }

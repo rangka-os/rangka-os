@@ -69,6 +69,12 @@ func newEnvFrom(t *testing.T, layout func(dir string) (apps, site string)) *env 
 
 func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site string)) *env {
 	t.Helper()
+	return newEnvCfg(t, devOpen, layout, nil)
+}
+
+// newEnvCfg is newEnvWith with a last change to the kernel's Config (package cache, deploy target).
+func newEnvCfg(t *testing.T, devOpen bool, layout func(dir string) (apps, site string), mutate func(*Config)) *env {
+	t.Helper()
 	url := testdb.New(t)
 	auth.BcryptCost = 4 // bcrypt.MinCost
 	dir := t.TempDir()
@@ -80,6 +86,9 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 	cfg := Config{AppsDir: apps, SiteDir: site, ConnectorsDir: conns, DeployTarget: "docker", DatabaseURL: url, Addr: ":0", DevOpen: devOpen, Schemas: schema.Embedded(), Version: "test",
 		WebDir: filepath.Join(testdb.RepoRoot(), "web"), TemplatesDir: filepath.Join(testdb.RepoRoot(), "templates"), Now: fixedNow,
 		Logf: func(string, ...any) {}, FilesDir: t.TempDir()}
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	reg, err := LoadRegistry(cfg)
 	if err != nil {
@@ -98,6 +107,7 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 	if err != nil {
 		t.Fatal(err)
 	}
+	relaxTwoFactor(s)
 	s.Start(ctx)
 	ts := httptest.NewServer(s.Handler())
 	jar, _ := cookiejar.New(nil)
@@ -113,6 +123,17 @@ func newEnvWith(t *testing.T, devOpen bool, layout func(dir string) (apps, site 
 		time.Sleep(10 * time.Millisecond)
 	}
 	return e
+}
+
+// relaxTwoFactor: most test sites leave auth.two_factor out, which reads as owners (contract 0100 §1). The tests sign
+// the owner in with a password alone unless their site sets auth.two_factor, as the contract 0100 tests do.
+func relaxTwoFactor(s *Server) {
+	s.Auth.TwoFactor = func() any {
+		if v := s.Engine.Reg().SystemConfig("auth.two_factor"); v != nil {
+			return v
+		}
+		return auth.TwoFactorOptional
+	}
 }
 
 type resp struct {

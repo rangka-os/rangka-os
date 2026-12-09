@@ -10,6 +10,21 @@ Sign-in is built into the kernel; no separate identity server is needed.
   `auth.clients`; MCP access needs the `rangka.mcp` scope.
 - **Several organisations per person**: `GET /auth/me` lists every membership, and `POST /auth/org {"org": "<id>"}`
   switches a browser session to another one. API and OIDC tokens are fixed to one organisation.
+- **Company SSO per organisation** ([contract 0096](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0096-enterprise-identity.md)):
+  the owner connects the company's SAML 2.0 identity provider (Entra ID, Okta, Google Workspace, ADFS, Keycloak) in the
+  Console under **Masuk dengan SSO**. Each organisation is its own service provider
+  (`/auth/saml/<org>/metadata`, ACS `/auth/saml/<org>/acs`); only sign-ins started from Rangka are accepted, every
+  assertion must be signed, and a SAML session stays in its organisation. **Wajibkan SSO** turns password sign-in off
+  for everyone but the owners. **SCIM 2.0** (`/scim/v2`, a token per organisation) creates, changes and deactivates
+  members from the directory; deactivation ends the person's sessions and API tokens at once. LDAP bind is not
+  supported: connect the directory through its SAML provider instead.
+  Linking an existing account to the provider needs a recent password sign-in or the password (wrong passwords:
+  5 per 15 minutes per account). A passwordless account (created by SSO or SCIM in one organisation) cannot be linked
+  in a second organisation that adds it: add the person there with an address only that organisation uses, or let the
+  account belong to one organisation again (that organisation's provider then links it), or have the site operator set
+  a password with `rangka user add <email> --org <id> --role <role> --reset-password`. If the SP key pair is ever
+  regenerated (an organisation restored from its archive), the Console shows **Sertifikat SP berubah**: give the
+  provider the new SP metadata or certificate, then confirm.
 - **Members** are added with `rangka user add <email> --org <id> --role <role>` ([CLI](/reference/cli)).
 
 Roles come from `modules/<module>/roles/*.rk` (the shared ones from `modules/users/roles/`). A role with `scope:` limits
@@ -17,7 +32,17 @@ its members to the records of their own outlets. Owners and the roles in `config
 a browser session.
 
 v0 status: passwords use bcrypt (PBKDF2 hashes from earlier builds are upgraded at the next sign-in). Model
-`permissions:` are enforced for people, API tokens and MCP alike (see [CLI](/reference/cli#permissions)). Not built yet:
-passkeys, two-factor sign-in, OIDC refresh tokens, and upstream sign-in (Google Workspace, Microsoft Entra ID, Okta,
-Keycloak) per organisation domain; `system.rk auth.upstream`, `auth.two_factor` and `config.rk sso` are in the schema
-but the kernel does not act on them yet.
+`permissions:` are enforced for people, API tokens and MCP alike (see [CLI](/reference/cli#permissions)).
+
+Sign-in is protected by a throttle in Postgres: per account and address, per address and per account, with delays,
+temporary locks (at most 4 hours) and one answer whether the account exists or not; an owner unlocks from Tim or with
+`rangka user unlock`. A new password needs `auth.password_min_length` characters (12) and can be checked against known
+leaks with `auth.breached_passwords`
+([contract 0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md)).
+Two-factor sign-in (TOTP with 10 recovery codes) follows `auth.two_factor`: with the default `owners`, owners and the
+roles in `auth.two_factor_roles` enrol right after their password; anyone else may turn it on in Pengaturan → Keamanan
+([contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md)).
+Upstream and SAML sign-in leave the second factor and the password lockout to the identity provider.
+
+Not built yet: passkeys, OIDC refresh tokens, SAML single logout, and per-domain upstream routing (`config.rk sso` is in
+the schema but the kernel does not act on it yet; per-organisation SSO lives in the Console, contract 0096).

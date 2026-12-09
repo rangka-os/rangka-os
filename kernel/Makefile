@@ -22,11 +22,12 @@ MODULE  ?=
 build:
 	$(GO) build -o $(BIN) ./cmd/rangka
 
-# All tests, against a throwaway Postgres cluster started for the run and removed afterwards.
+# All tests, against a throwaway Postgres cluster started for the run and removed afterwards. internal/server alone
+# takes about 8 minutes, so the 10-minute default of go test is raised.
 test:
 	@URL=$$(PGTEMP_STATE=.pgtemp-test scripts/pgtemp.sh start) || exit 1; \
 	echo "temporary postgres: $$URL"; \
-	RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 ./...; rc=$$?; \
+	RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 -timeout 30m ./...; rc=$$?; \
 	PGTEMP_STATE=.pgtemp-test scripts/pgtemp.sh stop; exit $$rc
 
 # Tests that need no database (DB tests skip).
@@ -42,10 +43,13 @@ validate: build
 
 # The Go validator and rangka_validate.py must print the same reports: the real apps + site + connectors, the overlay and numbering sites,
 # the company connector sites (contract 0033: valid, and broken with every connector code), the host connector
-# sites (contract 0063: valid, and broken with both host connector codes), the broken apps copy,
+# sites (contract 0063: valid, and broken with both host connector codes), the connector tier and environment sites
+# (contract 0079: valid, and broken with every certification and environment code), the account host sites (contract
+# 0082: valid, and broken with every account host code), the consent connector sites (contract 0090: valid, and broken
+# with every consent code), the broken apps copy,
 # the broken apps + broken site (overlays, theme contrast) + broken connectors, and the
 # contract 0001 layout (modules/ + apps/), valid and broken, print formats + letterheads, valid and broken, and
-# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, and portal pages (contract 0073), valid and broken.
+# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073), valid and broken, connector field mappings (contract 0081), valid and broken, and outbound webhooks (contract 0092), valid and broken.
 # template_error (a template Go's html/template cannot parse) is kernel only: Python has no Go template parser,
 # so the broken print input has no such template.
 compare-python: build
@@ -56,6 +60,12 @@ compare-python: build
 	            "testdata/modules-apps/apps --site testdata/broken-company-connector/site --connectors testdata/broken-company-connector/connectors" \
 	            "testdata/modules-apps/apps --site testdata/host-connector/site --connectors testdata/host-connector/connectors" \
 	            "testdata/modules-apps/apps --site testdata/broken-host-connector/site --connectors testdata/broken-host-connector/connectors" \
+	            "testdata/modules-apps/apps --site testdata/connector-tiers/site --connectors testdata/connector-tiers/connectors" \
+	            "testdata/modules-apps/apps --site testdata/broken-connector-tiers/site --connectors testdata/broken-connector-tiers/connectors" \
+	            "testdata/modules-apps/apps --site testdata/account-hosts/site --connectors testdata/account-hosts/connectors" \
+	            "testdata/modules-apps/apps --site testdata/broken-account-hosts/site --connectors testdata/broken-account-hosts/connectors" \
+	            "testdata/modules-apps/apps --site testdata/consent-connector/site --connectors testdata/consent-connector/connectors" \
+	            "testdata/modules-apps/apps --site testdata/broken-consent-connector/site --connectors testdata/broken-consent-connector/connectors" \
 	            "$(APPS) --site testdata/rate-site --connectors $(CONN)" "$(APPS) --site testdata/theme-site --connectors $(CONN)" "$(APPS) --site testdata/broken-rate-site --connectors $(CONN)" \
 	            "testdata/broken-apps --site testdata/broken-site --connectors testdata/broken-connectors" \
 	            "testdata/order-page/apps --site testdata/order-page/site" "testdata/broken-order-page/apps --site testdata/broken-order-page/site" \
@@ -75,6 +85,9 @@ compare-python: build
 	            "testdata/broken-screens/apps --site testdata/broken-screens/site" \
 	            "testdata/portal/apps --site testdata/portal/site" \
 	            "testdata/broken-portal/apps --site testdata/broken-portal/site" \
+	            "testdata/open-portal/apps --site testdata/open-portal/site" "testdata/broken-open-portal/apps --site testdata/broken-open-portal/site" \
+	            "testdata/mappings/apps --site testdata/mappings/site --connectors testdata/mappings/connectors" \
+	            "testdata/broken-mappings/apps --site testdata/broken-mappings/site --connectors testdata/broken-mappings/connectors" \
 	            "testdata/catalogue-keys/apps --site testdata/catalogue-keys/site --connectors testdata/catalogue-keys/connectors" \
 	            "testdata/broken-catalogue-keys/apps --site testdata/broken-catalogue-keys/site --connectors testdata/broken-catalogue-keys/connectors" \
 	            "testdata/config-modules/apps --site testdata/config-modules/site" \
@@ -92,10 +105,14 @@ compare-python: build
 	            "testdata/broken-limit-scope/apps --site testdata/broken-limit-scope/site" \
 	            "testdata/member-apps/apps --site testdata/member-apps/site" \
 	            "testdata/broken-member-apps/apps --site testdata/broken-member-apps/site" \
+	            "testdata/workflow/apps --site testdata/workflow/site" \
+	            "testdata/broken-workflow/apps --site testdata/broken-workflow/site" \
 	            "testdata/modules-apps/apps --site testdata/maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-subdomains" \
-	            "testdata/modules-apps/apps --site testdata/broken-maps/site-unused"; do \
+	            "testdata/modules-apps/apps --site testdata/broken-maps/site-unused" \
+	            "testdata/modules-apps/apps --site testdata/webhooks/site" \
+	            "testdata/modules-apps/apps --site testdata/broken-webhooks/site"; do \
 	  python3 ../tools/rangka_validate.py $$args > $$D/py.txt; \
 	  set -- $$args; a=$$1; shift; $(BIN) validate --apps $$a "$$@" > $$D/go.txt; \
 	  if diff $$D/py.txt $$D/go.txt; then echo "identical ($$(tail -1 $$D/go.txt)): $$args"; else rc=1; fi; \

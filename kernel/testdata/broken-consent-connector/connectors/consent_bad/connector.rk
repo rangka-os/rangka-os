@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0090 §7, broken: every connector code of auth.consent.
+name: consent_bad
+label: {id: Consent rusak}
+summary:
+  id: Contoh persetujuan yang salah.
+  en: A broken consent.
+category: operations
+icon: plug-line
+version: 0.1.0
+vendor: Example
+hosts: [api.example.com, auth.example.com]
+auth:
+  type: oauth2
+  token_url: https://token.example.net/token
+  consent:
+    app: example
+    authorize_url: https://{auth.region}.example.com/{auth.access_token}/{settings.path}/authorize?x=1
+    scopes: [read, read, 'write all', '']
+    params: {redirect_uri: 'https://evil.example', state: x, audience: '{auth.tenant}', prompt: consent}
+    userinfo: {url: https://id.example.org/me, account: email}
+    revoke_url: https://auth.example.com/revoke
+    pkce: false
+  fields:
+    - {name: region, label: {id: Region}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, required: false}
+    - {name: access_token, label: {id: Access token}, secret: true}
+actions:
+  - name: me
+    label: {id: Saya}
+    request:
+      method: GET
+      url: https://api.example.com/me

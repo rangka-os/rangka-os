@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/lock.json",
+  "title": "Rangka lock",
+  "description": "rangka.lock: which package versions this site may load, pinned by content tree (contract 0004 §3). Written whole by the kernel; checked here. A data schema, not a .rk kind.",
+  "type": "object",
+  "required": [
+    "lock"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "unit": {
+      "type": "object",
+      "required": [
+        "kind",
+        "version",
+        "tree",
+        "manifest",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "module",
+            "app"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "sha256 of the package's rkpkg/manifest.json bytes, so manifest metadata (requires, hooks, models, data steps) is pinned with the tree (0004 §3)"
+        },
+        "source": {
+          "enum": [
+            "bundled",
+            "index",
+            "local"
+          ],
+          "description": "Where the package came from. local is dev mode and also carries signed: false (0004 §8)."
+        },
+        "key": {
+          "type": "string",
+          "description": "id of the key that verified the package"
+        },
+        "signed": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "signed"
+        ],
+        "properties": {
+          "signed": {
+            "const": false,
+            "description": "A local (dev mode) entry is always recorded as unsigned (0004 §8)."
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "signed": {
+            "const": true
+          }
+        }
+      }
+    },
+    "detachedUnit": {
+      "type": "object",
+      "required": [
+        "kind",
+        "version",
+        "tree",
+        "manifest",
+        "detached_at",
+        "models"
+      ],
+      "additionalProperties": false,
+      "description": "An uninstalled unit whose tables are kept until purge (0004 §7).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "module",
+            "app"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "sha256 of the package's rkpkg/manifest.json bytes, so manifest metadata (requires, hooks, models, data steps) is pinned with the tree (0004 §3)"
+        },
+        "source": {
+          "enum": [
+            "bundled",
+            "index",
+            "local"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "detached_at": {
+          "type": "string"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "lock": {
+      "const": 1,
+      "description": "Lock format version"
+    },
+    "index": {
+      "type": "object",
+      "required": [
+        "url",
+        "serial"
+      ],
+      "additionalProperties": false,
+      "description": "The index the lock was resolved against (0004 §2)",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "serial": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "units": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/unit"
+      }
+    },
+    "detached": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/detachedUnit"
+      }
+    }
+  }
+}

@@ -3,6 +3,35 @@
 // the kernel's estimate (the model's own computes); the table view shows the bill's own totals.
 (function () {
   "use strict";
+
+  // ---- pure helpers (exported for tests) ----
+  // the visitor keys the page asks for beyond the name (the name is the guest field): {phone?, email?}, or null
+  function contactSpec(fields) {
+    var v = (fields && fields.visitor) || {}, out = null;
+    ["phone", "email"].forEach(function (k) { if (v[k]) { out = out || {}; out[k] = v[k]; } });
+    return out;
+  }
+  // the name input: the guest field, or a visitor.name declared without guest (the kernel reads guest as the name)
+  function nameSpec(fields) {
+    if (!fields) return null;
+    var n = fields.visitor && fields.visitor.name;
+    if (!fields.guest && !n) return null;
+    return { required: !!(n && n.required) };
+  }
+  // the body of /order and /estimate; `visitor` only when the page declares a phone or an email, so a page without
+  // them posts exactly what it always did
+  function orderBody(lines, guest, note, contact, values) {
+    var b = { lines: lines, guest: guest, note: note };
+    if (contact) {
+      var v = {};
+      Object.keys(contact).forEach(function (k) { v[k] = values && typeof values[k] === "string" ? values[k] : ""; });
+      b.visitor = v;
+    }
+    return b;
+  }
+  window.RKOrder = { contactSpec: contactSpec, nameSpec: nameSpec, orderBody: orderBody };
+  if (typeof document === "undefined") return; // loaded by a test
+
   var root = document.getElementById("portal");
   var base = location.pathname.replace(/\/+$/, "");
   var POLL_MS = 10000;
@@ -27,60 +56,24 @@
   }
   function tag(text, kind) { return el("span", "tag" + (kind ? " " + kind : ""), text); }
 
-  // what this phone keeps, only in this browser (no account): its order names, and the basket across a reload
-  function keep(key, fallback) {
-    return {
-      read: function () { try { var v = JSON.parse(localStorage.getItem(key) || "null"); return v == null ? fallback : v; } catch (e) { return fallback; } },
-      write: function (v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* private mode: lasts this visit */ } }
-    };
-  }
+  var keep = RKMenu.store;
   var mineStore = keep("rk-order:" + base, []);
   var basketStore = keep("rk-basket:" + base, []);
 
+  var seg = base.split("/"); // ["", "p", org, page, token]
+  var vOrg = seg[2] || "", vPage = seg[3] || "";
+
   var S = { data: null, basket: basketStore.read(), view: "menu", guest: "", note: "", sending: false, error: "",
-    mine: mineStore.read().slice(-10), estimate: null, sheet: null, notice: "", timer: null, sendKey: "" };
-  var fmt;
-  function money(v) {
-    var n = Number(v);
-    if (!isFinite(n)) return "";
-    try { return fmt.format(n); } catch (e) { return "Rp " + n.toLocaleString("id-ID"); }
-  }
-  function menuIndex() {
-    var idx = {};
-    (S.data.menu || []).forEach(function (m) { idx[m.name] = m; });
-    return idx;
-  }
-  function optionIndex() {
-    var idx = {}, groups = S.data.options || {};
-    Object.keys(groups).forEach(function (g) { groups[g].options.forEach(function (o) { idx[o.name] = { o: o, g: g }; }); });
-    return idx;
-  }
-  function lineTitle(l) {
-    var oi = optionIndex();
-    var labels = (l.options || []).map(function (id) { return oi[id] ? oi[id].o.title : ""; }).filter(Boolean);
-    return labels.join(", ");
-  }
-  function linePrice(l) {
-    var m = menuIndex()[l.item], oi = optionIndex();
-    if (!m) return 0;
-    var extra = (l.options || []).reduce(function (s, id) { return s + (oi[id] ? Number(oi[id].o.price || 0) : 0); }, 0);
-    return (Number(m.price || 0) + extra) * l.qty;
-  }
-  function basketLines() {
-    var idx = menuIndex();
-    var gone = goneLines();
-    return S.basket.filter(function (l) { return l.qty > 0 && idx[l.item] && gone.indexOf(l) < 0; });
-  }
-  // lines whose dish (or a chosen option) left the menu while they sat in the basket: shown, never sent
-  function goneLines() {
-    var idx = menuIndex(), oi = optionIndex();
-    return S.basket.filter(function (l) {
-      return l.qty > 0 && (!idx[l.item] || (l.options || []).some(function (id) { return !oi[id]; }));
-    });
-  }
+    mine: mineStore.read().slice(-10), estimate: null, sheet: null, notice: "", timer: null, sendKey: "", guestError: "", focusGuest: false,
+    visitor: {}, visitorErr: null, vblock: null };
+  function money(v) { return RKMenu.money(v, S.data.currency); }
+  function menuIndex() { return RKMenu.menuIndex(S.data); }
+  function lineTitle(l) { return RKMenu.lineTitle(S.data, l); }
+  function linePrice(l) { return RKMenu.linePrice(S.data, l); }
+  function basketLines() { return RKMenu.basketLines(S.data, S.basket); }
+  function goneLines() { return RKMenu.goneLines(S.data, S.basket); }
   function basketCount() { return basketLines().reduce(function (s, l) { return s + l.qty; }, 0); }
   function saveBasket() { basketStore.write(S.basket); S.estimate = null; S.sendKey = ""; }
-  function sameLine(a, b) { return a.item === b.item && a.note === b.note && !!a.later === !!b.later && (a.options || []).join() === (b.options || []).join(); }
 
   function header() {
     var d = S.data, org = d.org || {};
@@ -106,123 +99,21 @@
     root.appendChild(c);
   }
 
-  function groups() {
-    var out = [], seen = {};
-    (S.data.menu || []).forEach(function (m) {
-      var g = m.group || "Menu";
-      if (!seen[g]) { seen[g] = { title: g, rows: [] }; out.push(seen[g]); }
-      seen[g].rows.push(m);
-    });
-    return out;
+  function menuCtx() {
+    return { data: S.data, basket: S.basket, el: el, button: button, onAdd: addLine, onOpen: openSheet, sheet: S.sheet, render: render,
+      onClose: function () { S.sheet = null; render(); } };
   }
-  function renderMenu() {
-    var gs = groups();
-    if (gs.length > 1) {
-      var chips = el("nav", "chips");
-      chips.setAttribute("aria-label", "Kategori menu");
-      gs.forEach(function (g, i) {
-        chips.appendChild(button("chip", g.title, function () {
-          var t = document.getElementById("grp-" + i);
-          if (t) t.scrollIntoView({ behavior: "smooth", block: "start" });
-        }));
-      });
-      root.appendChild(chips);
-    }
-    if (!gs.length) {
-      root.appendChild(add(el("section", "card empty"), el("h1", null, "Menu belum tersedia"), el("p", null, "Silakan pesan langsung ke pelayan.")));
-      return;
-    }
-    gs.forEach(function (g, i) {
-      var sec = el("section", "card menu");
-      sec.id = "grp-" + i;
-      sec.appendChild(el("h2", null, g.title));
-      g.rows.forEach(function (m) {
-        var row = el("div", "menu-row" + (m.sold_out ? " sold" : ""));
-        add(row, add(el("div", "menu-info"), el("div", "menu-title", m.title), el("div", "menu-price", m.sold_out ? "Habis hari ini" : money(m.price))));
-        var inCart = S.basket.filter(function (l) { return l.item === m.name; }).reduce(function (s, l) { return s + l.qty; }, 0);
-        if (!m.sold_out) {
-          row.appendChild(inCart ? button("add", inCart + " di keranjang", function () { openSheet(m); }) : button("add", "Tambah", function () { openSheet(m); }, "Tambah " + m.title));
-        }
-        sec.appendChild(row);
-      });
-      root.appendChild(sec);
-    });
-  }
-
-  // the option sheet: required groups as radio, others as checkboxes up to max; Tambah waits for every required group
+  function renderMenu() { RKMenu.renderMenu(root, menuCtx()); }
   function openSheet(m) {
-    var hasGroups = (m.groups || []).some(function (g) { return S.data.options && S.data.options[g] && S.data.options[g].options.length; });
-    if (!hasGroups && !S.data.fields.line_note) { addLine({ item: m.name, title: m.title, qty: 1, options: [], note: "", later: false }); return; }
     S.sheet = { m: m, picked: {}, qty: 1, note: "" };
     render();
   }
   function addLine(l) {
-    var same = S.basket.filter(function (x) { return sameLine(x, l); })[0];
-    if (same) same.qty = Math.min(S.data.limits.qty || 50, same.qty + l.qty);
-    else if (basketLines().length < (S.data.limits.lines || 30)) S.basket.push(l);
+    RKMenu.addLine(S.data, S.basket, l);
     saveBasket();
     S.sheet = null;
     S.notice = l.qty + "× " + menuIndex()[l.item].title + " masuk keranjang";
     render();
-  }
-  function renderSheet() {
-    var sh = S.sheet, m = sh.m, opts = S.data.options || {};
-    var scrim = el("div", "scrim");
-    scrim.addEventListener("click", function (e) { if (e.target === scrim) { S.sheet = null; render(); } });
-    var body = el("div", "sheet");
-    body.setAttribute("role", "dialog");
-    body.setAttribute("aria-modal", "true");
-    body.setAttribute("aria-label", m.title);
-    add(body, el("h2", "sheet-title", m.title), el("div", "menu-price", money(m.price)));
-    var missing = false, extra = 0;
-    (m.groups || []).forEach(function (gid) {
-      var g = opts[gid];
-      if (!g || !g.options.length) return;
-      var picked = sh.picked[gid] || [];
-      if (g.required && !picked.length) missing = true;
-      var head = el("div", "group-head");
-      add(head, el("span", "group-title", g.title), el("span", "hint", g.required ? "Wajib, pilih 1" : (g.multi ? (g.max ? "Boleh sampai " + g.max : "Boleh lebih dari 1") : "Boleh pilih 1")));
-      body.appendChild(head);
-      g.options.forEach(function (o) {
-        var on = picked.indexOf(o.name) >= 0;
-        if (on) extra += Number(o.price || 0);
-        var single = !g.multi;
-        var row = button("opt" + (on ? " on" : ""), "", function () {
-          var cur = (sh.picked[gid] || []).slice();
-          if (single) cur = on && !g.required ? [] : [o.name];
-          else if (on) cur.splice(cur.indexOf(o.name), 1);
-          else if (!g.max || cur.length < g.max) cur.push(o.name);
-          sh.picked[gid] = cur;
-          render();
-        });
-        row.setAttribute("role", single ? "radio" : "checkbox");
-        row.setAttribute("aria-checked", on ? "true" : "false");
-        add(row, el("span", single ? "radio" : "check"), el("span", "grow", o.title), Number(o.price) ? el("span", "menu-price", "+" + money(o.price)) : null);
-        body.appendChild(row);
-      });
-    });
-    if (S.data.fields.line_note) {
-      var wrap = el("label", "field");
-      var inp = el("input"); inp.type = "text"; inp.maxLength = S.data.limits.note || 140; inp.value = sh.note; inp.placeholder = "Misalnya tanpa bawang goreng";
-      inp.addEventListener("input", function () { sh.note = inp.value; });
-      add(wrap, el("span", "field-label", "Catatan (boleh kosong)"), inp);
-      body.appendChild(wrap);
-    }
-    var foot = el("div", "sheet-foot");
-    var st = el("div", "stepper");
-    add(st, button("step", "−", function () { sh.qty = Math.max(1, sh.qty - 1); render(); }, "Kurangi"), el("span", "qty", sh.qty),
-      button("step", "+", function () { sh.qty = Math.min(S.data.limits.qty || 50, sh.qty + 1); render(); }, "Tambah"));
-    var ok = button("button grow", (missing ? "Pilih yang wajib dulu" : "Tambah · " + money((Number(m.price || 0) + extra) * sh.qty)), function () {
-      if (missing) return;
-      var chosen = [];
-      Object.keys(sh.picked).forEach(function (g) { chosen = chosen.concat(sh.picked[g]); });
-      addLine({ item: m.name, title: m.title, qty: sh.qty, options: chosen.sort(), note: sh.note.trim(), later: false });
-    });
-    ok.disabled = missing;
-    add(foot, st, ok);
-    body.appendChild(foot);
-    scrim.appendChild(body);
-    return scrim;
   }
 
   function estimate() {
@@ -235,15 +126,16 @@
       setTimeout(function () { if (S.estimate === "failed") { S.estimate = null; if (S.view === "basket") render(); } }, 8000);
       if (S.view === "basket") render();
     };
-    post("/estimate", body()).then(function (r) {
+    post("/estimate", body(false)).then(function (r) {
       if (!r.ok) { if (r.body.error && r.status !== 429) S.error = r.body.error.message; failed(); return; }
       S.estimate = r.body.estimate;
       if (S.view === "basket") render();
     }, failed);
   }
-  function body() {
-    return { lines: basketLines().map(function (l) { return { item: l.item, qty: l.qty, note: l.note, later: !!l.later, options: l.options || [] }; }),
-      guest: S.guest, note: S.note };
+  // withVisitor false (an estimate) leaves the phone and email out: the kernel does not read them there
+  function body(withVisitor) {
+    var lines = basketLines().map(function (l) { return { item: l.item, qty: l.qty, note: l.note, later: !!l.later, options: l.options || [] }; });
+    return orderBody(lines, S.guest, S.note, withVisitor === false ? null : contactSpec(S.data.fields), S.visitor);
   }
 
   function renderBasket() {
@@ -287,7 +179,16 @@
     if (f.later) root.appendChild(el("p", "hint pad", "Menu bertanda \"Antar nanti\" ditahan dulu. Tekan \"Minta diantar\" di tagihan meja kalau sudah siap."));
 
     var who = el("section", "card");
-    if (f.guest) who.appendChild(field("Nama kamu (boleh kosong)", S.guest, lim.guest || 40, function (v) { S.guest = v; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa"));
+    var ns = nameSpec(f);
+    if (ns) who.appendChild(field(ns.required ? "Nama kamu" : "Nama kamu (boleh kosong)", S.guest, lim.guest || 60, function (v) { S.guest = v; S.guestError = ""; S.sendKey = ""; }, "Supaya pelayan tahu pesanan siapa", ns.required ? "2 sampai 60 huruf" : "2 sampai 60 huruf kalau diisi", S.guestError));
+    var cs = contactSpec(f);
+    S.vblock = null;
+    if (cs && window.RKVisitor) {
+      var vb = RKVisitor.block(cs, S.visitor, function (k, v) { S.visitor[k] = v; S.visitorErr = null; S.sendKey = ""; });
+      if (S.visitorErr) vb.setError(S.visitorErr.key, S.visitorErr.message);
+      who.appendChild(vb);
+      S.vblock = vb;
+    }
     if (f.note) who.appendChild(field("Catatan untuk kasir (boleh kosong)", S.note, lim.note || 140, function (v) { S.note = v; S.sendKey = ""; }));
     var sum = el("div", "sums");
     if (Array.isArray(S.estimate)) {
@@ -303,13 +204,24 @@
     root.appendChild(who);
     estimate();
   }
-  function field(label, value, max, onInput, placeholder) {
-    var wrap = el("label", "field");
+  var fieldSeq = 0;
+  function field(label, value, max, onInput, placeholder, hint, error) {
+    var id = "of-" + (++fieldSeq);
+    var wrap = el("div", "field");
+    var lab = el("label", "field-label", label);
+    lab.htmlFor = id;
     var inp = el("input");
-    inp.type = "text"; inp.maxLength = max; inp.value = value; inp.autocomplete = "off";
+    inp.id = id; inp.type = "text"; inp.maxLength = max; inp.value = value; inp.autocomplete = "off";
     if (placeholder) inp.placeholder = placeholder;
-    inp.addEventListener("input", function () { onInput(inp.value); });
-    add(wrap, el("span", "field-label", label), inp);
+    var hintEl = el("span", "hint", hint || "");
+    hintEl.id = id + "-hint";
+    var err = el("p", "error", error || "");
+    err.id = id + "-err";
+    err.hidden = !error;
+    inp.setAttribute("aria-describedby", (hint ? hintEl.id + " " : "") + err.id);
+    if (error) inp.setAttribute("aria-invalid", "true");
+    inp.addEventListener("input", function () { onInput(inp.value); err.hidden = true; inp.removeAttribute("aria-invalid"); });
+    add(wrap, lab, inp, hint ? hintEl : null, err);
     return wrap;
   }
 
@@ -367,6 +279,7 @@
   function render() {
     var y = window.scrollY;
     root.textContent = "";
+    S.vblock = null; // renderBasket makes it again when the basket is shown
     root.appendChild(header());
     if (S.view === "basket" && (basketLines().length || goneLines().length)) renderBasket();
     else if (S.view === "table") renderTable();
@@ -394,11 +307,15 @@
     }
     if (bar.childNodes.length) { document.body.appendChild(bar); root.classList.add("with-bar"); } else root.classList.remove("with-bar");
     if (S.sheet) {
-      var sheetEl = renderSheet();
-      root.appendChild(sheetEl);
+      var sheetEl = RKMenu.renderSheet(root, menuCtx());
       if (!S.sheet.focused) { S.sheet.focused = true; var first = sheetEl.querySelector("button"); if (first) first.focus(); }
     }
     window.scrollTo(0, y);
+    if (S.focusGuest) {
+      S.focusGuest = false;
+      var gi = root.querySelector(".field input[aria-invalid]");
+      if (gi) gi.focus();
+    }
   }
 
   function post(path, b, key) {
@@ -419,18 +336,35 @@
   }
   function sendOrder() {
     if (S.sending) return;
-    S.sending = true; S.error = ""; render();
+    if (S.vblock && S.vblock.problems()) return; // shown next to the field, which has the focus
+    S.sending = true; S.error = ""; S.guestError = ""; S.visitorErr = null; render();
     // one key per basket: a resend after a lost answer returns the first order, never a second round
     if (!S.sendKey) S.sendKey = newKey();
     post("/order", body(), S.sendKey).then(function (r) {
       S.sending = false;
       if (!r.ok) {
+        var ve = window.RKVisitor && RKVisitor.errorOf(r.body);
+        if (ve && ve.key === "name" && nameSpec(S.data.fields)) {
+          // the name error belongs next to the field, with the field focused
+          S.guestError = ve.message; S.error = "";
+          S.focusGuest = true;
+          render();
+          return;
+        }
+        var cs = contactSpec(S.data.fields);
+        if (ve && cs && cs[ve.key]) {
+          S.visitorErr = ve; S.error = "";
+          S.focusGuest = true; // the field marked aria-invalid is focused after the render
+          render();
+          return;
+        }
         S.error = (r.status === 429 ? "Tunggu sebentar sebelum mengirim lagi." : (r.body.error && r.body.error.message)) || "Pesanan belum terkirim. Coba lagi.";
         if (r.body.error && /^order_(item|option)_/.test(r.body.error.code)) poll();
         render();
         return;
       }
       S.basket = []; saveBasket(); S.note = ""; S.sendKey = "";
+      if (contactSpec(S.data.fields) && window.RKVisitor) RKVisitor.save(vOrg, vPage, S.visitor);
       remember(r.body.order);
       S.notice = r.body.order.status === "new" ? "Terkirim. Kasir mengecek pesanan pertama meja ini." : "Terkirim, langsung diproses.";
       S.orders.push(r.body.order);
@@ -439,7 +373,10 @@
     }, function () { S.sending = false; S.error = "Koneksi terputus. Keranjang tetap tersimpan; kirim lagi setelah internet kembali."; render(); });
   }
   function request(kind, about) {
-    post("/request", { kind: kind, about: about || "", guest: S.guest }).then(function (r) {
+    var rb = { kind: kind, about: about || "", guest: S.guest };
+    var cs = contactSpec(S.data.fields);
+    if (cs) rb.visitor = orderBody([], "", "", cs, S.visitor).visitor;
+    post("/request", rb).then(function (r) {
       if (r.ok) { remember(r.body.order); S.notice = { call: "Pelayan dipanggil ke meja " + S.data.anchor.title + ".", bill: "Permintaan tagihan sampai ke kasir.", fire: "Permintaan antar sampai ke kasir." }[kind]; }
       else S.notice = (r.status === 429 ? "Tunggu sebentar ya." : (r.body.error && r.body.error.message)) || "Belum terkirim. Coba lagi.";
       render();
@@ -465,8 +402,12 @@
 
   window.RKOrderPage = function (d) {
     S.data = d;
+    var cs = contactSpec(d.fields);
+    if (cs && window.RKVisitor) {
+      var saved = RKVisitor.load(vOrg, vPage);
+      Object.keys(cs).forEach(function (k) { if (typeof saved[k] === "string" && S.visitor[k] === undefined) S.visitor[k] = saved[k]; });
+    }
     S.orders = d.orders || [];
-    fmt = new Intl.NumberFormat("id-ID", { style: "currency", currency: d.currency || "IDR", maximumFractionDigits: (d.currency || "IDR") === "IDR" ? 0 : 2 });
     document.title = "Pesan · Meja " + d.anchor.title;
     if (/#meja$/.test(location.hash)) S.view = "table";
     render();

@@ -16,7 +16,7 @@ import (
 // Pass 3 of rangka_validate.py (v0.1): flows, roles, connectors, the site and company overlays. The order
 // and messages follow validate_more() so the output stays byte-identical.
 
-var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted"}
+var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted", "transitioned"}
 
 func (v *validator) schemaErr(kind string, d *rk.Doc) {
 	for _, e := range v.schemaErrors(kind, d, true) {
@@ -126,7 +126,9 @@ func (v *validator) more() {
 			}
 		}
 		v.parens(p, "if", f.Raw["if"])
+		v.flowOn, _ = f.Raw["on"].(string)
 		v.steps(p, "steps", f.Raw["steps"], all)
+		v.flowOn = ""
 		v.flowNotices(p, f, all) // contract 0066 §1.2, §6
 	}
 	v.imports(all, false)
@@ -162,9 +164,17 @@ func (v *validator) more() {
 		if c := asMap(d.Data); c != nil {
 			v.companyConnector(cn, d, c, all)
 			v.hostConnector(cn, d, c)
+			v.certification(cn, d, c)
+			v.environments(d, c)
 			v.secretHosts(d, c)
+			v.oauthGrants(d, c)
+			v.accountHosts(cn, d, c)
+			v.consent(cn, d, c)
 			v.pollTriggers(d, c)
 			v.mail(d, c)
+			v.requestBodies(cn, d, c)
+			v.transports(d, c)
+			v.dbBus(cn, d, c)
 		}
 	}
 	if v.reg.Site != nil {
@@ -293,6 +303,9 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				}
 			}
 		}
+		if tr, ok := st["transition"].(map[string]any); ok {
+			v.transitionStep(p, w+"/transition", tr, all)
+		}
 		if call, ok := st["call"].(string); ok && strings.Contains(call, ".") && len(conns) > 0 {
 			cn, act, _ := strings.Cut(call, ".")
 			if c := conns[cn]; c == nil {
@@ -301,7 +314,8 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.rep.extra("error", p, w+"/call", "unknown_action", fmt.Sprintf(`connector %s has no action "%s"`, cn, act))
 			}
 		}
-		for _, k := range []string{"where", "if", "for_each"} {
+		v.mappingStep(p, w, st) // contract 0081 §3
+		for _, k := range []string{"where", "if", "for_each", "from"} {
 			v.parens(p, w+"/"+k, st[k])
 		}
 		if ap, ok := st["approve"].(map[string]any); ok {
@@ -312,11 +326,52 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.parens(p, w+"/set/"+fk, set[fk])
 			}
 		}
+		if vals, ok := st["values"].(map[string]any); ok { // an emit step (contract 0092 §6)
+			for _, fk := range sortedKeys(vals) {
+				v.parens(p, w+"/values/"+fk, vals[fk])
+			}
+		}
 		for _, k := range []string{"then", "else", "do"} {
 			v.steps(p, w+"/"+k, st[k], all)
 		}
 		if do, ok := st["do"].([]any); ok {
 			v.noPause(p, w+"/do", do)
+		}
+	}
+}
+
+// transitionStep checks a flow's transition: step (contract 0107 §5): the model has a workflow and the transition is
+// an auto one, or some auto transition goes to the state.
+func (v *validator) transitionStep(p, at string, tr map[string]any, all map[string]vis) {
+	v.parens(p, at+"/name", tr["name"])
+	mn, _ := tr["model"].(string)
+	x, exists := all[mn]
+	if !exists {
+		if mn != "" {
+			v.rep.extra("error", p, at+"/model", "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, mn, suggest(mn, keys(all))))
+		}
+		return
+	}
+	w := x.m.Workflow
+	if w == nil {
+		v.rep.extra("error", p, at+"/model", "workflow_step_unknown", fmt.Sprintf(`"%s" has no workflow`, mn))
+		return
+	}
+	if name, ok := tr["transition"].(string); ok {
+		t := w.Transition(name)
+		if t == nil {
+			v.rep.extra("error", p, at+"/transition", "workflow_step_unknown", fmt.Sprintf(`"%s" is not a transition of %s`, name, mn))
+		} else if !t.Auto {
+			v.rep.extra("error", p, at+"/transition", "workflow_step_not_auto", fmt.Sprintf(`"%s" is not auto: true; a flow can only run auto transitions (contract 0107 §5)`, name))
+		}
+	}
+	if to, ok := tr["to"].(string); ok {
+		found := false
+		for _, t := range w.Transitions {
+			found = found || (t.Auto && t.To == to)
+		}
+		if !found {
+			v.rep.extra("error", p, at+"/to", "workflow_step_unknown", fmt.Sprintf(`no auto transition of %s goes to "%s"`, mn, to))
 		}
 	}
 }
@@ -421,8 +476,12 @@ func (v *validator) site(all map[string]vis) {
 	}
 	v.connectorAuth()
 	v.authUpstream()
+	v.twoFactorRoles()
 	v.notifyEmail()
+	v.oauthApps()
+	v.filesUnreadKeys()
 	v.mapsSettings()
+	v.webhooks(all)
 	apps := v.reg.App
 	var appNames []string // apps and 0.4 units: what plans and config.apps name
 	for _, a := range v.reg.Apps {
@@ -444,7 +503,9 @@ func (v *validator) site(all map[string]vis) {
 		for i, x := range asList(s.Features["plans"]) {
 			for j, a := range asList(asMap(x)["apps"]) {
 				as := pyStr(a)
-				if !isApp(as) {
+				if v.detached(as) {
+					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/apps/%d", i, j), "unknown_app", detachedNamedMsg(as))
+				} else if !isApp(as) {
 					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/apps/%d", i, j), "unknown_app", fmt.Sprintf(`"%s" is not an app in %s%s`, as, v.reg.AppsDir, suggest(as, appNames)))
 				}
 			}
@@ -457,7 +518,9 @@ func (v *validator) site(all map[string]vis) {
 		}
 		for i, x := range asList(s.Features["plans"]) {
 			for j, m := range asList(asMap(x)["modules"]) {
-				if ms := pyStr(m); !contains(modNames, ms) {
+				if ms := pyStr(m); v.detached(ms) {
+					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/modules/%d", i, j), "unknown_module", detachedNamedMsg(ms))
+				} else if !contains(modNames, ms) {
 					v.rep.extra("error", feat.Path, fmt.Sprintf("plans/%d/modules/%d", i, j), "unknown_module", fmt.Sprintf(`"%s" is not a module%s`, ms, suggest(ms, modNames)))
 				}
 			}
@@ -469,13 +532,17 @@ func (v *validator) site(all map[string]vis) {
 		}
 	}
 	installed := map[string]bool{}
-	for a := range apps {
-		installed[a] = true
+	for a, u := range apps {
+		if !u.Detached { // never installed (contract 0004 §7)
+			installed[a] = true
+		}
 	}
 	closure := func(names []string) map[string]bool {
 		out := map[string]bool{}
 		for _, n := range v.reg.Closure(names) {
-			out[n] = true
+			if !apps[n].Detached { // never installed (contract 0004 §7)
+				out[n] = true
+			}
 		}
 		return out
 	}
@@ -506,6 +573,10 @@ func (v *validator) site(all map[string]vis) {
 				}
 			}
 			for i, a := range listed {
+				if v.detached(a) {
+					v.rep.extra("error", cfg.Path, fmt.Sprintf("apps/%d", i), "unknown_app", detachedNamedMsg(a))
+					continue
+				}
 				if !isApp(a) {
 					v.rep.extra("error", cfg.Path, fmt.Sprintf("apps/%d", i), "unknown_app", fmt.Sprintf(`"%s" is not an app in %s%s`, a, v.reg.AppsDir, suggest(a, appNames)))
 					continue
@@ -567,6 +638,8 @@ func (v *validator) site(all map[string]vis) {
 			}
 			if x, ok := all[mn]; !ok {
 				v.rep.extra("error", cfg.Path, "numbering/"+mn, "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, mn, suggest(mn, keys(all))))
+			} else if !installed[x.app] && v.detached(x.app) {
+				v.rep.extra("warn", cfg.Path, "numbering/"+mn, "detached_model", detachedMsg(mn, x.app))
 			} else if !installed[x.app] && composed {
 				v.rep.extra("error", cfg.Path, "numbering/"+mn, "uses_uninstalled_model", uninstalledMsg(mn, x.app))
 			} else if !installed[x.app] {
@@ -603,6 +676,9 @@ func (v *validator) site(all map[string]vis) {
 			}
 		}
 		for _, id := range sortedKeys(asMap(c["orgs"])) {
+			if id == "all" || strings.HasPrefix(id, "_") {
+				v.rep.extra("warning", cfg.Path, "orgs/"+id, "org_id_reserved", fmt.Sprintf(`org id "%s" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)`, id))
+			}
 			if _, nested := asMap(asMap(asMap(c["orgs"])[id])["config"])["orgs"]; nested {
 				v.rep.extra("error", cfg.Path, "orgs/"+id+"/config/orgs", "nested_orgs", fmt.Sprintf(`org "%s" config cannot contain orgs`, id))
 			}
@@ -790,6 +866,8 @@ func (v *validator) layout(p string, l map[string]any, all map[string]vis, dashb
 			x, ok := all[name]
 			if !ok {
 				v.rep.extra("error", p, where, "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, name, suggest(name, keys(all))))
+			} else if !installed[x.app] && v.detached(x.app) {
+				v.rep.extra("warn", p, where, "detached_model", detachedMsg(name, x.app))
 			} else if !installed[x.app] && !strings.Contains(cond, "app_installed('"+x.app+"')") && composed {
 				v.rep.extra("error", p, where, "uses_uninstalled_model", uninstalledMsg(name, x.app))
 			} else if !installed[x.app] && !strings.Contains(cond, "app_installed('"+x.app+"')") {
@@ -966,6 +1044,7 @@ func (v *validator) overlays(all map[string]vis) {
 			}
 			seen[n] = true
 			setOnceCheck(v.rep.extra, p, i, f, boolean(own.Raw, "is_child")) // an overlay may not unlock what a module may not (audit R3-1)
+			onDeleteCheck(v.rep.extra, p, i, f, own.Raw)
 			for _, key := range []string{"to", "of"} {
 				if t, _ := f[key].(string); t != "" {
 					if _, ok := visible[t]; !ok {

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/letterhead.json
+legal_name: Kopi Senja
+address: |
+  Jl. Batununggal Indah No. 12
+  Bandung
+phone: "0812-0000-0000"
+npwp: "00.000.000.0-000.000"
+bank:
+  - {bank: Bank Contoh, account: "000 000 0000", holder: Kopi Senja}
+signatory: {name: Nama Penandatangan, title: Pemilik}

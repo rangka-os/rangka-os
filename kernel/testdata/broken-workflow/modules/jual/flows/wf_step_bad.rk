@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# transition: steps that name a manual transition, nothing, or a model without a workflow
+name: wf_step_bad
+on: wf_flow_target.transitioned
+steps:
+  - {transition: {model: wf_flow_target, name: event.name, transition: ke_b}}
+  - {transition: {model: wf_flow_target, name: event.name, transition: tidak_ada}}
+  - {transition: {model: wf_flow_target, name: event.name, to: a}}
+  - {transition: {model: wf_no_actor, name: event.name, to: c}}
+  - {transition: {model: wf_flow_target, name: event.name, to: c}}
+  - {transition: {model: wf_flow_target, name: event.name, transition: ke_c}}
+  - {transition: {model: wf_flow_target, name: "event.name)", transition: ke_c}}

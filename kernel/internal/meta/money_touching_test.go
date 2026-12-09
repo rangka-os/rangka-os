@@ -2,6 +2,7 @@ package meta
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -136,5 +137,84 @@ func TestMoneyTouchingForEach(t *testing.T) {
 		if got := moneyReg(conn, map[string]map[string]any{"f": c.f}, payModels).MoneyTouching("x_omilo"); got != c.want {
 			t.Errorf("%s: got %v want %v", name, got, c.want)
 		}
+	}
+}
+
+// Contract 0093 §4, §6: a GraphQL document reads only when every operation is clearly a query (fail closed); sftp get
+// and list read.
+func TestWriteActionsTransports(t *testing.T) {
+	for doc, want := range map[string]string{
+		"{shop {name}}":                                "query",
+		"query Q { orders { id } }":                    "query",
+		"query Q($id: ID! = \"x\") @c { a(s: $id) }":   "query",
+		"# mutation in a comment\nquery { a }":         "query",
+		`query { a(s: "mutation {") }`:                 "query",
+		"query { mutation { x } }":                     "query",
+		"query A { a } query B { b }":                  "query",
+		"fragment F on X { a } query { ...F }":         "fragment,query",
+		"mutation M($a: Int) { set(a: $a) }":           "mutation",
+		"fragment F on X { a } mutation { b }":         "fragment,mutation",
+		`query { a(s: """ mutation """) } `:            "query",
+		"subscription S { orderCreated { id } }":       "subscription",
+		"# read only\rmutation { deleteEverything }":   "mutation",
+		"# read only\r\nmutation { deleteEverything }": "mutation",
+		"# list\rsubscription S { x }":                 "subscription",
+		"":                                             "unknown",
+		"# only a comment":                             "unknown",
+		`query { a(s: """ never closed`:                "query,unknown",
+		`query { a(s: "open) }`:                        "query,unknown",
+		"query { a } }":                                "query,unknown",
+		"query { a ":                                   "query,unknown",
+		"type Query { a: Int }":                        "unknown",
+		`"""desc""" query { a }`:                       "query,unknown",
+		"(x) { a }":                                    "unknown",
+	} {
+		ops := GraphQLOperations(doc)
+		got := []string{}
+		for _, k := range []string{"fragment", "mutation", "query", "subscription", "unknown"} {
+			if ops[k] {
+				got = append(got, k)
+			}
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%q: got %v, want %s", doc, got, want)
+		}
+		if ro := GraphQLReadOnly(doc); ro != (want == "query" || want == "fragment,query") {
+			t.Errorf("%q: read only %v", doc, ro)
+		}
+	}
+	c := map[string]any{"actions": []any{
+		map[string]any{"name": "read_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "query { a }"}}},
+		map[string]any{"name": "write_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "mutation { a }"}}},
+		map[string]any{"name": "hidden_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "# list\rmutation { wipe }"}}},
+		map[string]any{"name": "odd_gql", "request": map[string]any{"method": "POST", "graphql": map[string]any{"query": "query { a"}}},
+		map[string]any{"name": "soap", "request": map[string]any{"method": "POST", "soap": map[string]any{"body": "<a/>"}}},
+		map[string]any{"name": "ls", "sftp": "list"},
+		map[string]any{"name": "fetch", "sftp": "get"},
+		map[string]any{"name": "up", "sftp": "put"},
+		map[string]any{"name": "mv", "sftp": "move"},
+		map[string]any{"name": "rm", "sftp": "delete"},
+	}}
+	if got := strings.Join(WriteActions(c), ","); got != "write_gql,hidden_gql,odd_gql,soap,up,mv,rm" {
+		t.Fatalf("WriteActions: %s", got)
+	}
+}
+
+// Contract 0081 (review I1): a map: step writes its mapping's target; an unknown mapping fails closed.
+func TestMoneyByFlowMapStep(t *testing.T) {
+	sensitive := func(m string) bool { return m == "deal" }
+	target := func(n string) string { return map[string]string{"to_deal": "deal", "to_note": "note"}[n] }
+	flow := func(steps ...any) []map[string]any { return []map[string]any{{"on": "x_c.changed", "steps": steps}} }
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "to_deal"}), sensitive, target) {
+		t.Error("map to a money model must count")
+	}
+	if MoneyByFlow("x_c", flow(map[string]any{"map": "to_note"}), sensitive, target) {
+		t.Error("map to a plain model must not count")
+	}
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "nope"}), sensitive, target) || !MoneyByFlow("x_c", flow(map[string]any{"map": "to_note"}), sensitive, nil) {
+		t.Error("an unresolved mapping must fail closed")
+	}
+	if !MoneyByFlow("x_c", flow(map[string]any{"map": "to_note", "as": "n"}, map[string]any{"find": "deal", "as": "n"}, map[string]any{"update": "n"}), sensitive, target) {
+		t.Error("as: of a map step joins the variable's models")
 	}
 }

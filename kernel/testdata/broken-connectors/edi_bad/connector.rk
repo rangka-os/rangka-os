@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# trigger_body: body: on a poll trigger, body: edi with a body-carried signature (contract 0095)
+name: edi_bad
+label: {id: EDI bad}
+summary: {id: Pemicu EDI yang salah bentuk.}
+version: 1.0.0
+hosts: [api.example.com]
+auth:
+  type: basic
+  fields:
+    - {name: hook_secret, label: {id: Hook secret}, secret: true}
+triggers:
+  # a poll reads its action's answer, not a body
+  - name: polled
+    via: poll
+    every: 5m
+    action: list_files
+    body: edi
+    emit: {ref: id}
+  # an EDI body has no JSON field to carry the signature
+  - name: signed_in_body
+    via: webhook
+    body: edi
+    verify:
+      signature: {field: signature_key, alg: sha512, key: hook_secret, concat: ['{body.order_id}', '{auth.hook_secret}']}
+    for_each: 'messages[]'
+    emit: {ref: "edi_value(edi_segments(item, 'BGM')[0], 2)"}
+  # valid: an HMAC header over the raw interchange
+  - name: order_received
+    via: webhook
+    body: edi
+    verify:
+      signature: {header: X-Signature, alg: sha256, key: hook_secret}
+    for_each: 'messages[]'
+    emit: {ref: "edi_value(edi_segments(item, 'BGM')[0], 2)"}
+actions:
+  - name: list_files
+    request: {method: GET, url: https://api.example.com/files}

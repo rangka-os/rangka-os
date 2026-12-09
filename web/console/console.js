@@ -34,6 +34,16 @@
   }
   function plural(n, w) { return num(n) + " " + w; }
   function mono(t, cls) { return h("code", { className: cx("cn-mono", cls) }, t); }
+  /* The catalogue entry's tier and active environment (contract 0079) as Descriptions rows; values are text or elements,
+   * never an element joined into a string. */
+  function tierEnvRows(ce) {
+    var tier = ce.tier === "verified" ? "Diuji tim Rangka" + (ce.verified_at ? " (" + ce.verified_at + ")" : "")
+      : ce.tier === "unofficial" ? "Tidak resmi: " + (L(ce.risk && ce.risk.reason) || "nomor atau akun bisa diblokir")
+      : "Komunitas (belum diuji langsung)";
+    var others = (ce.environments || []).map(function (e) { return e.name + (e.test ? " (uji)" : ""); }).join(", ");
+    var env = ce.environment ? h("span", null, mono(ce.environment), " dari " + others) : "—";
+    return [["Tingkat", tier], ["Lingkungan", env]];
+  }
 
   /* ================================================================ vocabulary */
   var CS_STATUS = {
@@ -210,16 +220,22 @@
     { id: "ringkasan", label: "Ringkasan", icon: "dashboard", group: "Ikhtisar" },
     { id: "system", label: "Kapabilitas sistem", icon: "settings", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "connectors", label: "Konektor", icon: "plug", group: "Lapis 3 · Integrasi" },
+    { id: "webhooks", label: "Webhook keluar", icon: "send", group: "Lapis 3 · Integrasi" },
     { id: "orgs", label: "Organisasi & member", icon: "building", group: "Lapis 4 · Organisasi" },
+    { id: "sso", label: "Masuk dengan SSO", icon: "key", group: "Lapis 4 · Organisasi" },
     { id: "apps", label: "App & model", icon: "apps", group: "Lapis 5 · Aplikasi" },
     { id: "processes", label: "Proses", icon: "time", group: "Lapis 5 · Aplikasi" },
     { id: "catalogue", label: "Katalog", icon: "store", group: "Lapis 5 · Aplikasi" },
+    { id: "packages", label: "Paket", icon: "store", group: "Lapis 5 · Aplikasi" },
     { id: "appearance", label: "Tampilan", icon: "palette", group: "Lapis 6 · Presentasi" },
     { id: "changesets", label: "Change set", icon: "amend", group: "Tata kelola" },
-    { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" }
+    { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" },
+    { id: "sampah", label: "Sampah", icon: "delete", group: "Lapis 4 · Organisasi" }
   ];
   var PINNED = ["ringkasan", "changesets", "audit"];
-  function screenOf(id) { return SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
+  /* screens reached from another one: Pemetaan data opens from Konektor (the sidebar marks Konektor) */
+  var SUB_SCREENS = { mappings: { id: "mappings", label: "Pemetaan data", icon: "switch", group: "Lapis 3 · Integrasi", parent: "connectors" } };
+  function screenOf(id) { return SUB_SCREENS[id] || SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
   function parseRoute() {
     var p = (location.hash || "#/ringkasan").replace(/^#\/?/, "").split("/").map(decodeURIComponent);
     return { screen: p[0] || "ringkasan", parts: p.slice(1) };
@@ -609,7 +625,7 @@
     return h(React.Fragment, null,
       h(R.PageHeader, { title: "Change set", breadcrumb: ["Rangka Console", "Tata kelola", "Change set"], onNavigate: function () {},
         subtitle: "Satu-satunya jalan mengubah instalasi yang berjalan: validasi, pratinjau di salinan, persetujuan, terapkan, kembalikan",
-        extra: [h(R.Button, { key: "n", variant: "primary", icon: "add", onClick: ctx.openPropose }, "Usulkan perubahan")] }),
+        extra: [h(R.Button, { key: "n", variant: "primary", icon: "add", onClick: function () { ctx.openPropose(); } }, "Usulkan perubahan")] }),
       h("div", { className: "rk-shell-content" },
         h(R.Table, { key: "cs" + rows.length + JSON.stringify(f) + ctx.csRev, card: false, filters: filters, searchPlaceholder: "Cari change set…", emptyText: "Tidak ada change set dengan filter ini",
           rows: rows, onOpen: function (r) { ctx.nav("/changesets/" + r.id); },
@@ -642,6 +658,8 @@
     if (cs.error) return h("div", { className: "rk-shell-content" }, h(ErrorBox, { error: cs.error, onRetry: cs.reload }), h(R.Button, { onClick: function () { ctx.nav("/changesets"); } }, "Kembali ke daftar"));
     if (!cs.data) return h(React.Fragment, null, h(R.PageHeader, { title: h(R.Skeleton, { lines: 1 }), breadcrumb: ["Change set", id] }), h("div", { className: "rk-shell-content" }, h(Loading, { lines: 8 })));
     var c = cs.data, st = c.status, T = API.TRANSITIONS;
+    var pkgUnits = ((c.preview && c.preview.packages && c.preview.packages.units) || []);
+    var hasInstall = pkgUnits.some(function (u) { return u.change === "install" || u.change === "reattach"; }), isPurge = pkgUnits.some(function (u) { return u.change === "purge"; });
     var roles = me.roles || [], isOwner = roles.indexOf("owner") >= 0, approvers = approversOf(ctx.meta);
     var isApprover = isOwner || roles.some(function (r) { return approvers.indexOf(r) >= 0; });
     var roleName = roles.map(function (r) { return ROLE_LABEL[r] || r; }).join(", ") || "tanpa peran";
@@ -655,6 +673,8 @@
         ctx.csChanged(); if (action === "apply" || action === "revert") ctx.reloadMeta();
       }, function (e) {
         setBusy(null);
+        if (e.code === "purge_needs_operator") { ctx.toast("warn", "Penghapusan data dijalankan operator", "Console tidak menerapkannya. Operator menjalankan rangka purge --changeset " + c.id + " di host."); cs.reload(); return; }
+        if (e.code === "revert_conflicts") { ctx.toast("bad", "Tidak bisa dikembalikan", e.message + (hasInstall ? " Memasang paket tidak dikembalikan lewat Kembalikan: lepas lewat Lepas di layar Paket." : "")); cs.reload(); return; }
         ctx.toast("bad", e.code === "owner_required" ? "Hanya pemilik yang bisa menyetujui" : e.code === "not_approver" ? "Kamu bukan penyetuju" : e.status === 409 ? "Status sudah berubah" : "Gagal " + action,
           e.message + (e.status ? " (HTTP " + e.status + ")" : ""));
         cs.reload();
@@ -699,9 +719,12 @@
         approveBlock && can("approve") ? h(R.Alert, { tone: "warn", title: "Kamu tidak bisa menyetujui change set ini" }, approveBlock, api.mode === "demo" ? " Di mode demo, ganti peran di panel samping." : "") : null,
         st === "invalid" ? h(R.Alert, { tone: "bad", title: "Validasi gagal" }, "Perbaiki galat di bawah lalu usulkan ulang, atau tolak change set ini.") : null,
         st === "applied" ? h(R.Alert, { tone: "ok", title: "Sudah diterapkan " + rel((c.history || []).slice(-1)[0].at) }, "Instalasi memakai versi baru. Kembalikan untuk memakai versi sebelumnya.") : null,
+        isPurge ? h(R.Alert, { tone: "warn", title: "Penghapusan data diterapkan operator" }, "Pemilik menyetujui di sini, tetapi Console tidak menjalankannya. Operator menjalankan ", mono("rangka purge --changeset " + c.id), " di host; cadangan diambil dulu dan tidak bisa dikembalikan setelahnya.") : null,
+        hasInstall && st === "applied" ? h(R.Alert, { tone: "info", title: "Pemasangan paket tidak dikembalikan lewat Kembalikan" }, "Untuk melepasnya, lepas lewat Lepas di layar Paket. Tabel dan datanya disimpan.") : null,
         h("div", { className: "cn-detail" },
           h("div", { className: "cn-detail-main" },
             c.reason ? h(R.Card, { title: "Alasan" }, h("p", { className: "cn-reason" }, c.reason)) : null,
+            h(PackagePlanPanel, { plan: pv && pv.packages, onOpenUbah: function (path) { ctx.openPropose(path); } }),
             h(R.Card, { title: "Perubahan (" + (c.ops || []).length + " op)" }, h("div", { className: "cn-stackv" }, opsCards)),
             h(R.Card, { title: "Validasi", extra: v ? h(R.Lozenge, { tone: v.errors.length ? "bad" : v.warnings.length ? "warn" : "ok" }, v.errors.length + " galat · " + v.warnings.length + " peringatan") : h(R.Lozenge, null, "Belum") },
               v ? h(Findings, { v: v }) : h("p", { className: "cn-empty-line" }, "Belum divalidasi. Validasi menjalankan pemeriksaan sintaksis, skema dan makna (rangka_validate) di salinan.")),
@@ -745,10 +768,10 @@
     /* company layer: a new overlay for any model that has none yet (decision 2) */
     var newOverlays = Object.keys(ctx.meta.models || {}).filter(function (m) { return !have["custom/" + m + ".rk"]; }).map(function (m) { return { path: "custom/" + m + ".rk", layer: 4, create: true, model: m }; });
     var options = existing.concat(newOverlays);
-    var ps = useState(""), path = ps[0], setPath = ps[1], ts = useState(""), text = ts[0], setText = ts[1], tt = useState(""), title = tt[0], setTitle = tt[1], rs = useState(""), reason = rs[0], setReason = rs[1];
+    var ps = useState(ctx.initialPath || ""), path = ps[0], setPath = ps[1], ts = useState(""), text = ts[0], setText = ts[1], tt = useState(""), title = tt[0], setTitle = tt[1], rs = useState(""), reason = rs[0], setReason = rs[1];
     var es = useState(null), err = es[0], setErr = es[1], bs = useState(false), busy = bs[0], setBusy = bs[1], orig = useRef("");
     var cur = options.filter(function (o) { return o.path === path; })[0] || {};
-    useEffect(function () { if (!path && options.length) setPath((options.filter(function (f) { return /^themes\//.test(f.path); })[0] || options[0]).path); }, [options.length]);
+    useEffect(function () { if (!path && options.length) setPath((ctx.initialPath && options.filter(function (f) { return f.path === ctx.initialPath; })[0]) || (options.filter(function (f) { return /^themes\//.test(f.path); })[0] || options[0]).path); }, [options.length]);
     useEffect(function () {
       if (!path) return;
       if (cur.create) { var t = "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json\nmodel: " + cur.model + "\nfields:\n  - name: x_\n    type: data\n    label: {id: }\n"; orig.current = ""; setText(t); return; }
@@ -784,10 +807,13 @@
   function unitPath(u) { return u.kind === "module" ? "modules/" + u.name + "/module.rk" : "apps/" + u.name + "/app.rk"; }
   function CatalogueScreen(ctx) {
     var cat = useLoad(function () { return api.catalogue(); }, [ctx.csRev]);
+    // "Versi baru tersedia" comes from the package status (contract 0004 §9); a 403 or an older kernel just shows none
+    var pk = useLoad(function () { return api.packages().catch(function () { return null; }); }, [ctx.csRev]);
+    var newer = {}; ((pk.data && pk.data.updates) || []).forEach(function (u) { newer[u.name] = u; });
     var ds = useState(null), open = ds[0], setOpen = ds[1];
     var d = cat.data || {}, units = (d.modules || []).concat(d.apps || []);
     var rows = units.map(function (u) {
-      return { id: u.kind + ":" + u.name, u: u, title: L(u.title) || u.name, kind: u.kind, version: u.version, category: CAT_LABEL[u.category] || u.category,
+      return { id: u.kind + ":" + u.name, u: u, title: L(u.title) || u.name, kind: u.kind, version: u.version, category: CAT_LABEL[u.category] || u.category, source: u.source || "directory",
         state: u.installed ? 0 : u.in_plan === false ? 2 : 1, by: (u.installed_by || []).join(", "), requires: (u.requires || []).length, required_by: (u.required_by || []).length };
     });
     var cur = open && units.filter(function (u) { return u.kind + ":" + u.name === open; })[0];
@@ -819,7 +845,8 @@
             { key: "kind", label: "Jenis", render: function (v) { return h(R.Lozenge, { tone: v === "module" ? "info" : "default" }, v === "module" ? "Modul" : "App"); } },
             { key: "category", label: "Kategori" },
             { key: "version", label: "Versi", render: function (v) { return mono(v || "—"); } },
-            { key: "state", label: "Status", render: function (v, r) { return catalogueStatus(r.u); } },
+            { key: "source", label: "Sumber", render: function (v) { return srcCell(v); } },
+            { key: "state", label: "Status", render: function (v, r) { return h("span", { className: "cn-chips" }, catalogueStatus(r.u), newer[r.u.name] ? h(R.Lozenge, { tone: "info", title: r.u.version + " \u2192 " + newer[r.u.name].to }, "Versi baru tersedia") : null); } },
             { key: "by", label: "Dipasang oleh", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "—"); } },
             { key: "requires", label: "Butuh", numeric: true }, { key: "required_by", label: "Dibutuhkan", numeric: true }] })
         : h(R.EmptyState, { title: "Katalog kosong" }, "Tidak ada modul atau app di folder kernel.")),
@@ -834,29 +861,230 @@
           ["Butuh", (cur.requires || []).length ? h("span", { className: "cn-chips" }, cur.requires.map(function (x) { return h("span", { key: x, className: "cn-chip" }, x); })) : "—"],
           ["Dibutuhkan oleh", (cur.required_by || []).length ? h("span", { className: "cn-chips" }, cur.required_by.map(function (x) { return h("span", { key: x, className: "cn-chip" }, x); })) : "—"]] })),
         h(R.DrawerSection, { title: "Model yang ditambah" }, miniTable(["Model", "Nama"], (cur.models || []).map(function (m) { return [L(m.label) || m.name, mono(m.name)]; }), "Tanpa model")),
-        h(R.DrawerSection, { title: "Sumber " + unitPath(cur) }, h(SourcePanel, { path: unitPath(cur), maxHeight: "360px" }))) : null);
+        (cur.source || "directory") === "directory" ? h(R.DrawerSection, { title: "Sumber " + unitPath(cur) }, h(SourcePanel, { path: unitPath(cur), maxHeight: "360px" }))
+          : h(R.DrawerSection, { title: "Paket" }, h("p", { className: "cn-note cn-note-top" }, "Dibaca dari paket (" + cur.source + "), hanya baca. Kelola di layar Paket."),
+            h(R.Button, { onClick: function () { setOpen(null); ctx.nav("/packages"); } }, "Buka Paket")))
+        : null);
+  }
+
+  /* ================================================================ Packages (contract 0004 §9) */
+  var PKG_CHANGE = { install: ["ok", "Pasang"], upgrade: ["info", "Perbarui"], uninstall: ["warn", "Lepas"], reattach: ["ok", "Pasang lagi"], purge: ["bad", "Hapus data"] };
+  var PKG_SOURCE = { bundled: "Dibawa kernel", index: "Dari indeks", local: "Lokal, tanpa tanda tangan", directory: "Folder kernel" };
+  function srcCell(v) { return v ? h("span", { title: PKG_SOURCE[v] || undefined }, mono(v)) : h("span", { className: "cn-faint" }, "—"); }
+  function newLine(u) { return u ? L(u.changelog) : ""; }
+  /** Rencana paket: preview.packages of a change set that writes rangka.lock (changeset.PackagesDiff). Nothing when there is no plan.
+   *  Every string comes from the kernel and is rendered as text. */
+  function PackageConflictGroup(p) {
+    var os = useState(false), open = os[0], setOpen = os[1];
+    return h("div", { className: "cn-pkg-group", "data-file": p.file },
+      h("div", { className: "cn-op-head" }, h(R.Lozenge, { tone: p.tone }, p.label), mono(p.file),
+        p.onOpenUbah ? h(R.Button, { size: "sm", onClick: function () { p.onOpenUbah(p.file); } }, "Buka di Ubah") : null,
+        p.file.indexOf("/") > 0 ? h(R.Button, { size: "sm", variant: "quiet", "aria-expanded": open, onClick: function () { setOpen(!open); } }, open ? "Tutup sumber" : "Lihat sumber overlay") : null),
+      h("ul", { className: "cn-findings" }, p.items.map(function (x, i) {
+        return h("li", { key: i }, h("div", null, h("b", null, x.message), h("small", null, mono(x.code), x.pos ? h("span", null, " · ", mono(x.file + ":" + x.pos)) : null, x.path && x.path !== "-" ? h("span", null, " · ", mono(x.path)) : null,
+          x.unit ? h("span", null, " · dari ", mono(x.unit + (x.change ? " " + x.change : ""))) : null)));
+      })),
+      open ? h(SourcePanel, { path: p.file, maxHeight: "280px" }) : null);
+  }
+  function groupByFile(items) {
+    var order = [], by = {};
+    (items || []).forEach(function (x) { var f = x.file || "(umum)"; if (!by[f]) { by[f] = []; order.push(f); } by[f].push(x); });
+    return order.map(function (f) { return { file: f, items: by[f] }; });
+  }
+  function dataStepText(s) {
+    if (s.rename_field) return "ganti nama field " + s.rename_field.model + "." + s.rename_field.from + " → " + s.rename_field.model + "." + s.rename_field.to;
+    if (s.copy_field) return "salin field " + s.copy_field.model + "." + s.copy_field.from + " → " + s.copy_field.model + "." + s.copy_field.to;
+    if (s.rename_model) return "ganti nama model " + s.rename_model.from + " → " + s.rename_model.to;
+    return "langkah data";
+  }
+  function PackagePlanPanel(p) {
+    var d = p.plan;
+    if (!d) return null;
+    var units = d.units || [], steps = d.steps || [], dsteps = d.data_steps || [], rows = d.rows || {}, rowKeys = Object.keys(rows).sort();
+    var purge = units.some(function (u) { return u.change === "purge"; });
+    return h(R.Card, { title: "Rencana paket", className: "cn-pkgplan", extra: d.conflicts && d.conflicts.length ? h(R.Lozenge, { tone: "bad" }, d.conflicts.length + " konflik") : h(R.Lozenge, { tone: "ok" }, "Tanpa konflik") },
+      h("div", { className: "cn-stackv" },
+        h("div", null, h("h3", { className: "cn-h3" }, "Paket"),
+          units.length ? h("ul", { className: "cn-pkg-units" }, units.map(function (u) {
+            var c = PKG_CHANGE[u.change] || ["default", u.change];
+            return h("li", { key: u.name + u.change, "data-unit": u.name },
+              h("div", { className: "cn-op-head" }, h(R.Lozenge, { tone: c[0] }, c[1]), h("b", null, u.name), u.kind ? h("span", { className: "cn-muted" }, u.kind) : null,
+                mono((u.from || "") + (u.from && u.to ? " → " : "") + (u.to || "")), u.source ? srcCell(u.source) : null, u.key ? h("span", { className: "cn-muted cn-hide-sm" }, "kunci ", mono(u.key)) : null),
+              newLine(u) ? h("p", { className: "cn-note cn-pkg-log" }, newLine(u)) : null);
+          })) : h("p", { className: "cn-empty-line" }, "Tidak ada paket yang berubah.")),
+        h("div", null, h("h3", { className: "cn-h3" }, "Langkah database (" + steps.length + ")"),
+          steps.length ? h("ul", { className: "cn-patch" }, steps.map(function (s, i) {
+            var r = RISK[s.risk] || ["default", s.risk];
+            return h("li", { key: i }, h(R.Lozenge, { tone: r[0] }, r[1].replace("Risiko ", "")), s.destructive ? h(R.Lozenge, { tone: "bad" }, "Menghapus") : null, h(CodeView, { text: s.sql, label: "SQL langkah " + (i + 1) }));
+          })) : h("p", { className: "cn-empty-line" }, "Tanpa perubahan tabel.")),
+        dsteps.length ? h("div", null, h("h3", { className: "cn-h3" }, "Langkah data (" + dsteps.length + ")"),
+          h("ul", { className: "cn-patch" }, dsteps.map(function (s) { return h("li", { key: s.id }, mono(s.id), h("span", { className: "cn-muted" }, "sejak " + s.since + ": " + dataStepText(s))); }))) : null,
+        (d.conflicts || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Konflik dengan berkas perusahaan"),
+          h("p", { className: "cn-note cn-note-top" }, "Galat yang baru muncul setelah perubahan ini. Selama ada, change set tidak bisa disetujui. Perbaiki overlay lewat change set terpisah."),
+          groupByFile(d.conflicts).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "bad", label: "Konflik", onOpenUbah: p.onOpenUbah }); })) : null,
+        (d.changed || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Field overlay yang berubah"),
+          groupByFile(d.changed).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "warn", label: "Peringatan", onOpenUbah: p.onOpenUbah }); })) : null,
+        (d.dormant || []).length ? h("div", null, h("h3", { className: "cn-h3" }, "Overlay tidak aktif"),
+          groupByFile(d.dormant).map(function (g) { return h(PackageConflictGroup, { key: g.file, file: g.file, items: g.items, tone: "default", label: "Disimpan" }); })) : null,
+        rowKeys.length ? h("div", null, h("h3", { className: "cn-h3" }, purge ? "Baris yang dihapus (semua organisasi)" : "Baris yang disimpan (semua organisasi)"),
+          miniTable(["Model", "Baris"], rowKeys.map(function (m) { return [mono(m), num(rows[m])]; }), "")) : null,
+        (d.risks || []).length ? h("ul", { className: "cn-notes" }, d.risks.map(function (r) { return h("li", { key: r }, r); })) : null,
+        d.backup ? h("p", { className: "cn-note" }, "Cadangan: ", mono(d.backup)) : null));
+  }
+
+  function PackagesScreen(ctx) {
+    var st = useLoad(function () { return api.packages(); }, [ctx.csRev]);
+    var bs = useState(null), busy = bs[0], setBusy = bs[1], ps = useState(null), purge = ps[0], setPurge = ps[1], rs = useState(null), rowsOf = rs[0], setRowsOf = rs[1];
+    var d = st.data || {}, ix = d.index || {}, ro = !!ix.request_only, roles = (ctx.me && ctx.me.roles) || [], isOwner = roles.indexOf("owner") >= 0;
+    var installed = d.installed || [], detached = d.detached || [], updates = d.updates || [];
+    var ROWHINT = "Kernel ini request-only: tidak mengambil dari jaringan dan tidak menghapus data dari Console.";
+    function updOf(n) { return updates.filter(function (u) { return u.name === n; })[0] || null; }
+    function plan(key, body) {
+      if (busy) return;
+      setBusy(key);
+      api.packagesPlan(body).then(function (c) {
+        setBusy(null); ctx.toast(c.status === "invalid" ? "warn" : "ok", c.status === "invalid" ? "Rencana punya konflik" : "Change set diusulkan", c.title);
+        ctx.csChanged(); ctx.nav("/changesets/" + c.id);
+      }, function (e) { setBusy(null); ctx.toast("bad", "Tidak bisa diusulkan", (e && e.message) || String(e)); });
+    }
+    function upgrade(u) { var body = { upgrade: [u.name] }; if (u.major) body.to = "^" + u.to.split(".").slice(0, 2).join("."); plan("up:" + u.name, body); }
+    function refresh() {
+      setBusy("refresh");
+      api.packagesRefresh().then(function () { setBusy(null); ctx.toast("ok", "Indeks dimuat ulang", "Daftar pembaruan sudah diperbarui"); st.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Indeks tidak bisa dimuat ulang", (e && e.message) || String(e)); });
+    }
+    function btn(key, label, onClick, o) {
+      o = o || {};
+      return h(R.Button, { key: key, size: "sm", variant: o.variant, loading: busy === key, disabled: !!busy || !!o.disabled, title: o.title, onClick: onClick }, label);
+    }
+    var instRows = installed.map(function (u) { return { id: u.name, u: u, name: u.name, kind: u.kind, version: u.version, source: u.source, key: u.key || "", check: u.check, by: (u.installed_by || []).join(", "), byConfig: (u.installed_by || []).indexOf("config") >= 0 }; });
+    var updRows = updates.map(function (u) { return { id: u.name, u: u, name: u.name, from: u.from, to: u.to, major: u.major }; });
+    var detRows = detached.map(function (u) { return { id: u.name, u: u, name: u.name, version: u.version, at: u.detached_at, total: Object.keys(u.rows || {}).reduce(function (a, k) { return a + u.rows[k]; }, 0) }; });
+    var allUpd = updates.filter(function (u) { return !u.major; });
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Paket", breadcrumb: ["Rangka Console", "Lapis 5", "Paket"], onNavigate: function () {},
+        subtitle: st.data ? installed.length + " paket terpasang · " + updates.length + " pembaruan · " + detached.length + " dilepas" : "Paket aplikasi dari indeks, bundel kernel dan folder lokal",
+        extra: allUpd.length > 1 ? [h(R.Button, { key: "all", variant: "primary", icon: "send", loading: busy === "up:all", disabled: !!busy, onClick: function () { plan("up:all", { upgrade: [] }); } }, "Perbarui semua")] : null }),
+      h("div", { className: "rk-shell-content" },
+        st.error ? (st.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, "Paket hanya untuk yang boleh mengusulkan perubahan.") : h(ErrorBox, { error: st.error, onRetry: st.reload }))
+        : !st.data ? h(Loading)
+        : h("div", { className: "cn-stackv" },
+          ro ? h(R.Alert, { tone: "warn", title: "Kernel request-only" }, ROWHINT + " Pasang dan perbarui hanya dari cache atau bundel. Muat ulang indeks dan Hapus data dimatikan.") : null,
+          h("div", { className: "cn-pkg-index", "data-testid": "pkg-index" },
+            h("span", null, h("b", null, "Indeks"), " ", mono(ix.url || "—"), " · serial ", mono(String(ix.serial == null ? "—" : ix.serial)), " · diperbarui ", ix.refreshed_at ? rel(ix.refreshed_at) : "belum pernah", " · ",
+              ro ? h(R.Lozenge, { tone: "warn" }, "request-only") : ix.offline ? h(R.Lozenge, { tone: "warn" }, "offline") : h(R.Lozenge, { tone: "ok" }, "online")),
+            h(R.Button, { size: "sm", icon: "refresh", loading: busy === "refresh", disabled: ro || !!busy, title: ro ? ROWHINT : undefined, onClick: refresh }, "Muat ulang indeks")),
+          h(R.Card, { title: "Terpasang", extra: h("span", { className: "rk-card-sub" }, installed.length + " paket") },
+            instRows.length ? h(R.Table, { card: false, rows: instRows,
+              columns: [{ key: "name", label: "Nama", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, r.u.kind === "app" ? "App" : "Modul")); } },
+                { key: "version", label: "Versi", render: function (v) { return mono(v); } },
+                { key: "source", label: "Sumber", render: function (v) { return srcCell(v); } },
+                { key: "key", label: "Kunci", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "tanpa tanda tangan"); } },
+                { key: "check", label: "Pemeriksaan", render: function (v) { return v === "ok" ? h(R.Lozenge, { tone: "ok" }, "OK") : h(R.Lozenge, { tone: "bad", bold: true }, v); } },
+                { key: "by", label: "Dipasang oleh", render: function (v) { return v ? mono(v) : h("span", { className: "cn-faint" }, "—"); } },
+                { key: "act", label: "Tindakan", render: function (v, r) {
+                  var u = updOf(r.name);
+                  return h("span", { className: "cn-chips" }, u ? btn("up:" + r.name, "Perbarui", function () { upgrade(u); }, { variant: "primary" }) : null,
+                    btn("rm:" + r.name, "Lepas", function () { plan("rm:" + r.name, { uninstall: [r.name] }); }, { disabled: !r.byConfig, title: !r.byConfig ? "Dipasang karena dibutuhkan " + (r.by || "paket lain") + "; lepas itu dulu" : undefined }));
+                } }] }) : h(R.EmptyState, { title: "Belum ada paket terpasang" }, "Semua unit masih dibaca dari folder kernel.")),
+          h(R.Card, { title: "Pembaruan", extra: allUpd.length ? h("span", { className: "rk-card-sub" }, updates.length + " tersedia") : null },
+            updRows.length ? h(R.Table, { card: false, rows: updRows,
+              columns: [{ key: "name", label: "Nama", render: function (v) { return h("b", null, v); } },
+                { key: "from", label: "Saat ini", render: function (v) { return mono(v); } },
+                { key: "to", label: "Baru", render: function (v, r) { return h("span", { className: "cn-chips" }, mono(v), r.major ? h(R.Lozenge, { tone: "warn", title: "Di luar rentang versi di config.rk: perlu mengubah rentang" }, "major") : null); } },
+                { key: "log", label: "Perubahan", render: function (v, r) { return h("span", { className: "cn-pkg-log" }, newLine(r.u) || "—"); } },
+                { key: "act", label: "Tindakan", render: function (v, r) { return btn("upd:" + r.name, "Perbarui", function () { upgrade(r.u); }, { variant: "primary" }); } }] })
+            : h("p", { className: "cn-empty-line" }, "Semua paket sudah memakai versi terbaru di indeks.")),
+          h(R.Card, { title: "Dilepas", extra: h("span", { className: "rk-card-sub" }, "Tabel dan datanya disimpan sampai dihapus") },
+            detRows.length ? h(R.Table, { card: false, rows: detRows,
+              columns: [{ key: "name", label: "Nama", render: function (v) { return h("b", null, v); } },
+                { key: "version", label: "Versi", render: function (v) { return mono(v); } },
+                { key: "total", label: "Baris disimpan", render: function (v, r) {
+                  return h("span", { className: "cn-chips" }, Object.keys(r.u.rows || {}).sort().map(function (m) {
+                    return isOwner ? h("button", { key: m, type: "button", className: "cn-chip cn-chip-btn", title: "Lihat baris, hanya baca", onClick: function () { setRowsOf(m); } }, m + " · " + num(r.u.rows[m]))
+                      : h("span", { key: m, className: "cn-chip" }, m + " · " + num(r.u.rows[m])); }));
+                } },
+                { key: "at", label: "Dilepas sejak", render: function (v) { return v ? dt(v) : "—"; } },
+                { key: "act", label: "Tindakan", render: function (v, r) {
+                  var why = ro ? ROWHINT : !isOwner ? "Hanya pemilik yang bisa menghapus data paket" : undefined;
+                  return h("span", { className: "cn-chips" }, btn("re:" + r.name, "Pasang lagi", function () { plan("re:" + r.name, { install: [r.name] }); }),
+                    btn("purge:" + r.name, "Hapus data", function () { setPurge(r.name); }, { variant: "danger", disabled: ro || !isOwner, title: why }));
+                } }] })
+            : h("p", { className: "cn-empty-line" }, "Tidak ada paket yang dilepas.")),
+          h("p", { className: "cn-note cn-note-top" }, "Pasang, perbarui, lepas dan hapus data selalu lewat change set: divalidasi, dipratinjau, lalu disetujui. Memasang paket tidak dikembalikan lewat Kembalikan; lepas lewat Lepas."))),
+      purge ? h(PurgeDialog, { unit: detached.filter(function (u) { return u.name === purge; })[0] || { name: purge, rows: {} }, onClose: function () { setPurge(null); },
+        onDone: function (c) { setPurge(null); ctx.toast("ok", "Penghapusan diusulkan", c.title); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } }) : null,
+      rowsOf ? h(DetachedRowsDrawer, { model: rowsOf, onError: function (e) { ctx.toast("bad", "CSV tidak bisa diunduh", (e && e.message) || String(e)); }, onClose: function () { setRowsOf(null); } }) : null);
+  }
+  function PurgeDialog(p) {
+    var ts = useState(""), typed = ts[0], setTyped = ts[1], bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
+    var u = p.unit, models = Object.keys(u.rows || {}).sort(), ok = typed === u.name;
+    function go() {
+      if (!ok || busy) return;
+      setBusy(true); setErr(null);
+      api.packagesPurge(u.name, typed).then(function (c) { setBusy(false); p.onDone(c); }, function (e) { setBusy(false); setErr((e && e.message) || String(e)); });
+    }
+    return h(R.Dialog, { title: "Hapus data " + u.name, onClose: p.onClose,
+      footer: [h(R.Button, { key: "c", variant: "quiet", onClick: p.onClose }, "Batal"), h(R.Button, { key: "o", variant: "danger", loading: busy, disabled: !ok, onClick: go }, "Usulkan penghapusan")] },
+      h("div", { className: "cn-stackv" },
+        err ? h(R.Alert, { tone: "bad", title: "Tidak bisa diusulkan" }, err) : null,
+        h("p", null, "Tabel ", models.length ? mono(models.join(", ")) : "paket ini", " dan semua barisnya dihapus permanen dari semua organisasi. Tidak bisa dikembalikan."),
+        h("p", null, h("b", null, "Cadangan diambil dulu."), " Seluruh instalasi dicadangkan dan dibaca ulang sebelum apa pun dihapus; kalau cadangan gagal, tidak ada yang dihapus."),
+        h("p", null, "Console hanya mengusulkan, lalu pemilik menyetujui. Operator yang menerapkannya di host dengan ", mono("rangka purge --changeset <id>"), "."),
+        h(R.Field, { label: "Ketik nama paket untuk mengonfirmasi", hint: u.name, value: typed, autoFocus: true, onChange: function (e) { setTyped(e.target.value); } })));
+  }
+  function DetachedRowsDrawer(p) {
+    var f = useLoad(function () { return api.packagesDetached(p.model, { limit: 50, offset: 0 }); }, [p.model]);
+    var rows = (f.data && f.data.data) || [], cols = [];
+    rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0 && cols.length < 6 && (r[k] == null || typeof r[k] !== "object")) cols.push(k); }); });
+    var cs = useState(false), saving = cs[0], setSaving = cs[1];
+    function csv() { setSaving(true); api.packagesDetachedCsv(p.model).then(function () { setSaving(false); }, function (e) { setSaving(false); p.onError && p.onError(e); }); }
+    return h(R.Drawer, { title: p.model, subtitle: "Baris yang disimpan · hanya baca", icon: "store", wide: true, onClose: p.onClose,
+      headerActions: api.mode === "demo" ? null : h(R.Button, { size: "sm", loading: saving, onClick: csv }, "Unduh CSV") },
+      f.error ? h(ErrorBox, { error: f.error, onRetry: f.reload }) : !f.data ? h(Loading)
+      : h(R.DrawerSection, { title: num(f.data.total) + " baris" + (f.data.total > rows.length ? " (" + rows.length + " pertama)" : "") },
+        miniTable(cols, rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? "—" : String(r[c]); }); }), "Tidak ada baris di organisasi ini.")));
   }
 
   /* ================================================================ Connectors */
   function ConnectorsScreen(ctx) {
     var meta = ctx.meta, s = ctx.status, conns = meta.connectors || {};
     var ds = useState(null), open = ds[0], setOpen = ds[1];
+    var kr = useState(0), keysRev = kr[0], setKeysRev = kr[1];
+    // back from the vendor's consent screen (contract 0090 §4): ?oauth=connected|error&code=…&connector=… opens the
+    // connector and says what happened; the query leaves the address bar so a reload does not repeat it
+    useEffect(function () {
+      var q = new URLSearchParams(window.location.search), result = q.get("oauth"), name = q.get("connector");
+      if (!result) return;
+      if (name && /^[a-z][a-z0-9_]*$/.test(name)) setOpen(name);
+      if (result === "connected") ctx.toast("ok", "Akun tersambung", name || "");
+      else ctx.toast("bad", "Belum tersambung", CONSENT_ERROR[q.get("code")] || CONSENT_ERROR.default);
+      ["oauth", "code", "connector"].forEach(function (k) { q.delete(k); });
+      var rest = q.toString();
+      try { window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : "") + window.location.hash); } catch (e) { /* a sandboxed frame */ }
+    }, []);
     var full = useLoad(function () { return open ? api.file("connectors/" + open + ".rk") : Promise.resolve(null); }, [open]);
     var events = useLoad(function () { return open ? api.audit({ kind: "connector", limit: 100 }) : Promise.resolve([]); }, [open, ctx.csRev]);
+    var maps = useLoad(function () { return open ? api.mappings({ connector: open }).catch(function () { return null; }) : Promise.resolve([]); }, [open, ctx.csRev]);
     // the catalogue (contract 0036) adds the connectors on disk that are not installed; a 403 leaves the installed ones
     var cat = useLoad(function () { return api.catalogue().catch(function () { return null; }); }, [ctx.csRev]);
     var catConns = ((cat.data || {}).connectors || []);
     function catOf(n) { return catConns.filter(function (x) { return x.name === n; })[0] || null; }
     function healthOf(n) { var st = (s.connectors || []).filter(function (x) { return x.name === n; })[0]; return st || null; }
+    // health per connector (contract 0080): owner and connector_auth roles; a 403 or an older kernel keeps the status counts
+    // only a 403 (not the owner) or a 404 (an older kernel) falls back quietly; any other failure is said under the table
+    var hl = useLoad(function () { return api.connectorsHealth().catch(function (e) { if (e && (e.status === 403 || e.status === 404)) return null; throw e; }); }, [ctx.csRev]);
+    var hsBy = {};
+    (((hl.data || {}).connectors) || []).forEach(function (x) { hsBy[x.connector] = x; });
     var rows = Object.keys(conns).map(function (n) {
       var c = conns[n], st = healthOf(n) || {};
-      return { id: n, name: c.name || n, vendor: c.vendor, version: c.version, lbl: L(c.label) || n, triggers: (c.triggers || []).length, actions: (c.actions || []).length, st: st,
-        installed: true, health: !st.name ? -1 : st.ok === false ? 0 : st.errors_24h ? 1 : 2 };
+      return { id: n, name: c.name || n, vendor: c.vendor, version: c.version, lbl: L(c.label) || n, triggers: (c.triggers || []).length, actions: (c.actions || []).length, st: st, hs: hsBy[n] || null,
+        installed: true, health: hsBy[n] ? HEALTH_ORDER.indexOf(hsBy[n].state) : !st.name ? 6 : st.ok === false ? 0 : st.errors_24h ? 2 : 5 };
     }).concat(catConns.filter(function (x) { return !conns[x.name]; }).map(function (x) {
-      return { id: x.name, name: x.name, vendor: x.vendor, version: x.version, lbl: L(x.label) || x.name, triggers: null, actions: null, st: {}, installed: false, health: -2 };
+      return { id: x.name, name: x.name, vendor: x.vendor, version: x.version, lbl: L(x.label) || x.name, triggers: null, actions: null, st: {}, installed: false, health: 7 };
     }));
     var available = rows.filter(function (r) { return !r.installed; }).length;
-    function health(r) { return r && r.health === -2 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === -1 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 1 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
+    function health(r) { return r && r.hs ? h(HealthWord, { h: r.hs }) : r && r.health === 7 ? h(R.Lozenge, null, "Belum dipasang") : !r || r.health === 6 ? h(R.Lozenge, null, "Tak dilaporkan") : r.health === 0 ? h(R.Lozenge, { tone: "bad", bold: true }, "Gangguan") : r.health === 2 ? h(R.Lozenge, { tone: "warn" }, r.st.errors_24h + " galat 24 jam") : h(R.Lozenge, { tone: "ok" }, "Sehat"); }
     var ce = open && catOf(open);
     var c = open && (conns[open] || (ce ? { label: ce.label, version: ce.version, vendor: ce.vendor, triggers: [], actions: [] } : null)), cst = (open && healthOf(open)) || {}, def = (full.data && full.data.parsed) || {};
     var usedBy = open ? Object.keys(meta.flows || {}).filter(function (f) { var fl = meta.flows[f]; return String(fl.on || "").indexOf(open + ".") === 0 || JSON.stringify(fl.steps || []).indexOf('"' + open + ".") >= 0; }) : [];
@@ -864,8 +1092,9 @@
     var evs = (events.data || []).filter(function (a) { return a.target === "connector/" + open || a.actor === open; }).slice(0, 8);
     var KIND = { "connector.event": ["info", "Peristiwa"], "connector.call": ["ok", "Panggilan"], "connector.error": ["bad", "Galat"] };
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Konektor", breadcrumb: ["Rangka Console", "Lapis 3", "Konektor"], onNavigate: function () {}, subtitle: "Terpasang: dipicu atau dipanggil flow, dipakai notify di system.rk, atau disebut config.rk connectors" + (available ? " · " + available + " lagi belum dipasang" : "") }),
+      h(R.PageHeader, { title: "Konektor", breadcrumb: ["Rangka Console", "Lapis 3", "Konektor"], onNavigate: function () {}, extra: h(R.Button, { icon: "switch", onClick: function () { ctx.nav("/mappings"); } }, "Pemetaan data"), subtitle: "Terpasang: dipicu atau dipanggil flow, dipakai notify di system.rk, atau disebut config.rk connectors" + (available ? " · " + available + " lagi belum dipasang" : "") }),
       h("div", { className: "rk-shell-content" },
+        hl.error ? h("p", { className: "cn-note cn-note-top", role: "status" }, "Kesehatan penghubung tidak bisa dimuat (" + ((hl.error && hl.error.message) || "galat") + "). Kolom Kesehatan memakai hitungan /system/status.") : null,
         rows.length ? h(R.Table, { card: false, searchPlaceholder: "Cari konektor…", rows: rows, onOpen: function (r) { setOpen(r.id); },
           columns: [{ key: "lbl", label: "Konektor", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.id), r.vendor ? " · " + r.vendor : "")); } },
             { key: "version", label: "Versi", render: function (v) { return mono(v || "—"); } },
@@ -879,21 +1108,157 @@
           headerActions: health(rows.filter(function (r) { return r.id === open; })[0]) },
         ce ? h(R.DrawerSection, { title: "Katalog" }, h(R.Descriptions, { column: 2, items: [
           ["Status", ce.provided_by === "host" && ce.state === "needs_auth" ? "Menunggu Rangka Cloud" : { available: "Belum dipasang", needs_auth: "Perlu kunci", untested: "Belum diuji", ready: "Siap", error: "Gangguan", host_unavailable: "Tidak tersedia di kernel ini" }[ce.state] || ce.state],
-          ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"],
+          ["Disediakan", ce.provided_by === "host" ? "◆ Rangka Cloud (provided_by: host)" : "Pemilik usaha"]].concat(tierEnvRows(ce), [
           ["Ringkasan", L(ce.summary) || "Belum ada ringkasan"], ["Uang", ce.money ? "Menyentuh uang" : "Tidak"],
-          ["Host", (ce.hosts || []).length ? mono(ce.hosts.join(", ")) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
-          ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]] }),
+          ["Host", (ce.hosts || []).length ? h(React.Fragment, null, mono(ce.hosts.join(", ")), ce.host_risk === "any_domain" ? h("small", null, " · kunci dikirim ke domain yang diketik pemilik (hanya https, hanya alamat publik)") : null) : "—"], ["Port", (ce.provides || []).length ? mono(ce.provides.join(", ")) : "—"],
+          ["Dipilih untuk port", (ce.ports_selected || []).length ? mono(ce.ports_selected.join(", ")) : "—"]]) }),
           miniTable(["Kunci", "Rahasia", "Terisi"], (ce.auth || []).map(function (f) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(f.label) || f.name), h("small", null, mono(f.name))), f.secret ? "Ya" : "Tidak", f.set ? "Terisi" : "Belum"]; }), "Tanpa kunci"),
           h("p", { className: "cn-note" }, ce.provided_by === "host" ? "Kunci konektor ini diisi Rangka Cloud dengan token secrets:host. Memasangnya lewat layanan ◆ di Rangka Cloud." : "Isi kunci di bagian Kunci di bawah. Memasang konektor lewat change set.")) : null,
-        h(R.DrawerSection, { title: "Kesehatan 24 jam" }, h(R.Descriptions, { column: 2, items: [["Status", cst.ok === false ? "Gangguan" : cst.name ? "Sehat" : "Tidak dilaporkan"], ["Peristiwa", num(cst.events_24h)], ["Panggilan", num(cst.calls_24h)],
-          ["Galat", num(cst.errors_24h)], ["Peristiwa terakhir", cst.last_event_at ? dt(cst.last_event_at) : "Belum ada"], ["Batas", (def.limits || {}).rate || "—"]] })),
+        h(HealthPanel, { key: "health-" + open, name: open, csRev: ctx.csRev, fallback: h(R.Descriptions, { column: 2, items: [["Status", cst.ok === false ? "Gangguan" : cst.name ? "Sehat" : "Tidak dilaporkan"], ["Peristiwa 24 jam", num(cst.events_24h)], ["Panggilan 24 jam", num(cst.calls_24h)],
+          ["Galat 24 jam", num(cst.errors_24h)], ["Peristiwa terakhir", cst.last_event_at ? dt(cst.last_event_at) : "Belum ada"], ["Batas", (def.limits || {}).rate || "—"]] }) }),
         h(R.DrawerSection, { title: "Dipakai oleh" }, usedBy.length || (notifyUse && notifyUse.length) ? h("div", { className: "cn-chips" }, usedBy.map(function (f) { return h("a", { key: f, className: "cn-chip cn-link", href: "#/apps/flow/" + f }, "Flow " + f); }),
           (notifyUse || []).map(function (k) { return h("a", { key: k, className: "cn-chip cn-link", href: "#/system/notify" }, "Notifikasi " + k + " (system.rk)"); })) : h("p", { className: "cn-muted" }, "Tidak dipakai.")),
-        h(KeysPanel, { key: open, name: open, ctx: ctx, onChanged: cat.reload }),
+        maps.data ? h(R.DrawerSection, { title: "Pemetaan data" }, maps.data.length ? h("ul", { className: "cn-map-links" }, maps.data.map(function (m) {
+          var tm = (meta.models || {})[m.target] || {};
+          return h("li", { key: m.name }, h("a", { className: "cn-link", href: "#/mappings/" + m.name }, L(m.label) || m.name), h("small", null, mono((m.source.trigger || m.source.action)), " → " + (L(tm.label) || m.target)));
+        })) : h("p", { className: "cn-muted" }, "Belum ada pemetaan dari konektor ini.")) : null,
+        ce && ce.consent && ce.provided_by !== "host" ? h(ConsentPanel, { key: "oauth-" + open + "-" + keysRev, name: open, vendor: c.vendor || L(c.label) || open, ctx: ctx, onChanged: function () { cat.reload(); setKeysRev(keysRev + 1); } }) : null,
+        h(KeysPanel, { key: open + "-" + keysRev, name: open, ctx: ctx, onChanged: function () { cat.reload(); setKeysRev(keysRev + 1); } }),
         h(R.DrawerSection, { title: "Pemicu" }, miniTable(["Nama", "Lewat", "Data"], (def.triggers || (c.triggers || []).map(function (n) { return { name: n }; })).map(function (t) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(t.label) || t.name), h("small", null, mono(open + "." + t.name))), t.via || "—", h("span", { className: "cn-chips" }, Object.keys(t.emit || {}).map(function (k) { return h("span", { key: k, className: "cn-chip" }, k); }))]; }), "Tanpa pemicu")),
         h(R.DrawerSection, { title: "Aksi" }, miniTable(["Nama", "Permintaan", "Coba ulang"], (def.actions || (c.actions || []).map(function (n) { return { name: n }; })).map(function (a) { return [h("span", { className: "cn-cell-title" }, h("b", null, L(a.label) || a.name), h("small", null, mono(a.name))), a.request ? mono(((a.request || {}).method || "") + " " + String((a.request || {}).url || "").replace(/^https?:\/\//, "")) : "—", a.retry ? a.retry.max + "× " + (a.retry.backoff || "") : "—"]; }), "Tanpa aksi")),
         h(R.DrawerSection, { title: "Peristiwa terakhir" }, events.loading && !events.data ? h(Loading) : miniTable(["Waktu", "Jenis", "Ringkasan"], evs.map(function (e) { var k = KIND[e.kind] || ["default", e.kind]; return [h("span", { className: "cn-nowrap", title: dt(e.at) }, rel(e.at)), h(R.Lozenge, { tone: k[0] }, k[1]), e.summary]; }), "Belum ada peristiwa")),
         h(R.DrawerSection, { title: "Sumber" }, h(SourcePanel, { path: "connectors/" + open + ".rk", maxHeight: "360px" }))) : null);
+  }
+  /* Kesehatan penghubung (contract 0080): a word and a tone per state, never colour alone; the reason in a sentence. */
+  var HEALTH_ORDER = ["failing", "needs_auth", "degraded", "not_configured", "disabled", "healthy"];
+  var HEALTH_WORD = { healthy: ["ok", "Sehat"], degraded: ["warn", "Terganggu"], failing: ["bad", "Gagal"], needs_auth: ["bad", "Perlu disambung ulang"],
+    not_configured: ["warn", "Belum diatur"], disabled: ["default", "Nonaktif"] };
+  var HEALTH_REASON = {
+    ok: "Panggilan terakhir berhasil dan tidak ada galat dalam 24 jam.",
+    idle: "Belum ada panggilan atau peristiwa dalam 7 hari.",
+    errors: "Ada panggilan yang gagal dalam 24 jam terakhir.",
+    rate_limited: "Penyedia menolak sebagian panggilan karena terlalu sering (HTTP 429). Panggilan itu dicoba ulang.",
+    vendor_refused: "Penyedia menolak kunci yang tersimpan (HTTP 401, atau login surel ditolak). Periksa kuncinya di akun penyedia, lalu isi ulang di bagian Kunci.",
+    vendor_forbidden: "Penyedia menerima kuncinya tetapi menolak sebagian permintaan (HTTP 403). Periksa izin atau cakupan (scope) kunci itu di akun penyedia.",
+    oauth2_refresh_failed: "Izin masuk ke penyedia sudah habis dan tidak bisa diperbarui. Sambungkan ulang akunnya.",
+    keys_missing: "Ada kunci wajib yang belum diisi, jadi belum ada yang dikirim.",
+    not_installed: "Konektor ini belum dipasang.",
+    host_unavailable: "Disediakan Rangka Cloud dan tidak dilayani kernel ini.",
+    untested: "Isi file konektor berubah dan belum diuji, jadi tidak ada yang dikirim.",
+    sandbox: "Ruang coba tidak mengirim apa pun ke penyedia."
+  };
+  var PER_WORD = { second: "detik", minute: "menit", hour: "jam", day: "hari" };
+  var JOB_WORD = { completed: "berhasil", discarded: "gagal", running: "berjalan", available: "menunggu", retryable: "dicoba ulang", cancelled: "dibatalkan" };
+  function every(s) { return s < 60 ? s + " detik" : s < 3600 ? Math.round(s / 60) + " menit" : Math.round(s / 3600) + " jam"; }
+  function healthReason(x) {
+    if (x.state === "failing") return "Sebagian besar panggilan dalam 24 jam terakhir gagal, termasuk yang terakhir.";
+    return HEALTH_REASON[x.reason] || x.reason || "";
+  }
+  function HealthWord(p) { var w = HEALTH_WORD[p.h.state] || ["default", p.h.state]; return h(R.Lozenge, { tone: w[0], bold: p.h.state === "failing" || p.h.state === "needs_auth" }, w[1]); }
+  function ms(v) { return v == null ? "—" : Math.round(v).toLocaleString("id-ID") + " ms"; }
+  function pct(v) { return v == null ? "—" : (Math.round(v * 1000) / 10).toLocaleString("id-ID") + "%"; }
+  function when(iso) { return iso ? h("span", { className: "cn-nowrap", title: dt(iso) }, rel(iso)) : "Belum ada"; }
+  function HealthPanel(p) {
+    var hd = useLoad(function () { return api.connectorHealth(p.name); }, [p.name, p.csRev]);
+    var x = hd.data, body;
+    if (hd.error && (hd.error.status === 403 || hd.error.status === 404)) body = h(React.Fragment, null, p.fallback,
+      hd.error.status === 403 ? h("p", { className: "cn-note" }, "Rincian kesehatan hanya bisa dilihat oleh pemilik usaha atau peran yang diberi izin connector_auth.") : null);
+    else if (hd.error) body = h(ErrorBox, { error: hd.error, onRetry: hd.reload });
+    else if (!x) body = h(Loading, { lines: 3 });
+    else {
+      var w1 = x.window_24h || {}, w7 = x.window_7d || {}, le = x.last_error, q = x.quota, wh = x.webhooks;
+      var quota = !q ? "Tidak dicantumkan" : q.limit ? h("span", null, num(q.limit.count) + " per " + (PER_WORD[q.limit.per] || q.limit.per) + " · puncak 24 jam " + num(q.used_peak_24h) + " per " + (PER_WORD[q.limit.per] || q.limit.per) + " ",
+        q.near ? h(R.Lozenge, { tone: "warn" }, "Mendekati batas") : null) : q.rate || "Tidak dicantumkan";
+      body = h("div", { className: "cn-health-body" },
+        h("p", { className: "cn-health-line" }, h(HealthWord, { h: x }), " ", healthReason(x)),
+        h(R.Descriptions, { column: 2, items: [
+          ["Berhasil terakhir", when(x.last_success_at)],
+          ["Galat terakhir", le ? h("span", null, when(le.at), " · ", mono(le.code || "galat"), le.status ? " · HTTP " + le.status : "") : "Belum ada"],
+          ["Antrean", num((x.queue || {}).pending) + " menunggu · " + num((x.queue || {}).failed_7d) + " gagal (7 hari)"],
+          ["Batas penyedia", quota]].concat(q && q.limit && q.rate ? [["Tertulis di konektor", q.rate]] : [])
+          .concat(wh ? [["Webhook 24 jam", num(wh.received_24h) + " diterima · " + num(wh.refused_24h) + " ditolak (tanda tangan atau token salah)"]] : []) }),
+        miniTable(["Rentang", "Panggilan", "Galat", "Tingkat galat", "Ditolak 429", "p50", "p95"], [w1, w7].map(function (w, i) {
+          return [i ? "7 hari" : "24 jam", num(w.calls), num(w.errors), pct(w.error_rate), num(w.rate_limited), ms(w.p50_ms), ms(w.p95_ms)]; }), ""),
+        (x.polls || []).length ? miniTable(["Pemicu poll", "Tiap", "Terakhir jalan", "Berikutnya", "Kursor bergerak"], x.polls.map(function (pl) {
+          return [mono(pl.trigger), every(pl.every_s), pl.last_run_at ? h("span", null, when(pl.last_run_at), pl.last_state ? " · " + (JOB_WORD[pl.last_state] || pl.last_state) : "") : "Belum pernah",
+            when(pl.next_run_at), when(pl.cursor_at)]; }), "") : null,
+        x.recent_errors ? h("div", { className: "cn-health-errs" }, h("h4", null, "Galat terbaru (7 hari)"),
+          miniTable(["Waktu", "Kode", "Aksi/pemicu", "Pesan"], x.recent_errors.map(function (e) {
+            return [when(e.at), mono(e.code || "—"), e.action || e.trigger || "—", h("span", { className: "cn-health-msg" }, e.message)]; }), "Tidak ada galat dalam 7 hari.")) : null);
+    }
+    return h(R.DrawerSection, { title: "Kesehatan" }, body,
+      h("p", { className: "cn-note" }, "Dihitung dari jejak audit: panggilan, galat, peristiwa, dan antrean. Pesan galat sudah disamarkan, kunci tidak pernah ditampilkan."));
+  }
+  /* Sambungkan: OAuth consent (contract 0090). The kernel sends the browser to the vendor's consent screen and back;
+     the Console never sees a token, a code or a client secret. */
+  var CONSENT_ERROR = {
+    invalid_state: "Sesi persetujuan sudah habis atau dimulai orang lain. Tekan Sambungkan lagi.",
+    signed_out: "Kamu keluar sebelum persetujuan selesai. Masuk lagi, lalu tekan Sambungkan.",
+    consent_denied: "Persetujuan dibatalkan di halaman penyedia.",
+    provider_error: "Penyedia menolak persetujuan. Coba lagi.",
+    exchange_failed: "Penyedia menolak kode persetujuan. Tekan Sambungkan lagi.",
+    oauth_unavailable: "Penyedia sedang tidak bisa dihubungi. Coba lagi sebentar.",
+    issuer_mismatch: "Jawaban datang dari penyedia lain, jadi persetujuan dihentikan demi keamanan.",
+    app_changed: "Aplikasi OAuth berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
+    account_changed: "Kunci akun konektor berubah saat persetujuan berjalan. Tekan Sambungkan lagi.",
+    secret_host_refused: "Alamat token penyedia tidak terdaftar di konektor ini.",
+    forbidden: "Kamu tidak lagi punya izin mengatur kunci konektor ini. Minta pemilik usaha menyambungkannya.",
+    rate_limited: "Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi.",
+    "default": "Persetujuan belum berhasil. Coba lagi."
+  };
+  var CONSENT_SOURCE = { owner: "aplikasi OAuth milikmu (Client ID di bagian Kunci)", site: "aplikasi OAuth situs ini", host: "aplikasi OAuth Rangka Cloud" };
+  function ConsentPanel(p) {
+    var ctx = p.ctx;
+    var st = useLoad(function () { return api.connectorOAuth(p.name); }, [p.name]);
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var cs = useState(false), confirming = cs[0], setConfirming = cs[1];
+    var d = st.data || {};
+    if (st.error && st.error.status === 403) return null; // Kunci below says who may connect
+    function failed(e) { setBusy(false); ctx.toast("bad", "Belum tersambung", (e && e.message) || CONSENT_ERROR.default); }
+    function connect() {
+      setBusy(true);
+      api.startConnectorOAuth(p.name, "/console/#/connectors").then(function (r) {
+        if (r && r.authorize_url) { // to the vendor over https only; the callback brings us back
+          if (!/^https:\/\//.test(r.authorize_url)) { failed({ message: CONSENT_ERROR.default }); return; }
+          window.location.assign(r.authorize_url); return;
+        }
+        setBusy(false); st.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", "Akun tersambung", p.name);
+      }, failed);
+    }
+    function disconnect() {
+      setConfirming(false); setBusy(true);
+      api.disconnectConnectorOAuth(p.name).then(function (r) {
+        setBusy(false); st.reload(); if (p.onChanged) p.onChanged();
+        ctx.toast("ok", "Sambungan diputus", r && r.revoked ? "Izin juga dicabut di " + p.vendor + "." : "Token dihapus dari Rangka.");
+      }, failed);
+    }
+    var body;
+    if (st.error) body = h(ErrorBox, { error: st.error, onRetry: st.reload });
+    else if (st.loading && !st.data) body = h(Loading);
+    else if (!d.supported) return null;
+    else if (!d.driver_writable) body = h(R.Alert, { tone: "info", title: "Belum bisa disambungkan di situs ini" }, "Token persetujuan disimpan terenkripsi di basis data. Situs ini memakai kunci dari system.rk (driver env, file atau vault), jadi isi token di sana.");
+    else if (d.connected) body = h(React.Fragment, null,
+      h("div", { className: "cn-consent", role: "status" },
+        h(R.Lozenge, { tone: "ok", bold: true }, "Tersambung"),
+        h("span", null, d.account ? h(React.Fragment, null, "sebagai ", h("b", null, d.account)) : "Akun " + p.vendor),
+        d.connected_at ? h("span", { className: "cn-muted cn-nowrap", title: dt(d.connected_at) }, rel(d.connected_at) + (d.connected_by ? " · " + d.connected_by : "")) : null),
+      d.via ? h("p", { className: "cn-note" }, "Lewat " + (CONSENT_SOURCE[d.via.source] || d.via.source) + ".") : null,
+      confirming
+        ? h("div", { className: "cn-consent-confirm", role: "group", "aria-label": "Konfirmasi putuskan" },
+            h("p", null, d.revocable ? "Putuskan sambungan? Izin di " + p.vendor + " ikut dicabut, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi." : "Putuskan sambungan? Token dihapus dari Rangka, dan flow yang memakai konektor ini berhenti sampai kamu menyambungkannya lagi."),
+            h("div", { className: "cn-chips" },
+              h(R.Button, { size: "sm", variant: "danger", onClick: disconnect, disabled: busy, autoFocus: true }, "Ya, putuskan"),
+              h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setConfirming(false); } }, "Batal")))
+        : h("div", { className: "cn-chips" },
+            h(R.Button, { size: "sm", onClick: connect, disabled: busy }, "Sambungkan ulang"),
+            h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setConfirming(true); }, disabled: busy }, "Putuskan")));
+    else if (!d.app) body = h(R.Alert, { tone: "warn", title: "Belum ada aplikasi OAuth" },
+      "Daftarkan aplikasi di " + p.vendor + " dengan alamat kembali ", h("code", { className: "cn-mono" }, d.redirect_uri), ", lalu isi Client ID dan Client secret-nya di bagian Kunci. Setelah itu tombol Sambungkan muncul di sini.");
+    else body = h(React.Fragment, null,
+      h("p", null, "Kamu akan dibawa ke halaman " + p.vendor + " untuk memberi izin, lalu kembali ke sini. Rangka tidak pernah melihat kata sandimu."),
+      h("div", { className: "cn-chips" }, h(R.Button, { variant: "primary", onClick: connect, disabled: busy }, busy ? "Membuka " + p.vendor + "…" : "Sambungkan")),
+      h("p", { className: "cn-note" }, "Memakai " + (CONSENT_SOURCE[d.app.source] || d.app.source) + "."));
+    return h(R.DrawerSection, { title: "Sambungkan akun" }, body);
   }
   /* Kunci: connector secrets, write-only (contract 0017 §3). The Console sends a value once and never gets it back;
      it shows only whether a field is set, its last 4 characters for long values, and who set it. */
@@ -907,14 +1272,16 @@
     function done(msg, field) { setBusy(false); setEditing(null); setValue(""); auth.reload(); if (p.onChanged) p.onChanged(); ctx.toast("ok", msg, field); }
     function failed(e) {
       setBusy(false);
-      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
+      if (e && (e.code === "account_host_changed" || e.code === "account_expected")) auth.reload(); // show the account the key would go to now
+      ctx.toast("bad", e.code === "secrets_read_only_driver" ? "Kunci diatur di system.rk" : e.code === "secrets_key_missing" ? "Kernel belum punya kunci enkripsi" : e.code === "account_host_invalid" ? "Alamat akun tidak sah" : e.code === "account_host_first" ? "Isi alamat akun dulu" : e.code === "account_host_changed" ? "Alamat akun berubah: periksa lalu isi lagi" : e.code === "account_expected" ? "Muat ulang lalu simpan lagi" : e.status === 403 ? "Tidak ada akses" : "Kunci tidak tersimpan", (e && e.message) || String(e));
     }
     function save(f) {
       if (!value) return;
       setBusy(true);
       var v = value;
       setValue(""); // the value leaves the page state as soon as it is sent
-      api.setConnectorAuth(p.name, f.field, v).then(function () { done("Kunci tersimpan", f.field); }, failed);
+      // a secret names the account shown in this form (contract 0082 §5): a host changed meanwhile refuses the key
+      api.setConnectorAuth(p.name, f.field, v, f.secret ? d.account : undefined).then(function () { done("Kunci tersimpan", f.field); }, failed);
     }
     function clear(f) { setBusy(true); api.clearConnectorAuth(p.name, f.field).then(function () { done("Kunci dihapus", f.field); }, failed); }
     var body;
@@ -941,6 +1308,435 @@
       }), "Konektor ini tidak butuh kunci"));
     return h(R.DrawerSection, { title: "Kunci" }, body,
       h("p", { className: "cn-note" }, "Nilai kunci dikirim sekali ke kernel dan tidak pernah dikirim balik ke Console, ke Zafdoz, atau ke change set."));
+  }
+  /* ================================================================ Pemetaan data (contract 0081) */
+  /* Which vendor field goes into which Rangka field. Read from GET /api/v1/mappings; a change is a change set that
+     writes the whole file to mappings/<name>.rk in the site (it replaces a module's mapping of the same name). */
+  var MAP_FORBIDDEN = "Pemetaan data hanya bisa dilihat dan diubah oleh yang boleh mengusulkan perubahan.";
+  function mapSourceRef(expr) { var m = /^\s*source\.([A-Za-z_]\w*)\s*$/.exec(typeof expr === "string" ? expr : ""); return m ? m[1] : null; }
+  function mapLiteral(expr) { var m = /^\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*$/.exec(typeof expr === "string" ? expr : ""); return m ? (m[1] != null ? m[1] : m[2]) : null; }
+  function mapSourceText(m) { var s = m.source || {}; return s.connector + "." + (s.trigger || s.action); }
+  function mapFieldOf(d, name) { return ((d && d.target_fields) || []).filter(function (f) { return f.name === name; })[0] || null; }
+  function mapOptionLabel(f, v) { var o = ((f && f.options) || []).filter(function (x) { return x.value === v; })[0]; return o ? L(o.label) || v : v; }
+  function mapFieldLabel(d, name) { var f = mapFieldOf(d, name); return f ? L(f.label) || name : name; }
+  /** How a pair reads in words: a vendor field, a fixed value or an expression. */
+  function mapFrom(d, f, v) {
+    if (v && typeof v === "object") return h("span", { className: "cn-chips" }, h("span", { className: "cn-muted" }, "Peta nilai dari"), mapFrom(d, f, v.from));
+    if (typeof v !== "string") return h("span", null, "Nilai tetap ", mono(String(v)));
+    var ref = mapSourceRef(v), lit = mapLiteral(v);
+    if (ref) return h("span", { className: "cn-chip" }, ref);
+    if (lit != null) return h("span", null, "Nilai tetap ", h("b", null, f && f.type === "select" ? mapOptionLabel(f, lit) : lit));
+    return h("span", { className: "cn-cell-title" }, h("small", null, "Ekspresi"), mono(v));
+  }
+  function MappingsScreen(ctx) {
+    if (ctx.route.parts[0]) return h(MappingDetail, Object.assign({ name: ctx.route.parts[0] }, ctx));
+    var list = useLoad(function () { return api.mappings(); }, [ctx.csRev]);
+    var rows = (list.data || []).map(function (m) {
+      var tm = (ctx.meta.models || {})[m.target] || {}, c = (ctx.meta.connectors || {})[m.source.connector] || {};
+      return { id: m.name, m: m, lbl: L(m.label) || m.name, src: L(c.label) || m.source.connector, trig: m.source.trigger || m.source.action, target: L(tm.label) || m.target,
+        key: m.key ? L(((tm.fields || []).filter(function (f) { return f.name === m.key; })[0] || {}).label) || m.key : "", pairs: Object.keys(m.fields || {}).length, used: (m.used_by || []).length, origin: m.app === "site" ? "Perusahaan" : "Modul " + m.app };
+    });
+    var body = list.error && list.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, MAP_FORBIDDEN)
+      : list.error ? h(ErrorBox, { error: list.error, onRetry: list.reload })
+      : list.loading && !list.data ? h(Loading)
+      : rows.length ? h(R.Table, { card: false, searchPlaceholder: "Cari pemetaan…", rows: rows, onOpen: function (r) { ctx.nav("/mappings/" + r.id); },
+          columns: [{ key: "lbl", label: "Pemetaan", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.id))); } },
+            { key: "src", label: "Dari konektor", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v), h("small", null, mono(r.trig))); } },
+            { key: "target", label: "Ke tabel" }, { key: "pairs", label: "Kolom", numeric: true, render: function (v) { return num(v); } },
+            { key: "key", label: "Dicocokkan lewat", render: function (v) { return v || h("span", { className: "cn-muted" }, "Selalu data baru"); } },
+            { key: "origin", label: "Asal" }] })
+      : h(R.EmptyState, { title: "Belum ada pemetaan data" }, "Pemetaan dikirim modul (mappings/*.rk) atau dibuat perusahaan. Flow memakainya dengan langkah map:.");
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Pemetaan data", breadcrumb: ["Konektor", "Pemetaan data"], onNavigate: function () { ctx.nav("/connectors"); }, onBack: function () { ctx.nav("/connectors"); }, subtitle: "Kolom data dari konektor yang masuk ke tabel Rangka, dan terjemahan nilainya" }),
+      h("div", { className: "rk-shell-content" }, body));
+  }
+  /** The mapping object as the file holds it, from the detail and the edited fields. */
+  function mapDoc(d, fields) {
+    var out = { name: d.name, label: d.label, source: d.source, target: d.target, fields: fields };
+    if (d.description && (typeof d.description === "string" || Object.keys(d.description).length)) out.description = d.description;
+    if (d.key) out.key = d.key;
+    return out;
+  }
+  function MappingDetail(ctx) {
+    var det = useLoad(function () { return api.mapping(ctx.name); }, [ctx.name, ctx.csRev]);
+    var es = useState(null), draft = es[0], setDraft = es[1]; // null = reading; else the fields being edited
+    var ss = useState(null), sample = ss[0], setSample = ss[1];
+    var ps = useState(null), prev = ps[0], setPrev = ps[1], bs = useState(false), busy = bs[0], setBusy = bs[1], perr = useState(null), sampleErr = perr[0], setSampleErr = perr[1];
+    var ds = useState(false), proposing = ds[0], setProposing = ds[1], ads = useState(""), adding = ads[0], setAdding = ads[1];
+    var d = det.data;
+    useEffect(function () {
+      if (!d || sample != null) return;
+      var s = d.sample && d.sample.event, skel = {};
+      if (!s) (d.source_fields || []).forEach(function (f) { skel[f] = ""; });
+      setSample(JSON.stringify(s || skel, null, 2));
+    }, [d]);
+    if (det.error) return h(React.Fragment, null, h(R.PageHeader, { title: ctx.name, breadcrumb: ["Pemetaan data", ctx.name], onNavigate: function () { ctx.nav("/mappings"); }, onBack: function () { ctx.nav("/mappings"); } }),
+      h("div", { className: "rk-shell-content" }, det.error.status === 403 ? h(R.Alert, { tone: "warn", title: "Tidak ada akses" }, MAP_FORBIDDEN)
+        : det.error.status === 404 ? h(R.EmptyState, { title: "Pemetaan " + ctx.name + " tidak ditemukan", actions: h(R.Button, { onClick: function () { ctx.nav("/mappings"); } }, "Kembali") })
+        : h(ErrorBox, { error: det.error, onRetry: det.reload })));
+    if (!d) return h("div", { className: "rk-shell-content" }, h(Loading));
+    var canEdit = (ctx.meta.changesets || {}).propose !== false;
+    var fields = draft || d.fields || {}, editing = !!draft;
+    var srcName = L(d.connector_label) || d.source.connector, tgtName = L(d.target_label) || d.target;
+    var order = (d.target_fields || []).map(function (f) { return f.name; });
+    var names = Object.keys(fields).sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j) || (a < b ? -1 : 1); });
+    var srcOpts = (d.source_fields || []).map(function (f) { return { value: "src:" + f, label: f }; }).concat([{ value: "expr", label: "Ekspresi atau nilai tetap…" }]);
+    function set(name, v) { var n = Object.assign({}, fields); if (v === undefined) delete n[name]; else n[name] = v; setDraft(n); setPrev(null); }
+    function startEdit() { setDraft(JSON.parse(JSON.stringify(d.fields || {}))); setPrev(null); }
+    function runPreview() {
+      var s;
+      try { s = JSON.parse(sample || "{}"); } catch (e) { setSampleErr("Contoh data bukan JSON yang benar: " + e.message); return; }
+      if (!s || typeof s !== "object" || Array.isArray(s)) { setSampleErr("Contoh data harus satu objek JSON { … }"); return; }
+      setSampleErr(null); setBusy(true);
+      api.mappingPreview(editing ? { mapping: mapDoc(d, fields), sample: s } : { name: d.name, sample: s })
+        .then(function (r) { setBusy(false); setPrev(r); }, function (e) { setBusy(false); setPrev({ failed: e }); });
+    }
+
+    /* one pair: Rangka field ← source */
+    function pairRow(name) {
+      var f = mapFieldOf(d, name), v = fields[name], isMap = v && typeof v === "object", ref = isMap ? null : mapSourceRef(v);
+      var label = mapFieldLabel(d, name), control = null;
+      if (editing && !isMap) {
+        var sel = ref && (d.source_fields || []).indexOf(ref) >= 0 ? "src:" + ref : "expr";
+        control = h("div", { className: "cn-map-edit" },
+          h(R.NativeSelect, { label: "Ambil " + label + " dari", value: sel, options: srcOpts, onChange: function (e) { var x = e.target.value; set(name, x === "expr" ? (ref ? "" : v) : "source." + x.slice(4)); } }),
+          sel === "expr" ? h(R.Field, { label: "Ekspresi untuk " + label, hint: "Nilai tetap ditulis dalam kutip, misalnya 'whatsapp'. Kolom konektor: source.<nama>.", value: typeof v === "string" ? v : String(v), spellCheck: false,
+            onChange: function (e) { set(name, e.target.value); } }) : null,
+          h("div", { className: "cn-chips" },
+            f && f.type === "select" && (f.options || []).length ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { var o = {}; o[f.options[0].value] = f.options[0].value; set(name, { from: typeof v === "string" && v ? v : "source." + ((d.source_fields || [])[0] || "value"), values: o }); } }, "Pakai peta nilai") : null,
+            d.key === name ? null : h(R.Button, { size: "sm", variant: "quiet", icon: "delete", onClick: function () { set(name, undefined); } }, "Hapus pasangan")));
+      }
+      return h("li", { key: name, className: "cn-map-row" },
+        h("div", { className: "cn-map-to" }, h("b", null, label), h("small", null, mono(name), f && f.required ? " · wajib" : "", d.key === name ? " · kunci pencocok" : "", f && f.money ? " · uang" : "")),
+        h("div", { className: "cn-map-from" }, control || h(React.Fragment, null, h("span", { className: "cn-map-arrow", "aria-hidden": "true" }, "←"), mapFrom(d, f, v))));
+    }
+
+    /* one value map: vendor value → Rangka option */
+    function valueMap(name) {
+      var f = mapFieldOf(d, name), vm = fields[name], label = mapFieldLabel(d, name), vals = vm.values || {}, keys = Object.keys(vals);
+      var optList = ((f && f.options) || []).map(function (o) { return { value: o.value, label: L(o.label) || o.value }; });
+      function setVM(next) { set(name, Object.assign({}, vm, next)); }
+      function rename(oldK, newK) { var n = {}; keys.forEach(function (k) { n[k === oldK ? newK : k] = vals[k]; }); setVM({ values: n }); }
+      var from = mapSourceRef(vm.from);
+      var head = editing ? h("div", { className: "cn-map-edit" },
+          h(R.NativeSelect, { label: "Nilai " + label + " diambil dari", value: from && (d.source_fields || []).indexOf(from) >= 0 ? "src:" + from : "expr", options: srcOpts,
+            onChange: function (e) { var x = e.target.value; setVM({ from: x === "expr" ? vm.from : "source." + x.slice(4) }); } }),
+          from && (d.source_fields || []).indexOf(from) >= 0 ? null : h(R.Field, { label: "Ekspresi nilai " + label, value: vm.from || "", spellCheck: false, onChange: function (e) { setVM({ from: e.target.value }); } }))
+        : h("p", { className: "cn-note cn-map-note" }, "Nilai dari ", mapFrom(d, f, vm.from), " diterjemahkan ke pilihan ", h("b", null, label), ".");
+      var rows = keys.map(function (k, i) {
+        if (!editing) return [mono(k), h("span", { className: "cn-map-arrow", "aria-hidden": "true" }, "→"), h("b", null, f && f.type === "select" ? mapOptionLabel(f, vals[k]) : String(vals[k]))];
+        return [h(R.Field, { key: "k", label: "Nilai dari " + srcName + " (" + (i + 1) + ")", value: k, spellCheck: false, onChange: function (e) { rename(k, e.target.value); } }),
+          h("span", { key: "a", className: "cn-map-arrow", "aria-hidden": "true" }, "→"),
+          h("div", { key: "v", className: "cn-map-pick" },
+            optList.length ? h(R.NativeSelect, { label: "Jadi " + label + " (" + (i + 1) + ")", value: vals[k], options: optList.some(function (o) { return o.value === vals[k]; }) ? optList : [{ value: vals[k], label: vals[k] + " (bukan pilihan)" }].concat(optList),
+                onChange: function (e) { var n = Object.assign({}, vals); n[k] = e.target.value; setVM({ values: n }); } })
+              : h(R.Field, { label: "Jadi " + label + " (" + (i + 1) + ")", value: String(vals[k]), onChange: function (e) { var n = Object.assign({}, vals); n[k] = e.target.value; setVM({ values: n }); } }),
+            h(R.IconButton, { icon: "delete", label: "Hapus nilai " + (k || "kosong"), onClick: function () { var n = Object.assign({}, vals); delete n[k]; setVM({ values: n }); } }))];
+      });
+      var hasDef = vm["default"] != null && vm["default"] !== "";
+      var other = editing
+        ? h(R.NativeSelect, { label: "Nilai lain jadi", value: hasDef ? String(vm["default"]) : "", options: [{ value: "", label: "Biarkan " + label + " seperti adanya" }].concat(optList),
+            onChange: function (e) { var n = Object.assign({}, vm); if (e.target.value) n["default"] = e.target.value; else delete n["default"]; set(name, n); } })
+        : h("p", { className: "cn-note" }, "Nilai lain: ", hasDef ? h("b", null, f && f.type === "select" ? mapOptionLabel(f, vm["default"]) : String(vm["default"])) : "kolom " + label + " dibiarkan seperti adanya.");
+      return h(R.Card, { key: "vm-" + name, title: "Peta nilai: " + label, extra: editing ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { set(name, vm.from || ""); } }, "Jadikan pasangan biasa") : null },
+        h("div", { className: "cn-card-pad-in" }, head,
+          miniTable(["Nilai dari " + srcName, "", "Jadi " + label], rows, "Belum ada nilai yang diterjemahkan."),
+          editing ? h(R.Button, { size: "sm", icon: "add", onClick: function () { var n = Object.assign({}, vals), k = "nilai_baru", j = 2; while (n[k] !== undefined) k = "nilai_baru_" + j++; n[k] = optList.length ? optList[0].value : ""; setVM({ values: n }); } }, "Tambah nilai") : null,
+          other));
+    }
+
+    var unmappedTargets = (d.target_fields || []).filter(function (f) { return fields[f.name] === undefined; });
+    var addPair = editing && unmappedTargets.length ? h("div", { className: "cn-map-add" },
+      h(R.NativeSelect, { label: "Tambah kolom " + tgtName, value: adding || unmappedTargets[0].name, options: unmappedTargets.map(function (f) { return { value: f.name, label: (L(f.label) || f.name) + (f.required ? " (wajib)" : "") }; }), onChange: function (e) { setAdding(e.target.value); } }),
+      h(R.Button, { icon: "add", onClick: function () { var n = adding || unmappedTargets[0].name; set(n, "source." + ((d.source_fields || [])[0] || n)); setAdding(""); } }, "Tambah pasangan")) : null;
+
+    var missing = (d.target_fields || []).filter(function (f) { return f.required && fields[f.name] === undefined; });
+    var vmNames = names.filter(function (n) { return fields[n] && typeof fields[n] === "object"; });
+    var changed = editing && JSON.stringify(draft) !== JSON.stringify(d.fields || {});
+
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: L(d.label) || d.name, breadcrumb: ["Pemetaan data", L(d.label) || d.name], onNavigate: function () { ctx.nav("/mappings"); }, onBack: function () { ctx.nav("/mappings"); },
+        tags: [mono(d.name, "cn-tag"), d.app === "site" ? h(R.Lozenge, { key: "o", tone: "new" }, "Perusahaan") : h(R.Lozenge, { key: "o" }, "Modul " + d.app), editing ? h(R.Lozenge, { key: "e", tone: "warn" }, "Sedang diubah") : null],
+        subtitle: "Data " + srcName + " (" + (d.source.trigger || d.source.action) + ") masuk ke " + tgtName,
+        extra: !canEdit ? null : editing ? h("div", { className: "cn-chips" }, h(R.Button, { variant: "quiet", onClick: function () { setDraft(null); setPrev(null); } }, "Batal"),
+            h(R.Button, { variant: "primary", disabled: !changed, onClick: function () { setProposing(true); } }, "Usulkan perubahan"))
+          : h(R.Button, { icon: "edit", onClick: startEdit }, "Ubah pemetaan") }),
+      h("div", { className: "rk-shell-content cn-stackv" },
+        h(R.Card, { title: "Ringkasan" }, h("div", { className: "cn-card-pad-in" }, h(R.Descriptions, { column: 2, items: [
+          ["Dari", h("span", null, h("a", { className: "cn-link", href: "#/connectors" }, srcName), " · ", mono(mapSourceText(d)))],
+          ["Ke tabel", h("a", { className: "cn-link", href: "#/apps/model/" + d.target }, tgtName)],
+          ["Dicocokkan lewat", d.key ? h("span", null, h("b", null, mapFieldLabel(d, d.key)), ": data dengan nilai yang sama diperbarui, selain itu dibuat baru") : "Tidak ada: setiap data jadi baris baru"],
+          ["Dipakai flow", (d.used_by || []).length ? h("span", { className: "cn-chips" }, d.used_by.map(function (f) { return h("a", { key: f, className: "cn-chip cn-link", href: "#/apps/flow/" + f }, f); })) : "Belum dipakai flow"],
+          ["Berkas", mono(d.file)], ["Perubahan ditulis ke", h("span", null, mono(d.site_path), d.site_file ? "" : " (baru, menggantikan berkas modul)")]] }))),
+        missing.length ? h(R.Alert, { tone: "bad", title: "Kolom wajib belum dipetakan" }, missing.map(function (f) { return L(f.label) || f.name; }).join(", ") + ": data baru akan ditolak.") : null,
+        h(R.Card, { title: "Pasangan kolom (" + names.length + ")" }, h("div", { className: "cn-card-pad-in" },
+          h("ul", { className: "cn-map-list", "aria-label": "Pasangan kolom " + tgtName }, names.map(pairRow)), addPair,
+          h("p", { className: "cn-note" }, "Kolom konektor yang kosong dibiarkan: data yang ada tidak ditimpa, data baru memakai nilai bawaannya."))),
+        vmNames.map(valueMap),
+        h(R.Card, { title: "Coba dengan contoh" }, h("div", { className: "cn-card-pad-in cn-stackv" },
+          h(R.Textarea, { label: "Contoh data dari " + srcName, className: "cn-editor cn-map-sample", spellCheck: false, value: sample || "", onChange: function (e) { setSample(e.target.value); },
+            hint: d.sample && d.sample.event ? "Diisi dari peristiwa terakhir " + rel(d.sample.at) + ". Ubah sesukanya; tidak ada yang disimpan." : "Belum ada peristiwa yang masuk. Isi nilainya untuk mencoba; tidak ada yang disimpan." }),
+          sampleErr ? h(R.Alert, { tone: "bad", title: "Contoh belum bisa dipakai" }, sampleErr) : null,
+          h("div", null, h(R.Button, { icon: "eye", loading: busy, onClick: runPreview }, editing ? "Coba pemetaan yang diubah" : "Coba")),
+          prev ? h(MappingPreview, { d: d, r: prev }) : null)),
+        h(R.Card, { title: "Sumber .rk" }, h(CodeView, { text: d.text || "", label: d.file, maxHeight: "320px" }))),
+      proposing ? h(MappingPropose, Object.assign({}, ctx, { d: d, fields: fields, onClose: function () { setProposing(false); }, onDone: function (c) { setProposing(false); setDraft(null); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } })) : null);
+  }
+  function MappingPreview(p) {
+    var d = p.d, r = p.r;
+    if (r.failed) return h(ErrorBox, { title: "Pratinjau gagal", error: r.failed });
+    var probs = (r.problems || []).filter(function (x) { return x.level === "error"; });
+    if (probs.length) return h(R.Alert, { tone: "bad", title: "Pemetaan belum benar" }, h(Findings, { v: { errors: probs, warnings: [] } }));
+    var errs = r.errors || [], vals = r.values || {}, rec = r.record;
+    var rows = Object.keys(vals).map(function (k) { var f = mapFieldOf(d, k), v = rec && rec[k] !== undefined ? rec[k] : vals[k]; return [h("span", { className: "cn-cell-title" }, h("b", null, mapFieldLabel(d, k)), h("small", null, mono(k))), f && f.type === "select" ? mapOptionLabel(f, v) : v == null ? "—" : String(v)]; });
+    return h("div", { className: "cn-stackv", role: "status", "aria-live": "polite" },
+      h("p", { className: "cn-map-verdict" }, errs.length ? h(R.Lozenge, { tone: "bad" }, "Akan ditolak") : r.action === "update" ? h(R.Lozenge, { tone: "info" }, "Memperbarui " + r.match) : h(R.Lozenge, { tone: "ok" }, "Membuat data baru"),
+        " ", r.sample_from === "last_event" ? "Memakai peristiwa terakhir." : r.sample_from === "none" ? "Tanpa contoh data." : "Memakai contoh di atas.", " Tidak ada yang disimpan."),
+      errs.length ? h(R.Alert, { tone: "bad", title: "Data ini akan ditolak" }, h("ul", { className: "cn-map-issues" }, errs.map(function (e, i) { return h("li", { key: i }, e.field ? h("b", null, mapFieldLabel(d, e.field) + ": ") : null, e.message); }))) : null,
+      (r.unmapped || []).length ? h(R.Alert, { tone: "warn", title: "Nilai belum punya terjemahan" }, h("ul", { className: "cn-map-issues" }, r.unmapped.map(function (u, i) { return h("li", { key: i }, "“" + String(u.value) + "” untuk " + mapFieldLabel(d, u.field) + ": kolom ini dibiarkan. Tambahkan di peta nilainya atau isi “Nilai lain”."); }))) : null,
+      miniTable(["Kolom " + (L(d.target_label) || d.target), "Nilai"], rows, "Tidak ada kolom yang terisi dari contoh ini."));
+  }
+  function MappingPropose(p) {
+    var d = p.d, comments = API.leadingComments(d.text), text = API.mappingText(mapDoc(d, p.fields), { comments: comments });
+    var ts = useState("Ubah pemetaan " + (L(d.label) || d.name)), title = ts[0], setTitle = ts[1], rs = useState(""), reason = rs[0], setReason = rs[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1], es = useState(null), err = es[0], setErr = es[1];
+    function submit() {
+      if (title.trim().length < 3) return setErr({ title: "Judul minimal 3 huruf" });
+      var op = { op: d.site_file ? "replace" : "create", path: d.site_path, content: text };
+      if (d.site_file && /^[0-9a-f]{64}$/.test(d.sha || "")) op.base = d.sha;
+      setBusy(true); setErr(null);
+      api.proposeChangeset({ title: title.trim(), reason: reason.trim() || undefined, org: (p.me || {}).org, ops: [op] })
+        .then(function (c) { setBusy(false); p.toast("ok", "Change set diusulkan", c.id + " · " + (RISK[c.risk] || [0, ""])[1]); p.onDone(c); },
+          function (e) { setBusy(false); setErr({ title: e.status === 422 ? "Usulan belum valid" : e.message, items: e.errors }); });
+    }
+    return h(R.Dialog, { title: "Usulkan perubahan pemetaan", onClose: p.onClose, footer: [h("span", { key: "r", className: "cn-muted cn-grow" }, layerLoz(4)),
+      h(R.Button, { key: "c", variant: "quiet", onClick: p.onClose }, "Batal"), h(R.Button, { key: "o", variant: "primary", loading: busy, onClick: submit }, "Usulkan")] },
+      h("div", { className: "cn-stackv" },
+        err ? h(R.Alert, { tone: "bad", title: err.title }, (err.items || []).map(function (x) { return (x.field ? x.field + ": " : "") + x.message; }).join(" · ")) : null,
+        h(R.Field, { label: "Judul", required: true, value: title, onChange: function (e) { setTitle(e.target.value); } }),
+        h(R.Textarea, { label: "Alasan", hint: "Kenapa pemetaan ini diubah. Dibaca penyetuju.", value: reason, onChange: function (e) { setReason(e.target.value); } }),
+        h("p", { className: "cn-note" }, d.site_file ? "Berkas perusahaan " : "Berkas baru ", mono(d.site_path), d.site_file ? " diganti." : " menggantikan pemetaan modul; berkas modul tidak diubah.", " Perubahan berlaku setelah disetujui dan diterapkan.",
+          " Catatan di awal berkas ikut disimpan; catatan di antara pasangan kolom tidak."),
+        h(DiffView, { path: d.site_path, before: d.site_file ? d.text : "", after: text, showPath: true })));
+  }
+  /* ================================================================ Webhook keluar (contract 0092) */
+  /* Signed POSTs of record events to the systems a business runs. Owner only. The secret is shown once, right after
+     it is made; the Console never gets it back. */
+  var HOOK_OPS = { created: "dibuat", updated: "diubah", submitted: "diajukan", cancelled: "dibatalkan", deleted: "dihapus", "*": "semua kejadian" };
+  var DELIVERY = { pending: ["info", "Menunggu"], retrying: ["warn", "Dicoba ulang"], delivered: ["ok", "Terkirim"], failed: ["bad", "Gagal"], skipped: ["default", "Dilewati"], simulated: ["new", "Simulasi"] };
+  function deliveryLoz(s) { var x = DELIVERY[s] || ["default", s]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
+  function hookState(w) {
+    if (w.source === "site" && w.declared === false) return ["default", "Deklarasi dihapus"];
+    if (w.declaration_changed) return ["bad", "Deklarasi berubah"];
+    if (!w.secret || !w.secret.set) return ["warn", w.source === "site" ? "Belum diaktifkan" : "Belum ada rahasia"];
+    if (!w.enabled) return w.disabled_reason === "failures" ? ["bad", "Dimatikan otomatis"] : ["default", "Mati"];
+    return ["ok", "Aktif"];
+  }
+  /* the secret of a webhook just made, held in memory only until its detail shows it once (the route change remounts
+     the screen, so component state would lose it) */
+  var freshHookSecret = null;
+  function hookLoz(w) { var x = hookState(w); return h(R.Lozenge, { tone: x[0], bold: x[0] === "bad" }, x[1]); }
+  function hookHost(u) { return String(u || "").replace(/^https:\/\//, "").replace(/[/?].*$/, ""); }
+  function eventLabel(e, cat) {
+    if (/^custom:/.test(e)) return "Kejadian flow " + e.slice(7);
+    var i = e.lastIndexOf("."), m = e.slice(0, i), op = e.slice(i + 1);
+    var mm = ((cat || {}).models || []).filter(function (x) { return x.name === m; })[0];
+    return (mm ? mm.label : m) + " " + (HOOK_OPS[op] || op);
+  }
+  function eventOptions(cat) {
+    var out = [];
+    ((cat || {}).models || []).forEach(function (m) {
+      out.push({ value: m.name + ".*", label: m.label + ": " + HOOK_OPS["*"], hint: m.name + ".*" });
+      (m.ops || []).forEach(function (op) { out.push({ value: m.name + "." + op, label: m.label + " " + HOOK_OPS[op], hint: m.name + "." + op }); });
+    });
+    ((cat || {}).custom || []).forEach(function (c) { out.push({ value: c.event, label: "Kejadian flow " + c.name, hint: c.event + " · " + (c.flows || []).join(", ") }); });
+    return out;
+  }
+  function apiErrors(e) { var b = e && e.body; return (b && b.errors) || []; }
+  function fieldError(e, f) { var x = apiErrors(e).filter(function (it) { return it.field === f || String(it.field).indexOf(f + "/") === 0; })[0]; return x ? x.message : null; }
+
+  /* The secret, once: a code block, a copy button and the warning. */
+  function SecretOnce(p) {
+    var cs = useState(null), copied = cs[0], setCopied = cs[1], ref = useRef(null); // null, "ok" or "manual"
+    function manual() { // the clipboard refused: select the text so the person copies it themselves
+      setCopied("manual");
+      var el = ref.current, sel = window.getSelection && window.getSelection();
+      if (el && sel && document.createRange) { var rg = document.createRange(); rg.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(rg); }
+    }
+    function copy() {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p.secret).then(function () { setCopied("ok"); }, manual); else manual();
+    }
+    return h(R.Alert, { tone: "warn", title: "Simpan rahasia ini sekarang" },
+      "Rahasia penanda tangan hanya ditampilkan sekali. Simpan di sistem penerima untuk memeriksa header webhook-signature. Kalau hilang, buat rahasia baru.",
+      h("div", { className: "cn-secret" }, h("code", { ref: ref, "aria-label": "Rahasia webhook" }, p.secret),
+        h(R.Button, { size: "sm", icon: copied === "ok" ? "check" : "copy", onClick: copy }, copied === "ok" ? "Tersalin" : "Salin")),
+      copied === "manual" ? h("p", { className: "cn-err", role: "alert" }, "Salin gagal. Teksnya sudah dipilih: salin manual (Ctrl+C atau tahan lalu Salin).") : null,
+      p.previous ? h("p", { className: "cn-note" }, "Rahasia lama masih ikut menandatangani sampai " + dt(p.previous) + ", jadi penerima sempat berganti.") : null);
+  }
+
+  function WebhookForm(p) {
+    var cat = p.catalogue, roles = (p.roles || []).filter(function (r) { return r !== "owner"; });
+    var ls = useState(""), label = ls[0], setLabel = ls[1], us = useState(""), url = us[0], setUrl = us[1];
+    var es = useState([]), events = es[0], setEvents = es[1], fs = useState(""), filter = fs[0], setFilter = fs[1];
+    var rs = useState(roles[0] || "owner"), role = rs[0], setRole = rs[1], ns = useState("60"), rate = ns[0], setRate = ns[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1], ers = useState(null), err = ers[0], setErr = ers[1];
+    var roleOpts = roles.map(function (r) { return { value: r, label: (ROLE_LABEL[r] || r) + " (" + r + ")" }; }).concat([{ value: "owner", label: "Pemilik: semua field ikut terkirim" }]);
+    function submit(e) {
+      e.preventDefault(); setBusy(true); setErr(null);
+      var body = { label: label.trim() || undefined, url: url.trim(), events: events, role: role, filter: filter.trim() || undefined, rate_per_minute: Number(rate) || 60 };
+      api.createWebhook(body).then(function (w) { setBusy(false); p.onCreated(w); }, function (x) { setBusy(false); setErr(x); });
+    }
+    var general = err && !apiErrors(err).length ? (err.code === "secrets_key_missing" ? "Kernel ini belum punya kunci induk (RANGKA_MASTER_KEY), jadi rahasia webhook tidak bisa disimpan." : err.message) : null;
+    return h("form", { className: "cn-hook-form", onSubmit: submit, autoComplete: "off", noValidate: true },
+      general ? h(R.Alert, { tone: "bad", title: "Webhook belum dibuat" }, general) : null,
+      h(R.Field, { label: "Nama", value: label, maxLength: 80, placeholder: "Gudang pusat", hint: "Untuk dikenali di daftar. Kosong: nama host penerima.", onChange: function (e) { setLabel(e.target.value); } }),
+      h(R.Field, { label: "Alamat penerima", required: true, type: "url", inputMode: "url", value: url, placeholder: "https://sistem-anda.contoh.id/rangka", error: fieldError(err, "url"),
+        hint: "Wajib https dan nama domain (bukan alamat IP). Taruh token di query (?token=…), jangan di path: isi query disembunyikan di log.", onChange: function (e) { setUrl(e.target.value); } }),
+      h(R.MultiSelect, { label: "Kejadian", value: events, options: eventOptions(cat), placeholder: "Pilih kejadian yang dikirim…", onChange: setEvents }),
+      fieldError(err, "events") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "events")) : null,
+      h(R.NativeSelect, { label: "Izin data", value: role, options: roleOpts, onChange: function (e) { setRole(e.target.value); } }),
+      h("p", { className: "cn-note" }, "Webhook hanya mengirim record yang boleh dibaca peran ini, tanpa field yang disembunyikan darinya. Record semua outlet ikut terkirim; batasi dengan filter, mis. outlet == 'OUT-01'. Isi kejadian flow (custom:…) ditentukan flow-nya dan tidak disaring izin data."),
+      fieldError(err, "role") ? h("p", { className: "cn-err", role: "alert" }, fieldError(err, "role")) : null,
+      h(R.Field, { label: "Filter (opsional)", value: filter, placeholder: "outlet == 'OUT-01' && grand_total >= 1000000", error: fieldError(err, "filter"),
+        hint: "Ekspresi atas field record. Tanpa pemanggilan fungsi, paling panjang 1.000 karakter.", onChange: function (e) { setFilter(e.target.value); } }),
+      h(R.Field, { label: "Batas per menit", numeric: true, value: rate, error: fieldError(err, "rate_per_minute"), hint: "1 sampai 600 pengiriman per menit.", onChange: function (e) { setRate(e.target.value.replace(/[^0-9]/g, "")); } }),
+      h("div", { className: "cn-hook-acts" },
+        h(R.Button, { variant: "primary", type: "submit", icon: "send", disabled: busy || !url.trim() || !events.length }, busy ? "Membuat…" : "Buat webhook"),
+        h(R.Button, { variant: "quiet", onClick: p.onCancel }, "Batal")));
+  }
+
+  var VERIFY_SNIPPET = [
+    "import base64, hashlib, hmac, time",
+    "",
+    "def verify(secret, headers, body, tolerance=300):",
+    "    msg_id, ts = headers['webhook-id'], headers['webhook-timestamp']",
+    "    if abs(time.time() - int(ts)) > tolerance:",
+    "        return False",
+    "    key = base64.b64decode(secret.removeprefix('whsec_'))",
+    "    signed = f'{msg_id}.{ts}.'.encode() + body",
+    "    want = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()",
+    "    return any(s.startswith('v1,') and hmac.compare_digest(s[3:], want)",
+    "               for s in headers['webhook-signature'].split(' '))"].join("\n");
+
+  function DeliveryDetail(p) {
+    var d = useLoad(function () { return api.webhookDelivery(p.hook.id, p.id); }, [p.id, p.rev]);
+    var x = d.data || {};
+    if (d.error) return h(ErrorBox, { error: d.error, onRetry: d.reload });
+    if (!d.data) return h(Loading, { lines: 3 });
+    var finished = ["delivered", "failed", "skipped", "simulated"].indexOf(x.status) >= 0;
+    return h("div", { className: "cn-stackv" },
+      h(R.Descriptions, { column: 2, items: [["Id (kunci idempoten)", mono(x.id)], ["Kejadian", mono(x.type)], ["Status", deliveryLoz(x.status)], ["Percobaan", num(x.attempts)],
+        ["Waktu kejadian", dt(x.event_at)], ["Selesai", x.finished_at ? dt(x.finished_at) : x.next_at ? "Dicoba lagi " + rel(x.next_at) : "—"]] }),
+      miniTable(["Waktu", "Hasil", "Kode", "Lama", "Keterangan"], (x.attempt_log || []).map(function (a) {
+        return [h("span", { className: "cn-nowrap", title: dt(a.at) }, hm(a.at)), deliveryLoz(a.status), a.code || "—", a.ms != null ? num(a.ms) + " ms" : "—", a.error || "—"];
+      }), "Belum ada percobaan"),
+      x.last_response ? h("div", null, h("b", { className: "cn-sub" }, "Jawaban terakhir penerima (1 KB pertama, rahasia disamarkan)"), h("pre", { className: "cn-pre", tabIndex: 0 }, x.last_response)) : null,
+      h("div", null, h("b", { className: "cn-sub" }, "Isi yang dikirim"), h("pre", { className: "cn-pre", tabIndex: 0 }, JSON.stringify(x.body, null, 2))),
+      finished && !x.test ? h("div", { className: "cn-hook-acts" }, h(R.Button, { size: "sm", icon: "repeat", disabled: p.busy || !p.hook.active, onClick: function () { p.onRedeliver(x.id); } }, "Kirim ulang"),
+        p.hook.active ? null : h("span", { className: "cn-muted" }, "Nyalakan webhook dulu untuk mengirim ulang.")) : null);
+  }
+
+  function WebhookDetail(p) {
+    var ctx = p.ctx, w = p.hook;
+    var rv = useState(0), rev = rv[0], setRev = rv[1];
+    var dl = useLoad(function () { return api.webhookDeliveries(w.id); }, [w.id, rev]);
+    var os = useState(null), openD = os[0], setOpenD = os[1], bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var ss = useState(null), secret = ss[0], setSecret = ss[1], dg = useState(null), dlg = dg[0], setDlg = dg[1];
+    useEffect(function () {
+      if (freshHookSecret && freshHookSecret.id === w.id) { setSecret({ value: freshHookSecret.value }); freshHookSecret = null; }
+    }, [w.id]);
+    // a delivery that is still running is polled until it ends
+    useEffect(function () {
+      var running = (dl.data || []).some(function (d) { return d.status === "pending" || d.status === "retrying"; });
+      if (!running) return;
+      var t = setTimeout(function () { setRev(function (x) { return x + 1; }); }, 2500);
+      return function () { clearTimeout(t); };
+    }, [dl.data]);
+    function act(promise, ok, after) {
+      setBusy(true);
+      return promise.then(function (r) { setBusy(false); if (ok) ctx.toast("ok", ok); if (after) after(r); p.onChanged(); setRev(function (x) { return x + 1; }); },
+        function (e) {
+          setBusy(false);
+          // the declaration changed while this page was open: reload it so the owner reviews what is declared now
+          if (e.code === "declaration_changed") { ctx.toast("warn", "Deklarasi berubah", "Pengaturan dimuat ulang. Periksa lagi, lalu ulangi."); p.onChanged(); return; }
+          ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message);
+        });
+    }
+    var declared = w.source === "site";
+    var st = hookState(w);
+    var dialog = null;
+    if (dlg === "rotate") dialog = h(R.Dialog, { variant: "confirm", icon: "key", title: w.secret && w.secret.set ? "Ganti rahasia?" : "Buat rahasia?", confirmLabel: w.secret && w.secret.set ? "Ganti rahasia" : "Buat rahasia",
+      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.rotateWebhookSecret(w.id, declared && !(w.secret && w.secret.set) ? w.declaration_hash : undefined), null, function (r) { setSecret({ value: r.secret_value, previous: r.previous_valid_until }); }); } },
+      w.secret && w.secret.set ? "Rahasia baru langsung dipakai. Rahasia lama masih ikut menandatangani selama 24 jam supaya penerima sempat berganti." : "Webhook mulai mengirim setelah rahasianya dibuat. Rahasia hanya ditampilkan sekali.");
+    if (dlg === "delete") dialog = h(R.Dialog, { variant: "danger", icon: "delete", title: "Hapus webhook ini?", confirmLabel: "Hapus",
+      onClose: function () { setDlg(null); }, onConfirm: function () { setDlg(null); act(api.deleteWebhook(w.id), "Webhook dihapus", function () { p.onClose(); }); } },
+      "Log pengirimannya ikut terhapus. Sistem penerima tidak akan menerima kejadian lagi.");
+    var deliveries = dl.data || [];
+    return h(R.Drawer, { title: w.label || w.name || w.id, subtitle: hookHost(w.url) + (declared ? " · system.rk" : ""), icon: "send", wide: true, onClose: p.onClose, headerActions: hookLoz(w) },
+      secret ? h(R.DrawerSection, null, h(SecretOnce, { secret: secret.value, previous: secret.previous })) : null,
+      w.declaration_changed ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Deklarasi di system.rk berubah sejak diaktifkan",
+        actions: h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.confirmWebhook(w.id, w.declaration_hash), "Deklarasi dikonfirmasi ulang"); } }, "Konfirmasi ulang") },
+        "Webhook ini berhenti mengirim untuk usaha ini sampai pemilik memeriksa pengaturan di bawah (alamat, kejadian, filter, izin data) dan mengonfirmasi ulang.")) : null,
+      st[1] === "Dimatikan otomatis" ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Dimatikan setelah " + num(w.consecutive_failures) + " pengiriman gagal berturut-turut" },
+        "Periksa alamat penerima dan jawabannya di log di bawah, lalu nyalakan lagi. Pengiriman yang gagal bisa dikirim ulang.")) : null,
+      h(R.DrawerSection, { title: "Pengaturan" },
+        h(R.Descriptions, { column: 2, items: [["Alamat penerima", mono(w.url)], ["Sumber", declared ? "system.rk (lewat change set)" : "Dibuat pemilik"],
+          ["Izin data", w.role === "owner" ? "Pemilik: semua field" : (ROLE_LABEL[w.role] || w.role) + " (" + w.role + ")"], ["Batas", num(w.rate_per_minute) + " per menit"],
+          ["Filter", w.filter ? mono(w.filter) : "Tanpa filter"], ["Rahasia", w.secret && w.secret.set ? "Dibuat " + dt(w.secret.created_at) : "Belum ada"]] }),
+        h("div", { className: "cn-chips", style: { margin: "12px 0" }, "aria-label": "Kejadian" }, (w.events || []).map(function (e) { return h("span", { key: e, className: "cn-chip", title: e }, eventLabel(e, p.catalogue)); })),
+        h("div", { className: "cn-hook-acts" },
+          w.secret && w.secret.set ? h(R.Button, { size: "sm", icon: "send", disabled: busy, onClick: function () { act(api.testWebhook(w.id), "Pengiriman uji dijadwalkan"); } }, "Kirim uji") : null,
+          w.enabled ? h(R.Button, { size: "sm", disabled: busy, onClick: function () { act(api.patchWebhook(w.id, { enabled: false }), "Webhook dimatikan"); } }, "Matikan")
+            : h(R.Button, { size: "sm", variant: "primary", disabled: busy, onClick: function () { act(api.patchWebhook(w.id, { enabled: true }), "Webhook dinyalakan"); } }, "Nyalakan"),
+          h(R.Button, { size: "sm", icon: "key", disabled: busy || (declared && w.declared === false), onClick: function () { setDlg("rotate"); } }, w.secret && w.secret.set ? "Ganti rahasia" : declared ? "Aktifkan (buat rahasia)" : "Buat rahasia"),
+          declared ? null : h(R.Button, { size: "sm", variant: "quiet", icon: "delete", disabled: busy, onClick: function () { setDlg("delete"); } }, "Hapus")),
+        declared ? h("p", { className: "cn-note" }, "Alamat, kejadian, filter dan izin webhook ini ada di system.rk; ubah lewat change set. Di sini hanya menyalakan, mematikan dan membuat rahasia.") : null),
+      h(R.DrawerSection, { title: "Log pengiriman" },
+        dl.error ? h(ErrorBox, { error: dl.error, onRetry: dl.reload }) : !dl.data ? h(Loading, { lines: 3 }) :
+          deliveries.length ? h(R.Table, { card: false, searchPlaceholder: "Cari pengiriman…", rows: deliveries.map(function (d) { return Object.assign({}, d, { id: d.id }); }), onOpen: function (r) { setOpenD(openD === r.id ? null : r.id); },
+            columns: [{ key: "created_at", label: "Waktu", render: function (v) { return h("span", { className: "cn-nowrap", title: dt(v) }, rel(v)); } },
+              { key: "type", label: "Kejadian", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, r.test ? "Uji" : eventLabel(v, p.catalogue)), h("small", null, mono(r.record || r.id))); } },
+              { key: "status", label: "Status", render: function (v) { return deliveryLoz(v); } },
+              { key: "attempts", label: "Percobaan", numeric: true, render: function (v) { return num(v); } },
+              { key: "last_code", label: "Kode", render: function (v, r) { return v ? mono(String(v)) : r.last_error ? h("span", { className: "cn-muted", title: r.last_error }, "—") : "—"; } }] })
+            : h("p", { className: "cn-empty-line" }, w.active ? "Belum ada pengiriman. Kirim uji untuk memeriksa penerima." : "Belum ada pengiriman."),
+        openD ? h("div", { className: "cn-stackv", style: { marginTop: "12px" } }, h("b", { className: "cn-sub" }, "Pengiriman " + openD),
+          h(DeliveryDetail, { hook: w, id: openD, rev: rev, busy: busy, onRedeliver: function (id) { act(api.redeliverWebhook(w.id, id), "Dikirim ulang dengan id yang sama"); } })) : null),
+      h(R.DrawerSection, { title: "Memeriksa tanda tangan di penerima" },
+        h("p", { className: "cn-note" }, "Setiap POST membawa header webhook-id, webhook-timestamp dan webhook-signature (Standard Webhooks v1). Hitung HMAC-SHA256 atas id.timestamp.isi mentah dengan rahasia, tolak timestamp yang selisihnya lebih dari 5 menit, dan buang id yang sudah pernah diproses. Urutan pengiriman tidak dijamin."),
+        h("pre", { className: "cn-pre", tabIndex: 0, "aria-label": "Contoh verifikasi Python" }, VERIFY_SNIPPET)),
+      dialog);
+  }
+
+  function WebhooksScreen(ctx) {
+    var list = useLoad(function () { return api.webhooks(); }, [ctx.csRev, ((ctx.me || {}).roles || []).join(",")]);
+    var open = ctx.route.parts[0] || null;
+    var cs = useState(false), creating = cs[0], setCreating = cs[1];
+    var data = list.data || {}, hooks = data.data || [];
+    var cur = open ? hooks.filter(function (w) { return w.id === open; })[0] : null;
+    var head = h(R.PageHeader, { title: "Webhook keluar", breadcrumb: ["Rangka Console", "Lapis 3", "Webhook keluar"], onNavigate: function () {},
+      subtitle: "Kirim kejadian record (dibuat, diubah, diajukan, dibatalkan, dihapus) ke sistem lain sebagai POST bertanda tangan, tanpa menulis konektor",
+      actions: list.error ? null : h(R.Button, { variant: "primary", icon: "add", onClick: function () { setCreating(true); } }, "Buat webhook") });
+    var body;
+    if (list.error && list.error.status === 403) body = h(R.Alert, { tone: "warn", title: "Hanya pemilik usaha" }, "Webhook keluar mengirim data ke luar, jadi hanya pemilik usaha yang bisa melihat dan mengaturnya.");
+    else if (list.error) body = h(ErrorBox, { error: list.error, onRetry: list.reload });
+    else if (!list.data) body = h(Loading);
+    else body = h(React.Fragment, null,
+      data.secrets_ready === false ? h(R.Alert, { tone: "warn", title: "Kernel belum punya kunci induk" }, "Rahasia webhook disimpan terenkripsi dengan kunci induk (RANGKA_MASTER_KEY). Tanpa kunci itu webhook baru tidak bisa dibuat.") : null,
+      hooks.length ? h(R.Table, { card: false, searchPlaceholder: "Cari webhook…", rows: hooks, onOpen: function (r) { ctx.nav("/webhooks/" + r.id); },
+        columns: [{ key: "label", label: "Webhook", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, v || r.name || r.id), h("small", null, mono(hookHost(r.url)), r.source === "site" ? " · system.rk" : "")); } },
+          { key: "events", label: "Kejadian", render: function (v) { return (v || []).length === 1 ? eventLabel(v[0], data.catalogue) : num((v || []).length) + " kejadian"; } },
+          { key: "role", label: "Izin data", render: function (v) { return v === "owner" ? "Pemilik" : ROLE_LABEL[v] || v; } },
+          { key: "enabled", label: "Status", render: function (v, r) { return hookLoz(r); } },
+          { key: "last_delivery", label: "Pengiriman terakhir", render: function (v) { return v ? h("span", { className: "cn-chips" }, deliveryLoz(v.status), h("span", { className: "cn-nowrap", title: dt(v.at) }, rel(v.at))) : "Belum ada"; } }] })
+        : h(R.EmptyState, { title: "Belum ada webhook keluar", actions: h(R.Button, { variant: "primary", icon: "add", onClick: function () { setCreating(true); } }, "Buat webhook") },
+            "Webhook mengirim record yang dipilih ke alamat https sistem lain setiap kali dibuat, diubah, diajukan, dibatalkan atau dihapus. Setiap kiriman ditandatangani dan dicoba ulang kalau gagal."));
+    return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, body),
+      creating ? h(R.Drawer, { title: "Buat webhook keluar", subtitle: "Rahasia penanda tangan ditampilkan sekali setelah dibuat", icon: "send", wide: true, onClose: function () { setCreating(false); } },
+        h(R.DrawerSection, null, h(WebhookForm, { catalogue: data.catalogue, roles: data.roles, onCancel: function () { setCreating(false); },
+          onCreated: function (w) { setCreating(false); freshHookSecret = { id: w.id, value: w.secret_value }; list.reload(); ctx.nav("/webhooks/" + w.id); ctx.toast("ok", "Webhook dibuat", w.label); } }))) : null,
+      cur ? h(WebhookDetail, { key: cur.id, ctx: ctx, hook: cur, catalogue: data.catalogue,
+        onClose: function () { freshHookSecret = null; ctx.nav("/webhooks"); }, onChanged: list.reload }) : null);
   }
   /* ================================================================ Organisations */
   function effectivePlan(features, name) {
@@ -990,8 +1786,186 @@
               columns: [{ key: "name", label: "Nama", render: function (v, r) { return h("span", { className: "cn-person" }, h(R.Avatar, { name: v || r.email, size: 28 }), h("span", { className: "cn-cell-title" }, h("b", null, v || r.email), h("small", null, r.email))); } },
                 { key: "rl", label: "Peran", render: function (v, r) { return h("span", { className: "cn-chips" }, (r.roles || []).map(roleLoz)); } },
                 { key: "two_factor", label: "Dua langkah", render: function (v, r) { return v ? h(R.Lozenge, { tone: "ok" }, "Aktif") : h(R.Lozenge, { tone: (r.roles || []).indexOf("owner") >= 0 ? "bad" : "default" }, "Belum"); } },
+                // contract 0099 §3: a locked sign-in, and the owner's unlock in the session's own organisation
+                { key: "locked", label: "Masuk", render: function (v, r) {
+                  if (!v) return h("span", { className: "cn-muted" }, "Normal");
+                  var mine = sel === (ctx.me || {}).org && ((ctx.me || {}).roles || []).indexOf("owner") >= 0;
+                  return h("span", { className: "cn-chips" }, h(R.Lozenge, { tone: "bad" }, "Terkunci"), mine ? h(R.Button, { size: "sm", onClick: function () {
+                    api.unlockMember(r.id).then(function () { ctx.toast("ok", "Akses masuk dibuka", r.email); members.reload(); },
+                      function (e) { ctx.toast("bad", "Tidak bisa membuka kunci", (e && e.message) || ""); });
+                  } }, "Buka kunci") : null);
+                } },
                 { key: "status", label: "Status", render: function (v) { return v === "invited" ? h(R.Lozenge, { tone: "info" }, "Diundang") : v === "disabled" ? h(R.Lozenge, null, "Nonaktif") : h(R.Lozenge, { tone: "ok" }, "Aktif"); } },
                 { key: "last_seen_at", label: "Terakhir aktif", render: function (v) { return h("span", { className: "cn-nowrap", title: dt(v) }, v ? rel(v) : "Belum pernah"); } }] })))));
+  }
+
+  /* ================================================================ Masuk dengan SSO (contract 0096) */
+  function splitCerts(text) {
+    var out = [], re = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, m;
+    while ((m = re.exec(text || ""))) out.push(m[0] + "\n");
+    return out;
+  }
+  function copyText(ctx, text, what) {
+    var done = function () { ctx.toast("ok", what + " disalin"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { ctx.toast("warn", "Salin manual", text); });
+    else ctx.toast("warn", "Salin manual", text);
+  }
+  function CopyRow(p) {
+    return h("div", { className: "cn-copyrow" }, h("code", { className: "cn-mono cn-copyval" }, p.value || "—"),
+      p.value ? h(R.Button, { size: "sm", variant: "quiet", icon: "copy", "aria-label": "Salin " + p.label, onClick: function () { copyText(p.ctx, p.value, p.label); } }, "Salin") : null);
+  }
+  function SSOScreen(ctx) {
+    var v = useLoad(function () { return api.sso(); }, []);
+    var fs = useState(null), form = fs[0], setForm = fs[1];
+    var es = useState({}), errs = es[0], setErrs = es[1];
+    var bs = useState(null), busy = bs[0], setBusy = bs[1];
+    var ms = useState({ xml: "", url: "" }), md = ms[0], setMd = ms[1];
+    var ts = useState({ name: "", days: "" }), tk = ts[0], setTk = ts[1];
+    var ns = useState(null), fresh = ns[0], setFresh = ns[1];
+    var ds = useState(false), confirmDel = ds[0], setConfirmDel = ds[1];
+    var rs = useState(null), confirmRevoke = rs[0], setConfirmRevoke = rs[1];
+    var ls = useState(null), linkPw = ls[0], setLinkPw = ls[1];
+    useEffect(function () {
+      if (!v.data) return;
+      var st = v.data.settings || {};
+      setForm(Object.assign({}, st, { certs: (st.idp_certs || []).join(""), domainsText: (st.domains || []).join(", "), role_map: (st.role_map || []).slice() }));
+    }, [v.data]);
+    var head = h(R.PageHeader, { title: "Masuk dengan SSO", breadcrumb: ["Rangka Console", "Lapis 4", "Masuk dengan SSO"], onNavigate: function () {},
+      subtitle: "SAML 2.0 dan SCIM 2.0 untuk usaha ini. Penyedia identitas perusahaan menentukan siapa yang masuk; peran tetap diatur di Rangka." });
+    if (v.error) return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" },
+      v.error.status === 403 ? h(R.Alert, { tone: "info", title: "Khusus pemilik usaha" }, v.error.message) : h(ErrorBox, { error: v.error, onRetry: v.reload })));
+    if (!v.data || !form) return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, h(Loading)));
+    var d = v.data, sp = d.sp || {}, roles = (d.roles || []).map(function (r) { return { value: r.name, label: r.label + " (" + r.name + ")" }; });
+    var roleOpts = [{ value: "", label: "Tidak ada" }].concat(roles);
+    function set(k, val) { var n = Object.assign({}, form); n[k] = val; setForm(n); var e = Object.assign({}, errs); delete e[k]; setErrs(e); }
+    function body() {
+      return { enabled: !!form.enabled, label: form.label || "", idp_entity_id: form.idp_entity_id || "", idp_sso_url: form.idp_sso_url || "", idp_certs: splitCerts(form.certs),
+        metadata_url: form.metadata_url || "", attr_email: form.attr_email || "", attr_name: form.attr_name || "", attr_groups: form.attr_groups || "",
+        role_map: (form.role_map || []).filter(function (r) { return r.group || r.role; }), jit: !!form.jit, jit_role: form.jit_role || "",
+        domains: (form.domainsText || "").split(/[\s,]+/).filter(Boolean), sso_required: !!form.sso_required, scim_role: form.scim_role || "" };
+    }
+    function save() {
+      setBusy("save");
+      api.saveSSO(body()).then(function () { setBusy(null); ctx.toast("ok", "Pengaturan SSO disimpan"); v.reload(); },
+        function (e) { setBusy(null); var f = e && e.body && e.body.error && e.body.error.field; if (f) { var x = {}; x[f === "idp_certs" ? "certs" : f === "domains" ? "domainsText" : f] = e.message; setErrs(x); } ctx.toast("bad", "Belum bisa disimpan", e.message); });
+    }
+    function readMetadata(fromUrl) {
+      setBusy(fromUrl ? "mdurl" : "mdxml");
+      api.ssoMetadata(fromUrl ? { url: md.url } : { xml: md.xml }).then(function (m) {
+        setBusy(null);
+        setForm(Object.assign({}, form, { idp_entity_id: m.idp_entity_id, idp_sso_url: m.idp_sso_url, certs: (m.idp_certs || []).join(""), metadata_url: fromUrl ? md.url : form.metadata_url }));
+        ctx.toast("ok", "Metadata terbaca", "Periksa isiannya lalu simpan.");
+      }, function (e) { setBusy(null); ctx.toast("bad", "Metadata tidak bisa dibaca", e.message); });
+    }
+    function readFile(ev) {
+      var file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      var rd = new FileReader();
+      rd.onload = function () { setMd({ xml: String(rd.result || ""), url: md.url }); };
+      rd.readAsText(file);
+    }
+    function link() {
+      setBusy("link");
+      api.linkSSO(ctx.me && ctx.me.org || "", "/console/#/sso", linkPw || "").then(function (r) { window.location.href = r.location; },
+        function (e) { setBusy(null); ctx.toast("bad", "Belum bisa menghubungkan", e.message); });
+    }
+    function ackKey() {
+      setBusy("ack");
+      api.ackSPKey().then(function () { setBusy(null); ctx.toast("ok", "Catatan sertifikat ditutup"); v.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Belum bisa disimpan", e.message); });
+    }
+    function mint() {
+      setBusy("mint");
+      api.createSCIMToken({ name: tk.name, expires_in_days: tk.days ? parseInt(tk.days, 10) || 0 : 0 }).then(function (r) { setBusy(null); setFresh(r.token); setTk({ name: "", days: "" }); v.reload(); },
+        function (e) { setBusy(null); ctx.toast("bad", "Token belum dibuat", e.message); });
+    }
+    function revoke(id) {
+      setConfirmRevoke(null);
+      api.revokeSCIMToken(id).then(function () { ctx.toast("ok", "Token dicabut"); v.reload(); }, function (e) { ctx.toast("bad", "Token belum dicabut", e.message); });
+    }
+    function remove() {
+      setConfirmDel(false);
+      api.deleteSSO().then(function () { ctx.toast("ok", "Pengaturan SSO dihapus"); setFresh(null); v.reload(); }, function (e) { ctx.toast("bad", "Belum bisa dihapus", e.message); });
+    }
+    var rows = form.role_map || [];
+    return h(React.Fragment, null, head,
+      h("div", { className: "rk-shell-content" },
+        sp.certificate_regenerated_at ? h(R.Alert, { tone: "warn", title: "Sertifikat SP berubah",
+          actions: h(R.Button, { size: "sm", onClick: ackKey, loading: busy === "ack" }, "Sudah diperbarui di penyedia") },
+          "Pasangan kunci SP usaha ini dibuat ulang " + rel(sp.certificate_regenerated_at) + " (misalnya setelah usaha dipulihkan dari arsip). Metadata dan sertifikat SP di bawah sudah baru: perbarui di penyedia identitas, terutama kalau penyedia mengenkripsi assertion, karena sampai itu masuk dengan SSO bisa gagal.") : null,
+        h(R.Card, { title: "Data untuk penyedia identitas", extra: h("span", { className: "rk-card-sub" }, "Tempel di aplikasi SAML perusahaanmu") },
+          h(R.Descriptions, { column: 1, items: [
+            ["Entity ID (Audience)", h(CopyRow, { ctx: ctx, label: "Entity ID", value: sp.entity_id })],
+            ["ACS URL (Reply URL)", h(CopyRow, { ctx: ctx, label: "ACS URL", value: sp.acs_url })],
+            ["Metadata SP", h(CopyRow, { ctx: ctx, label: "Alamat metadata", value: sp.metadata_url })],
+            ["Sertifikat SP", sp.certificate ? h(CopyRow, { ctx: ctx, label: "Sertifikat SP", value: sp.certificate }) : h("span", { className: "cn-muted" }, "Dibuat saat pengaturan pertama kali disimpan.")]] })),
+        h(Section, { title: "Penyedia identitas", description: "Isi dari metadata IdP, atau ketik sendiri. Hanya binding HTTP-Redirect yang dipakai untuk memulai masuk." },
+          h("div", { className: "cn-grid2" },
+            h(R.Card, { title: "Dari metadata" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Alamat metadata (https)", value: md.url, placeholder: "https://login.contoh.example/federationmetadata.xml", onChange: function (e) { setMd({ xml: md.xml, url: e.target.value }); } }),
+              h("div", null, h(R.Button, { onClick: function () { readMetadata(true); }, loading: busy === "mdurl", disabled: !md.url }, "Ambil dari alamat")),
+              h(R.Textarea, { label: "Atau tempel XML metadata", rows: 4, value: md.xml, onChange: function (e) { setMd({ xml: e.target.value, url: md.url }); } }),
+              h("label", { className: "cn-file" }, h("span", null, "Atau pilih file .xml"), h("input", { type: "file", accept: ".xml,application/xml,text/xml", onChange: readFile })),
+              h("div", null, h(R.Button, { onClick: function () { readMetadata(false); }, loading: busy === "mdxml", disabled: !md.xml }, "Baca metadata")))),
+            h(R.Card, { title: "Isian penyedia" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Teks tombol", hint: "Muncul sebagai \"Masuk dengan …\". Kosong: SSO.", value: form.label || "", onChange: function (e) { set("label", e.target.value); }, error: errs.label }),
+              h(R.Field, { label: "Entity ID penyedia", value: form.idp_entity_id || "", onChange: function (e) { set("idp_entity_id", e.target.value); }, error: errs.idp_entity_id }),
+              h(R.Field, { label: "Alamat SSO penyedia (HTTP-Redirect)", type: "url", value: form.idp_sso_url || "", onChange: function (e) { set("idp_sso_url", e.target.value); }, error: errs.idp_sso_url }),
+              h(R.Textarea, { label: "Sertifikat penanda tangan (PEM)", hint: errs.certs || "Boleh lebih dari satu untuk pergantian sertifikat. Pesan tanpa tanda tangan selalu ditolak.", rows: 4, value: form.certs || "", onChange: function (e) { set("certs", e.target.value); } }))))),
+        h(Section, { title: "Atribut dan peran", description: "Nama atribut kosong memakai NameID (kalau berupa e-mail) atau nama atribut yang umum." },
+          h("div", { className: "cn-grid2" },
+            h(R.Card, { title: "Atribut" }, h("div", { className: "cn-stackv" },
+              h(R.Field, { label: "Atribut e-mail", value: form.attr_email || "", placeholder: "email", onChange: function (e) { set("attr_email", e.target.value); } }),
+              h(R.Field, { label: "Atribut nama", value: form.attr_name || "", placeholder: "displayName", onChange: function (e) { set("attr_name", e.target.value); } }),
+              h(R.Field, { label: "Atribut grup", value: form.attr_groups || "", placeholder: "groups", onChange: function (e) { set("attr_groups", e.target.value); } }))),
+            h(R.Card, { title: "Grup ke peran", extra: h("span", { className: "rk-card-sub" }, "Baris pertama yang cocok dipakai. Pemilik tidak pernah diubah.") }, h("div", { className: "cn-stackv" },
+              rows.length ? rows.map(function (r, i) {
+                return h("div", { key: i, className: "cn-maprow" },
+                  h(R.Field, { label: "Grup", value: r.group, onChange: function (e) { var n = rows.slice(); n[i] = { group: e.target.value, role: r.role }; set("role_map", n); } }),
+                  h(R.NativeSelect, { label: "Peran", value: r.role, options: roleOpts, onChange: function (e) { var n = rows.slice(); n[i] = { group: r.group, role: e.target.value }; set("role_map", n); } }),
+                  h(R.Button, { variant: "quiet", icon: "delete", "aria-label": "Hapus baris " + (i + 1), onClick: function () { set("role_map", rows.filter(function (_, j) { return j !== i; })); } }));
+              }) : h("p", { className: "cn-muted" }, "Belum ada. Tanpa baris, peran anggota tidak diubah saat masuk."),
+              errs.role_map ? h(R.Alert, { tone: "bad" }, errs.role_map) : null,
+              h("div", null, h(R.Button, { icon: "add", onClick: function () { set("role_map", rows.concat([{ group: "", role: "" }])); } }, "Tambah baris")))))),
+        h(Section, { title: "Anggota" },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Field, { label: "Domain e-mail perusahaan", hint: errs.domainsText || "Dipisah koma. Akun yang ada hanya dihubungkan otomatis kalau e-mailnya di domain ini dan akun itu tidak dipakai di usaha lain.", value: form.domainsText || "", onChange: function (e) { set("domainsText", e.target.value); } }),
+            h(R.Switch, { label: "Buat anggota otomatis", description: "Orang dengan e-mail di domain di atas yang belum punya akun langsung jadi anggota saat pertama masuk. Mati: hanya orang yang sudah diundang atau dikirim SCIM.", checked: !!form.jit, onChange: function (on) { set("jit", on); } }),
+            form.jit ? h(R.NativeSelect, { label: "Peran anggota baru", value: form.jit_role || "", options: roleOpts, onChange: function (e) { set("jit_role", e.target.value); } }) : null,
+            errs.jit_role ? h(R.Alert, { tone: "bad" }, errs.jit_role) : null,
+            h(R.NativeSelect, { label: "Peran bawaan SCIM", value: form.scim_role || "", options: roleOpts, onChange: function (e) { set("scim_role", e.target.value); } })))),
+        h(Section, { title: "Keamanan" },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Switch, { label: "Aktifkan masuk dengan SSO", description: "Tombol masuk muncul di halaman masuk. Hanya masuk yang dimulai dari Rangka yang diterima.", checked: !!form.enabled, onChange: function (on) { set("enabled", on); } }),
+            h(R.Switch, { label: "Wajibkan SSO", description: "Anggota selain pemilik tidak bisa lagi masuk dengan kata sandi, dan sesi kata sandi mereka langsung berakhir. Pemilik tetap bisa masuk dengan kata sandi sebagai jalan darurat.", checked: !!form.sso_required, onChange: function (on) { set("sso_required", on); } }),
+            errs.sso_required ? h(R.Alert, { tone: "bad" }, errs.sso_required) : null,
+            h("div", { className: "cn-actions" },
+              h(R.Button, { variant: "primary", onClick: save, loading: busy === "save" }, "Simpan"),
+              d.saved && d.settings.enabled ? h("a", { className: "rk-btn", href: (sp.login_url || "") + "?to=" + encodeURIComponent("/console/#/sso") }, "Coba masuk") : null,
+              d.saved && d.settings.enabled ? h(R.Button, { onClick: function () { setLinkPw(""); }, loading: busy === "link" }, "Hubungkan akun SSO saya") : null,
+              d.saved ? h(R.Button, { variant: "danger", onClick: function () { setConfirmDel(true); } }, "Hapus pengaturan") : null)))),
+        h(Section, { title: "Token SCIM", description: "Untuk sinkronisasi anggota dari direktori (Entra ID, Okta, JumpCloud). Satu token per aplikasi direktori." },
+          h(R.Card, null, h("div", { className: "cn-stackv" },
+            h(R.Descriptions, { column: 1, items: [["Alamat dasar SCIM", h(CopyRow, { ctx: ctx, label: "Alamat SCIM", value: (d.scim || {}).url })]] }),
+            fresh ? h(R.Alert, { tone: "warn", title: "Salin token sekarang", onClose: function () { setFresh(null); } }, "Token ini tidak akan ditampilkan lagi. ", h(CopyRow, { ctx: ctx, label: "Token SCIM", value: fresh })) : null,
+            h(R.Table, { key: "tk" + ((d.scim || {}).tokens || []).length, card: false, emptyText: "Belum ada token", rows: ((d.scim || {}).tokens || []).map(function (t) { return Object.assign({}, t, { id: String(t.id), tid: t.id }); }),
+              columns: [{ key: "name", label: "Nama", render: function (val) { return val || "—"; } },
+                { key: "created_at", label: "Dibuat", render: function (val, r) { return h("span", { title: dt(val) }, rel(val) + " · " + (r.created_by || "")); } },
+                { key: "last_used_at", label: "Terakhir dipakai", render: function (val) { return val ? h("span", { title: dt(val) }, rel(val)) : "Belum pernah"; } },
+                { key: "expires_at", label: "Berlaku sampai", render: function (val) { return val ? dt(val) : "Tanpa batas"; } },
+                { key: "tid", label: "", render: function (val) { return h(R.Button, { size: "sm", variant: "danger", onClick: function () { setConfirmRevoke(val); } }, "Cabut"); } }] }),
+            h("div", { className: "cn-maprow" },
+              h(R.Field, { label: "Nama token", value: tk.name, placeholder: "Entra ID", onChange: function (e) { setTk({ name: e.target.value, days: tk.days }); } }),
+              h(R.Field, { label: "Berlaku (hari, kosong = tanpa batas)", numeric: true, value: tk.days, onChange: function (e) { setTk({ name: tk.name, days: e.target.value.replace(/[^0-9]/g, "") }); } }),
+              h(R.Button, { icon: "key", onClick: mint, loading: busy === "mint", disabled: !d.saved }, "Buat token")),
+            !d.saved ? h("p", { className: "cn-muted" }, "Simpan pengaturan di atas dulu sebelum membuat token.") : null)))),
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus pengaturan SSO?", confirmLabel: "Hapus", cancelLabel: "Batal", onClose: function () { setConfirmDel(false); }, onConfirm: remove },
+        "Tombol masuk dengan SSO hilang, kewajiban SSO berakhir, dan semua token SCIM dicabut. Akun dan keanggotaan tetap ada.") : null,
+      confirmRevoke != null ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Cabut token SCIM?", confirmLabel: "Cabut", cancelLabel: "Batal", onClose: function () { setConfirmRevoke(null); }, onConfirm: function () { revoke(confirmRevoke); } },
+        "Direktori yang memakai token ini berhenti menyinkronkan anggota sampai diberi token baru.") : null,
+      linkPw != null ? h(R.Dialog, { title: "Hubungkan akun SSO", confirmLabel: "Lanjut ke penyedia", cancelLabel: "Batal", onClose: function () { setLinkPw(null); }, onConfirm: function () { link(); } },
+        h("p", null, "Ketik kata sandimu untuk memastikan ini memang akunmu. Setelah itu kamu masuk di penyedia identitas, dan akun SSO itu terhubung ke akun ini."),
+        h(R.Field, { label: "Kata sandi", type: "password", autoComplete: "current-password", value: linkPw, onChange: function (e) { setLinkPw(e.target.value); } })) : null);
   }
   /* ================================================================ Appearance */
   var SWATCH_GROUPS = [["Aksi dan pilihan", ["primary", "primary-hover", "link", "selected", "selected-ink", "focus"]], ["Permukaan", ["app", "surface", "soft", "line", "line-strong", "border"]],
@@ -1059,7 +2033,7 @@
     var rows = data.filter(function (x) { return (!(f.kind || []).length || f.kind.indexOf(grp(x.kind)) >= 0) && (!(f.actor || []).length || f.actor.indexOf(x.actor) >= 0) && (!(f.org || []).length || f.org.indexOf(x.org || "-") >= 0); })
       .map(function (x, i) { return Object.assign({ id: "a" + i + x.at }, x); });
     var pages = Math.max(1, Math.ceil(rows.length / SIZE)), pg = Math.min(page, pages);
-    var KLBL = { auth: "Masuk dan token", changeset: "Change set", record: "Data", job: "Job", schedule: "Jadwal", member: "Member", connector: "Konektor", system: "Sistem", automation: "Otomasi", flow: "Flow" };
+    var KLBL = { auth: "Masuk dan token", changeset: "Change set", record: "Data", job: "Job", schedule: "Jadwal", member: "Member", connector: "Konektor", system: "Sistem", automation: "Otomasi", flow: "Flow", trash: "Sampah", history: "Riwayat" };
     var filters = h(R.FilterBar, { key: "fb", search: false, value: f, onChange: function (v) { setF(v); setPage(1); }, filters: [
       { key: "kind", label: "Jenis", options: kinds.map(function (k) { return { value: k, label: KLBL[k] || k, count: opts.filter(function (x) { return grp(x.kind) === k; }).length }; }) },
       { key: "actor", label: "Pelaku", options: actors.map(function (k) { return { value: k, label: k, avatar: /@/.test(k) }; }) },
@@ -1078,6 +2052,30 @@
             { key: "kind", label: "Jenis", render: function (v) { return mono(v); } },
             { key: "target", label: "Target", render: function (v) { return mono(v); } },
             { key: "summary", label: "Ringkasan", render: function (v) { return h("span", { className: "cn-wrap" }, v); } }] })));
+  }
+  /* ================================================================ Sampah (contract 0104) */
+  /** Deleted records waiting in the restore bin, newest first. Restore and purge happen in the app, where the record's
+   *  fields and the person's permissions are at hand: a row opens /app/#/sampah/<model>/<uid>. */
+  function TrashScreen(ctx) {
+    var t = useLoad(function () { return api.trash({ limit: 100 }); }, [ctx.csRev]);
+    var page = t.data || {}, rows = (page.data || []).map(function (x) { return Object.assign({}, x, { id: x.id }); });
+    function open(r) {
+      if (api.mode === "demo") { ctx.toast("info", "Mode demo", "Pulihkan atau hapus permanen dari aplikasi yang tersambung ke kernel."); return; }
+      window.open((api.baseUrl || "") + "/app/#/sampah/" + encodeURIComponent(r.model) + "/" + encodeURIComponent(r.uid), "_blank", "noopener");
+    }
+    return h(React.Fragment, null,
+      h(R.PageHeader, { title: "Sampah", breadcrumb: ["Rangka Console", "Lapis 4 · Organisasi", "Sampah"], onNavigate: function () {},
+        subtitle: "Record yang dihapus, disimpan " + num(page.retention_days || 30) + " hari sebelum terhapus permanen. Pulihkan atau hapus permanen dari aplikasi.",
+        extra: [h(R.Button, { key: "r", icon: "refresh", onClick: t.reload }, "Muat ulang")] }),
+      h("div", { className: "rk-shell-content" },
+        t.error ? h(ErrorBox, { error: t.error, onRetry: t.reload }) :
+        h(R.Table, { key: "tr" + rows.length, card: false, loading: t.loading && !t.data, loadingRows: 6, searchPlaceholder: "Cari di Sampah…", emptyText: "Sampah kosong",
+          rows: rows, onOpen: open,
+          columns: [{ key: "deleted_at", label: "Dihapus", render: function (v) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap" }, dt(v)), h("small", null, rel(v))); } },
+            { key: "name", label: "Data", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, r.title || v), h("small", null, (r.model_label || r.model) + " · " + v)); } },
+            { key: "deleted_by", label: "Oleh", render: function (v) { return /@/.test(v) ? h("span", { className: "cn-person" }, h(R.Avatar, { name: v, size: 20 }), v) : h(R.Lozenge, { tone: "default" }, v); } },
+            { key: "purge_at", label: "Terhapus permanen", render: function (v) { return h("span", { className: "cn-nowrap" }, dt(v)); } },
+            { key: "attachments", label: "Lampiran", render: function (v) { return v ? num(v) : "–"; } }] })));
   }
   /* ================================================================ login (kernel mode, no session) */
   function Login(p) {
@@ -1190,21 +2188,26 @@
     var isDark = theme === "dark" || (theme === "system" && sysDark);
     var ctx = { route: route, meta: meta, status: status, me: me, csList: csList, csRev: csRev, live: live, nav: nav, toast: toast, isDark: isDark,
       reloadAll: function () { loadMeta(); loadStatus(); loadCs(); setCsRev(csRev + 1); toast("info", "Dimuat ulang", demo ? "Data demo" : "Dari kernel"); },
-      reloadMeta: loadMeta, csChanged: function () { loadCs(); setCsRev(function (x) { return x + 1; }); loadStatus(); }, openPropose: function () { setPropose(true); } };
+      reloadMeta: loadMeta, csChanged: function () { loadCs(); setCsRev(function (x) { return x + 1; }); loadStatus(); }, openPropose: function (path) { setPropose(typeof path === "string" ? path : true); } };
     var screen = route.screen, body;
     if (screen === "system") body = h(SystemScreen, ctx);
     else if (screen === "connectors") body = h(ConnectorsScreen, ctx);
+    else if (screen === "mappings") body = h(MappingsScreen, ctx);
+    else if (screen === "webhooks") body = h(WebhooksScreen, ctx);
     else if (screen === "orgs") body = h(OrgsScreen, ctx);
+    else if (screen === "sso") body = h(SSOScreen, ctx);
     else if (screen === "apps") body = h(AppsScreen, ctx);
     else if (screen === "processes") body = h(ProcessesScreen, ctx);
     else if (screen === "catalogue") body = h(CatalogueScreen, ctx);
+    else if (screen === "packages") body = h(PackagesScreen, ctx);
     else if (screen === "appearance") body = h(AppearanceScreen, ctx);
     else if (screen === "changesets") body = h(ChangesetList, ctx);
     else if (screen === "audit") body = h(AuditScreen, ctx);
+    else if (screen === "sampah") body = h(TrashScreen, ctx);
     else body = h(Overview, ctx);
 
     var cmdGroups = [
-      { label: "Layar", items: SCREENS.map(function (s) { return { label: s.label, icon: s.icon, sub: s.group, onSelect: function () { nav("/" + s.id); } }; }).concat([{ label: "Sumber system.rk", icon: "invoice", sub: "Lapis 2", onSelect: function () { nav("/system/source"); } }, { label: "Usulkan perubahan", icon: "add", sub: "Change set baru", onSelect: function () { setPropose(true); } }]) },
+      { label: "Layar", items: SCREENS.concat([SUB_SCREENS.mappings]).map(function (s) { return { label: s.label, icon: s.icon, sub: s.group, onSelect: function () { nav("/" + s.id); } }; }).concat([{ label: "Sumber system.rk", icon: "invoice", sub: "Lapis 2", onSelect: function () { nav("/system/source"); } }, { label: "Usulkan perubahan", icon: "add", sub: "Change set baru", onSelect: function () { setPropose(true); } }]) },
       { label: "Model", items: Object.keys(meta.models || {}).map(function (m) { return { label: L(meta.models[m].label) || m, icon: meta.models[m].icon || "invoice", sub: meta.models[m].app + " · " + m, onSelect: function () { nav("/apps/model/" + m); } }; }) },
       { label: "Dasbor dan flow", items: Object.keys(meta.dashboards || {}).map(function (d) { return { label: L(meta.dashboards[d].label) || d, icon: "dashboard", sub: "Dasbor · " + d, onSelect: function () { nav("/apps/dashboard/" + d); } }; })
         .concat(Object.keys(meta.flows || {}).map(function (f) { return { label: L(meta.flows[f].label) || f, icon: "time", sub: "Flow · " + f, onSelect: function () { nav("/apps/flow/" + f); } }; })) },
@@ -1262,7 +2265,7 @@
           mark: h("span", { className: "tile", style: { background: "var(--brand)" } }, h(R.Icon, { name: "settings" })),
           onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: r.left, bottom: r.bottom }); } },
         search: { label: "Cari", onOpen: openCmd },
-        pinned: pinned, groups: groups, current: screen, onNavigate: function (id) { setRailOpen(false); nav("/" + id); },
+        pinned: pinned, groups: groups, current: (SUB_SCREENS[screen] || {}).parent || screen, onNavigate: function (id) { setRailOpen(false); nav("/" + id); },
         collapsed: narrow, float: floating, onToggleCollapse: phone ? undefined : toggleCollapsed, footer: footer }),
       navOpen ? h("div", { className: "cn-nav-scrim", onClick: function () { setNavOpen(false); } }) : null,
       floating ? h("div", { className: "cn-rail-scrim", onClick: function () { setRailOpen(false); } }) : null,
@@ -1278,7 +2281,7 @@
       aiOn ? h(window.RangkaApp.AssistantRoot, { key: aiKey, api: aiApi, storageKey: aiKey, getContext: aiPage, navigate: function (hash) { location.hash = hash; },
         onPreview: function (id) { nav("/changesets/" + encodeURIComponent(id)); }, onOpenUbah: function (id) { nav("/changesets/" + encodeURIComponent(id)); },
         blocked: function () { return false; }, control: aiRef }) : null,
-      propose ? h(ProposeDialog, Object.assign({}, ctx, { onClose: function () { setPropose(false); } })) : null,
+      propose ? h(ProposeDialog, Object.assign({}, ctx, { initialPath: typeof propose === "string" ? propose : "", onClose: function () { setPropose(false); } })) : null,
       h(R.Toaster, { float: true }, toasts.map(function (t) { return h(R.Toast, { key: t.id, tone: t.tone, title: t.title, onClose: function () { setToasts(function (x) { return x.filter(function (y) { return y.id !== t.id; }); }); } }, t.body); })));
   }
 
@@ -1290,6 +2293,6 @@
     return h(App);
   }
 
-  window.RangkaConsole = { api: api };
+  window.RangkaConsole = { api: api, tierEnvRows: tierEnvRows };
   ReactDOM.createRoot(document.getElementById("rk-app")).render(h(Root));
 })();

@@ -56,18 +56,25 @@
     "api.js",
     "engine.js",
     "list.js",
+    "views.js",
     "fields.js",
+    "workflow.js",
     "form.js",
     "approvals.js",
+    "events.js",
     "notices.js",
     "ubah.js",
     "dashboard.js",
     "docs.js",
+    "history.js",
+    "trash.js",
+    "timeline.js",
+    "comments.js",
     "import.js",
     "../canvas/canvas.js",
     "process.js",
     "catalogue.js",
-    "team.js", "tampilan.js",
+    "team.js", "security.js", "tampilan.js", "publik.js",
     "tur.js",
     "mulai.js",
     "ai.js",
@@ -116,7 +123,7 @@
 
   /**
    * What a push shows (contract 0074 §6). The body is JSON {title, body, url, tag, severity} as Rangka Cloud sends it
-   * (rangka-cloud internal/notify/push.go). Anything else shows a generic notice. url is kept only when it is a path
+   * (rangka-cloud internal/notify/push.go) and as the kernel sends it (contract 0098 §3, internal/push). Anything else shows a generic notice. url is kept only when it is a path
    * inside this worker's scope ("/app/..."); otherwise the notification opens the app's home.
    */
   function pushView(raw, scopePath) {
@@ -149,8 +156,9 @@
 
   if (typeof self.addEventListener !== "function" || !self.caches) return; // loaded by a unit test
 
-  // Web push. Hosted businesses subscribe through Rangka Cloud (the page relays the ask, contract 0074 §6), and the
-  // push arrives here when this worker owns the subscription. It only shows the notice and opens the app on click.
+  // Web push. Hosted businesses subscribe through Rangka Cloud (the page relays the ask, contract 0074 §6); a page that
+  // is not framed subscribes this worker with its own kernel's VAPID key (pwa.js, contract 0098 §5), and the kernel
+  // sends the same {title, body, url, tag, severity}. It only shows the notice and opens the app on click.
   self.addEventListener("push", function (e) {
     var d = null;
     try { d = e.data ? e.data.json() : null; } catch (err) { d = null; }

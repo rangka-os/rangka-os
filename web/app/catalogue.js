@@ -12,6 +12,10 @@
  * Host connectors (contract 0063 §2, provided_by: host) carry the ◆ "Disediakan Rangka Cloud" marker. Rangka Cloud
  * sets their keys, so one that is installed without keys says "Menunggu Rangka Cloud", never "Perlu kunci" or
  * "Atur kunci". One this kernel does not serve (host_unavailable) shows only under the filter Semua.
+ *
+ * Certification tiers (contract 0079 §1): a verified connector's card says "Diuji tim Rangka", an unofficial one
+ * "Tidak resmi" (the detail panel adds the reason as a warning); community, the default, adds nothing to the card.
+ * A connector with environments (contract 0079 §2) names the active one in the detail panel.
  */
 (function (global) {
   "use strict";
@@ -35,6 +39,44 @@
     if (x.state === "host_unavailable") return false;
     return (filter === "on") === !!x.installed;
   }
+  /** The tier marker of a card: [tone, words], or null for community (the default). */
+  function tierMark(c) {
+    if (!c) return null;
+    if (c.tier === "verified") return ["ok", "Diuji tim Rangka"];
+    if (c.tier === "unofficial") return ["warn", "Tidak resmi"];
+    return null;
+  }
+  var MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  /** YYYY-MM-DD as "20 November 2026"; anything else as it is. */
+  function idDate(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+    return m && MONTHS[+m[2] - 1] ? +m[3] + " " + MONTHS[+m[2] - 1] + " " + m[1] : v;
+  }
+  /** The detail row of the tier, in plain words. */
+  function tierText(c) {
+    if (c.tier === "verified") return "Diuji langsung oleh tim Rangka" + (c.verified_at ? " pada " + idDate(c.verified_at) : "");
+    if (c.tier === "unofficial") return "Memakai API tidak resmi";
+    return "Belum diuji langsung oleh tim Rangka";
+  }
+  /** The active environment's words: its label, else its name, with "(tanpa transaksi nyata)" for a test environment. */
+  function envText(c, L) {
+    var e = (c.environments || []).filter(function (x) { return x.name === c.environment; })[0];
+    if (!e) return null;
+    var word = (L && L(e.label)) || e.name;
+    return e.test ? word + " (tanpa transaksi nyata)" : word;
+  }
+  /** The warning of an unofficial connector: its reason, the ban sentence unless the reason already says so, and
+   *  who approves installing it. */
+  function unofficialText(c, L) {
+    var reason = (L ? L(c.risk && c.risk.reason) : "") || "Penyedianya tidak mengizinkan cara ini.";
+    if (!/[.!?]$/.test(reason)) reason += ".";
+    var ban = /blokir|ban(ned)?\b/i.test(reason) ? "" : " Nomor atau akun usaha bisa diblokir oleh penyedianya.";
+    return reason + ban + " Pemasangannya perlu persetujuan pemilik usaha.";
+  }
+  RA.catalogueUnofficialText = unofficialText;
+  RA.catalogueTierMark = tierMark;
+  RA.catalogueTierText = tierText;
+  RA.catalogueEnvText = envText;
   RA.catalogueConnStatus = connStatus;
   RA.catalogueShownBy = shownBy;
   RA.catalogueIsHost = isHost;
@@ -70,11 +112,12 @@
   }
 
   function Card(p) {
-    var x = p.item, st = p.status;
+    var x = p.item, st = p.status, tier = p.conn ? tierMark(x) : null;
     return h("li", null, h("button", { type: "button", className: "ap-cat-card", onClick: p.onOpen, "data-name": x.name },
       h("span", { className: "ap-cat-icon", "aria-hidden": "true" }, h(R.Icon, { name: p.icon })),
       h("span", { className: "ap-cat-text" }, h("b", null, titleOf(x)), summaryOf(x) ? h("span", { className: "ap-muted" }, summaryOf(x)) : null,
-        isHost(x) ? h("span", { className: "ap-cat-host" }, HOST_MARK) : null),
+        isHost(x) ? h("span", { className: "ap-cat-host" }, HOST_MARK) : null,
+        tier ? h("span", { className: "ap-cat-tier ap-cat-tier-" + tier[0] }, tier[1]) : null),
       h(R.Lozenge, { tone: st[0] }, st[1])));
   }
 
@@ -88,6 +131,8 @@
     if (conn) {
       if (host) rows.push(["Layanan", HOST_MARK]);
       if (x.vendor) rows.push(["Penyedia", x.vendor]);
+      rows.push(["Status uji", tierText(x)]);
+      if (envText(x, L)) rows.push(["Lingkungan", envText(x, L)]);
       rows.push(["Mengirim data ke", (x.hosts || []).length ? x.hosts.join(", ") : "Belum tercatat"]);
       rows.push(["Dipakai oleh", (x.used_by || []).length ? x.used_by.length + " alur kerja" : "Belum dipakai"]);
       if (x.money) rows.push(["Uang", "Menyentuh pembayaran atau saldo"]);
@@ -124,6 +169,8 @@
     }
     return h(R.Drawer, { title: titleOf(x), subtitle: summaryOf(x), icon: conn ? "plug" : "apps", onClose: p.onClose,
       headerActions: h(R.Lozenge, { tone: st[0] }, st[1]) },
+      conn && x.tier === "unofficial" ? h(R.DrawerSection, null, h(R.Alert, { tone: "warn", title: "Sambungan tidak resmi" },
+        unofficialText(x, L))) : null,
       h(R.DrawerSection, null, h(R.Descriptions, { column: 1, items: rows })),
       actions ? h(R.DrawerSection, null, err ? h(R.Alert, { tone: "bad", title: err }) : null,
         h("div", { className: "ap-cat-acts" }, actions),
@@ -168,7 +215,7 @@
       if (!list.length) return null;
       return h("section", { key: c[0], className: "ap-cat-group", "data-category": c[0] }, h("h2", null, c[1]),
         h("ul", { className: "ap-cat-list" }, list.map(function (x) {
-          return h(Card, { key: x.name, item: x, icon: tab === "modul" ? "apps" : "plug", status: tab === "modul" ? unitStatus(x) : connStatus(x), onOpen: function () { setOpen(x.name); } });
+          return h(Card, { key: x.name, item: x, conn: tab !== "modul", icon: tab === "modul" ? "apps" : "plug", status: tab === "modul" ? unitStatus(x) : connStatus(x), onOpen: function () { setOpen(x.name); } });
         })));
     });
 

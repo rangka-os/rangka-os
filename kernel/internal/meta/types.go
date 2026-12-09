@@ -4,6 +4,7 @@ package meta
 import (
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
@@ -18,10 +19,11 @@ var SystemFields = map[string]bool{"name": true, "status": true, "created_by": t
 
 // Methods of the CEL dialect (rangka_validate.py METHODS): the macros (cel parse.go macro()) and what cel
 // eval.go method() runs. Keep the three in step.
-var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid"}
+var Methods = []string{"all", "exists", "exists_one", "map", "filter", "size", "sum", "join", "contains", "startsWith", "endsWith", "matches", "replace", "lowerAscii", "upperAscii", "trim", "emvcoTag", "emvcoValid", "split", "substring", "indexOf", "lastIndexOf"}
 
-// Functions of the CEL dialect (rangka_validate.py FUNCTIONS).
-var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code"}
+// Functions of the CEL dialect (rangka_validate.py FUNCTIONS). The edi_* helpers (contract 0095) are for connectors
+// and flows only (ediModelCall).
+var Functions = []string{"today", "round", "duration", "size", "sum", "map", "option", "app_installed", "truncate", "now", "add_months", "days_between", "distance_m", "epoch", "timestamp", "int", "double", "string", "min", "max", "clock", "random_code", "sha256", "sha512", "sha1", "md5", "base64_encode", "base64url_encode", "base64_decode", "url_encode", "url_decode", "url_query", "edi_parse", "edi_render", "edi_segments", "edi_loops", "edi_value", "edi_ack"}
 
 // Globals readable in expressions (org and tax: contract 0010 §8).
 var Globals = map[string]bool{"user": true, "org": true, "tax": true, "true": true, "false": true, "null": true, "event": true}
@@ -65,6 +67,20 @@ type Field struct {
 	Raw                       map[string]any
 }
 
+// ValuesTracked reports whether the record history keeps the field's values (contract 0101 §4): false with
+// track_changes: false, whose changes are recorded as changed only.
+func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false }
+
+// OnDelete is what a delete of the record a link field points at does to records that link it through this field
+// (contract 0106 §1): "restrict" (the default), "cascade" or "set_null".
+func (f *Field) OnDelete() string {
+	switch v, _ := f.Raw["on_delete"].(string); v {
+	case "cascade", "set_null":
+		return v
+	}
+	return "restrict"
+}
+
 // IsNumeric reports whether the field holds a number.
 func (f *Field) IsNumeric() bool { return Numeric[f.Type] }
 
@@ -105,12 +121,19 @@ type Model struct {
 	Realtime                      bool
 	// AppendOnly (contract 0026): rows are written only by flows, hooks and seed; nobody, the owner included,
 	// creates them through the API or updates or deletes them. A correction is a new (reversing) row.
-	AppendOnly         bool
+	AppendOnly bool
+	// TrackChanges (contract 0101 §6): the model's writes leave field-level versions (rk_record_versions). False
+	// with track_changes: false and for append_only models. A child model's rows follow their document.
+	TrackChanges bool
+	// Trash (contract 0104 §8): a deleted record goes to Sampah (rk_deleted_records) and can be restored. False with
+	// trash: false and for append_only models (their rows cannot be deleted). A child model's rows follow their document.
+	Trash              bool
 	Fields             []*Field
 	Rules              []Rule
 	Actions            []Action
 	Approvals          []Approval // app's own first, then the company overlay's
 	OnSubmit, OnCancel []string
+	Workflow           *Workflow      // contract 0107: the declared state machine; nil without a workflow: key
 	Raw                map[string]any // merged with the company overlay, when there is one
 	Doc                *rk.Doc        // the app's model file
 	Overlay            string         // custom/<model>.rk merged into Raw ("" without)
@@ -121,6 +144,128 @@ type Model struct {
 	// NamingOn is "device" when the name comes with the write from a paired device and the kernel checks it
 	// instead of making it (contract 0058 §3); "" = the kernel names.
 	NamingOn string
+}
+
+// Workflow is a model's declared state machine (contract 0107 §1).
+type Workflow struct {
+	Field            string
+	Initial          string
+	States           []WorkflowState
+	Transitions      []Transition
+	Migrate          map[string]string // old value → state
+	MigrateDocstatus map[int]string    // from `migrate: {docstatus: {...}}`: docstatus → state
+}
+
+// WorkflowState is one state of a workflow. EditableBy and Editable are nil when the state does not narrow.
+type WorkflowState struct {
+	Name, Label string
+	Docstatus   int
+	EditableBy  []string // nil = no narrowing
+	Editable    []string // nil = no narrowing
+}
+
+// Transition is one move between workflow states.
+type Transition struct {
+	Name, Label string
+	From        []string
+	To          string
+	Roles       []string
+	Auto        bool
+	If          string
+	Fields      []string
+	Require     []string
+	Primary     bool
+	Approve     *TransitionApproval
+}
+
+// TransitionApproval holds a transition behind a document approval (contract 0007).
+type TransitionApproval struct {
+	When      string
+	Approvers []string
+	Label     string
+}
+
+// WorkflowState returns the state called name, or nil.
+func (m *Model) WorkflowState(name string) *WorkflowState {
+	if m.Workflow == nil {
+		return nil
+	}
+	for i := range m.Workflow.States {
+		if m.Workflow.States[i].Name == name {
+			return &m.Workflow.States[i]
+		}
+	}
+	return nil
+}
+
+// Transition returns the transition called name, or nil.
+func (w *Workflow) Transition(name string) *Transition {
+	for i := range w.Transitions {
+		if w.Transitions[i].Name == name {
+			return &w.Transitions[i]
+		}
+	}
+	return nil
+}
+
+// optStrList is strList that keeps absent (nil) apart from an empty list.
+func optStrList(m map[string]any, k string) []string {
+	if _, ok := m[k]; !ok {
+		return nil
+	}
+	if l := strList(m[k]); l != nil {
+		return l
+	}
+	return []string{}
+}
+
+func parseWorkflow(raw map[string]any) *Workflow {
+	wm := asMap(raw["workflow"])
+	if wm == nil {
+		return nil
+	}
+	w := &Workflow{Field: str(wm, "field"), Initial: str(wm, "initial")}
+	for _, sv := range asList(wm["states"]) {
+		sm := asMap(sv)
+		if sm == nil {
+			continue
+		}
+		w.States = append(w.States, WorkflowState{Name: str(sm, "name"), Label: str(sm, "label"), Docstatus: integer(sm, "docstatus"),
+			EditableBy: optStrList(sm, "editable_by"), Editable: optStrList(sm, "editable")})
+	}
+	for _, tv := range asList(wm["transitions"]) {
+		tm := asMap(tv)
+		if tm == nil {
+			continue
+		}
+		t := Transition{Name: str(tm, "name"), Label: str(tm, "label"), From: strList(tm["from"]), To: str(tm, "to"), Roles: strList(tm["roles"]),
+			Auto: boolean(tm, "auto"), If: celText(tm["if"]), Fields: strList(tm["fields"]), Require: strList(tm["require"]), Primary: boolean(tm, "primary")}
+		if am := asMap(tm["approve"]); am != nil {
+			t.Approve = &TransitionApproval{When: celText(am["when"]), Approvers: strList(am["approvers"]), Label: str(am, "label")}
+		}
+		w.Transitions = append(w.Transitions, t)
+	}
+	if mm := asMap(wm["migrate"]); mm != nil {
+		w.Migrate = map[string]string{}
+		for k, v := range mm {
+			if k != "docstatus" {
+				if s, ok := v.(string); ok {
+					w.Migrate[k] = s
+				}
+			}
+		}
+		if dm := asMap(mm["docstatus"]); dm != nil {
+			w.MigrateDocstatus = map[int]string{}
+			for k, v := range dm {
+				if n, err := strconv.Atoi(k); err == nil {
+					if s, ok := v.(string); ok {
+						w.MigrateDocstatus[n] = s
+					}
+				}
+			}
+		}
+	}
+	return w
 }
 
 // ApprovalsFor returns the policies whose verb is verb, in declaration order.
@@ -215,6 +360,12 @@ type App struct {
 	Models             []string
 	Roles              []string
 	Flows              []string
+	// Package fields (contract 0004 §3): where the unit was read from, and for a package unit its lock entry.
+	Source    string // SourceDirectory, SourceBundled, SourceIndex or SourceLocal; "" for the site company module
+	Tree      string
+	Key       string
+	Detached  bool // a detached package unit: its models are known to the validators but never installed (§7)
+	DataSteps []DataStep
 }
 
 // Unit kinds (contract 0001).
@@ -339,6 +490,10 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		Label: label(raw["label"]), IsSubmittable: boolean(raw, "is_submittable"), IsChild: boolean(raw, "is_child"),
 		Realtime: boolean(raw, "realtime"), AppendOnly: boolean(raw, "append_only"), Raw: raw, Doc: doc,
 		OnSubmit: strList(raw["on_submit"]), OnCancel: strList(raw["on_cancel"])}
+	// contract 0101 §6: tracked unless track_changes: false; a ledger row is its own history
+	m.TrackChanges = raw["track_changes"] != false && !m.AppendOnly
+	// contract 0104 §8: deletes go to Sampah unless trash: false; a ledger row cannot be deleted
+	m.Trash = raw["trash"] != false && !m.AppendOnly && !m.IsChild
 	if nm := asMap(raw["naming"]); nm != nil {
 		m.NamingSeries, m.NamingPattern, m.NamingReset = str(nm, "series"), str(nm, "pattern"), str(nm, "reset")
 	}
@@ -389,6 +544,7 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		m.Approvals = append(m.Approvals, Approval{Name: str(am, "name"), On: str(am, "on"), When: celText(am["when"]),
 			Approvers: strList(am["approvers"]), Label: label(am["label"]), Raw: am})
 	}
+	m.Workflow = parseWorkflow(raw)
 	m.byName = indexFields(m.Fields)
 	return m
 }

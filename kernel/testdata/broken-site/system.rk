@@ -5,7 +5,7 @@ cache: {driver: memcache, max_mb: 64}
 queue: {driver: postgres, workers: 4, retries: 3, dead_letter_after: 24h}
 scheduler: {driver: internal, timezone: Asia/Jakarta}
 realtime: {driver: postgres, transports: [sse]}
-files: {driver: local, path: ./data/files, max_upload_mb: 25}
+files: {driver: local, path: ./data/files, max_upload_mb: 25, bucket: arsip-lama}
 search: {driver: postgres, vectors: false}
 notify:
   email: {driver: smtp, host: smtp.kopisenja.id, username: '${RANGKA_SMTP_USER}', password: hunter2, from: Kopi Senja <halo@kopisenja.id>}
@@ -15,6 +15,7 @@ auth:
   issuer: http://localhost:8080
   session_ttl: 24h
   two_factor: owners
+  two_factor_roles: [sales_manajer]
   clients:
     - id: omilo
       label: Omilo

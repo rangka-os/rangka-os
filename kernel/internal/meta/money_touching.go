@@ -61,12 +61,14 @@ func MoneyDeclared(c map[string]any) bool {
 // the variable was bound (find, find_all, create, or for_each over such a variable) to such a model earlier in the same
 // flow. An update of a variable
 // the flow does not bind to a model fails closed: it counts (a draft cannot lose the label, contract 0033 §4).
-func MoneyByFlow(connector string, flows []map[string]any, sensitive func(model string) bool) bool {
+// A map: step (contract 0081) writes its mapping's target, which mappingTarget resolves by name ("" when unknown: it
+// fails closed like an unbound update); mappingTarget may be nil.
+func MoneyByFlow(connector string, flows []map[string]any, sensitive func(model string) bool, mappingTarget func(name string) string) bool {
 	prefix := connector + "."
 	for _, f := range flows {
 		on, _ := f["on"].(string)
 		touches := strings.HasPrefix(on, prefix)
-		w := &flowMoney{prefix: prefix, vars: map[string]map[string]bool{}}
+		w := &flowMoney{prefix: prefix, vars: map[string]map[string]bool{}, mappingTarget: mappingTarget}
 		if head, _, ok := strings.Cut(on, "."); ok && !touches {
 			w.bind("doc", head) // a record event: doc is that record (a non-model head is no sensitive model)
 		}
@@ -91,8 +93,9 @@ type flowMoney struct {
 	calls   bool
 	vars    map[string]map[string]bool
 	written []string
-	// unresolved: an update: whose variable the flow never bound to a model
-	unresolved bool
+	// unresolved: an update: whose variable the flow never bound to a model, or a map: of an unknown mapping
+	unresolved    bool
+	mappingTarget func(name string) string
 }
 
 func (w *flowMoney) bind(v, model string) {
@@ -128,6 +131,18 @@ func (w *flowMoney) walk(steps []any) {
 			w.written = append(w.written, m)
 			w.bind(as, m)
 		}
+		if name, _ := st["map"].(string); name != "" {
+			target := ""
+			if w.mappingTarget != nil {
+				target = w.mappingTarget(name)
+			}
+			if target == "" {
+				w.unresolved = true
+			} else {
+				w.written = append(w.written, target)
+				w.bind(as, target)
+			}
+		}
 		if v, _ := st["update"].(string); v != "" {
 			if len(w.vars[v]) == 0 {
 				w.unresolved = true
@@ -161,8 +176,16 @@ func bareIdent(s string) bool {
 
 // MoneyTouchingOf is the whole rule over plain maps: connector name, its file, the flows (raw files) and a
 // sensitive-model lookup.
-func MoneyTouchingOf(name string, c map[string]any, flows []map[string]any, sensitive func(model string) bool) bool {
-	return MoneyDeclared(c) || MoneyByFlow(name, flows, sensitive)
+func MoneyTouchingOf(name string, c map[string]any, flows []map[string]any, sensitive func(model string) bool, mappingTarget func(string) string) bool {
+	return MoneyDeclared(c) || MoneyByFlow(name, flows, sensitive, mappingTarget)
+}
+
+// MappingTarget is the target model of a loaded mapping by name ("" when there is none).
+func (r *Registry) MappingTarget(name string) string {
+	if m := r.Mappings[name]; m != nil {
+		return m.Target
+	}
+	return ""
 }
 
 // MoneyTouching reports whether a loaded connector is money-touching (contract 0033 §4).
@@ -171,7 +194,7 @@ func (r *Registry) MoneyTouching(connector string) bool {
 	if d == nil {
 		return false
 	}
-	return MoneyTouchingOf(connector, AsMap(d.Data), r.flowRaws(), r.sensitiveModel)
+	return MoneyTouchingOf(connector, AsMap(d.Data), r.flowRaws(), r.sensitiveModel, r.MappingTarget)
 }
 
 func (r *Registry) flowRaws() []map[string]any {
@@ -193,13 +216,35 @@ func (r *Registry) sensitiveModel(name string) bool {
 }
 
 // WriteActions are the names of a connector's actions whose request method is not GET, in file order (contract 0033 §4).
-// A mail action is a write when it sends (mail: send) and a read when it fetches (contract 0068 §1).
+// A mail action is a write when it sends (mail: send) and a read when it fetches (contract 0068 §1); a db: action is a
+// read and an mqtt: publish a write (contract 0094).
 func WriteActions(c map[string]any) []string {
 	out := []string{}
 	for _, a := range AsList(c["actions"]) {
 		am := AsMap(a)
 		if op, ok := am["mail"].(string); ok {
 			if n, _ := am["name"].(string); n != "" && op != "fetch" {
+				out = append(out, n)
+			}
+			continue
+		}
+		if op, ok := am["sftp"].(string); ok { // contract 0093 §6: get and list read
+			if n, _ := am["name"].(string); n != "" && op != "get" && op != "list" {
+				out = append(out, n)
+			}
+			continue
+		}
+		if g := AsMap(AsMap(am["request"])["graphql"]); g != nil { // contract 0093 §4: a document without a mutation reads
+			q, _ := g["query"].(string)
+			if GraphQLReadOnly(q) {
+				continue
+			}
+		}
+		if _, ok := am["db"].(map[string]any); ok { // a database read (contract 0094 §1.7)
+			continue
+		}
+		if _, ok := am["mqtt"].(map[string]any); ok { // an MQTT publish (contract 0094 §2.2)
+			if n, _ := am["name"].(string); n != "" {
 				out = append(out, n)
 			}
 			continue
@@ -211,4 +256,117 @@ func WriteActions(c map[string]any) []string {
 		}
 	}
 	return out
+}
+
+// GraphQLOperations lists the kinds of the top-level definitions of a GraphQL document: "query" (a named query or a
+// bare selection set), "mutation", "subscription", "fragment", and "unknown" for anything the scanner cannot read with
+// certainty (another definition, an unterminated string, unbalanced brackets, an empty document). Comments end at LF
+// or CR (GraphQL LineTerminator), strings are skipped. It fails closed: a caller treats a document as a read only when
+// GraphQLReadOnly says so (contract 0093 §4). The scanner is the same as graphql_operations in rangka_validate.py.
+func GraphQLOperations(doc string) map[string]bool {
+	out := map[string]bool{}
+	depth := 0
+	start := true // at depth 0, before a definition: the next token must begin one
+	isWord := func(c byte) bool {
+		return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+	}
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+				i++
+			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
+			i++
+		case strings.HasPrefix(doc[i:], `"""`):
+			j := i + 3
+			for j < len(doc) && !strings.HasPrefix(doc[j:], `"""`) {
+				if strings.HasPrefix(doc[j:], `\"""`) {
+					j += 4
+					continue
+				}
+				j++
+			}
+			if j >= len(doc) {
+				out["unknown"] = true
+				return out
+			}
+			if depth == 0 {
+				out["unknown"] = true // a description belongs to type definitions, not operations
+			}
+			i = j + 3
+		case c == '"':
+			i++
+			for i < len(doc) && doc[i] != '"' {
+				if doc[i] == '\n' || doc[i] == '\r' {
+					break
+				}
+				if doc[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(doc) || doc[i] != '"' {
+				out["unknown"] = true
+				return out
+			}
+			if depth == 0 {
+				out["unknown"] = true
+			}
+			i++
+		case c == '{' || c == '(' || c == '[':
+			if depth == 0 && start {
+				if c == '{' {
+					out["query"] = true
+				} else {
+					out["unknown"] = true
+				}
+			}
+			start = false
+			depth++
+			i++
+		case c == '}' || c == ')' || c == ']':
+			depth--
+			if depth < 0 {
+				out["unknown"] = true
+				return out
+			}
+			if depth == 0 && c == '}' {
+				start = true
+			}
+			i++
+		case isWord(c):
+			j := i
+			for j < len(doc) && isWord(doc[j]) {
+				j++
+			}
+			if depth == 0 && start {
+				switch w := doc[i:j]; w {
+				case "query", "mutation", "subscription", "fragment":
+					out[w] = true
+				default:
+					out["unknown"] = true
+				}
+				start = false
+			}
+			i = j
+		default:
+			if depth == 0 && start {
+				out["unknown"] = true
+			}
+			i++
+		}
+	}
+	if depth != 0 || len(out) == 0 {
+		out["unknown"] = true
+	}
+	return out
+}
+
+// GraphQLReadOnly is true only when every operation of the document is clearly a query (fragments may sit beside
+// them); a mutation, a subscription or anything unreadable counts as a write (contract 0093 §4).
+func GraphQLReadOnly(doc string) bool {
+	ops := GraphQLOperations(doc)
+	return ops["query"] && !ops["mutation"] && !ops["subscription"] && !ops["unknown"]
 }

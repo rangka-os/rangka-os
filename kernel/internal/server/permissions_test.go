@@ -78,6 +78,7 @@ func newPermEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relaxTwoFactor(s)
 	s.Start(ctx)
 	ts := httptest.NewServer(s.Handler())
 	jar, _ := cookiejar.New(nil)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
@@ -109,6 +111,23 @@ func (s *source) backup(t *testing.T, org string) string {
 	return path
 }
 
+const versionRID = "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
+
+// versions writes two versions of deal DEAL-00011 in org (created, then updated), as the engine would.
+func (s *source) versions(t *testing.T, org string) {
+	t.Helper()
+	tok := int64(7)
+	vs := []store.NewVersion{
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "created", Actor: "ceo@saga.co.id", ActorKind: "person", Via: "api",
+			Changes: json.RawMessage(`{"fields":{"value":{"new":1}}}`)},
+		{Model: "deal", RID: versionRID, Name: "DEAL-00011", Op: "updated", Actor: "ceo@saga.co.id", ActorKind: "token", Via: "mcp", TokenID: &tok,
+			Changes: json.RawMessage(`{"fields":{"value":{"old":1,"new":2}}}`)},
+	}
+	if err := store.WriteVersions(pg.WithOrg(context.Background(), org), s.db, org, vs); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func restoreOpts(t *testing.T) backup.RestoreOptions {
 	d := t.TempDir()
 	return backup.RestoreOptions{Version: version, Into: filepath.Join(d, "r"), FilesDir: filepath.Join(d, "files"), Registry: loadRegistry}
@@ -141,6 +160,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if err := store.InsertAttachment(ctx, s.db, att); err != nil {
 		t.Fatal(err)
 	}
+	s.versions(t, "kopi-senja") // record history is business history: archived and restored (contract 0101 §11)
 	archive := s.backup(t, "")
 
 	dst := pool(t, testdb.New(t))
@@ -208,10 +228,20 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(o.Into, "apps", "crm")); err != nil {
 		t.Error("apps not extracted:", err)
 	}
+	const deals = "select count(*) from rk_record_versions where model = 'deal'" // the seed's user sync has its own
+	if n1, n2 := count(t, s.db, deals), count(t, dst, deals); n1 != 2 || n2 != 2 {
+		t.Errorf("record versions %d, restored %d", n1, n2)
+	}
+	if vs, err := store.ListVersions(ctx, dst, "kopi-senja", "deal", versionRID, 0, 10); err != nil || len(vs) != 2 || vs[0].Op != "updated" ||
+		!strings.Contains(string(vs[0].Changes), `"old": 1`) && !strings.Contains(string(vs[0].Changes), `"old":1`) {
+		t.Errorf("restored versions = %+v, %v", vs, err)
+	}
 	// sequences continue after the restored ids
 	if _, err := dst.Exec(ctx, "insert into rk_audit (kind) values ('restore.test')"); err != nil {
 		t.Fatal(err)
 	}
+	s2 := &source{db: dst}
+	s2.versions(t, "kopi-senja")
 	if _, err := dst.Exec(ctx, "insert into rk_migrations (statements) values ('{}')"); err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +568,8 @@ func TestOrgBackup(t *testing.T) {
 		t.Fatal("second org has no leads")
 	}
 	// an attachment in each org, and the installation's OIDC signing key (rk_keys)
+	s.versions(t, "kopi-senja")
+	s.versions(t, "toko-lain")
 	own := s.attach(t, "kopi-senja", "DEAL-00011", []byte("%PDF-1.4 kopi-senja\n"))
 	other := s.attach(t, "toko-lain", "DEAL-00011", []byte("%PDF-1.4 toko-lain\n"))
 	if _, err := (&auth.Service{DB: s.db}).SignJWT(ctx, map[string]any{"sub": "x"}); err != nil {
@@ -556,8 +588,13 @@ func TestOrgBackup(t *testing.T) {
 	}
 	// the tenant's plan and AI credits (contract 0028) belong to the installation, not to one org, and so do
 	// upstream sign-ins in flight (contract 0042, ten-minute rows) and wrong PINs per device (contract 0058 §2,
-	// fifteen-minute rows), and the scheduler's pause (contract 0070)
-	if want := []string{"rk_ai_usage", "rk_device_unlock_fails", "rk_keys", "rk_pdf_usage", "rk_plan_changes", "rk_scheduler_state", "rk_site_plan", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
+	// fifteen-minute rows), and the scheduler's pause (contract 0070), the sign-in counters (contract 0099 §7),
+	// two-factor sign-in (contract 0100 §9), which connectors were seen with environments (contract 0079 §2), the
+	// installation's random id (contract 0094 §2.1: an org restored elsewhere connects to its MQTT broker as that
+	// installation; rk_installation is in no archive at all, contract 0097 §6) and the organisations' SAML SP key pairs (contract 0096 §1, like rk_keys); consent states in flight
+	// (contract 0090) and push devices (contract 0098 §2) are never archived
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_push_subscriptions", "rk_scheduler_state", "rk_site_plan",
+		"rk_sso_keys", "rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}
 	for _, ts := range m.Tables {
@@ -608,6 +645,12 @@ func TestOrgBackup(t *testing.T) {
 		if n1, n2 := count(t, s.db, q), count(t, dst, q); n1 != n2 {
 			t.Errorf("%s: %d kopi-senja rows, restored %d", tbl, n1, n2)
 		}
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id = 'kopi-senja' and model = 'deal'"); n != 2 {
+		t.Errorf("own record versions restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_record_versions where org_id <> 'kopi-senja'"); n != 0 {
+		t.Errorf("the other org's record versions restored: %d", n)
 	}
 	if n := count(t, dst, "select count(*) from rk_orgs where id <> 'kopi-senja'"); n != 0 {
 		t.Errorf("%d other orgs restored", n)
@@ -906,4 +949,180 @@ func TestMissingOptionalDirs(t *testing.T) {
 	if err == nil {
 		t.Errorf("backup with a missing apps dir should fail")
 	}
+}
+
+// Two-factor sign-in travels with a whole-database archive and with no organisation's; the sign-in counters travel
+// with none (contracts 0099 §7, 0100 §9).
+func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
+	ctx := context.Background()
+	s := newSource(t)
+	a := &auth.Service{DB: s.db, TwoFactor: func() any { return "optional" }}
+	res, err := s.db.Query(ctx, "select id from rk_users where email = 'ceo@saga.co.id'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := res.Rows[0][0].(int64)
+	if _, err := a.BeginEnrol(ctx, uid, "ceo@saga.co.id"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Query(ctx, "update rk_two_factor set confirmed_at = now() where user_id = $1", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Query(ctx, "insert into rk_two_factor_recovery (user_id, code_hash) values ($1, 'h')", uid); err != nil {
+		t.Fatal(err)
+	}
+	a.SignIn(ctx, auth.SignIn{Email: "ceo@saga.co.id", Password: "salah", IP: "10.0.0.1"})
+	if n := count(t, s.db, "select count(*) from rk_auth_throttle"); n != 3 {
+		t.Fatalf("throttle rows %d", n)
+	}
+	whole := s.backup(t, "")
+	dst := pool(t, testdb.New(t))
+	m, err := backup.Restore(ctx, dst, whole, restoreOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_push_subscriptions"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2)
+		t.Errorf("whole-database excluded = %v", m.Excluded)
+	}
+	if m.UnsealedTwoFactor != 1 {
+		t.Errorf("unsealed two-factor secrets in the manifest: %d", m.UnsealedTwoFactor)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor where confirmed_at is not null"); n != 1 {
+		t.Errorf("two-factor rows restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor_recovery"); n != 1 {
+		t.Errorf("recovery rows restored: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_auth_throttle"); n != 0 {
+		t.Errorf("sign-in counters restored: %d", n)
+	}
+	org := s.backup(t, "kopi-senja")
+	dst = pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, org, restoreOpts(t)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, dst, "select count(*) from rk_two_factor"); n != 0 {
+		t.Errorf("an organisation archive restored %d two-factor rows", n)
+	}
+}
+
+// A sealed TOTP secret travels with a whole-database archive and opens on the restored database with the same KEK;
+// the manifest counts no unsealed secret (contract 0100 §9, review L3).
+func TestSealedTwoFactorRestores(t *testing.T) {
+	ctx := context.Background()
+	s := newSource(t)
+	text, _ := secrets.NewKEKText()
+	kek, _ := secrets.ParseKEK(text)
+	a := &auth.Service{DB: s.db, TwoFactor: func() any { return "optional" }, Sealer: &secrets.Service{DB: s.db, KEK: kek}}
+	res, _ := s.db.Query(ctx, "select id from rk_users where email = 'ceo@saga.co.id'")
+	uid := res.Rows[0][0].(int64)
+	en, err := a.BeginEnrol(ctx, uid, "ceo@saga.co.id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db.Query(ctx, "update rk_two_factor set confirmed_at = now() where user_id = $1", uid)
+	whole := s.backup(t, "")
+	dst := pool(t, testdb.New(t))
+	m, err := backup.Restore(ctx, dst, whole, restoreOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.UnsealedTwoFactor != 0 || len(m.KEKIDs) != 1 || m.KEKIDs[0] != kek.ID {
+		t.Fatalf("manifest: unsealed %d, kek ids %v", m.UnsealedTwoFactor, m.KEKIDs)
+	}
+	row, err := dst.Query(ctx, "select secret, nonce, key_id from rk_two_factor where user_id = $1", uid)
+	if err != nil || len(row.Rows) != 1 {
+		t.Fatal(row, err)
+	}
+	plain, err := (&secrets.Service{DB: dst, KEK: kek}).OpenKernel(ctx, row.Rows[0][2].(string), row.Rows[0][0].([]byte), row.Rows[0][1].([]byte), fmt.Sprintf("rk_two_factor|%d", uid))
+	if err != nil || auth.TOTPBase32(plain) != en.Secret {
+		t.Fatalf("restored secret does not open: %v", err)
+	}
+	other, _ := secrets.NewKEKText()
+	k2, _ := secrets.ParseKEK(other)
+	if _, err := (&secrets.Service{DB: dst, KEK: k2}).OpenKernel(ctx, row.Rows[0][2].(string), row.Rows[0][0].([]byte), row.Rows[0][1].([]byte), fmt.Sprintf("rk_two_factor|%d", uid)); err == nil {
+		t.Fatal("another KEK opened it")
+	}
+}
+
+// halfFilled puts the source in the state the online uid step leaves until its backfill finishes: r_deal nullable,
+// some rows without a uid (contract 0101 §1a).
+func (s *source) halfFilled(t *testing.T) int64 {
+	t.Helper()
+	ctx := pg.WithOrg(context.Background(), "")
+	for _, q := range []string{
+		`alter table r_deal alter column _rid drop not null`,
+		`update r_deal set _rid = null where right(name, 1) in ('0','2','4','6','8')`,
+	} {
+		if _, err := s.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := count(t, s.db, "select count(*) from r_deal where _rid is null")
+	if n == 0 {
+		t.Fatal("no deal without uid")
+	}
+	return n
+}
+
+// wholeUIDs checks a restored database: every deal has its own uid and the column is not null again.
+func wholeUIDs(t *testing.T, db *pg.Pool, deals int64) {
+	t.Helper()
+	if n := count(t, db, "select count(*) from r_deal where _rid is null"); n != 0 {
+		t.Fatalf("%d restored deals without uid", n)
+	}
+	if n := count(t, db, "select count(distinct _rid) from r_deal"); n != deals {
+		t.Fatalf("%d distinct uids for %d deals", n, deals)
+	}
+	if n := count(t, db, "select count(*) from information_schema.columns where table_name = 'r_deal' and column_name = '_rid' and is_nullable = 'NO'"); n != 1 {
+		t.Fatal("the restored uid column is not not null")
+	}
+}
+
+// R2: an archive taken before the uid backfill finished restores, whole and per org; the restore fills the uids and
+// tightens the column the safe way.
+func TestRestoreHalfBackfilled(t *testing.T) {
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal where org_id = 'kopi-senja'")
+	for _, org := range []string{"", "kopi-senja"} {
+		archive := s.backup(t, org)
+		dst := pool(t, testdb.New(t))
+		if _, err := backup.Restore(context.Background(), dst, archive, restoreOpts(t)); err != nil {
+			t.Fatalf("restore of a half-backfilled %q archive: %v", org, err)
+		}
+		wholeUIDs(t, dst, deals)
+	}
+}
+
+// R2: the pre-migration backup a change set takes while the backfill is unfinished restores too.
+func TestRestorePreMigrateHalfBackfilled(t *testing.T) {
+	t.Setenv("RANGKA_ENV", "production")
+	ctx := context.Background()
+	s := newSource(t)
+	s.halfFilled(t)
+	deals := count(t, s.db, "select count(*) from r_deal")
+	p := filepath.Join(s.apps, "crm", "models", "deal.rk")
+	b, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(b), "rules:\n", "  - name: region_note\n    type: data\n    label: {id: Catatan wilayah}\nrules:\n", 1)), 0o644)
+	reg, err := loadRegistry(backup.Dirs{Apps: s.apps, Site: s.site})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	before := server.PreMigrateBackup(s.db, backup.Options{SiteDir: s.site, AppsDir: s.apps, FilesDir: s.files, Version: version}, dir)
+	if _, err := store.MigrateWith(ctx, s.db, reg, store.MigrateOpts{Source: "changeset", Before: before}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "rangka-all-*-pre-migrate.tar.gz"))
+	if len(m) != 1 {
+		t.Fatalf("pre-migrate archives: %v", m)
+	}
+	// the archive is of the files before the change: restore it with those
+	os.WriteFile(p, b, 0o644)
+	dst := pool(t, testdb.New(t))
+	if _, err := backup.Restore(ctx, dst, m[0], restoreOpts(t)); err != nil {
+		t.Fatalf("restore of the pre-migrate archive: %v", err)
+	}
+	wholeUIDs(t, dst, deals)
 }

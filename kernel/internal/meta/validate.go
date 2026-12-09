@@ -34,6 +34,7 @@ func ValidateOpts(o Options, only []string, schemas *schema.Set) (*Registry, *Re
 	v.validateProcesses()
 	v.validateScreens()
 	v.validatePortals()
+	v.validateMappings()
 	reg.applyOverlays()
 	reg.applyAppOverlays()
 	return reg, rep
@@ -44,6 +45,8 @@ type validator struct {
 	rep  *Report
 	S    *schema.Set
 	only map[string]bool
+	// flowOn is the on: of the flow whose steps are being checked (a map: step reads its event, contract 0081 §3)
+	flowOn string
 }
 
 func (v *validator) skip(app string) bool { return len(v.only) > 0 && !v.only[app] }
@@ -298,7 +301,9 @@ func (v *validator) meaning() {
 func (v *validator) dependencies(a *App) {
 	if a.Kind == KindLegacy {
 		for _, k := range orderedKeys(a, "requires") {
-			if u := v.reg.App[k]; u != nil && u.Kind == KindApp {
+			if u := v.reg.App[k]; u != nil && u.Detached && !a.Detached {
+				v.rep.add("error", a.File, "requires/"+k, "unknown_module", detachedNamedMsg(k))
+			} else if u != nil && u.Kind == KindApp {
 				v.rep.add("error", a.File, "requires/"+k, "requires_app", fmt.Sprintf(`"%s" is an app; a unit can require modules only (contract 0001)`, k))
 			}
 		}
@@ -320,7 +325,9 @@ func (v *validator) dependencies(a *App) {
 				continue
 			}
 			u := v.reg.App[k]
-			if u == nil || !u.IsModule() {
+			if u != nil && u.Detached && !a.Detached { // nothing installed may stand on a detached unit (contract 0004 §7)
+				v.rep.add("error", a.File, key+"/"+k, "unknown_module", detachedNamedMsg(k))
+			} else if u == nil || !u.IsModule() {
 				v.rep.add("error", a.File, key+"/"+k, "unknown_module", fmt.Sprintf(`"%s" is not a module%s`, k, suggest(k, mods)))
 			} else if rng := deps[k]; !Satisfies(u.Raw["version"], rng) {
 				v.rep.add("error", a.File, key+"/"+k, "version_mismatch", fmt.Sprintf(`"%s" is %s; this needs %s`, k, pyStr(u.Raw["version"]), pyStr(rng)))
@@ -402,6 +409,10 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			}
 		}
 		setOnceCheck(v.rep.add, p, i, f, boolean(m.Raw, "is_child"))
+		onDeleteCheck(v.rep.add, p, i, f, m.Raw)
+		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
+			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
+		}
 		if of, _ := f["of"].(string); of != "" {
 			if x, ok := visible[of]; ok && !boolean(x.m.Raw, "is_child") {
 				v.rep.add("error", p, fmt.Sprintf("fields/%d/of", i), "not_child", fmt.Sprintf(`"%s" must set is_child: true to be used in a table field`, of))
@@ -427,6 +438,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 				if e, ok := x.(string); ok && randomCodeRe.MatchString(e) {
 					v.rep.add("error", p, fmt.Sprintf("fields/%d/%s", i, key), "flow_only_function", "`random_code()` gives a new value every time; use it in a flow's create or update, not in a field")
 				}
+				v.ediModelCall(p, fmt.Sprintf("fields/%d/%s", i, key), x)
 			}
 		}
 		v.money(p, m, i, f, fields, visible)
@@ -442,6 +454,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			chk = ""
 		}
 		v.expr(p, fmt.Sprintf("rules/%d/check", i), chk, fields, visible)
+		v.ediModelCall(p, fmt.Sprintf("rules/%d/check", i), chk)
 	}
 	for i, av := range asList(m.Raw["actions"]) {
 		ac := asMap(av)
@@ -468,6 +481,12 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	if boolean(m.Raw, "append_only") && boolean(m.Raw, "is_child") {
 		v.rep.add("error", p, "append_only", "append_only_child", "child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)")
 	}
+	if _, ok := m.Raw["track_changes"]; ok && boolean(m.Raw, "is_child") {
+		v.rep.add("error", p, "track_changes", "track_changes_child", "a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)")
+	}
+	if _, ok := m.Raw["trash"]; ok && boolean(m.Raw, "is_child") {
+		v.rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
+	}
 	if asMap(m.Raw["stock"]) != nil {
 		v.stock(p, m, fields, visible)
 	}
@@ -481,6 +500,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			v.rep.add("warn", p, fmt.Sprintf("permissions/%d/role", i), "unknown_role", fmt.Sprintf(`role "%s" has no file in roles/ (it must exist at install)`, role))
 		}
 	}
+	validateWorkflow(v.rep.add, p, m, fields, visible)
 	approvalNames := map[string]bool{}
 	for i, av := range asList(m.Raw["approvals"]) {
 		am := asMap(av)
@@ -584,6 +604,40 @@ func setOnceCheck(add func(level, path, where, code, msg string), p string, i in
 	}
 }
 
+// onDeleteCheck (contract 0106 §1): on_delete only on a link field; set_null never on a required field; cascade never
+// into a document, a child model's rows or a ledger, and set_null never on a ledger. model is the raw model the field
+// belongs to (for an overlay field, the model it extends).
+func onDeleteCheck(add func(level, path, where, code, msg string), p string, i int, f map[string]any, model map[string]any) {
+	od, ok := f["on_delete"]
+	if !ok {
+		return
+	}
+	where := fmt.Sprintf("fields/%d/on_delete", i)
+	if pyStr(f["type"]) != "link" {
+		add("error", p, where, "on_delete_not_link", fmt.Sprintf("on_delete is for link fields; a %s field links nothing (contract 0106)", pyStr(f["type"])))
+		return
+	}
+	switch od {
+	case "set_null":
+		if f["required"] == true {
+			add("error", p, where, "on_delete_required", "set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)")
+		}
+		if f["set_once"] == true {
+			add("error", p, where, "on_delete_set_once", "set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)")
+		}
+	case "cascade":
+		switch {
+		case boolean(model, "is_submittable"):
+			add("error", p, where, "on_delete_cascade_submittable", "documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)")
+		case boolean(model, "is_child"):
+			add("error", p, where, "on_delete_cascade_child", "a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)")
+		}
+	}
+	if (od == "cascade" || od == "set_null") && boolean(model, "append_only") {
+		add("error", p, where, "on_delete_ledger", "an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)")
+	}
+}
+
 var optionRe = regexp.MustCompile(`option\(\s*'(\w+)'`)
 
 var methodSet = func() map[string]bool {
@@ -614,6 +668,21 @@ var funcSet = func() map[string]bool {
 // expr ports check_expr: balanced parentheses, known functions, fields and link members, option() targets.
 func (v *validator) expr(p, where string, x any, fields map[string]map[string]any, visible map[string]vis) {
 	v.exprTo(false, p, where, x, fields, visible)
+}
+
+// ediCallRe finds a call of an EDI helper (contract 0095 §4: connectors and flows only).
+var ediCallRe = regexp.MustCompile(`\b(edi_[a-z]+)\s*\(`)
+
+// ediModelCall refuses an EDI helper in a model expression: devices compute model fields and rules offline with
+// engine.js, which does not carry EDI (ediModelCall in rangka_validate.py: check_edi_model_call).
+func (v *validator) ediModelCall(p, where string, x any) {
+	e, ok := x.(string)
+	if !ok {
+		return
+	}
+	if m := ediCallRe.FindStringSubmatch(e); m != nil && funcSet[m[1]] {
+		v.rep.add("error", p, where, "flow_only_function", fmt.Sprintf("`%s()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)", m[1]))
+	}
 }
 
 // randomCodeRe finds a call of random_code() (contract 0069 §3: flows only).

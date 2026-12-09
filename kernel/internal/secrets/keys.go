@@ -206,3 +206,38 @@ func Rewrap(ctx context.Context, db *pg.Pool, old, next *KEK) (int, error) {
 	}
 	return n, tx.Commit(ctx)
 }
+
+// Seal encrypts plain for org under the org's data key (made on first use) with aad, for kernel secrets that are not
+// connector fields (outbound webhook signing secrets, contract 0092 §3). It needs a KEK (ErrKeyMissing without),
+// whatever the connector driver is.
+func (s *Service) Seal(ctx context.Context, q pg.Querier, org string, plain []byte, aad string) (ct, nonce []byte, dekID string, err error) {
+	if s == nil || s.KEK == nil {
+		return nil, nil, "", ErrKeyMissing
+	}
+	dekID, dek, err := s.orgKey(ctx, q, org)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	ct, nonce, err = seal(dek, plain, []byte(aad))
+	return ct, nonce, dekID, err
+}
+
+// Open decrypts what Seal sealed for org with the data key dekID and the same aad.
+func (s *Service) Open(ctx context.Context, q pg.Querier, org, dekID string, ct, nonce []byte, aad string) ([]byte, error) {
+	if s == nil || s.KEK == nil {
+		return nil, ErrKeyMissing
+	}
+	res, err := q.Query(ctx, "select wrapped, nonce, kek_id from rk_org_keys where org_id = $1 and dek_id = $2", org, dekID)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Rows) == 0 {
+		return nil, ErrDecrypt
+	}
+	r := res.Rows[0]
+	dek, err := s.KEK.unwrap(ctx, org, dekID, r[2].(string), r[0].([]byte), r[1].([]byte))
+	if err != nil {
+		return nil, err
+	}
+	return open(dek, ct, nonce, []byte(aad))
+}

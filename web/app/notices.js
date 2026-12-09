@@ -1,9 +1,9 @@
 /* Rangka end-user app: the notifications panel of the top bar (contract 0066 §4.1, the 0065 slot).
  *
  * RangkaApp.useNotices({api, me, toast, navigate}) → {items, unread, open, setOpen, toggle, markAll, openItem, ready}: loads
- * GET /api/v1/notices (newest 50) when the person or the org changes, listens to the SSE stream (/api/v1/events, event
- * notice: the item, sent to its recipient only) and polls every 60 s while the tab is visible, so a kernel that cannot
- * stream still updates. A `high` notice that arrives while the app is open shows a toast with "Lihat".
+ * GET /api/v1/notices (newest 50) when the person or the org changes, listens to the page's one event stream (events.js:
+ * event notice, the item, sent to its recipient only) and polls every 60 s while the tab is visible and the stream is
+ * not live, so a kernel that cannot stream (request-only: 409 realtime_poll) still updates. A `high` notice that arrives while the app is open shows a toast with "Lihat".
  *
  * RangkaApp.NoticePanel({state, settingsHref, settingsLabel, onClose}) — the panel under the bell: the newest 50 grouped by day,
  * "Tandai semua dibaca", each item a link to its `link`; "Belum ada notifikasi" when empty; a settings link at the
@@ -106,25 +106,25 @@
       setSt({ items: [], unread: 0 });
       if (!who) return;
       load();
-      var es = null;
-      if (global.EventSource) {
-        try {
-          es = new global.EventSource("/api/v1/events", { withCredentials: true });
-          es.addEventListener("notice", function (ev) {
-            var item;
-            try { item = JSON.parse(ev.data); } catch (e) { return; }
-            if (known.current && known.current[item.id]) return;
-            if (known.current) known.current[item.id] = true;
-            setSt(function (s) { return mergeNotice(s, item); });
-            shout(item);
-          });
-        } catch (e) { es = null; }
+      // the page's one event stream (events.js), reopened for this person and organisation
+      var bus = RA.events, off = null;
+      if (bus) {
+        bus.restart();
+        off = bus.on("notice", function (item) {
+          if (!item || (known.current && known.current[item.id])) return;
+          if (known.current) known.current[item.id] = true;
+          setSt(function (s) { return mergeNotice(s, item); });
+          shout(item);
+        });
       }
-      var timer = global.setInterval(function () { if (global.document.visibilityState !== "hidden") load(); }, 60000);
+      // polling only while there is no live stream (a request-only kernel answers the stream 409 realtime_poll)
+      var timer = global.setInterval(function () {
+        if (global.document.visibilityState !== "hidden" && !(bus && bus.state() === "live")) load();
+      }, 60000);
       function vis() { if (global.document.visibilityState === "visible") load(); }
       global.document.addEventListener("visibilitychange", vis);
       return function () {
-        if (es) es.close();
+        if (off) off();
         global.clearInterval(timer);
         global.document.removeEventListener("visibilitychange", vis);
       };
@@ -207,6 +207,18 @@
       api.setNoticePrefs(body).then(function (d) { set({ loading: false, data: d, error: null }); ctx.toast("ok", "Pilihan notifikasi disimpan"); },
         function (e) { ctx.toast("bad", "Tidak bisa menyimpan", (e && e.message) || ""); });
     }
+    var ps = useState(null), push = ps[0], setPush = ps[1]; // GET /api/v1/me/push: the person's devices
+    useEffect(function () {
+      var live = true;
+      if (api.pushInfo) api.pushInfo().then(function (x) { if (live) setPush(x); }, function () {});
+      return function () { live = false; };
+    }, []);
+    function removeDevice(id) {
+      api.pushDelete(id).then(function () {
+        setPush(Object.assign({}, push, { devices: (push.devices || []).filter(function (x) { return x.id !== id; }) }));
+        ctx.toast("ok", "Perangkat dihapus", "Notifikasi push tidak lagi dikirim ke perangkat itu.");
+      }, function (e) { ctx.toast("bad", "Tidak bisa menghapus", (e && e.message) || ""); });
+    }
     var d = s.data || { mail: {}, kinds: [] }, mail = d.mail || {};
     var note = mail.managed_by === "host" ? "Email notifikasi dikirim dan diatur oleh layanan yang menjalankan usaha ini. Semua notifikasi tetap muncul di lonceng aplikasi."
       : !mail.available ? "Email belum disiapkan untuk usaha ini, jadi notifikasi hanya muncul di lonceng aplikasi."
@@ -218,7 +230,22 @@
         h("p", { className: "ap-notice-prefs-note" }, note),
         mail.available && mail.managed_by !== "host" ? d.kinds.map(function (k) {
           return h(R.Switch, { key: k.kind, label: k.label || k.kind, description: "Kirim ke email", checked: !!k.mail, onChange: function (on) { save(k.kind, on); } });
-        }) : null));
+        }) : null),
+      push && push.devices && push.devices.length ? h("section", { className: "ap-card ap-push-devices" },
+        h("h3", null, "Perangkat untuk notifikasi push"),
+        h("p", { className: "ap-notice-prefs-note" }, "Notifikasi push dikirim ke perangkat ini. Hapus perangkat yang tidak kamu kenal atau tidak kamu pakai lagi."),
+        push.devices.map(function (x) { return h(PushDeviceRow, { key: x.id, device: x, onRemove: removeDevice }); })) : null);
+  }
+
+  /** One device of the person (label, where it came from, last delivery) with "Hapus". */
+  function PushDeviceRow(p) {
+    var x = p.device, when = x.last_used_at || x.created_at;
+    var day = global.RangkaAppAPI && global.RangkaAppAPI.tanggal ? global.RangkaAppAPI.tanggal(when) : String(when || "").slice(0, 10);
+    var what = x.kind === "fcm" ? "Aplikasi " + (x.platform || "") : x.host || "Browser";
+    return h("div", { className: "ap-push-device" },
+      h("div", null, h("b", null, x.label || what), h("div", { className: "ap-notice-prefs-note" },
+        what + (x.last_used_at ? " · terakhir terkirim " : " · didaftarkan ") + day + (x.failing ? " · gagal terkirim" : ""))),
+      h(R.Button, { variant: "quiet", onClick: function () { p.onRemove(x.id); } }, "Hapus"));
   }
 
   RA.NoticePrefsPage = NoticePrefsPage;

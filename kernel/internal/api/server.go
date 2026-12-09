@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,7 +20,9 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/maps"
 	"github.com/rangka-os/rangka-os/kernel/internal/mcp"
+	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
@@ -29,17 +32,21 @@ import (
 
 // Server holds what the handlers need. The server package fills it.
 type Server struct {
-	Version      string
-	Started      time.Time
-	Engine       *engine.Engine
-	DB           *pg.Pool
-	Auth         *auth.Service
-	Hub          *realtime.Hub
+	Version string
+	Started time.Time
+	Engine  *engine.Engine
+	DB      *pg.Pool
+	Auth    *auth.Service
+	Hub     *realtime.Hub
+	// RealtimePoll is set in request-only mode (contract 0040 §4): no hub listener runs, so GET /events answers 409
+	// realtime_poll instead of a stream that never carries an event
+	RealtimePoll bool
 	Queue        *jobs.Queue
 	Sched        *jobs.Scheduler
 	Changes      *changeset.Service
 	Imports      *imports.Service
 	WebDir       string              // rangka-os/web, served at /
+	BrandDir     string              // installable-app brand files over web/app (RANGKA_BRAND_DIR); "" = the bundled Rangka ones
 	TemplatesDir string              // rangka-os/templates (theme and layout templates)
 	Org          string              // default organisation
 	Site         string              // site name
@@ -50,16 +57,29 @@ type Server struct {
 	Connectors   *connectors.Runtime // connector webhooks (/hooks/…); nil = 404
 	Secrets      *secrets.Service    // connector secrets (contract 0017); nil = every auth field reports unset
 	Internal     *Internal           // /_rangka/ endpoints for the hosting side; nil = they do not exist (contract 0040 §1)
+	Push         *push.Service       // push notifications (contract 0098); nil = not available
 	Log          func(format string, args ...any)
 
 	// HostConnectors are the host connectors this kernel serves (RANGKA_HOST_CONNECTORS, contract 0063 §2); nil or
 	// empty = none, as on a self-hosted kernel
 	HostConnectors map[string]bool
 
+	// PackageWarnings reports the locked units that are unsigned (signed: false) and those whose pinned version is
+	// yanked (contract 0004 §2, §8), for /system/status; nil reports none.
+	PackageWarnings func() (unsigned, yanked []string)
+
+	// Packages plans package change sets and lists packages (contract 0004 §5); nil = the routes answer 501.
+	Packages *packages.Planner
+
 	previewMu sync.Mutex // guards previews (preview.go)
 	previews  []*previewEntry
 
-	blobMu sync.Mutex // orders blob removal against uploads of the same bytes (one process)
+	blobLocks keyedLocks // per (org, sha256): orders blob removal against uploads of the same bytes (one process)
+	// Stop, set by a long-running kernel (server.Start: the serve context's Done), lets file clean-ups run after their
+	// answer and cuts them short at shutdown; nil (a request-only kernel, whose process freezes after the answer, and
+	// tests) runs them before the answer. cleanups tracks the running ones (WaitCleanups).
+	Stop     <-chan struct{}
+	cleanups sync.WaitGroup
 
 	ai aiState // assistant limits and health probe (ai.go)
 
@@ -68,6 +88,20 @@ type Server struct {
 	proxies  trustedProxies    // RANGKA_TRUSTED_PROXIES: whose X-Forwarded-For names the client (shape_verified.go)
 	pairs    pairTries         // device pairing tries per address (devices_api.go, contract 0058 §2)
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
+	samlLim  ratelimit.Limiter // SAML assertion consumer per address and per organisation (saml.go, contract 0096 §2.2)
+	scimLim  ratelimit.Limiter // SCIM requests per token (scim.go, contract 0096 §5.1)
+	pushSubs ratelimit.Limiter // device subscriptions per member (push.go, contract 0098 §2)
+
+	formKeyMu sync.Mutex // guards formKey
+	formKey   []byte     // open pages' form token key, read once from rk_keys (portal_guard.go, contract 0109 §5)
+
+	corsOrigins corsOrigins // browser origins allowed credentialed CORS: auth.issuer's and RANGKA_CORS_ORIGINS (origins.go)
+
+	// connector OAuth consent starts per person and callbacks per address (connector_oauth.go, contract 0090 §4)
+	consentStart, consentCallback ratelimit.Limiter
+
+	// MetadataHTTP fetches an owner's SAML metadata URL (contract 0096 §1.1); nil dials public addresses only.
+	MetadataHTTP *http.Client
 }
 
 type ctxKey struct{}
@@ -91,6 +125,22 @@ func Actor(p *auth.Principal) engine.Actor {
 	return a
 }
 
+// Source is how a principal's writes are attributed in the record history (contract 0101 §5): via is the channel.
+func Source(p *auth.Principal, via string) engine.Source {
+	kind := "person" // a browser session, a cashier PIN, dev-open
+	switch p.Via {
+	case "token", "oidc":
+		kind = "token"
+	case "ai":
+		kind = "assistant"
+	case "device":
+		if p.User == nil {
+			kind = "device"
+		}
+	}
+	return engine.Source{Via: via, Kind: kind, TokenID: p.TokenID}
+}
+
 // ChangeActor converts a principal into a change-set actor.
 func ChangeActor(p *auth.Principal) changeset.Actor {
 	kind := "user"
@@ -104,10 +154,12 @@ func ChangeActor(p *auth.Principal) changeset.Actor {
 }
 
 func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
+	s.proxies.load(s.Log)
+	s.proxies.noteForwarded(r, s.Log) // contract 0099 §3: a proxy nobody told the kernel about
 	p, err := s.Auth.Resolve(r)
 	// shaping (contract 0040 §9): a credential Resolve accepts takes the tenant's bucket from now on; one it does
-	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous or dev) is
-	// forgotten. A database error decides nothing.
+	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous, dev for a cookie
+	// naming no session, or refuses one naming a session) is forgotten. A database error decides nothing.
 	switch {
 	case err == nil && p != nil && p.Via != "dev":
 		s.verified.note(credential(r))
@@ -138,8 +190,8 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 var errScopeLimited = errors.New("Token ini hanya untuk API anggota (members:write).")
 
 // memberRoute matches exactly the member routes of contract 0043: PUT and DELETE /api/v1/members/{upstream}/{subject},
-// plus GET /api/v1/members/options (contract 0056 §3). DELETE /api/v1/members/{user_id}/pin (contract 0058 §2) is
-// not one of them.
+// plus GET /api/v1/members/options (contract 0056 §3). DELETE /api/v1/members/{user_id}/pin (contract 0058 §2),
+// …/two-factor (0100 §7) and …/lock (0099 §3) are not among them.
 func memberRoute(r *http.Request) bool {
 	if r.Method == http.MethodGet {
 		return r.URL.EscapedPath() == "/api/v1/members/options" // contract 0056 §3
@@ -155,7 +207,8 @@ func memberRoute(r *http.Request) bool {
 	if len(seg) != 2 || seg[0] == "" || seg[1] == "" {
 		return false
 	}
-	return !(r.Method == http.MethodDelete && seg[1] == "pin")
+	// DELETE …/pin, …/two-factor and …/lock are the owner's member actions (contracts 0058, 0100, 0099), not member API
+	return !(r.Method == http.MethodDelete && (seg[1] == "pin" || seg[1] == "two-factor" || seg[1] == "lock"))
 }
 
 // authed wraps handlers that need a signed-in caller.
@@ -168,6 +221,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		}
 		if errors.Is(err, auth.ErrDeviceRevoked) {
 			writeError(w, http.StatusUnauthorized, "device_revoked", auth.DeviceRevokedMessage)
+			return
+		}
+		var ns *auth.ErrNeedsSecondStep
+		if errors.As(err, &ns) { // contract 0100 §4: the session now waits for its second step
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}})
 			return
 		}
 		if err != nil && !errors.Is(err, auth.ErrUnauthenticated) {
@@ -186,6 +244,7 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			return
 		}
 		c := &caller{p: p, actor: Actor(p)}
+		r = r.WithContext(engine.WithSource(r.Context(), Source(p, "api")))
 		if strings.HasSuffix(c.actor.Org, sandbox.Suffix) { // a request in the ruang coba keeps it alive (contract 0052 §1)
 			if err := sandbox.Touch(r.Context(), s.DB, c.actor.Org, time.Now()); err != nil && s.Log != nil {
 				s.Log("sandbox: touch %s: %v", c.actor.Org, err)
@@ -211,6 +270,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/me/appearance", a(s.deleteAppearance))
 	mux.HandleFunc("GET /api/v1/r/{model}", a(s.listRecords))
 	mux.HandleFunc("GET /api/v1/aggregate/{model}", a(s.aggregateRecords))
+	// saved views (contract 0102)
+	mux.HandleFunc("GET /api/v1/views/{model}", a(s.listViews))
+	mux.HandleFunc("POST /api/v1/views/{model}", a(s.createView))
+	mux.HandleFunc("GET /api/v1/views/{model}/{id}", a(s.getView))
+	mux.HandleFunc("PATCH /api/v1/views/{model}/{id}", a(s.patchView))
+	mux.HandleFunc("DELETE /api/v1/views/{model}/{id}", a(s.deleteView))
+	mux.HandleFunc("PUT /api/v1/views/{model}/defaults/{role}", a(s.putViewDefault))
+	mux.HandleFunc("DELETE /api/v1/views/{model}/defaults/{role}", a(s.deleteViewDefault))
 	mux.HandleFunc("POST /api/v1/r/{model}", a(s.idempotent(s.createRecord)))
 	mux.HandleFunc("POST /api/v1/compute/{model}", a(s.computeRecord))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}", a(s.getRecord))
@@ -224,7 +291,28 @@ func (s *Server) Handler() http.Handler {
 	// guarded record routes: the guard checks the permission, then the stream's handler runs
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/print", s.recordGuard("print", s.printRecord))
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/attachments", s.recordGuard("read", s.listAttachments))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/versions", a(s.listVersions))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/links", a(s.recordLinks)) // contract 0106 §7
+	// the owner's history routes by record uid, live or deleted (contract 0101 §7a, §10a)
+	mux.HandleFunc("GET /api/v1/versions/{model}", a(s.listIncarnations))
+	mux.HandleFunc("GET /api/v1/versions/{model}/{uid}", a(s.versionsByUID))
+	mux.HandleFunc("DELETE /api/v1/versions/{model}/{uid}", a(s.eraseVersions))
+	// Sampah, the restore bin (contract 0104)
+	mux.HandleFunc("GET /api/v1/trash", a(s.listTrash))
+	mux.HandleFunc("POST /api/v1/trash/purge", a(s.purgeTrashMany))
+	mux.HandleFunc("GET /api/v1/trash/{model}/{uid}", a(s.getTrash))
+	mux.HandleFunc("POST /api/v1/trash/{model}/{uid}/restore", a(s.restoreTrash))
+	mux.HandleFunc("DELETE /api/v1/trash/{model}/{uid}", a(s.purgeTrash))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/attachments", s.recordGuard("write", s.uploadAttachment))
+	// comments and @mentions on records (contract 0103 §8)
+	// the record timeline (contract 0105)
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/timeline", a(s.recordTimeline))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/transitions", a(s.recordTransitions))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments", a(s.listComments))
+	mux.HandleFunc("POST /api/v1/r/{model}/{name}/comments", a(s.addComment))
+	mux.HandleFunc("GET /api/v1/r/{model}/{name}/comments/mentionable", a(s.mentionable))
+	mux.HandleFunc("PATCH /api/v1/r/{model}/{name}/comments/{id}", a(s.editComment))
+	mux.HandleFunc("DELETE /api/v1/r/{model}/{name}/comments/{id}", a(s.deleteComment))
 	mux.HandleFunc("GET /api/v1/dashboards/{name}", a(s.getDashboard))
 	mux.HandleFunc("GET /api/v1/screens/{name}", a(s.getScreen))
 	mux.HandleFunc("GET /api/v1/export/r/{model}", a(s.exportRecords))
@@ -238,6 +326,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/imports/{import}", a(s.listImports))
 	// realtime
 	mux.HandleFunc("GET /api/v1/events", a(func(w http.ResponseWriter, r *http.Request, c *caller) {
+		if s.RealtimePoll { // no hub listens in request-only mode: clients poll instead (contract 0040 §4)
+			writeError(w, http.StatusConflict, "realtime_poll", "Server ini tidak mengirim kabar langsung; muat ulang secara berkala.")
+			return
+		}
 		s.Hub.ServeSSE(w, r, c.actor.Org, s.eventAllow(r.Context(), c.actor))
 	}))
 	// the person's inbox of kernel notices (contract 0066 §4.1)
@@ -245,6 +337,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/notices/read", a(s.readNotices))
 	mux.HandleFunc("GET /api/v1/notices/prefs", a(s.getNoticePrefs))
 	mux.HandleFunc("PUT /api/v1/notices/prefs", a(s.putNoticePrefs))
+	// the person's devices for push notifications (contract 0098 §2)
+	s.pushRoutes(mux, a)
 	// approvals
 	mux.HandleFunc("GET /api/v1/approvals", a(s.listApprovals))
 	mux.HandleFunc("GET /api/v1/approvals/{id}", a(s.getApproval))
@@ -285,14 +379,46 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/system/audit", a(s.listAudit))
 	mux.HandleFunc("GET /api/v1/catalogue", a(s.getCatalogue))              // modules, apps and connectors to install (contract 0036)
 	mux.HandleFunc("POST /api/v1/catalogue/propose", a(s.proposeCatalogue)) // Pasang / Lepas (contract 0036 §4)
+	// app packages (contract 0004 §5): list, plan, refresh the index, propose a purge, read a detached model
+	mux.HandleFunc("GET /api/v1/packages", a(s.getPackages))
+	mux.HandleFunc("POST /api/v1/packages/plan", a(s.planPackages))
+	mux.HandleFunc("POST /api/v1/packages/refresh", a(s.refreshPackages))
+	mux.HandleFunc("POST /api/v1/packages/purge", a(s.purgePackage))
+	mux.HandleFunc("GET /api/v1/packages/detached/{model}", a(s.detachedRows))
+	// connector field mappings (contract 0081 §5)
+	mux.HandleFunc("GET /api/v1/mappings", a(s.listMappings))
+	mux.HandleFunc("GET /api/v1/mappings/{name}", a(s.getMapping))
+	mux.HandleFunc("POST /api/v1/mappings/preview", a(s.previewMapping))
 	// connector secrets, write-only (contract 0017 §3): no answer ever carries a value
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/auth", a(s.getConnectorAuth))
 	mux.HandleFunc("PUT /api/v1/connectors/{connector}/auth/{field}", a(s.putConnectorAuth))
 	mux.HandleFunc("DELETE /api/v1/connectors/{connector}/auth/{field}", a(s.deleteConnectorAuth))
+	mux.HandleFunc("GET /api/v1/connectors/{connector}/environment", a(s.getConnectorEnvironment))
+	mux.HandleFunc("PUT /api/v1/connectors/{connector}/environment", a(s.putConnectorEnvironment))
+	// connector health and quota (contract 0080 §6)
+	mux.HandleFunc("GET /api/v1/connectors/health", a(s.listConnectorHealth))
+	mux.HandleFunc("GET /api/v1/connectors/{connector}/health", a(s.getConnectorHealth))
+	// OAuth consent (contract 0090 §4): the callback is the vendor's redirect, so it is not behind a(...)
+	mux.HandleFunc("GET /api/v1/connectors/{connector}/oauth", a(s.getConnectorOAuth))
+	mux.HandleFunc("POST /api/v1/connectors/{connector}/oauth/start", a(s.postConnectorOAuthStart))
+	mux.HandleFunc("DELETE /api/v1/connectors/{connector}/oauth", a(s.deleteConnectorOAuth))
+	mux.HandleFunc("GET "+connectors.ConsentCallbackPath, s.connectorOAuthCallback)
 	// test and confirm a company connector (contract 0033 §3, §4)
 	mux.HandleFunc("GET /api/v1/connectors/{connector}/test", a(s.getConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/test", a(s.postConnectorTest))
 	mux.HandleFunc("POST /api/v1/connectors/{connector}/confirm-writes", a(s.postConnectorConfirmWrites))
+	// outbound webhooks (contract 0092 §9): owner only
+	mux.HandleFunc("GET /api/v1/webhooks", a(s.listWebhooks))
+	mux.HandleFunc("POST /api/v1/webhooks", a(s.createWebhook))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}", a(s.getWebhook))
+	mux.HandleFunc("PATCH /api/v1/webhooks/{id}", a(s.patchWebhook))
+	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", a(s.deleteWebhook))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/secret", a(s.rotateWebhookSecret))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/confirm", a(s.confirmWebhook))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", a(s.testWebhook))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries", a(s.listWebhookDeliveries))
+	mux.HandleFunc("GET /api/v1/webhooks/{id}/deliveries/{msg}", a(s.getWebhookDelivery))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/deliveries/{msg}/redeliver", a(s.redeliverWebhook))
 	// member API (contract 0043): API tokens with members:write only
 	mux.HandleFunc("GET /api/v1/members/options", a(s.memberOptions)) // contract 0056 §3
 	mux.HandleFunc("PUT /api/v1/members/{upstream}/{subject}", a(s.putMember))
@@ -332,10 +458,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/device/staff", s.withDevice(s.deviceStaff))
 	mux.HandleFunc("POST /auth/device/unlock", s.withDevice(s.deviceUnlock))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/pin", a(s.clearMemberPin))
+	// two-factor sign-in and login protection (contracts 0099, 0100)
+	mux.HandleFunc("POST /auth/two-factor/verify", s.verifyTwoFactor)
+	mux.HandleFunc("POST /auth/two-factor/enrol", s.enrolTwoFactor)
+	mux.HandleFunc("POST /auth/two-factor/confirm", s.confirmTwoFactor)
+	mux.HandleFunc("GET /api/v1/me/security", a(s.getSecurity))
+	mux.HandleFunc("DELETE /api/v1/me/two-factor", a(s.deleteMyTwoFactor))
+	mux.HandleFunc("POST /api/v1/me/two-factor/recovery-codes", a(s.renewRecoveryCodes))
+	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
+	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
+	mux.HandleFunc("DELETE /api/v1/members/{user_id}/two-factor", a(s.resetMemberTwoFactor))
+	mux.HandleFunc("DELETE /api/v1/members/{user_id}/lock", a(s.unlockMember))
 	mux.HandleFunc("POST /api/v1/edge/register", s.registerEdge)
 	mux.HandleFunc("POST /api/v1/edge/events", s.withEdge(s.edgeEvents)) // contract 0058 §4: the device or its PIN session
 	mux.HandleFunc("GET /api/v1/edge/config", s.withEdge(s.edgeConfig))  // contract 0058 §7
 	mux.HandleFunc("GET /api/v1/edge/data/{set}", s.withEdge(s.edgeData))
+	mux.HandleFunc("POST /api/v1/edge/heartbeat", s.withEdge(s.edgeHeartbeat)) // contract 0058 §11
 	// embedded assistant (contract 0020): relayed to the rangka-ai sidecar; a() refuses assistant tokens
 	mux.HandleFunc("POST /api/v1/ai/chat", a(s.aiChat))
 	// portal pages (contract 0073): member link routes and the customer routes under /p/
@@ -355,6 +493,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/providers", s.Auth.Providers)
 	mux.HandleFunc("GET /auth/upstream/{id}/start", s.Auth.UpstreamStart)
 	mux.HandleFunc("GET /auth/upstream/{id}/callback", s.Auth.UpstreamCallback)
+	// SAML sign-in per organisation (contract 0096 §2): the kernel as service provider of the organisation's IdP
+	mux.HandleFunc("GET /auth/saml/{org}/metadata", s.samlMetadata)
+	mux.HandleFunc("GET /auth/saml/{org}/login", s.samlLogin)
+	mux.HandleFunc("POST /auth/saml/{org}/acs", s.samlACS)
+	mux.HandleFunc("POST /auth/saml/{org}/link", s.samlLink)
+	// identity settings and SCIM tokens of the organisation (contract 0096 §1): its owner with a browser session
+	mux.HandleFunc("GET /api/v1/sso", a(s.getSSO))
+	mux.HandleFunc("PUT /api/v1/sso", a(s.putSSO))
+	mux.HandleFunc("DELETE /api/v1/sso", a(s.deleteSSO))
+	mux.HandleFunc("POST /api/v1/sso/metadata", a(s.postSSOMetadata))
+	mux.HandleFunc("POST /api/v1/sso/sp-key/ack", a(s.ackSPKey))
+	mux.HandleFunc("POST /api/v1/sso/scim-tokens", a(s.postSCIMToken))
+	mux.HandleFunc("DELETE /api/v1/sso/scim-tokens/{id}", a(s.deleteSCIMToken))
+	// SCIM 2.0 (contract 0096 §5): SCIM tokens only
+	s.scimRoutes(mux)
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.Auth.Discovery)
 	mux.HandleFunc("GET /oauth/authorize", s.Auth.Authorize)
 	mux.HandleFunc("POST /oauth/authorize", s.Auth.Authorize)
@@ -371,7 +524,7 @@ func (s *Server) Handler() http.Handler {
 			if err != nil || p == nil || p.User == nil || p.Via == "pin" || !mcp.RequireScope(p) {
 				return nil, err
 			}
-			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: p.User.ID}, nil
+			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: Source(p, "mcp")}, nil
 		},
 		Engine:    func() *engine.Engine { return s.Engine },
 		Changes:   s.Changes,
@@ -379,6 +532,7 @@ func (s *Server) Handler() http.Handler {
 		File:      func(ctx context.Context, p string) (any, error) { return s.File(p) },
 		Status:    func(ctx context.Context, org string) any { return s.Status(ctx, org) },
 		Catalogue: func() any { return s.Engine.Reg().Catalogue() },
+		Packages:  s.mcpPackages,
 		Skills:    s.skillLibrary,
 		Onboarding: func(ctx context.Context, a engine.Actor) (any, error) {
 			return s.Onboarding(pg.WithOrg(ctx, a.Org), a)
@@ -407,7 +561,8 @@ func (s *Server) Handler() http.Handler {
 	if s.WebDir != "" {
 		mux.Handle("GET /", s.static())
 	}
-	return s.logRequests(cors(s.shape(mux)))
+	s.loadCORSOrigins()
+	return s.logRequests(s.cors(s.shape(mux)))
 }
 
 func (s *Server) static() http.Handler {
@@ -430,6 +585,10 @@ func (s *Server) static() http.Handler {
 			}
 		}
 		staticHeaders(w.Header(), r.URL.Path)
+		if full := s.brandFile(r.URL.Path); full != "" {
+			http.ServeFile(w, r, full)
+			return
+		}
 		if appPage(r.URL.Path) {
 			w.Header().Set("Content-Security-Policy", s.appCSP())
 		}
@@ -452,6 +611,27 @@ func staticHeaders(h http.Header, p string) {
 	case strings.HasSuffix(p, "/") || strings.HasSuffix(p, ".html"):
 		h.Set("Cache-Control", "no-cache")
 	}
+}
+
+// brandFile is the file in BrandDir that replaces path, or "": the installable app's manifest and icons
+// (/app/manifest.webmanifest, /app/icons/*) can come from the deployment, so a hosting provider installs the app on
+// phones under its own name and icon while the bundled files stay Rangka's. Only those paths, only plain files.
+func (s *Server) brandFile(p string) string {
+	if s.BrandDir == "" || strings.Contains(p, "\\") {
+		return ""
+	}
+	rel, ok := strings.CutPrefix(p, "/app/")
+	if !ok || path.Clean("/"+rel) != "/"+rel {
+		return ""
+	}
+	if rel != "manifest.webmanifest" && (!strings.HasPrefix(rel, "icons/") || strings.Count(rel, "/") != 1 || strings.HasPrefix(rel, "icons/.") || rel == "icons/") {
+		return "" // dotfiles in icons/ are never served (an editor's or the OS's leftovers)
+	}
+	full := filepath.Join(s.BrandDir, filepath.FromSlash(rel))
+	if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return full
 }
 
 // appPage is a page of the end-user app (/app/ and its .html files), which carries the app's CSP.
@@ -483,25 +663,6 @@ func indexPage(dir string) string {
 <p>API: <a href="/api/v1/meta">/api/v1/meta</a>, <a href="/api/v1/system/status">/api/v1/system/status</a>, <a href="/.well-known/openid-configuration">OIDC discovery</a>, MCP at <code>POST /mcp</code>.</p></body></html>`
 }
 
-// cors allows the Console and local tools on other origins to call the API with credentials.
-func cors(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if o := r.Header.Get("Origin"); o != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/")) {
-			w.Header().Set("Access-Control-Allow-Origin", o)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, Mcp-Session-Id, Mcp-Protocol-Version, Rangka-Edge-Sync")
-			w.Header().Set("Access-Control-Expose-Headers", "Idempotency-Replayed, Location, Retry-After")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Vary", "Origin")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		h.ServeHTTP(w, r)
-	})
-}
-
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -519,10 +680,10 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		h.ServeHTTP(sw, r)
-		if s.Log != nil && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/")) {
+		if s.Log != nil && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/auth/") || strings.HasPrefix(r.URL.Path, "/oauth/") || strings.HasPrefix(r.URL.Path, "/scim/")) {
 			target := r.URL.RequestURI()
-			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") {
-				target = r.URL.EscapedPath() // the callback's query carries the provider's code and our state
+			if strings.HasPrefix(r.URL.Path, "/auth/upstream/") || r.URL.Path == connectors.ConsentCallbackPath || strings.HasPrefix(r.URL.Path, "/scim/") {
+				target = r.URL.EscapedPath() // the callback's query carries the provider's code and our state; a SCIM filter names a person
 			}
 			s.Log("%s %s %d %s", r.Method, target, sw.status, time.Since(start).Round(time.Millisecond))
 		}

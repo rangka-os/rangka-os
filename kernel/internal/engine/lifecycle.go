@@ -350,7 +350,8 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 			if tm == nil {
 				continue
 			}
-			ok, err := store.Exists(o.ctx, o.tx, o.actor.Org, tm.Name, v)
+			// for key share (contract 0106 §6): a delete of the target waits for this save and then sees its link
+			ok, err := store.LockForKey(o.ctx, o.tx, o.actor.Org, tm.Name, v)
 			if err != nil {
 				return nil, err
 			}
@@ -484,6 +485,8 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
 	}
+	// contract 0107 §2: the workflow field as sent, read before read_only and hidden fields are dropped
+	wfSent := workflowSent(m, input)
 	if opts.client { // contract 0027: a client (form, import) does not set a field hidden from it
 		input = o.e.dropHiddenIn(o.registry(), o.actor, m, input)
 	}
@@ -491,6 +494,7 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
+	workflowFillInitial(m, rec)
 	// the device write's own document of a naming_on: device model (contract 0058 §10): its money is the device's
 	// and its rule failures go to head office
 	paid := own && m.NamingOn == "device" && deviceWriteFor(o.ctx, m.Name) != nil
@@ -502,6 +506,13 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 		if err := o.authorize(m, "create", rec); err != nil {
 			return nil, err
 		}
+	}
+	// after the grant, so a caller who may not create learns nothing from the field lock (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, workflowInitial(m), true, false); err != nil {
+		return nil, err
+	}
+	if err := o.workflowCreateGate(m, rec); err != nil {
+		return nil, err
 	}
 	if err := o.deviceLinks(m, rec); err != nil {
 		return nil, err
@@ -558,6 +569,7 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "created", nil, rec)
 	if err := o.event(m, rec, "created"); err != nil {
 		return nil, err
 	}
@@ -672,6 +684,8 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err != nil {
 		return nil, err
 	}
+	// contract 0107 §2: the workflow field as sent, read before keepHidden restores a hidden field
+	wfSent := workflowSent(m, patch)
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
 		patch = o.e.keepHiddenIn(o.registry(), o.actor, m, patch, cur)
 	}
@@ -685,20 +699,34 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 			return nil, err
 		}
 	}
+	// after the grant and the row scope, so the answer cannot tell an outsider the stored state (contract 0107 §2)
+	if err := o.workflowSentLocked(m, wfSent, str(cur[workflowField(m)]), false, guard); err != nil {
+		return nil, err
+	}
 	if o.expect != nil {
 		if err := o.checkExpect(m, cur); err != nil {
 			return nil, err
 		}
 		o.expect = nil // flows the update starts write without the precondition
 	}
-	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 {
+	// a submitted record stays immutable, unless its workflow state leaves fields editable (contract 0107 §4)
+	if m.IsSubmittable && toInt(cur["docstatus"]) != 0 && !o.workflowSubmittedSave(m, cur) {
 		return nil, conflict("immutable", "Dokumen yang sudah diajukan tidak bisa diubah; batalkan lalu ubah (amend)")
 	}
 	rec, issues := o.e.normalizeIn(o.registry(), m, patch, cur, guard)
 	if len(issues) > 0 {
 		return nil, validation(issues, nil)
 	}
+	if err := o.workflowSaveGate(m, cur, rec); err != nil {
+		return nil, err
+	}
 	o.prepare(m, rec, false)
+	// a submitted workflow state's editable fields may not move money through a recompute (contract 0107 §4)
+	if m.Workflow != nil && m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
+		if err := o.sensitiveMoved(m, m.WorkflowState(str(cur[m.Workflow.Field])), cur, rec); err != nil {
+			return nil, err
+		}
+	}
 	if authorize { // write must also hold after the patch (no handing a record to someone else)
 		if err := o.authorize(m, "write", o.e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err
@@ -734,6 +762,8 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := store.Update(o.ctx, o.tx, o.registry(), o.actor.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.inTransition = false // a transition's own write is done: what the save starts writes under the usual gates
+	o.version(m, "updated", cur, rec)
 	if err := o.voidApprovals(m.Name, name, ""); err != nil {
 		return nil, err
 	}
@@ -753,9 +783,18 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	return &Result{Record: o.e.Output(m, rec), Warnings: warns}, nil
 }
 
-// Delete removes a record (not a submitted one).
+// Delete removes a record (not a submitted one). A model that keeps a bin moves it into Sampah (contract 0104).
 func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error {
-	return e.run(ctx, a, func(o *op) error {
+	_, err := e.DeleteRecord(ctx, a, model, name)
+	return err
+}
+
+// DeleteRecord is Delete that also reports the records it deleted for good, without a bin (contract 0104 §8): the
+// record itself and those its delete cascaded to (contract 0106 §4). The caller removes their attachments after the
+// commit; a record that went to Sampah keeps its attachments there.
+func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) (unbinned []RecordRef, err error) {
+	err = e.run(ctx, a, func(o *op) error {
+		unbinned = nil
 		m, err := o.model(model)
 		if err != nil {
 			return err
@@ -763,8 +802,32 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 		if m.AppendOnly {
 			return appendOnly(m)
 		}
+		if _, err := o.tx.Exec(o.ctx, "select set_config('lock_timeout', $1, true)", deleteLockTimeout); err != nil {
+			return err
+		}
+		// lock order (contract 0106 §6): the record's advisory lock, then the referrers this delete would change
+		// (advisory lock and row, sorted), then the record's row for update, which waits for saves linking it
+		if err := o.lockRecord(m.Name, name); err != nil {
+			return err
+		}
+		if refsActing(o.registry(), m.Name) {
+			if pre, err := o.load(m, name); err == nil {
+				first, err := o.planDelete(m, name, pre, false)
+				if err != nil {
+					return err
+				}
+				if err := o.lockPlan(first); err != nil {
+					return err
+				}
+			} else if !IsNotFound(err) {
+				return err
+			}
+		}
 		cur, err := o.lockLoad(m, name) // advisory lock, then row: the same order as Approve
 		if err != nil {
+			return err
+		}
+		if err := store.LockForDelete(o.ctx, o.tx, o.actor.Org, m, name); err != nil {
 			return err
 		}
 		if err := o.authorize(m, "delete", o.e.Output(m, copyRecord(cur))); err != nil {
@@ -787,35 +850,76 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 				return conflict("has_amendments", "Dokumen ini sudah diubah menjadi "+str(copies[0]["name"])+"; dokumen batal yang punya salinan tidak bisa dihapus")
 			}
 		}
-		// a live record still linking this one would point at a name that no longer exists, and its next save
-		// (or a flow creating from it) fails link_not_found far from the delete (audit moka N3)
-		if rm, rn, ok, err := store.LiveReferrer(o.ctx, o.tx, o.registry(), o.actor.Org, m.Name, name); err != nil {
+		// records linking this one (contract 0106): restrict refuses, cascade deletes them too, set_null empties the
+		// link; planned again under the row lock, every referrer it changes locked before it is judged
+		plan, err := o.planDelete(m, name, cur, true)
+		if err != nil {
 			return err
-		} else if ok {
-			// name the referrer only to someone who may read it (audit kernel-aman 4)
-			what := "record lain"
-			if o.authorizeRead(rm, rn) == nil {
-				label := rm
-				if x := o.registry().Model(rm); x != nil && x.Label.Text() != "" {
-					label = x.Label.Text()
-				}
-				what = label + " " + rn
+		}
+		if err := plan.refusal(); err != nil {
+			return err
+		}
+		if str(cur[store.RIDKey]) == "" { // a row the uid backfill has not reached: its bin entry and versions share one
+			rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, name)
+			if err != nil {
+				return err
 			}
-			return conflict("linked", fmt.Sprintf("Tidak bisa dihapus: masih dipakai di %s. Lepaskan dulu tautannya, batalkan dokumen itu, atau biarkan record ini tetap ada", what))
+			cur[store.RIDKey] = rid
+		}
+		if o.first == "" {
+			o.first = m.Name + "/" + name
+		}
+		if err := o.applyNulls(plan); err != nil {
+			return err
+		}
+		// deeper records first, this one last; each record's <model>.deleted flows run right after its own row, while the
+		// records around it still exist, so a flow that maintains its parent works (review R1). A flow that links a record
+		// the delete removes is caught by the final check below.
+		for i := len(plan.del) - 1; i >= 0; i-- {
+			n := plan.del[i]
+			if err := o.deleteCascadedRow(n, str(cur[store.RIDKey])); err != nil {
+				return err
+			}
+			if err := o.afterDelete(n.m, n.rec); err != nil {
+				return err
+			}
+			n.rec = nil // binned, versioned and its flows run: release its payload
+		}
+		for _, step := range deleteSteps {
+			if err := step(o, m, cur); err != nil {
+				return err
+			}
 		}
 		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
 			return err
 		}
+		o.version(m, "deleted", cur, nil)
 		if err := o.voidApprovals(m.Name, name, ""); err != nil {
 			return err
 		}
 		// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
 		// whose rule fails) rolls the delete back; the event is the record as it was
-		if _, err := o.recordFlows(m, cur, cur, "deleted"); err != nil {
+		if err := o.afterDelete(m, cur); err != nil {
 			return err
 		}
-		return o.event(m, cur, "deleted")
+		// no link may be left pointing at a removed record, whatever a flow did meanwhile (review H2, R1)
+		if err := o.noLinksLeft(plan); err != nil {
+			return err
+		}
+		unbinned = append(unbinned, o.unbinned...)
+		if !m.Trash {
+			unbinned = append(unbinned, RecordRef{Model: m.Name, Name: name})
+		}
+		return nil
 	})
+	var pe *pg.Error
+	if errors.As(err, &pe) && pe.Code == "55P03" { // lock_timeout (review M3)
+		return nil, conflict("busy", "Data ini sedang dipakai proses lain, jadi belum bisa dihapus. Coba lagi sebentar lagi.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return unbinned, nil
 }
 
 // Submit validates a draft with submit rules, names it with the naming pattern and makes it immutable.
@@ -873,11 +977,20 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.authorize(m, "submit", e.Output(m, copyRecord(rec))); err != nil {
-		return nil, err
+	// a workflow transition entering a submitted state (contract 0107 §3): its state and values are in the record
+	// submit checks, holds and writes; the transition checked the submit grant and the write row scope
+	// (transitionGrants), so they are not checked again here
+	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "submit")
 	}
-	if err := o.guard(m, rec, "submit"); err != nil {
-		return nil, err
+	if orig == nil {
+		if err := o.authorize(m, "submit", e.Output(m, copyRecord(rec))); err != nil {
+			return nil, err
+		}
+		if err := o.guard(m, rec, "submit"); err != nil {
+			return nil, err
+		}
 	}
 	if toInt(rec["docstatus"]) != 0 {
 		return nil, conflict("not_draft", "Hanya draf yang bisa diajukan")
@@ -888,6 +1001,10 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		}
 	}
 	stored := cloneRecord(rec) // snapshot and approval when: read the stored record (0007 §2, §3)
+	before := stored           // the history and flows: the record as it was before this write
+	if orig != nil {
+		before = orig
+	}
 	paid := own && m.NamingOn == "device" && deviceWriteFor(o.ctx, m.Name) != nil
 	if dw := deviceWriteFor(o.ctx, m.Name); paid {
 		// the device's money stays binding at submit (contract 0058 §10): what it sent with this write, checked
@@ -919,12 +1036,14 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		v.NeedsForce = true
 		return nil, v
 	}
-	pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+	if orig == nil { // a transition asked for the submit policies itself, as its own requests (0107 §3 step 6)
+		pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Warnings: warns, Held: true, Approvals: all}, nil
+		}
 	}
 	newName := name
 	if strings.HasPrefix(name, "DRAFT-") {
@@ -941,11 +1060,15 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "submitted", before, rec) // the record keeps its _rid: its history follows the new name
 	if newName != name {
-		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordAttachments(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
 			return nil, err
 		}
-		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
+		if err := store.RenameRecordApprovals(o.ctx, o.tx, a.Org, m.Name, name, newName, str(stored[store.RIDKey])); err != nil {
+			return nil, err
+		}
+		if err := store.RenameRecordComments(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0103 §6
 			return nil, err
 		}
 		held, err := o.heldReferrers(m.Name, name, newName)
@@ -968,13 +1091,13 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	if err := o.runHooks(m, rec, m.OnSubmit); err != nil {
 		return nil, err
 	}
-	if err := o.event(m, rec, "submitted"); err != nil {
+	if err := o.eventWas(m, rec, "submitted", name); err != nil { // was: a viewer of the draft follows it (contract 0105 §5)
 		return nil, err
 	}
 	if err := o.automations(m, rec, rec, "submitted"); err != nil {
 		return nil, err
 	}
-	if _, err := o.recordFlows(m, stored, rec, "submitted"); err != nil {
+	if _, err := o.recordFlows(m, before, rec, "submitted"); err != nil {
 		return nil, err
 	}
 	return &Result{Record: e.Output(m, rec), Warnings: warns}, nil
@@ -1049,11 +1172,18 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.authorize(m, "cancel", e.Output(m, copyRecord(rec))); err != nil {
-		return nil, err
+	// a workflow transition entering a cancelled state (contract 0107 §3), as in submit
+	orig := o.takeOverlay(m, name, rec)
+	if orig == nil && m.Workflow != nil { // contract 0107 §2: only a transition moves its docstatus
+		return nil, transitionRequired(m, "cancel")
 	}
-	if err := o.guard(m, rec, "cancel"); err != nil {
-		return nil, err
+	if orig == nil {
+		if err := o.authorize(m, "cancel", e.Output(m, copyRecord(rec))); err != nil {
+			return nil, err
+		}
+		if err := o.guard(m, rec, "cancel"); err != nil {
+			return nil, err
+		}
 	}
 	if toInt(rec["docstatus"]) != 1 {
 		return nil, conflict("not_submitted", "Hanya dokumen yang sudah diajukan yang bisa dibatalkan")
@@ -1066,18 +1196,24 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if errs, warns := o.cancelRules(m, rec); len(errs) > 0 {
 		return nil, validation(errs, warns)
 	}
-	pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+	if orig == nil { // as in submit: a transition asked for the cancel policies itself
+		pending, all, err := o.hold(m, rec, Snapshot(m, rec), "cancel", map[string]any{})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return &Result{Record: e.Output(m, rec), Held: true, Approvals: all}, nil
+		}
 	}
 	before := copyRecord(rec)
+	if orig != nil {
+		before = orig
+	}
 	rec["docstatus"] = int64(2)
 	if err := store.Update(o.ctx, o.tx, o.registry(), a.Org, m, name, rec); err != nil {
 		return nil, err
 	}
+	o.version(m, "cancelled", before, rec)
 	if err := o.runHooks(m, rec, m.OnCancel); err != nil {
 		return nil, err
 	}
@@ -1159,6 +1295,9 @@ func (o *op) amend(model, name string) (*Result, error) {
 		}
 	}
 	rec["name"], rec["docstatus"], rec["amended_from"] = "DRAFT-"+store.RandomName(5), int64(0), name
+	if w := m.Workflow; w != nil { // the amendment is a new draft in the workflow's initial state (contract 0107 §3)
+		rec[w.Field] = w.Initial
+	}
 	rec["created_by"] = a.ID
 	o.prepare(m, rec, false)
 	// a unique value the cancelled original still holds (the index covers cancelled rows) is a validation error,
@@ -1166,6 +1305,7 @@ func (o *op) amend(model, name string) (*Result, error) {
 	if err := store.Insert(o.ctx, o.tx, o.registry(), a.Org, m, rec); err != nil {
 		return nil, dbIssue(m, err)
 	}
+	o.version(m, "created", nil, rec)
 	if err := o.event(m, rec, "created"); err != nil {
 		return nil, err
 	}
@@ -1191,7 +1331,7 @@ func (o *op) runHooks(m *meta.Model, rec store.Record, hooks []string) error {
 			}
 			continue
 		}
-		if _, err := callHook(fn, &HookCtx{op: o, Model: m, Record: rec}); err != nil {
+		if _, err := callHook(h, fn, &HookCtx{op: o, Model: m, Record: rec}); err != nil {
 			return fmt.Errorf("hook %s: %w", h, err)
 		}
 	}

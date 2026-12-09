@@ -19,6 +19,10 @@ type Item struct {
 	Where   string `json:"path"`  // path inside the document, or (syntax)/(root)
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Unit and Change name the package change an upgrade conflict comes from (contract 0004 §6.1): the unit and
+	// "<from>→<to>". The validators never set them.
+	Unit   string `json:"unit,omitempty"`
+	Change string `json:"change,omitempty"`
 }
 
 // Report collects problems. Items reproduce rangka_validate.py; Extra holds the kernel's additional checks
@@ -28,6 +32,21 @@ type Report struct {
 	Items []Item
 	Extra []Item
 	docs  map[string]*rk.Doc
+	// prefixes maps a package unit's cache directory (absolute) to its docs prefix, modules/<m> or apps/<a>, so an
+	// item on a cached file reads like one on a directory unit (contract 0004 §3). The loader fills it.
+	prefixes map[string]string
+}
+
+// prefix records that the files under dir are reported as the unit with docs prefix p.
+func (r *Report) prefix(dir, p string) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	if r.prefixes == nil {
+		r.prefixes = map[string]string{}
+	}
+	r.prefixes[abs] = p
 }
 
 // NewReport makes a report whose file names are relative to root (the apps dir).
@@ -36,6 +55,17 @@ func NewReport(root string) *Report { return &Report{Root: root, docs: map[strin
 func (r *Report) rel(path string) string {
 	root, _ := filepath.Abs(r.Root)
 	abs, _ := filepath.Abs(path)
+	// a package file is reported where the directory unit would sit: modules beside the apps dir (the root), apps in it
+	for dir, p := range r.prefixes {
+		if rest, ok := strings.CutPrefix(abs, dir+string(filepath.Separator)); ok {
+			if m, ok := strings.CutPrefix(p, "modules/"); ok {
+				abs = filepath.Join(filepath.Dir(root), "modules", m, rest)
+			} else {
+				abs = filepath.Join(root, strings.TrimPrefix(p, "apps/"), rest)
+			}
+			break
+		}
+	}
 	if rel, err := filepath.Rel(root, abs); err == nil {
 		return rel
 	}
@@ -43,7 +73,7 @@ func (r *Report) rel(path string) string {
 }
 
 func (r *Report) addAt(level, path string, line, col int, where, code, msg string, extra bool) {
-	it := Item{level, r.rel(path), fmt.Sprintf("%d:%d", line, col), where, code, msg}
+	it := Item{Level: level, File: r.rel(path), Pos: fmt.Sprintf("%d:%d", line, col), Where: where, Code: code, Message: msg}
 	if extra {
 		r.Extra = append(r.Extra, it)
 	} else {
@@ -73,7 +103,7 @@ func (r *Report) addTo(level, path, where, code, msg string, extra bool) {
 		}
 		pos = d.Where(parts...)
 	}
-	it := Item{level, r.rel(path), pos, where, code, msg}
+	it := Item{Level: level, File: r.rel(path), Pos: pos, Where: where, Code: code, Message: msg}
 	if extra {
 		r.Extra = append(r.Extra, it)
 	} else {

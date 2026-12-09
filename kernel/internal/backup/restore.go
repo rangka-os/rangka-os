@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -26,9 +28,21 @@ type RestoreOptions struct {
 	Version  string // the binary's version; "dev" skips the archive version check
 	Into     string // the archived metadata (site/, apps/, modules/, connectors/) is extracted here (must not exist or be empty)
 	FilesDir string // uploads go here; "" = FilesDir(registry, ""), like serve (no site archived: <Into>/files)
+	// Blobs is the attachments store when it is not a files dir (the s3 driver, contract 0097 §6): the blobs the
+	// restored rk_attachments rows point at are written into it (content-addressed, so blobs already there are kept)
+	// and FilesDir is not used.
+	Blobs files.Store
+	// IntoLiveBucket lets a restore with Blobs write into a prefix that already holds blobs. Without it that is
+	// refused: a restored copy sharing the live prefix would delete the live installation's files whenever it drops a
+	// blob it no longer references (review 18.14a M2). Set it only when this database replaces the one that wrote
+	// the bucket (the disaster case: the bucket survived, the database did not).
+	IntoLiveBucket bool
 	// Registry loads and validates the extracted metadata (rangka's usual loader).
 	Registry func(d Dirs) (*meta.Registry, error)
 }
+
+// blobOwner is files.Owner (Restore's files variable hides the package).
+type blobOwner = files.Owner
 
 // archivedTop are the top-level directories an archive may hold besides manifest.json and data/.
 var archivedTop = map[string]bool{"site": true, "apps": true, "modules": true, "connectors": true, "files": true}
@@ -56,6 +70,9 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if err := check(m, tmp, names); err != nil {
 		return nil, err
 	}
+	// an archive written before rk_installation was left out still holds it: never load the source's identity
+	m.Tables = slices.DeleteFunc(m.Tables, func(t TableSum) bool { return localTables[t.Name] })
+	m.Tables = withoutNever(m.Tables) // an archive written before contract 0098's fix round 2 may hold push devices
 	// 2. version, then an empty target
 	if m.Format > Format || newer(m.Version, o.Version) {
 		return nil, fmt.Errorf("%w: archive %s (format %d), binary %s (format %d); restore with a %s binary or newer",
@@ -72,7 +89,40 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if !emptyDir(o.Into) {
 		return nil, fmt.Errorf("backup: %s is not empty; pick another --into directory", o.Into)
 	}
-	if o.FilesDir != "" && !emptyDir(o.FilesDir) {
+	remote := o.Blobs != nil && o.Blobs.Driver() != "local"
+	if remote && o.FilesDir != "" {
+		return nil, fmt.Errorf("backup: the attachments go to %s (the s3 driver); a files dir (%s) is not used: leave it out, or unset RANGKA_FILES_DRIVER to restore into a directory", o.Blobs.Root(), o.FilesDir)
+	}
+	var claimer files.Claimer
+	if remote {
+		var ok bool
+		if claimer, ok = o.Blobs.(files.Claimer); !ok {
+			return nil, fmt.Errorf("backup: cannot check who owns %s", o.Blobs.Root())
+		}
+	}
+	if remote && !o.IntoLiveBucket {
+		// a prefix another database claimed (its owner marker, contract 0097 §6), or one that holds blobs
+		owner, err := claimer.ReadOwner(ctx)
+		var fe *files.ForeignError
+		if errors.As(err, &fe) {
+			fe.Override = "--into-live-bucket"
+			return nil, fe
+		}
+		if err != nil {
+			return nil, err
+		}
+		if owner != nil {
+			return nil, &files.ForeignError{Root: o.Blobs.Root(), Marker: owner, Override: "--into-live-bucket"}
+		}
+		empty, err := claimer.Empty(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !empty {
+			return nil, fmt.Errorf("backup: %s already holds attachments. Two databases must never share one prefix: the restored copy would delete the other's files. Set RANGKA_S3_FILES_PREFIX to a new prefix for this copy, or pass --into-live-bucket only when this database replaces the one that wrote that prefix", o.Blobs.Root())
+		}
+	}
+	if !remote && o.FilesDir != "" && !emptyDir(o.FilesDir) {
 		return nil, fmt.Errorf("backup: files dir %s is not empty; pick another --files directory", o.FilesDir)
 	}
 	dirs := Dirs{Apps: filepath.Join(o.Into, "apps")}
@@ -93,7 +143,9 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 		return nil, fmt.Errorf("archived metadata: %w", err)
 	}
 	files := o.FilesDir
-	if files == "" {
+	if remote {
+		files = ""
+	} else if files == "" {
 		files = FilesDir(reg, "")
 		if site == "" {
 			files = filepath.Join(o.Into, "files")
@@ -113,11 +165,41 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	if err := addMissing(ctx, db, m.Tables); err != nil {
 		return nil, partly(err)
 	}
+	// the record uid may be empty in an archive taken before its backfill finished (contract 0101 §1a): load with the
+	// column nullable; the backfill below fills it and makes it not null again the safe way
+	if err := ridNullable(ctx, db); err != nil {
+		return nil, partly(err)
+	}
 	// 5. the rows, in one transaction
 	if err := load(ctx, db, m.Tables, tmp); err != nil {
 		return nil, partly(err)
 	}
 	// 6. files
+	if remote {
+		// the prefix now names this database (a new id: rk_installation is in no archive); with --into-live-bucket
+		// the marker of the database this one replaces is rewritten. A restore that claimed the same new prefix
+		// since the check above wins, and this one stops here.
+		id, err := store.InstallationID(ctx, db)
+		if err != nil {
+			return nil, partly(err)
+		}
+		name, err := store.DatabaseName(ctx, db)
+		if err != nil {
+			return nil, partly(err)
+		}
+		claimer.SetOwner(blobOwner{ID: id, Database: name, Adopt: o.IntoLiveBucket, Override: "--into-live-bucket"})
+		if err := claimer.Claim(ctx); err != nil {
+			return nil, partly(err)
+		}
+		if err := putBlobs(ctx, db, o.Blobs, filepath.Join(tmp, "files")); err != nil {
+			return nil, partly(err)
+		}
+		if err := verify(ctx, db, m); err != nil {
+			return nil, partly(err)
+		}
+		_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute) // step 8 below
+		return m, nil
+	}
 	if err := copyTree(filepath.Join(tmp, "files"), files, 0o750, 0o640); err != nil {
 		return nil, partly(err)
 	}
@@ -144,7 +226,67 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	}); len(missing) > 0 {
 		return nil, partly(fmt.Errorf("%w: %d attachment blob(s) missing from %s: %s", ErrVerify, len(missing), files, listSome(missing)))
 	}
+	// 8. the record uids the archive did not have, after the verify (it checks the rows as archived); a backfill that
+	// cannot finish here is finished by the restored kernel at start
+	_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute)
 	return m, nil
+}
+
+// ridNullable drops not null from every document table's record uid before the rows are loaded.
+func ridNullable(ctx context.Context, db *pg.Pool) error {
+	tables, err := store.RIDTables(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, t := range tables {
+		if _, err := db.Exec(ctx, fmt.Sprintf("alter table %s alter column %s drop not null", pg.QuoteIdent(t), pg.QuoteIdent(store.RIDColumn))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// putBlobs writes the blob of every restored attachment row from the extracted files/ into the store; each write
+// hashes the bytes and must give the blob's name.
+func putBlobs(ctx context.Context, db *pg.Pool, st files.Store, dir string) error {
+	blobs, err := attachmentBlobs(ctx, db, "")
+	if err != nil {
+		return err
+	}
+	var missing []string
+	want := map[string]bool{}
+	for _, b := range blobs {
+		want[b.sha] = true
+	}
+	for _, b := range blobs {
+		rel, err := files.BlobRel(b.org, b.sha)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, rel)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		sum, _, err := st.Put(b.org, f)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("backup: write %s to %s: %w", rel, st.Root(), err)
+		}
+		if sum != b.sha {
+			if !want[sum] { // not anyone's blob: do not leave it behind (review 18.14a I1)
+				st.Delete(b.org, sum)
+			}
+			return fmt.Errorf("%w: file %s hashes to %s", ErrVerify, rel, sum)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %d attachment blob(s) are not in the archive: %s", ErrVerify, len(missing), listSome(missing))
+	}
+	return nil
 }
 
 // extract reads every regular entry of a tar.gz into dir and returns the manifest and the entry names.
@@ -524,4 +666,15 @@ func copyTree(src, dst string, dirMode, fileMode os.FileMode) error {
 		}
 		return out.Close()
 	})
+}
+
+// withoutNever drops neverTables from an archive's tables: they are neither loaded nor verified.
+func withoutNever(ts []TableSum) []TableSum {
+	out := ts[:0:0]
+	for _, t := range ts {
+		if !neverTables[t.Name] {
+			out = append(out, t)
+		}
+	}
+	return out
 }

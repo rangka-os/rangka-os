@@ -105,6 +105,13 @@ create table if not exists rk_keys (
   private_pem text not null,
   created_at  timestamptz not null default now()
 );
+-- one row: this installation's random id. MQTT client ids carry it, so they differ between installations (contract
+-- 0094 §2.1). It is in no archive (backup leaves it out, restore never loads it), so a restored copy is another
+-- installation: the S3 attachments prefix names its owner by it (contract 0097 §6)
+create table if not exists rk_installation (
+  id         text primary key,
+  created_at timestamptz not null default now()
+);
 create table if not exists rk_oauth_codes (
   code_hash    text primary key,
   client_id    text not null,
@@ -159,6 +166,10 @@ create table if not exists rk_jobs (
 );
 create index if not exists rk_jobs_fetch_idx on rk_jobs (state, scheduled_at) where state in ('available', 'retryable');
 create unique index if not exists rk_jobs_unique_idx on rk_jobs (unique_key) where unique_key is not null;
+-- connector health (contract 0080 §5): every health query names the org, the connector and a kind, and is bounded by
+-- a time window or limit 1
+create index if not exists rk_audit_connector_idx on rk_audit (org_id, target, kind, at desc) where target like 'connector/%';
+create index if not exists rk_jobs_connector_idx on rk_jobs (org_id, (args->>'connector'), state, created_at desc) where kind in ('call', 'poll');
 create table if not exists rk_changesets (
   id         text primary key,
   org_id     text not null default '',
@@ -310,6 +321,9 @@ create table if not exists rk_secrets (
   retire_at  timestamptz,                 -- set when a newer version replaces it (inbound grace period, §8)
   primary key (org_id, connector, field, version)
 );
+-- the account a secret was entered for: its connector's account fields when it was set (contract 0082 §5); the kernel
+-- sends it only while they still hold those values
+alter table rk_secrets add column if not exists account text not null default '';
 
 -- inbound connector events already seen (contract 0002 §A.1, 0017 §7): a vendor retry or a replayed webhook with the
 -- same event creates nothing. Rows older than 30 days are pruned by rangka serve.
@@ -322,6 +336,19 @@ create table if not exists rk_hook_events (
   primary key (org_id, connector, trigger, key)
 );
 create index if not exists rk_hook_events_at on rk_hook_events (at);
+-- webhook values a genuine delivery uses once (contract 0086 §4, verify.signature.replay): the hash of the value and
+-- of the raw body, per org and connector (not per trigger: a token is spent once across the connector's triggers).
+-- The same value with the same body is a vendor retry; with another body it is refused. Rows older than 48 hours
+-- (twice the longest max_age) are pruned.
+create table if not exists rk_hook_replays (
+  org_id     text not null,
+  connector  text not null,
+  value_hash text not null,
+  body_hash  text not null,
+  at         timestamptz not null default now(),
+  primary key (org_id, connector, value_hash)
+);
+create index if not exists rk_hook_replays_at on rk_hook_replays (at);
 -- flows with idempotency: (contract 0002 §A.2): one row per (org, flow, key) a run of the flow committed. A later
 -- run with the same key is skipped. The row is written in the flow's transaction, so a failed run frees the key.
 create table if not exists rk_flow_keys (
@@ -370,6 +397,9 @@ create table if not exists rk_devices (
   revoked_at   timestamptz
 );
 create unique index if not exists rk_devices_code on rk_devices (org_id, outlet, code);
+-- the last heartbeat of the device (contract 0058 §11): version, queue, last push and pull, shift open, printers
+alter table rk_devices add column if not exists status jsonb;
+alter table rk_devices add column if not exists status_at timestamptz;
 -- pairing codes: 8 characters, single use, 15 minutes; stored as sha256
 create table if not exists rk_device_codes (
   code_hash  text primary key,
@@ -399,7 +429,7 @@ create table if not exists rk_device_unlock_fails (
 alter table rk_devices add column if not exists unlock_blocked_until timestamptz;
 create index if not exists rk_device_unlock_fails_device on rk_device_unlock_fails (device, at);
 -- head-office exceptions (contract 0058 §10): what an outlet's offline work left for head office to look at;
--- kinds edge_price_drift, negative_stock, device_number_gap, rule_overridden
+-- kinds edge_price_drift, negative_stock, device_number_gap, rule_overridden, device_offline (0058 §11)
 create table if not exists rk_exceptions (
   id          bigserial primary key,
   org_id      text not null,
@@ -416,6 +446,8 @@ create index if not exists rk_exceptions_org on rk_exceptions (org_id, resolved_
 -- the hourly head-office digest (contract 0066 as built) marks what it told, so a row committed late is told by the next one
 alter table rk_exceptions add column if not exists notified_at timestamptz;
 create index if not exists rk_exceptions_unnotified on rk_exceptions (org_id) where notified_at is null and resolved_at is null;
+-- one open device_offline per device (contract 0058 §11): concurrent sweeps of several kernel processes insert once
+create unique index if not exists rk_exceptions_device_offline on rk_exceptions (org_id, device) where kind = 'device_offline' and resolved_at is null;
 -- edge events (contract 0058 §4, 0006 §3): one row per idempotency key and org, kept 400 days; status accepted or
 -- rejected (with code); ref is the name of the record the event wrote; payload_sha256 covers {kind, payload}
 create table if not exists rk_edge_events (
@@ -520,6 +552,47 @@ create table if not exists rk_notice_rate (
   audited boolean not null default false,
   primary key (org_id, minute)
 );
+-- (rk_notice_rate is no longer written: slots moved to rk_notice_slots; kept so older archives restore.)
+-- the per-minute caps (§3 as amended by 0103 §5): one row per notice event sent, written in the emitting transaction
+-- (no second connection, no shared counter row, never a wait; a rolled-back unit gives its slot back), exact when no
+-- other unit of the org and budget is emitting (a try-lock), soft otherwise. budget is system (approvals, flows, the
+-- kernel) or mention (comment mentions), each with its own cap. Drops are one row per unit, minute, budget and kind with
+-- their count n, audited once.
+create table if not exists rk_notice_slots (
+  org_id  text not null,
+  minute  timestamptz not null,
+  budget  text not null,
+  kind    text not null,
+  dropped boolean not null default false,
+  audited boolean not null default false
+);
+alter table rk_notice_slots add column if not exists n int not null default 1;
+drop index if exists rk_notice_slots_idx;
+create index if not exists rk_notice_slots_kept_idx on rk_notice_slots (org_id, minute, budget) where not dropped;
+-- drops: one row per unit of work, budget, minute and kind (no unique index: nothing waits on another unit's row; the
+-- round-2 unique index is dropped, which also leaves databases of earlier builds with repeated drop rows valid)
+alter table rk_notice_slots add column if not exists id bigserial;
+drop index if exists rk_notice_slots_drop_idx;
+create index if not exists rk_notice_slots_flush_idx on rk_notice_slots (minute) where dropped and not audited;
+create index if not exists rk_notice_slots_id_idx on rk_notice_slots (id) where dropped;
+alter table rk_notice_slots enable row level security;
+alter table rk_notice_slots force row level security;
+drop policy if exists rk_org on rk_notice_slots;
+create policy rk_org on rk_notice_slots using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- every mention notice a comment sent (contract 0103 §5): the hourly and per-minute limits count these rows by send
+-- time, so neither an edit nor a record delete (which removes the comments) resets them. Pruned after a day.
+create table if not exists rk_mention_sends (
+  org_id      text not null,
+  author      text not null,                 -- the actor id (e-mail), as rk_comments.author
+  author_kind text not null default 'user',  -- user | assistant | system
+  at          timestamptz not null
+);
+create index if not exists rk_mention_sends_author_idx on rk_mention_sends (org_id, author, at);
+create index if not exists rk_mention_sends_assistant_idx on rk_mention_sends (org_id, at) where author_kind = 'assistant';
+alter table rk_mention_sends enable row level security;
+alter table rk_mention_sends force row level security;
+drop policy if exists rk_org on rk_mention_sends;
+create policy rk_org on rk_mention_sends using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 alter table rk_notices enable row level security;
 alter table rk_notices force row level security;
 drop policy if exists rk_org on rk_notices;
@@ -556,7 +629,498 @@ create table if not exists rk_portal_links (
   views        bigint not null default 0
 );
 create index if not exists rk_portal_links_record_idx on rk_portal_links (org_id, page, record);
+-- open and receipt links (contract 0109 §1): an open link has no token and no expiry, one per record, found by its
+-- slug; a receipt link is a token link to a finished document. Existing rows are token links and stay valid.
+alter table rk_portal_links add column if not exists kind      text not null default 'token';  -- token | open | receipt
+alter table rk_portal_links add column if not exists slug      text;                          -- open links only; '' is the page's single link
+alter table rk_portal_links add column if not exists closed_at timestamptz;                   -- closing keeps the row, so its slug stays taken
+alter table rk_portal_links alter column token_hash drop not null;
+alter table rk_portal_links alter column expires_at drop not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'rk_portal_links_kind_check' and conrelid = 'rk_portal_links'::regclass) then
+    alter table rk_portal_links add constraint rk_portal_links_kind_check
+      check (kind in ('token','open','receipt') and (kind = 'open') = (token_hash is null));
+  end if;
+end $$;
+create unique index if not exists rk_portal_links_open_slug   on rk_portal_links (org_id, page, slug)   where kind = 'open';
+create unique index if not exists rk_portal_links_open_record on rk_portal_links (org_id, page, record) where kind = 'open';
 alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;
 create policy rk_org on rk_portal_links using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- login protection (contract 0099 §3, §7): failures and locks per key, made from what the caller typed (never from
+-- whether the account exists): p:<sha256 email>|<address> (pair), i:<address> (address, IPv6 by /64), a:<sha256 email>
+-- (account). In no backup archive; rows untouched for 2 days are pruned by rangka serve.
+create table if not exists rk_auth_throttle (
+  key          text primary key,
+  fails        int not null default 0,
+  last_fail_at timestamptz,
+  locked_until timestamptz,
+  locks        int not null default 0,          -- locks since the key last cleared: each doubles the next one
+  last_lock_at timestamptz
+);
+create index if not exists rk_auth_throttle_touched on rk_auth_throttle (greatest(last_fail_at, last_lock_at));
+-- two-factor sign-in (contract 0100 §3, §10): one TOTP secret per account, sealed under the _kernel data key of
+-- rk_org_keys (key_id = its dek_id; '' = stored unsealed by a kernel without a KEK). confirmed_at is null while the
+-- enrolment waits for its first code. last_step is the last accepted 30-second step: a code works once.
+create table if not exists rk_two_factor (
+  user_id      bigint primary key references rk_users(id) on delete cascade,
+  secret       bytea not null,
+  nonce        bytea not null default '\x',
+  key_id       text not null default '',
+  confirmed_at timestamptz,
+  last_step    bigint not null default 0,
+  created_at   timestamptz not null default now()
+);
+-- recovery codes (contract 0100 §5): sha256 of each code; used_at set when it is used (once)
+create table if not exists rk_two_factor_recovery (
+  user_id   bigint not null references rk_users(id) on delete cascade,
+  code_hash text not null,
+  used_at   timestamptz,
+  primary key (user_id, code_hash)
+);
+-- a session waiting for its second step (contract 0100 §4): stage two_factor or enrol ('' = full); two_factor is true
+-- on a full session that passed one; tries counts wrong codes in a pending session (the 5th ends it)
+alter table rk_sessions add column if not exists stage text not null default '';
+alter table rk_sessions add column if not exists two_factor boolean not null default false;
+alter table rk_sessions add column if not exists tries int not null default 0;
+-- the generation of the account's rk_known cookies (contract 0099 §3): a password change, a two-factor reset or "keluar
+-- dari semua perangkat" raises it, and every earlier rk_known stops counting
+alter table rk_users add column if not exists known_gen int not null default 0;
+-- proof before a first enrolment from a pending session (contract 0100 §3): an enrolment code an owner or the operator
+-- handed over after a reset (sha256, 72 hours, one use) ...
+create table if not exists rk_two_factor_grants (
+  user_id    bigint primary key references rk_users(id) on delete cascade,
+  code_hash  text not null,
+  created_by text not null default '',
+  expires_at timestamptz not null
+);
+-- ... or a code mailed to the account (sha256 on the pending session, 10 minutes); proven once either was right
+alter table rk_sessions add column if not exists proof_hash text not null default '';
+alter table rk_sessions add column if not exists proof_until timestamptz;
+alter table rk_sessions add column if not exists proof_sent_at timestamptz;
+alter table rk_sessions add column if not exists proven boolean not null default false;
+-- a session held by the rule of contract 0100 §4 (it should have passed the second step and did not): before it may
+-- enrol it proves the password again when no other proof applies
+alter table rk_sessions add column if not exists held boolean not null default false;
+-- record history (contract 0101 §1): one row per store write of a document, the diff of the fields it changed, tied
+-- to the record's incarnation by rid (r_<model>._rid, kept across a submit's renaming; a re-created name is another
+-- incarnation). No foreign keys: a version outlives its record (#350 Sampah) and never points at sessions or users
+-- (restore order). RLS like the model tables.
+create table if not exists rk_record_versions (
+  id         bigserial primary key,
+  org_id     text not null,
+  model      text not null,
+  rid        uuid,                          -- the record's incarnation (r_<model>._rid)
+  name       text not null,                 -- the record's name when this version was written
+  op         text not null,                 -- created, updated, submitted, cancelled, deleted, restored (0104)
+  at         timestamptz not null default now(),
+  actor      text not null default '',
+  actor_kind text not null default '',      -- person, token, assistant, device, guest, system
+  via        text not null default '',      -- api, mcp, import, device, portal, schedule, job, connector
+  flow       text not null default '',
+  run_id     text not null default '',
+  hook       text not null default '',
+  token_id   bigint,                        -- rk_tokens.id of an API token (not a foreign key)
+  device     text not null default '',
+  changes    jsonb not null default '{}'
+);
+-- databases made by builds of this table before rid (never released): their versions have no rid and are never listed
+alter table rk_record_versions add column if not exists rid uuid;
+drop index if exists rk_record_versions_record_idx;
+create index if not exists rk_record_versions_rid_idx on rk_record_versions (org_id, rid, id desc);
+create index if not exists rk_record_versions_name_idx on rk_record_versions (org_id, model, name);
+create index if not exists rk_record_versions_at_idx on rk_record_versions (org_id, at);
+alter table rk_record_versions enable row level security;
+alter table rk_record_versions force row level security;
+drop policy if exists rk_org on rk_record_versions;
+create policy rk_org on rk_record_versions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- Sampah, the restore bin (contract 0104 §1): one row per deleted record of a model that keeps a bin, the whole record
+-- (child rows included) and its attachment rows, keyed by the record's incarnation (rid), so a restore brings back the
+-- same uid and its history reads on. No foreign keys. RLS like the model tables.
+create table if not exists rk_deleted_records (
+  id          bigserial primary key,
+  org_id      text not null,
+  model       text not null,
+  rid         uuid not null,                -- the record's incarnation (r_<model>._rid)
+  name        text not null,                -- the record's name when it was deleted
+  title       text not null default '',     -- the model's title_field value then
+  record      jsonb not null,               -- the record as stored, with system columns and child rows
+  attachments jsonb not null default '[]',  -- its rk_attachments rows (the blobs stay until a purge)
+  size        integer not null default 0,   -- bytes of record and attachments
+  deleted_at  timestamptz not null default now(),
+  deleted_by  text not null default '',
+  actor_kind  text not null default '',     -- person, token, assistant, device, guest, system
+  via         text not null default '',     -- api, mcp, import, device, portal, schedule, job, connector
+  cascade_of  uuid                          -- contract 0106 §4: the uid of the record whose delete cascaded to this one
+);
+alter table rk_deleted_records add column if not exists cascade_of uuid;
+create index if not exists rk_deleted_records_cascade_idx on rk_deleted_records (org_id, cascade_of) where cascade_of is not null;
+create unique index if not exists rk_deleted_records_rid_idx on rk_deleted_records (org_id, rid);
+create index if not exists rk_deleted_records_list_idx on rk_deleted_records (org_id, id desc);
+create index if not exists rk_deleted_records_name_idx on rk_deleted_records (org_id, model, name);
+create index if not exists rk_deleted_records_at_idx on rk_deleted_records (org_id, deleted_at);
+create index if not exists rk_deleted_records_files_idx on rk_deleted_records using gin (attachments jsonb_path_ops);
+alter table rk_deleted_records enable row level security;
+alter table rk_deleted_records force row level security;
+drop policy if exists rk_org on rk_deleted_records;
+create policy rk_org on rk_deleted_records using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- comments on records (contract 0103): keyed by the record's current name; a submit moves them, a record delete removes
+-- them in its transaction. The author is the actor id (e-mail), as rk_views keeps it: no user_id column (a backup reads
+-- user_id as rk_members.user_id) and no foreign key to rk_users or rk_sessions (restores load in key order). mentions
+-- holds rk_users ids. RLS like the model tables.
+create table if not exists rk_comments (
+  id          text primary key,              -- cmt_<random>
+  org_id      text not null,
+  model       text not null,
+  record      text not null,
+  author      text not null,
+  author_kind text not null default 'user',  -- user | assistant | system
+  body        text not null default '',      -- '' once deleted
+  mentions    bigint[] not null default '{}',
+  notified    bigint[] not null default '{}', -- every member ever told about this comment; only grows (0103 §5)
+  created_at  timestamptz not null default now(),
+  edited_at   timestamptz,
+  deleted     boolean not null default false,
+  deleted_at  timestamptz,
+  deleted_by  text not null default '',
+  seq         bigserial                      -- arrival order: the list's sort and cursor
+);
+alter table rk_comments add column if not exists notified bigint[] not null default '{}';
+create index if not exists rk_comments_record_idx on rk_comments (org_id, model, record, seq desc);
+create index if not exists rk_comments_author_idx on rk_comments (org_id, author, created_at desc);
+-- the record's incarnation (contract 0103 §7): set on insert from r_<model>._rid; rows written before it, or while the
+-- record's uid was still empty, are filled by the record uid backfill (store.BackfillCommentRIDs)
+alter table rk_comments add column if not exists rid uuid;
+create index if not exists rk_comments_rid_idx on rk_comments (org_id, rid, seq desc);
+create index if not exists rk_comments_norid_idx on rk_comments (model) where rid is null;
+alter table rk_comments enable row level security;
+alter table rk_comments force row level security;
+drop policy if exists rk_org on rk_comments;
+create policy rk_org on rk_comments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+
+-- the record timeline (contract 0105): every source is read as one ordered index scan of a record incarnation (rid,
+-- r_<model>._rid), newest first. Approvals, attachments and notices get the uid on insert; rows from before it are
+-- read by name (approvals and attachments, from the record's creation on) or not at all (notices).
+create index if not exists rk_record_versions_rid_at_idx on rk_record_versions (org_id, rid, at desc, id desc);
+create index if not exists rk_comments_rid_at_idx on rk_comments (org_id, rid, created_at desc, seq desc);
+alter table rk_approvals add column if not exists rid uuid;
+create index if not exists rk_approvals_rid_idx on rk_approvals (org_id, rid, requested_at desc) where rid is not null;
+create index if not exists rk_approvals_rid_decided_idx on rk_approvals (org_id, rid, decided_at desc) where rid is not null and decided_at is not null;
+alter table rk_attachments add column if not exists rid uuid;
+create index if not exists rk_attachments_rid_idx on rk_attachments (org_id, rid, created_at desc) where rid is not null;
+alter table rk_notices add column if not exists rid uuid;
+create index if not exists rk_notices_rid_idx on rk_notices (org_id, user_id, rid, at desc) where rid is not null;
+-- saved views (contract 0102): a person's or a team's list settings for one model. Org data, not metadata (no change
+-- set). The owner is the creator's e-mail (the actor id), as rk_tours keeps it: no user_id column (a backup reads
+-- user_id as rk_members.user_id) and no foreign key to rk_users or rk_sessions (restores load in key order). RLS like
+-- the model tables.
+create table if not exists rk_views (
+  id          text primary key,              -- vw_<random>
+  org_id      text not null,
+  model       text not null,
+  owner       text not null,
+  name        text not null,
+  view_type   text not null default 'list',
+  filter      text not null default '',      -- CEL, and-ed with filter_rows
+  filter_rows jsonb not null default '[]',
+  columns     text[] not null default '{}',
+  sort        text not null default '',
+  group_by    text not null default '',
+  board       text not null default '',
+  page_size   int not null default 0,        -- 0 = the list's own
+  shared_with text[] not null default '{}',  -- roles; '*' = every member; empty = personal
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+-- who wrote the current filter and rows (contract 0102 §4.3): the author learns which fields are gone. Rows saved
+-- before the column take their owner ('' still reads as the owner); 'left:<e-mail>' once that member left
+alter table rk_views add column if not exists filter_by text not null default '';
+update rk_views set filter_by = owner where filter_by = '';
+create unique index if not exists rk_views_name_idx on rk_views (org_id, model, owner, lower(name));
+-- a role's default view of a model (contract 0102 §6); deleted with its view in the same transaction (no foreign key)
+create table if not exists rk_view_defaults (
+  org_id  text not null,
+  model   text not null,
+  role    text not null,
+  view_id text not null,
+  set_by  text not null default '',
+  at      timestamptz not null default now(),
+  primary key (org_id, model, role)
+);
+alter table rk_views enable row level security;
+alter table rk_views force row level security;
+drop policy if exists rk_org on rk_views;
+create policy rk_org on rk_views using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_view_defaults enable row level security;
+alter table rk_view_defaults force row level security;
+drop policy if exists rk_org on rk_view_defaults;
+create policy rk_org on rk_view_defaults using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- package data steps already applied (contract 0004 §6.4): one row per unit and step id, so each runs once.
+-- Installation-wide like rk_migrations (no org_id); reverse_sql undoes the step.
+create table if not exists rk_package_steps (
+  unit        text not null,
+  step_id     text not null,
+  applied_at  timestamptz not null default now(),
+  reverse_sql text not null,
+  primary key (unit, step_id)
+);
+-- the active environment of a connector per org (contract 0079 §2): no row = the connector's default (its first
+-- test environment, else the first listed). Kernel state like rk_connector_checks; a dev-open org has no rk_orgs row.
+create table if not exists rk_connector_environments (
+  org_id      text not null,
+  connector   text not null,
+  environment text not null,
+  set_by      text not null default '',
+  set_at      timestamptz not null default now(),
+  primary key (org_id, connector)
+);
+-- every connector the kernel has loaded and whether it declared environments then (contract 0079 §2). A connector
+-- that gains environments (a row with environments false) has its key-holding orgs seeded once; one first seen with
+-- environments is new (created with them) and is never seeded, except on the very first load (an empty table: keys
+-- set before environments existed).
+create table if not exists rk_connector_env_seen (
+  connector    text primary key,
+  environments boolean not null,
+  at           timestamptz not null default now()
+);
+-- connector OAuth consent in flight (contract 0090 §4): 10 minutes, one use, bound to the person and org that started
+-- it. Only sha256(state) is kept; the PKCE verifier is sent to the token endpoint, so it is kept as is.
+create table if not exists rk_oauth_states (
+  state_hash   text primary key,
+  org_id       text not null,
+  connector    text not null,
+  person       text not null,               -- the person (email) who pressed Sambungkan
+  app_source   text not null,               -- owner | site | host (contract 0090 §3)
+  app_name     text not null default '',
+  client_hash  text not null,               -- sha256 of source|app|client_id: the code is redeemed by the same client
+  account_hash text not null,               -- sha256 of the connector's non-secret auth fields at start
+  verifier     text not null,
+  scopes       text not null,
+  return_to    text not null,
+  expires_at   timestamptz not null,
+  created_at   timestamptz not null default now()
+);
+create index if not exists rk_oauth_states_expires on rk_oauth_states (expires_at);
+alter table rk_oauth_states enable row level security;
+alter table rk_oauth_states force row level security;
+drop policy if exists rk_org on rk_oauth_states;
+create policy rk_org on rk_oauth_states using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- a connector connected through consent (contract 0090 §4): which app issued its tokens, so the refresh uses the same
+-- client (§5). The tokens themselves are rk_secrets rows. A pasted token deletes the row.
+create table if not exists rk_oauth_connections (
+  org_id       text not null,
+  connector    text not null,
+  app_source   text not null,
+  app_name     text not null default '',
+  client_hash  text not null,
+  account      text not null default '',    -- the vendor account's label (userinfo), not a credential
+  scopes       text not null default '',
+  connected_by text not null,
+  connected_at timestamptz not null default now(),
+  primary key (org_id, connector)
+);
+alter table rk_oauth_connections enable row level security;
+alter table rk_oauth_connections force row level security;
+drop policy if exists rk_org on rk_oauth_connections;
+create policy rk_org on rk_oauth_connections using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- outbound webhooks (contract 0092): one row per subscription and org. Owner-created ones (wh_<hex>) hold their
+-- settings; a declared one (site.<name>, system.rk webhooks) gets its row when the org's owner activates it and reads
+-- its settings from system.rk. The signing secret is sealed with the org's data key (rk_org_keys), never in the clear;
+-- prev_* is the replaced secret, which still signs until prev_until (§3).
+create table if not exists rk_webhooks (
+  id                   text not null,
+  org_id               text not null,
+  source               text not null default 'api',   -- api | site
+  name                 text not null default '',      -- a declared one's name
+  label                text not null default '',
+  url                  text not null default '',
+  events               jsonb not null default '[]',
+  filter               text not null default '',
+  role                 text not null default '',
+  rate_per_minute      int not null default 60,
+  enabled              boolean not null default true,
+  disabled_reason      text not null default '',      -- '' | owner | failures
+  consecutive_failures int not null default 0,
+  decl_hash            text not null default '',   -- a declared one: the declaration the owner activated (§1)
+  decl_notified        text not null default '',   -- the changed declaration the owner was told about
+  secret_ct            bytea,
+  secret_nonce         bytea,
+  secret_dek           text,
+  secret_version       int not null default 0,
+  secret_at            timestamptz,
+  prev_ct              bytea,
+  prev_nonce           bytea,
+  prev_dek             text,
+  prev_version         int,
+  prev_until           timestamptz,
+  created_by           text not null default '',
+  created_at           timestamptz not null default now(),
+  updated_at           timestamptz not null default now(),
+  primary key (org_id, id)
+);
+-- one row per delivery (msg_<hex>, the webhook-id header): the body exactly as signed, the state and the scrubbed
+-- attempts (§10). Rows older than 30 days are removed by the delivery job.
+create table if not exists rk_webhook_deliveries (
+  id            text not null,
+  org_id        text not null,
+  webhook_id    text not null,
+  type          text not null,
+  model         text not null default '',
+  record        text not null default '',
+  body          text not null,
+  status        text not null default 'pending',   -- pending, retrying, delivered, failed, skipped, simulated
+  attempts      int not null default 0,
+  attempt_log   jsonb not null default '[]',
+  last_code     int,
+  last_error    text not null default '',
+  last_response text not null default '',
+  test          boolean not null default false,
+  decl_hash     text not null default '',          -- a declared subscription's activated declaration when queued
+  event_at      timestamptz not null,
+  created_at    timestamptz not null default now(),
+  next_at       timestamptz,
+  finished_at   timestamptz,
+  primary key (org_id, id)
+);
+create index if not exists rk_webhook_deliveries_wh_idx on rk_webhook_deliveries (org_id, webhook_id, created_at desc);
+create index if not exists rk_webhook_deliveries_at_idx on rk_webhook_deliveries (created_at);
+create index if not exists rk_webhook_deliveries_open_idx on rk_webhook_deliveries (org_id, webhook_id, created_at)
+  where status in ('pending', 'retrying');
+-- attempts per subscription and minute (§8)
+create table if not exists rk_webhook_rate (
+  org_id     text not null,
+  webhook_id text not null,
+  minute     timestamptz not null,
+  n          int not null default 0,
+  primary key (org_id, webhook_id, minute)
+);
+alter table rk_webhooks enable row level security;
+alter table rk_webhooks force row level security;
+drop policy if exists rk_org on rk_webhooks;
+create policy rk_org on rk_webhooks using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_webhook_deliveries enable row level security;
+alter table rk_webhook_deliveries force row level security;
+drop policy if exists rk_org on rk_webhook_deliveries;
+create policy rk_org on rk_webhook_deliveries using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_webhook_rate enable row level security;
+alter table rk_webhook_rate force row level security;
+drop policy if exists rk_org on rk_webhook_rate;
+create policy rk_org on rk_webhook_rate using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- enterprise identity (contract 0096): per organisation SAML settings and SP key pair, SAML requests in flight
+-- (10 minutes, one use), the assertion replay cache, SCIM tokens (only the sha256 is kept) and SCIM-managed people.
+-- No RLS: like rk_members and rk_tokens, the sign-in routes read them before any organisation is chosen.
+create table if not exists rk_org_sso (
+  org_id        text primary key,
+  enabled       boolean not null default false,
+  label         text not null default '',
+  idp_entity_id text not null default '',
+  idp_sso_url   text not null default '',
+  idp_certs     text[] not null default '{}',   -- PEM signing certificates of the provider
+  metadata_url  text not null default '',
+  attr_email    text not null default '',
+  attr_name     text not null default '',
+  attr_groups   text not null default '',
+  role_map      jsonb not null default '[]',    -- [{group, role}], first match wins
+  jit           boolean not null default false,
+  jit_role      text not null default '',
+  domains       text[] not null default '{}',
+  sso_required  boolean not null default false,
+  scim_role     text not null default '',
+  updated_by    text not null default '',
+  updated_at    timestamptz not null default now()
+);
+-- each organisation's SP key pair (decrypts assertions, signs AuthnRequests). Like rk_keys it has no org_id column on
+-- purpose: an organisation's archive leaves it out (contract 0096 §1), and the kernel makes a new pair when it is missing.
+create table if not exists rk_sso_keys (
+  sp_org     text primary key,
+  key_pem    text not null,
+  cert_pem   text not null,
+  created_at timestamptz not null default now()
+);
+-- set when the kernel made a new pair for settings that had lost theirs (restore), cleared when the owner acknowledges
+alter table rk_sso_keys add column if not exists regenerated_at timestamptz;
+alter table rk_org_sso drop column if exists sp_key_pem;
+alter table rk_org_sso drop column if exists sp_cert_pem;
+create table if not exists rk_saml_requests (
+  request_id   text primary key,              -- the AuthnRequest ID; InResponseTo must name it
+  org_id       text not null,
+  relay_hash   text not null,                 -- sha256 of the RelayState (a lookup key, never a URL)
+  browser_hash text not null,                 -- sha256 of the rk_saml cookie set at start
+  to_path      text not null,
+  link_user    bigint,                        -- an account asking to link this sign-in (contract 0096 §3.2)
+  expires_at   timestamptz not null
+);
+create unique index if not exists rk_saml_requests_relay on rk_saml_requests (org_id, relay_hash);
+create table if not exists rk_saml_assertions (
+  org_id       text not null,
+  assertion_id text not null,
+  expires_at   timestamptz not null,
+  primary key (org_id, assertion_id)
+);
+create table if not exists rk_scim_tokens (
+  id           bigserial primary key,
+  org_id       text not null,
+  name         text not null default '',
+  token_hash   text not null unique,
+  created_by   text not null,
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz,
+  expires_at   timestamptz
+);
+create table if not exists rk_scim_users (
+  org_id      text not null,
+  user_id     bigint not null references rk_users(id) on delete cascade,
+  user_name   text not null,
+  external_id text not null default '',
+  active      boolean not null default true,
+  role        text not null,                  -- the role to give back when active turns true again
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  primary key (org_id, user_id)
+);
+create unique index if not exists rk_scim_users_name on rk_scim_users (org_id, lower(user_name));
+-- a member's devices for push notifications (contract 0098 §2): Web Push subscriptions (endpoint, p256dh, auth) and
+-- FCM registration tokens (endpoint holds the token). Scoped to the membership: removing the member or the user
+-- removes them. key_hash = sha256(endpoint): the same browser in the same org is one row, whoever subscribed it last.
+create table if not exists rk_push_subscriptions (
+  id           text primary key,              -- psh_<random>
+  org_id       text not null,
+  user_id      bigint not null,
+  kind         text not null check (kind in ('webpush', 'fcm')),
+  endpoint     text not null,
+  key_hash     text not null,
+  p256dh       bytea,
+  auth         bytea,
+  platform     text not null default 'web',
+  label        text not null default '',
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz,
+  failures     int not null default 0,
+  last_error   text not null default '',
+  -- the credential that registered it (review 18.14b M3): signing out, revoking a paired device or the member's
+  -- tokens deletes the device with it; opening the app re-attaches it to the current session
+  session_id   text references rk_sessions (id) on delete cascade,
+  token_id     bigint references rk_tokens (id) on delete cascade,
+  vapid_key    text not null default '',      -- webpush: KeyID of the VAPID key it was made with (never sent to under another)
+  failing_since timestamptz,                  -- the first of the current run of refusals (deleted at 5 spanning 24 h)
+  foreign key (org_id, user_id) references rk_members (org_id, user_id) on delete cascade,
+  unique (org_id, key_hash),
+  constraint rk_push_subscriptions_credential check ((session_id is null) <> (token_id is null))
+);
+alter table rk_push_subscriptions add column if not exists session_id text references rk_sessions (id) on delete cascade;
+alter table rk_push_subscriptions add column if not exists token_id bigint references rk_tokens (id) on delete cascade;
+alter table rk_push_subscriptions add column if not exists vapid_key text not null default '';
+alter table rk_push_subscriptions add column if not exists failing_since timestamptz;
+-- a database made before the credential link: rows without one are never delivered, so they go, and the check holds
+delete from rk_push_subscriptions where session_id is null and token_id is null;
+alter table rk_push_subscriptions drop constraint if exists rk_push_subscriptions_check; -- its unnamed first form
+alter table rk_push_subscriptions drop constraint if exists rk_push_subscriptions_credential;
+alter table rk_push_subscriptions add constraint rk_push_subscriptions_credential check ((session_id is null) <> (token_id is null));
+create index if not exists rk_push_subscriptions_user_idx on rk_push_subscriptions (org_id, user_id);
+create index if not exists rk_push_subscriptions_session_idx on rk_push_subscriptions (session_id);
+create index if not exists rk_push_subscriptions_token_idx on rk_push_subscriptions (token_id);
+alter table rk_push_subscriptions enable row level security;
+alter table rk_push_subscriptions force row level security;
+drop policy if exists rk_org on rk_push_subscriptions;
+create policy rk_org on rk_push_subscriptions using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

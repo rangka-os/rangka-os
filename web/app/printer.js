@@ -75,7 +75,8 @@
       url: settings.edgeUrl + "/v1/print",
       init: { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + settings.edgeToken },
         body: JSON.stringify({ job_id: job.job_id, model: job.model || "pos_sale", name: job.doc && job.doc.name, layout: job.layout || "receipt",
-          record: { doc: job.doc, header: job.header || {}, outlet_name: job.outlet_name || "", drawer: !!job.drawer }, copy: !!job.copy }) }
+          record: { doc: job.doc, header: job.header || {}, outlet_name: job.outlet_name || "", cashier: job.cashier || "", time: job.time || "",
+            table: job.table || "", drawer: !!job.drawer }, copy: !!job.copy }) }
     };
   }
 
@@ -98,7 +99,7 @@
       "pre{margin:0;white-space:pre}</style></head><body><pre>" + esc(text.replace(/\n+$/, "")) + "</pre></body></html>";
   }
 
-  RA.printerPure = { available: available, normalizeSettings: normalizeSettings, jobId: jobId, paidCash: paidCash, drawerKick: drawerKick, edgeRequest: edgeRequest, receiptHtml: receiptHtml,
+  RA.printerPure = { withWake: withWake, WAKE: WAKE, available: available, normalizeSettings: normalizeSettings, jobId: jobId, paidCash: paidCash, drawerKick: drawerKick, edgeRequest: edgeRequest, receiptHtml: receiptHtml,
     TRANSPORTS: TRANSPORTS, BLE_SERVICES: BLE_SERVICES };
 
   /* ================================================================ settings */
@@ -123,6 +124,18 @@
 
   /* ================================================================ transports */
   var port = null; // the chosen device of this page: {kind, handle}
+
+  /**
+   * 128 NUL bytes before every job to a printer (as rangka-edge's transport.Wake): ESC/POS printers ignore them, and a
+   * Panda PRJ-58B (Rongta RPP210A) on USB drops the first packet it gets after being idle, which cost receipts their
+   * first lines and turned a logo into stray characters (F&B pilot printer test, 1 Dec 2026).
+   */
+  var WAKE = 128;
+  function withWake(bytes) {
+    var out = new Uint8Array(WAKE + bytes.length);
+    out.set(bytes, WAKE);
+    return out;
+  }
 
   function serialWrite(nav, bytes) {
     function open(p) {
@@ -221,7 +234,12 @@
     }).then(null, function () { return null; });
   }
 
+  // the last print on this page, for the heartbeat (contract 0058 §11); null before the first print
+  var lastOutcome = null;
+
   RA.printer = {
+    /** The printer as the heartbeat reports it: [] before any print on this page, else [{name, status, error}]. */
+    health: function () { return lastOutcome ? [Object.assign({}, lastOutcome)] : []; },
     settings: load,
     save: save,
     available: function () { return available(global.navigator); },
@@ -243,15 +261,17 @@
       var p;
       switch (s.transport) {
         case "edge": p = edgeWrite(opts.fetch || (global.fetch && global.fetch.bind(global)), s, j); break;
-        case "serial": p = nav.serial ? serialWrite(nav, RA.escpos.receipt(j, s.cols)) : Promise.reject(new Error("Browser ini tidak bisa Web Serial")); break;
-        case "usb": p = nav.usb ? usbWrite(nav, RA.escpos.receipt(j, s.cols)) : Promise.reject(new Error("Browser ini tidak bisa WebUSB")); break;
-        case "bluetooth": p = nav.bluetooth ? bluetoothWrite(nav, RA.escpos.receipt(j, s.cols)) : Promise.reject(new Error("Browser ini tidak bisa Web Bluetooth")); break;
+        case "serial": p = nav.serial ? serialWrite(nav, withWake(RA.escpos.receipt(j, s.cols))) : Promise.reject(new Error("Browser ini tidak bisa Web Serial")); break;
+        case "usb": p = nav.usb ? usbWrite(nav, withWake(RA.escpos.receipt(j, s.cols))) : Promise.reject(new Error("Browser ini tidak bisa WebUSB")); break;
+        case "bluetooth": p = nav.bluetooth ? bluetoothWrite(nav, withWake(RA.escpos.receipt(j, s.cols))) : Promise.reject(new Error("Browser ini tidak bisa Web Bluetooth")); break;
         default: p = browserPrint(opts.document || global.document, receiptHtml(j, s.cols));
       }
       return p.then(function () {
+        lastOutcome = { name: s.transport, status: "ok", error: "" };
         return report("print.done", opts.actor, j, s).then(function () { return { ok: true, transport: s.transport, job_id: j.job_id }; });
       }, function (err) {
         if (s.transport !== "edge") port = null;
+        lastOutcome = { name: s.transport, status: "error", error: String((err && err.message) || err || "").slice(0, 200) };
         return report("print.failed", opts.actor, j, s, err).then(function () { throw err; });
       });
     },

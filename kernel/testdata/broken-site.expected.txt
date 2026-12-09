@@ -7,7 +7,7 @@ core/app.rk:4:9  error  schema  hooks/0  'Bad Hook' does not match '^[a-z_]+\\.[
 core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must match the file name "item"
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'dynamic_link', 'table', 'date', …
-crm/models/deal.rk:142:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
+crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {note.x}: field "note" is not a link
@@ -29,22 +29,33 @@ crm/models/activity.rk:42:18  error  unknown_field  fields/4/relative_to  "start
 crm/models/activity.rk:41:14  error  unknown_function  fields/4/default  `todays()` is not a CEL or Rangka function; did you mean "today"?
 crm/models/deal.rk:16:9  error  unknown_model  fields/1/to  "customr" is not a model in this app or its dependencies; did you mean "customer"?
 crm/models/deal.rk:60:14  error  bad_option  fields/5/compute  option() needs a select field; "value" is not one
-crm/models/deal.rk:84:5  error  duplicate_field  fields/12  "notes" is declared twice
+crm/models/deal.rk:68:14  error  flow_only_function  fields/7/compute  `edi_value()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:88:5  error  duplicate_field  fields/13  "notes" is declared twice
 crm/models/deal.rk:6:14  error  unknown_field  title_field  "deal_title" is not a field; did you mean "deal_name"?
-crm/models/deal.rk:89:12  error  unknown_field  rules/0/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
-crm/models/deal.rk:94:12  error  cel_syntax  rules/1/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
-crm/models/deal.rk:107:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
-crm/models/deal.rk:148:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
-crm/models/deal.rk:122:9  error  unknown_field  views/list/columns/6  "amount" is not a field
-crm/models/deal.rk:125:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
-crm/models/deal.rk:128:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
-crm/models/deal.rk:140:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
-crm/models/deal.rk:140:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
+crm/models/deal.rk:93:12  error  flow_only_function  rules/0/check  `edi_parse()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:97:12  error  unknown_field  rules/1/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
+crm/models/deal.rk:102:12  error  cel_syntax  rules/2/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
+crm/models/deal.rk:115:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
+crm/models/deal.rk:156:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
+crm/models/deal.rk:130:9  error  unknown_field  views/list/columns/6  "amount" is not a field
+crm/models/deal.rk:133:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
+crm/models/deal.rk:136:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
+crm/models/deal.rk:148:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
+crm/models/deal.rk:148:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
 crm/models/deal.rk:9:3  error  compute_cycle  fields/probability/compute  probability → weighted_value → probability
+crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
+crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
+crm/models/history_line.rk:8:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
 crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted_customer.citi`: customer has no field "citi"; did you mean "city"?
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_delete  a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)
+crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
+crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
+crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
+crm/models/relasi_doc.rk:11:92  error  on_delete_set_once  fields/4/on_delete  set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
 crm/dashboards/crm_overview.rk:16:11  error  duplicate_widget  widgets/1/name  widget "pipeline" appears twice
@@ -81,7 +92,7 @@ crm/flows/approve_gate.rk:5:50  error  cel_syntax  steps/0/approve/when  unbalan
 crm/flows/bad_flow.rk:10:5  error  schema  steps/2  {'if': 'size(won) > 0', 'then': [{'find_all': 'leadz', 'where': "status == 'new'", 'as': 'fresh'}, {'call': 'whatsapp_business.send_textt', 'with': {'to': "'…
 crm/flows/bad_flow.rk:17:5  error  schema  steps/4  {'update': 'won', 'set': {'stage': "'won'"}, 'where': '(x'} is not valid under any of the given schemas
 crm/flows/bad_flow.rk:2:7  error  name_mismatch  name  flow name "bad_flows" must match the file name "bad_flow"
-crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted)
+crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted, transitioned)
 crm/flows/bad_flow.rk:5:12  error  unknown_model  steps/0/find  "deals" is not a model; did you mean "deal"?
 crm/flows/bad_flow.rk:5:26  error  unknown_method  steps/0/where  `.upper()` is not a CEL or Rangka method; did you mean "upperAscii"?
 crm/flows/bad_flow.rk:9:17  error  unknown_field  steps/1/set/deal_ref  "deal_ref" is not a field of activity
@@ -117,20 +128,111 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope field "wilayah" is not a field of any installed model
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
+../broken-connectors/basic_bad/connector.rk:14:21  error  basic_invalid  auth/basic/username  unknown placeholder "{input.who}" in auth.basic.username: it takes {auth.<field>} and {settings.<field>} (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:65  error  basic_invalid  auth/basic/password  auth.basic.password names auth.passwd, which is not an auth field (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:65  error  basic_invalid  auth/basic/password  auth.basic.password names settings.suffix, which is not a setting (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
+../broken-connectors/basic_bad/connector.rk:14:21  error  basic_invalid  auth/basic/username  auth.basic.username holds ':', which ends the user name of a Basic credential (contract 0087)
+../broken-connectors/basic_leak_bad/connector.rk:13:10  error  private_key_sent  auth/basic  auth.basic names auth.private_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/bodies_bad/connector.rk:48:17  error  request_encoding  actions/4/request/encoding  action "form_on_get" sends no body on a GET: drop encoding: form (contract 0083 §1)
+../broken-connectors/bodies_bad/connector.rk:53:15  error  request_encoding  actions/5/request/arrays  action "arrays_on_json": arrays applies to form and multipart bodies, not json (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:54:20  error  request_encoding  actions/5/request/json_fields  action "arrays_on_json": json_fields applies to form and multipart bodies, not json (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:62:13  error  request_encoding  actions/6/request/body  action "form_list_body": a form body is a map of fields (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:69:13  error  request_encoding  actions/7/request/body  action "xml_map_body": a xml body is text: a template, or {input.<file input>} for raw (contract 0083 §4, §5)
+../broken-connectors/bodies_bad/connector.rk:75:20  error  request_encoding  actions/8/request/json_fields  action "json_named_field": json_fields names "meta", which is not a body key (contract 0083 §2)
+../broken-connectors/bodies_bad/connector.rk:81:31  error  request_content_type  actions/9/request/headers/Content-Type  action "form_as_json" declares Content-Type application/x-www-form-urlencoded but sends a json body: set request.encoding, or drop the header (contract 0083 §6)
+../broken-connectors/bodies_bad/connector.rk:88:31  error  request_content_type  actions/10/request/headers/content-type  action "multipart_as_form" declares Content-Type multipart/form-data but sends a form body: set request.encoding, or drop the header (contract 0083 §6)
+../broken-connectors/bodies_bad/connector.rk:93:12  error  file_input_misplaced  actions/11/request/url  action "file_everywhere" uses file input file in the URL: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:94:14  error  file_input_misplaced  actions/11/request/query  action "file_everywhere" uses file input file in the query: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:95:16  error  file_input_misplaced  actions/11/request/headers  action "file_everywhere" uses file input file in the headers: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:96:13  error  file_input_misplaced  actions/11/request/body  action "file_everywhere" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:52  error  file_input_misplaced  actions/12/request/body/caption  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:20  error  file_input_misplaced  actions/12/request/body/meta  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:103:79  error  file_input_misplaced  actions/12/request/body/mixed  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:110:13  error  file_input_misplaced  actions/13/request/body  action "raw_file_in_text" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
+../broken-connectors/bodies_bad/connector.rk:117:20  error  request_encoding  actions/14/request/json_fields  action "json_field_of_text": json_fields names "message", which sends input message of type data: make it type json, or leave it out of json_fields (contract 0083 §2)
+../broken-connectors/bodysig_bad/connector.rk:42:51  error  schema  triggers/3/verify/signature/encoding  'base32' is not one of ['hex', 'base64']
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  schema  triggers/4/confirm/input/amount  5 is not of type 'string'
 ../broken-connectors/bodysig_bad/connector.rk:19:79  error  verify_concat_no_key  triggers/0/verify/signature/concat  verify.signature.concat must use {auth.server_key}: a hash without the secret can be computed by anyone (contract 0002)
-../broken-connectors/bodysig_bad/connector.rk:25:18  error  verify_body_signature  triggers/1/verify/signature  a body signature needs field, concat (a list of text parts) and key (contract 0002)
+../broken-connectors/bodysig_bad/connector.rk:25:18  error  verify_body_signature  triggers/1/verify/signature  a body signature needs field, key and either concat (a list of text parts) or message (contracts 0002, 0086)
 ../broken-connectors/bodysig_bad/connector.rk:33:17  error  verify_body_signature  triggers/2/verify/signature/header  a body signature (field, concat) takes no header (contract 0002)
-../broken-connectors/bodysig_bad/connector.rk:34:14  error  verify_body_signature  triggers/2/verify/signature/alg  a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "hmac-sha512" (contract 0002)
+../broken-connectors/bodysig_bad/connector.rk:34:14  error  verify_body_signature  triggers/2/verify/signature/alg  a body signature is a plain hash of the parts: alg sha1, sha256, sha512 or md5, not "hmac-sha512" (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:36:37  error  verify_body_signature  triggers/2/verify/signature/concat/1  unknown placeholder "{header.X-Time}": a part takes {body.<path>} and {auth.<field>} (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:36:37  error  verify_body_signature  triggers/2/verify/signature/concat/1  unknown placeholder "{request.digest}": a part takes {body.<path>} and {auth.<field>} (contract 0002)
-../broken-connectors/bodysig_bad/connector.rk:42:36  error  verify_body_signature  triggers/3/verify/signature/alg  a body signature is a plain hash of the parts: alg sha1, sha256 or sha512, not "md5" (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:42:51  error  verify_body_signature  triggers/3/verify/signature/encoding  a body signature is hex or base64, not "base32" (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:49:23  error  confirm_invalid  triggers/4/confirm/action  confirm action "refund" must be a GET: a webhook never makes the kernel write to the vendor (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  confirm_invalid  triggers/4/confirm/input/amount  confirm input values are CEL text over the body (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:55:14  error  confirm_invalid  triggers/5/confirm  confirm: reads one notification: a trigger with confirm has no for_each (contract 0002)
 ../broken-connectors/bodysig_bad/connector.rk:55:23  error  unknown_action  triggers/5/confirm/action  connector bodysig_bad has no action "statsu"; did you mean "status"?
 ../broken-connectors/bodysig_bad/connector.rk:61:14  error  confirm_invalid  triggers/6/confirm  confirm: is for a webhook trigger (contract 0002)
+../broken-connectors/bus_orphan/connector.rk:8:22  error  db_missing  actions/0/db  action "rows" reads a database but connector bus_orphan has no db: block (contract 0094)
+../broken-connectors/bus_orphan/connector.rk:9:24  error  mqtt_missing  actions/1/mqtt  action "send" publishes over MQTT but connector bus_orphan has no mqtt: block (contract 0094)
+../broken-connectors/bus_orphan/connector.rk:11:24  error  mqtt_missing  triggers/0/via  trigger "heard" subscribes over MQTT but connector bus_orphan has no mqtt: block (contract 0094)
+../broken-connectors/composed_sign_bad/connector.rk:21:12  error  sign_invalid  auth/sign/value  auth.sign.value must contain {signature} exactly once (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:20:13  error  sign_invalid  auth/sign/prefix  auth.sign takes value or prefix, not both (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:21:12  error  sign_invalid  auth/sign/value  auth.sign.value names secret auth.client_secret, auth.api_token: only the signature is computed from a secret (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:23:12  error  sign_invalid  auth/sign/lines  {signature} goes in auth.sign.value only, not in auth.sign.lines (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:22:14  error  sign_invalid  auth/sign/headers  {signature} goes in auth.sign.value only, not in auth.sign.headers (contract 0085)
+../broken-connectors/composed_sign_bad/connector.rk:23:12  warn   sign_http_version  auth/sign/lines  auth.sign.lines spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:18:12  error  sign_invalid  auth/sign/value  auth.sign.value must contain {signature} exactly once (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:19:14  warn   sign_http_version  auth/sign/headers  auth.sign.headers spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/composed_sign_version_bad/connector.rk:18:12  warn   sign_http_version  auth/sign/value  auth.sign.value spells the HTTP version: write {request.http_version}, which also sends the request over HTTP/1.1 (contract 0085)
+../broken-connectors/db_bad/connector.rk:19:13  error  db_password_not_secret  db/password  db.password must be {auth.<field>} of a secret auth field, not "{auth.password}" (contract 0094)
+../broken-connectors/db_bad/connector.rk:17:13  error  secret_misplaced  db/database  db.database names secret token: only db.password may carry it (contract 0094)
+../broken-connectors/db_bad/connector.rk:20:8  error  db_tls  db/tls  db.tls verify-ca checks the chain only, so it needs ca: the CA to trust (contract 0094)
+../broken-connectors/db_bad/connector.rk:21:12  error  private_network_catalogue  db/network  connector "db_bad" is a catalogue connector: only a company connector (x_) may reach a private network (contract 0094 §3)
+../broken-connectors/db_bad/connector.rk:24:17  error  db_query  actions/0/db/query  the statement of action "purge" is not allowed: the word DELETE is not allowed (writes, locks, INTO and session changes): quote a column with that name (contract 0094 §1.2)
+../broken-connectors/db_bad/connector.rk:26:17  error  db_query  actions/1/db/query  the statement of action "two" is not allowed: a ; ends the statement: one statement only (contract 0094 §1.2)
+../broken-connectors/db_bad/connector.rk:28:17  error  db_query  actions/2/db/query  the statement of action "sneaky" is not allowed: comments are not allowed (contract 0094 §1.2)
+../broken-connectors/db_bad/connector.rk:30:17  error  db_query  actions/3/db/query  the statement of action "locked" is not allowed: the word UPDATE is not allowed (writes, locks, INTO and session changes): quote a column with that name (contract 0094 §1.2)
+../broken-connectors/db_bad/connector.rk:30:61  error  db_limits  actions/3/db/timeout  timeout "2h" of action "locked" must be 1s to 60s (contract 0094 §1)
+../broken-connectors/db_bad/connector.rk:32:17  error  db_param  actions/4/db/query  parameter :sku of action "unbound" is not one of its inputs (contract 0094 §1.1)
+../broken-connectors/db_bad/connector.rk:35:38  error  db_limits  actions/5/db/timeout  timeout "0s" of action "oracle" must be 1s to 60s (contract 0094 §1)
+../broken-connectors/edi_bad/connector.rk:18:11  error  trigger_body  triggers/0/body  body: is for a webhook trigger: a poll reads its action's answer (contract 0095)
+../broken-connectors/edi_bad/connector.rk:23:11  error  trigger_body  triggers/1/body  body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)
+../broken-connectors/hookverify_bad/connector.rk:93:7  error  schema  triggers/13/verify  Additional properties are not allowed ('signatur' was unexpected)
+../broken-connectors/hookverify_bad/connector.rk:119:5  error  schema  triggers/20  Additional properties are not allowed ('verfy' was unexpected)
+../broken-connectors/hookverify_bad/connector.rk:66:45  error  verify_body_signature  triggers/8/verify/signature/header  a body signature (field) takes no header (contract 0086)
+../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  message and lines do not go together (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  unknown placeholder "{request.body}" in message (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  {form.sorted} needs body: form (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:23:18  error  verify_message  triggers/0/verify/signature/message  {signature} is for replay only (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:30:64  error  verify_message  triggers/1/verify/signature/message  {body.id} reads a field: body: text has none (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:30:96  error  verify_timestamp  triggers/1/verify/signature/replay  replay needs max_age: seen values are kept for a bounded time (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:39:52  error  verify_parse  triggers/2/verify/signature/parse/keys/v1  parse role "digest" of "v1" is not signature or timestamp (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:39:16  error  verify_parse  triggers/2/verify/signature/parse  parse needs keys with a signature role (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:39:23  error  verify_parse  triggers/2/verify/signature/parse/pair  parse separator and pair are not empty (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:39:16  error  verify_parse  triggers/2/verify/signature/parse  parse does not go with prefix or field (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:40:20  error  verify_timestamp  triggers/2/verify/signature/timestamp  the timestamp comes from timestamp: or a parse timestamp role, not both (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:46:64  error  verify_timestamp  triggers/3/verify/signature/max_age  max_age "48h" is a duration from 1s to 24h (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:46:64  error  verify_timestamp  triggers/3/verify/signature/max_age  max_age needs a timestamp (timestamp: or a parse timestamp role) (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:50:66  error  verify_timestamp  triggers/4/verify/signature/timestamp  timestamp is exactly one placeholder ({header.X} or {body.<path>}) (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:50:97  error  verify_timestamp  triggers/4/verify/signature/max_age  max_age needs a signed timestamp: the message must name {timestamp} or the timestamp's placeholder (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:54:13  error  verify_none  triggers/5/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:54:21  error  verify_field  triggers/5/verify/field  verify.field needs equals, the secret auth field it must equal (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:57:52  error  sign_key_not_secret  triggers/6/verify/equals  verify.equals "client_state" must name a secret auth field (contract 0086)
+../broken-connectors/hookverify_bad/connector.rk:57:21  error  verify_field  triggers/6/verify/field  verify.field and verify.header do not go together (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:74:13  error  verify_none  triggers/9/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:71:13  error  verify_handshake  triggers/9/handshake/when  when reads body only with signed: true (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:73:16  error  verify_handshake  triggers/9/handshake/respond  a handshake never answers a secret: respond takes no {auth.*} (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:73:16  error  verify_handshake  triggers/9/handshake/respond  respond reads {body.*} only with signed: true (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:73:16  error  verify_handshake  triggers/9/handshake/respond  unknown placeholder "{secret.y}" in respond (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:71:7  error  verify_handshake  triggers/9/handshake  a trigger has handshake or verify.challenge, not both (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:78:15  error  verify_handshake  triggers/10/handshake/signed  a signed handshake is a POST (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:83:16  error  verify_handshake  triggers/11/handshake  handshake: is for a webhook trigger (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:88:92  error  verify_timestamp  triggers/12/verify/signature/max_age  max_age needs a signed timestamp: the message must name {timestamp} or the timestamp's placeholder (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:88:104  error  verify_timestamp  triggers/12/verify/signature/replay  replay placeholder "{header.X-Id}" is not signed: use {signature} or a value the message signs (contract 0086 §4)
+../broken-connectors/hookverify_bad/connector.rk:93:7  error  verify_none  triggers/13/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:96:22  error  verify_field  triggers/14/verify/header  verify.header needs equals, the secret auth field it must equal (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:96:13  error  verify_none  triggers/14/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:99:22  error  verify_field  triggers/15/verify/equals  verify.equals needs header or field (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:99:13  error  verify_none  triggers/15/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:104:39  error  verify_body_signature  triggers/16/verify/signature/alg  alg md5 is only a body-field plain hash (concat), never an HMAC (contract 0086 §8)
+../broken-connectors/hookverify_bad/connector.rk:104:74  warn   verify_request_url  triggers/16/verify/signature/message  {request.url} signs the site's public address: set system.rk auth.issuer to the https origin the vendor calls, else the request's Host header is used (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:104:74  error  verify_message  triggers/16/verify/signature/message  {body.items.1.id} indexes an item other than 0: a signed list item must be the list's only item (contract 0086 §3)
+../broken-connectors/hookverify_bad/connector.rk:110:83  error  verify_handshake  triggers/17/handshake/respond/headers/Access-Control-Allow-Origin  respond header "Access-Control-Allow-Origin" is not allowed: a handshake sets custom X- headers only (contract 0086 §6)
+../broken-connectors/hookverify_bad/connector.rk:115:39  error  verify_field  triggers/18/verify/equals  verify.equals "nosuch_token" is not an auth field of this connector (contract 0086 §7)
+../broken-connectors/hookverify_bad/connector.rk:118:25  error  verify_none  triggers/19/verify/signature  verify.signature names neither header nor field: there is no signature to check (contract 0086 §3)
 ../broken-connectors/leaky/connector.rk:19:16  error  secret_literal  auth/fields/2/default  secret field "pin" cannot have a default: bind its value per org (contract 0017 §1)
 ../broken-connectors/leaky/connector.rk:32:12  error  secret_plain_http  actions/0/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
 ../broken-connectors/leaky/connector.rk:37:12  error  secret_host_undeclared  actions/1/request/url  action "other_host" sends a secret to collect.example.net, which is not in hosts (api.example.com) (contract 0017 §5)
@@ -145,24 +247,141 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/mail_bad/connector.rk:21:5  error  schema  actions/1  {'name': 'both', 'mail': 'send', 'request': {'method': 'GET', 'url': 'https://api.example.com/ping'}} is valid under each of {'required': ['mail']}, {'requir…
 ../broken-connectors/mail_bad/connector.rk:18:13  error  mail_password_not_secret  mail/password  mail.password must be {auth.<field>} of a secret auth field, not "{auth.password}" (contract 0068)
 ../broken-connectors/mail_bad/connector.rk:17:13  error  secret_misplaced  mail/username  mail.username names secret token: only mail.password may carry it (contract 0068)
+../broken-connectors/mail_nopass/connector.rk:14:3  error  mail_password_not_secret  mail  mail.password is required with mail.auth password: {auth.<field>} of a secret auth field (contract 0068)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs auth.type oauth2, not "basic" (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs the auth field access_token, declared secret: the kernel sends and refreshes that token (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:14:9  error  mail_oauth_invalid  mail/auth  mail.auth xoauth2 needs mail.username, the mailbox the token belongs to (contract 0091)
+../broken-connectors/mail_oauth_bad/connector.rk:17:13  error  mail_oauth_invalid  mail/password  mail.password must be absent with mail.auth xoauth2: the token is the connector's access_token (contract 0091)
 ../broken-connectors/mail_orphan/connector.rk:8:30  error  mail_missing  actions/0/mail  action "send_email" is a mail action but connector mail_orphan has no mail: block (contract 0068)
+../broken-connectors/mqtt_bad/connector.rk:24:40  error  schema  actions/1/mqtt/qos  2 is not one of [0, 1]
+../broken-connectors/mqtt_bad/connector.rk:17:13  error  mqtt_password_not_secret  mqtt/password  mqtt.password must be {auth.<field>} of a secret auth field, not "{auth.password}" (contract 0094)
+../broken-connectors/mqtt_bad/connector.rk:16:13  error  secret_misplaced  mqtt/username  mqtt.username names secret key: only mqtt.password may carry it (contract 0094)
+../broken-connectors/mqtt_bad/connector.rk:18:8  error  mqtt_tls  mqtt/tls  mqtt.tls verify-ca checks the chain only, so it needs ca: the CA to trust (contract 0094)
+../broken-connectors/mqtt_bad/connector.rk:21:21  error  mqtt_topic  actions/0/mqtt/publish  topic of action "wild": wildcards (+, #) are for subscriptions (contract 0094 §2.2)
+../broken-connectors/mqtt_bad/connector.rk:22:14  error  secret_misplaced  actions/0/payload  action "wild" puts secret key in a payload (contract 0094)
+../broken-connectors/mqtt_bad/connector.rk:24:21  error  mqtt_topic  actions/1/mqtt/publish  topic of action "empty_level": an empty level (contract 0094 §2.2)
+../broken-connectors/mqtt_bad/connector.rk:26:21  error  mqtt_topic  actions/2/mqtt/publish  topic of action "secret_topic": {auth.key} is not allowed: a topic takes {input.x} and {settings.x} (contract 0094 §2.2)
+../broken-connectors/mqtt_bad/connector.rk:26:21  error  secret_misplaced  actions/2/mqtt/publish  action "secret_topic" puts secret key in a topic (contract 0094)
+../broken-connectors/mqtt_bad/connector.rk:29:14  error  mqtt_payload  actions/3/payload  action "not_mqtt" has a payload but is not an MQTT publish (contract 0094 §2.2)
+../broken-connectors/mqtt_bad/connector.rk:31:38  error  mqtt_topic  triggers/0/topic  topic of trigger "middle": # must be the last level (contract 0094 §2.3)
+../broken-connectors/mqtt_bad/connector.rk:32:40  error  mqtt_topic  triggers/1/topic  topic of trigger "by_input": {input.line} is not allowed: a filter takes {settings.x} (contract 0094 §2.3)
+../broken-connectors/mqtt_bad/connector.rk:33:38  error  mqtt_topic  triggers/2/topic  topic of trigger "system": a topic starting with $ is the broker's own (contract 0094 §2.3)
+../broken-connectors/oauth_bad/connector.rk:20:14  error  oauth2_grant_invalid  auth/assertion  auth.assertion is for grant jwt_bearer (contract 0084 §2)
+../broken-connectors/oauth_bad/connector.rk:22:5  error  oauth2_grant_invalid  auth/fields  grant client_credentials with client_auth basic needs the auth field "client_secret" (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:22:5  error  oauth2_token_field  auth/fields  grant client_credentials: the kernel writes access_token; declare {name: access_token, secret: true, required: false} (contract 0084 §3)
+../broken-connectors/oauth_bad/connector.rk:22:5  error  oauth2_token_field  auth/fields  grant client_credentials: the kernel writes expires_at; declare {name: expires_at, required: false} (contract 0084 §3)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.region}" is in the host: declare hosts: (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.tenant_key}" is a secret field, which may not go there (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{input.tenant}" is not {auth.<field>} (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.nofield}" names no auth field (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:14:10  error  oauth2_placeholder  auth/scope  auth.scope: "{auth.client_secret}" names no auth field (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:14:10  error  oauth2_placeholder  auth/scope  auth.scope: "{settings.nope}" names no setting (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:15:13  error  oauth2_placeholder  auth/audience  auth.audience: "{auth.missing}" names no auth field (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:16:13  error  oauth2_placeholder  auth/resource  auth.resource: "{request.id}" is not {auth.<field>} or {settings.<name>} (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:17:53  error  oauth2_placeholder  auth/token_params/bad  auth.token_params.bad: "{auth.ghost}" names no auth field (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:20:20  error  sign_key_not_secret  auth/assertion/key  auth.assertion.key "client_id" must name a secret auth field (contract 0084 §2)
+../broken-connectors/oauth_bad/connector.rk:19:21  error  sign_key_not_secret  auth/token_sign/key  auth.token_sign.key "client_id" must name a secret auth field (contract 0084 §1)
+../broken-connectors/oauth_bad/connector.rk:19:15  error  private_key_sent  auth/token_sign  auth.assertion.key "client_id" is a private key and is never sent: remove {auth.client_id} (contract 0084 §2)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_misplaced  auth/token_url  auth.token_url puts a secret in the URL: only non-secret auth fields may shape it (contract 0082 §1)
+../broken-connectors/oauth_bad/connector.rk:13:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to {auth.region}.example.com, which is not in hosts () (contract 0017 §5, 0082 §1)
+../broken-connectors/oauth_far/connector.rk:11:14  warn   token_url_host_undeclared  auth/token_url  auth.token_url host "auth.example.com" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)
+../broken-connectors/oauth_jwt_bad/connector.rk:19:10  error  schema  auth/assertion/ttl  7200 is greater than the maximum of 3600
+../broken-connectors/oauth_jwt_bad/connector.rk:18:10  error  oauth2_placeholder  auth/assertion/iss  auth.assertion.iss: "{auth.other_secret}" is a secret field, which may not go there (contract 0084 §1)
+../broken-connectors/oauth_jwt_bad/connector.rk:17:13  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "kid_field" names no auth field (contract 0084 §2)
+../broken-connectors/oauth_jwt_bad/connector.rk:20:19  error  oauth2_assertion_invalid  auth/assertion/claims/exp  auth.assertion.claims may not set exp: the kernel sets it (contract 0084 §2)
+../broken-connectors/oauth_jwt_bad/connector.rk:29:7  error  private_key_sent  actions/0/request  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_jwt_bad/connector.rk:14:24  error  private_key_sent  auth/token_params/leak  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_jwt_bad/connector.rk:20:31  error  private_key_sent  auth/assertion/claims/scope  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_kid_bad/connector.rk:14:36  error  oauth2_assertion_invalid  auth/assertion/key_id  auth.assertion.key_id "sa_key" is a secret field: the kid is sent in the JWT header (contract 0084 §2)
+../broken-connectors/oauth_kid_bad/connector.rk:15:9  error  private_key_sent  auth/sign  auth.assertion.key "sa_key" is a private key and is never sent: remove {auth.sa_key} (contract 0084 §2)
+../broken-connectors/oauth_port_bad/connector.rk:11:14  error  oauth2_placeholder  auth/token_url  auth.token_url: "{auth.port}" is in the host: declare hosts: (contract 0084 §1)
+../broken-connectors/oauth_port_bad/connector.rk:11:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.vendor.example, which is not in hosts () (contract 0017 §5, 0082 §1)
+../broken-connectors/oauth_type_bad/connector.rk:10:10  error  oauth2_grant_invalid  auth/grant  auth.grant is for auth.type oauth2 (contract 0084 §1)
+../broken-connectors/oauth_type_bad/connector.rk:11:10  error  oauth2_grant_invalid  auth/scope  auth.scope is for auth.type oauth2 (contract 0084 §1)
+../broken-connectors/sftp_bad/connector.rk:22:46  error  response_format  actions/0/response  action "list_files" is not an HTTP action: response applies to request: actions (contract 0093 §1)
+../broken-connectors/sftp_bad/connector.rk:15:3  error  sftp_auth  sftp  sftp has both password and private_key: use one (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:17:13  error  sftp_auth  sftp/password  sftp.password must be {auth.<field>} of a secret auth field, not "{auth.plain_pw}" (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:20:13  error  sftp_host_key  sftp/host_key  sftp.host_key entry "MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48" is neither SHA256:<fingerprint> nor a public key line (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:19:9  error  sftp_root  sftp/root  sftp.root "/x/../y" may not hold .. (contract 0093 §6)
+../broken-connectors/sftp_bad/connector.rk:16:13  error  secret_misplaced  sftp/username  sftp.username names secret key: only sftp.password, private_key and passphrase may carry it (contract 0093 §6)
+../broken-connectors/sftp_orphan/connector.rk:12:28  error  sftp_missing  actions/0/sftp  action "put_file" is an sftp action but connector sftp_orphan has no sftp: block (contract 0093 §6)
+../broken-connectors/sign_off_bad/connector.rk:14:11  error  sign_invalid  actions/0/sign  action "ping" sets sign: false, but the connector has no auth.sign (contract 0087)
 ../broken-connectors/signed_bad/connector.rk:14:10  error  sign_key_not_secret  auth/sign/key  auth.sign.key "secret_key" must name a secret auth field (contract 0002)
 ../broken-connectors/signed_bad/connector.rk:21:43  error  sign_key_not_secret  triggers/0/verify/signature/key  verify.signature.key "auth.client_id" must name a secret auth field (contract 0002)
+../broken-connectors/signing_bad/connector.rk:22:20  error  sign_key_not_secret  auth/sign/session_token  auth.sign.session_token "session_token" must name a secret auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:23:13  error  sign_invalid  auth/sign/header  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no header (contract 0077)
+../broken-connectors/signing_bad/connector.rk:24:15  error  sign_invalid  auth/sign/encoding  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no encoding (contract 0077)
+../broken-connectors/signing_bad/connector.rk:25:14  error  sign_invalid  auth/sign/headers  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no headers (contract 0077)
+../broken-connectors/signing_bad/connector.rk:26:12  error  sign_invalid  auth/sign/value  auth.sign with alg aws-sigv4 builds its own Authorization header: it takes no value (contract 0077)
+../broken-connectors/signing_bad/connector.rk:20:13  error  sign_invalid  auth/sign/key_id  auth.sign.key_id "access_id" must name an auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:19:13  error  sign_invalid  auth/sign/region  unknown placeholder "{request.id}" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)
+../broken-connectors/signing_bad/connector.rk:27:54  error  tls_key_not_secret  auth/tls/client_key  auth.tls.client_key "client_key" must name a secret auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:27:22  error  tls_invalid  auth/tls/client_cert  auth.tls.client_cert "client_certificate" must name an auth field (contract 0077)
+../broken-connectors/signing_bad/connector.rk:25:14  error  private_key_sent  auth/sign/headers  auth.sign.headers names auth.secret_access_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_bad/connector.rk:19:13  error  private_key_sent  auth/sign/region  auth.sign.region names auth.secret_access_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_bad/connector.rk:31:7  error  private_key_sent  actions/0/request  action "send" sends auth.secret_access_key, auth.client_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_leak_bad/connector.rk:11:7  error  private_key_sent  auth/fields/0  auth.type basic sends the first secret field, auth.private_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_leak_bad/connector.rk:15:3  error  private_key_sent  mail  mail names auth.private_key: a key that only signs is never sent (contract 0077)
+../broken-connectors/signing_shape_bad/connector.rk:13:9  error  schema  auth/sign  'lines' is a required property
+../broken-connectors/signing_shape_bad/connector.rk:13:84  error  schema  auth/sign/timestamp_offset  '+7' does not match '^[+-](0[0-9]|1[0-4]):[0-5][0-9]$'
+../broken-connectors/signing_shape_bad/connector.rk:14:8  error  schema  auth/tls  'client_key' is a required property
+../broken-connectors/sigv4_body_bad/connector.rk:13:61  error  sign_invalid  auth/sign/region  unknown placeholder "{request.body}" in auth.sign.region: it takes {auth.<field>} and {settings.<field>} (contract 0077)
+../broken-connectors/sigv4_body_bad/connector.rk:13:61  error  sign_invalid  auth/sign/region  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.region (contract 0087)
+../broken-connectors/sigv4_body_bad/connector.rk:13:35  error  sign_invalid  auth/sign/service  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.service (contract 0087)
+../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'service' is a required property
+../broken-connectors/sigv4_shape_bad/connector.rk:12:9  error  schema  auth/sign  'key_id' is a required property
+../broken-connectors/small_gaps_bad/connector.rk:24:11  error  schema  actions/0/sign  False was expected
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  schema  auth/basic  'password' is a required property
+../broken-connectors/small_gaps_bad/connector.rk:20:14  error  sign_invalid  auth/sign/headers  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.headers (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:19:12  error  sign_invalid  auth/sign/value  {request.body} is signed, never sent: it goes in auth.sign.lines only, not in auth.sign.value (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic goes with auth.type basic, not "hmac" (contract 0087)
+../broken-connectors/small_gaps_bad/connector.rk:14:10  error  basic_invalid  auth/basic  auth.basic names no secret auth field: a Basic credential needs one (contract 0087)
+../broken-connectors/transports_bad/connector.rk:25:15  error  response_format  actions/0/response  action "soap_get" has request.soap: its response is soap, not "xml" (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:17:15  error  soap_invalid  actions/0/request/method  action "soap_get" sends SOAP: its method must be POST (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:21:9  error  soap_invalid  actions/0/request/soap  action "soap_get" has request.soap: leave out request.body and request.encoding (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:22:28  error  soap_invalid  actions/0/request/soap/namespaces/soap  action "soap_get": namespace prefix "soap" is reserved or malformed (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:22:44  error  soap_invalid  actions/0/request/soap/namespaces/wsse2  action "soap_get": namespace wsse2 is a literal URI, without placeholders (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:22:73  error  soap_invalid  actions/0/request/soap/namespaces/xmlfoo  action "soap_get": namespace prefix "xmlfoo" is reserved or malformed (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:21:17  error  soap_invalid  actions/0/request/soap/action  action "soap_get": soap.action is a literal or {settings.x}, without a quote (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:24:61  error  soap_invalid  actions/0/request/soap/security/password  action "soap_get": soap.security.password must be {auth.<field>} of a secret auth field, not "{auth.plain_pw}" (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:23:15  error  secret_misplaced  actions/0/request/soap/body  action "soap_get" puts secret password in soap.body: only soap.security.password may carry it (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:24:30  error  secret_misplaced  actions/0/request/soap/security/username  action "soap_get" puts secret password in soap.security.username: only soap.security.password may carry it (contract 0093 §3)
+../broken-connectors/transports_bad/connector.rk:28:15  error  graphql_invalid  actions/1/request/method  action "gql_get" sends GraphQL: its method must be POST (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:32:9  error  graphql_invalid  actions/1/request/graphql  action "gql_get" has request.graphql: leave out request.body and request.encoding (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:32:16  error  graphql_invalid  actions/1/request/graphql/query  action "gql_get": graphql.query is sent as written; pass {input.id} in variables (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:33:20  error  secret_misplaced  actions/1/request/graphql/variables  action "gql_get" puts secret password in graphql.variables: send it in a header (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:38:24  error  graphql_invalid  actions/2/request/graphql/query  action "gql_empty": graphql.query is empty (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:43:24  error  graphql_invalid  actions/3/request/graphql/query  action "gql_sub": a subscription is not supported; poll a query instead (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:48:24  error  graphql_invalid  actions/4/request/graphql/query  action "gql_cr_sub": a subscription is not supported; poll a query instead (contract 0093 §4)
+../broken-connectors/transports_bad/connector.rk:51:37  error  response_format  actions/5/response/lists  action "lists_json": lists go with response xml or soap (contract 0093 §1)
+../broken-connectors/transports_bad/connector.rk:51:43  error  response_format  actions/5/response/lists/1  action "lists_json": lists entry "bad path!" is not a dotted path of element names (contract 0093 §2)
+../broken-connectors/verify_none/connector.rk:20:7  error  schema  triggers/1/verify  Additional properties are not allowed ('signatur' was unexpected)
+../broken-connectors/verify_none/connector.rk:32:25  error  schema  triggers/4/verify/signature  'X-Sig' is not of type 'object'
+../broken-connectors/verify_none/connector.rk:15:13  error  verify_none  triggers/0/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:20:7  error  verify_none  triggers/1/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:24:22  error  verify_field  triggers/2/verify/header  verify.header needs equals, the secret auth field it must equal (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:24:13  error  verify_none  triggers/2/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:28:22  error  verify_field  triggers/3/verify/equals  verify.equals needs header or field (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:28:13  error  verify_none  triggers/3/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:32:13  error  verify_none  triggers/4/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
+../broken-connectors/verify_none/connector.rk:36:13  error  verify_none  triggers/5/verify  verify: names no check, so the kernel refuses every request: add signature, header + equals or field + equals (contract 0086 §7)
 ../broken-connectors/whatsapp_business/connector.rk:4:10  error  schema  version  '1.0' does not match '^[0-9]+\\.[0-9]+\\.[0-9]+$'
 ../broken-connectors/whatsapp_business/connector.rk:2:7  error  name_mismatch  name  connector name "whatsapp" must match the directory name "whatsapp_business"
 ../broken-connectors/whatsapp_business/connector.rk:1:1  warn   catalogue_summary_missing  (root)  connector "whatsapp_business" has no summary: add one sentence in plain words for the catalogue (contract 0036)
 ../broken-site/config.rk:13:9  error  schema  numbering/awal  {'pattern': 'A/{YYYY}/{####}', 'start': 0} is not valid under any of the given schemas
 ../broken-site/config.rk:12:8  error  schema  numbering/cnt  {'pattern': 'X-{#}-{#}'} is not valid under any of the given schemas
 ../broken-site/system.rk:4:17  error  schema  cache/driver  'memcache' is not one of ['memory', 'valkey']
-../broken-site/system.rk:35:20  error  secret_literal  connector_auth/leaky/api_key  leaky.api_key is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
-../broken-site/system.rk:36:12  error  unknown_connector  connector_auth/whatsap  "whatsap" is not a connector
-../broken-site/system.rk:31:19  error  secret_literal  connector_auth/whatsapp_business/access_token  whatsapp_business.access_token is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
-../broken-site/system.rk:34:18  error  unknown_auth_field  connector_auth/whatsapp_business/acess_token  connector whatsapp_business has no auth field "acess_token"; did you mean "access_token"?
-../broken-site/system.rk:39:39  error  secret_literal  connector_auth/orgs/pt_beta/whatsapp_business/app_secret  whatsapp_business.app_secret is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
-../broken-site/system.rk:39:70  error  platform_env  connector_auth/orgs/pt_beta/whatsapp_business/phone_number_id  whatsapp_business.phone_number_id reads ${RANGKA_AI_SECRET}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
-../broken-site/system.rk:25:93  error  platform_env  auth/upstream/0/client_secret  auth.upstream client_secret reads ${RANGKA_INTERNAL_TOKEN}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
+../broken-site/system.rk:36:20  error  secret_literal  connector_auth/leaky/api_key  leaky.api_key is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
+../broken-site/system.rk:37:12  error  unknown_connector  connector_auth/whatsap  "whatsap" is not a connector
+../broken-site/system.rk:32:19  error  secret_literal  connector_auth/whatsapp_business/access_token  whatsapp_business.access_token is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
+../broken-site/system.rk:35:18  error  unknown_auth_field  connector_auth/whatsapp_business/acess_token  connector whatsapp_business has no auth field "acess_token"; did you mean "access_token"?
+../broken-site/system.rk:40:39  error  secret_literal  connector_auth/orgs/pt_beta/whatsapp_business/app_secret  whatsapp_business.app_secret is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
+../broken-site/system.rk:40:70  error  platform_env  connector_auth/orgs/pt_beta/whatsapp_business/phone_number_id  whatsapp_business.phone_number_id reads ${RANGKA_AI_SECRET}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
+../broken-site/system.rk:26:93  error  platform_env  auth/upstream/0/client_secret  auth.upstream client_secret reads ${RANGKA_INTERNAL_TOKEN}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
+../broken-site/system.rk:18:22  error  unknown_role  auth/two_factor_roles/0  role "sales_manajer" is not a role of any module or app; did you mean "sales_manager"?
 ../broken-site/system.rk:11:60  error  platform_env  notify/email/username  notify.email.username reads ${RANGKA_SMTP_USER}, a variable of the platform (RANGKA_*, RAKA_*, DATABASE_URL, PG*, VAULT_*, AWS_*, ...): bind a variable of your own (contract 0017 §2)
 ../broken-site/system.rk:11:93  error  secret_literal  notify/email/password  notify.email.password is secret: bind it to a ${VAR} reference, not a literal (contract 0017 §2)
+../broken-site/system.rk:8:71  warn   files_key_unread  files/bucket  files.bucket is not read: S3 storage is the operator's setting (RANGKA_FILES_DRIVER=s3 and RANGKA_S3_*); remove it (contract 0097 §1)
 ../broken-site/features.rk:6:23  error  unknown_app  plans/0/apps/2  "stock" is not an app in testdata/broken-apps
 ../broken-site/features.rk:5:14  error  unknown_plan  plans/0/extends  plan "basic" does not exist
 ../broken-site/config.rk:16:8  error  missing_dependency  apps/0  "crm" requires "core"; add it to apps
@@ -174,11 +393,12 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-site/config.rk:9:9  error  naming_field  numbering/deal  naming token {customer} must be followed by "-"
 ../broken-site/config.rk:10:11  error  reset_needs_date  numbering/faktur  reset yearly needs {YY} or {YYYY} in the pattern, or numbers repeat
 crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activity_log" is not defined in config.rk numbering and the model gives no default pattern
+../broken-site/config.rk:23:8  warn   org_id_reserved  orgs/all  org id "all" is reserved ("all" and ids starting with "_"): a database that has no such org yet refuses to create it; rename it (contract 0097 §6)
 ../broken-site/config.rk:22:55  error  nested_orgs  orgs/pt_beta/config/orgs  org "pt_beta" config cannot contain orgs
 ../broken-site/config.rk:5:32  error  bad_dpp_ratio  tax/dpp_ratio  dpp_ratio "11:12" must be two positive whole numbers like 11/12
 ../broken-site/config.rk:22:102  error  bad_dpp_ratio  orgs/pt_beta/config/tax/dpp_ratio  dpp_ratio "0/12" must be two positive whole numbers like 11/12
 ../broken-site/config.rk:6:34  warn   org_pkp_ignored  org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
-../broken-site/config.rk:23:117  warn   org_pkp_ignored  orgs/pt_delta/config/org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
+../broken-site/config.rk:24:117  warn   org_pkp_ignored  orgs/pt_delta/config/org/pkp  pkp pindah ke tax.pkp; org.pkp diabaikan (contract 0010 §8)
 ../broken-site/themes/kopi_senja.rk:9:9  error  low_contrast  color/link  link #aaaaaa on surface #ffffff is 2.32:1 in light; needs 4.5:1
 ../broken-site/themes/kopi_senja.rk:10:13  error  low_contrast  color/selected  selected-ink #f08a6b on selected #579dff is 1.11:1 in dark; needs 4.5:1
 ../broken-site/layouts/crm_first.rk:12:18  error  unknown_model  nav/create/1  "leads" is not a model; did you mean "lead"?
@@ -203,26 +423,28 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/custom/sales_invoice.rk:7:41  error  unknown_field  fields/3/default  `custmer` in `posting_date + duration(custmer.payment_days)` is not a field; did you mean "customer"?
 ../broken-site/custom/sales_invoice.rk:10:5  error  duplicate_field  fields/6  "x_po_number" is already a field of sales_invoice
 ../broken-site/custom/sales_invoice.rk:11:44  error  set_once_type  fields/7/set_once  set_once needs a field whose empty value means "not filled"; a int field starts at 0, false or empty
-../broken-site/custom/sales_invoice.rk:15:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
-../broken-site/custom/sales_invoice.rk:18:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
-../broken-site/custom/sales_invoice.rk:18:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
-../broken-site/custom/sales_invoice.rk:18:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:19:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
-../broken-site/custom/sales_invoice.rk:19:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:20:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
-../broken-site/custom/sales_invoice.rk:20:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
-../broken-site/custom/sales_invoice.rk:28:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:29:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
-../broken-site/custom/sales_invoice.rk:35:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:36:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
-../broken-site/custom/sales_invoice.rk:25:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:33:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
-../broken-site/custom/sales_invoice.rk:31:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
+../broken-site/custom/sales_invoice.rk:12:62  error  on_delete_cascade_submittable  fields/8/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+../broken-site/custom/sales_invoice.rk:16:12  error  unknown_field  rules/0/check  `notes2` in `x_po_number != '' || notes2 != ''` is not a field; did you mean "notes"?
+../broken-site/custom/sales_invoice.rk:19:21  error  unknown_verb  approvals/0/on  "ship" is not submit, cancel or an action of this model
+../broken-site/custom/sales_invoice.rk:19:33  error  unknown_field  approvals/0/when  `grand_totl` in `grand_totl > 1` is not a field; did you mean "grand_total"?
+../broken-site/custom/sales_invoice.rk:19:63  warn   unknown_role  approvals/0/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:20:12  error  duplicate_approval  approvals/1/name  "a" is declared twice
+../broken-site/custom/sales_invoice.rk:20:39  warn   unknown_role  approvals/1/approvers/0  role "ghost_role" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:21:12  error  duplicate_approval  approvals/2/name  "big" is declared twice
+../broken-site/custom/sales_invoice.rk:21:41  warn   unknown_role  approvals/2/approvers/0  role "sales_manager" has no file in roles/ (it must exist at install)
+../broken-site/custom/sales_invoice.rk:29:9  error  unknown_field  views/form/add/1  "x_missing" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:30:37  error  unknown_field  views/form/add/2/after  "outlet" is not in the form view of sales_invoice
+../broken-site/custom/sales_invoice.rk:36:37  error  unknown_field  views/list/add/0/after  "nope" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:37:37  error  unknown_field  views/list/add/1/after  "status" is not in the list view of sales_invoice
+../broken-site/custom/sales_invoice.rk:26:28  error  unknown_field  views/form/layout/0/fields/1  "ghost_field" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:34:21  error  unknown_field  views/list/columns/1  "nope_col" is not a field of sales_invoice
+../broken-site/custom/sales_invoice.rk:32:14  error  no_kanban  views/kanban/columns  sales_invoice has no kanban view
 ../broken-site/custom/sales_invoice.rk:4:3  error  compute_cycle  fields/x_a/compute  x_a → x_b → x_a
 ../broken-site/custom/app.crm.rk:5:9  warn   unknown_group  menu_labels/CRMM  "CRMM" is not a menu group or sub-menu of crm; did you mean "CRM"?
 ../broken-site/custom/app.gudang.rk:3:6  error  name_mismatch  app  app overlay app "sales" must match the file name "app.gudang"
 ../broken-site/custom/app.gudang.rk:3:6  error  unknown_app  app  "gudang" is not an app or module
+../broken-site/config.rk:23:8  warn   letterhead_missing  orgs/all  org "all" has no letterheads/all.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
-../broken-site/config.rk:23:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
+../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-197 error(s), 29 warning(s)
+411 error(s), 37 warning(s)

@@ -7,7 +7,7 @@ core/app.rk:4:9  error  schema  hooks/0  'Bad Hook' does not match '^[a-z_]+\\.[
 core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must match the file name "item"
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'dynamic_link', 'table', 'date', …
-crm/models/deal.rk:142:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
+crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {note.x}: field "note" is not a link
@@ -29,22 +29,33 @@ crm/models/activity.rk:42:18  error  unknown_field  fields/4/relative_to  "start
 crm/models/activity.rk:41:14  error  unknown_function  fields/4/default  `todays()` is not a CEL or Rangka function; did you mean "today"?
 crm/models/deal.rk:16:9  error  unknown_model  fields/1/to  "customr" is not a model in this app or its dependencies; did you mean "customer"?
 crm/models/deal.rk:60:14  error  bad_option  fields/5/compute  option() needs a select field; "value" is not one
-crm/models/deal.rk:84:5  error  duplicate_field  fields/12  "notes" is declared twice
+crm/models/deal.rk:68:14  error  flow_only_function  fields/7/compute  `edi_value()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:88:5  error  duplicate_field  fields/13  "notes" is declared twice
 crm/models/deal.rk:6:14  error  unknown_field  title_field  "deal_title" is not a field; did you mean "deal_name"?
-crm/models/deal.rk:89:12  error  unknown_field  rules/0/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
-crm/models/deal.rk:94:12  error  cel_syntax  rules/1/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
-crm/models/deal.rk:107:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
-crm/models/deal.rk:148:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
-crm/models/deal.rk:122:9  error  unknown_field  views/list/columns/6  "amount" is not a field
-crm/models/deal.rk:125:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
-crm/models/deal.rk:128:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
-crm/models/deal.rk:140:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
-crm/models/deal.rk:140:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
+crm/models/deal.rk:93:12  error  flow_only_function  rules/0/check  `edi_parse()` reads EDI interchanges; use it in a connector or a flow, not in a model (devices compute model expressions offline)
+crm/models/deal.rk:97:12  error  unknown_field  rules/1/check  `stagee` in `stagee != 'lost' || lost_reason != '' || customer.payment_dayz > 0` is not a field; did you mean "stage"?
+crm/models/deal.rk:102:12  error  cel_syntax  rules/2/check  unbalanced parentheses in `todya() == expected_close || (stage == 'won'`
+crm/models/deal.rk:115:11  warn   unknown_role  permissions/1/role  role "sales_director" has no file in roles/ (it must exist at install)
+crm/models/deal.rk:156:19  error  not_submittable  approvals/0/on  approvals on submit need is_submittable: true
+crm/models/deal.rk:130:9  error  unknown_field  views/list/columns/6  "amount" is not a field
+crm/models/deal.rk:133:15  error  bad_group_by  views/kanban/group_by  kanban columns need a select field; "value" is currencyy
+crm/models/deal.rk:136:10  error  not_numeric  views/kanban/sum  "value" cannot be summed
+crm/models/deal.rk:148:9  error  unknown_field  views/form/layout/2  "sourse" is not a field; did you mean "source"?
+crm/models/deal.rk:148:9  warn   placed_twice  views/form/layout/2  "owner" appears twice in the form
 crm/models/deal.rk:9:3  error  compute_cycle  fields/probability/compute  probability → weighted_value → probability
+crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
+crm/models/history_line.rk:7:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
+crm/models/history_line.rk:8:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
 crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted_customer.citi`: customer has no field "citi"; did you mean "city"?
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_delete  a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)
+crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
+crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
+crm/models/relasi_doc.rk:8:89  error  on_delete_required  fields/1/on_delete  set_null on a required field would leave the record invalid: use restrict or cascade, or drop required (contract 0106)
+crm/models/relasi_doc.rk:9:66  error  on_delete_not_link  fields/2/on_delete  on_delete is for link fields; a data field links nothing (contract 0106)
+crm/models/relasi_doc.rk:11:92  error  on_delete_set_once  fields/4/on_delete  set_null on a set_once field would let the next edit point it at another record: use restrict or cascade (contract 0106)
 crm/app.rk:7:28  error  unknown_dashboard  dashboards/1  "crm_funnel" has no file dashboards/crm_funnel.rk
 crm/dashboards/crm_overview.rk:12:12  error  bad_field_type  widgets/0/field  "value" is currencyy; sum needs a number field (currency, int, float, percent)
 crm/dashboards/crm_overview.rk:16:11  error  duplicate_widget  widgets/1/name  widget "pipeline" appears twice
@@ -81,7 +92,7 @@ crm/flows/approve_gate.rk:5:50  error  cel_syntax  steps/0/approve/when  unbalan
 crm/flows/bad_flow.rk:10:5  error  schema  steps/2  {'if': 'size(won) > 0', 'then': [{'find_all': 'leadz', 'where': "status == 'new'", 'as': 'fresh'}, {'call': 'whatsapp_business.send_textt', 'with': {'to': "'…
 crm/flows/bad_flow.rk:17:5  error  schema  steps/4  {'update': 'won', 'set': {'stage': "'won'"}, 'where': '(x'} is not valid under any of the given schemas
 crm/flows/bad_flow.rk:2:7  error  name_mismatch  name  flow name "bad_flows" must match the file name "bad_flow"
-crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted)
+crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted, transitioned)
 crm/flows/bad_flow.rk:5:12  error  unknown_model  steps/0/find  "deals" is not a model; did you mean "deal"?
 crm/flows/bad_flow.rk:5:26  error  unknown_method  steps/0/where  `.upper()` is not a CEL or Rangka method; did you mean "upperAscii"?
 crm/flows/bad_flow.rk:9:17  error  unknown_field  steps/1/set/deal_ref  "deal_ref" is not a field of activity
@@ -115,4 +126,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-98 error(s), 18 warning(s)
+109 error(s), 18 warning(s)

@@ -133,6 +133,10 @@ func catalogueOps(reg *meta.Registry, add, remove []string) ([]any, string, *cat
 		if u == nil || u.Kind == meta.KindSite {
 			return nil, "", &catalogueRefusal{422, "catalogue_unknown", fmt.Sprintf(`"%s" tidak ada di katalog`, n)}
 		}
+		if reg.IsPackage(n) {
+			// dropping a package unit from config.rk would leave it locked but not detached (contract 0004 §7)
+			return nil, "", &catalogueRefusal{422, "catalogue_package_unit", fmt.Sprintf("%s dipasang sebagai paket; lepas lewat layar Paket atau rangka uninstall %s", unitTitle(u), n)}
+		}
 		if seen[n] {
 			return nil, "", &catalogueRefusal{422, "catalogue_nothing_to_do", unitTitle(u) + " tidak bisa dipasang dan dilepas sekaligus"}
 		}

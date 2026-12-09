@@ -49,6 +49,15 @@ type RetryAfter struct {
 func (r *RetryAfter) Error() string { return r.Err.Error() }
 func (r *RetryAfter) Unwrap() error { return r.Err }
 
+// Defer is a job that waited for something outside it (a rate limit, contract 0092 §8): it runs again after After,
+// and the run is not counted as an attempt and leaves no error entry, so waiting never uses up max_attempts.
+type Defer struct {
+	After  time.Duration
+	Reason string
+}
+
+func (d *Defer) Error() string { return "deferred: " + d.Reason }
+
 // Handler runs a job; its result is stored.
 type Handler func(ctx context.Context, j *Job) (any, error)
 
@@ -189,6 +198,17 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 	if err == nil {
 		_, uerr := q.DB.Query(ctx, "update rk_jobs set state = 'completed', finalized_at = now(), result = $2 where id = $1", j.ID, pg.JSON{V: out})
 		q.event(ctx, j, "completed")
+		return true, uerr
+	}
+	var df *Defer
+	if errors.As(err, &df) {
+		after := df.After
+		if after <= 0 {
+			after = time.Second
+		}
+		_, uerr := q.DB.Query(ctx, `update rk_jobs set state = 'available', attempt = greatest(attempt - 1, 0),
+			scheduled_at = now() + make_interval(secs => $2) where id = $1`, j.ID, after.Seconds())
+		q.event(ctx, j, "available")
 		return true, uerr
 	}
 	entry := map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "attempt": j.Attempt, "error": err.Error()}

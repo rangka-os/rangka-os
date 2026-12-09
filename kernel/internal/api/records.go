@@ -8,7 +8,11 @@ import (
 )
 
 func (s *Server) listRecords(w http.ResponseWriter, r *http.Request, c *caller) {
-	rows, total, err := s.Engine.List(r.Context(), c.actor, r.PathValue("model"), listOptsOf(r))
+	opts, _, ok := s.withView(w, r, c, listOptsOf(r), true)
+	if !ok {
+		return
+	}
+	rows, total, err := s.Engine.List(r.Context(), c.actor, r.PathValue("model"), opts)
 	if err != nil {
 		fail(w, err)
 		return
@@ -29,7 +33,10 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
-	opts := engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q")}
+	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q")}, false)
+	if !ok {
+		return
+	}
 	res, err := s.Engine.Aggregate(r.Context(), c.actor, r.PathValue("model"), opts, q.Get("group"), fns)
 	if err != nil {
 		fail(w, err)
@@ -75,6 +82,94 @@ func (s *Server) computeRecord(w http.ResponseWriter, r *http.Request, c *caller
 	writeJSON(w, http.StatusOK, res)
 }
 
+// listVersions answers GET /api/v1/r/{model}/{name}/versions: the record's history for the caller (contract 0101
+// §7), newest first, ?limit= (1-100) and ?before=<next of the previous page>.
+func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, c *caller) {
+	before, ok := versionCursor(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.Engine.Versions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), before, intParam(r, "limit", 50))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// recordTimeline answers GET /api/v1/r/{model}/{name}/timeline?limit=&before= (contract 0105 §4): the record's
+// entries newest first, each filtered by its source's rule; notices are the caller's own (none for a token minted for
+// the member API or the host's secrets, which hold no inbox).
+func (s *Server) recordTimeline(w http.ResponseWriter, r *http.Request, c *caller) {
+	user := inboxUser(c.p)
+	page, err := s.Engine.Timeline(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"),
+		engine.TimelineOpts{Limit: intParam(r, "limit", engine.TimelineDefaultLimit), Before: r.URL.Query().Get("before"), User: user})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// versionCursor reads ?before= of a history page (0 when absent); ok false after a 400.
+func versionCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	b := r.URL.Query().Get("before")
+	if b == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(b, 10, 64)
+	if err != nil || n <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "before must be the next of the previous page")
+		return 0, false
+	}
+	return n, true
+}
+
+// listIncarnations answers GET /api/v1/versions/{model}?name=: the owner's list of the record incarnations ever called
+// name, deleted ones included (contract 0101 §7a).
+func (s *Server) listIncarnations(w http.ResponseWriter, r *http.Request, c *caller) {
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "name is required")
+		return
+	}
+	list, err := s.Engine.Incarnations(r.Context(), c.actor, r.PathValue("model"), name)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": list})
+}
+
+// versionsByUID answers GET /api/v1/versions/{model}/{uid}: the owner's view of one incarnation's history.
+func (s *Server) versionsByUID(w http.ResponseWriter, r *http.Request, c *caller) {
+	before, ok := versionCursor(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.Engine.VersionsByUID(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"), before, intParam(r, "limit", 50))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// eraseVersions answers DELETE /api/v1/versions/{model}/{uid}: the owner erases one incarnation's history, audited
+// (contract 0101 §10a).
+func (s *Server) eraseVersions(w http.ResponseWriter, r *http.Request, c *caller) {
+	if !c.p.Human() { // a browser session: not a token, a paired device or a cashier PIN session
+		writeError(w, http.StatusForbidden, "human_required", "Menghapus riwayat hanya bisa dilakukan pemilik lewat aplikasi")
+		return
+	}
+	n, err := s.Engine.EraseVersions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("uid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"erased": n})
+}
+
 func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	rec, err := s.Engine.Get(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
 	if err != nil {
@@ -82,6 +177,17 @@ func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, 200, rec)
+}
+
+// recordLinks answers which records link a record, per linking model and field, counted as the caller sees them
+// (contract 0106 §7).
+func (s *Server) recordLinks(w http.ResponseWriter, r *http.Request, c *caller) {
+	groups, err := s.Engine.Links(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": groups})
 }
 
 func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -106,11 +212,16 @@ func (s *Server) patchRecord(w http.ResponseWriter, r *http.Request, c *caller) 
 
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request, c *caller) {
 	model, name := r.PathValue("model"), r.PathValue("name")
-	if err := s.Engine.Delete(r.Context(), c.actor, model, name); err != nil {
+	gone, err := s.Engine.DeleteRecord(r.Context(), c.actor, model, name)
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.removeRecordAttachments(r.Context(), c.actor.Org, model, name)
+	// a record in Sampah keeps its attachments until it is purged (contract 0104 §3); one deleted for good (its own
+	// model without a bin, or a record its delete cascaded to, contract 0106 §4) loses them now
+	for _, g := range gone {
+		s.removeRecordAttachments(r.Context(), c.actor.Org, g.Model, g.Name)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -126,6 +237,9 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		force, _ := body["force"].(bool)
 		res, err = s.Engine.Submit(r.Context(), c.actor, model, name, force)
+	case "transition":
+		s.transitionRecord(w, r, c)
+		return
 	case "cancel":
 		res, err = s.Engine.Cancel(r.Context(), c.actor, model, name)
 	case "amend":
@@ -147,6 +261,46 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, 200, recordOut(res))
+}
+
+// transitionRecord answers POST /api/v1/r/{model}/{name}/transition with {transition, values?} (contract 0107 §6):
+// the record on 200 (with _warnings, as a save), the held request on 202 (as a held submit), the engine's refusals
+// through fail.
+func (s *Server) transitionRecord(w http.ResponseWriter, r *http.Request, c *caller) {
+	body, ok := readObject(w, r)
+	if !ok {
+		return
+	}
+	name, _ := body["transition"].(string)
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "transition is required")
+		return
+	}
+	values, hasValues := body["values"].(map[string]any)
+	if _, present := body["values"]; present && body["values"] != nil && !hasValues {
+		writeError(w, http.StatusBadRequest, "bad_json", "values must be an object of field: value")
+		return
+	}
+	res, err := s.Engine.Transition(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"), name, values)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if len(res.Held) > 0 {
+		writeHeld(w, c.actor, res.Held, res.Record)
+		return
+	}
+	writeJSON(w, 200, recordOut(&engine.Result{Record: res.Record, Warnings: res.Warnings}))
+}
+
+// recordTransitions answers GET /api/v1/r/{model}/{name}/transitions: what the caller may run on the record now.
+func (s *Server) recordTransitions(w http.ResponseWriter, r *http.Request, c *caller) {
+	list, err := s.Engine.Transitions(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": list})
 }
 
 func (s *Server) runAction(w http.ResponseWriter, r *http.Request, c *caller) {

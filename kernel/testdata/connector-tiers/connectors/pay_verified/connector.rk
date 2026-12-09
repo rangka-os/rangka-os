@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0079: a verified connector with a sandbox and a production environment.
+name: pay_verified
+label: {id: Pembayaran teruji}
+summary: {id: Penghubung contoh yang sudah diuji tim Rangka.}
+version: 0.1.0
+hosts: [api.sandbox.example.com, api.example.com]
+certification:
+  tier: verified
+  verified_at: 2026-11-20
+  verified_by: rangka
+environments:
+  - name: sandbox
+    label: {id: Uji coba, en: Sandbox}
+    test: true
+    values: {api_host: api.sandbox.example.com}
+  - name: production
+    label: {id: Transaksi nyata, en: Production}
+    values: {api_host: api.example.com}
+auth:
+  type: token
+  fields:
+    - name: access_token
+      label: {id: Access token}
+      secret: true
+actions:
+  - name: get_payment
+    label: {id: Status pembayaran}
+    request:
+      method: GET
+      url: https://{env.api_host}/payments/{input.gateway_ref}
+      headers: {Authorization: 'Bearer {auth.access_token}'}
+    input:
+      - {name: gateway_ref, type: data, required: true}

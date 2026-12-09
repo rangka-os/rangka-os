@@ -35,7 +35,7 @@ triggers:
         key: server_key
         concat: ['{body.order_id}', '{header.X-Time}{request.digest}', '{auth.server_key}']
     emit: {ref: order_id}
-  # an alg and an encoding the kernel does not have: every webhook would be refused at runtime
+  # an encoding the kernel does not have: every webhook would be refused at runtime (md5 is allowed, contract 0086 §8)
   - name: odd_hash
     via: webhook
     verify:

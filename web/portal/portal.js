@@ -85,6 +85,8 @@
 
   function render(d) {
     if (d.page && d.page.type === "order_page" && window.RKOrderPage) return window.RKOrderPage(d);
+    var open = window.RKOpen && window.RKOpen.pick(d);
+    if (open && typeof window[open] === "function") return window[open](d);
     currency = (d.doc.amount && d.doc.amount.currency) || "IDR";
     root.textContent = "";
     var org = d.org || {};

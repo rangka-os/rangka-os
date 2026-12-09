@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -207,6 +211,15 @@ func TestUserAdd(t *testing.T) {
 		t.Fatal("new password must not work without --reset-password")
 	}
 
+	// a push device of the account, tied to a session (contract 0098 §2): the reset removes it (re-review N5)
+	if _, _, err := svc.Login(ctx, "m@x.test", "pw-123456", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `insert into rk_push_subscriptions (id, org_id, user_id, kind, endpoint, key_hash, platform, session_id)
+		select 'psh_cli', 't', u.id, 'fcm', 'tok', 'h', 'android', (select id from rk_sessions s where s.user_id = u.id limit 1)
+		from rk_users u where u.email = 'm@x.test'`); err != nil {
+		t.Fatal(err)
+	}
 	// --reset-password sets it
 	out, err = runUserOut(t, "add", "--db", url, "--org", "t", "--email", "m@x.test", "--password", "other-pw-1", "--role", "sales_rep", "--reset-password")
 	if err != nil {
@@ -217,6 +230,13 @@ func TestUserAdd(t *testing.T) {
 	}
 	if _, err := login("m@x.test", "other-pw-1"); err != nil {
 		t.Fatalf("new password after reset: %v", err)
+	}
+	if r, err := db.Query(ctx, "select count(*) from rk_push_subscriptions"); err != nil || r.Rows[0][0] != int64(0) {
+		t.Fatalf("push devices after a password reset: %v %v", r, err)
+	}
+	// re-review 2 R6: audited in the organisation that had them
+	if r, err := db.Query(ctx, "select count(*) from rk_audit where org_id = 't' and kind = 'push.unsubscribed' and target = 'push/password'"); err != nil || r.Rows[0][0] != int64(1) {
+		t.Fatalf("push.unsubscribed audits after a password reset: %v %v", r, err)
 	}
 
 	_, err = runUserOut(t, "add", "--db", url, "--org", "t", "--email", "r@x.test", "--password", "pw-123456")
@@ -545,5 +565,104 @@ func TestUserAddRecordTaken(t *testing.T) {
 	res, err = db.Query(ctx, "select count(*) from rk_users where email = 'c@x.test'")
 	if err != nil || res.Rows[0][0].(int64) != 0 {
 		t.Fatalf("a refused add wrote an account: %v", err)
+	}
+}
+
+// rangka user unlock and two-factor-reset (contracts 0099 §3, 0100 §7): no --org needed, audited with actor cli.
+func TestUserUnlockAndTwoFactorReset(t *testing.T) {
+	url := testdb.New(t)
+	ctx := context.Background()
+	db, err := pg.NewPool(ctx, url, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, store.SystemSQL()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", url)
+	t.Setenv("RANGKA_ORG", "")
+	t.Setenv("RANGKA_APPS", "")
+	auth.BcryptCost = 4
+	if err := auth.EnsureOrg(ctx, db, "pt", "PT"); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := auth.EnsureUser(ctx, db, "own@x.id", "Own", "rahasia-panjang", "pt", "owner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	userOut = &out
+	t.Cleanup(func() { userOut = os.Stdout })
+
+	// lock the account: ten failures from ten addresses
+	s := &auth.Service{DB: db}
+	for i := 0; i < 10; i++ {
+		s.SignIn(ctx, auth.SignIn{Email: "own@x.id", Password: "salah", IP: fmt.Sprintf("10.0.0.%d", i+1)})
+	}
+	if locked, _ := auth.AccountLocked(ctx, db, "own@x.id", time.Now()); !locked {
+		t.Fatal("not locked")
+	}
+	if code := cmdUser([]string{"unlock", "own@x.id", "--ip", "10.0.0.1"}); code != 0 {
+		t.Fatalf("unlock: exit %d", code)
+	}
+	if locked, _ := auth.AccountLocked(ctx, db, "own@x.id", time.Now()); locked {
+		t.Fatal("still locked")
+	}
+	if !strings.Contains(out.String(), "own@x.id unlocked") || !strings.Contains(out.String(), "address 10.0.0.1 unlocked") {
+		t.Fatalf("out: %s", out.String())
+	}
+
+	// two-factor reset: secret, codes and sessions gone
+	s.TwoFactor = func() any { return "optional" }
+	if _, err := s.BeginEnrol(ctx, uid, "own@x.id"); err != nil {
+		t.Fatal(err)
+	}
+	db.Query(ctx, "update rk_two_factor set confirmed_at = now() where user_id = $1", uid)
+	if _, _, err := s.Login(ctx, "own@x.id", "rahasia-panjang", ""); err == nil {
+		t.Fatal("an enrolled account signed in without its second step")
+	}
+	out.Reset()
+	if code := cmdUser([]string{"two-factor-reset", "--email", "own@x.id"}); code != 0 {
+		t.Fatalf("reset: exit %d", code)
+	}
+	if on, _ := auth.TwoFactorEnabled(ctx, db, uid); on {
+		t.Fatal("still enrolled")
+	}
+	res, _ := db.Query(ctx, "select count(*) from rk_sessions where user_id = $1", uid)
+	if res.Rows[0][0].(int64) != 0 {
+		t.Fatal("sessions survived")
+	}
+	res, _ = db.Query(ctx, "select actor, kind from rk_audit where kind in ('auth.unlocked', 'auth.two_factor_reset') order by id")
+	if len(res.Rows) != 2 || res.Rows[0][0] != "cli" || res.Rows[1][1] != "auth.two_factor_reset" {
+		t.Fatalf("audit %v", res.Rows)
+	}
+	if !strings.Contains(out.String(), "notice: not sent here (no --apps)") || !regexp.MustCompile(`enrolment code \(72 hours, one use; give it to the person\): [a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}\n`).MatchString(out.String()) {
+		t.Fatalf("out: %s", out.String())
+	}
+	if res, _ := db.Query(ctx, "select count(*) from rk_two_factor_grants where user_id = $1", uid); res.Rows[0][0].(int64) != 1 {
+		t.Fatal("no enrolment code stored")
+	}
+	// a role change ends the member's sessions in the organisation (contract 0100 §4, as the member API does)
+	if _, _, err := s.Login(ctx, "own@x.id", "rahasia-panjang", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.EnsureUser(ctx, db, "kasir@x.id", "Kasir", "rahasia-panjang", "pt", "cashier", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Login(ctx, "kasir@x.id", "rahasia-panjang", ""); err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdUser([]string{"add", "kasir@x.id", "--org", "pt", "--role", "finance"}); code != 0 {
+		t.Fatalf("role change: exit %d", code)
+	}
+	if res, _ := db.Query(ctx, "select count(*) from rk_sessions s join rk_users u on u.id = s.user_id where u.email = 'kasir@x.id'"); res.Rows[0][0].(int64) != 0 {
+		t.Fatal("a role change left the member's sessions")
+	}
+	if code := cmdUser([]string{"two-factor-reset", "nobody@x.id"}); code != 1 {
+		t.Fatalf("unknown account: exit %d", code)
+	}
+	if code := cmdUser([]string{"unlock"}); code != 2 {
+		t.Fatalf("no email: exit %d", code)
 	}
 }

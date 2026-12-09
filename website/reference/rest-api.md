@@ -8,21 +8,155 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text` → `{data, total}` |
-| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>` → `{data, total}`; `view` applies a [saved view](#saved-views) |
+| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
 | GET | `/r/{model}/{name}/print` | `?format=<print>&as=html\|pdf`: the record as a document ([Print formats](/guide/print-formats)); 501 `pdf_unavailable` without Chromium |
+| GET | `/r/{model}/{name}/links` | What [links to the record](#links-and-on_delete): per linking model and field, how many records the caller can see → `{data: [{model, model_label, field, field_label, count, more, on_delete, filter}]}` |
+| GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
-| GET | `/export/r/{model}` | `?filter=&q=&sort=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
+| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
 | GET | `/export/dashboards/{name}` | `?period=`: every widget the caller may export, one CSV block per widget |
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
 | POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
+
+## Record history
+
+Every write to a document leaves a version with who, when, how and the before and after of each field it changed,
+child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0101-record-history.md)).
+`GET /r/{model}/{name}/versions` answers them newest first:
+
+```json
+{"uid": "6f1c2b8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f",
+ "data": [{"id": "812", "at": "2026-11-29T03:12:09Z", "op": "updated", "name": "JUAL-00012", "actor": "kasir@kopi.id", "actor_kind": "person",
+           "via": "api", "flow": "", "run_id": "", "hook": "", "token_id": null, "device": "",
+           "fields": [{"field": "buyer", "label": "Pembeli", "old": "Budi", "new": "Bu Sari"}],
+           "tables": [{"field": "items", "label": "Barang", "rows": [
+             {"op": "changed", "row": "g7h8i9", "idx": 1, "fields": [{"field": "qty", "label": "Jml", "old": 1, "new": 2}]},
+             {"op": "added", "row": "a1b2c3", "idx": 3, "values": {"menu": "MNU-0004", "qty": 1}}]}],
+           "truncated": false}],
+ "next": "811"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `op` | `created` (fields hold only `new`, the values it started with), `updated`, `submitted`, `cancelled`, `deleted` |
+| `actor`, `actor_kind` | Who: a member's email, or `system` / `flow:<name>`; `person`, `token`, `assistant`, `device`, `guest` or `system` |
+| `via` | `api`, `mcp`, `import`, `device` (a paired device's outbox), `portal`, `schedule`, `job`, `connector`, or `""` |
+| `flow`, `run_id`, `hook` | The flow run or the hook that wrote it |
+| `token_id`, `device` | The API token's id; the paired device's code |
+| `fields[].changed` | The field changed but its values are not kept (`track_changes: false`) |
+| `name` | The record's name when the version was written (a draft's, before its number) |
+| `truncated` | A value over 4 KiB, or a version over 64 KiB, was cut; a table then answers `rows: []` and `counts: {added, removed, changed}` |
+| `uid` | The record's incarnation. A record created again with a deleted record's name is another incarnation and never shows the old one's history |
+
+- **Who may read it:** whoever may read the record now (the model's `read` grant with its `if:` on the record as it is
+  now, and the row scope): the same 403 and 404 as `GET /r/{model}/{name}`.
+- **Masking:** fields hidden from the caller (`hidden_for`) by the current rules are left out of every version, rows
+  included, and an update with nothing left to show is left out whole.
+- **Left out:** computed fields, system columns, demo seeds and migrations; models with `track_changes: false` and
+  `append_only` ledgers keep no history.
+- **Current permissions, both ways:** a record moved to another outlet shows its earlier history to the new outlet; a
+  table field `hidden_for` the caller hides all its rows. One request reads at most 2,000 versions or 2 MiB of history and
+  answers `next` when it stops early, even with no version shown.
+- **Retention:** `config.rk` `history: {retention_days}` (default 3650, at least 30, per org under `orgs.<id>.config`);
+  older versions are purged hourly, in batches. Lowering the value erases the older history at the next purge, so a
+  change set that lowers it is high risk (the owner approves it) and is audited as `history.retention_changed`. A
+  deleted record keeps its versions until then.
+
+The owner reaches any incarnation, deleted ones too, by its uid:
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/versions/{model}?name=<name>` | `{data: [{uid, names, first_at, last_at, versions, deleted}]}`: every incarnation ever called that name |
+| GET | `/versions/{model}/{uid}` | That incarnation's history, paged as above |
+| DELETE | `/versions/{model}/{uid}` | Erases it, audited as `history.erased` → `{erased: n}`; a browser session only (403 `human_required` for tokens, devices and PIN sessions) |
+
+Others get 403 `permission_denied`; a malformed uid is 400.
+
+## Links and `on_delete`
+
+A `link` field's `on_delete` (contract 0106) decides what deleting the linked record does to records that link it:
+`restrict` (the default) refuses, `cascade` deletes them too (each into Sampah, restored and purged with the record),
+`set_null` empties the field and writes a version. A refused delete answers 409:
+
+```json
+{"error": {"code": "linked", "message": "Tidak bisa dihapus: masih ditautkan oleh 3 Faktur, dan record lain yang tidak bisa kamu lihat.",
+  "blockers": [{"model": "sales_invoice", "model_label": "Faktur", "field": "customer", "field_label": "Pelanggan",
+                "count": 3, "more": false, "reason": "linked", "record": "CUST-0012", "filter": "customer == 'CUST-0012'"}],
+  "hidden": true}}
+```
+
+Counts are of records the caller can see; `hidden` says others exist, without a number. `reason` is `linked`,
+`submitted` (a submitted document a cascade or set_null would change) or `denied` (the caller may not delete or write
+it). `filter` is a CEL filter for `GET /r/{model}`. A delete that would cascade past 3 levels or change more than 1,000
+records answers 409 `cascade_too_large`. A Sampah entry a cascade made has `cascade_of`; restoring it alone answers
+409 `restore_with_parent` while the record it went with is in Sampah.
+
+## Sampah (restore bin)
+
+A delete moves the record, its child rows and its attachments into Sampah (contract 0104), unless the model sets
+`trash: false`; `append_only` ledgers cannot be deleted at all. `GET /meta` tells per model with `trash`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/trash` | `?model=&q=&limit=&before=` → `{data: [{id, uid, model, model_label, name, title, deleted_at, deleted_by, actor_kind, via, purge_at, attachments, can_restore, can_purge}], next, retention_days}`, newest first |
+| GET | `/trash/{model}/{uid}` | One entry plus `record` (child rows included) and `files` |
+| POST | `/trash/{model}/{uid}/restore` | The record back under its name and uid → 200 with the record. 409 `name_taken` when another record has the name now, 409 `link_gone` when a linked record is gone, 422 like a save when a check fails |
+| DELETE | `/trash/{model}/{uid}` | The owner purges it for good, audited as `trash.purged` → `{purged: true}`; a browser session only (403 `human_required` otherwise) |
+| POST | `/trash/purge` | The owner purges `{entries: [{model, uid}]}` (1–500) or empties Sampah with `{all: true, model?}`, audited as `trash.purged` / `trash.emptied` → `{purged: n, more, partial?}` (`more`: the 20-second budget ran out, ask again); a browser session only |
+
+- **Who sees an entry:** whoever could have read the record as it was (the `read` grant with its `if:`, then the row
+  scope); fields hidden from the caller are left out, in the record, the title and restore errors. `q` matches only
+  the name or a visible title and never reaches the database, so a page may be empty with `next` while the scan moves
+  on.
+- **Restore** needs the model's `delete` grant on the record as it was. It keeps the record's uid, so its history reads
+  on (`created … deleted, restored`), and re-runs the save checks (a cancelled document: its links only, its IDR twins
+  kept as stored); a value that no longer fits its field is a 422, and a model made `append_only` refuses. Naming
+  series are not touched; approvals a delete voided stay void; flows do not run.
+- **Retention:** `config.rk` `trash: {retention_days}` (default 30, 1 to 3650, per org under `orgs.<id>.config`);
+  older entries are purged hourly with their unused files, audited as `trash.expired`. Lowering the value is a high
+  risk change set, audited as `trash.retention_changed`.
+
+## Saved views
+
+A person's or a team's list settings for one model ([contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md)):
+view type, filter (structured `filter_rows` and/or a CEL `filter`), columns, sort, group, board and page size. Org data,
+not metadata: no change set. A personal view is its owner's alone; `owner` and `head_office` share views with roles
+(`shared_with`, `["*"]` = every member), change or delete shared views and set a role's default view.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/views/{model}` | `{data: [view], default: id\|null, can_share}`: the caller's own views first, then the shared views they see; `default` is the first of their roles' defaults they can use. Needs `read` on the model |
+| GET | `/views/{model}/{id}` | One view as the caller sees it; 404 `view_not_found` for a view they cannot see |
+| POST | `/views/{model}` | `{name, view_type?, filter?, filter_rows?, columns?, sort?, group_by?, board?, page_size?, shared_with?}` → 201 the view, plus `warnings` (`field_hidden_for_role`, `model_hidden_for_role`) when a role it is shared with cannot use it |
+| PATCH | `/views/{model}/{id}` | Any keys above → 200. A personal view by its owner; a shared one, and any sharing, by `owner` or `head_office` (403 `view_share_forbidden`, `view_forbidden`) |
+| DELETE | `/views/{model}/{id}` | 204; the view's role defaults go with it |
+| PUT · DELETE | `/views/{model}/defaults/{role}` | `{view: id}` makes it the role's default (the view must be shared with the role: 422 `not_shared_with_role`); DELETE clears it. `owner` and `head_office` only |
+
+A view in an answer carries `mine`, `can_edit`, `usable`, `problems: [{code, field?, message}]` and `default_for`, as
+the caller sees it: columns, sort, group and board on fields hidden from them or gone are left out. `filter_rows` are
+`{field, op, value}` with `op` `in` / `not_in` (a list), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` or `contains`; they
+compile to clauses joined with `&&`, and-ed with `filter`. Limits: 50 views per person and model, 200 shared per
+model, names up to 80 characters, 20 rows with text values up to 1,000 characters, the filter the view runs (rows
+included) up to 4,096 characters and compiling, page size up to 200. A save refuses (422 `unknown_field`, the same
+words for both, never naming the field) a filter, row, column, sort or group on a field the saver cannot see or that
+does not exist; it checks only the keys it sends. A shared view's filter must name every field directly (422
+`filter_untraceable`, [contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) §4.4).
+A member's views follow an e-mail change; their personal views are deleted when they leave.
+
+**Applying** (`?view=<id>` on `/r/{model}`, `/aggregate/{model}`, `/export/r/{model}`, and `view` on the MCP tool
+`rangka_query`) is the request the caller could send with the view's filter: their grants, row scope and field
+visibility apply. The view's filter is and-ed with the request's `filter`; its `sort` and `page_size` apply when the
+request sends none, and on export its columns when `columns` is not sent. A view the caller cannot use (its filter
+reads a field hidden from them or gone) is 409 `view_unusable`; the field is named only to the view's author, and
+only when it is gone.
 
 ## Attachments
 
@@ -36,6 +170,28 @@ Files on records (contract 0011). Not to be confused with `/files`, which serves
 | DELETE | `/attachments/{id}` | 204. 409 `submitted` once a submittable record is submitted |
 
 `files: {enabled: false}` in `system.rk` answers 501 `files_disabled`.
+
+## Comments
+
+Comments and @mentions on a document record (contract 0103). Listing and adding need read permission on the record, row
+scope included; a record the caller may not read answers 403 or 404 as `GET /r/{model}/{name}` does. Session or token of
+a person; a `members:write` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/timeline` | `?limit=30&before=<cursor>` → `{data: [entry], next}`, newest first (contract 0105). Each entry is `{id, kind, at}` plus one payload by kind: `version` and `status` (the history item, fields hidden from you left out), `comment`, `approval` (`event` requested, approved or rejected), `attachment`, `notice` (your own notices about the record only, with `mail` when the kernel mailed you). A page can be shorter than `limit`, even empty, and still have `next`. A cursor of another record is 400. Live: the event stream sends `timeline {model, name}` when a comment or file changes, and `record` events carry `was` when a submit renamed the draft |
+| GET | `/r/{model}/{name}/comments` | `?limit=50&before=<id>` → `{data: [comment], next}`, newest first; `next` is the id to pass as `before`, null at the end |
+| POST | `/r/{model}/{name}/comments` | `{body}` → 201 comment. 422 `required`, `too_long` (over 4,000 characters; 413 for a request over 64 KB), `mention_refused` (a member who may not read the record, or nobody of this team: one answer, no name), `too_many_mentions` (over 10 members or 20 tokens); 429 `mention_rate` (over 50 mention notices an hour or 10 a minute per author, 5 an hour for the assistant's comments per organisation; deleting the comment or the record does not reset the count; `mention_busy` while another of your mention comments is still being sent: try again) |
+| PATCH | `/r/{model}/{name}/comments/{id}` | `{body}` → the comment. The author only, within 15 minutes: 403 `not_author`, 409 `edit_window_passed`, 409 `deleted` |
+| DELETE | `/r/{model}/{name}/comments/{id}` | 204; the comment stays as a tombstone. The author within 15 minutes, or the owner at any time (audited) |
+| GET | `/r/{model}/{name}/comments/mentionable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record whose name contains `q`, names only |
+
+A comment is `{id, model, record, author: {id, name, kind: user|assistant|system}, body, mentions, created_at, edited_at,
+edited, deleted, can_edit, can_delete}`. `body` is a markdown subset (`**bold**`, `*italic*`, `` `code` ``,
+`[text](https://…)`, `-` and `1.` lists); clients draw it as text and elements, never as HTML, and open only http, https
+and mailto links. A mention is `@[Name](user:<id>)`; the kernel rewrites the name to the member's own. Each newly
+mentioned member is told once per comment with a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices; the assistant's mentions are inbox only, without links in the excerpt). Mentions have their own budget of 30 notices per minute per organisation, apart from the 60 of every other notice. A
+submit moves a record's comments to its number; a delete removes them.
 
 ## Approvals
 
@@ -64,9 +220,32 @@ can read its record and who work at its outlet. Session or token of the person; 
 | GET | `/notices/prefs` | `{mail: {available, managed_by: kernel\|host}, kinds: [{kind, label, severity, mail}]}`: whether a kind also goes to the person's email |
 | PUT | `/notices/prefs` | `{kinds: {<kind>: true\|false}}` (`*` for every kind) → the prefs. 409 `managed_by_host` when a host runs the kernel (it keeps the choices) |
 
-`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `app.<module>.<notice or flow>` or `site.<flow>`;
+`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `app.<module>.<notice or flow>` or `site.<flow>`;
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
+
+### Push devices
+
+The person's own devices for push notifications ([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)):
+a flow's `notify` step with `channel: push` reaches every device of each person who gets the notice. Session or
+token of the person; a `members:write` token gets 403 `scope_limited`. No route takes a user id: nobody reads or
+removes another person's devices, and a device belongs to one organisation.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me/push` | `{enabled, webpush: {available, public_key}, fcm: {available}, max_devices, devices: [{id, kind, platform, label, host, created_at, last_used_at, failing}]}`; `public_key` is the VAPID key for `pushManager.subscribe` |
+| POST | `/me/push/devices` | `{kind: "webpush", endpoint, keys: {p256dh, auth}, label?}` or `{kind: "fcm", token, platform: android\|ios\|web, label?}` → 201 new, 200 known. 400 `bad_endpoint` (not https, not a known push service, not a public address) or `bad_subscription`; 409 `push_unavailable` when the server has no push configured; 429 past 10 in a burst, then one a minute |
+| POST | `/me/push/devices/remove` | `{endpoint}` or `{token}` → `{removed}`: a browser forgets its own subscription |
+| POST | `/me/push/devices/check` | `{endpoint, auth}` (`auth` = the subscription's `keys.auth`) or `{token}` → `{mine, expired, stale}`. `mine`: the caller's subscription here, and a push goes to it now; `expired`: it exists but nothing goes to it (session past its grace, transport off); `stale`: made with an older VAPID key and removed, subscribe again. When it is the caller's, it is tied to the caller's current session (a token's check leaves a session's device on its session). For a caller that may register a device, other people's subscriptions of the same browser are removed: in this organisation always, in other organisations only Web Push ones whose `auth` matches. 401 when the session goes away meanwhile |
+| DELETE | `/me/push/devices/{id}` | 204; 404 for an id that is not the caller's in this organisation |
+
+At most 10 devices per person per organisation (a new one replaces the least recently used). The same browser
+subscribed by another member of the organisation moves to them. Only a person's own browser session or an unscoped
+personal API token registers a device (`403 push_credential` for PIN sessions, paired devices, OIDC and scoped
+tokens); the device is deleted with that session or token, and when a new password is set. After its session
+expires a browser subscription is still delivered to for 3 days and an FCM device for 7; the app's next check
+re-attaches it. A subscribe or check that races the sign-out of its session gets `401 unauthenticated`. Push devices
+are in no backup archive.
 
 ## Imports
 
@@ -112,13 +291,16 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 
 | Request | Action |
 | --- | --- |
-| `GET` record, list, `/aggregate/{model}`, `/events` | `read` |
+| `GET` record, list, `/aggregate/{model}`, `/events`; any `/views/{model}` route | `read` |
 | `POST /r/{model}` | `create` |
 | `PATCH`, `actions/{action}`, any other lifecycle verb | `write` |
 | `DELETE` | `delete` |
 | `submit`, `cancel`, `amend` | the same name |
 | `GET /r/{model}/{name}/print` | `print` |
 | `GET` attachments of a record | `read` |
+| `GET` versions of a record | `read` |
+| `GET /trash`, `GET /trash/{model}/{uid}` | `read`, on the record as it was |
+| `POST /trash/{model}/{uid}/restore` | `delete`, on the record as it was |
 | `POST` attachments of a record, `DELETE /attachments/{id}` | `write` |
 | `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create` |
 
@@ -145,11 +327,20 @@ Errors: 422 `{errors:[{field?, rule?, code, message}], warnings?, needs_force?}`
 
 ## Realtime
 
-`GET /events` is a Server-Sent Events stream (`?models=deal,lead` to filter), with a heartbeat every 15 s:
+`GET /events` is a Server-Sent Events stream (`?models=deal,lead` filters record and timeline events), with a heartbeat every 15 s.
+Each event goes only to callers who may see it: record and timeline events to readers of the record, `notice` to its
+recipient. A `timeline` event says only that a record's timeline changed (contract 0105); read it with
+`GET /r/{model}/{name}/timeline`. A kernel run in request-only mode streams nothing and answers `409 realtime_poll`: poll instead.
 
 ```text
 event: record
 data: {"model":"deal","name":"DEAL-00012","op":"updated","docstatus":0}
+
+event: record
+data: {"model":"sales_invoice","name":"INV-2026-00047","op":"submitted","docstatus":1,"was":"DRAFT-9XVZD"}
+
+event: timeline
+data: {"model":"deal","name":"DEAL-00012"}
 
 event: changeset
 data: {"id":"cs_rzlzncahuf","status":"applied"}
@@ -201,7 +392,7 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | GET | `/system/audit?kind=&actor=&org=&limit=` | Audit log |
 | GET | `/orgs` · `/orgs/{id}/members` | Organisations (with plan and usage) and members |
 | GET | `/files` · `/files/{path}` | Every metadata file with kind and layer; one file's text and parsed form (`/files/meta/…` is an older alias) |
-| POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only) and `members:write`. Browser sessions only: a token caller gets `403 forbidden` |
+| POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only), `members:write` and `webhooks:write` (an owner only). Browser sessions only: a token caller gets `403 forbidden` |
 | GET | `/plan` | The tenant's plan, every plan of `features.rk`, usage against the limits (`ok`, `near` from 80%, `full`, `over`), notices and what is read-only after a downgrade ([contract 0028](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0028-plan-limits.md)) |
 | GET | `/catalogue` | Every module, app and connector this kernel can install, with its state for the site; for people who may propose change sets. Read only for now ([contract 0036](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0036-catalogue-in-the-platform.md)) |
 
@@ -233,6 +424,17 @@ secrets; Rangka Cloud provisioning).
 | PUT | `/connectors/{connector}/auth/{field}` | `{"value": "…"}` → `204`, for the current org. Adds a version; the previous one still verifies inbound webhooks for 24 hours. Audited as `secret.set` |
 | DELETE | `/connectors/{connector}/auth/{field}` | `204`; removes every version. Audited as `secret.delete` |
 
+### Connector field mappings (contract 0081)
+
+For callers who may propose change sets (`meta.changesets.propose`), else `403 permission_denied`. A change to a
+mapping is a change set writing `mappings/<name>.rk` in the site.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/mappings` | `{data: [{name, label, file, app, source: {connector, trigger \| action}, target, key, fields, used_by}]}`; `?connector=` filters |
+| GET | `/mappings/{name}` | the entry plus `source_fields` (the trigger's `emit:` or the action's `output:` keys), `source_declared`, `target_fields` (writable fields: `name, label, type, required, unique, money, options?`), `text`, `sha`, `site_path`, `site_file` and `sample` (`{at, event}` of the newest `connector.event` of that trigger, or `null`) |
+| POST | `/mappings/preview` | `{name?, mapping?, sample?}`: runs an installed mapping (`name`) or a draft (`mapping`, the parsed file) on `sample` (else the last event) as the caller, in a transaction that is rolled back. → `{problems, sample, sample_from, values, unmapped, action, match, record, errors, warnings}`; a draft with validator errors answers only `problems` |
+
 `system.rk` `secrets.driver` decides where values live. `db` keeps them in `rk_secrets`, AES-256-GCM per org with a
 data key wrapped by `RANGKA_MASTER_KEY` (`rangka keygen`); without that key writes answer `409 secrets_key_missing`.
 `RANGKA_MASTER_KEY_VAULT=<transit key>` keeps that key in Vault transit instead.
@@ -259,6 +461,113 @@ kernel (Rangka Cloud), never from the owner:
   entries carry `by: host`. `/catalogue` connectors carry `provided_by` (`host` or null), and `preview.requires`
   entries `source: host`.
 
+**Certification tiers** ([contract 0079](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0079-connector-tiers-and-environments.md) §1).
+Every connector entry of `/catalogue` (and `rangka catalogue --json`) carries `tier`: `verified` (the Rangka team ran it
+against the live vendor; with `verified_at`, `YYYY-MM-DD`), `community` (the default: written from a spec, never run
+live by the team) or `unofficial` (an API the vendor does not sanction, such as a WhatsApp gateway that drives a
+personal session). A connector declares it as `certification: {tier, verified_at, verified_by, reason}`; an unofficial
+one needs a `reason` (`{id, en}`), shown to the owner before they install it. An unofficial connector also carries
+`risk: {level: unofficial, reason}`, as before. The older `experimental.risk: {level: unofficial, reason}` is still
+read (warning `experimental_risk_deprecated`). A change set after which the site uses an unofficial connector it did
+not use before (`config.connectors` of the site or an org names it, or a flow triggers on or calls it) is risk `high`,
+so only the owner approves it.
+
+**Environments** (contract 0079 §2). A connector with a sandbox and a production host declares
+`environments: [{name, label, test, values}]` and reads the values as `{env.<key>}` in its requests. Its `/catalogue`
+entry carries `environments: [{name, label, test}]` and `environment` (the active one; `null` without environments).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/{connector}/environment` | `{connector, environments, active, default, set_by, set_at}`. Without a stored choice the active one is the default: the first `test: true` environment, else the first listed. `404 no_environments` for a connector without environments |
+| PUT | `/connectors/{connector}/environment` | `{"environment": "production"}` → the GET body. Same callers as a secret write; a host connector only with `secrets:host`. `422 unknown_environment`. Audited as `connector.environment` `{connector, from, to}`; a company connector is untested again |
+
+A request to a host that only another environment names is refused with `connector_environment_host_refused` (not
+retried), so a run in the sandbox never reaches production; a redirect there is refused too. A flow's call is pinned to
+the environment active when the flow ran (its job carries `environment`), so a retry after a switch still goes there,
+and an OAuth2 refresh it makes uses that environment too. A job pinned to an environment the connector no longer
+declares is refused with `connector_environment_gone` (not retried). `connector.call`, `connector.error`, `connector.simulated`
+and `connector.event` audit entries carry `environment`. Keys stay one set per connector for now: after a switch, set
+the keys of the new environment.
+
+### Connector health
+
+Whether each installed connector is working, for the org's `owner` and roles named in `config.rk` `connector_auth`
+(others `403 forbidden`, Zafdoz and OIDC helpers `403 ai_forbidden`; API tokens may read). Computed from the audit trail,
+the queue and the poll cursors; nothing in the answer holds a secret value
+([contract 0080](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0080-connector-health-and-quota.md)).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/health` | `{org, at, connectors: [health]}`, one per installed connector, sorted by name |
+| GET | `/connectors/{connector}/health` | One health plus `recent_errors` (the 20 newest `connector.error` entries of the last 7 days). Not installed → `state: disabled`, `reason: not_installed`; unknown → `404` |
+
+A health is `{connector, label, installed, state, reason, last_success_at, last_error, window_24h, window_7d, webhooks,
+polls, quota, queue}`:
+- `state`: `healthy` (`ok`, `idle`), `degraded` (`errors`, `rate_limited`, `vendor_forbidden`: a 403, check the key's permissions or scopes), `failing` (at least 3 errors in 24 hours,
+  an error rate of 50 % or more, and the newest outcome an error), `needs_auth` (`vendor_refused`: HTTP 401 or a
+  refused mail login; `oauth2_refresh_failed`; only while nothing worked and no key changed since), `not_configured` (`keys_missing`) or `disabled` (`not_installed`,
+  `host_unavailable`, `untested`, `sandbox`). A refused webhook never changes it.
+- `last_error` and each recent error: `{at, code, action, trigger, status, message}`, the message scrubbed again with
+  the org's current keys and cut to 300 characters.
+- `window_24h` and `window_7d`: `{calls, errors, error_rate, rate_limited, p50_ms, p95_ms}`, counting attempts. Refused
+  webhooks, untested runs, truncated polls and unconfirmed webhooks are not errors here; `rate_limited` counts 429s; latency is over successful calls.
+- `webhooks` (null without a `via: webhook` trigger): `{received_24h, refused_24h, last_at}`.
+- `polls`: `[{trigger, every_s, last_run_at, last_state, next_run_at, cursor_at, cursor_age_s}]` for the polled triggers.
+- `quota` (null without `limits:`): `{rate, note, limit, used_peak_24h, near}`. `limit` is `{count, per}` when
+  `limits.rate` starts with a plain limit (`120/minute`, `1 requests/s`, `5000 per day`), else null; `used_peak_24h` is
+  the most calls in one such period over the last 24 hours; `near` from 80 %.
+- `queue`: `{pending, failed_7d}` call and poll jobs still queued, and those dead-lettered in the last 7 days.
+
+`connector.call` audit entries carry `duration_ms`; `connector.error` entries carry the vendor's `status` and
+`duration_ms` when a request was sent. When a connector that worked before has its keys refused (a failed OAuth2
+refresh, a vendor 401, a refused mail login), the owner gets the notice `kernel.connector.needs_auth`, at most once
+a day per connector (site time zone). A key that is simply missing raises nothing.
+
+**Account hosts** ([contract 0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md) §5).
+A connector whose `hosts:` has a pattern such as `'{auth.subdomain}.zendesk.com'` takes the account part from that
+non-secret field (a host field):
+- `PUT …/auth/<host field>` checks the value against the pattern (one DNS label unless the pattern allows `labels: 2..4`;
+  letters, digits and `-`; no `xn--`; a whole public host name for `any_domain`) and answers `400 account_host_invalid`
+  otherwise. A different value than the one stored deletes every secret field of the connector for the org (audited
+  `secret.delete` with `reason: account_host_changed`): the keys of one account never go to another.
+  `DELETE …/auth/<host field>` deletes them too.
+- `PUT …/auth/<secret field>` while a host field is unset answers `409 account_host_first`.
+- `GET …/auth` answers `account`, a fingerprint of the account the keys are for (null without host fields). A
+  `PUT …/auth/<secret field>` of such a connector sends it back: `{"value": "…", "expect_account": "<account>"}`.
+  Without it the answer is `428 account_expected`; when the host changed since the GET, `409 account_host_changed`
+  and nothing is stored.
+- Each secret is bound to the account it was entered for (the host fields, and a tenant named in `auth.token_url`).
+  A call sends it only while those fields still hold the same values, read uncached for each request; otherwise the
+  call is `connector_needs_auth`. An OAuth2 refresh that finishes after the account changed stores nothing.
+- `/catalogue` connectors list `hosts` with the patterns as text, and `host_risk: "any_domain"` when keys may go to a
+  domain the owner types.
+
+### Connector OAuth consent
+
+[Contract 0090](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0090-connector-oauth-consent.md): a
+connector with `auth.consent` connects from the Console's **Sambungkan** button instead of pasted tokens. The kernel
+sends the browser to the vendor's consent screen with a one-use state (10 minutes, bound to the person and the org)
+and a PKCE S256 challenge, exchanges the code at the connector's `token_url` (a declared host only) and stores
+`access_token`, `refresh_token` and `expires_at` as secrets of the org (`db` driver).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/connectors/{connector}/oauth` | `{supported, app: {source, name} \| null, connected, account, scopes, connected_at, connected_by, via, redirect_uri, revocable, driver_writable}`. Same access as `GET …/auth`; nothing in it is a credential |
+| POST | `/connectors/{connector}/oauth/start` | `{return_to?}` → `{authorize_url, expires_at}`. A person with a browser session who may manage secrets (API tokens and helpers `403`). 10 starts per person, then one every 30 s (`429 rate_limited`). `409`: `consent_unsupported`, `oauth_app_missing`, `issuer_not_https`, `secrets_read_only_driver`, `secrets_key_missing`, `secret_host_provided`, `consent_field_missing`, `pkce_required` (a client without secret and `pkce: false`); `502 oauth_unavailable` |
+| GET | `/connectors/oauth/callback` | The redirect URI (`auth.issuer` + this path, https only). Always `302` to `return_to` (a `/console/` or `/app/` path, else `/console/#/connectors`) with `oauth=connected`, or `oauth=error&code=<code>`, and `connector=<name>`: `invalid_state`, `signed_out`, `forbidden` (no longer owner or `connector_auth`; the state is kept), `consent_denied`, `provider_error`, `issuer_mismatch` (also a missing `iss` when the connector declares `issuer`), `app_changed`, `account_changed`, `exchange_failed`, `oauth_unavailable`, `secret_host_refused`, `rate_limited`. The request log prints it without its query |
+| DELETE | `/connectors/{connector}/oauth` | `{revoked}`: revokes at `auth.consent.revoke_url` (best effort), then deletes the tokens. Audited as `connector.oauth_disconnected` |
+
+The OAuth app (client id and secret) is, in this order: the connector's own `client_id` / `client_secret` set for the
+org; the installation's app named by `auth.consent.app`, from `RANGKA_OAUTH_APP_<APP>_CLIENT_ID` and
+`RANGKA_OAUTH_APP_<APP>_CLIENT_SECRET`, else `system.rk` `oauth_apps.<app>: {client_id, client_secret: "${VAR}",
+connectors?}`; the host's app (`RANGKA_OAUTH_HOST`, `RANGKA_OAUTH_HOST_TOKEN`, `RANGKA_OAUTH_HOST_APPS`), whose client
+secret stays at the host: the kernel keeps the state and the PKCE verifier, the host exchanges the code (a one-time
+`handoff` on the callback), refreshes and revokes. Company connectors (`x_`) use their own app only. The refresh uses
+the app that obtained the token; a pasted `client_id`, `client_secret`, `access_token` or `refresh_token` makes the
+tokens the owner's own again. Audit: `connector.oauth_connected`, `connector.oauth_failed`,
+`connector.oauth_disconnected`, never a token, code or state. `/catalogue` connectors carry `consent: {app,
+connected}` (null without `auth.consent`), and a consent connector needs auth until it holds a token.
+
 ### Members
 
 For the host that decides who is a member (Rangka Cloud), keyed by the upstream provider's subject
@@ -283,6 +592,38 @@ never created, changed or removed here), `422 unknown_role` (also `owner`), `422
 (body or e-mail), `409 identity_conflict` (the e-mail's account is linked to another subject at that provider), `409 account_elsewhere` (the e-mail's account has a membership in another organisation, or an e-mail change for an account another organisation also holds),
 `409 email_taken`, `403 plan_limit` (a new person past the plan's `users` limit).
 
+## Company SSO and SCIM
+
+[Contract 0096](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0096-enterprise-identity.md). The settings
+routes take the organisation owner's browser session only (any token: `403 forbidden`).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`, `sp.certificate_regenerated_at`: set when the kernel made a new SP key pair after a restore, until acknowledged), `scim.url`, the SCIM tokens (never their values) and the roles to map |
+| PUT | `/sso` | `{enabled, label, idp_entity_id, idp_sso_url, idp_certs[], metadata_url, attr_email, attr_name, attr_groups, role_map[{group, role}], jit, jit_role, domains[], sso_required, scim_role}`; `422 bad_request` names the `field`. Turning `sso_required` on ends the password sessions of non-owners. Audited as `sso.updated` (key names, never certificates) |
+| DELETE | `/sso` | Settings and SCIM tokens go; identity links stay |
+| POST | `/sso/sp-key/ack` | The provider has the regenerated SP certificate: clears `sp.certificate_regenerated_at` → `204`. Regeneration and acknowledgement are audited (`sso.sp_key_regenerated`, `sso.sp_key_acknowledged`) |
+| POST | `/sso/metadata` | `{xml}` or `{url}` (https, public addresses only) → `{idp_entity_id, idp_sso_url, idp_certs}`; saves nothing |
+| POST | `/sso/scim-tokens` | `{name, expires_in_days?}` → `201 {id, token}` (`rks_…`, shown once) |
+| DELETE | `/sso/scim-tokens/{id}` | Revoke |
+
+Browser routes (not under `/api/v1`): `GET /auth/saml/{org}/metadata` (SP metadata XML), `GET /auth/saml/{org}/login?to=`
+(SP-initiated sign-in; rate limited per address), `POST /auth/saml/{org}/acs` (HTTP-POST binding; IdP-initiated
+responses are refused; only responses the provider signed count against the organisation's limit),
+`POST /auth/saml/{org}/link {to, password?}` → `{location}` (a member links their account from a password, sign-in-link
+or upstream session at most 10 minutes old, or with their password; never from a SAML session; owners always give the
+password: else `403 reauth_required`; wrong passwords: 5 per 15 minutes per account and 10 per address, then
+`429 too_many_attempts`). A passwordless account that another organisation also holds cannot be linked (contract 0096
+§3.2 lists what the owners do instead). `GET /auth/providers?org=` lists `saml: [{org, label, href}]` for that one
+organisation (default: the last-used one, else the site's), never every organisation; the label is the owner's or
+`SSO`, never the organisation's name, and an organisation without SAML answers like an unknown one.
+
+SCIM 2.0 at `/scim/v2` with `Authorization: Bearer rks_…`: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`,
+`Users` (GET with `filter` `userName|externalId|emails.value eq "…"`, POST, GET/PUT/PATCH/DELETE `/{id}`) and `Groups`
+(one per role except `owner`; GET, PATCH and PUT members). SCIM sees only the people it provisioned and members no other organisation holds, in `Users` and in group `members` alike. `active: false` and DELETE end the membership and revoke the
+person's sessions and tokens there. Owners and other organisations' people are invisible; rate limit 10 per second per
+token (`429` with `Retry-After`).
+
 ## Connector webhooks and calls
 
 The connector runtime ([contract 0002](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0002-connector-runtime-and-ports.md)).
@@ -290,16 +631,21 @@ These routes are not under `/api/v1` and need no sign-in: the org's connector se
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/hooks/{org}/{connector}/{trigger}` | A `via: webhook` trigger. `verify.signature` is an HMAC over the raw body (`sha256=` prefix allowed), `verify.header` + `verify.equals` a shared token; both are checked against every accepted version of the secret in constant time. Missing or wrong → `401`. Body limit 1 MB. Each item of `for_each` is mapped with `emit` and starts the installed flows with `on: <connector>.<trigger>`; the same event again starts nothing |
-| GET | `/hooks/{org}/{connector}/{trigger}` | The subscription check of `verify.challenge` (Meta's `hub.verify_token`): the right token echoes `hub.challenge`, a wrong one is `401` |
+| POST | `/hooks/{org}/{connector}/{trigger}` | A `via: webhook` trigger. The body is read as the trigger's `body:` declares (`json` object or array, `form` urlencoded or multipart text fields, `text`, `none`; contract 0086). `verify.signature` is an HMAC (or an ECDSA / RSA public-key signature) over the raw body, canonical lines or a `message:` template (`{timestamp}.{body.raw}`, `{request.url}{form.sorted}`), found in a header (with `prefix` or `parse` for `t=..,v1=..`) or a body field, with an optional `max_age` window and `replay` store; `verify.header` + `verify.equals` a shared token; `verify.field` + `verify.equals` a body value. Every accepted version of the key is tried in constant time. Every declared check must pass; a `verify:` that declares no usable check refuses every request. Missing, wrong, stale or replayed → `401`; a body that does not parse → `400`. Body limit 1 MB. Each item of `for_each` is mapped with `emit` (which also sees `headers`, `query` and `received_at`) and starts the installed flows with `on: <connector>.<trigger>`; the same emitted event again starts nothing. A POST `handshake:` (Microsoft Graph `validationToken`, Slack `url_verification`) is answered with its declared status, content type and body |
+| GET | `/hooks/{org}/{connector}/{trigger}` | A GET `handshake:` (Dropbox `challenge`) or `verify.challenge` (Meta's `hub.verify_token`): the right request echoes the value, a wrong one is `401`, a trigger without either is `405`. Every hook answer carries `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` |
 | POST, GET | `/hooks/{connector}/{trigger}` | The same for the site's default org |
 
 A flow's `call: <connector>.<action>` (or a port such as `payment.qris.create`, mapped by `system.rk` `ports:`)
 queues a `call` job holding the action, input, org and connector, never the rendered request. The job renders the
 request in memory, sends it and maps `output:`; it retries per the action's `retry:` and is discarded (dead letter)
 when retries run out or the status is not retried. A request that carries a secret goes only over https to a host in
-`hosts:` (else the hosts the connector's own URLs name) and follows redirects only to the same host; anything else
-fails with `secret_host_refused` and nothing is sent. Without its keys a call fails with `connector_needs_auth`, at
+`hosts:` (else the hosts the connector's own URLs name), or to an account host pattern resolved with the org's own
+value ([contract 0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md)),
+and follows redirects only to the same host; anything else fails with `secret_host_refused` and nothing is sent. A URL
+that writes a pattern is refused the same way when the org's value does not fit it, secret or not. A host from an
+`any_domain` pattern is dialled through the public egress policy whatever `RANGKA_CONNECTOR_EGRESS` says
+(`connector_host_private` when it resolves to an internal address). `connector.call` and `connector.error` audit
+entries carry `host`, the resolved host. Without its keys a call fails with `connector_needs_auth`, at
 once. Before audit entries, job errors and stored responses are written, every active secret value of that org and
 connector (plain, base64, URL-encoded) is replaced with `[redacted:<field>]`; stored responses are cut to 4 KB.
 A failed call can be sent again with `POST /api/v1/system/jobs/{id}/replay` (above).
@@ -334,8 +680,81 @@ triggers:
     cursor: "size(payments) > 0 ? max(payments.map(p, p.created_at)) : null"
 ```
 
-`auth.type: basic` sends the first secret field as the user name; `auth.type: oauth2` refreshes `access_token` at
-`auth.token_url` a minute before `expires_at`, and a failed refresh removes it so the connector needs auth again.
+`auth.type: basic` sends the first secret field as the user name. `auth.type: oauth2` obtains `access_token` at
+`auth.token_url` when it is missing or a minute before `expires_at`, and once more when the vendor answers 401
+(contract 0084). `auth.grant` is `refresh_token` (the default: the owner's refresh token), `client_credentials` or
+`jwt_bearer` (an RS256 assertion signed with a service-account key); `scope`, `audience`, `resource`, `client_auth`
+(`post`, `basic`, `none`), `token_body` (`form`, `json`), `token_params`, `token_headers`, `token_sign` and
+`token_response` shape the token request and read its answer. A token the endpoint refuses is removed, so the
+connector needs auth again (`connector.needs_auth` in the audit trail); an endpoint that is down or answers 429 or 5xx
+fails the call with `oauth2_token_unavailable`, retried, and keeps the token. Under the `env`, `file` and `vault`
+drivers the token lives in the kernel's memory only.
+
+```yaml
+auth:
+  type: oauth2
+  grant: client_credentials
+  token_url: 'https://login.microsoftonline.com/{auth.tenant}/oauth2/v2.0/token'
+  scope: https://graph.microsoft.com/.default
+  fields:
+    - {name: tenant, label: {id: Tenant ID}}
+    - {name: client_id, label: {id: Client ID}}
+    - {name: client_secret, label: {id: Client secret}, secret: true}
+    - {name: access_token, label: {id: Access token}, secret: true, required: false}
+    - {name: expires_at, label: {id: Expires at}, required: false}
+```
+
+A mail connector (contracts 0068, 0091) logs in with `mail.password` by default. With `mail.auth: xoauth2` or
+`oauthbearer` the connector is `auth.type: oauth2` and the kernel sends its `access_token` for `mail.username` over
+SASL (IMAP `AUTHENTICATE`, POP3 `AUTH`, SMTP `AUTH`), only over TLS. A refused login refreshes the token once and tries
+again; a second refusal drops the token, audits `connector.needs_auth` with code `mail_oauth_refused` and fails
+`connector_needs_auth`. The validator reports `mail_oauth_invalid` for a connector that is not oauth2, lacks a secret
+`access_token` or `mail.username`, or still sets `mail.password`.
+
+## Outbound webhooks
+
+Signed POSTs of record events to a system the business runs, without a connector
+([contract 0092](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0092-outbound-webhooks.md)). Only the
+org's owner reaches these routes; Zafdoz and OIDC helpers get `403 ai_forbidden`, PIN sessions `403`. Reads take an
+owner's session or API token; writes take an owner's browser session or a token with the `webhooks:write` scope.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/webhooks` | `{data, catalogue, roles, secrets_ready}`: every subscription (owner-made `wh_…` and the `site.<name>` ones `system.rk` declares), what can be subscribed, the roles a payload can follow |
+| POST | `/api/v1/webhooks` | `{label?, url, events, role, filter?, rate_per_minute?}` → `201` with `secret_value`, the only time the secret is shown. `409 secrets_key_missing` without `RANGKA_MASTER_KEY`; `422 {errors: [{field, code, message}]}` |
+| GET, PATCH, DELETE | `/api/v1/webhooks/{id}` | A declared one changes only `enabled` (`409 webhook_declared`). Turning one back on resets its failure count |
+| POST | `/api/v1/webhooks/{id}/secret` | New secret (`secret_value`); the old one still signs for 24 hours. For a declared one, the first call activates it |
+| POST | `/api/v1/webhooks/{id}/confirm` | A declared one whose `system.rk` declaration changed since this org activated it sends nothing (`declaration_changed: true`, owner notified) until the owner confirms here. It and a declared one's first `/secret` take `{expect_declaration}`, the `declaration_hash` from `GET`; a stale one is `409 declaration_changed` |
+| POST | `/api/v1/webhooks/{id}/test` | Queues one `webhook:test` delivery → `202` |
+| GET | `/api/v1/webhooks/{id}/deliveries` | The log, newest first (`?status=`, `?limit=` ≤ 200); `/deliveries/{msg}` adds the body, attempts and the first 1 KB of the last answer (scrubbed) |
+| POST | `/api/v1/webhooks/{id}/deliveries/{msg}/redeliver` | Sends the same body again with the same `webhook-id` |
+
+- **Events**: `<model>.created|updated|submitted|cancelled|deleted`, `<model>.*`, and `custom:<name>` from a flow's
+  `emit:` step. Every write is offered in its own transaction, including writes made by flows and imports. Ordering is
+  not guaranteed.
+- **Payload**: `{id, type, timestamp, org, webhook, data: {model, name, op, record}}`. `id` is the idempotency key and
+  equals the `webhook-id` header. The record is redacted for the subscription's `role` (an event that role may not read
+  is not sent; fields hidden from it are dropped), and over 256 KB the record is `null` with `truncated: true`. The
+  optional `filter` is CEL over that record without function calls.
+- **Signature** ([Standard Webhooks](https://www.standardwebhooks.com/) v1): `webhook-id`, `webhook-timestamp`,
+  `webhook-signature: v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed with the base64 bytes after `whsec_`.
+  Refuse timestamps more than 5 minutes off and ids you have processed.
+- **Delivery**: https to a DNS name only; the address is checked when the connection is dialled (loopback, private,
+  link-local and metadata addresses are refused, DNS rebinding included; `RANGKA_CONNECTOR_EGRESS_ALLOW` opens a CIDR);
+  no redirects; 10 s timeout. 8 attempts over about 11 hours (30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h), at most
+  `rate_per_minute` per minute and 1,200 per org (waits are not attempts). 10 failed deliveries in a row, or more than
+  10,000 waiting, turn the subscription off and tell the owner (`kernel.webhook.disabled`). One write makes at most
+  1,000 deliveries (`webhook.capped`). In a ruang coba nothing is sent (`simulated`).
+
+`system.rk` may declare subscriptions for the site; each stays inactive in an org until its owner creates the secret:
+
+```yaml
+webhooks:
+  - name: gudang_pusat
+    url: https://wms.contoh.id/rangka/events
+    events: [sales_invoice.submitted, sales_invoice.cancelled]
+    role: gudang
+```
 
 ## AI chat
 
@@ -375,7 +794,81 @@ data: {}
 
 `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (user with outlets, every org membership, the current org),
 `POST /auth/org {"org": "<id>"}` (switch a browser session to another org of the user; tokens have a fixed org: 400
-`org_fixed`; a password session into an org whose `auth.password` refuses this member's password: 403 `password_disabled`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
+`org_fixed`; a password session into an org whose `auth.password` or SSO-required setting refuses this member's password: 403 `password_disabled`;
+a password session without the second step into an org where the role must use two-factor: 403 `two_factor_required`;
+a SAML session: 403 `sso_session_pinned`), and the OIDC endpoints in [Rangka ID](/concepts/rangka-id).
+
+### Password policy and login protection
+
+[Contract 0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md).
+Every password try (`POST /auth/login`, the OAuth form, a second-step code, a wrong current password) is counted in
+Postgres under three keys made from the typed email and the client address: the pair (delays after 3 failures, locked at
+the 5th), the address (30 failures in 15 minutes) and the account (10 failures, from at least two addresses). Locks last
+15 minutes and double up to 4 hours. A refused try answers **`429 too_many_attempts`** with `Retry-After`, the same for an
+unknown email and a real one. A browser that finished a full sign-in keeps `rk_known` (180 days; `__Host-rk_known` on
+https) and passes every lock for that account (not the pair's delays); a password change, a two-factor reset and
+signing out everywhere revoke it. `/system/status` `capabilities.auth.untrusted_forwarding` turns true when requests
+carry `X-Forwarded-For` while `RANGKA_TRUSTED_PROXIES` is empty. A password that is set (`POST /auth/link`, `POST /api/v1/me/password`) needs `auth.password_min_length` characters
+(default 12; `422 weak_password`) and, with `auth.breached_passwords`, is checked against known leaks (`422
+breached_password`; the online check sends only 5 hex characters of the SHA-1 and fails open). `GET /auth/providers`
+adds `password_min_length`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/v1/me/password` | `{current, password}` from a browser session → `204`; ends every other session of the account. `401 bad_login`, `409 no_password` (upstream only), `422 weak_password`, `422 breached_password`, `429 too_many_attempts` |
+| DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked`; `403 unlock_elsewhere` when the account belongs to an organisation where the caller is not an owner |
+| POST | `/api/v1/me/sign-out-everywhere` | Ends every session of the caller (this one too) and revokes their `rk_known` → `204`; API tokens keep working |
+
+### Two-factor sign-in
+
+[Contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md). TOTP (RFC 6238,
+SHA-1, 6 digits, 30 s, ±1 step), enforced by `system.rk` `auth.two_factor` (`off`, `optional`, `owners` (default),
+`everyone`) and `auth.two_factor_roles`. A password sign-in that needs the second step answers `200 {"step":
+"two_factor"}` or `200 {"step": "two_factor_enrol"}` and sets a pending `rk_session` (10 minutes) that only the routes
+below accept; every other route treats it as no session. A full password session that never passed the second step,
+of a person who now must use it (opened before the upgrade, before a promotion, before a role joined
+`two_factor_roles`), is turned into such a pending session and answered **`401 two_factor_required`** with
+`error.step` (`two_factor_enrol` or `two_factor`).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`, `503 two_factor_key_missing` (a sealed secret and no or another `RANGKA_MASTER_KEY`). A code works once |
+| POST | `/auth/two-factor/enrol` | `{password?, enrol_code?, email_code?}` → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). The password only from a full session. From a pending session: the enrolment code an owner or the operator handed over after a reset, owed until an enrolment is confirmed (`403 enrol_code_required`, `422 enrol_code_invalid`, `403 enrol_code_expired` after 72 hours until a new reset), else, when the kernel mails (SMTP), a mailed code (`202 {step: "email_code", to}`, then `{email_code}`; `422 email_code_invalid`; `502 mail_unavailable`; at most 3 mails per account per hour, then `429`), else, for a session held because it never passed the second step, the current password (`403 password_required`, `401 bad_login`). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
+| POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid`. Every confirmation sends the notice `kernel.auth.two_factor_enabled` to the person, and to the other owners when the person is an owner, with the time and the address |
+| GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {min_length, can_change, breached_check}}` |
+| DELETE | `/api/v1/me/two-factor` | `{code}` → `204`; `403 two_factor_required` when the person must use it |
+| POST | `/api/v1/me/two-factor/recovery-codes` | `{code}` → `{recovery_codes}`; the old codes stop working |
+| DELETE | `/api/v1/members/{user_id}/two-factor` | An owner resets a member (not themselves) → `200 {enrol_code, expires_in}` (the one-time code the member needs to enrol again, 72 hours; hand it over yourself), ends the member's sessions, revokes their `rk_known`, audited `auth.two_factor_reset`, notice `kernel.auth.two_factor_reset` to the member. `403 two_factor_reset_elsewhere` when the account belongs to an organisation where the caller is not an owner |
+
+`GET /api/v1/orgs/{id}/members` and `GET /api/v1/team` report `two_factor` (a confirmed enrolment) and `locked`;
+`/system/status` `capabilities.auth` adds `two_factor`, `two_factor_roles`, `password_min_length` and
+`breached_passwords: {online, list}`.
+
+## Browsers and CORS
+
+The web app, the Console and the canvas are served by the kernel and call it from its own origin. Another origin
+gets credentialed CORS only when it is allowed: the origin of `auth.issuer`, plus the exact origins in
+`RANGKA_CORS_ORIGINS` (see [CLI](/reference/cli#settings-from-the-environment)). There are no wildcards and no
+suffix matches, so a sibling host under the same domain is not allowed unless it is listed.
+
+- **Allowed origin** on `/api/`, `/mcp`, `/auth/` and `/oauth/`: `Access-Control-Allow-Origin: <origin>`,
+  `Access-Control-Allow-Credentials: true`, the allowed headers (`Authorization`, `Content-Type`, `Idempotency-Key`,
+  `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Rangka-Edge-Sync`) and methods; a preflight answers `204`.
+- **Any other origin**: no `Access-Control-*` headers, and a preflight answers `403 origin_not_allowed`.
+  Responses carry `Vary: Origin` either way.
+- **Public OpenID endpoints** (`/.well-known/openid-configuration`, `/oauth/jwks`, `/oauth/token`,
+  `/oauth/userinfo`): `Access-Control-Allow-Origin: *` without credentials, for any origin. None of them reads a
+  cookie.
+- **Writes from another origin.** A `POST`, `PUT`, `PATCH` or `DELETE` that does not send `Authorization: Bearer`
+  (so it would act through the `rk_session` or `rk_device` cookie, or as the `--dev-open` owner) answers
+  `403 origin_not_allowed` unless it comes from the kernel's own origin or an allowed one. The kernel reads
+  `Sec-Fetch-Site` (`same-origin` passes) and `Origin` (an allowed origin passes; from a browser without
+  `Sec-Fetch-Site`, so does an `Origin` that names the requested host, or the `X-Forwarded-Host` of a
+  `RANGKA_TRUSTED_PROXIES` proxy). A request with neither header (curl, servers) is not affected. Bearer requests,
+  signed webhooks under `/hooks/`, customer portal routes under `/p/`, `/oauth/token` and `/_rangka/` are exempt.
+- `--dev-open` does not widen any of this. It also answers only a `Host` that is `localhost`, `*.localhost`, a
+  loopback address or the host of `auth.issuer` (`403 host_not_allowed` otherwise), so a DNS-rebinding page cannot
+  act as the owner. To reach a dev-open kernel by another name or a LAN address, set `auth.issuer` to it.
 
 The CRM app's own endpoints, generated from its models with examples, are in the
 [CRM API reference](/api/crm/index.html).

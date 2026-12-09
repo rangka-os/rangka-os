@@ -9,6 +9,9 @@
  *                                "accepted" | "dismissed" | "unavailable"
  *   applyUpdate()                tells the waiting worker to take over, then reloads once it does
  *   themeColor(color)            sets <meta name="theme-color"> (the status bar of the installed app)
+ *   name()                       the installed app's name from the manifest (a deployment can brand it, kernel
+ *                                RANGKA_BRAND_DIR); "Rangka" until the manifest is read, then the window gets a
+ *                                "rangka:appname" event
  *   push.refresh() / enable() / disable()
  *                                web push for a hosted business (contract 0074 §6). The page is framed by Rangka
  *                                Cloud, which owns the browser permission, the VAPID key and the subscription, so
@@ -16,13 +19,22 @@
  *                                  to the parent    {type: "rangka:push", op: "state" | "enable" | "disable", id}
  *                                  from the parent  {type: "rangka:push-state", id, state}
  *                                state is "on" | "off" | "blocked" | "unsupported". A parent that does not answer
- *                                within 1.5 s (self-hosted, not framed) leaves push "unsupported": no menu entry.
+ *                                within 1.5 s leaves push "unsupported": no menu entry.
+ *                                A page that is not framed uses its own kernel instead (contract 0098 §5) when
+ *                                start() got the api, the worker is registered, the browser has PushManager and
+ *                                Notification, and GET /api/v1/me/push says enabled with webpush available:
+ *                                enable asks permission, subscribes with the kernel's VAPID key and registers the
+ *                                device; disable unsubscribes and removes it. Otherwise "unsupported". The state
+ *                                is "on" only when the kernel confirms this browser's subscription is this person's
+ *                                in this organisation (POST …/devices/check). push.signOut() removes and
+ *                                unsubscribes before the app signs out.
  *
  * The worker is not registered inside a frame (Rangka Cloud embeds the app; the outer page owns that origin's
  * install), without navigator.serviceWorker (plain HTTP on a LAN address, old browsers), or when the page asks
  * with ?sw=0 (tests, debugging). Everything still works without it, just not installable or offline.
  *
- * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone.
+ * Pure helpers (unit-tested in test/pwa.test.js): canRegister, isIOS, isStandalone, appName, relayOrigin, pushAnswer,
+ * vapidKey, subscriptionBody, deviceLabel.
  */
 (function (global) {
   "use strict";
@@ -64,7 +76,51 @@
     return PUSH_STATES.indexOf(data.state) >= 0 ? data.state : null;
   }
 
-  RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer };
+  /** The name a phone shows under the app's icon: the manifest's short_name, else its name, else "Rangka". */
+  function appName(manifest) {
+    var m = manifest && typeof manifest === "object" ? manifest : {};
+    var n = typeof m.short_name === "string" && m.short_name.trim() ? m.short_name : m.name;
+    return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : "Rangka";
+  }
+
+  /** The applicationServerKey bytes of a base64url VAPID public key (null when it is not 65 bytes). */
+  function vapidKey(b64) {
+    if (typeof b64 !== "string" || !b64) return null;
+    var s = b64.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var raw;
+    try { raw = global.atob(s); } catch (e) { return null; }
+    if (raw.length !== 65) return null;
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  /** The body of POST /api/v1/me/push/devices from a PushSubscription's toJSON(); null without endpoint and keys. */
+  function subscriptionBody(json, label) {
+    if (!json || typeof json.endpoint !== "string" || !json.keys || !json.keys.p256dh || !json.keys.auth) return null;
+    return { kind: "webpush", endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, label: label || "" };
+  }
+
+  /** The proof of holding this browser's subscription for POST …/devices/check: its endpoint and keys.auth (re-review
+   *  2 R2: other organisations' rows for it end only where auth matches); null without an endpoint. */
+  function checkBody(json) {
+    if (!json || typeof json.endpoint !== "string" || !json.endpoint) return null;
+    return { endpoint: json.endpoint, auth: json.keys && typeof json.keys.auth === "string" ? json.keys.auth : "" };
+  }
+
+  /** What the person sees for this device in their list: "Chrome di Android", "Safari di iPhone", "Firefox di Windows". */
+  function deviceLabel(ua) {
+    ua = String(ua || "");
+    var b = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" :
+      /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+    var o = /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Windows/.test(ua) ? "Windows" :
+      /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+    return o ? b + " di " + o : b;
+  }
+
+  RA.pwaHelpers = { canRegister: canRegister, isIOS: isIOS, isStandalone: isStandalone, relayOrigin: relayOrigin, pushAnswer: pushAnswer,
+    appName: appName, vapidKey: vapidKey, subscriptionBody: subscriptionBody, checkBody: checkBody, deviceLabel: deviceLabel };
 
   if (!global.document) return; // loaded by a unit test
 
@@ -75,8 +131,30 @@
   var waiting = null;  // the new worker waiting to take over
   var listeners = { update: null, change: null };
   var reloading = false;
+  var appTitle = "Rangka";
+
+  /** Reads the manifest the page links (the deployment may have branded it) and names the app after it: iOS takes
+   *  the home-screen name from apple-mobile-web-app-title when the person adds the page, not from the manifest. */
+  function readManifest() {
+    var link = global.document.querySelector('link[rel="manifest"]');
+    if (!link || !global.fetch) return;
+    global.fetch(link.href, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (m) {
+      if (!m) return;
+      appTitle = appName(m);
+      var meta = global.document.querySelector('meta[name="apple-mobile-web-app-title"]');
+      if (meta) meta.setAttribute("content", appTitle);
+      // screens drawn before the name arrived (the offline splash) draw again with it
+      try { global.dispatchEvent(new global.Event("rangka:appname")); } catch (e) { /* very old browser: next redraw */ }
+    }, function () {});
+  }
+  // at load, not in start(): the sign-in and offline screens come before start(), and an iPhone can add the page
+  // to its home screen from the sign-in screen
+  readManifest();
   var pushState = null;
   var pushSeq = 0;
+  var kernel = null; // the app's api (start opts.api): push from this kernel when not framed
+  var swReg = null;  // the worker's registration, once registered
+  var pushKey = "";  // the kernel's VAPID public key
 
   function framed() { try { return global.self !== global.top; } catch (e) { return true; } }
 
@@ -148,8 +226,70 @@
     });
   }
 
+  /** Push from this kernel (contract 0098 §5): only for a page that is not framed and can subscribe itself. */
+  function nativeReady() {
+    return !framed() && !!kernel && !!swReg && !!swReg.pushManager && !!global.PushManager && !!global.Notification;
+  }
+
+  function nativeState() {
+    if (!nativeReady()) return Promise.resolve("unsupported");
+    return kernel.pushInfo().then(function (info) {
+      if (!info || !info.enabled || !info.webpush || !info.webpush.available || !vapidKey(info.webpush.public_key)) return "unsupported";
+      pushKey = info.webpush.public_key;
+      if (global.Notification.permission === "denied") return "blocked";
+      // "on" only when the kernel holds this browser's subscription for this person in this organisation: a shared
+      // browser that someone else subscribed shows "off" (review 18.14b M4)
+      return swReg.pushManager.getSubscription().then(function (sub) {
+        if (!sub || global.Notification.permission !== "granted") return "off";
+        var b = checkBody(typeof sub.toJSON === "function" ? sub.toJSON() : null) || { endpoint: sub.endpoint, auth: "" };
+        return kernel.pushCheck(b.endpoint, b.auth).then(function (r) { return r && r.mine ? "on" : "off"; }, function () { return "off"; });
+      });
+    }, function () { return "unsupported"; });
+  }
+
+  function nativeEnable() {
+    if (!nativeReady() || !pushKey) return nativeState();
+    return Promise.resolve(global.Notification.requestPermission()).then(function (p) {
+      if (p === "denied") return "blocked";
+      if (p !== "granted") return "off";
+      // an old subscription (another VAPID key, a lost device row) is replaced, so the kernel always holds this one
+      return swReg.pushManager.getSubscription().then(function (old) { return old ? old.unsubscribe() : true; }).then(function () {
+        return swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey(pushKey) });
+      }).then(function (sub) {
+        var body = subscriptionBody(sub.toJSON(), deviceLabel(nav.userAgent));
+        if (!body) return sub.unsubscribe().then(function () { return "off"; });
+        return kernel.pushSubscribe(body).then(function () { return "on"; }, function () {
+          return sub.unsubscribe().then(function () { return "off"; }, function () { return "off"; });
+        });
+      });
+    }).then(null, function () { return "off"; });
+  }
+
+  function nativeDisable() {
+    if (!nativeReady()) return Promise.resolve("unsupported");
+    return swReg.pushManager.getSubscription().then(function (sub) {
+      if (!sub) return "off";
+      var ep = sub.endpoint;
+      return sub.unsubscribe().then(function () {
+        return kernel.pushRemove(ep).then(function () { return "off"; }, function () { return "off"; });
+      });
+    }).then(null, function () { return "off"; });
+  }
+
+  /** Before signing out: forget this browser's subscription on the kernel and in the browser, so the next person on
+   *  this browser never gets the previous person's notices (review 18.14b M4). Resolves either way. */
+  function nativeSignOut() {
+    if (framed() || !kernel || !swReg || !swReg.pushManager) return Promise.resolve();
+    return swReg.pushManager.getSubscription().then(function (sub) {
+      if (!sub) return;
+      var ep = sub.endpoint;
+      return kernel.pushRemove(ep).then(null, function () {}).then(function () { return sub.unsubscribe(); });
+    }).then(function () { pushState = null; changed(); }, function () {});
+  }
+
   function pushOp(op) {
-    return relay(op).then(function (st) { pushState = st; changed(); return st; });
+    var run = framed() ? relay(op) : op === "enable" ? nativeEnable() : op === "disable" ? nativeDisable() : nativeState();
+    return run.then(function (st) { pushState = st; changed(); return st; });
   }
 
   var started = false;
@@ -157,10 +297,11 @@
     opts = opts || {};
     listeners.update = opts.onUpdate || null;
     listeners.change = opts.onChange || null;
+    if (opts.api) kernel = opts.api;
     // the app can mount again (sign out, sign in): listeners move to the new mount, the worker registers once
     if (started) { changed(); return; }
     started = true;
-    pushOp("state"); // fills state().push once the parent answers; silent without a parent
+    if (framed()) pushOp("state"); // fills state().push once the parent answers; not framed: after the worker registers
 
     global.addEventListener("beforeinstallprompt", function (e) {
       e.preventDefault(); // our own "Pasang aplikasi" in the account menu asks instead
@@ -178,7 +319,10 @@
       reloading = true;
       global.location.reload();
     });
-    nav.serviceWorker.register("sw.js", { scope: "./" }).then(watch, function () {});
+    nav.serviceWorker.register("sw.js", { scope: "./" }).then(function (reg) {
+      watch(reg);
+      if (reg) { swReg = reg; pushOp("state"); } // push from this kernel needs the registration
+    }, function () {});
   }
 
   function install() {
@@ -210,8 +354,10 @@
   var push = {
     refresh: function () { return pushOp("state"); },
     enable: function () { return pushOp("enable"); },
-    disable: function () { return pushOp("disable"); }
+    disable: function () { return pushOp("disable"); },
+    signOut: nativeSignOut
   };
 
-  RA.pwa = { start: start, state: state, install: install, applyUpdate: applyUpdate, themeColor: themeColor, push: push };
+  RA.pwa = { start: start, state: state, install: install, applyUpdate: applyUpdate, themeColor: themeColor, push: push,
+    name: function () { return appTitle; } };
 })(window);

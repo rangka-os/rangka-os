@@ -138,6 +138,13 @@ func (s *Server) Tick(ctx context.Context, budget time.Duration) (TickReport, er
 		rep.Ran++
 	}
 	s.noticeChores(ctx)
+	s.historyChores(ctx, s.Engine.Now(), deadline) // contract 0101 §1a, §10: within the tick's budget
+	// contract 0107 §8: a workflow migration a load left unfinished (and a cold instance's first look), in the budget
+	if time.Now().Before(deadline) {
+		if _, err := s.Engine.MigrateWorkflowsUntil(ctx, deadline); err != nil {
+			s.Cfg.Logf("tick: workflow migration: %v", err)
+		}
+	}
 	if left, err := s.DB.Query(ctx, "select count(*) from rk_jobs where state in ('available', 'retryable') and scheduled_at <= now()"); err == nil && len(left.Rows) == 1 {
 		rep.Left, _ = left.Rows[0][0].(int64)
 	}

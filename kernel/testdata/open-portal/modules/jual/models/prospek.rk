@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: prospek
+label: {id: Prospek}
+naming: PR-{#####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: hp, type: phone, label: {id: HP}}
+  - {name: email, type: data, label: {id: Email}}
+  - name: subjek
+    type: select
+    label: {id: Subjek}
+    options:
+      - {value: harga, label: {id: Harga}}
+      - {value: layanan, label: {id: Layanan}}
+      - {value: lain, label: {id: Lain}}
+  - {name: pesan, type: text, label: {id: Pesan}, required: true}
+  - {name: anggaran, type: currency, label: {id: Anggaran}}
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+  - {name: jadwal, type: datetime, label: {id: Jadwal}}
+  - {name: skor, type: percent, label: {id: Skor}}
+  - {name: npwp, type: npwp, label: {id: NPWP}}
+  - {name: warna, type: color, label: {id: Warna}}
+  - {name: lama, type: duration, label: {id: Lama}}
+permissions:
+  - {role: kasir, read: true}
+  - {role: kantor, read: true, create: true, write: true}

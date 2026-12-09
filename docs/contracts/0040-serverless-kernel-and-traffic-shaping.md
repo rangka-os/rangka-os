@@ -108,9 +108,14 @@ Many instances can serve one business at once.
   5 minutes without input.
 
 ### 5. Database connections
-- In request-only mode the pool defaults to 2 connections (`RANGKA_DB_POOL`), closes idle connections after 60 s,
+- In request-only mode the pool defaults to 3 connections (`RANGKA_DB_POOL`: one for a tick's lock, two for work; 2
+  works too, the tick's chores need one connection at a time), closes idle connections after 60 s,
   and sets `application_name = 'rangka-request-only'`.
 - No connection proxy is required. The kernel must still work behind one (RDS Proxy, PgBouncer in transaction mode).
+  So no lock or setting a piece of work relies on may outlive its transaction: advisory locks are transaction-scoped
+  (`pg_advisory_xact_lock`, `pg_try_advisory_xact_lock`) and per-step settings are `set local` (the row-level
+  `rangka.org` is set again each time the pool hands out a connection). The record uid backfill (contract 0101 §1a)
+  follows this: each batch and constraint step takes its table's lock inside its own transaction.
   Today `rangka.org` is a session setting, which makes a proxy pin connections. With `RANGKA_DB_TX_SCOPE=1` the
   kernel sets it with `set_config('rangka.org', $1, true)` at the start of every transaction instead. Every query is
   already run in a transaction or a one-statement implicit one; the second case gets wrapped.

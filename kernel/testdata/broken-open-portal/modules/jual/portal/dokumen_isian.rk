@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a document field that is not a name
+type: document
+model: pesanan_web
+label: {id: Dokumen isian}
+fields:
+  - {field: total}

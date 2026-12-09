@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# account_host_company (contract 0082 §4): a company connector cannot send keys to a domain the owner types.
+name: x_store
+label: {id: Toko perusahaan}
+version: 0.1.0
+hosts:
+  - {pattern: '{auth.site_host}', any_domain: true}
+experimental:
+  source: {kind: owner_file}
+auth:
+  type: token
+  fields:
+    - {name: site_host, label: {id: Domain toko}}
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - name: ping
+    label: {id: Kirim ping}
+    request:
+      method: GET
+      url: https://{auth.site_host}/ping
+      headers: {Authorization: 'Bearer {auth.api_key}'}

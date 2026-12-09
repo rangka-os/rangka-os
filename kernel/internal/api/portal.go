@@ -47,9 +47,19 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/portal/{page}/links", a(s.createPortalLink))
 	mux.HandleFunc("GET /api/v1/portal/{page}/links", a(s.listPortalLinks))
 	mux.HandleFunc("POST /api/v1/portal/{page}/links/revoke", a(s.revokePortalLinks))
+	mux.HandleFunc("POST /api/v1/portal/{page}/open", a(s.openPortalLink))
+	mux.HandleFunc("POST /api/v1/portal/{page}/open/close", a(s.closePortalOpen))
+	mux.HandleFunc("GET /p/{org}/{page}", s.portalShell)
+	mux.HandleFunc("GET /p/{org}/{page}/data", s.portalData)
+	mux.HandleFunc("GET /p/{org}/{page}/logo", s.portalLogo)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}", s.portalShell)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/data", s.portalData)
 	mux.HandleFunc("GET /p/{org}/{page}/{token}/print", s.portalPrint)
+	mux.HandleFunc("POST /p/{org}/{page}/{token}/cancel", s.portalReceiptCancel)
+	mux.HandleFunc("POST /p/{org}/{page}/submit", s.portalIntakeSubmit)
+	mux.HandleFunc("POST /p/{org}/{page}/{token}/submit", s.portalIntakeSubmit)
+	mux.HandleFunc("POST /p/{org}/{page}/order", s.portalCatalogueOrder) // …/{token}/order and /estimate: portalOrderRoutes
+	mux.HandleFunc("POST /p/{org}/{page}/estimate", s.portalCatalogueEstimate)
 	s.portalOrderRoutes(mux)
 }
 
@@ -81,7 +91,12 @@ func (s *Server) listPortalPages(w http.ResponseWriter, r *http.Request, c *call
 	for _, n := range reg.PortalNames() {
 		p := reg.Portal(n)
 		if canShare(c.actor, p) {
-			out = append(out, map[string]any{"name": p.Name, "label": p.Label.Text(), "model": p.Model, "lifetime_days": p.LifetimeDays})
+			item := map[string]any{"name": p.Name, "type": p.Type, "label": p.Label.Text(), "model": p.Model, "lifetime_days": p.LifetimeDays,
+				"index": p.Index, "anchor": nil}
+			if p.Anchored() {
+				item["anchor"] = map[string]any{"model": p.AnchorModel, "title": p.AnchorTitle}
+			}
+			out = append(out, item)
 		}
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
@@ -103,7 +118,11 @@ func (s *Server) sharePage(w http.ResponseWriter, r *http.Request, c *caller, re
 		writeError(w, http.StatusBadRequest, "bad_request", "record wajib diisi")
 		return nil, nil, false
 	}
-	rec, err := s.Engine.Get(r.Context(), c.actor, p.LinkModel(), record)
+	model := p.LinkModel()
+	if p.Open() { // on an open page ?record= names an order of the page's own model
+		model = p.Model
+	}
+	rec, err := s.Engine.Get(r.Context(), c.actor, model, record)
 	if err != nil {
 		fail(w, err)
 		return nil, nil, false
@@ -118,6 +137,10 @@ func (s *Server) createPortalLink(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	record, _ := body["record"].(string)
+	if op := s.Engine.Reg().Portal(r.PathValue("page")); op != nil && op.Open() && canShare(c.actor, op) {
+		writeError(w, http.StatusConflict, "portal_open_only", "Halaman ini dibuka lewat alamat publik; nyalakan alamatnya, bukan buat tautan.")
+		return
+	}
 	p, rec, ok := s.sharePage(w, r, c, record)
 	if !ok {
 		return
@@ -156,32 +179,81 @@ func (s *Server) createPortalLink(w http.ResponseWriter, r *http.Request, c *cal
 	writeJSON(w, http.StatusCreated, link)
 }
 
-// portalNewLink stores a new link (only its token's hash) and audits it; the answer is the only place the token is.
+// portalNewLink stores a new token link (only its token's hash) and audits it; the answer is the only place the token is.
 func (s *Server) portalNewLink(r *http.Request, c *caller, p *meta.Portal, model, record string, days int) (map[string]any, error) {
-	tok := make([]byte, 32)
-	idb := make([]byte, 9)
-	if _, err := rand.Read(tok); err != nil {
-		return nil, err
-	}
-	if _, err := rand.Read(idb); err != nil {
-		return nil, err
-	}
-	token := base64.RawURLEncoding.EncodeToString(tok)
-	sum := sha256.Sum256([]byte(token))
-	id := "pl_" + hex.EncodeToString(idb)
-	now := s.Engine.Now().UTC()
-	expires := now.Add(time.Duration(days) * 24 * time.Hour)
+	expires := s.Engine.Now().UTC().Add(time.Duration(days) * 24 * time.Hour)
 	ctx := r.Context()
-	if _, err := s.DB.Exec(ctx, `insert into rk_portal_links (id, org_id, page, model, record, token_hash, expires_at, created_by, created_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, c.actor.Org, p.Name, model, record, sum[:], expires, c.actor.ID, now); err != nil {
+	id, token, err := s.portalInsertLink(ctx, portalLinkRow{Org: c.actor.Org, Kind: "token", Page: p.Name, Model: model, Record: record,
+		CreatedBy: c.actor.ID, Expires: &expires})
+	if err != nil {
 		return nil, err
 	}
 	if err := store.Audit(ctx, s.DB, c.actor.Org, c.actor.ID, "portal.link.create", model+"/"+record, p.Name+" ("+strconv.Itoa(days)+" hari)",
 		map[string]any{"page": p.Name, "link": id, "expires_at": expires.Format(time.RFC3339)}); err != nil {
 		s.logf("portal: audit create %s: %v", id, err)
 	}
-	path := "/p/" + url.PathEscape(c.actor.Org) + "/" + url.PathEscape(p.Name) + "/" + token
+	path := s.portalLinkPath(c.actor.Org, p.Name, token)
 	return map[string]any{"id": id, "url": s.publicBase(r) + path, "path": path, "expires_at": expires.Format(time.RFC3339)}, nil
+}
+
+// portalLinkRow is one rk_portal_links row to insert. Kind is "token", "open" or "receipt"; Slug is stored for an
+// open row only (the empty slug is the page's single unanchored link); Expires nil stores no expiry.
+type portalLinkRow struct {
+	Org, Kind, Page, Model, Record, Slug, CreatedBy string
+	Expires                                         *time.Time
+}
+
+// portalInsertLink inserts l with a new id. A token or receipt row gets a new token, of which only the hash is
+// stored; an open row has none and token is "". Nothing is audited here.
+func (s *Server) portalInsertLink(ctx context.Context, l portalLinkRow) (id, token string, err error) {
+	idb := make([]byte, 9)
+	if _, err := rand.Read(idb); err != nil {
+		return "", "", err
+	}
+	id = "pl_" + hex.EncodeToString(idb)
+	var hash, slug, expires any
+	if l.Kind == "open" {
+		slug = l.Slug
+	} else {
+		var sum []byte
+		if token, sum, err = portalNewToken(); err != nil {
+			return "", "", err
+		}
+		hash = sum
+	}
+	if l.Expires != nil {
+		expires = l.Expires.UTC()
+	}
+	if _, err := s.DB.Exec(ctx, `insert into rk_portal_links (id, org_id, kind, page, model, record, slug, token_hash, expires_at, created_by, created_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		id, l.Org, l.Kind, l.Page, l.Model, l.Record, slug, hash, expires, l.CreatedBy, s.Engine.Now().UTC()); err != nil {
+		return "", "", err
+	}
+	return id, token, nil
+}
+
+// portalNewToken is a new link token (32 random bytes, base64url without padding) and its sha256, the only part stored.
+func portalNewToken() (token string, hash []byte, err error) {
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		return "", nil, err
+	}
+	token = base64.RawURLEncoding.EncodeToString(tok)
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:], nil
+}
+
+// portalLinkPath is a link's path: "/p/org/page" when tokenOrSlug is "", "/p/org/page/<token>" for a token, else
+// "/p/org/page/@<slug>" (a slug is at most 40 characters, a token always 43, so the two never mix).
+func (s *Server) portalLinkPath(org, page, tokenOrSlug string) string {
+	path := "/p/" + url.PathEscape(org) + "/" + url.PathEscape(page)
+	switch {
+	case tokenOrSlug == "":
+		return path
+	case portalTokenRe.MatchString(tokenOrSlug):
+		return path + "/" + tokenOrSlug
+	}
+	return path + "/@" + url.PathEscape(tokenOrSlug)
 }
 
 // publicBase is the kernel's public address: system.rk auth.issuer when set, else the request's scheme and host.
@@ -199,12 +271,16 @@ func (s *Server) publicBase(r *http.Request) string {
 // GET /api/v1/portal/{page}/links?record=: the links of one record, without tokens.
 func (s *Server) listPortalLinks(w http.ResponseWriter, r *http.Request, c *caller) {
 	record := r.URL.Query().Get("record")
+	if op := s.Engine.Reg().Portal(r.PathValue("page")); record == "" && op != nil && op.Open() && canShare(c.actor, op) {
+		s.listOpenLinks(w, r, c, op)
+		return
+	}
 	p, _, ok := s.sharePage(w, r, c, record)
 	if !ok {
 		return
 	}
-	res, err := s.DB.Query(r.Context(), `select id, created_by, created_at, expires_at, revoked_at, last_view_at, views
-		from rk_portal_links where org_id = $1 and page = $2 and record = $3 order by created_at desc, id limit 100`, c.actor.Org, p.Name, record)
+	res, err := s.DB.Query(r.Context(), `select id, kind, created_by, created_at, expires_at, revoked_at, last_view_at, views
+		from rk_portal_links where org_id = $1 and page = $2 and record = $3 and kind <> 'open' order by created_at desc, id limit 100`, c.actor.Org, p.Name, record)
 	if err != nil {
 		fail(w, err)
 		return
@@ -225,7 +301,7 @@ func (s *Server) revokePortalLinks(w http.ResponseWriter, r *http.Request, c *ca
 		return
 	}
 	ctx := r.Context()
-	q := `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and revoked_at is null`
+	q := `update rk_portal_links set revoked_at = $4 where org_id = $1 and page = $2 and record = $3 and kind <> 'open' and revoked_at is null`
 	args := []any{c.actor.Org, p.Name, record, s.Engine.Now().UTC()}
 	if id != "" {
 		q += ` and id = $5`
@@ -251,6 +327,9 @@ func (s *Server) revokePortalLinks(w http.ResponseWriter, r *http.Request, c *ca
 // portalHit is one resolved customer request.
 type portalHit struct {
 	id, org string
+	kind    string // the link's kind: "token", "open" or "receipt"
+	slug    string // an open link's slug ('' for the page's single link)
+	addr    string // the request's client key (s.clientKey)
 	page    *meta.Portal
 	model   *meta.Model
 	rec     store.Record
@@ -260,11 +339,16 @@ type portalHit struct {
 }
 
 // portalHeaders: nothing of a portal answer is cached, indexed or sent on as a referrer (the token is in the path).
-func portalHeaders(w http.ResponseWriter) {
+// index is true only for the shell of an indexable catalogue (contract 0109 §1).
+func portalHeaders(w http.ResponseWriter, index bool) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Robots-Tag", "noindex, nofollow")
+	if index {
+		h.Set("X-Robots-Tag", "index, follow")
+	} else {
+		h.Set("X-Robots-Tag", "noindex, nofollow")
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 }
@@ -272,7 +356,8 @@ func portalHeaders(w http.ResponseWriter) {
 // portalResolve applies the portal bucket, then finds the link and its record. It returns the HTTP status for a
 // miss: 429, 404 portal_link_unknown (every kind of miss looks the same), 410 portal_link_expired, or 500.
 func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
-	if _, err := s.portal.Wait(r.Context(), "p:"+s.clientKey(r), portalRate); err != nil {
+	addr := s.clientKey(r)
+	if _, err := s.portal.Wait(r.Context(), "p:"+addr, portalRate); err != nil {
 		var refused *ratelimit.Refused
 		if errors.As(err, &refused) {
 			return nil, http.StatusTooManyRequests, err
@@ -285,13 +370,16 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	org, page, token := r.PathValue("org"), r.PathValue("page"), r.PathValue("token")
 	reg := s.Engine.Reg()
 	p := reg.Portal(page)
+	if p != nil && org != "" && p.Open() && (token == "" || strings.HasPrefix(token, "@")) {
+		return s.portalResolveOpen(r, p, org, token)
+	}
 	if p == nil || org == "" || !portalTokenRe.MatchString(token) {
 		return nil, http.StatusNotFound, nil
 	}
 	sum := sha256.Sum256([]byte(token))
 	ctx := pg.WithOrg(r.Context(), org)
-	res, err := s.DB.Query(ctx, `select id, model, record, expires_at, revoked_at from rk_portal_links
-		where org_id = $1 and page = $2 and token_hash = $3`, org, page, sum[:])
+	res, err := s.DB.Query(ctx, `select id, kind, model, record, expires_at, revoked_at from rk_portal_links
+		where org_id = $1 and page = $2 and token_hash = $3 and kind <> 'open'`, org, page, sum[:])
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -299,20 +387,26 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 		return nil, http.StatusNotFound, nil
 	}
 	row := res.Maps()[0]
-	id, model, record := fmt.Sprint(row["id"]), fmt.Sprint(row["model"]), fmt.Sprint(row["record"])
-	if model != p.LinkModel() {
+	id, kind, model, record := fmt.Sprint(row["id"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["model"]), fmt.Sprint(row["record"])
+	receipt := kind == "receipt"
+	// a receipt names an order of a catalogue page's own model (contract 0109 §3); any other link names LinkModel
+	if (receipt && (p.Type != "catalogue" || model != p.Model)) || (!receipt && model != p.LinkModel()) {
 		return nil, http.StatusNotFound, nil
 	}
 	expires, _ := row["expires_at"].(time.Time)
 	if row["revoked_at"] != nil || !s.Engine.Now().Before(expires) {
 		// the token matched a real link, so its organisation is known: the page names the seller to ask
-		return &portalHit{id: id, org: org, page: p}, http.StatusGone, nil
+		return &portalHit{id: id, org: org, kind: kind, addr: addr, page: p}, http.StatusGone, nil
 	}
 	m := reg.Model(model)
 	actor := engine.Actor{Org: org, ID: "portal:" + id, System: true}
 	rec, err := s.Engine.Get(ctx, actor, model, record)
 	if err != nil {
 		return nil, http.StatusNotFound, nil
+	}
+	if receipt {
+		// a receipt shows a draft order, and outlives its outlet switched off and the shop's open link closed
+		return &portalHit{id: id, org: org, kind: kind, addr: addr, page: p, model: m, rec: rec, expires: expires, actor: actor}, http.StatusOK, nil
 	}
 	if m.IsSubmittable && docstatus(rec) == 0 {
 		return nil, http.StatusNotFound, nil
@@ -321,7 +415,7 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	if p.Type == "order_page" && m.Field("active") != nil && rec["active"] == false {
 		return nil, http.StatusNotFound, nil
 	}
-	return &portalHit{id: id, org: org, page: p, model: m, rec: rec, expires: expires, actor: actor}, http.StatusOK, nil
+	return &portalHit{id: id, org: org, kind: kind, addr: addr, page: p, model: m, rec: rec, expires: expires, actor: actor}, http.StatusOK, nil
 }
 
 // portalMiss writes a miss as JSON. A 410 names the seller (hit.org is the link's own organisation); a 404 names
@@ -353,8 +447,8 @@ const portalShellCSP = "default-src 'none'; script-src 'self'; style-src 'self';
 
 // GET /p/{org}/{page}/{token}: the page shell, with the link's status (200, 404, 410). The shell reads …/data.
 func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
-	_, status, err := s.portalResolve(r)
+	portalHeaders(w, false)
+	hit, status, err := s.portalResolve(r)
 	if status == http.StatusTooManyRequests || status == http.StatusInternalServerError {
 		s.portalMiss(w, status, err, nil)
 		return
@@ -364,6 +458,10 @@ func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, status, err, nil)
 		return
 	}
+	if m := s.portalShellMetaFor(r, hit, status); m != nil {
+		portalHeaders(w, true)
+		b = portalShellHTML(b, m)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", portalShellCSP)
 	w.WriteHeader(status)
@@ -372,10 +470,25 @@ func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
 
 // GET /p/{org}/{page}/{token}/data: the page as JSON (contract 0073 §5).
 func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
+		return
+	}
+	if hit.kind == "open" {
+		switch hit.page.Type {
+		case "intake":
+			s.portalIntakeData(w, r, hit)
+		case "catalogue":
+			s.portalCatalogueData(w, r, hit)
+		default:
+			s.portalMiss(w, http.StatusNotFound, nil, nil)
+		}
+		return
+	}
+	if hit.kind == "receipt" {
+		s.portalReceiptData(w, r, hit)
 		return
 	}
 	if hit.page.Type == "order_page" {
@@ -450,7 +563,11 @@ func (s *Server) portalViewed(ctx context.Context, r *http.Request, hit *portalH
 			return
 		}
 	}
-	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.view", hit.model.Name+"/"+fmt.Sprint(hit.rec["name"]), hit.page.Name+" ("+kind+")",
+	target := "portal/" + hit.page.Name // an unanchored open page has no record
+	if hit.model != nil {
+		target = hit.model.Name + "/" + fmt.Sprint(hit.rec["name"])
+	}
+	if err := store.Audit(ctx, s.DB, hit.org, hit.actor.ID, "portal.view", target, hit.page.Name+" ("+kind+")",
 		map[string]any{"page": hit.page.Name, "kind": kind}); err != nil {
 		s.logf("portal: audit view %s: %v", hit.id, err)
 	}
@@ -753,10 +870,14 @@ func portalStrip(reg *meta.Registry, m *meta.Model, rec map[string]any) map[stri
 
 // GET /p/{org}/{page}/{token}/print: the page's print format as HTML, every hidden field removed first.
 func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
-	portalHeaders(w)
+	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status != http.StatusOK {
 		s.portalMiss(w, status, err, hit)
+		return
+	}
+	if hit.kind != "token" { // an open page or a receipt has no print
+		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return
 	}
 	reg := s.Engine.Reg()

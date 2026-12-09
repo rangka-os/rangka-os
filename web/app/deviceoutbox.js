@@ -152,7 +152,33 @@
     return [prefix, outletCode, deviceCode, pad(d.getFullYear() % 100, 2) + pad(d.getMonth() + 1, 2), pad(n, width || 5)].join("-");
   }
 
-  RA.deviceOutboxPure = { nextBatch: nextBatch, settle: settle, failureKind: failureKind, backoffMs: backoffMs, pillState: pillState,
+  /**
+   * The heartbeat a paired browser sends about once a minute (contract 0058 §11): what waits in its queue, the last
+   * answered send, the last complete data pull, whether a cashier has a shift open here (meta "shifts", kept by the
+   * counter through markShift) and the last outcome of its printer. Pure, for the tests.
+   */
+  // a shift marked open longer ago than this no longer counts as open for the heartbeat (a till left on overnight)
+  var SHIFT_FRESH_MS = 16 * 3600 * 1000;
+
+  /** true when some cashier has a shift open on this device, marked within SHIFT_FRESH_MS of now. */
+  function shiftOpen(shifts, now) {
+    var t = now == null ? Date.now() : now;
+    return Object.keys(shifts || {}).some(function (k) {
+      var x = shifts[k];
+      return !!(x && x.name && x.at && t - Date.parse(x.at) < SHIFT_FRESH_MS);
+    });
+  }
+
+  function heartbeatBody(events, device, st, pulledAt, shifts, printers, ua, now) {
+    var mine = (events || []).filter(function (e) { return !device || e.device === device; });
+    var queued = mine.filter(function (e) { return e.state === "queued"; });
+    var oldest = queued.reduce(function (m, e) { return !m || e.occurred_at < m ? e.occurred_at : m; }, null);
+    return { version: "web " + (RA.version || ""), platform: String(ua || "").slice(0, 64),
+      queue: { pending: queued.length, rejected: mine.filter(function (e) { return e.state === "rejected"; }).length, oldest_pending_at: oldest },
+      last_push_at: (st && st.lastOk) || null, last_pull_at: pulledAt || null, shift_open: shiftOpen(shifts, now), printers: printers || [] };
+  }
+
+  RA.deviceOutboxPure = { heartbeatBody: heartbeatBody, shiftOpen: shiftOpen, nextBatch: nextBatch, settle: settle, failureKind: failureKind, backoffMs: backoffMs, pillState: pillState,
     eventLabel: eventLabel, deviceDocName: deviceDocName, wire: wire, KINDS: KINDS, MAX_BATCH: MAX_BATCH };
 
   /* ================================================================ storage */
@@ -339,6 +365,26 @@
     return flushing;
   }
 
+  var HEARTBEAT_PATH = "/api/v1/edge/heartbeat";
+  var HEARTBEAT_MS = 60000;
+
+  /** Sends one heartbeat; status only, so a failure is ignored (the next minute tries again). */
+  function heartbeat(opts) {
+    var f = opts.fetch || (global.fetch && global.fetch.bind(global));
+    // sent while the queue is stopped too (audit F8): the kernel answers a revoked device itself
+    if (!f) return Promise.resolve(false);
+    return Promise.all([allEvents(), getMeta("device"), getMeta("data_pulled_at"), getMeta("shifts")]).then(function (x) {
+      var dev = x[1];
+      if (!dev || !dev.device_id || dev.unpaired) return false;
+      var printers = RA.printer && RA.printer.health ? RA.printer.health() : [];
+      var ua = global.navigator && global.navigator.userAgent;
+      var body = heartbeatBody(x[0], dev.device_id, status, x[2], x[3], printers, ua);
+      return f((opts.baseUrl || "") + HEARTBEAT_PATH, { method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "Rangka-Edge-Sync": "v1" },
+        body: JSON.stringify(body) }).then(function (res) { return res.status === 200; });
+    }).then(null, function () { return false; });
+  }
+
   function askBackgroundSync() {
     var sw = global.navigator && global.navigator.serviceWorker;
     if (!sw || !sw.ready) return;
@@ -366,6 +412,18 @@
       });
     },
     flush: flush,
+    heartbeat: heartbeat,
+    /** Notes actor's open shift on this device (name) or that they have none (null), for the heartbeat. */
+    markShift: function (actor, name) {
+      if (actor == null) return Promise.resolve();
+      return getMeta("shifts").then(function (m) {
+        // per cashier (a shift belongs to one cashier, 0058 §6): the counter passes the unlocked cashier object
+        var k = typeof actor === "object" ? String(actor.user != null ? actor.user : actor.id) : String(actor);
+        var next = Object.assign({}, m || {});
+        if (name) next[k] = { name: String(name), at: new Date().toISOString() }; else delete next[k];
+        return setMeta("shifts", next);
+      });
+    },
     list: allEvents,
     snapshot: snapshot,
     status: function () { return Object.assign({ durable: durable }, status); },
@@ -400,8 +458,11 @@
       if (global.addEventListener) { global.addEventListener("online", onOnline); global.addEventListener("offline", onOffline); }
       if (global.navigator && global.navigator.onLine === false) setOnline(false);
       flush(opts).then(tick, tick);
+      // the heartbeat (0058 §11): at start and every minute, so head office sees a till that went quiet mid-shift
+      heartbeat(opts);
+      var beat = setInterval(function () { heartbeat(opts); }, opts.heartbeatMs || HEARTBEAT_MS);
       return function () {
-        clearTimeout(timer); timer = null; startOpts = null;
+        clearTimeout(timer); timer = null; startOpts = null; clearInterval(beat);
         if (global.removeEventListener) { global.removeEventListener("online", onOnline); global.removeEventListener("offline", onOffline); }
       };
     },

@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const w = {};
+const w = { atob: (s) => Buffer.from(s, "base64").toString("binary") };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "pwa.js"), "utf8"), { window: w, URL }, { filename: "pwa.js" });
 const P = w.RangkaApp.pwaHelpers;
 
@@ -54,4 +54,49 @@ test("pushAnswer: only the parent's answer to this ask, with a known state", () 
   assert.strictEqual(P.pushAnswer({ type: "other", id: "p1", state: "on" }, "p1", o, o), null);
   assert.strictEqual(P.pushAnswer(null, "p1", o, o), null);
   assert.strictEqual(P.pushAnswer(ok, "p1", o, ""), null, "no relay origin");
+});
+
+test("appName: short_name, else name, else Rangka", () => {
+  assert.strictEqual(P.appName({ name: "Zafdoz Usaha", short_name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName({ name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName({ name: "  ", short_name: "" }), "Rangka");
+  assert.strictEqual(P.appName({ short_name: 7, name: "Zafdoz" }), "Zafdoz");
+  assert.strictEqual(P.appName(null), "Rangka");
+  assert.strictEqual(P.appName("x"), "Rangka");
+});
+
+test("vapidKey: a base64url P-256 point to applicationServerKey bytes, else null", () => {
+  const raw = Buffer.alloc(65, 7); raw[0] = 4;
+  const k = P.vapidKey(raw.toString("base64url"));
+  assert.ok(k instanceof Uint8Array || (k && k.length === 65), "bytes");
+  assert.strictEqual(k.length, 65);
+  assert.strictEqual(k[0], 4);
+  assert.strictEqual(P.vapidKey(raw.subarray(0, 33).toString("base64url")), null, "a compressed or short key");
+  assert.strictEqual(P.vapidKey(""), null);
+  assert.strictEqual(P.vapidKey(null), null);
+  assert.strictEqual(P.vapidKey("!!!"), null);
+});
+
+test("subscriptionBody: what the kernel stores from PushSubscription.toJSON()", () => {
+  const json = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", expirationTime: null, keys: { p256dh: "BPk", auth: "c2Vj" } };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.subscriptionBody(json, "Chrome di Android"))),
+    { kind: "webpush", endpoint: json.endpoint, keys: { p256dh: "BPk", auth: "c2Vj" }, label: "Chrome di Android" });
+  assert.strictEqual(P.subscriptionBody({ endpoint: "https://x" }, ""), null, "no keys");
+  assert.strictEqual(P.subscriptionBody(null, ""), null);
+});
+
+test("checkBody: endpoint and keys.auth from PushSubscription.toJSON() for the check route", () => {
+  const json = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", expirationTime: null, keys: { p256dh: "BPk", auth: "c2Vj" } };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.checkBody(json))), { endpoint: json.endpoint, auth: "c2Vj" });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.checkBody({ endpoint: "https://x" }))), { endpoint: "https://x", auth: "" }, "no keys: no proof");
+  assert.strictEqual(P.checkBody({ keys: { auth: "c2Vj" } }), null, "no endpoint");
+  assert.strictEqual(P.checkBody(null), null);
+});
+
+test("deviceLabel: browser and system in plain words", () => {
+  assert.strictEqual(P.deviceLabel("Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"), "Chrome di Android");
+  assert.strictEqual(P.deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"), "Safari di iPhone");
+  assert.strictEqual(P.deviceLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0"), "Edge di Windows");
+  assert.strictEqual(P.deviceLabel("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"), "Firefox di Linux");
+  assert.strictEqual(P.deviceLabel(""), "Browser");
 });

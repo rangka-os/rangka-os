@@ -275,3 +275,43 @@ func TestConnectorTestFailedRetestKeepsState(t *testing.T) {
 		t.Fatalf("GET after failed re-test: %s", g.Body)
 	}
 }
+
+// A database read is a read, so the owner can test it; an MQTT publish is a write (contract 0094 §1.7, §2.2).
+func TestConnectorTestDBReadAndMQTTPublish(t *testing.T) {
+	const conn = `name: x_test
+label: {id: Gudang}
+summary: {id: Basis data gudang.}
+version: 0.1.0
+hosts: [db.gudang.invalid, mqtt.gudang.invalid]
+experimental:
+  source: {kind: owner_file}
+auth:
+  type: basic
+  fields:
+    - {name: access_token, secret: true}
+db:
+  driver: postgres
+  host: db.gudang.invalid
+  database: gudang
+  username: reader
+  password: '{auth.access_token}'
+mqtt:
+  broker: mqtt.gudang.invalid
+  username: rangka
+  password: '{auth.access_token}'
+actions:
+  - name: list_items
+    db: {query: 'SELECT id FROM items'}
+  - name: publish_note
+    mqtt: {publish: 'gudang/notes'}
+    payload: {note: hi}
+`
+	e, _ := companyEnvWith(t, true, conn, nil)
+	r := e.must(200, "POST", testPath, map[string]any{"action": "list_items"})
+	if r.JSON["ok"] != false || r.JSON["state"] != "untested" || strings.Contains(string(r.Body), companyTestSecret) {
+		t.Fatalf("db read test (no such server): %s", r.Body)
+	}
+	if r := e.do("POST", testPath, map[string]any{"action": "publish_note"}); r.Status != 422 || errCode(r) != "test_get_only" {
+		t.Fatalf("mqtt publish: %d %s", r.Status, r.Body)
+	}
+}

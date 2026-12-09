@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: peluang_menang
+label: {id: Peluang menang ke gudang data}
+on: deal.updated
+steps:
+  - emit: peluang_menang
+    if: "event.stage == 'won'"
+    values: {deal: event.name, nilai: event.value, pelanggan: event.customer}

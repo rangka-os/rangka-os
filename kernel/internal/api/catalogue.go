@@ -11,6 +11,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // The catalogue (contract 0036 §3): every module, app and connector this kernel can install without a download,
@@ -131,10 +132,18 @@ func catalogueUnits(reg *meta.Registry, apps bool) []any {
 		out = append(out, map[string]any{
 			"name": a.Name, "kind": kind, "title": title, "summary": summary, "category": categoryOr(category), "icon": icon,
 			"version": a.Version, "installed": installed, "installed_by": by, "requires": requires, "required_by": requiredBy,
-			"models": models, "in_plan": inPlanNow, "plan": plan, "source": "directory",
+			"models": models, "in_plan": inPlanNow, "plan": plan, "source": sourceOf(a),
 		})
 	}
 	return out
+}
+
+// sourceOf is where a unit was read from (contract 0004 §3): directory, or a package's bundled, index or local.
+func sourceOf(a *meta.App) string {
+	if a.Source == "" {
+		return meta.SourceDirectory
+	}
+	return a.Source
 }
 
 func categoryOr(c any) any {
@@ -145,18 +154,29 @@ func categoryOr(c any) any {
 }
 
 func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []any {
+	return s.catalogueConnectorList(ctx, reg, s.connectorHealth(ctx))
+}
+
+// catalogueConnectorList builds the connector entries from the registry and the 24 hour health rows.
+func (s *Server) catalogueConnectorList(ctx context.Context, reg *meta.Registry, healthRows []any) []any {
 	org := pg.OrgFrom(ctx)
 	installed := map[string]bool{}
 	for _, n := range InstalledConnectors(reg) {
 		installed[n] = true
 	}
 	health := map[string]map[string]any{}
-	for _, x := range s.connectorHealth(ctx) {
+	for _, x := range healthRows {
 		h := meta.AsMap(x)
 		health[meta.Str(h, "name")] = h
 	}
 	users := connectorUsers(reg)
 	ports := meta.AsMap(reg.SystemConfig("ports"))
+	chosen := map[string]string{} // the stored active environments (contract 0079 §2)
+	if s.DB != nil && org != "" {
+		if m, err := store.ConnectorEnvironmentsOf(ctx, s.DB, org); err == nil {
+			chosen = m
+		}
+	}
 	names := make([]string, 0, len(reg.Connectors))
 	for n := range reg.Connectors {
 		names = append(names, n)
@@ -193,6 +213,15 @@ func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []
 			auth = append(auth, field)
 			needsAuth = needsAuth || (required && !set[fn])
 		}
+		// a consent connector (contract 0090 §2) needs auth until it holds a token; consent says which app a
+		// "Sambungkan" would use now (null: none) and whether it is connected
+		var consent any
+		if s.Connectors != nil && !host {
+			if cs := s.Connectors.ConsentSummary(ctx, org, name); cs != nil {
+				consent = cs
+				needsAuth = needsAuth || cs["connected"] != true
+			}
+		}
 		provides := []string{}
 		pv := meta.AsMap(c["provides"])
 		if pv == nil {
@@ -209,13 +238,21 @@ func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []
 			}
 		}
 		sort.Strings(selected)
-		hostsAny := c["hosts"]
-		if hostsAny == nil {
-			hostsAny = exp["hosts"]
-		}
-		hosts := meta.StrList(hostsAny)
-		if hosts == nil {
+		// hosts as text: fixed hosts and account host patterns ({auth.subdomain}.zendesk.com, contract 0082 §7)
+		var hosts []string
+		if _, declared := meta.HostsDeclared(c); declared {
+			hosts = []string{}
+			for _, r := range meta.HostRules(c) {
+				if t := r.Text(); t != "" {
+					hosts = append(hosts, t)
+				}
+			}
+		} else {
 			hosts = requestHosts(c)
+		}
+		var hostRisk any
+		if meta.AnyDomainHosts(c) {
+			hostRisk = "any_domain" // the keys go to a domain the owner types (contract 0082 §4)
 		}
 		money := c["money"] == true || exp["money"] == true
 		usedBy := users[name]
@@ -242,13 +279,31 @@ func (s *Server) catalogueConnectors(ctx context.Context, reg *meta.Registry) []
 				state = "ready"
 			}
 		}
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"name": name, "label": c["label"], "summary": summary, "category": categoryOr(category), "icon": icon,
 			"vendor": c["vendor"], "docs": c["docs"], "version": c["version"], "company": strings.HasPrefix(name, "x_"),
 			"money": money, "hosts": hosts, "provides": provides, "ports_selected": selected, "used_by": usedBy,
 			"auth": auth, "installed": installed[name], "state": state, "errors_24h": errs, "last_event_at": last,
-			"provided_by": providedBy,
-		})
+			"provided_by": providedBy, "host_risk": hostRisk, "consent": consent,
+		}
+		if risk := meta.ConnectorRisk(c); risk != nil { // an unofficial API the vendor may ban (contract 0079 §1)
+			entry["risk"] = risk
+		}
+		cert := meta.ConnectorCertification(c)
+		entry["tier"] = cert.Tier
+		if cert.VerifiedAt != "" {
+			entry["verified_at"] = cert.VerifiedAt
+		}
+		// environments (contract 0079 §2): the list, and the one this org's calls go to
+		entry["environments"], entry["environment"] = nil, nil
+		if envs := meta.ConnectorEnvironments(c); len(envs) > 0 {
+			active := meta.DefaultEnvironment(envs)
+			if e := meta.FindEnvironment(envs, chosen[name]); e != nil {
+				active = e.Name
+			}
+			entry["environments"], entry["environment"] = meta.CatalogueEnvironments(c), active
+		}
+		out = append(out, entry)
 	}
 	return out
 }

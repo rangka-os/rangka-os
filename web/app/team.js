@@ -9,12 +9,18 @@
  * an active check field); existing employees from GET /api/v1/r/user with access == 'none' (only when the user model
  * has access and account_id).
  *
+ * Each row shows "2 langkah" when the member uses two-factor and "Terkunci" while their sign-in is locked; the owner
+ * can "Buka kunci" (DELETE /api/v1/members/{id}/lock, contract 0099 §3) and "Reset 2 langkah" (DELETE
+ * /api/v1/members/{id}/two-factor, contract 0100 §7), never on their own row.
+ *
  * RangkaApp.SignInLinkPage #/masuk/tautan?t=<token>: shown by the shell's Root before it asks who is signed in. The
- * new member sets a password (POST /auth/link) and lands signed in.
+ * new member sets a password (POST /auth/link, at least the kernel's password_min_length) and lands signed in, or,
+ * when their role must use two-factor, enrols first (security.js).
  *
  * The link shown, copied and sent is shareLink(): the kernel's token on the address the owner has open.
  *
- * Pure helpers (test/team.test.js): accessLabel, accessTone, canEdit, inviteBody, teamRoles, waShare, linkToken, shareLink.
+ * Pure helpers (test/team.test.js): accessLabel, accessTone, canEdit, inviteBody, teamRoles, waShare, linkToken, shareLink,
+ * securityActions.
  */
 (function (global) {
   "use strict";
@@ -31,6 +37,16 @@
   function accessLabel(access) { return (ACCESS[access] || [null, access || ""])[1]; }
   /** The lozenge tone for the same. */
   function accessTone(access) { return (ACCESS[access] || ["default"])[0]; }
+
+  /** The owner's security actions on a member row (contracts 0099 §3, 0100 §7): "unlock" when the sign-in is locked,
+   *  "reset" when two-factor is on; never on the owner's own row (they use a recovery code or the operator). */
+  function securityActions(m, meId) {
+    if (!m || (meId !== undefined && meId !== null && String(m.user_id) === String(meId))) return [];
+    var out = [];
+    if (m.locked) out.push("unlock");
+    if (m.two_factor) out.push("reset");
+    return out;
+  }
 
   /** Writes are possible only when the kernel manages the team (auth.team: kernel). */
   function canEdit(team) { return !!team && team.managed_by === "kernel"; }
@@ -88,6 +104,7 @@
   RA.teamRoles = teamRoles;
   RA.waShare = waShare;
   RA.linkToken = linkToken;
+  RA.securityActions = securityActions;
 
   /* ================================================================ UI */
 
@@ -95,7 +112,8 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useContext = React.useContext, useRef = React.useRef;
 
-  var MIN_PASSWORD = 8;
+  /** The shortest password the kernel takes (auth.password_min_length, contract 0099 §1) until /auth/providers says. */
+  var MIN_PASSWORD = 12;
 
   function fieldsOf(meta, model) { return (((meta && meta.models) || {})[model] || {}).fields || []; }
   function hasField(meta, model, name, type) {
@@ -257,6 +275,7 @@
     var ns = useState(0), nonce = ns[0], setNonce = ns[1];
     var ds = useState(null), dialog = ds[0], setDialog = ds[1]; // {kind: invite|edit|remove|link, ...}
     var rb = useState(false), removing = rb[0], setRemoving = rb[1];
+    var sb = useState(false), securing = sb[0], setSecuring = sb[1];
     var pickers = usePickers(ctx);
     useEffect(function () {
       var live = true;
@@ -280,6 +299,21 @@
       }, function (e) { setRemoving(false); setDialog(null); ctx.toast("bad", "Tidak bisa menghapus", errText(e)); });
     }
 
+    function secure(kind, m) {
+      if (securing) return;
+      setSecuring(true);
+      var call = kind === "unlock" ? ctx.api.unlockMember(m.user_id) : ctx.api.resetMemberTwoFactor(m.user_id);
+      call.then(function (b) {
+        setSecuring(false); reload();
+        // the one-time enrolment code the person needs to enrol again (contract 0100 §3): shown once, handed over by the owner
+        if (kind === "reset" && b && b.enrol_code) { setDialog({ kind: "enrolCode", member: m, code: b.enrol_code }); return; }
+        setDialog(null);
+        ctx.toast("ok", kind === "unlock" ? "Akses masuk " + (m.full_name || m.email) + " dibuka" : "Verifikasi dua langkah " + (m.full_name || m.email) + " direset",
+          kind === "unlock" ? "Dia bisa mencoba masuk lagi sekarang." : "Dia diberi tahu dan perlu mengaktifkannya lagi kalau perannya wajib.");
+      }, function (e) { setSecuring(false); setDialog(null); ctx.toast("bad", "Tidak bisa menyimpan", errText(e)); });
+    }
+    var meId = ctx.me && ctx.me.id;
+
     var body;
     if (s.error) body = h(R.Alert, { tone: "bad", title: "Tim tidak bisa dimuat" }, errText(s.error));
     else if (s.loading) body = h(R.Skeleton, { lines: 4 });
@@ -291,10 +325,14 @@
           h("td", null, h("div", { className: "ap-team-who" }, h("b", null, m.full_name || m.email), m.full_name ? h("span", { className: "ap-muted" }, m.email) : null)),
           h("td", null, roleLabel(meta, m.role)),
           h("td", null, owner ? "Semua outlet" : outletText(m.outlets, pickers.outlets)),
-          h("td", null, h(R.Lozenge, { tone: accessTone(m.access) }, accessLabel(m.access))),
-          edit ? h("td", { className: "ap-team-acts" }, owner ? null : [
+          h("td", null, h("div", { className: "ap-team-badges" }, h(R.Lozenge, { tone: accessTone(m.access) }, accessLabel(m.access)),
+            m.two_factor ? h(R.Lozenge, { tone: "ok" }, "2 langkah") : null,
+            m.locked ? h(R.Lozenge, { tone: "bad" }, "Terkunci") : null)),
+          edit ? h("td", { className: "ap-team-acts" }, securityActions(m, meId).map(function (k) {
+            return h(R.Button, { key: k, size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: k, member: m }); } }, k === "unlock" ? "Buka kunci" : "Reset 2 langkah");
+          }).concat(owner ? [] : [
             h(R.Button, { key: "e", size: "sm", onClick: function () { setDialog({ kind: "edit", member: m }); } }, "Ubah"),
-            h(R.Button, { key: "r", size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: "remove", member: m }); } }, "Hapus")]) : null);
+            h(R.Button, { key: "r", size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: "remove", member: m }); } }, "Hapus")])) : null);
       })))));
 
     var dlg = null;
@@ -312,6 +350,20 @@
       dlg = h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (m.full_name || m.email) + " dari tim?", confirmLabel: removing ? "Menghapus…" : "Ya, hapus", cancelLabel: "Kembali",
         onClose: function () { if (!removing) setDialog(null); }, onConfirm: function () { remove(m); } },
         "Dia tidak bisa masuk lagi ke usaha ini dan sesinya diakhiri. Data karyawannya tetap ada.");
+    } else if (dialog && (dialog.kind === "unlock" || dialog.kind === "reset")) {
+      var sm = dialog.member, unlock = dialog.kind === "unlock", who = sm.full_name || sm.email;
+      dlg = h(R.Dialog, { variant: unlock ? "confirm" : "danger", icon: unlock ? "lock" : "warning",
+        title: unlock ? "Buka kunci masuk " + who + "?" : "Reset verifikasi dua langkah " + who + "?",
+        confirmLabel: securing ? "Menyimpan…" : unlock ? "Buka kunci" : "Ya, reset", cancelLabel: "Kembali",
+        onClose: function () { if (!securing) setDialog(null); }, onConfirm: function () { secure(dialog.kind, sm); } },
+        unlock ? "Akunnya dikunci sementara karena banyak percobaan masuk yang gagal. Buka hanya kalau kamu yakin itu dia sendiri."
+          : "Kode dari HP-nya tidak berlaku lagi dan semua sesinya diakhiri. Lakukan hanya kalau dia memintanya, misalnya HP-nya hilang.");
+    } else if (dialog && dialog.kind === "enrolCode") {
+      var em = dialog.member;
+      dlg = h(R.Dialog, { title: "Kode aktivasi untuk " + (em.full_name || em.email), onClose: function () { setDialog(null); },
+        footer: [h(R.Button, { key: "ok", variant: "primary", onClick: function () { setDialog(null); } }, "Selesai")] },
+        h("p", null, "Berikan kode ini langsung kepadanya, misalnya bertatap muka atau lewat telepon. Dia memerlukannya untuk mengaktifkan verifikasi dua langkah lagi. Berlaku 72 jam, sekali pakai, dan tidak ditampilkan lagi."),
+        h("p", { className: "ap-enrol-secret" }, h("code", { "data-enrol-code": dialog.code }, dialog.code)));
     } else if (dialog && dialog.kind === "link") {
       dlg = h(LinkDialog, { ctx: ctx, name: dialog.name, link: dialog.link, onClose: function () { setDialog(null); } });
     }
@@ -328,15 +380,26 @@
   /** #/masuk/tautan?t=<token>: set a password from a sign-in link. p.token, p.api, p.onDone (signed in), p.onSignIn. */
   RA.SignInLinkPage = function SignInLinkPage(p) {
     var ps = useState(""), pw = ps[0], setPw = ps[1];
+    var ms = useState(MIN_PASSWORD), min = ms[0], setMin = ms[1];
+    var ss = useState(null), step = ss[0], setStep = ss[1];
+    useEffect(function () {
+      var live = true;
+      if (p.api.providers) p.api.providers().then(function (pr) { if (live && pr && pr.minLength) setMin(pr.minLength); });
+      return function () { live = false; };
+    }, []);
     var es = useState(null), err = es[0], setErr = es[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
     var dead = !p.token;
     function go(e) {
       if (e) e.preventDefault();
       if (busy) return;
-      if (pw.length < MIN_PASSWORD) { setErr("Kata sandi minimal " + MIN_PASSWORD + " karakter."); return; }
+      if (Array.from(pw).length < min) { setErr("Kata sandi minimal " + min + " karakter."); return; }
       setBusy(true); setErr(null);
-      p.api.signinWithLink(p.token, pw).then(function () { setBusy(false); p.onDone(); }, function (x) {
+      p.api.signinWithLink(p.token, pw).then(function (b) {
+        setBusy(false);
+        // a role that must use two-factor enrols before the session opens (contract 0100 §2)
+        if (RA.signInStep && RA.signInStep(b) === "two_factor_enrol" && RA.TwoFactorEnrol) setStep("enrol"); else p.onDone();
+      }, function (x) {
         setBusy(false);
         setErr(x.status === 0 ? "Tidak bisa terhubung ke server. Coba lagi." : errText(x));
       });
@@ -346,8 +409,13 @@
       : h("form", { className: "ap-signin-form", onSubmit: go, noValidate: true },
         err ? h(R.Alert, { tone: "bad", title: err }) : null,
         h(R.Field, { id: "ap-link-password", label: "Kata sandi baru", type: "password", value: pw, autoComplete: "new-password", autoFocus: true, required: true,
-          hint: "Minimal " + MIN_PASSWORD + " karakter.", onChange: function (e) { setPw(e.target.value); } }),
+          hint: "Minimal " + min + " karakter.", onChange: function (e) { setPw(e.target.value); } }),
         h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, "Simpan dan masuk"));
+    if (step === "enrol") {
+      return h("div", { className: "ap-signin" }, h(R.AuthLayout, { title: "Aktifkan verifikasi dua langkah",
+        subtitle: "Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja.", footer: [h("span", { key: "id" }, "Rangka ID")] },
+        h(RA.TwoFactorEnrol, { api: p.api, idPrefix: "ap-link-enrol", onDone: function () { p.onDone(); }, onCancel: p.onSignIn })));
+    }
     return h("div", { className: "ap-signin" }, h(R.AuthLayout, { title: "Buat kata sandi", subtitle: "Kamu diundang bergabung. Buat kata sandi untuk masuk ke akunmu.",
       footer: [h("span", { key: "id" }, "Rangka ID")] },
       content,

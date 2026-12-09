@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Every account host code of contract 0082 §3 once (token_url codes are in token_bad).
+name: hosts_bad
+label: {id: Host rusak}
+summary: {id: Penghubung uji dengan host yang salah.}
+version: 0.1.0
+hosts:
+  - '*.zendesk.com'
+  - '{input.sub}.example.com'
+  - '{auth.sub}'
+  - '{auth.sub}.co.id'
+  - '{auth.api_key}.example.com'
+  - '{auth.nope}.example.com'
+  - '{auth.optional}.example.com'
+  - '{auth.sub}.example.com'
+  - {pattern: '{auth.site}', any_domain: true}
+  - {pattern: '{auth.site}.example.com', any_domain: true}
+  - '{auth.sub}.pages.github.io'
+  - {pattern: '{auth.sub}.1.2', labels: 2}
+auth:
+  type: token
+  fields:
+    - {name: sub, label: {id: Subdomain}}
+    - {name: site, label: {id: Site}}
+    - {name: optional, label: {id: Optional}, required: false}
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - name: declared
+    label: {id: Host terdaftar}
+    request:
+      method: GET
+      url: https://{auth.sub}.example.com/v1/me
+      headers: {Authorization: 'Bearer {auth.api_key}'}

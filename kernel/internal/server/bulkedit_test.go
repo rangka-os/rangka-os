@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -434,4 +435,28 @@ func TestBulkEditSlicesAndMembership(t *testing.T) {
 		get(r.JSON, "error", "message") != "Masih ada 3 ubah massal yang berjalan di organisasi ini." {
 		t.Fatalf("fourth in the organisation: %d %s", r.Status, r.Body)
 	}
+}
+
+// Contract 0114 §5.2 over contract 0119's routes: a sales rep limited to the office network starts, reads and cancels
+// bulk edits from the office only.
+func TestIPAllowlistCoversBulkEdit(t *testing.T) {
+	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+	_, owner, _, rep, _ := bulkEnv(t)
+	office := http.Header{"X-Forwarded-For": {"10.20.30.40"}}
+	home := http.Header{"X-Forwarded-For": {"203.0.113.7"}}
+	owner.must(200, "PUT", "/api/v1/ip-allowlist", map[string]any{"roles": map[string]any{"sales_rep": []any{"10.20.0.0/16"}}})
+	rep.hdr = office
+	id := rep.must(202, "POST", "/api/v1/bulk-edits", map[string]any{"model": "deal", "field": "source", "value": "Kantor", "names": []any{"DEAL-00011"}}).JSON["id"].(string)
+	rep.hdr = home
+	for _, rt := range [][2]string{{"POST", "/api/v1/bulk-edits"}, {"GET", "/api/v1/bulk-edits"}, {"GET", "/api/v1/bulk-edits/" + id}, {"POST", "/api/v1/bulk-edits/" + id + "/cancel"}} {
+		var body any
+		if rt[0] == "POST" {
+			body = map[string]any{"model": "deal", "field": "source", "value": "Rumah", "names": []any{"DEAL-00011"}}
+		}
+		if r := rep.do(rt[0], rt[1], body); r.Status != 403 || get(r.JSON, "error", "code") != "ip_not_allowed" {
+			t.Fatalf("%s %s at home: %d %s", rt[0], rt[1], r.Status, r.Body)
+		}
+	}
+	rep.hdr = office
+	rep.must(200, "GET", "/api/v1/bulk-edits/"+id, nil)
 }

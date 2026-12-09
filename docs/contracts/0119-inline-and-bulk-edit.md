@@ -50,11 +50,11 @@ leaves out hidden fields); the kernel checks it again when a bulk edit starts (�
 
 - An inline change is `PATCH /api/v1/r/{model}/{name}` with one key, `{<field>: <value>}`. Nothing new in the kernel:
   every rule above applies because it is the form's own save.
-- The list toolbar gets **Ubah langsung** (a toggle with `aria-pressed`, kept with the list's other preferences),
-  shown when the model has at least one list-editable column among the shown columns and the caller may write. While
-  it is on, in Daftar and Laporan:
-  - a cell of a list-editable column on a draft row shows its value as a button (label "Ubah <kolom> <nomor>"); a
-    click, or Enter or Space on it, opens the field's editor in place (the form's `FieldEditor`, its label kept for
+- The list header gets **Ubah langsung** (a toggle with `aria-pressed` beside the search box, kept with the list's other
+  preferences; in the header so the view toolbar keeps one row on a laptop), shown in Daftar and Laporan when the
+  model has at least one list-editable column among the shown columns and the caller may write. While it is on:
+  - a cell of a list-editable column on a draft row shows its value as a button with a dashed outline (label "Ubah
+    <kolom> <nomor>"); a click, or Enter or Space on it, opens the field's editor in place (the form's `FieldEditor`, its label kept for
     screen readers) with **Simpan** and **Batal**. Enter in a one-line input saves, Escape cancels and returns focus
     to the cell button;
   - only one cell is open at a time; while it saves the cell shows "Menyimpan…" and its buttons are disabled;
@@ -134,8 +134,9 @@ shows in the job list).
 - `errors` has one entry per refused record, in order: the HTTP status and the error code the same
   `PATCH /r/{model}/{name}` would have answered (`validation` for a 422 with `issues`, which are the save's `errors`;
   `not_found`, `permission_denied`, `read_only`, `state_locked`, `write_conflict`, `not_draft`, `not_member`, …) and a
-  message in Bahasa Indonesia (the first issue's message for a 422). A record the caller may not read answers
-  `not_found` or `permission_denied` exactly as the PATCH would, so nothing more leaks.
+  message in Bahasa Indonesia (the first issue's message for a 422; "Data <name> tidak ditemukan" for `not_found`). A
+  record the caller may not read answers `not_found` or `permission_denied` exactly as the PATCH would, so nothing more
+  leaks.
 - `GET /api/v1/bulk-edits?model=&limit=20` lists the caller's own newest bulk edits (at most 50, `errors` left out);
   `GET /api/v1/bulk-edits/{id}` answers the caller's own only, else 404. Nobody else, the owner included, reads
   another person's bulk edit: its `value` and its errors are what that person could see.
@@ -260,11 +261,12 @@ None. The MCP surface writes records only through transitions (0107 §6); a bulk
   `max` (0111) only where the per-record check refuses, a rule refusal, `read_only_if`, a workflow state lock (0107 §4)
   and a submitted record (`not_draft`); the value precheck (type, pattern, bounds, required); `field_not_editable` for
   computed, read-only, `read_only_for`, hidden, workflow and table fields; row scope (a record of someone else answers
-  as the PATCH would); `where` selection with the 1,000 cap; session only; one per person; cancel; someone else's bulk
-  edit is 404; the finished notice; the starter demoted and removed mid-way; an inline PATCH refused by `read_only_if`.
+  as the PATCH would); `where` selection with the 1,000 cap; session only; one per person and three per organisation;
+  cancel; a job that gives up; someone else's bulk edit is 404; the finished and cancelled notices; the starter demoted
+  and removed mid-way; an inline PATCH refused by `read_only_if`; the IP allowlist (0114) on every route.
 - Engine unit (`internal/engine/bulkedit_test.go`): list-editable types and fields.
 - Backup (`internal/backup/bulkedit_test.go`): org archives carry `rk_bulk_edits`.
 - Web (`web/app/test/bulkedit.test.js`): list-editable fields from meta, the editable-cell rule, the error text of a
   refused save, the result summary, the request body of a selection and of "all matching"; Playwright
-  (`web/app/test_app.py`): an inline price change in Daftar, a refused inline change showing the message, and a bulk
-  edit of selected rows to its result.
+  (`web/app/test_app.py`): an inline price change in Daftar, a refused inline change showing the message, a bulk edit
+  of selected rows to its result, and the result page at phone and laptop width.

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: r_dyn
+label: {id: Catatan}
+fields:
+  - {name: jenis, type: int, label: {id: Jenis}}
+  - {name: tentang, type: dynamic_link, label: {id: Tentang}, model_field: jenis}
+  - {name: rujukan, type: dynamic_link, label: {id: Rujukan}, model_field: tidak_ada}
+  - {name: salah, type: link, to: r_ok, label: {id: Salah}, model_field: jenis}

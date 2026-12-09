@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a note about any record: a dynamic link that names its model in another field
+name: catatan
+label: {id: Catatan}
+title_field: judul
+fields:
+  - {name: judul, type: data, label: {id: Judul}, required: true}
+  - {name: jenis, type: select, label: {id: Jenis}, options: [{value: pemasok, label: {id: Pemasok}}, {value: kategori, label: {id: Kategori}}]}
+  - {name: tentang, type: dynamic_link, label: {id: Tentang}, model_field: jenis}
+  - {name: model_lain, type: data, label: {id: Model lain}}
+  - {name: rujukan, type: dynamic_link, label: {id: Rujukan}, model_field: model_lain}
+  - {name: bebas, type: dynamic_link, label: {id: Bebas}}

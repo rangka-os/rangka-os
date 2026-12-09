@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Records that can be renamed and merged (contract 0124).
+name: toko
+version: 1.0.0
+title: {id: Toko}
+rangka: '>=0.5'
+summary: {id: App uji ganti nama dan gabung record.}
+modules: {gudang: ^1.0}

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a master that can be renamed and merged; only the admin may
+name: pemasok
+label: {id: Pemasok}
+allow_rename: true
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+permissions:
+  - {role: admin_gudang, read: true, create: true, write: true, delete: true, rename: true}

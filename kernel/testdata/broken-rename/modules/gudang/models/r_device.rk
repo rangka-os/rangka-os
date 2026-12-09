@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: r_device
+label: {id: Penjualan kasir}
+naming: JUAL-{device.code}-{#####}
+naming_on: device
+allow_rename: true
+fields:
+  - {name: total, type: int, label: {id: Total}}

@@ -499,6 +499,36 @@ def check_tree_single(rep, p, mname, m, fields, visible):
             rep.add("error", p, f"fields/{i}/allow_group", "tree_allow_group", "allow_group needs a link field to a tree model with a leaf_field (contract 0112 §3)")
 
 
+RENAME_CONFLICTS = ("is_child", "single", "append_only", "naming_on")
+RENAME_WHY = {
+    "is_child": "its rows belong to their document",
+    "single": "its one record is named after the model",
+    "append_only": "a ledger row is never rewritten",
+    "naming_on": "a paired device keeps the names it made offline",
+}
+
+
+def check_rename(rep, p, m, fields):
+    """Contract 0124 §1: a model's allow_rename and its fields' model_field (validate_rename.go validateRename)."""
+    if m.get("allow_rename") is True:
+        for k in RENAME_CONFLICTS:
+            v = m.get(k)
+            if k not in m or v is None or v is False or v == "" or (k == "naming_on" and v != "device"):
+                continue
+            rep.add("error", p, "allow_rename", "rename_not_allowed", f"allow_rename cannot be set on a model with {k}: {RENAME_WHY[k]}")
+    for i, f in enumerate(m.get("fields", [])):
+        if not isinstance(f, dict) or "model_field" not in f:
+            continue
+        where = f"fields/{i}/model_field"
+        if f.get("type") != "dynamic_link":
+            rep.add("error", p, where, "dynamic_model_field", "model_field is for dynamic_link fields: it names the field that holds the linked model")
+            continue
+        n = pystr(f["model_field"])
+        t = fields.get(n)
+        if t is None or t.get("type") not in ("select", "data"):
+            rep.add("error", p, where, "dynamic_model_field", f'"{n}" must be a select or data field of this model that holds the name of the linked model')
+
+
 def check_settings_refs(rep, p, where, expr, fields, visible):
     """Contract 0112 §6: settings.<model>.<field> names a visible single model and one of its fields that holds a value,
     not a heading or a password (validate_tree.go settingsRefs). A field named settings wins, as at run time."""
@@ -1232,6 +1262,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                     rep.add("warn", p, f"permissions/{i}/role", "unknown_role", f'role "{pr.get("role")}" has no file in roles/ (it must exist at install)')
             check_workflow(rep, p, m, fields, visible)
             check_tree_single(rep, p, mname, m, fields, visible)
+            check_rename(rep, p, m, fields)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):
@@ -4020,7 +4051,7 @@ def check_member_grant(rep, p, i, g):
     cond = g.get("if") if isinstance(g.get("if"), str) else ""
     if not member_scoped(cond):
         rep.add("error", p, f"permissions/{i}/if", "member_grant_unscoped", "a member grant needs an if: where every || branch requires <field> == user.name (the person's own records, contract 0074)")
-    for a in ("cancel", "amend", "export", "import", "customize"):
+    for a in ("cancel", "amend", "export", "import", "customize", "rename"):
         if g.get(a) is True:
             rep.add("error", p, f"permissions/{i}/{a}", "member_grant_action", f"a member grant cannot give {a}; only read, create, write, delete, submit and print (contract 0074)")
 

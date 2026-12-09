@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# allow_rename: false and naming_on absent raise nothing; the member grant may not rename
+name: r_ok
+label: {id: Pemasok}
+allow_rename: false
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: pemilik, type: data, label: {id: Pemilik}}
+permissions:
+  - {role: member, if: "pemilik == user.name", read: true, rename: true}

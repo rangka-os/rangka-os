@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: r_ledger
+label: {id: Buku}
+append_only: true
+allow_rename: true
+fields:
+  - {name: qty, type: int, label: {id: Jumlah}}

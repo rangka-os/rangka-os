@@ -516,6 +516,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	}
 	validateWorkflow(v.rep.add, p, m, fields, visible)
 	validateTreeSingle(v.rep.add, p, m, fields, visible)
+	validateRename(v.rep.add, p, m, fields)
 	approvalNames := map[string]bool{}
 	for i, av := range asList(m.Raw["approvals"]) {
 		am := asMap(av)
@@ -1135,7 +1136,7 @@ func (v *validator) memberGrant(p string, i int, g map[string]any) {
 	if !MemberScoped(cond) {
 		v.rep.add("error", p, fmt.Sprintf("permissions/%d/if", i), "member_grant_unscoped", "a member grant needs an if: where every || branch requires <field> == user.name (the person's own records, contract 0074)")
 	}
-	for _, a := range []string{"cancel", "amend", "export", "import", "customize"} {
+	for _, a := range []string{"cancel", "amend", "export", "import", "customize", "rename"} {
 		if g[a] == true {
 			v.rep.add("error", p, fmt.Sprintf("permissions/%d/%s", i, a), "member_grant_action", fmt.Sprintf(`a member grant cannot give %s; only read, create, write, delete, submit and print (contract 0074)`, a))
 		}

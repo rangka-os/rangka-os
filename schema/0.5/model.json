@@ -36,6 +36,11 @@
       "default": true,
       "description": "Keep a field-level history of every write (who, when, before and after; contract 0101). false for high-volume models whose rows are history already. Not on a child model: its rows are part of the document's history. append_only models are never tracked."
     },
+    "allow_rename": {
+      "type": "boolean",
+      "default": false,
+      "description": "Records of this model may be renamed (POST /r/<model>/<name>/rename) and merged into another record of the model, every link, comment, assignment and attachment following (contract 0124). Needs the rename permission. Not on a child, single, append_only or naming_on: device model."
+    },
     "trash": {
       "type": "boolean",
       "default": true,
@@ -813,6 +818,10 @@
         "chip": {
           "type": "boolean"
         },
+        "model_field": {
+          "$ref": "#/$defs/name",
+          "description": "dynamic_link only: the select or data field of this model holding the name of the model the link points at, so a rename or merge can follow it (contract 0124)"
+        },
         "relative_to": {
           "$ref": "#/$defs/name"
         },
@@ -1072,6 +1081,10 @@
         },
         "customize": {
           "type": "boolean"
+        },
+        "rename": {
+          "type": "boolean",
+          "description": "Rename and merge records of a model with allow_rename (contract 0124); a merge also needs delete"
         }
       },
       "additionalProperties": false

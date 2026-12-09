@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kategori
+label: {id: Kategori}
+title_field: nama
+allow_rename: true
+naming: KAT-{###}
+tree: {parent: induk, leaf_field: is_group}
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true}
+  - {name: induk, type: link, to: kategori, label: {id: Induk}}
+  - {name: is_group, type: check, label: {id: Kelompok}}

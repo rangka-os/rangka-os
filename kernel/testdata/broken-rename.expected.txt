@@ -1,0 +1,10 @@
+../modules/gudang/models/r_child.rk:5:15  error  rename_not_allowed  allow_rename  allow_rename cannot be set on a model with is_child: its rows belong to their document
+../modules/gudang/models/r_device.rk:6:15  error  rename_not_allowed  allow_rename  allow_rename cannot be set on a model with naming_on: a paired device keeps the names it made offline
+../modules/gudang/models/r_dyn.rk:6:76  error  dynamic_model_field  fields/1/model_field  "jenis" must be a select or data field of this model that holds the name of the linked model
+../modules/gudang/models/r_dyn.rk:7:76  error  dynamic_model_field  fields/2/model_field  "tidak_ada" must be a select or data field of this model that holds the name of the linked model
+../modules/gudang/models/r_dyn.rk:8:74  error  dynamic_model_field  fields/3/model_field  model_field is for dynamic_link fields: it names the field that holds the linked model
+../modules/gudang/models/r_ledger.rk:5:15  error  rename_not_allowed  allow_rename  allow_rename cannot be set on a model with append_only: a ledger row is never rewritten
+../modules/gudang/models/r_ok.rk:10:68  error  member_grant_action  permissions/0/rename  a member grant cannot give rename; only read, create, write, delete, submit and print (contract 0074)
+../modules/gudang/models/r_single.rk:5:15  error  rename_not_allowed  allow_rename  allow_rename cannot be set on a model with single: its one record is named after the model
+
+8 error(s), 0 warning(s)

@@ -12,7 +12,7 @@ import (
 )
 
 // Actions are the permission actions of a model's permissions: list (schema 0.4 $defs.permission).
-var Actions = []string{"read", "create", "write", "delete", "submit", "cancel", "amend", "export", "import", "print", "customize"}
+var Actions = []string{"read", "create", "write", "delete", "submit", "cancel", "amend", "export", "import", "print", "customize", "rename"}
 
 var knownAction = func() map[string]bool {
 	out := map[string]bool{}
@@ -34,7 +34,7 @@ var actionWords = map[string]string{
 	"read": "melihat", "query": "melihat", "create": "membuat", "write": "mengubah", "update": "mengubah",
 	"submit": "mengajukan", "cancel": "membatalkan", "amend": "merevisi", "delete": "menghapus", "print": "mencetak",
 	"export": "mengekspor", "import": "mengimpor", "approve": "menyetujui", "reject": "menolak",
-	"customize": "menyesuaikan", "run": "menjalankan", "switch": "masuk ke",
+	"customize": "menyesuaikan", "rename": "mengganti nama", "run": "menjalankan", "switch": "masuk ke",
 }
 
 // nouns name the non-model targets of a 403 (organisations, flows, jobs).
@@ -345,14 +345,17 @@ func (e *Engine) Unconditional(a Actor, model, action string) bool {
 // Allowed gives the model-level answer for every action (conditional grants count as allowed), for /meta.
 func (e *Engine) Allowed(a Actor, model string) map[string]bool {
 	out := make(map[string]bool, len(Actions))
-	ledger := false
+	ledger, renames := false, false
 	if m := e.Reg().Model(model); m != nil {
-		ledger = m.AppendOnly
+		ledger, renames = m.AppendOnly, m.AllowRename()
 	}
 	for _, act := range Actions {
 		out[act] = e.authorize(context.Background(), e.DB, nil, a, model, act, nil) == nil
 		if ledger && (act == "create" || act == "write" || act == "delete" || act == "import") {
 			out[act] = false // contract 0026: nobody writes a ledger by hand, so the screens offer no button
+		}
+		if act == "rename" && !renames {
+			out[act] = false // contract 0124 §1: only a model with allow_rename renames
 		}
 	}
 	return out

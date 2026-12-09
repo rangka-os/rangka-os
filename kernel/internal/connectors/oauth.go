@@ -82,6 +82,17 @@ func (rt *Runtime) tokenAccount(ctx context.Context, org, connector string, c ma
 		}
 		fmt.Fprintf(h, "%d:%s=%v:%d:%s;", len(n), n, ok, len(v), v)
 	}
+	// a consent connection's app (contract 0090 §5): a site or host app's client id is no auth field, so its
+	// fingerprint joins here and a changed app drops the token as a changed client field does
+	if consentOf(c) != nil {
+		conn, err := rt.connection(ctx, org, connector)
+		if err != nil {
+			return "", err
+		}
+		if conn != nil {
+			fmt.Fprintf(h, "consent:%s;", conn.ClientHash)
+		}
+	}
 	// and the settings the token request names: a changed scope, audience or host setting is another token too
 	set := settings(c)
 	for _, n := range tokenSettings(c) {

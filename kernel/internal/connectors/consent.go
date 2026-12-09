@@ -236,6 +236,14 @@ func (rt *Runtime) ConsentStart(ctx context.Context, org, connector, user, issue
 	if !def.PKCE && app.Source != AppHost && app.ClientSecret == "" {
 		return "", time.Time{}, consentErr(409, "pkce_required", "Aplikasi OAuth ini tidak punya client secret, jadi persetujuannya wajib memakai PKCE. Isi Client secret, atau minta pembuat konektor menyalakan pkce.", "pkce: false with a public client")
 	}
+	// an account host or tenant field comes first (contract 0082 §5): the tokens are bound to that account
+	if len(meta.AccountFields(c)) > 0 {
+		if _, _, complete, err := rt.Secrets.Account(ctx, org, connector); err != nil {
+			return "", time.Time{}, consentErr(500, "internal", "Terjadi kesalahan. Coba lagi.", "account: "+err.Error())
+		} else if !complete {
+			return "", time.Time{}, consentErr(409, "account_host_first", "Isi dulu alamat akun konektor ini di bagian Kunci, lalu tekan Sambungkan.", "an account field is unset")
+		}
+	}
 	authURL, err := rt.authorizeURL(ctx, org, connector, c, def.AuthorizeURL)
 	if err != nil {
 		return "", time.Time{}, consentErr(409, "consent_field_missing", "Isi dulu kunci yang dipakai alamat persetujuan (misalnya tenant) di bagian Kunci.", err.Error())
@@ -411,20 +419,27 @@ type tokenAnswer struct {
 var errTokenUnavailable = errors.New("oauth_unavailable")
 
 func parseTokenAnswer(raw []byte) (tokenAnswer, error) {
+	return parseTokenAnswerAt(raw, nil)
+}
+
+// parseTokenAnswerAt reads a token answer through auth.token_response's paths (contract 0084 §1, which applies to the
+// consent's code exchange too: contract 0090 merge order); nil reads the RFC 6749 names.
+func parseTokenAnswerAt(raw []byte, tr map[string]any) (tokenAnswer, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return tokenAnswer{}, errors.New("the token answer is not JSON")
 	}
-	var t tokenAnswer
-	t.AccessToken, _ = m["access_token"].(string)
-	t.RefreshToken, _ = m["refresh_token"].(string)
-	t.Scope, _ = m["scope"].(string)
-	switch v := m["expires_in"].(type) {
-	case float64:
-		t.ExpiresIn = int64(v)
-	case string:
-		t.ExpiresIn, _ = strconv.ParseInt(v, 10, 64)
+	path := func(key string) string {
+		if p := meta.Str(tr, key); p != "" {
+			return p
+		}
+		return key
 	}
+	var t tokenAnswer
+	t.AccessToken = answerText(m, path("access_token"))
+	t.RefreshToken = answerText(m, path("refresh_token"))
+	t.Scope, _ = m["scope"].(string)
+	t.ExpiresIn, _ = strconv.ParseInt(answerText(m, path("expires_in")), 10, 64)
 	if t.ExpiresIn > 366*24*3600 {
 		t.ExpiresIn = 366 * 24 * 3600
 	}
@@ -456,14 +471,19 @@ func checkedHost(c map[string]any, raw string) (string, error) {
 // A 4xx or an answer without an access token is a refusal; a network error, 429 or 5xx is errTokenUnavailable. The
 // vendor's text is never returned: only the status and an OAuth error code.
 func (rt *Runtime) tokenPost(ctx context.Context, org, connector string, c map[string]any, app oauthApp, form url.Values) (tokenAnswer, error) {
-	tokenURL := meta.Str(meta.AsMap(c["auth"]), "token_url")
-	host, err := checkedHost(c, tokenURL)
+	// token_url rendered like the refresh renders it ({auth.x}, contract 0084 §1) and held to the org's resolved hosts
+	// (contract 0082 §6)
+	tokenURL, err := rt.tokenURL(ctx, org, connector, c)
 	if err != nil {
 		return tokenAnswer{}, err
 	}
-	form.Set("client_id", app.ClientID)
-	if app.ClientSecret != "" {
-		form.Set("client_secret", app.ClientSecret)
+	host, public, err := rt.consentHost(ctx, org, connector, c, tokenURL)
+	if err != nil {
+		return tokenAnswer{}, err
+	}
+	headers, err := clientAuth(c, app, form)
+	if err != nil {
+		return tokenAnswer{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -471,7 +491,10 @@ func (rt *Runtime) tokenPost(ctx context.Context, org, connector string, c map[s
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := rt.client(meta.IsCompanyConnector(connector), true, host).Do(req)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := rt.client(public, true, host).Do(req)
 	if err != nil {
 		return tokenAnswer{}, fmt.Errorf("%w: token endpoint unreachable", errTokenUnavailable)
 	}
@@ -483,7 +506,52 @@ func (rt *Runtime) tokenPost(ctx context.Context, org, connector string, c map[s
 	if resp.StatusCode != 200 {
 		return tokenAnswer{}, fmt.Errorf("token endpoint refused (status %d%s)", resp.StatusCode, oauthErrorOf(raw))
 	}
-	return parseTokenAnswer(raw)
+	return parseTokenAnswerAt(raw, meta.AsMap(meta.AsMap(c["auth"])["token_response"]))
+}
+
+// consentHost checks a consent request's URL against the connector's hosts for the org (checkedHost, with account
+// host patterns resolved: contract 0082 §6) and says whether it dials through the public policy (a company connector
+// or an any_domain host, 0082 §4).
+func (rt *Runtime) consentHost(ctx context.Context, org, connector string, c map[string]any, raw string) (string, bool, error) {
+	host, err := checkedHost(c, raw)
+	hosts, herr := rt.hostsFor(ctx, org, connector, c)
+	if herr != nil {
+		return "", false, herr
+	}
+	if err != nil {
+		u, perr := url.Parse(raw)
+		h := ""
+		if perr == nil {
+			h = strings.ToLower(u.Hostname())
+		}
+		if perr != nil || u.Scheme != "https" || u.User != nil || !hosts.allowed[h] {
+			return "", false, err
+		}
+		host = h
+	}
+	return host, meta.IsCompanyConnector(connector) || hosts.anyDomain[host], nil
+}
+
+// clientAuth puts the client in a consent request the way the refresh sends it: auth.client_auth post (the form, the
+// default), basic (an Authorization header) or none (contract 0084 §1, applied to the exchange and the revoke by the
+// contract 0090 merge order).
+func clientAuth(c map[string]any, app oauthApp, form url.Values) (map[string]string, error) {
+	headers := map[string]string{}
+	switch ca := meta.Str(meta.AsMap(c["auth"]), "client_auth"); ca {
+	case "", "post":
+		form.Set("client_id", app.ClientID)
+		if app.ClientSecret != "" {
+			form.Set("client_secret", app.ClientSecret)
+		}
+	case "basic":
+		cred := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(app.ClientID) + ":" + url.QueryEscape(app.ClientSecret)))
+		headers["Authorization"] = "Basic " + cred
+	case "none":
+		form.Set("client_id", app.ClientID) // a public client still names itself (RFC 6749 §4.1.3)
+	default:
+		return nil, fmt.Errorf("auth.client_auth %q is not post, basic or none", ca)
+	}
+	return headers, nil
 }
 
 // oauthErrorOf is ", error <code>" when the answer's error looks like an OAuth error code, else "".
@@ -797,20 +865,24 @@ func (rt *Runtime) revoke(ctx context.Context, org, connector string, c map[stri
 	if app.Source == AppHost {
 		return rt.Apps.Host.revoke(ctx, app.Name, org, connector, tok, field) == nil
 	}
-	host, err := checkedHost(c, def.RevokeURL)
+	host, public, err := rt.consentHost(ctx, org, connector, c, def.RevokeURL)
 	if err != nil {
 		return false
 	}
-	form := url.Values{"token": {tok}, "token_type_hint": {field}, "client_id": {app.ClientID}}
-	if app.ClientSecret != "" {
-		form.Set("client_secret", app.ClientSecret)
+	form := url.Values{"token": {tok}, "token_type_hint": {field}}
+	headers, err := clientAuth(c, app, form)
+	if err != nil {
+		return false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, def.RevokeURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return false
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := rt.client(meta.IsCompanyConnector(connector), true, host).Do(req)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := rt.client(public, true, host).Do(req)
 	if err != nil {
 		return false
 	}

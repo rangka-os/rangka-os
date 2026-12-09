@@ -232,6 +232,8 @@ Additive; nothing above changed.
   A wait's jobs carry `resumed: true` (older jobs: any `resume` arg), so a re-check of a first-step `{until}` from
   index 0 continues the run instead of starting it again.
   `POST /flows/{name}/run {event}` runs a flow now (records `connector.event` for connector-triggered flows).
+  `delete: <variable>`, `set: {var: cel}`, `run_flow: <flow>` (`with`, `as`, at most 5 deep) and `return:` (contract
+  0117); the answer adds `deleted` and `returned` when a run deleted records or returned a value.
 - **Automations:** `when:` is `<field> changes to <CEL value>`, `<field> changes`, or `created|updated|submitted|cancelled`;
   `if:` is evaluated on the record; `do:` names a hook, run in the same transaction (audit `automation.run`). Built-in
   hooks: `crm.convert_lead`, `crm.mark_won` (won deal → draft sales invoice for its customer and the first outlet, once).

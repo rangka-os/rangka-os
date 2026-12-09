@@ -147,6 +147,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `assignments.js` | Tugas on a record (assign to people with a due date and note, done, cancel) and the Tugas saya inbox at `#/tugas` (contract 0113) |
+| `bulkedit.js` | Ubah langsung (inline cells of Daftar and Laporan, saved with the form's PATCH), the Ubah kolom bulk edit dialog with its progress and result, and `#/ubah-massal/<id>` (contract 0119) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
 | `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour, push subscription |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |

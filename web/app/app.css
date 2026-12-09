@@ -1817,3 +1817,153 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
 .ap-ml-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; vertical-align: middle; }
 .ap-ml-tag { padding: 0 6px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); text-decoration: none; }
 a.ap-ml-tag:hover { color: var(--ink); text-decoration: underline; }
+
+/* ---- calendar and Gantt views (contract 0118 §6) */
+/* the colour of an event or a legend dot: a select option's tone, else one of eight palette colours */
+.ap-cal-ev, .ap-cal-dot { --ev: var(--brand); }
+.ap-cal-ev.c0, .ap-cal-dot.c0 { --ev: var(--chart-1); }
+.ap-cal-ev.c1, .ap-cal-dot.c1 { --ev: var(--chart-2); }
+.ap-cal-ev.c2, .ap-cal-dot.c2 { --ev: var(--chart-3); }
+.ap-cal-ev.c3, .ap-cal-dot.c3 { --ev: var(--chart-4); }
+.ap-cal-ev.c4, .ap-cal-dot.c4 { --ev: var(--chart-5); }
+.ap-cal-ev.c5, .ap-cal-dot.c5 { --ev: var(--chart-6); }
+.ap-cal-ev.c6, .ap-cal-dot.c6 { --ev: var(--field-indigo); }
+.ap-cal-ev.c7, .ap-cal-dot.c7 { --ev: var(--field-rose); }
+.ap-cal-ev.tone-ok, .ap-cal-dot.tone-ok { --ev: var(--ok); }
+.ap-cal-ev.tone-warn, .ap-cal-dot.tone-warn { --ev: var(--warn); }
+.ap-cal-ev.tone-bad, .ap-cal-dot.tone-bad { --ev: var(--bad); }
+.ap-cal-ev.tone-info, .ap-cal-dot.tone-info { --ev: var(--info); }
+.ap-cal-ev.tone-muted, .ap-cal-dot.tone-muted { --ev: var(--muted); }
+.ap-cal { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ap-cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ap-cal-nav { display: flex; gap: 4px; }
+.ap-cal-title { margin: 0; flex: 1 1 auto; font: 600 16px/24px var(--font-sans); color: var(--ink); }
+.ap-cal-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
+.ap-cal-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ap-cal-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ev); flex: none; }
+.ap-cal-empty { margin: 0; color: var(--muted); font: 400 13px/18px var(--font-sans); }
+.ap-cal-ev { position: relative; display: flex; align-items: flex-start; gap: 4px; min-width: 0; padding: 2px 4px 2px 7px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ev) 16%, var(--surface)); box-shadow: inset 3px 0 0 var(--ev); color: var(--ink);
+  font: 500 12.5px/18px var(--font-sans); cursor: pointer; overflow: hidden; }
+.ap-cal-ev[draggable="true"] { cursor: grab; }
+.ap-cal-ev:hover { background: color-mix(in srgb, var(--ev) 26%, var(--surface)); }
+.ap-cal-ev:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ap-cal-ev.dragging, .ap-cal-ev.busy { opacity: .55; }
+.ap-cal-ev-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-cal-ev-time { color: var(--ink-2); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ap-cal-ev-sub { display: block; color: var(--ink-2); font-weight: 400; }
+.ap-cal-ev-edit { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin: -2px -2px -2px 0; padding: 0; border: 0; border-radius: var(--r-xs);
+  background: transparent; color: var(--ink-2); cursor: pointer; opacity: 0; }
+.ap-cal-ev-edit svg { width: 14px; height: 14px; }
+.ap-cal-ev:hover .ap-cal-ev-edit, .ap-cal-ev:focus-within .ap-cal-ev-edit, .ap-cal-ev-edit:focus-visible { opacity: 1; }
+.ap-cal-ev-edit:hover { background: color-mix(in srgb, var(--ev) 30%, var(--surface)); color: var(--ink); }
+.ap-cal-ev-edit:focus-visible { outline: 2px solid var(--focus); }
+@media (hover: none) { .ap-cal-ev-edit { opacity: 1; } }
+/* Bulan */
+.ap-cal-month { border: 1px solid var(--line-strong); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+.ap-cal-wd { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.ap-cal-wd span { padding: 6px 8px; color: var(--muted); font: 600 12px/16px var(--font-sans); }
+.ap-cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.ap-cal-day { display: flex; flex-direction: column; gap: 2px; min-height: 108px; min-width: 0; padding: 4px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.ap-cal-day:nth-child(7n + 1) { border-left: 0; }
+.ap-cal-day:nth-child(-n + 7) { border-top: 0; }
+.ap-cal-day.out { background: var(--soft); }
+.ap-cal-day.out .ap-cal-dnum { color: var(--faint); }
+.ap-cal-day.over, .ap-cal-cell.over, .ap-cal-slot.over, .ap-cal-aday.over { background: var(--selected); box-shadow: inset 0 0 0 2px var(--focus); }
+.ap-cal-dnum { align-self: flex-start; min-width: 26px; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-pill); background: none; color: var(--ink-2);
+  font: 500 12.5px/26px var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer; }
+.ap-cal-dnum:hover { background: var(--hover); color: var(--ink); }
+.ap-cal-dnum:focus-visible { outline: 2px solid var(--focus); }
+.ap-cal-day.today .ap-cal-dnum { background: var(--primary); color: var(--primary-ink); }
+.ap-cal-evs { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ap-cal-more { align-self: flex-start; border: 0; background: none; padding: 0 4px; color: var(--link); font: 500 12px/18px var(--font-sans); cursor: pointer; }
+.ap-cal-more:focus-visible { outline: 2px solid var(--focus); }
+.ap-cal-month.narrow .ap-cal-day { min-height: 52px; align-items: center; padding: 2px; }
+.ap-cal-month.narrow .ap-cal-dnum { align-self: center; min-width: var(--touch, 44px); height: 32px; line-height: 32px; }
+.ap-cal-count { min-width: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--brand-soft); color: var(--ink); font: 600 11px/18px var(--font-sans); text-align: center; }
+/* Minggu, Hari */
+.ap-cal-week { border: 1px solid var(--line-strong); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+.ap-cal-cols { display: grid; position: relative; }
+.ap-cal-colhead { border-bottom: 1px solid var(--line); }
+.ap-cal-colname { padding: 6px 8px; color: var(--ink-2); font: 600 12.5px/18px var(--font-sans); border-left: 1px solid var(--line); }
+.ap-cal-colname.today { color: var(--primary); }
+.ap-cal-allday { border-bottom: 1px solid var(--line-strong); }
+.ap-cal-cell { display: flex; flex-direction: column; gap: 2px; min-height: 34px; min-width: 0; padding: 4px; border-left: 1px solid var(--line); }
+.ap-cal-week:not(:has(.ap-cal-grid)) .ap-cal-cell { min-height: 160px; }
+.ap-cal-hourlabel { padding: 6px 4px; color: var(--muted); font: 400 11px/14px var(--font-sans); min-width: 0; }
+.ap-cal-none { margin: 0; color: var(--faint); font: 400 12px/18px var(--font-sans); }
+.ap-cal-grid { max-height: 560px; overflow-y: auto; }
+.ap-cal-hours span { display: block; padding: 0 6px; color: var(--muted); font: 400 11px/14px var(--font-sans); font-variant-numeric: tabular-nums; text-align: right; transform: translateY(-7px); }
+.ap-cal-hours span:first-child { transform: none; }
+.ap-cal-daycol { position: relative; border-left: 1px solid var(--line); min-width: 0; }
+.ap-cal-daycol.today { background: color-mix(in srgb, var(--primary) 4%, var(--surface)); }
+.ap-cal-slot { border-top: 1px solid var(--line); box-sizing: border-box; }
+.ap-cal-slot:first-child { border-top: 0; }
+.ap-cal-daycol > .ap-cal-ev { position: absolute; flex-direction: column; gap: 0; z-index: 1; }
+.ap-cal-daycol > .ap-cal-ev .ap-cal-ev-edit { position: absolute; top: 2px; right: 2px; margin: 0; }
+/* a phone's week: a list of days */
+.ap-cal-agenda { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ap-cal-aday { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.ap-cal-aday h3 { margin: 0 0 6px; font: 600 13px/18px var(--font-sans); color: var(--ink-2); }
+.ap-cal-aday.today h3 { color: var(--primary); }
+.ap-cal-agenda .ap-cal-ev { padding: 6px 6px 6px 10px; font-size: 14px; line-height: 20px; }
+.ap-cal-agenda .ap-cal-ev-t { white-space: normal; }
+.ap-sched-form { display: flex; flex-direction: column; gap: 12px; }
+.ap-sched-hint { margin: 0; color: var(--muted); font: 400 13px/18px var(--font-sans); }
+.ap-sched-err { margin: 0; color: var(--bad); font: 500 13px/18px var(--font-sans); }
+@media (max-width: 767px) {
+  .ap-cal-title { flex-basis: 100%; order: -1; }
+  .ap-cal-modes { margin-inline-start: auto; }
+}
+/* touch screens make every button 44px (bundle.css): events in a month cell and on the hour grid keep their size, the
+   event opens on a tap and Ubah jadwal is also in the day list */
+body .ap-cal-month .ap-cal-ev, body .ap-cal-daycol > .ap-cal-ev, body .ap-gantt .ap-gantt-bar { min-height: 0; min-width: 0; }
+body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-height: 0; min-width: 0; }
+.ap-cal-hourlabel { overflow-wrap: anywhere; font-size: 10px; }
+
+/* Gantt */
+.ap-gantt { --ap-gantt-name: 220px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ap-gantt.narrow { --ap-gantt-name: 132px; }
+.ap-gantt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ap-gantt-ro { color: var(--muted); font: 400 13px/18px var(--font-sans); }
+.ap-gantt-scroll { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); max-width: 100%; }
+.ap-gantt-table { position: relative; width: max-content; min-width: 100%; }
+.ap-gantt-row, .ap-gantt-lane { display: flex; }
+.ap-gantt-row { height: 40px; }
+.ap-gantt-lane { height: 32px; background: var(--soft); }
+.ap-gantt-name { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; gap: 6px; flex: none; width: var(--ap-gantt-name); box-sizing: border-box; padding: 0 8px 0 12px;
+  background: var(--surface); border-right: 1px solid var(--line-strong); border-top: 1px solid var(--line); font: 400 13.5px/18px var(--font-sans); color: var(--ink); min-width: 0; }
+.ap-gantt-lane .ap-gantt-name { background: var(--soft); }
+.ap-gantt-lane .ap-gantt-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-gantt-lane .n { color: var(--muted); font-size: 12px; }
+.ap-gantt-link { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); text-decoration: none; }
+.ap-gantt-link:hover { text-decoration: underline; }
+.ap-gantt-name .ap-cal-ev-edit { opacity: 1; width: 28px; height: 28px; margin: 0; }
+.ap-gantt-track { position: relative; flex: none; border-top: 1px solid var(--line); box-sizing: border-box; }
+.ap-gantt-head { height: 44px; }
+.ap-gantt-head .ap-gantt-name { color: var(--muted); font-weight: 600; font-size: 12px; border-top: 0; }
+.ap-gantt-ruler { border-top: 0; }
+.ap-gantt-tick { position: absolute; bottom: 4px; padding-left: 3px; border-left: 1px solid var(--line); color: var(--muted); font: 400 11px/14px var(--font-sans); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ap-gantt-tick b { position: absolute; bottom: 18px; left: 3px; color: var(--ink-2); font-weight: 600; }
+.ap-gantt-tick.major { border-left-color: var(--line-strong); }
+.ap-gantt-bar { position: absolute; top: 8px; height: 24px; box-sizing: border-box; border-radius: var(--r-sm); background: color-mix(in srgb, var(--brand) 22%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 55%, var(--surface)); cursor: grab; overflow: hidden; touch-action: none; z-index: 1; }
+.ap-gantt-bar.ro { cursor: pointer; touch-action: auto; }
+.ap-gantt-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ap-gantt-bar.dragging { cursor: grabbing; box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--brand); }
+.ap-gantt-bar.busy { opacity: .6; }
+.ap-gantt-bar.late { box-shadow: inset 0 0 0 2px var(--bad); }
+.ap-gantt-prog { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--brand) 45%, var(--surface)); }
+.ap-gantt-bar-t { position: relative; display: block; padding: 0 10px; color: var(--ink); font: 500 12px/24px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.ap-gantt-late { position: absolute; top: 4px; right: 10px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--bad); color: var(--on-bad, #fff); font: 700 11px/1 var(--font-sans); }
+.ap-gantt-h { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; }
+.ap-gantt-h.start { left: 0; }
+.ap-gantt-h.end { right: 0; }
+.ap-gantt-bar:hover .ap-gantt-h { background: color-mix(in srgb, var(--brand) 40%, transparent); }
+.ap-gantt-nodate { position: absolute; left: 12px; top: 11px; color: var(--faint); font: 400 12px/18px var(--font-sans); }
+.ap-gantt-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--primary); opacity: .55; z-index: 2; pointer-events: none; }
+.ap-gantt-links { position: absolute; top: 0; z-index: 2; overflow: visible; pointer-events: none; }
+.ap-gantt-links path { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.ap-gantt-links path.late { stroke: var(--bad); stroke-dasharray: 4 3; }
+.ap-gantt-links marker path { fill: var(--ink-2); stroke: none; }
+.ap-gantt-links marker.late path { fill: var(--bad); }

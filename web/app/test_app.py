@@ -4042,6 +4042,238 @@ def test_tree_category_rollup(page, ctx):
     shot(page, ctx, "tree-rollup")
 
 
+# ---------------------------------------------------------------------------------------------- calendar and Gantt (contract 0118)
+ID_DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]  # date.weekday() order
+ID_MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
+
+
+def id_day(d):
+    """A day as calendar.js names it in labels: "Kamis, 10 Desember"."""
+    return f"{ID_DAYS[d.weekday()]}, {d.day} {ID_MONTHS[d.month - 1]}"
+
+
+def utc_at(d, hour, minute=0):
+    """A local wall-clock time on day d as the kernel stores a datetime (the browser shares this machine's zone)."""
+    import datetime
+    return datetime.datetime(d.year, d.month, d.day, hour, minute).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_of(iso):
+    import datetime
+    return datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).astimezone()
+
+
+def cal_day_button(page, d):
+    return page.locator(".ap-cal-dnum[aria-label^='" + id_day(d) + ",']")
+
+
+def test_calendar_appointments(page, ctx):
+    """Contract 0118 (#369) end to end: appointments show on Bulan, Minggu and Hari, move by dragging (a wide screen) and
+    with Ubah jadwal (every width), and a sales rep sees only the appointments their read grant's if: allows."""
+    import datetime
+    h = Http(ctx.base).login(*ctx.owner)
+    today = datetime.date.today()
+    week0 = today - datetime.timedelta(days=today.weekday())
+    # another day in this month (and this week when there is one) to move an appointment to
+    cands = [today + datetime.timedelta(days=n) for n in (1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)]
+    same = [d for d in cands if d.month == today.month and week0 <= d < week0 + datetime.timedelta(days=7)]
+    other = (same or [d for d in cands if d.month == today.month])[0]
+    st, ani = h.call("POST", "/api/v1/r/janji_temu", {"pelanggan": "Ani Potong", "layanan": "potong", "mulai": utc_at(today, 9), "selesai": utc_at(today, 10), "owner": RECORDS[SALES[0]]})
+    assert st == 201, (st, ani)
+    st, budi = h.call("POST", "/api/v1/r/janji_temu", {"pelanggan": "Budi Warna", "layanan": "warna", "mulai": utc_at(today, 13), "selesai": utc_at(today, 14), "owner": RECORDS[MANAGER[0]]})
+    assert st == 201, (st, budi)
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/janji_temu")
+    page.locator(".ap-cal-month").wait_for(timeout=10000)
+    assert page.locator(".rk-viewswitch").get_by_role("button", name="Kalender").get_attribute("aria-pressed") == "true", "views.default: calendar opens the calendar"
+    assert page.locator(".ap-cal-title").inner_text() == f"{ID_MONTHS[today.month - 1]} {today.year}"
+    page.wait_for_timeout(300)
+    lists = [u for m, u in reqs if m == "GET" and "/api/v1/r/janji_temu?" in u]
+    assert lists and "mulai != ''" in lists[-1] and "limit=500" in lists[-1], f"the month's range goes to the list request, saw {lists}"
+    narrow = ctx.args.width < 768
+    day_cell = page.locator(".ap-cal-day", has=cal_day_button(page, today))
+    if narrow:
+        assert day_cell.locator(".ap-cal-count").inner_text() == "2", "a phone's month shows a count per day"
+    else:
+        day_cell.locator(".ap-cal-ev", has_text="Ani Potong").wait_for(timeout=5000)
+        assert day_cell.locator(".ap-cal-ev", has_text="Budi Warna").count() == 1
+        assert "tone-info" in day_cell.locator(".ap-cal-ev", has_text="Budi Warna").get_attribute("class"), "a select option's tone colours its events"
+        assert page.locator(".ap-cal-legend").get_by_text("Warna").count() == 1, "the legend names the colours"
+    shot(page, ctx, "calendar-month")
+
+    # move Ani to another day: a drag on a wide screen keeps the time of day; otherwise Ubah jadwal in the day view
+    if not narrow:
+        day_cell.locator(".ap-cal-ev", has_text="Ani Potong").drag_to(page.locator(".ap-cal-day", has=cal_day_button(page, other)))
+    else:
+        cal_day_button(page, today).click()
+        page.locator(".ap-cal-week.day").wait_for(timeout=5000)
+        page.get_by_role("button", name="Ubah jadwal Ani Potong").first.click()
+        dlg = page.get_by_role("dialog")
+        dlg.get_by_label("Mulai").fill(f"{other.isoformat()}T09:00")
+        dlg.get_by_label("Selesai").fill(f"{other.isoformat()}T10:00")
+        dlg.get_by_role("button", name="Simpan jadwal").click()
+        dlg.wait_for(state="detached", timeout=10000)
+    for _ in range(50):
+        got = h.call("GET", "/api/v1/r/janji_temu/" + urllib.parse.quote(ani["name"]))[1]
+        if local_of(got["mulai"]).date() == other:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError(f"Ani did not move to {other}: {got}")
+    assert local_of(got["mulai"]).hour == 9 and local_of(got["selesai"]).hour == 10, f"the move keeps the time and the length: {got}"
+
+    # Minggu, then Hari: Budi on the hour grid, rescheduled with the dialog (keyboard: the button is focusable)
+    page.get_by_role("group", name="Rentang kalender").get_by_role("button", name="Minggu").click()
+    page.locator(".ap-cal-agenda, .ap-cal-week").first.wait_for(timeout=5000)
+    page.locator(".ap-cal-ev", has_text="Budi Warna").first.wait_for(timeout=5000)
+    page.get_by_role("button", name="Hari ini").click()
+    page.get_by_role("group", name="Rentang kalender").get_by_role("button", name="Hari").click()
+    page.locator(".ap-cal-week.day").wait_for(timeout=5000)
+    assert page.locator(".ap-cal-title").inner_text().startswith(ID_DAYS[today.weekday()] + ", " + str(today.day))
+    budi_ev = page.locator(".ap-cal-daycol .ap-cal-ev", has_text="Budi Warna")
+    budi_ev.wait_for(timeout=5000)
+    assert "13:00" in budi_ev.get_attribute("aria-label"), budi_ev.get_attribute("aria-label")
+    shot(page, ctx, "calendar-day")
+    budi_ev.get_by_role("button", name="Ubah jadwal Budi Warna").focus()
+    page.keyboard.press("Enter")
+    dlg = page.get_by_role("dialog")
+    dlg.get_by_label("Mulai").fill(f"{today.isoformat()}T15:30")
+    dlg.get_by_label("Selesai").fill(f"{today.isoformat()}T15:00")
+    dlg.get_by_role("button", name="Simpan jadwal").click()
+    dlg.get_by_text("Selesai tidak boleh sebelum mulai.").wait_for(timeout=5000)
+    dlg.get_by_label("Selesai").fill(f"{today.isoformat()}T16:30")
+    dlg.get_by_role("button", name="Simpan jadwal").click()
+    dlg.wait_for(state="detached", timeout=10000)
+    got = h.call("GET", "/api/v1/r/janji_temu/" + urllib.parse.quote(budi["name"]))[1]
+    assert (local_of(got["mulai"]).hour, local_of(got["mulai"]).minute, local_of(got["selesai"]).hour) == (15, 30, 16), got
+    page.locator(".ap-cal-daycol .ap-cal-ev", has_text="Budi Warna").wait_for(timeout=5000)
+    assert "15:30" in page.locator(".ap-cal-daycol .ap-cal-ev", has_text="Budi Warna").get_attribute("aria-label")
+
+    # the sales rep reads only their own appointment (permissions if: owner == user.name)
+    sales = Http(ctx.base).login(*SALES)
+    st, mine = sales.call("GET", "/api/v1/r/janji_temu?limit=500")
+    assert st == 200 and [r["pelanggan"] for r in mine["data"]] == ["Ani Potong"], mine
+    other_ctx = page.context.browser.new_context(viewport=page.viewport_size)
+    p2 = other_ctx.new_page()
+    try:
+        open_route(p2, ctx, "#/r/janji_temu", who=SALES)
+        p2.locator(".ap-cal-month").wait_for(timeout=10000)
+        cal_day_button(p2, other).click()
+        p2.locator(".ap-cal-week.day").wait_for(timeout=5000)
+        p2.locator(".ap-cal-ev", has_text="Ani Potong").first.wait_for(timeout=5000)
+        p2.get_by_role("button", name="Hari ini").click()
+        p2.wait_for_timeout(500)
+        assert p2.locator(".ap-cal-ev", has_text="Budi Warna").count() == 0, "another person's appointment is not shown"
+        p2.get_by_text("Tidak ada janji temu di hari ini.").wait_for(timeout=5000)
+    finally:
+        other_ctx.close()
+
+
+def gantt_bar(page, title):
+    return page.locator(".ap-gantt-bar", has=page.locator(".ap-gantt-bar-t", has_text=re.compile("^" + re.escape(title) + "$")))
+
+
+def test_gantt_project_tasks(page, ctx):
+    """Contract 0118 (#370) end to end: project tasks render in lanes with progress and a dependency arrow; on a wide
+    screen a bar moves by dragging, its end stretches, and Ubah jadwal types new dates; on a phone the chart is read
+    only. A saved Gantt view keeps its lane."""
+    import datetime
+    h = Http(ctx.base).login(*ctx.owner)
+    today = datetime.date.today()
+    day = lambda n: (today + datetime.timedelta(days=n)).isoformat()
+    names = {}
+    for t in ({"tugas": "Bongkar", "proyek": "renovasi", "mulai": day(-4), "selesai": day(-1), "kemajuan": 100},
+              {"tugas": "Cat ulang", "proyek": "renovasi", "mulai": day(0), "selesai": day(4), "kemajuan": 20, "after": "Bongkar"},
+              {"tugas": "Sewa ruko", "proyek": "cabang", "mulai": day(-2), "selesai": day(-2)},
+              {"tugas": "Pasang listrik", "proyek": "renovasi", "mulai": day(3), "selesai": day(6), "after": "Cat ulang"},
+              {"tugas": "Urus izin", "proyek": "cabang"}):
+        body = {k: v for k, v in t.items() if k != "after"}
+        if "after" in t:
+            body["setelah"] = names[t["after"]]
+        st, rec = h.call("POST", "/api/v1/r/tugas_proyek", body)
+        assert st == 201, (st, rec)
+        names[t["tugas"]] = rec["name"]
+    open_route(page, ctx, "#/r/tugas_proyek")
+    page.locator(".ap-gantt-table").wait_for(timeout=10000)
+    assert page.locator(".rk-viewswitch").get_by_role("button", name="Gantt").get_attribute("aria-pressed") == "true", "views.default: gantt opens the Gantt"
+    lanes = [re.sub(r"\s+", " ", t).strip() for t in page.locator(".ap-gantt-lane .ap-gantt-name b").all_inner_texts()]
+    assert lanes == ["Renovasi", "Cabang baru", "Belum dijadwalkan"], lanes
+    assert page.locator(".ap-gantt-links path:not(marker path)").count() >= 2, "an arrow per dependency"
+    late = page.locator(".ap-gantt-bar.late")
+    assert late.count() == 1 and "mulai sebelum Cat ulang selesai" in late.get_attribute("aria-label"), "Pasang listrik starts before Cat ulang ends"
+    assert "20% selesai" in gantt_bar(page, "Cat ulang").get_attribute("aria-label")
+    page.get_by_text("Belum ada tanggal").wait_for(timeout=5000)
+    shot(page, ctx, "gantt")
+    if ctx.args.width < 768:
+        assert page.get_by_role("button", name=re.compile("^Ubah jadwal")).count() == 0, "read only on a phone"
+        page.get_by_text("Hanya lihat di layar kecil", exact=False).wait_for(timeout=5000)
+        assert "ro" in gantt_bar(page, "Cat ulang").get_attribute("class")
+        bh = gantt_bar(page, "Cat ulang").bounding_box()["height"]
+        assert bh < 40, f"a bar stays inside its row on a touch screen: {bh}"
+        box = page.locator(".ap-gantt-scroll").bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width + 1, f"the chart scrolls inside its box: {box}"
+        gantt_bar(page, "Bongkar").click()  # a tap opens the record
+        page.wait_for_function("(n) => location.hash === '#/r/tugas_proyek/' + n", arg=names["Bongkar"], timeout=5000)
+        return
+
+    # drag Cat ulang two days later (the week scale is 20 px a day), then stretch its end by a day
+    px = 20
+    bar = gantt_bar(page, "Cat ulang")
+    b = bar.bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2 + px, b["y"] + b["height"] / 2, steps=4)
+    page.mouse.move(b["x"] + b["width"] / 2 + 2 * px, b["y"] + b["height"] / 2, steps=4)
+    page.mouse.up()
+    for _ in range(50):
+        got = h.call("GET", "/api/v1/r/tugas_proyek/" + names["Cat ulang"])[1]
+        if got["mulai"] == day(2):
+            break
+        time.sleep(0.1)
+    assert (got["mulai"], got["selesai"]) == (day(2), day(6)), f"moved two days: {got}"
+    page.wait_for_function("() => !document.querySelector('.ap-gantt-bar.busy')", timeout=5000)
+    end = gantt_bar(page, "Cat ulang").locator(".ap-gantt-h.end")
+    e = end.bounding_box()
+    page.mouse.move(e["x"] + e["width"] / 2, e["y"] + e["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(e["x"] + e["width"] / 2 + px, e["y"] + e["height"] / 2, steps=5)
+    page.mouse.up()
+    for _ in range(50):
+        got = h.call("GET", "/api/v1/r/tugas_proyek/" + names["Cat ulang"])[1]
+        if got["selesai"] == day(7):
+            break
+        time.sleep(0.1)
+    assert (got["mulai"], got["selesai"]) == (day(2), day(7)), f"stretched a day: {got}"
+    # a click (no move) opens the record; Ubah jadwal gives Urus izin its first dates
+    page.get_by_role("button", name="Ubah jadwal Urus izin").click()
+    dlg = page.get_by_role("dialog")
+    dlg.get_by_label("Mulai").fill(day(1))
+    dlg.get_by_label("Selesai").fill(day(3))
+    dlg.get_by_role("button", name="Simpan jadwal").click()
+    dlg.wait_for(state="detached", timeout=10000)
+    got = h.call("GET", "/api/v1/r/tugas_proyek/" + names["Urus izin"])[1]
+    assert (got["mulai"], got["selesai"]) == (day(1), day(3)), got
+    gantt_bar(page, "Urus izin").wait_for(timeout=5000)
+
+    # no lanes, then a saved view whose lane is the project again
+    page.locator(".ap-list-tools").get_by_role("button", name=re.compile("^Kelompok")).click()
+    page.get_by_role("menuitem", name=re.compile("^Tanpa kelompok")).click()
+    page.wait_for_function("() => !document.querySelector('.ap-gantt-lane') || [...document.querySelectorAll('.ap-gantt-lane b')].every(b => b.innerText === 'Belum dijadwalkan')", timeout=5000)
+    page.locator(".ap-list-tools").get_by_role("button", name=re.compile("^Kelompok")).click()
+    page.get_by_role("menuitem", name=re.compile("^Proyek")).click()
+    pick_menu(page, "Simpan tampilan…")
+    vd = page.locator(".ap-view-dialog")
+    vd.get_by_label("Nama tampilan").fill("Per proyek")
+    vd.get_by_role("button", name="Simpan", exact=True).click()
+    vd.wait_for(state="detached", timeout=5000)
+    _, vs = h.call("GET", "/api/v1/views/tugas_proyek")
+    v = next(x for x in vs["data"] if x["name"] == "Per proyek")
+    assert v["view_type"] == "gantt" and v["group_by"] == "proyek", v
+    h.call("DELETE", "/api/v1/views/tugas_proyek/" + v["id"])
+    gantt_bar(page, "Bongkar").click()
+    page.wait_for_function("(n) => location.hash === '#/r/tugas_proyek/' + n", arg=names["Bongkar"], timeout=5000)
+
+
 def test_settings_single(page, ctx):
     """Contract 0112 §5 end to end: the settings page opens straight to its form with the defaults, saves the first time
     (PUT creates the one record), a second insert is refused, and a rule of another model reads the saved value."""
@@ -4627,6 +4859,55 @@ def enable_tree_single(apps):
     crm = os.path.join(apps, "crm")
     for rel, text in (("models/kategori_barang.rk", KATEGORI_BARANG_RK), ("models/stok_barang.rk", STOK_BARANG_RK),
                       ("models/pengaturan_gudang.rk", PENGATURAN_GUDANG_RK)):
+        with open(os.path.join(crm, rel), "w") as f:
+            f.write(text)
+
+
+JANJI_TEMU_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: janji_temu
+label: {id: Janji temu}
+icon: calendar
+title_field: pelanggan
+fields:
+  - {name: pelanggan, type: data, label: {id: Pelanggan}, required: true, in_list: true}
+  - {name: layanan, type: select, label: {id: Layanan}, options: [{value: potong, label: {id: Potong}}, {value: warna, label: {id: Warna}, tone: info}]}
+  - {name: mulai, type: datetime, label: {id: Mulai}, required: true, in_list: true}
+  - {name: selesai, type: datetime, label: {id: Selesai}}
+  - {name: owner, type: link, to: user, label: {id: Penanggung jawab}, in_list: true}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true, if: owner == user.name}
+  - {role: sales_manager, read: true, create: true, write: true, delete: true}
+views:
+  default: calendar
+  calendar: {start: mulai, end: selesai, title: pelanggan, color_by: layanan}
+"""
+
+TUGAS_PROYEK_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: tugas_proyek
+label: {id: Tugas proyek}
+icon: list
+title_field: tugas
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}, required: true, in_list: true}
+  - {name: proyek, type: select, label: {id: Proyek}, in_list: true, options: [{value: renovasi, label: {id: Renovasi}}, {value: cabang, label: {id: Cabang baru}}]}
+  - {name: mulai, type: date, label: {id: Mulai}, in_list: true}
+  - {name: selesai, type: date, label: {id: Selesai}, in_list: true}
+  - {name: kemajuan, type: percent, label: {id: Kemajuan}}
+  - {name: setelah, type: link, to: tugas_proyek, label: {id: Setelah}}
+permissions:
+  - {role: sales_rep, read: true}
+  - {role: sales_manager, read: true, create: true, write: true}
+views:
+  default: gantt
+  gantt: {start: mulai, end: selesai, title: tugas, progress: kemajuan, depends_on: setelah, group_by: proyek}
+"""
+
+
+def enable_calendar_gantt(apps):
+    """Contract 0118: appointments on a calendar (a sales rep reads only their own) and project tasks on a Gantt chart;
+    no other scenario touches them."""
+    crm = os.path.join(apps, "crm")
+    for rel, text in (("models/janji_temu.rk", JANJI_TEMU_RK), ("models/tugas_proyek.rk", TUGAS_PROYEK_RK)):
         with open(os.path.join(crm, rel), "w") as f:
             f.write(text)
 
@@ -6591,6 +6872,7 @@ def main():
         enable_workflow(APPS)
         enable_field_types(APPS)
         enable_tree_single(APPS)
+        enable_calendar_gantt(APPS)
         enable_queue_dashboard(APPS)
         enable_messages(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind

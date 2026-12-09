@@ -6,9 +6,10 @@
  * manager (owner, head office), sharing with roles and "Jadikan bawaan untuk peran…". A view the person cannot use
  * (it filters on a field they cannot see, or on a field that is gone) is listed disabled with its reason.
  *
- * A view is applied in the browser: its view type, columns, sort, group and board become the list's settings, its `in`
- * rows on quick-filter fields become the quick filters, and its other rows and its CEL filter are sent as the list's
- * filter. The kernel evaluates that filter as the viewer (row scope, hidden fields), as for any typed filter.
+ * A view is applied in the browser: its view type, columns, sort, group (a Gantt view's lane, contract 0118) and board
+ * become the list's settings, its `in` rows on quick-filter fields become the quick filters, and its other rows and its
+ * CEL filter are sent as the list's filter. The kernel evaluates that filter as the viewer (row scope, hidden fields), as
+ * for any typed filter.
  *
  * The list's localStorage entry (rk.list.<org>.<model>) stays as "terakhir dipakai" and keeps the id of the picked view
  * (`saved`; "" = the person chose "Semua data"): a list opens with that view when it is still listed and usable, else
@@ -58,9 +59,9 @@
     return f ? f.key : null;
   }
 
-  /** A saved view (as GET /views answers it) → what the list screen holds: prefs {view, sort, columns, group, board},
-   *  the quick-filter selection fval, the rows that are not quick filters (extraRows) and the CEL sent besides the
-   *  quick filters (extra). Empty columns, sort, group or board keep the list's own (base, from loadListPrefs). */
+  /** A saved view (as GET /views answers it) → what the list screen holds: prefs {view, sort, columns, group, board,
+   *  and lane on a Gantt view}, the quick-filter selection fval, the rows that are not quick filters (extraRows) and the
+   *  CEL sent besides the quick filters (extra). Empty columns, sort, group or board keep the list's own (base, from loadListPrefs). */
   function viewState(v, filters, base) {
     base = base || {};
     var fval = {}, extraRows = [];
@@ -70,8 +71,10 @@
       else extraRows.push(r);
     });
     return {
-      prefs: { view: v.view_type || "list", sort: v.sort || base.sort || null, columns: v.columns && v.columns.length ? v.columns.slice() : (base.columns || []),
-        group: v.group_by || null, board: v.board || null },
+      prefs: Object.assign({ view: v.view_type || "list", sort: v.sort || base.sort || null, columns: v.columns && v.columns.length ? v.columns.slice() : (base.columns || []),
+        group: v.view_type === "gantt" ? null : v.group_by || null, board: v.board || null },
+        // a Gantt view keeps its lane in group_by; empty means the model's views.gantt.group_by (contract 0118 §7)
+        v.view_type === "gantt" ? { lane: v.group_by || null } : {}),
       fval: fval, extraRows: extraRows, filter: v.filter || "", extra: andFilter(rowsCEL(extraRows), v.filter || "")
     };
   }
@@ -85,7 +88,8 @@
       var v = (fval || {})[f.key] || [];
       if (v.length) rows.push({ field: f.field || f.key, op: f.multi ? "has_any" : "in", value: v.slice() });
     });
-    return { view_type: prefs.view || "list", sort: prefs.sort || "", columns: (prefs.columns || []).slice(), group_by: prefs.view === "group" ? prefs.group || "" : "",
+    var group = prefs.view === "group" ? prefs.group || "" : prefs.view === "gantt" ? prefs.lane || "" : "";
+    return { view_type: prefs.view || "list", sort: prefs.sort || "", columns: (prefs.columns || []).slice(), group_by: group,
       board: prefs.view === "kanban" ? prefs.board || "" : "", filter_rows: rows.concat(base ? base.extraRows || [] : []), filter: base ? base.filter || "" : "" };
   }
 

@@ -1,4 +1,4 @@
-/* Rangka end-user app: server-backed list views (list, kanban, group-by, report).
+/* Rangka end-user app: server-backed list views (list, tree, kanban, calendar, Gantt, group-by, report).
  *
  * RangkaApp.ListView({model | route.model}) pages through GET /api/v1/r/<model> (q, filter, sort, limit, offset). A route
  * filter (#/r/<model>?filter=<cel>&ket=<text>, from Terkait, contract 0106 §9) is added to every query and shown with
@@ -12,6 +12,12 @@
  * saved views, personal and shared, loaded from GET /api/v1/views/<model>.
  * - Papan: views.kanban as written; without it (or when the person picks another field in "Papan: …", shown when there
  *   is more than one) a board on that select field, cards with the record title and two list columns.
+ * - Kalender (calendar.js, contract 0118): when the model has views.calendar, or a visible date field and is no
+ *   submittable document; the rows of the visible range (rangeClause and'ed with the list's filter, at most 500), mode
+ *   Bulan/Minggu/Hari kept as prefs.cal.
+ * - Gantt (gantt.js, contract 0118): when the model has views.gantt; every matching row (at most 500), lanes on
+ *   prefs.lane (null: views.gantt.group_by, "": none) and the scale kept as prefs.scale. A saved Gantt view keeps the
+ *   lane in group_by.
  * - Daftar: a checkbox column; selected rows show the bulk bar (count and "Hapus pilihan").
  * - Kelompok: group headers (count and the sums of the views.list number columns) from GET /api/v1/aggregate; opening
  *   a group lists its rows (`field == 'v'` added to the filter), 20 at a time with "Muat lagi". The "Lainnya" bucket
@@ -27,14 +33,14 @@
  * every view shows on a 403 permission_denied.
  *
  * Pure helpers (unit-tested in test/list.test.js): celQuote, inClause, buildFilter, sortParam, nextSort, parseSort,
- * listColumns, kanbanColumns, availableViews, boardFields, boardSpec, groupFields, sumFields, mergeCheckGroups, groupFilter, loadListPrefs,
- * saveListPrefs, cardSlots.
+ * listColumns, kanbanColumns, availableViews, boardFields, boardSpec, groupFields, laneFields, sumFields, mergeCheckGroups, groupFilter,
+ * loadListPrefs, saveListPrefs, cardSlots.
  */
 (function (global) {
   "use strict";
 
   var RA = global.RangkaApp = global.RangkaApp || {};
-  var PAGE_SIZE = 20, BOARD_LIMIT = 200, DEBOUNCE_MS = 300, OPEN_DELAY_MS = 1200;
+  var PAGE_SIZE = 20, BOARD_LIMIT = 200, CAL_LIMIT = 500, DEBOUNCE_MS = 300, OPEN_DELAY_MS = 1200;
 
   /* ================================================================ pure helpers */
 
@@ -94,7 +100,8 @@
   }
 
   /* ---------------------------------------------------------------- list views and per-person settings */
-  var VIEWS = ["list", "tree", "kanban", "group", "report"];
+  var VIEWS = ["list", "tree", "kanban", "calendar", "gantt", "group", "report"];
+  var CAL_MODES = ["month", "week", "day"], GANTT_SCALES = ["day", "week", "month"];
   var TREE_LIMIT = 1000; // the tree view loads every record at once (contract 0112 §7), up to this many
   var NUMBER_TYPES = { currency: 1, int: 1, float: 1, percent: 1 }; // money (Decimal) is not summable (contract 0018)
   var GROUP_TYPES = { select: 1, link: 1, check: 1 };
@@ -159,10 +166,21 @@
     return { group_by: g, card: card, fromView: false };
   }
 
-  /** list, group and report always; kanban when the model has views.kanban or a select field a board can use. */
+  function calSpec(meta, model) { return RA.calendarSpec ? RA.calendarSpec(modelOf(meta, model)) : null; }
+  function ganttOf(meta, model) { return RA.ganttSpec ? RA.ganttSpec(modelOf(meta, model), model) : null; }
+
+  /** list, group and report always; kanban when the model has views.kanban or a select field a board can use; the
+   *  tree on a tree model; the calendar with views.calendar or an implicit one (calendar.js calendarSpec), the Gantt
+   *  with views.gantt (contract 0118). */
   function availableViews(meta, model) {
     var has = boardFields(meta, model).length > 0, tree = !!(RA.treeSpec && RA.treeSpec(modelOf(meta, model)));
-    return VIEWS.filter(function (x) { return (x !== "kanban" || has) && (x !== "tree" || tree); });
+    var cal = !!calSpec(meta, model), gantt = !!ganttOf(meta, model);
+    return VIEWS.filter(function (x) { return (x !== "kanban" || has) && (x !== "tree" || tree) && (x !== "calendar" || cal) && (x !== "gantt" || gantt); });
+  }
+
+  /** Fields the Gantt can make lanes of: select, link and check fields (contract 0118 §2). */
+  function laneFields(meta, model) {
+    return (modelOf(meta, model).fields || []).filter(function (f) { return f.type === "select" || f.type === "link" || f.type === "check"; }).map(function (f) { return f.name; });
   }
 
   /** The tree model a group field links to (contract 0112 §4): its groups are rolled up the tree. null otherwise. */
@@ -214,7 +232,8 @@
 
   function defaultView(mm) {
     var v = mm.views || {};
-    if (v.default && VIEWS.indexOf(v.default) >= 0 && (v.default !== "kanban" || v.kanban) && (v.default !== "tree" || mm.tree)) return v.default;
+    var ok = { kanban: !!v.kanban, tree: !!mm.tree, calendar: !!(RA.calendarSpec && RA.calendarSpec(mm)), gantt: !!(RA.ganttSpec && RA.ganttSpec(mm)) };
+    if (v.default && VIEWS.indexOf(v.default) >= 0 && (!(v.default in ok) || ok[v.default])) return v.default;
     if (RA.treeSpec && RA.treeSpec(mm)) return "tree"; // a tree model opens as its tree (contract 0112 §7)
     return v.kanban && v.default !== "list" ? "kanban" : "list";
   }
@@ -236,14 +255,18 @@
       group: groupFields(meta, model).indexOf(saved.group) >= 0 ? saved.group : null,
       board: boardFields(meta, model).indexOf(saved.board) >= 0 ? saved.board : null,
       saved: typeof saved.saved === "string" ? saved.saved : null, // the picked saved view; "" = Semua data (views.js)
-      mine: saved.mine === true // "Ditugaskan ke saya" (contract 0113 §8)
+      mine: saved.mine === true, // "Ditugaskan ke saya" (contract 0113 §8)
+      cal: CAL_MODES.indexOf(saved.cal) >= 0 ? saved.cal : "month", // the calendar's mode (contract 0118 §6)
+      scale: GANTT_SCALES.indexOf(saved.scale) >= 0 ? saved.scale : "week", // the Gantt's scale
+      lane: saved.lane === "" || laneFields(meta, model).indexOf(saved.lane) >= 0 ? saved.lane : null // null: views.gantt.group_by
     };
   }
 
   function saveListPrefs(storage, org, model, prefs) {
     try {
       if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
-        saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true }));
+        saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true, cal: prefs.cal || "month", scale: prefs.scale || "week",
+        lane: typeof prefs.lane === "string" ? prefs.lane : null }));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -315,6 +338,7 @@
   RA.movableBoard = movableBoard;
   RA.boardSpec = boardSpec;
   RA.groupFields = groupFields;
+  RA.laneFields = laneFields;
   RA.sumFields = sumFields;
   RA.groupFilter = groupFilter;
   RA.rollupTree = rollupTree;
@@ -700,7 +724,8 @@
     return h(ListBody, { key: m + "|" + rf, ctx: ctx, model: m, routeFilter: rf, routeNote: (p.route && p.route.ket) || "" });
   }
 
-  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", group: "Kelompok", report: "Laporan" };
+  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", calendar: "Kalender", gantt: "Gantt", group: "Kelompok", report: "Laporan" };
+  var VIEW_ICON = { calendar: "calendar", gantt: "time" };
   function localStore() { try { return global.localStorage; } catch (e) { return null; } }
   function andFilter(a, b) { return a && b ? "(" + a + ") && " + b : a || b; }
 
@@ -719,6 +744,14 @@
     var bfields = boardFields(ctx.meta, m), spec = boardSpec(ctx.meta, m, prefs.board);
     if (view === "kanban" && !spec) view = "list";
     if (view === "group" && !gfield) view = "list";
+    // the calendar and the Gantt (contract 0118): their specs as this viewer's meta has them
+    var cspec = calSpec(ctx.meta, m), gspec = ganttOf(ctx.meta, m);
+    if (view === "calendar" && !cspec) view = "list";
+    if (view === "gantt" && !gspec) view = "list";
+    var lane = typeof prefs.lane === "string" ? prefs.lane : gspec ? gspec.groupBy : "";
+    var cas = useState(function () { return new Date(); }), calAt = cas[0], setCalAt = cas[1];
+    var crange = view === "calendar" ? RA.calendarRange(prefs.cal, calAt) : null;
+    var calClause = crange ? RA.rangeClause(cspec, crange.from, crange.to) : "";
     var sort = parseSort(prefs.sort), columns = prefs.columns;
     var qs = useState(""), query = qs[0], setQuery = qs[1];
     var dqs = useState(""), dq = dqs[0], setDq = dqs[1];
@@ -814,9 +847,9 @@
       setSelected({});
       if (view === "group") { setLoading(false); return; }
       setLoading(true);
-      var whole = board || view === "tree";
-      ctx.api.list(m, { q: dq || undefined, filter: filter || undefined, sort: whole ? undefined : sortParam(sort), assignedTo: assignedTo,
-        limit: view === "tree" ? TREE_LIMIT : board ? BOARD_LIMIT : PAGE_SIZE, offset: whole ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
+      var timeline = view === "calendar" || view === "gantt", whole = board || view === "tree" || timeline;
+      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, calClause) || undefined, sort: whole ? (view === "calendar" ? cspec.start : undefined) : sortParam(sort),
+        assignedTo: assignedTo, limit: view === "tree" ? TREE_LIMIT : board ? BOARD_LIMIT : timeline ? CAL_LIMIT : PAGE_SIZE, offset: whole ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
         if (mine !== seq.current) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
         setData({ rows: r.data || [], total: r.total != null ? r.total : (r.data || []).length });
@@ -828,7 +861,7 @@
         setLoading(false);
       });
       // refetch for another org, or once the user has signed in again after this list was refused with 401
-    }, [m, dq, filter, sortParam(sort), page, view, reload, mine, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
+    }, [m, dq, filter, calClause, sortParam(sort), page, view, reload, mine, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
 
     // totals over every matching row: the report's footer and the group-by headers (none in preview)
     var sums = view === "group" || view === "report" ? sumFields(ctx.meta, m, columns) : [];
@@ -921,6 +954,11 @@
         return { label: colLabel(eng, m, f), checked: f === spec.group_by, onSelect: function () { setPrefs({ board: f }); } };
       }));
     }
+    function laneItems() {
+      return [{ heading: "Kelompokkan menurut" }, { label: "Tanpa kelompok", checked: !lane, onSelect: function () { setPrefs({ lane: "" }); } }].concat(laneFields(ctx.meta, m).map(function (f) {
+        return { label: colLabel(eng, m, f), checked: f === lane, onSelect: function () { setPrefs({ lane: f }); } };
+      }));
+    }
     function groupItems() {
       return [{ heading: "Kelompokkan menurut" }].concat(gfields.map(function (f) {
         return { label: colLabel(eng, m, f), checked: f === gfield, onSelect: function () { setPrefs({ group: f }); } };
@@ -934,9 +972,10 @@
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, "Ditugaskan ke saya") : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
-      board || view === "tree" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board || view === "tree" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
-    var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v] }; }),
+      view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: "Kelompok: " + (lane ? colLabel(eng, m, lane) : "tidak ada"), items: laneItems }) : null,
+      board || view === "tree" || view === "calendar" || view === "gantt" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
+      board || view === "tree" || view === "calendar" || view === "gantt" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
+    var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
     var picker = RA.ViewPicker && vlist ? h(RA.ViewPicker, { key: "vp", ctx: ctx, model: m, list: vlist, picked: picked, dirty: viewDirty, readOnly: ctx.readOnly,
@@ -957,12 +996,13 @@
       extra: newBtn ? [search, newBtn] : [search] });
     // in Ubah an empty board still shows its columns, so stages can be added and ordered before the first record;
     // a failed aggregate is not an empty list: the group view shows its error and "Coba lagi"
-    if (!busy && !total && !filtered && !(u.on && board) && !(view === "group" && aggErr)) {
+    // the calendar shows its empty period (the range is a filter of its own), never "Belum ada"
+    if (!busy && !total && !filtered && !(u.on && board) && !(view === "group" && aggErr) && view !== "calendar") {
       return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, chips, toolbar,
         h(R.EmptyState, { title: "Belum ada " + lower(label), actions: canCreate ? h(R.Button, { variant: "primary", icon: "add", className: "ap-create", onClick: create }, "Buat yang pertama") : null })));
     }
 
-    var pager = !board && view !== "group" && view !== "tree" && data.total > PAGE_SIZE
+    var pager = !board && view !== "group" && view !== "tree" && view !== "calendar" && view !== "gantt" && data.total > PAGE_SIZE
       ? h(R.Pagination, { key: "pg:" + dq + "|" + filter + "|" + sortParam(sort), total: data.total, page: page, pageSize: PAGE_SIZE, jumper: false, onChange: setPage }) : null;
 
     /* ---- selection: the bulk bar shows the count and clears it (bulk actions need their own design) */
@@ -1007,12 +1047,23 @@
         bulkResult.held.map(function (f) { return h("li", { key: "h" + f.name, className: "is-held" }, h("b", null, bulkResult.titles[f.name] || f.name), h("span", null, "Menunggu persetujuan")); }),
         bulkResult.ok.map(function (f) { return h("li", { key: "o" + f.name, className: "is-ok" }, h("b", null, f.number), h("span", null, "Diajukan")); }))) : null;
 
+    /* ---- calendar and Gantt: moved records replace their row; read only per contract 0118 §4 */
+    function movedRow(rec) { setData(function (cur) { return { rows: cur.rows.map(function (r) { return r.name === rec.name ? rec : r; }), total: cur.total }; }); }
+    function fixedField(f) { var fd = f && eng.field(m, f); return !!fd && (!!fd.read_only || !!fd.compute); }
+    function scheduleReadOnly(sp) { return !!ctx.readOnly || !!(mm.can && mm.can.write === false) || fixedField(sp.start) || fixedField(sp.end); }
+
     var body;
     if (board) {
       body = loading ? h("div", { className: "pv-board" }, [0, 1, 2, 3].map(function (i) { return h(R.Skeleton, { key: i, variant: "card", height: 180 }); }))
         : h(Kanban, { key: spec.group_by, model: m, spec: spec, rows: data.rows, onMoved: function (rec) {
           setData(function (cur) { return { rows: cur.rows.map(function (r) { return r.name === rec.name ? rec : r; }), total: cur.total }; });
         } });
+    } else if (view === "calendar" && RA.CalendarView) {
+      body = h(RA.CalendarView, { ctx: ctx, model: m, spec: cspec, rows: data.rows, total: data.total, loading: loading, mode: prefs.cal, at: calAt,
+        readOnly: scheduleReadOnly(cspec), onMode: function (x) { setPrefs({ cal: x }); }, onAt: setCalAt, onMoved: movedRow });
+    } else if (view === "gantt" && RA.GanttView) {
+      body = h(RA.GanttView, { ctx: ctx, model: m, spec: gspec, rows: data.rows, total: data.total, loading: loading, lane: lane, scale: prefs.scale,
+        readOnly: scheduleReadOnly(gspec), onScale: function (x) { setPrefs({ scale: x }); }, onMoved: movedRow });
     } else if (view === "tree" && RA.TreeView) {
       body = h(RA.TreeView, { ctx: ctx, model: m, rows: data.rows, total: data.total, loading: loading, onChanged: function () { setReload(function (x) { return x + 1; }); } });
     } else if (view === "group") {

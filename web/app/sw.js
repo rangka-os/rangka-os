@@ -56,6 +56,8 @@
     "api.js",
     "engine.js",
     "tree.js",
+    "calendar.js",
+    "gantt.js",
     "list.js",
     "views.js",
     "fields.js",

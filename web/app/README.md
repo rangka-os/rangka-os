@@ -130,8 +130,10 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `api.js` | `RangkaAppAPI`: every kernel call, `ApiError`, feature detection, `parseRupiah` / `rupiah` |
 | `shell.js` | Router, sign-in, the shell from `layout.shell` (sidebar or top nav), ⌘K, density, org switcher, 401 handling, Ubah state and the menu editor; mounts last |
 | `ubah.js` | Change-set op builders (pure), Ubah helpers, and the shared Ubah UI: mode toggle, bar, preview banner, change-set card, add dialogs |
-| `list.js` | List (server search, quick filters, sort, pages), kanban, Kelompok (rolled up a tree when the group field links to one) and report; a single (settings) model opens its form instead (contract 0112) |
+| `list.js` | List (server search, quick filters, sort, pages), kanban, Kalender and Gantt (calendar.js, gantt.js), Kelompok (rolled up a tree when the group field links to one) and report; a single (settings) model opens its form instead (contract 0112) |
 | `tree.js` | The Pohon view of a tree model (contract 0112 §7): fold and unfold, Tambah anak, drag or Pindahkan to move a node; ARIA tree with arrow keys |
+| `calendar.js` | The Kalender view (contract 0118): Bulan, Minggu and Hari over `views.calendar` or the first visible date field, the visible range as a clause on the list request, drag or "Ubah jadwal" to reschedule (a PATCH); the shared "Ubah jadwal" dialog |
+| `gantt.js` | The Gantt view (contract 0118): bars over `views.gantt` in lanes, progress, dependency arrows and late marks, drag to move or stretch a bar (a PATCH); read only under 768px |
 | `views.js` | Saved views in lists (contract 0102): the Tampilan picker, Simpan tampilan, rename, share, role defaults, delete |
 | `form.js` | Form, field editors, link search, child grid, live preview, lifecycle bar, actions, server errors; a single model's record through `GET`/`PUT /r/<model>` |
 | `fields.js` | Field editors and read-only renderers |

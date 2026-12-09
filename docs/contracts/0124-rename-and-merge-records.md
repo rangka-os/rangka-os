@@ -188,6 +188,9 @@ After the move the target's subtree is re-pathed, and a result deeper than 64 le
 - **Owner approval through the approvals table** (verb `merge`, approvers `[owner]`), not a refusal: it gives a
   non-owner a way to ask, the owner a place to decide (Persetujuan), and reuses snapshot binding, single use, audit and
   notices of 0007.
+- **The owner approves a pending merge rather than starting another**: as for every held verb (0007), a call with
+  the same snapshot and args reuses the pending request, so the owner's own merge of a pair someone already asked to
+  merge answers 202 with that request, which the owner then approves in Persetujuan.
 - **"Submitted links" counts cancelled documents too** (docstatus 2): they are as immutable as submitted ones.
 - **Documents are never merged** (`merge_submittable`): merging two invoices has no meaning; renaming one does (with
   `allow_rename`).
@@ -218,11 +221,13 @@ After the move the target's subtree is re-pathed, and a result deeper than 64 le
   multilinks (with the dedupe), dynamic links (and leaves a dynamic link to another model alone), comments,
   assignments, attachments, approvals, notices, portal links, flow keys and Sampah entries; keeps the uid; writes the
   `renamed` version and the `record.renamed` audit with both names; leaves another organisation's records of the same
-  names alone (row-level security); refuses without `allow_rename`, without the grant, outside the row scope, onto a
+  names alone (row-level security); refuses without `allow_rename`, without the grant or outside its `if:`, onto a
   taken name, with a bad name. A merge moves everything to the target (multilink dedupe, assignment collision),
   deletes the source into Sampah with a `merged` version, holds for the owner when a submitted document links the
   source and runs on approval, runs at once for the owner, refuses submittable models; tree merges move children,
   re-path and refuse `tree_cycle` and `tree_parent_not_group`.
-- REST (`internal/api`): the route's answers 200, 202, 400, 404, 409 and 422.
-- Web app: node test for the rename request; Playwright `test_rename_and_merge` (rename a customer from its form, see
+- REST (`internal/server/rename_test.go`, DB): the route's answers 200, 202 (and the owner's approval running it), 400,
+  403, 404, 409 and 422, and `/meta` `allow_rename` and `can.rename`.
+- Web app: node tests for `api.rename`, the dialog's helpers (`renameOffered`, `renameNameError`, `renameNote`,
+  `renameFailure`) and Riwayat's `historyAction` for `renamed` and `merged`; Playwright `test_rename_and_merge` (rename a customer from its form, see
   the new name; merge a duplicate and land on the target) at 1280 and 400 px.

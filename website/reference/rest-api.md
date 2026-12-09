@@ -543,12 +543,31 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | GET | `/system/status` | Version, uptime, deploy target, schema version, every capability's driver and health, connectors health, OIDC clients |
 | GET | `/system/jobs?state=` · `/system/jobs/{id}` | Queue jobs |
 | POST | `/system/jobs/{id}/replay` | Queue a dead-lettered (`discarded`) job again as a new job → `202 {id, replay_of}`. The dead-letter row stays. A connector call is rendered again with the org's current keys, so set the missing key first, then replay. A second replay of the same job returns the first replay. Owner or a `connector_auth` role only (`403`; Zafdoz and helpers `403 ai_forbidden`); a job that is not dead-lettered → `409 job_not_dead`. Audited as `job.replay` |
-| GET | `/system/audit?kind=&actor=&org=&limit=` | Audit log |
+| GET | `/system/audit?kind=&actor=&org=&limit=` | Audit log; `access.*` and `audit.*` entries only for an owner |
 | GET | `/orgs` · `/orgs/{id}/members` | Organisations (with plan and usage) and members |
 | GET | `/files` · `/files/{path}` | Every metadata file with kind and layer; one file's text and parsed form (`/files/meta/…` is an older alias) |
 | POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only), `members:write` and `webhooks:write` (an owner only). Browser sessions only: a token caller gets `403 forbidden` |
 | GET | `/plan` | The tenant's plan, every plan of `features.rk`, usage against the limits (`ok`, `near` from 80%, `full`, `over`), notices and what is read-only after a downgrade ([contract 0028](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0028-plan-limits.md)) |
 | GET | `/catalogue` | Every module, app and connector this kernel can install, with its state for the site; for people who may propose change sets. Read only for now ([contract 0036](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0036-catalogue-in-the-platform.md)) |
+
+### Audit log and access log (contract 0123)
+
+Reads of a model with `sensitive: true` are written to the audit log before the answer leaves: `access.view` (a
+record, a single model's record, its versions or timeline, a Sampah entry; MCP `rangka_get_record`,
+`rangka_record_versions`, `rangka_record_timeline`, `rangka_trash` with a `uid`), `access.list` (`GET /r/{model}`, MCP
+`rangka_query`), `access.export` (`/export/r/{model}`, and `/export/dashboards/{name}` when a widget reads a sensitive
+model), `access.print` (every print, in place of `record.print`) and `access.report` (`/aggregate/{model}`, and
+`/dashboards/{name}` or MCP `rangka_dashboard` over a sensitive model). `data` carries `via`, `actor_kind`, `token_id`,
+`ip` and `device` with what was read. A view, list or report of the same target by the same person within 5 minutes is
+one entry. When the entry cannot be written the read answers `500 audit_failed`.
+
+The owner reads the log (a browser session, or an owner's API or OIDC token; the assistant and a PIN session get `403
+forbidden`):
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/audit?actor=&model=&kind=&from=&to=&before=&limit=` | `{data: [{id, at, actor, kind, model, target, summary, data}], next}`, newest first. `kind` is comma-separated kinds or prefixes (at most 10: `access.view,record.`), `model` matches the target's model or a dashboard entry's `data.models`, `from`/`to` are `YYYY-MM-DD` in the organisation's time zone, `limit` 1–200 (default 50); `400 bad_request` for a bad date, `from` after `to` or too many kinds |
+| GET | `/audit/export?…&format=csv\|xlsx&sep=semicolon` | The same filters as a download `log-audit-<date>.csv` (at most 50,000 rows, `X-Export-Truncated` past that): Waktu, Pengguna, Aksi, Jenis data, Sasaran, Ringkasan, Lewat, Alamat IP, Data. Audited as `audit.exported` with the filters and the row count before the file leaves |
 
 ### Ruang coba (sandbox org)
 

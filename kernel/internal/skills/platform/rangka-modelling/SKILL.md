@@ -154,6 +154,10 @@ Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max
   link, so deleting the parent takes it along into Sampah. A link that may go empty (a lead's sales rep):
   `on_delete: set_null`. Documents keep the default `restrict`.
 - Approval thresholds go in `approvals` on the model or an overlay (`on: submit`, `when`, `approvers`).
+- Data whose readers the owner must be able to name (pay and payslips, identity numbers, health, bank details, a
+  customer list the business guards): `sensitive: true` on the document model (never a child model). Every open,
+  list, export, print and report of it is written to the owner's Log audit (contract 0123). A company marks a
+  module's model in its overlay (`custom/<model>.rk`: `sensitive: true`); an overlay cannot unmark one.
 
 ## 6. Relations
 

@@ -40,6 +40,12 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 Results come as `content: [{type: "text", text: <json>}]` plus `structuredContent`; errors set `isError: true` with
 `{error: {code, message}}`.
 
+On a model with `sensitive: true`, `rangka_get_record`, `rangka_query`, `rangka_record_versions`,
+`rangka_record_timeline`, `rangka_trash` (with a `uid`) and `rangka_dashboard` (over a sensitive model) are written to
+the owner's audit log with `via: mcp`, like the same reads over REST
+([contract 0123](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0123-access-log-and-audit-export.md)).
+When the entry cannot be written the tool answers `audit_failed`.
+
 Tools follow the caller's model permissions, like REST.
 
 There is deliberately **no tool to approve or apply a change set**: a person does that in the Console or the app.

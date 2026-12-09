@@ -95,6 +95,11 @@ On a model, `trash: false` makes deletes permanent instead of moving the record 
 `allow_rename: true` lets people with the `rename` permission rename a record and merge duplicates
 ([Renaming and merging](/concepts/relations#renaming-and-merging-a-record)); not on child, single, `append_only` or
 `naming_on: device` models.
+On a model, `sensitive: true` records every read of its data (opening a record, lists, exports, prints, totals and
+dashboards over it) in the owner's audit log, with who, when, how and from which address; the form says so
+([contract 0123](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0123-access-log-and-audit-export.md)).
+Not on a child model. A company marks a module's model in its overlay (`custom/<model>.rk`: `sensitive: true`), and
+an overlay cannot turn it off. Dropping it is a high-risk change set.
 
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends
 is dropped and the default or the stored value stays. A table's `min_rows` is checked when a client saves the

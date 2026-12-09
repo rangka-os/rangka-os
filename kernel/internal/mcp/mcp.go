@@ -179,7 +179,7 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 			"serverInfo":      map[string]any{"name": "rangka-os", "title": "Rangka OS kernel", "version": h.Version},
 			"_meta":           map[string]any{"rangka/principal": c.Principal},
 			"instructions": "Rangka OS: read metadata (rangka_meta, rangka_get_file), query records (rangka_query, rangka_get_record), their history (rangka_record_versions), what links to them (rangka_links) and deleted records in Sampah (rangka_trash), " +
-				"read dashboards and system status, and propose metadata changes as change sets (propose → validate → preview). " +
+				"pivot records and run reports (rangka_pivot, rangka_report), read dashboards and system status, and propose metadata changes as change sets (propose → validate → preview). " +
 				"A person approves and applies change sets in the Console; there is no tool for that. " +
 				"Agents can list document approvals (rangka_approvals_list); approving or rejecting one needs a person.",
 		}
@@ -286,7 +286,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_pivot": true, "rangka_report": true,
 	"rangka_message_preview": true,
 }
 
@@ -309,6 +309,9 @@ func obj(props map[string]any, required ...string) map[string]any {
 
 func tools() []any {
 	strp := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+	strList := func(d string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": d}
+	}
 	ro := map[string]any{"readOnlyHint": true, "openWorldHint": false}
 	return []any{
 		map[string]any{"name": "rangka_meta", "title": "Installation metadata", "description": "Apps, models (fields, rules, views), dashboards, theme and layout of this installation (GET /api/v1/meta).", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -331,6 +334,11 @@ func tools() []any {
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}), "annotations": ro},
 		map[string]any{"name": "rangka_record_timeline", "title": "Record timeline", "description": "Everything that happened to a record, newest first, in one list (contract 0105): versions and status changes (fields hidden from the caller left out), comments, approval requests and decisions, attachments, and the caller's own notices about it. Each entry has kind (version, status, comment, approval, attachment, notice) and that payload. Page with before = the next of the previous answer; a page can hold fewer than limit entries and still have next.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
+		map[string]any{"name": "rangka_pivot", "title": "Pivot records", "description": "Group the records of a model into rows and columns with totals (contract 0120): rows (up to 3) and cols (up to 2) are fields, a date field with a grain as posting_date:month (day, week, month, quarter, year); values (1 to 6) are count or sum|avg|min|max:<number field>. The same records as rangka_query with filter and view (a saved pivot view supplies its rows, cols and values when none is given); evaluated as the caller. Answers row_keys, col_keys, cells[row][col], row_totals, col_totals, total and count.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "rows": strList("axes: field or field:grain"), "cols": strList("axes: field or field:grain"),
+				"values": strList("count or sum|avg|min|max:<field>"), "filter": strp("CEL expression"), "view": strp("saved view id (vw_…)")}, "model"), "annotations": ro},
+		map[string]any{"name": "rangka_report", "title": "Reports", "description": "Without name: the reports the caller may open (contract 0120), each a pivot (model, rows, cols, values) or a query report (params, columns). With name: run it as the caller; params are a query report's parameter values as text (dates YYYY-MM-DD), defaults apply to the rest. A query report answers columns, rows (arrays in column order), labels (link titles by column index), totals and truncated.",
+			"inputSchema": obj(map[string]any{"name": strp("report name"), "params": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}), "annotations": ro},
 		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_system_status", "title": "System status", "description": "Kernel version, capabilities (db, cache, queue, scheduler, realtime …), apps and counts.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_changeset_propose", "title": "Propose a change set", "description": "Propose metadata changes. ops: [{op: create|replace|patch|delete, path: modules/<module>/models/<m>.rk | apps/<app>/app.rk | system.rk | config.rk | themes/<t>.rk | …, content: full .rk text (create/replace), patch: RFC 6902 list (patch)}]. Returns the change set with layers and risk; a person must approve it.",
@@ -408,6 +416,23 @@ func versionCursor(s string) (int64, error) {
 	return n, nil
 }
 
+// larg reads a list of strings, or one comma-separated string.
+func larg(args map[string]any, k string) []string {
+	switch v := args[k].(type) {
+	case string:
+		return engine.ParsePivotSpec(v, "", "").Rows
+	case []any:
+		var out []string
+		for _, x := range v {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 func iarg(args map[string]any, k string) int {
 	if v, ok := args[k].(float64); ok {
 		return int(v)
@@ -482,6 +507,40 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_dashboard":
 		d, _, err := e.Dashboard(ctx, c.Actor, sarg(args, "name"), iarg(args, "period"))
 		return d, err
+	case "rangka_pivot":
+		model := sarg(args, "model")
+		opts := engine.ListOpts{Filter: sarg(args, "filter")}
+		spec := engine.PivotSpec{Rows: larg(args, "rows"), Cols: larg(args, "cols"), Values: larg(args, "values")}
+		if id := sarg(args, "view"); id != "" {
+			o, view, err := e.ApplyView(ctx, c.Actor, model, id, opts, true)
+			if err != nil {
+				return nil, err
+			}
+			opts = o
+			if spec.Empty() {
+				spec = view.Pivot
+			}
+		}
+		return e.Pivot(ctx, c.Actor, model, opts, spec)
+	case "rangka_report":
+		name := sarg(args, "name")
+		if name == "" {
+			return map[string]any{"data": e.Reports(c.Actor)}, nil
+		}
+		r, err := e.Report(c.Actor, name)
+		if err != nil {
+			return nil, err
+		}
+		if r.Type == "pivot" {
+			return e.RunPivotReport(ctx, c.Actor, r, engine.ListOpts{})
+		}
+		params := map[string]string{}
+		if m, ok := args["params"].(map[string]any); ok {
+			for k, v := range m {
+				params[k] = fmt.Sprint(v)
+			}
+		}
+		return e.RunQueryReport(ctx, c.Actor, r, params)
 	case "rangka_system_status":
 		return h.Status(ctx, c.Actor.Org), nil
 	case "rangka_catalogue":

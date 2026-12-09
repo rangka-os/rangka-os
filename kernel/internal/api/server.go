@@ -339,6 +339,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/screens/{name}", a(s.getScreen))
 	mux.HandleFunc("GET /api/v1/export/r/{model}", a(s.exportRecords))
 	mux.HandleFunc("GET /api/v1/export/dashboards/{name}", a(s.exportDashboard))
+	// pivots and reports (contract 0120)
+	mux.HandleFunc("GET /api/v1/pivot/{model}", a(s.pivotRecords))
+	mux.HandleFunc("GET /api/v1/reports", a(s.listReports))
+	mux.HandleFunc("GET /api/v1/reports/{name}", a(s.runReport))
+	mux.HandleFunc("GET /api/v1/export/pivot/{model}", a(s.exportPivot))
+	mux.HandleFunc("GET /api/v1/export/reports/{name}", a(s.exportReport))
 	mux.HandleFunc("POST /api/v1/flows/{name}/run", a(s.runFlow))
 	// imports
 	mux.HandleFunc("POST /api/v1/imports/{import}", a(s.previewImport))

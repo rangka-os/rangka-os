@@ -116,6 +116,34 @@ The web app offers the board (Papan) on any model with a writable, visible `sele
 without `views.kanban`: its columns are that field's options, and people pick the field per person when there is more
 than one. `views.kanban` sets the default field, the card, the sum and the column order.
 
+## Trees
+
+A hierarchy (chart of accounts, item categories, locations, org units) declares its parent link
+([contract 0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-tree-and-single-models.md)):
+
+```yaml
+name: account
+tree: {parent: parent_account, leaf_field: is_group}
+fields:
+  - {name: account_name, type: data, required: true}
+  - {name: parent_account, type: link, to: account}
+  - {name: is_group, type: check}
+```
+
+The kernel keeps a materialised path for every record, refuses a parent that would close a loop, and answers subtree
+queries: `?descendants_of=` and `?ancestors_of=` on the list, `descendant_of(link, 'X')` and `ancestor_of(link, 'X')` in
+expressions, and roll-up totals (`/aggregate/{model}?group=<link>&rollup=1`). With `leaf_field` (a check field, true on
+a group) a group may have children but takes no postings: a link from another model must point at a leaf unless the
+field sets `allow_group: true`, and a parent must be a group. The web app opens a tree model in the Pohon view: fold
+and unfold, Tambah anak, drag a node onto another (or Pindahkan) to move it.
+
+## Settings (single models)
+
+`single: true` makes a model hold one record per organisation, named after the model: settings the owner edits in the
+app, which rules read as `settings.<model>.<field>`. Its menu entry opens straight to the form, `GET` and `PUT
+/api/v1/r/<model>` read and save it, and a second record is refused. Before the first save the record reads as its
+defaults. A single model has no `naming`, `is_submittable`, `tree` or `workflow`.
+
 ## System fields
 
 Every record has `name` (its id, from `naming`), `created_by`, `created_at` and `modified_at`, and is stored per

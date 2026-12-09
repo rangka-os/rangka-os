@@ -8,9 +8,10 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400) |
-| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). A single (settings) model answers its one record instead of a list |
+| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>&rollup=1` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)); `rollup=1` rolls the groups up a tree |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
+| PUT | `/r/{model}` | A single (settings) model's record: created on the first save (201), updated after (200) ([below](#trees-and-settings)) |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
 | POST | `/r/{model}/{name}/actions/{action}` | Runs the hook; 202 `{job_id}` when the action has `queue:`, 202 as above when it waits for approval |
@@ -25,6 +26,25 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
 | POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
+
+## Trees and settings
+
+Contract [0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-tree-and-single-models.md).
+
+- **Tree models** (`tree: {parent, leaf_field?}`): `GET /r/{model}?descendants_of=<name>` (or `ancestors_of`) keeps the
+  records strictly below (above) one record; with `/aggregate/{model}` and `/export/r/{model}` too. The anchor must be a
+  record the caller can read, else nothing matches; on another model it is 400 `not_a_tree`. Saves answer 422
+  `tree_cycle` (the parent is the record or one below it), `tree_depth` (over 64 levels), and with a `leaf_field`
+  `tree_parent_not_group`, `tree_group_posting` (a link to a group without `allow_group`), `tree_group_has_children` and
+  `tree_leaf_has_postings`.
+- **Roll-ups:** `GET /aggregate/{model}?group=<link to a tree model, or name on the tree>&rollup=1&fn=…` sums each
+  group's own rows and every row below it. Groups come parents first with `parent` and `depth`; only tree records the
+  caller may read are groups (a hidden record's rows count toward its nearest readable ancestor); empty values make the
+  last group (`key: null`); at most 1,000 groups (`truncated: true`), no `other`.
+- **Single models** (`single: true`): `GET /r/{model}` answers the organisation's one record, named after the model, or
+  before the first save its defaults with `_unsaved: true`. `PUT /r/{model}` saves it (201 the first time, needs
+  `create`; 200 after, needs `write`). A second record is 409 `single_exists`; `/r/{model}/{model}` works as for any
+  record. Expressions read it as `settings.<model>.<field>`.
 
 ## Record history
 
@@ -306,6 +326,8 @@ scope, so `count` always equals the list's `total`.
 }
 ```
 
+With `rollup=1` the groups roll up a tree instead ([Trees and settings](#trees-and-settings)).
+
 Errors: 400 for an unknown or table `group`, a `sum|avg|min|max` over a field that is not currency, int, float or percent, a
 bad `fn`, a `filter` that does not compile, or a child model; 404 for an unknown model; 403 without a read grant.
 There is no preview variant.
@@ -318,6 +340,7 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | --- | --- |
 | `GET` record, list, `/aggregate/{model}`, `/events`; any `/views/{model}` route | `read` |
 | `POST /r/{model}` | `create` |
+| `PUT /r/{model}` (single model) | `create` on the first save, `write` after |
 | `PATCH`, `actions/{action}`, any other lifecycle verb | `write` |
 | `DELETE` | `delete` |
 | `submit`, `cancel`, `amend` | the same name |

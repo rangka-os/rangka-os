@@ -58,8 +58,11 @@ computes. A records list filter (`?filter=`) refuses `split()`. Contract 0087. `
 | `edi_parse(text)`, `edi_render(tree)` | an EDIFACT or X12 interchange as a tree and back (contract 0095); connectors and flows only (`flow_only_function` in a model; refused in a list `?filter=`) | `edi_parse(event.text).messages` |
 | `edi_segments(msg, 'TAG')`, `edi_loops(msg, 'LIN')`, `edi_value(seg, e, c?, r?)` | segments by tag, line-item loops, element `e` component `c` (1-based, null when empty) | `edi_value(edi_segments(m, 'BGM')[0], 2)` |
 | `edi_ack(tree, control)` | the CONTRL / 997 acknowledgement tree | `edi_render(edi_ack(t, 'ACK1'))` |
+| `descendant_of(x, 'ROOT')`, `ancestor_of(x, 'NODE')` | whether `x` (a link to a tree model, or `name` on the tree model) is strictly below or above that record (contract 0112); not in a field a paired device computes (`device_server_only`) | `kategori == 'K1' \|\| descendant_of(kategori, 'K1')` |
 
-Globals: `user` (`user.name`, `user.roles`, `user.outlets`), `org`, `tax`, `event`, `true`, `false`, `null`.
+Globals: `user` (`user.name`, `user.roles`, `user.outlets`), `org`, `tax`, `event`, `true`, `false`, `null`, and
+`settings.<model>.<field>`: the organisation's record of a single (settings) model, its defaults before the first save
+(contract 0112; `unknown_settings` when the model is not single).
 
 ## Values
 

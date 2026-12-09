@@ -71,6 +71,15 @@ model with this table.
 | A **history** that must never be edited | stock moves, ledger entries | a module ledger (`append_only`); a company never needs its own: use the module's documents |
 | A small fixed **list of states or kinds** | status, payment method, contract type | a `select` with `options` |
 | A **list the owner keeps growing** or that carries its own data | categories with a rate, service areas | its own model and a `link` to it |
+| A **hierarchy**: a node sits under another node of the same list | chart of accounts, item categories, locations, org units | a model with `tree: {parent: <link to itself>, leaf_field: is_group}`; never a hand-made parent link with its own loop rule |
+| **Settings**: one set of values per business, edited by the owner | shop settings, default warehouse, credit limit | a model with `single: true`, read in rules as `settings.<model>.<field>`; never a one-row model with a "only one row" guard |
+
+**Trees and settings (contract 0112).** A `tree:` model gets the Pohon view, subtree filters
+(`?descendants_of=`, `descendant_of(link, 'X')`) and roll-up totals (`group=<link>&rollup=1`); the kernel refuses loops.
+With `leaf_field` (a `check` field, true on a group) only leaves take postings: a link from another model to a group is
+refused unless the field says `allow_group: true` (a budget per account group). A `single: true` model has one record
+per business named after the model; it has no `naming`, `is_submittable`, `tree` or `workflow` (`single_conflict`), and
+its menu entry opens straight to the form.
 
 **Aggregates.** A document and its lines are saved, submitted and cancelled as one unit. Put a rule that spans lines
 on the parent (`scores.map(s, ...).sum() == 0`). Never make lines their own top-level model that the user must keep in
@@ -112,7 +121,7 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 | Proof (photo, file, signature) | `image`, `attach`, `signature` | `text` holding a URL |
 
 Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidden`, `depends_on`, `in_list`,
-`in_filter`, `unique`, `index`, `help`, `peek` and `on_delete` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
+`in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
 Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max` (numbers, dates, times), `message`,
 `required_if` and `read_only_if` (CEL); an overlay adds them to app fields with `checks` (contract 0111).
 

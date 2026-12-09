@@ -3,7 +3,11 @@ package connkit
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -637,6 +642,15 @@ func renderRequests(l *Loaded, override map[string]string, res *Result) {
 		switch {
 		case override[n] != "":
 			fields[n] = override[n]
+		case secret && rsaKeyFields(c)[n]:
+			// an RSA signing key gets a throwaway PEM key, so a request signed with rsa-sha256 renders (contract 0089
+			// with 0077 §2); the signature it shows is not the vendor's
+			pk, err := throwawayRSAKey()
+			if err != nil {
+				res.fail("auth %s: no throwaway RSA key: %v", n, err)
+				continue
+			}
+			fields[n] = pk
 		case secret:
 			fields[n] = placeholderAuth(n, true)
 		case hostVals[n] != "":
@@ -704,10 +718,13 @@ func renderRequests(l *Loaded, override map[string]string, res *Result) {
 			req.Headers[k] = v
 		}
 		if m.Method != "MAIL" {
-			// Call adds these to every request
-			req.Headers["Accept"] = "application/json"
-			if m.BodyBytes != nil {
-				req.Headers["Content-Type"] = "application/json"
+			// Call adds these to every request: the body's Content-Type (contract 0083 §6), and Accept unless the action
+			// asks for another answer type
+			if m.HasBody() {
+				req.Headers["Content-Type"] = m.ContentType
+			}
+			if !hasHeader(req.Headers, "Accept") {
+				req.Headers["Accept"] = "application/json"
 			}
 		}
 		if m.BodyBytes != nil {
@@ -796,6 +813,54 @@ func mailPlaceholders(c map[string]any) map[string]string {
 	}
 	walk("", c["mail"])
 	return out
+}
+
+// rsaKeyFields are the auth fields an rsa-sha256 auth.sign or token_sign signs with (contract 0077 §2).
+func rsaKeyFields(c map[string]any) map[string]bool {
+	out := map[string]bool{}
+	auth := meta.AsMap(c["auth"])
+	for _, k := range []string{"sign", "token_sign"} {
+		sg := meta.AsMap(auth[k])
+		if strings.EqualFold(meta.Str(sg, "alg"), "rsa-sha256") {
+			if f := strings.TrimPrefix(strings.TrimSpace(meta.Str(sg, "key")), "auth."); f != "" {
+				out[f] = true
+			}
+		}
+	}
+	return out
+}
+
+var (
+	rsaOnce sync.Once
+	rsaPEM  string
+	rsaErr  error
+)
+
+// throwawayRSAKey is one PKCS#8 PEM key per run, made here and never stored.
+func throwawayRSAKey() (string, error) {
+	rsaOnce.Do(func() {
+		k, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			rsaErr = err
+			return
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			rsaErr = err
+			return
+		}
+		rsaPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	})
+	return rsaPEM, rsaErr
+}
+
+func hasHeader(h map[string]string, name string) bool {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func placeholderAuth(field string, secret bool) string {

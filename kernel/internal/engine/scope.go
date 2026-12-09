@@ -135,6 +135,7 @@ func (s *scope) env() *cel.Env {
 			return o.Attrs[attr], nil
 		},
 		Apps:     s.e.Reg().IsInstalled,
+		Tree:     s.tree,
 		MaxSteps: s.maxSteps,
 		Steps:    s.steps,
 		Ctx:      s.budgetCtx(),
@@ -186,6 +187,8 @@ func (s *scope) lookup(name string) (any, bool) {
 		return deviceVarIn(s.ctx, s.actor), true
 	case "org", "tax":
 		return GlobalVar(s.e.Reg(), s.actor, name)
+	case "settings": // contract 0112 §6: settings.<model>.<field> reads the organisation's single records
+		return s.settingsVar(), true
 	case "parent":
 		// a child row's document (contract 0069 §2): parent.<field> reads the document's value as the document's own
 		// expressions would (a link is a link, so parent.outlet.code works). A table reads as its rows; a table declared
@@ -255,11 +258,28 @@ func (s *scope) link(model, name string) *cel.Link {
 				return nil, &loadError{err}
 			}
 		}
+		defaults := false
 		if rec == nil {
 			rec = store.Record{"name": name}
+			// a single model's record not saved yet reads as its defaults (contract 0112 §6); one that is saved but
+			// hidden from a client filter reads as a missing record, as any other link
+			if tm.Single && name == tm.Name {
+				defaults = true
+				if s.client {
+					saved, err := store.Exists(s.ctx, s.q, s.org, tm.Name, name)
+					if err != nil {
+						return nil, &loadError{err}
+					}
+					defaults = !saved
+				}
+			}
 		}
 		inner := s.e.newScope(s.ctx, s.q, s.actor, tm, rec, s.links)
 		inner.client, inner.rs = s.client, s.rs
+		if defaults {
+			s.links[key] = out // a default that reads its own settings sees the bare record instead of recursing
+			inner.applyDefaults()
+		}
 		for _, f := range tm.Fields {
 			v, _ := inner.lookup(f.Name)
 			out[f.Name] = v

@@ -109,6 +109,13 @@ func IsColumn(f *meta.Field) bool {
 var reserved = map[string]bool{"org_id": true, "name": true, "created_by": true, "created_device": true, "created_at": true, "modified_at": true, "x": true,
 	"docstatus": true, "amended_from": true, "parent": true, "parent_field": true, "idx": true}
 
+// SingleIndexSuffix names the unique index that keeps a single model to one record per organisation (contract 0112 §5):
+// SingleIndex(model) is its full name.
+const SingleIndexSuffix = "single_one"
+
+// SingleIndex is the name of a single model's one-record index.
+func SingleIndex(model string) string { return identName(TableName(model) + "_" + SingleIndexSuffix) }
+
 // Tables compiles installed models into tables.
 func Tables(reg *meta.Registry) []Table {
 	var out []Table
@@ -147,6 +154,9 @@ func ModelTable(m *meta.Model) Table {
 	col("created_at", "timestamptz", true, "now()")
 	col("modified_at", "timestamptz", true, "now()")
 	col("x", "jsonb", true, "'{}'")
+	if m.Tree != nil && !m.IsChild { // the materialised path of a tree model (contract 0112 §2)
+		col(meta.TreePath, "text", false, "")
+	}
 	for _, f := range m.Fields {
 		if !IsColumn(f) {
 			continue
@@ -160,6 +170,12 @@ func ModelTable(m *meta.Model) Table {
 	}
 	if m.IsChild {
 		idx("parent_idx", fmt.Sprintf("create index if not exists {name} on %s (org_id, parent)", pg.QuoteIdent(tn)))
+	}
+	if m.Tree != nil && !m.IsChild { // subtree queries are a prefix match on the path (contract 0112 §2)
+		idx("tree_path_idx", fmt.Sprintf("create index if not exists {name} on %s (org_id, %s text_pattern_ops)", pg.QuoteIdent(tn), pg.QuoteIdent(meta.TreePath)))
+	}
+	if m.Single { // one record per organisation (contract 0112 §5)
+		idx(SingleIndexSuffix, fmt.Sprintf("create unique index if not exists {name} on %s (org_id)", pg.QuoteIdent(tn)))
 	}
 	if m.IsSubmittable {
 		idx("docstatus_idx", fmt.Sprintf("create index if not exists {name} on %s (org_id, docstatus)", pg.QuoteIdent(tn)))
@@ -722,6 +738,9 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 		}
 	}
 	if err := backfillFields(ctx, tx, reg, desired, res.Steps); err != nil {
+		return nil, err
+	}
+	if err := RepathTrees(ctx, tx, reg); err != nil { // contract 0112 §2: paths follow the parent links
 		return nil, err
 	}
 	for _, s := range post {

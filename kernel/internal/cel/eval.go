@@ -54,6 +54,10 @@ type Env struct {
 	Loc    *time.Location                        // the site's timezone for clock() (UTC when nil)
 	Option func(field, attr string) (any, error) // option('stage', 'probability')
 	Apps   func(name string) bool                // app_installed('sales')
+	// Tree answers descendant_of(x, other) (descendant true) and ancestor_of(x, other) (contract 0112 §4): whether record
+	// name of model (a tree; "" = the model the expression runs on) is strictly below, or strictly above, record other
+	// of the same model. nil: both are false.
+	Tree func(descendant bool, model, name, other string) (bool, error)
 	// MaxSteps, when above 0, bounds the work of an evaluation: one step per node evaluated, plus the size of every
 	// value a node yields (a string's length / 64, a list's or map's items), so building large strings or lists costs
 	// what it allocates. With a budget, no value may exceed MaxString bytes or MaxItems items. Past either the
@@ -1347,6 +1351,30 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 			return nil, err
 		}
 		return e.env.Option(fmt.Sprint(args[0]), fmt.Sprint(args[1]))
+	case "descendant_of", "ancestor_of":
+		// descendant_of(x, root), ancestor_of(x, node): x is a link to a tree model or, on the tree model itself, a record
+		// name (contract 0112 §4); strict, so a record is neither its own descendant nor its own ancestor
+		if err := need(2); err != nil {
+			return nil, err
+		}
+		model, name := "", ""
+		switch x := args[0].(type) {
+		case *Link:
+			model, name = x.Model, x.Name
+		case string:
+			name = x
+		case nil:
+		default:
+			return nil, errf("%s() takes a link or a record name, got %v", n.Fn, args[0])
+		}
+		other, ok := Unwrap(args[1]).(string)
+		if !ok {
+			return nil, errf("%s() takes a record name as its second argument, got %v", n.Fn, args[1])
+		}
+		if name == "" || other == "" || e.env.Tree == nil {
+			return false, nil
+		}
+		return e.env.Tree(n.Fn == "descendant_of", model, name, other)
 	case "app_installed":
 		if err := need(1); err != nil {
 			return nil, err

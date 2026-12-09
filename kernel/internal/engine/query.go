@@ -48,6 +48,9 @@ type ListOpts struct {
 	Children bool
 	// AssignedTo "me" keeps only the records with an open assignment of the caller (contract 0113 §7); "" = all
 	AssignedTo string
+	// DescendantsOf and AncestorsOf keep the records strictly below, or above, one record of a tree model (contract
+	// 0112 §4); at most one is set.
+	DescendantsOf, AncestorsOf string
 }
 
 // List returns matching records the actor may read and the total before paging. Records outside the actor's
@@ -150,6 +153,10 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 	default:
 		return nil, badRequest("assigned_to: only me")
 	}
+	only, err := e.treeOnly(ctx, a, m, opts)
+	if err != nil {
+		return nil, err
+	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")
 	all, err := store.All(ctx, e.DB, e.Reg(), a.Org, m, children)
 	if err != nil {
@@ -175,7 +182,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		if mine != nil && !mine[str(r["name"])] {
 			continue
 		}
-		if !rs.Visible(m, r) {
+		if !rs.Visible(m, r) || (only != nil && !only[str(r["name"])]) {
 			continue
 		}
 		e.refreshClock(ctx, a, m, r, children, links)

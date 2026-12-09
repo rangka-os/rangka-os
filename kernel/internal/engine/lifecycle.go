@@ -373,6 +373,14 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 			}
 			if !ok {
 				errs = append(errs, Issue{Field: prefix + f.Name, Code: "link_not_found", Message: fmt.Sprintf("%s: %s %s tidak ditemukan", labelOr(f), tm.Label.Text(), v)})
+				continue
+			}
+			is, err := o.treeLinkIssue(m, f, tm, v, prefix+f.Name) // contract 0112 §3: groups take no postings
+			if err != nil {
+				return nil, err
+			}
+			if is != nil {
+				errs = append(errs, *is)
 			}
 		case "select":
 			if v != "" && f.Option(v) == nil {
@@ -415,9 +423,16 @@ func labelOr(f *meta.Field) string {
 
 var uniqRe = regexp.MustCompile(`^r_[a-z0-9_]+?_([a-z0-9_]+)_uniq$`)
 
-// dbIssue turns a unique violation into a validation error.
+// dbIssue turns a unique violation into a validation error, and a tree write the store refused into the parent
+// field's (contract 0112 §2).
 func dbIssue(m *meta.Model, err error) error {
+	if te := treeIssue(m, err); te != nil {
+		return te
+	}
 	var pe *pg.Error
+	if errors.As(err, &pe) && pe.Code == "23505" && m.Single && (pe.Constraint == store.SingleIndex(m.Name) || pe.Constraint == store.TableName(m.Name)+"_pkey") {
+		return singleExists(m) // contract 0112 §5: one record per organisation
+	}
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		field := ""
 		if mm := uniqRe.FindStringSubmatch(pe.Constraint); mm != nil {
@@ -504,6 +519,9 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
 	}
+	if err := o.lockTree(m); err != nil { // contract 0112 §2: before any row lock
+		return nil, err
+	}
 	// contract 0107 §2: the workflow field as sent, read before read_only and hidden fields are dropped
 	wfSent := workflowSent(m, input)
 	if opts.client { // contract 0027: a client (form, import) does not set a field hidden from it
@@ -560,6 +578,13 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	}
 	rec["created_by"] = o.actor.ID
 	switch {
+	case m.Single: // contract 0112 §5: the one record is named after its model
+		rec["name"] = m.Name
+		if ok, err := store.Exists(o.ctx, o.tx, o.actor.Org, m.Name, m.Name); err != nil {
+			return nil, err
+		} else if ok {
+			return nil, singleExists(m)
+		}
 	case opts.KeepName && str(input["name"]) != "":
 		rec["name"] = str(input["name"])
 	case m.IsSubmittable:
@@ -582,6 +607,13 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	}
 	if d := o.actor.Device; d != nil && m.NamingOn == "device" { // the device it was made on (contract 0058 §6)
 		rec["created_device"] = d.ID
+	}
+	if m.Tree != nil { // contract 0112 §2: no loop through the name just given, no tree deeper than the limit
+		if cyc, err := store.TreeCycle(o.ctx, o.tx, o.actor.Org, m, str(rec["name"]), str(rec[m.Tree.Parent])); err != nil {
+			return nil, dbIssue(m, err)
+		} else if cyc {
+			return nil, dbIssue(m, store.ErrTreeCycle)
+		}
 	}
 	err = store.Insert(o.ctx, o.tx, o.registry(), o.actor.Org, m, rec)
 	delete(rec, "created_device")
@@ -699,6 +731,9 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if m.AppendOnly {
 		return nil, appendOnly(m)
 	}
+	if err := o.lockTree(m); err != nil { // contract 0112 §2: before the row lock
+		return nil, err
+	}
 	cur, err := o.lockLoad(m, name)
 	if err != nil {
 		return nil, err
@@ -770,6 +805,11 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 		errs = append(errs, more...)
 		errs = append(errs, checkSetOnce(m, rec, cur)...)
 	}
+	more, err := o.treeSaveIssues(m, cur, rec)
+	if err != nil {
+		return nil, err
+	}
+	errs = append(errs, more...)
 	if len(errs) > 0 {
 		return nil, validation(errs, warns)
 	}

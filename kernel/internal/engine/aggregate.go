@@ -31,6 +31,8 @@ func (f AggFn) key() string {
 type AggGroup struct {
 	Key    any            `json:"key"`
 	Label  string         `json:"label"`
+	Parent string         `json:"parent,omitempty"` // a roll-up's group: the key of its parent group (contract 0112 §4)
+	Depth  int            `json:"depth,omitempty"`  // a roll-up's group: how many groups are above it
 	Count  int64          `json:"count"`
 	Values map[string]any `json:"values"`
 }
@@ -41,6 +43,8 @@ type AggResult struct {
 	Values map[string]any `json:"values"`
 	Groups []AggGroup     `json:"groups"`
 	Other  *AggGroup      `json:"other,omitempty"`
+	// Truncated: a roll-up had more groups than it returns (contract 0112 §4)
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // ParseAggFns parses the fn parameter, for example "count,sum:grand_total".

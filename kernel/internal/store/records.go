@@ -624,6 +624,9 @@ func insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		r["created_at"], r["modified_at"] = ts(res.Rows[0][0]), ts(res.Rows[0][1])
 		r[RIDKey] = str(res.Rows[0][2])
 	}
+	if err := treeAfterInsert(ctx, q, org, m, r); err != nil {
+		return err
+	}
 	return writeChildren(ctx, q, reg, org, m, r)
 }
 
@@ -670,6 +673,10 @@ func deleteChildren(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 
 // Update rewrites a record (renaming it when r["name"] differs from oldName) and replaces its child rows.
 func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, oldName string, r Record) error {
+	repath, err := treeBeforeUpdate(ctx, q, org, m, oldName, r)
+	if err != nil {
+		return err
+	}
 	sets := []string{"name = $3", "x = $4", "modified_at = now()"}
 	args := []any{org, oldName, r["name"], pg.JSON{V: xData(r)}}
 	ret := "modified_at"
@@ -702,6 +709,11 @@ func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 	r["modified_at"] = ts(res.Rows[0][0])
 	if !m.IsChild {
 		r[RIDKey] = str(res.Rows[0][1])
+	}
+	if repath {
+		if err := treeRepath(ctx, q, org, m, str(r["name"])); err != nil {
+			return err
+		}
 	}
 	if err := deleteChildren(ctx, q, reg, org, m, oldName); err != nil {
 		return err

@@ -44,5 +44,13 @@ roles in `auth.two_factor_roles` enrol right after their password; anyone else m
 ([contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md)).
 Upstream and SAML sign-in leave the second factor and the password lockout to the identity provider.
 
+Pengaturan → Keamanan lists every session of the account (browser and system, address, last use, organisation) and ends
+one, every other one, or all of them; an owner ends every session of a member from Tim, for a lost phone. An ended
+session gets 401 at its next request and its live event stream closes at once. An owner can also limit a role to the
+addresses of the office network ("Jaringan yang diizinkan"): that role is then refused (403 `ip_not_allowed`) from
+anywhere else, for sessions, API tokens and MCP alike, and an owner locked out by an address change is let back in by
+another owner or by the operator with `rangka ip-allowlist clear`
+([contract 0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md)).
+
 Not built yet: passkeys, OIDC refresh tokens, SAML single logout, and per-domain upstream routing (`config.rk sso` is in
 the schema but the kernel does not act on it yet; per-organisation SSO lives in the Console, contract 0096).

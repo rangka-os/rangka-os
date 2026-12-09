@@ -65,7 +65,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md) | S3-compatible storage for attachments and backups | proposed |
 | [0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md) | Push notifications (Web Push and FCM) with per-device subscriptions | proposed |
 | [0110](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0110-action-calls.md) | Action calls: a button that asks a connector and writes the answer back | proposed |
-| [0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md) | Session management and IP allowlist | proposed |
+| [0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md) | Session management and IP allowlist | as built |
 
 The base contract (v0) follows.
 

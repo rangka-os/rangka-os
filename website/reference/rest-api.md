@@ -844,6 +844,32 @@ adds `password_min_length`.
 | DELETE | `/api/v1/members/{user_id}/lock` | An owner with a browser session unlocks a member's sign-in → `204`, audited `auth.unlocked`; `403 unlock_elsewhere` when the account belongs to an organisation where the caller is not an owner |
 | POST | `/api/v1/me/sign-out-everywhere` | Ends every session of the caller (this one too) and revokes their `rk_known` → `204`; API tokens keep working |
 
+### Sessions and IP allowlist
+
+[Contract 0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md). A
+session records its last client address (`RANGKA_TRUSTED_PROXIES` aware), browser and last use (written at most once a
+minute). An ended session answers **`401 unauthenticated`** at its next request, and an open `GET /api/v1/events`
+stream of that session (or of a deleted API token) ends at once with `event: session_end` (`data: {}`); every stream
+also re-checks its credential each heartbeat (15 s). The session routes need a browser session (`403 forbidden` for
+tokens, PIN sessions and devices).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/me/sessions` | `{sessions: [{id, current, method, system, pending, two_factor, browser, os, device, ip, created_at, last_seen_at, expires_at, org: {id, name}}]}`: every unexpired session of the account in every organisation, this one first, then the most recently used; at most 200. `id` is 16 hex characters; `browser` is `Edge`, `Opera`, `Samsung Internet`, `Chrome`, `Firefox`, `Safari`, `curl` or `""`; `os` is `Android`, `iPhone`, `iPad`, `Windows`, `macOS`, `ChromeOS`, `Linux` or `""`; `device` is `{id, name}` for a PIN session |
+| DELETE | `/api/v1/me/sessions/{id}` | Ends one session → `204` (this one too: the cookie is cleared); `404 not_found`. Audited `auth.session_ended` |
+| POST | `/api/v1/me/sessions/end-others` | Ends every other session of the account → `200 {ended}`; audited `auth.sessions_ended` |
+| DELETE | `/api/v1/members/{user_id}/sessions` | An owner with a browser session ends every session of a member (not themselves: `403`), in every organisation, and revokes their `rk_known` → `200 {ended}`; API tokens and paired devices stay. Audited `auth.member_sessions_ended`, notice `kernel.auth.sessions_ended` to the member |
+| GET | `/api/v1/ip-allowlist` | An owner with a browser session: `{roles: [{role, ranges, updated_by, updated_at}], address}` (`address`: the caller's address as the kernel sees it) |
+| PUT | `/api/v1/ip-allowlist` | `{roles: {"<role>": ["203.0.113.0/24", "198.51.100.7", "2001:db8::/32"]}}` replaces the whole list (a role absent or `[]` has no limit) → the new list. `422 bad_ip_range` (`error.entry`), `422 unknown_role`, `422 too_many_ranges` (32 per role), `409 ip_allowlist_locks_out` when the list would refuse the owner saving it from their address. Audited `auth.ip_allowlist_changed` |
+
+A member whose role has a list in the organisation is served only from an address in it (in every such list when they
+hold several roles): any other request with their session, PIN session, API token or OIDC token answers **`403
+ip_not_allowed`** with `error.address`, over REST, MCP and `/auth/me`, and an open event stream closes at its next
+heartbeat. A password sign-in from outside is refused with the same 403 after the password is checked (no session is
+opened), and so is `POST /auth/org` into such an organisation. Dev-open and the chat relay's per-chat token are not
+limited. `GET /api/v1/team` and `GET /api/v1/orgs/{id}/members` add `sessions` (full sessions open now); `GET
+/api/v1/me/security` adds `network: {restricted, address}`; `/system/status` `capabilities.auth.ip_allowlist` is `true`.
+
 ### Two-factor sign-in
 
 [Contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md). TOTP (RFC 6238,

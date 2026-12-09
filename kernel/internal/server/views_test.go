@@ -441,7 +441,7 @@ func TestViewsMissingFields(t *testing.T) {
 		 values ('vw_filter', 'kopi-senja', 'crew', 'ceo@saga.co.id', 'Filter lama', 'old_rate > 5', '[]')`,
 		`insert into rk_views (id, org_id, model, owner, name, filter_rows)
 		 values ('vw_rows', 'kopi-senja', 'crew', 'ceo@saga.co.id', 'Baris lama', '[{"field":"old_rate","op":"gt","value":5}]')`,
-		`insert into rk_views (id, org_id, model, owner, name, view_type) values ('vw_type', 'kopi-senja', 'crew', 'ceo@saga.co.id', 'Jenis lama', 'calendar')`,
+		`insert into rk_views (id, org_id, model, owner, name, view_type) values ('vw_type', 'kopi-senja', 'crew', 'ceo@saga.co.id', 'Jenis lama', 'gallery')`,
 	} {
 		if _, err := w.owner.s.DB.Exec(ctx, q); err != nil {
 			t.Fatal(err)

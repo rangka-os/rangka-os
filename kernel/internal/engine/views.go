@@ -33,8 +33,9 @@ const (
 	viewEveryoneRole = "*"
 )
 
-// ViewTypes are the list view types a view may open (web/app/list.js VIEWS).
-var ViewTypes = []string{"list", "kanban", "group", "report"}
+// ViewTypes are the list view types a view may open (web/app/list.js VIEWS): calendar and gantt from contract 0118, a
+// gantt view keeping its lane field in group_by.
+var ViewTypes = []string{"list", "kanban", "calendar", "gantt", "group", "report"}
 
 // viewManagerRoles may share views and set role defaults (§5): the roles that already run the team and devices.
 var viewManagerRoles = []string{"owner", "head_office"}

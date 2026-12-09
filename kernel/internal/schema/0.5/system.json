@@ -578,13 +578,16 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "type": "boolean",
-          "default": true
+          "const": true,
+          "default": true,
+          "description": "Deprecated: the audit log cannot be turned off (it backs change-set history, email and connector status). Only true is accepted; leave it out"
         },
         "retention_days": {
           "type": "integer",
           "minimum": 30,
-          "default": 365
+          "maximum": 36500,
+          "default": 365,
+          "description": "Days audit entries are kept; older ones are purged hourly, in batches. config.rk audit.retention_days overrides it per site or org (contract 0112)"
         }
       }
     },

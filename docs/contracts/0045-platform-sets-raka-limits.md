@@ -64,7 +64,7 @@ rule) · Builds on: 0016, 0017, 0020, 0028
 | touches `system.rk` | layer 2: database, login, queues, secrets; admin in the Console |
 | touches `features.rk`, or `config.plan` (of the site or of an org) | plan entitlements and billing (0028); an operator changes them |
 | touches `roles/` files, or changes `permissions` of an existing model | who may do what is decided by people |
-| changes `config.ai`, `config.sso` or `config.connector_auth`, of the site or of an org (`orgs.<id>.config`) | decides who approves, how people sign in, and who sets connector secrets and replays jobs |
+| changes `config.ai`, `config.sso`, `config.connector_auth` or `config.audit`, of the site or of an org (`orgs.<id>.config`) | decides who approves, how people sign in, who sets connector secrets and replays jobs, and how long the audit log is kept (rangka-os#418) |
 | any op under `apps/` or `modules/`, except a `create` of `apps/<name>/app.rk` whose name is not a catalogue app | catalogue files belong to their authors and are replaced on upgrade (0016); a company composes its own app from real modules (0032) |
 | touches a connector not named `x_`, or edits or deletes an existing connector | catalogue connectors belong to rangka-connectors (0033 §2, §5) |
 | deletes any file | deletion of a whole table, flow or file is a person's decision |
@@ -91,6 +91,7 @@ rule) · Builds on: 0016, 0017, 0020, 0028
 | a company flow that writes a field limited by role (`read_only_for` or `hidden_for`, contract 0027; a child table's rows included), or changing who a field is limited for: a flow step writes such a field whatever those roles may do (0027 §6) | high |
 | a change set that newly limits a field an installed company flow writes (a model file it changes): the flow was approved before the limit and goes on writing it for every role; the preview lists it (`preview.locked_flows` and a note; audit flow-locked F4). A catalogue upgrade that replaces a module on disk does not pass a preview and is not covered yet | at least medium |
 | changing `config.connector_auth` (who sets connector secrets and replays jobs), like `config.tax` and `config.ai` | high |
+| changing `config.audit` (a lower `retention_days` erases audit entries at the next hourly purge, rangka-os#418) | high |
 | a key under an org's config (`orgs.<id>.config.<key>`): rated like the same site key, so an org's `tax`, `ai` and `connector_auth` are high (the org's value is merged over the site's, 0010 §2) | as the site key |
 | adding or removing an org (a legal entity), or an org entry or config that is not a map | high |
 | an org's `name` or `code` | medium |

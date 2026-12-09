@@ -21,7 +21,7 @@ auth:
   two_factor: owners
   clients: [{id: omilo, redirect_uris: ['https://omilo.app/auth/callback'], public: true}]
 secrets:   {driver: env}
-audit:     {enabled: true, retention_days: 365}
+audit:     {retention_days: 365}                    # see "Audit log" below
 ```
 
 ## Used in one line
@@ -84,6 +84,59 @@ notify:
 
 Secrets are always `${VAR}` references, resolved by `secrets.driver` (environment, a file, or a vault). The validator
 refuses literal passwords and keys, and `/meta` redacts every secret value.
+
+## Audit log
+
+Every write, change-set transition, sign-in and connector call is written to the audit log (`rk_audit`, read with
+`GET /api/v1/system/audit`). It cannot be turned off: the change-set history, the email counts of
+`/system/status` and the connector status read it. `audit.enabled` is kept only so older `system.rk` files stay
+valid; the validator accepts `true` and refuses `false`. Leave it out.
+
+Entries are kept for `audit.retention_days` and then deleted
+([contract 0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-audit-retention.md)):
+
+```yaml
+# system.rk: the installation's default, and the retention of installation-wide entries
+audit: {retention_days: 365}
+
+# config.rk: a site or one org keeps its entries longer or shorter
+audit: {retention_days: 730}
+orgs:
+  kedai:
+    name: Kedai Kopi
+    config: {audit: {retention_days: 90}}
+```
+
+- An org's retention is its own `orgs.<id>.config.audit.retention_days`, else the site's `config.rk`
+  `audit.retention_days`, else `system.rk` `audit.retention_days`, else 365 days. Installation-wide entries (no org)
+  follow `system.rk` only.
+- Nothing younger than 30 days is ever deleted: the validator refuses a smaller value, and the purge applies at least
+  30 days whatever it reads. The longest retention is 36500 days (a hundred years); the validator refuses more.
+- Changing the effective retention of the site or an org is audited as `audit.retention_changed` (who, old → new).
+- Changing `config.audit` (of the site or an org) is a high-risk change set, so only the owner applies it; Zafdoz
+  may not propose it (`403 ai_forbidden_path`). `system.rk` is high risk already.
+- The scheduler queues one installation-wide `audit_purge` job per hour, once across every kernel instance (a unique
+  key per hour). The job deletes the oldest entries first, 5000 rows per statement in its own short transaction
+  (rows another transaction holds are skipped), at most 200 statements or 20 seconds per run; a larger backlog goes
+  down run after run without holding requests or locking the table. Only orgs with something old take part, and no
+  statement runs past the run's budget. The orgs take turns, one statement each, so a large backlog in one org does
+  not hold back the others, and a run that stops at its bound is resumed by the next one after the last org it
+  reached. Every statement takes a Postgres advisory lock for its own
+  transaction: two statements never delete at the same time, and a run whose statement finds the lock taken stops.
+  Two runs can still take turns between statements, which is harmless.
+- An org whose statement fails is logged and named in the job's result (`failed`); it is tried again next hour, and
+  the other orgs go on.
+- Each org that lost entries gets one `audit.purged` entry (by `system`) per run in its own log with the count and
+  the retention applied. The entry is written in the same transaction as the delete and kept up to date by each later
+  batch, so no entry is ever deleted without its trace. The job's own result has the count per org and the errors,
+  and it is the operator's: an org's job list and event stream do not show it.
+- A kernel that stops in the middle of a run keeps every batch it committed, each counted in its org's entry, and
+  leaves no half-deleted batch; the rest waits for the next hour's run.
+- A paused scheduler (`rangka scheduler pause`, contract 0070) deletes nothing; the next hour after it resumes
+  catches up.
+- **Upgrading:** an installation without `audit.retention_days` keeps 365 days, so the first hour after upgrading to a
+  kernel with the purge deletes every entry older than 365 days for good. Set `audit.retention_days` before upgrading
+  to keep more.
 
 ## v0 status
 

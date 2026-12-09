@@ -53,6 +53,8 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0103](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0103-record-comments.md) | Record comments and @mentions | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
 | [0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md) | Saved views: personal and shared list views | implemented |
+| [0107](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0107-workflows.md) | Workflows: declared state machines on a model | implemented |
+| [0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-audit-retention.md) | Audit log retention and purge | implemented |
 | [0082](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0082-connector-account-hosts.md) | Connector account hosts: a host per customer account | proposed |
 | [0084](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0084-connector-oauth-grants.md) | Connector OAuth2 grants: client credentials, JWT bearer, scopes and token request shapes | proposed |
 | [0085](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0085-connector-composed-signatures.md) | Connector composed signatures (HTTP-date, query in the target, signature inside a header) | proposed |
@@ -63,6 +65,9 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0095](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0095-connector-edi.md) | Connector EDI: EDIFACT and X12 messages as a payload format | proposed |
 | [0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md) | S3-compatible storage for attachments and backups | proposed |
 | [0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md) | Push notifications (Web Push and FCM) with per-device subscriptions | proposed |
+| [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-integration-keys-and-webhooks.md) | Integration keys, Open API and outbound webhooks | proposed |
+| [0108](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0108-sandboxed-scripts.md) | Sandboxed scripts: one JavaScript runtime for the server and the form | proposed |
+| [0109](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0109-open-portal-pages.md) | Open portal pages: public URLs, visitors, catalogue and intake | proposed |
 | [0110](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0110-action-calls.md) | Action calls: a button that asks a connector and writes the answer back | proposed |
 
 The base contract (v0) follows.

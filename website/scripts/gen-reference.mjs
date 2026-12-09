@@ -91,7 +91,8 @@ const where = {
   screen: 'modules/<module>/screens/<name>.rk',
   mapping: 'modules/<module>/mappings/<name>.rk or <site>/mappings/<name>.rk (replaces the module one of that name)',
   message: 'modules/<module>/messages/<name>.rk or <site>/messages/<name>.rk', 'message-overlay': '<site>/custom/message.<name>.rk',
-  'app-overlay': '<site>/custom/app.<app>.rk'
+  'app-overlay': '<site>/custom/app.<app>.rk',
+  report: 'modules/<module>/reports/<name>.rk, apps/<app>/reports/<name>.rk or <site>/reports/<name>.rk (replaces the unit one of that name)'
 }
 const workspace = join(root, '..')
 const index = []

@@ -22,6 +22,9 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
 | GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&assigned_to=me&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
 | GET | `/export/dashboards/{name}` | `?period=`: every widget the caller may export, one CSV block per widget |
+| GET | `/pivot/{model}` | `?rows=a,b:month&cols=c&values=count,sum:<field>&filter=&q=&view=` → a [pivot](#pivots-and-reports) of the rows the list matches |
+| GET | `/reports` · `/reports/{name}` | The [reports](#pivots-and-reports) the caller may open; one run, `?p.<param>=<value>` for a query report |
+| GET | `/export/pivot/{model}` · `/export/reports/{name}` | The same as a file: `format=csv` (default), `xlsx`, `html` or `pdf` (501 `pdf_unavailable` without Chromium). Needs an `export` grant without `if:` on every model read |
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
@@ -367,6 +370,46 @@ With `rollup=1` the groups roll up a tree instead ([Trees and settings](#trees-a
 Errors: 400 for an unknown or table `group`, a `sum|avg|min|max` over a field that is not currency, int, float or percent, a
 bad `fn`, a `filter` that does not compile, or a child model; 404 for an unknown model; 403 without a read grant.
 There is no preview variant.
+
+## Pivots and reports
+
+Contract [0120](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0120-pivot-and-query-reports.md).
+
+**Pivot.** `GET /pivot/{model}` groups the rows `GET /r/{model}` matches for the same `q`, `filter` and `view` (read
+grant with its `if:`, row scope) into up to 3 `rows` and 2 `cols` axes. An axis is a field (select, link, check,
+data, int, date, …, `status`, `created_at`); a date takes a grain: `posting_date:day|week|month|quarter|year`.
+`values` are 1 to 6 of `count` and `sum|avg|min|max:<number field>`.
+
+```json
+{
+  "rows": ["customer"], "cols": ["posting_date:month"], "values": ["sum:grand_total"],
+  "row_keys": [{"keys": ["CUST-0001"], "labels": ["CV Maju Jaya"]}],
+  "col_keys": [{"keys": ["2026-11"], "labels": ["Nov 2026"]}],
+  "cells": [[{"sum:grand_total": 3900000}]], "row_totals": [{"sum:grand_total": 3900000}],
+  "col_totals": [{"sum:grand_total": 3900000}], "total": {"sum:grand_total": 3900000}, "count": 4, "truncated": false
+}
+```
+
+`cells[i][j]` is `null` where no row falls. At most 500 row keys and 60 column keys (`truncated: true` past them; totals
+still count every row). An axis or value on a field hidden from the caller is 403 `field_hidden`; a bad axis, grain
+or value 400. A saved view with `view_type: pivot` keeps `pivot: {rows, cols, values}` ([saved views](#saved-views));
+`?view=` applies its filter and, when the request sends none, its axes.
+
+**Reports.** `reports/<name>.rk` files ([report.rk](/reference/schema/report)) are pivots or query reports.
+`GET /reports` lists `{name, label, description, type, …}` of the reports the caller may open (their `roles`, and
+read on the models). `GET /reports/{name}` runs one: a pivot report answers `{type: "pivot", pivot}`; a query report
+takes `?p.<param>=<value>` (defaults fill the rest) and answers:
+
+```json
+{"name": "umur_piutang", "type": "query", "params": {"per_tanggal": "2026-12-10", "pelanggan": null},
+ "columns": [{"name": "customer", "label": "Pelanggan", "format": "link", "to": "customer"}, {"name": "total", "label": "Total piutang", "format": "currency", "total": true}],
+ "rows": [["CUST-0001", 1250000]], "labels": {"0": {"CUST-0001": "CV Maju Jaya"}}, "totals": {"total": 1250000}, "truncated": false}
+```
+
+A query report runs read-only, as the caller: one view per listed model (the caller's organisation and row scope;
+fields hidden from them read as null), parameters bound by type, 10 s at most, 10,000 rows at most. 403
+`report_denied` when the caller's read grant on a listed model has an `if:`; 422 `report_param_required`,
+`report_param_invalid`, `report_failed` (the database's message) and `report_timeout`.
 
 ## Permissions
 

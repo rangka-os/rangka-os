@@ -1,7 +1,7 @@
 ---
 name: rangka-changesets
 description: "How to change a running Rangka site safely: write a change set, validate and preview it, read its risk, and tell the owner what happens next without claiming it is done. Use whenever you are about to propose any change to a Rangka site (config, fields, flows, themes), or to report the result of one."
-metadata: {rangka: {version: 0.5.0, writes: [config, custom, models, flows, mappings, dashboards, themes, layouts]}}
+metadata: {rangka: {version: 0.5.0, writes: [config, custom, models, flows, mappings, reports, dashboards, themes, layouts]}}
 ---
 
 # Rangka change sets
@@ -19,7 +19,7 @@ to **previewed**. A person approves and applies it in the app or the Console.
    - MCP: `rangka_changeset_propose {title, reason, ops}`. Each op is `create` or `replace` with the full `.rk` text,
      `patch` with an RFC 6902 list, or `delete`, on a change-set path such as `config.rk`, `custom/<model>.rk`,
      `models/x_<name>.rk`, `flows/<name>.rk`, `mappings/<name>.rk` (connector field mappings, contract 0081),
-     `themes/<name>.rk`.
+     `reports/<name>.rk` (pivot and query reports, contract 0120), `themes/<name>.rk`.
    - In a checkout: edit the file, then run `rangka validate --apps <apps> --site <site>`.
 3. **Validate.** MCP: `rangka_changeset_validate {id}`. If it is `invalid`, read the errors (file, line, code), fix the
    ops and propose again. Do not explain validator errors to the owner; fix them.
@@ -32,13 +32,14 @@ to **previewed**. A person approves and applies it in the app or the Console.
 
 The kernel computes risk; you cannot set it.
 
-- **low**: themes, layouts, site dashboards.
+- **low**: themes, layouts, site dashboards, pivot reports (`reports/` with `type: pivot`).
 - **medium**: `config.rk` changes such as `apps:` (adding or removing an app), new fields, plain new company models
   and flows, connector field mappings (`mappings/`; high when they write a money or stock field).
 - **high** (owner only): tax, AI settings, money or stock fields, removing data, and also:
   - a new company model that is submittable, append-only or moves stock;
   - a company flow that writes a money or stock field, or creates a draft in invoicing, payments or stock;
   - removing a select option (rows may still hold the value);
+  - a query report (`reports/` with `type: query`), new, edited or deleted: it is SQL over the business's data;
   - a model that starts calling a kernel hook (`on_submit`, an automation's `do`, an action's `hook`), such as
     `stock.post_moves` or `crm.mark_won`.
 

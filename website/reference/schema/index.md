@@ -25,6 +25,7 @@ Every kind of `.rk` file, generated from `schema/0.5`.
 | [portal.rk](./portal) | `` | One customer-facing page of a module, portal/&lt;name&gt;.rk (contract 0073, 0109) |
 | [print.rk](./print) | `modules/<module>/print/<name>.rk or <site>/print/<name>.rk` | Rangka print format |
 | [process.rk](./process) | `apps/<app>/processes/<name>.rk, modules/<module>/processes/<name>.rk or <site>/processes/<name>.rk` | Rangka process |
+| [report.rk](./report) | `modules/<module>/reports/<name>.rk, apps/<app>/reports/<name>.rk or <site>/reports/<name>.rk (replaces the unit one of that name)` | A report: reports/&lt;name&gt;.rk in a module, an app or the site (contract 0120) |
 | [rkpkg-manifest.rk](./rkpkg-manifest) | `` | rkpkg/manifest.json, the first entry of a .rkpkg archive (contract 0004 §1) |
 | [role.rk](./role) | `modules/<module>/roles/<role>.rk or apps/<app>/roles/<role>.rk` | A role an app defines (apps/&lt;app&gt;/roles/&lt;role&gt;.rk) |
 | [screen.rk](./screen) | `modules/<module>/screens/<name>.rk` | A work screen a module ships in screens/&lt;name&gt;.rk (contract 0030): one staff job on a phone or tablet, rendered by the web app from one of seven types |

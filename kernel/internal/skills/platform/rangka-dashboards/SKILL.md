@@ -15,6 +15,8 @@ stored. Each widget reads **one model**, keeps the records its CEL `filter` acce
 - `list`: the first rows (max 50) of the filtered, sorted records, up to 6 `columns`.
 
 Schema: `schema/0.5/dashboard.json`. Field reference and edge cases: [widgets-and-aggregates.md](references/widgets-and-aggregates.md).
+A table to read and download (rows by columns with totals, or a join such as receivables aging) is a **report**, not a
+widget: [reports.md](references/reports.md).
 
 ## 1. Two jobs, two paths
 
@@ -37,8 +39,13 @@ Schema: `schema/0.5/dashboard.json`. Field reference and edge cases: [widgets-an
    > Penjualan bersih 7 hari terakhir Rp 18.450.000, naik 12% dari 7 hari sebelumnya. Paling laku Outlet Dago
    > (Rp 7.200.000). Angka ini dari penjualan yang sudah diajukan; 3 draf belum masuk hitungan.
 
-4. No widget answers it: `rangka_query {model, filter, sort, limit}` lists records (up to 500, plus `total`). Use it to
-   name a few records or a count (`total`), never to add up money in your head: say the total needs a widget and
+4. No widget answers it: a report may (contract 0120). `rangka_report {}` lists the reports the asker may open;
+   `rangka_report {name, params}` runs one ("umur piutang per hari ini": `{name: "umur_piutang", params: {per_tanggal:
+   "2026-12-10"}}`). For a total per group of one model ("omzet per pelanggan per bulan") run
+   `rangka_pivot {model, rows, cols, values, filter}`, e.g. `{model: "sales_invoice", rows: ["customer"], cols:
+   ["posting_date:month"], values: ["sum:grand_total"], filter: "docstatus == 1"}`: the kernel adds it up, with totals.
+   Otherwise `rangka_query {model, filter, sort, limit}` lists records (up to 500, plus `total`). Use it to name a few
+   records or a count (`total`), never to add up money in your head: say the total needs a widget or a report and
    offer to propose one.
 5. A widget comes back `hidden` or with `error.code: permission_denied`: the asker's role cannot read that field or
    model. Tell them who can see it; never work around it with another query.

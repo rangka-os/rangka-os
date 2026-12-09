@@ -34,7 +34,7 @@ widgets:
 A dashboard answers "how are we doing" at a glance; a **report** is a table to read and download (contract
 [0120](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0120-pivot-and-query-reports.md)).
 
-- **Pivot on any list.** The list's "Pivot" tab groups the rows it shows into Baris (up to 3 fields) and Kolom (up to
+- **Pivot on any list.** Under the list's Laporan tab, "Pivot" groups the rows it shows into Baris (up to 3 fields) and Kolom (up to
   2; a date per day, week, month, quarter or year), with count, sum, average, minimum or maximum per cell and totals
   both ways. It is saved with "Simpan tampilan…" as a pivot view, personal or shared like any saved view, and
   downloads as Excel, CSV or PDF.

@@ -1,6 +1,6 @@
 # 0120 Pivot, saved and query reports
 
-Status: proposed (10 Dec 2026) · Owner of the change: rangka-os (`.rk` schema 0.5 and both validators, kernel engine
+Status: implemented in rangka-os (10 Dec 2026) · Owner of the change: rangka-os (`.rk` schema 0.5 and both validators, kernel engine
 and store, REST, MCP, change sets, web app) · Affects: rangka-apps (modules and apps may ship `reports/`; nothing breaks
 without it), rangka-ai (Zafdoz may run pivots and reports over MCP and propose `reports/<name>.rk` through a change
 set) · Builds on: 0010 (row scope, row-level security), 0018 (aggregates), 0024 (export), 0027 (field visibility),
@@ -151,12 +151,11 @@ administration function) and, on top of it:
 4. Binds every parameter by number with its SQL type (`$n::date`, `::bigint`, `::numeric`, `::boolean`, `::text`);
    values are never joined into the text. A missing required parameter is 422 `report_param_required`, a value that
    does not parse as its type 422 `report_param_invalid`, a select value outside the options 422 too.
-5. Runs `select * from (<statement>) as q limit 10001`: at most 10,000 rows (`truncated: true` past them). It always
-   rolls back.
+5. Runs `with <views> select * from (<statement>) as rk_q limit 10001`: at most 10,000 rows (`truncated: true` past
+   them). It always rolls back, and ends the transaction before link titles are looked up.
 
 A statement that fails in the database answers 422 `report_failed` with the database's message; one past the timeout
-422 `report_timeout`. Numbers come back as JSON numbers (money columns as their exact text), dates as `YYYY-MM-DD`,
-times as RFC 3339. A link column's `labels` are the titles the caller could read (§2.3).
+422 `report_timeout`. Numbers come back as JSON numbers, dates as `YYYY-MM-DD`, times as RFC 3339. A link column's `labels` are the titles the caller could read (§2.3).
 
 ### 4. Saved reports (personal and shared)
 
@@ -217,15 +216,18 @@ rows under read, so a conditional export grant cannot export it.
 - Paths `reports/<name>.rk` (site, **layer 4**, like `mappings/`: a query report reads across models) and
   `modules/<m>/reports/<name>.rk`, `apps/<a>/reports/<name>.rk` (layer 5). `changeset.json`'s path pattern is extended.
 - Risk: a **query report is high** whether created, edited or deleted (it is SQL over the organisation's data, even if
-  read-only and fenced by §3); a pivot report is **low** (like a dashboard), and **high** when a site file replaces a
-  unit's pivot report with a query report. Unit files keep the existing rule (a new one by content, editing one high).
+  read-only and fenced by §3), and so is a pivot report edited from or into a query report (a site file replacing a
+  unit's pivot report with a query report included); a pivot report is **low** (like a dashboard). Unit files keep the
+  existing rule (a new one by content, editing one high).
 
 ### 10. Web app
 
-- **List · Pivot.** The list's view tabs gain "Pivot" next to Laporan. A bar picks Baris (up to 3 fields), Kolom (up
+- **List · Pivot.** The list's Laporan tab gets a switch "Rincian | Pivot" (Bentuk laporan): the pivot is the second
+  form of the report view, so the list bar keeps one row on a desktop. A bar picks Baris (up to 3 fields), Kolom (up
   to 2), Nilai (count, or sum/avg/min/max of a number field) and the grain of a date axis; the table shows labels,
   cells, row and column totals and the grand total, with sticky headers and a horizontal scroll on a phone. "Unduh"
-  offers Excel, CSV and PDF of what is on screen. The view picker saves it as a pivot view (§4); quick filters and
+  offers Excel, CSV (also with `;` for an Indonesian Excel) and PDF of what is on screen; without Chromium on the
+  server the printable page opens instead. The view picker saves it as a pivot view (§4); quick filters and
   search apply as on the list.
 - **Laporan.** The sidebar gains "Laporan" when `meta.reports` is not empty: `#/laporan` lists the reports the caller
   may open, `#/laporan/<name>` opens one. A pivot report shows the pivot table; a query report shows its parameters as a
@@ -266,6 +268,16 @@ rows under read, so a conditional export grant cannot export it.
   and a change set adding or editing one is always high risk.
 - A query report's statement depends on the stored column names of the models it lists; a model change that renames a
   column breaks the report at run time (422 `report_failed`), not at validation.
+
+## As built (10 Dec 2026)
+
+- `sqlcheck.CheckReport` (and its Python twin `check_report_query`) holds the rules of §3; `engine/reports.go` the view
+  layer; `engine/pivot.go` the pivot; `api/reports.go` the routes and exports; `web/app/pivot.js` the Pivot view and
+  Laporan.
+- The pivot of 100,000 demo invoices with a filter and a month grain takes about 1.5 to 1.8 s on a loaded 4-core
+  machine, nearly all of it reading the rows (`store.All`); `TestPivot100kUnder2s` asserts the faster of two runs.
+- A query report's `rangka.org`, `search_path`, timeouts and read-only mode are set with `set_config(…, true)` and
+  `set transaction read only` inside the transaction, so a pooled connection never keeps them.
 
 ## Tests
 

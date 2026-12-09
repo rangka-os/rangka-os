@@ -16,7 +16,7 @@ import (
 // Pass 3 of rangka_validate.py (v0.1): flows, roles, connectors, the site and company overlays. The order
 // and messages follow validate_more() so the output stays byte-identical.
 
-var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted", "transitioned"}
+var flowEvents = []string{"created", "updated", "submitted", "cancelled", "deleted", "transitioned", "changed", "date"}
 
 func (v *validator) schemaErr(kind string, d *rk.Doc) {
 	for _, e := range v.schemaErrors(kind, d, true) {
@@ -126,6 +126,7 @@ func (v *validator) more() {
 				}
 			}
 		}
+		v.flowTrigger(p, f.Raw, all) // contract 0116 §1, §3
 		v.parens(p, "if", f.Raw["if"])
 		v.flowOn, _ = f.Raw["on"].(string)
 		v.steps(p, "steps", f.Raw["steps"], all)

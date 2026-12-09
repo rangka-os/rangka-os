@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: hello
+model: customer
+channel: in_app
+body: 'Halo dari situs'

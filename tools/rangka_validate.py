@@ -1428,7 +1428,7 @@ def check_cycles(rep, p, fields):
 
 # ---------- pass 3 (v0.1): flows, roles, connectors, site, overlays
 
-FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted", "transitioned")
+FLOW_EVENTS = ("created", "updated", "submitted", "cancelled", "deleted", "transitioned", "changed", "date")
 TOKENS_JSON = os.path.join(HERE, "..", "web", "design-system", "tokens.json")
 TEMPLATES_DIR = os.path.join(HERE, "..", "templates")
 
@@ -3504,6 +3504,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     app_overlays = {}  # <site>/custom/app.<app>.rk by app name (contract 0049)
     app_imports, site_imports, prints, letterheads, processes, screens = [], [], [], {}, [], []
     portals, mappings = [], []
+    messages, msg_overlays = [], {}  # contract 0116 §5, §7
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -3524,6 +3525,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_screens(rep, screens, name, a["dir"])
         load_portals(rep, portals, name, a["dir"])
         load_mappings(rep, mappings, name, a["dir"])
+        load_messages(rep, messages, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3545,6 +3547,8 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             if d is not None:
                 if st.startswith("app."):  # a model name has no dot
                     app_overlays[st[4:]] = (p, d)
+                elif st.startswith("message."):  # contract 0116 §7
+                    msg_overlays[st[8:]] = (p, d)
                 else:
                     overlays[st] = (p, d)
         for st, p in rkfile.listdir(os.path.join(site, "dashboards")):
@@ -3560,6 +3564,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                 sdocs["letterheads/" + org + ".rk" if org else "letterhead.rk"] = (p, d)
                 letterheads[org] = (p, d)
         load_mappings(rep, mappings, "", site)
+        load_messages(rep, messages, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -3584,6 +3589,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                     conn_origin[cn] = "site"
 
     mapping_by = resolve_mappings(mappings)
+    msg_by = message_bases(messages)
     check_module_notices(rep, apps, allmodels, only)  # contract 0066 §1.1
     check_limit_scopes(rep, apps, allmodels, only)  # contract 0057 §5
     # flows
@@ -3612,9 +3618,10 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                 elif any(isinstance(t, dict) and t.get("name") == ev and t.get("via") == "poll" and not (isinstance(t.get("action"), str) and t.get("action"))
                          for t in conns[head][1].get("triggers", [])):
                     rep.add("warn", p, "on", "poll_action_missing", f'poll trigger {on} names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)')
+        check_flow_trigger(rep, p, f, allmodels)  # contract 0116 §1, §3
         parens(rep, p, "if", f.get("if"))
         check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "", flows)
-        check_flow_notices(rep, p, app, f, apps, allmodels)  # contract 0066 §1.2, §6
+        check_flow_notices(rep, p, app, f, apps, allmodels, msg_by)  # contract 0066 §1.2, §6; 0116 §6
 
     # imports
     for app, st, p, d in sorted(app_imports, key=lambda x: (x[0], x[1])):
@@ -3670,6 +3677,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_screens(rep, V, apps, allmodels, only, screens, prints)
     check_portals(rep, V, apps, allmodels, only, portals, prints)
     check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
+    check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site)  # contract 0116 §5, §7
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -3928,6 +3936,222 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
 
 
 
+# ---------- notification rules and message files (contract 0116); mirrors kernel/internal/meta/validate_message.go
+MESSAGE_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MESSAGE_FIELD = re.compile(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+MESSAGE_LOOP_VAR = re.compile(r"\.(?:all|exists_one|exists|map|filter)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
+MESSAGE_KEYWORDS = {"true", "false", "null", "in"}
+MESSAGE_NAMES = {"org", "tax"}
+
+
+def message_names(expr):
+    """The names a placeholder reads, in order: ("field", f) for record.<f>, ("name", n) for any other free name."""
+    s = re.sub(r'"[^"]*"', '""', re.sub(r"'[^']*'", "''", expr))
+    loop = set(MESSAGE_LOOP_VAR.findall(s))
+    out = []
+    for m in MESSAGE_IDENT.finditer(s):
+        n = m.group(0)
+        if m.start() > 0 and s[m.start() - 1] in "0123456789":  # the tail of a number (1e5)
+            continue
+        before, after = s[:m.start()].rstrip(), s[m.end():].lstrip()
+        if before.endswith(".") or after.startswith("(") or n in MESSAGE_KEYWORDS or n in loop or n in MESSAGE_NAMES:
+            continue
+        if n == "record":
+            mf = MESSAGE_FIELD.match(after)
+            if mf:
+                out.append(("field", mf.group(1)))
+            continue
+        out.append(("name", n))
+    return out
+
+
+def model_field_names(allmodels, mn):
+    if mn not in allmodels:
+        return None
+    m = allmodels[mn][2]
+    return {f["name"] for f in (m.get("fields") or []) if isinstance(f, dict) and isinstance(f.get("name"), str)} if isinstance(m, dict) else set()
+
+
+def check_flow_trigger(rep, p, f, allmodels):
+    """fields:, field: and offset_days: against the flow's on: (contract 0116 §1, §3)."""
+    on = f.get("on") if isinstance(f.get("on"), str) else ""
+    head, _, ev = on.partition(".")
+    is_model = "." in on and head in allmodels
+    changed, date = is_model and ev == "changed", is_model and ev == "date"
+    if "fields" in f and not changed:
+        rep.add("error", p, "fields", "trigger_key_misplaced", "fields: is for on: <model>.changed")
+    for k in ("field", "offset_days"):
+        if k in f and not date:
+            rep.add("error", p, k, "trigger_key_misplaced", f"{k}: is for on: <model>.date")
+    if not is_model:
+        return
+    m = allmodels[head][2]
+    fields = {x["name"]: x for x in (m.get("fields") or []) if isinstance(x, dict) and isinstance(x.get("name"), str)} if isinstance(m, dict) else {}
+    if changed:
+        for i, n in enumerate(f.get("fields") if isinstance(f.get("fields"), list) else []):
+            if not isinstance(n, str):
+                continue
+            if n not in fields:
+                rep.add("error", p, f"fields/{i}", "trigger_field_unknown", f'"{n}" is not a field of {head}{suggest(n, sorted(fields))}')
+            elif fields[n].get("type") == "table":
+                rep.add("error", p, f"fields/{i}", "trigger_field_kind", f'"{n}" is a table field; its rows change on every save, so it cannot be watched')
+    if date:
+        if "field" not in f:
+            rep.add("error", p, "(root)", "date_field_missing", f"on: {on} needs field: (a date field of {head})")
+        elif isinstance(f["field"], str):
+            n = f["field"]
+            if n not in fields:
+                rep.add("error", p, "field", "trigger_field_unknown", f'"{n}" is not a field of {head}{suggest(n, sorted(fields))}')
+            elif fields[n].get("type") != "date":
+                rep.add("error", p, "field", "trigger_field_kind", f'"{n}" is a {pystr(fields[n].get("type"))} field; on: {on} needs a date field')
+
+
+def load_messages(rep, messages, app, root):
+    """Message files (contract 0116 §5) in <root>/messages of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "messages")):
+        d = rep.load(p)
+        if d is not None:
+            messages.append((app, st, p, d))
+
+
+def message_bases(messages):
+    """By name, as the kernel resolves them: the first unit keeps a name, then a site name no unit uses."""
+    out = {}
+    for app, st, p, d in messages:
+        if app != "" and st not in out:
+            out[st] = d
+    for app, st, p, d in messages:
+        if app == "" and st not in out:
+            out[st] = d
+    return out
+
+
+def check_message_text(rep, p, where, x, fields, mn):
+    seen = set()
+    for t in notice_texts(x):
+        for part in NOTICE_EXPR_PART.findall(t):
+            inner = part[1:-1]
+            parens(rep, p, where, inner)
+            for ref in message_names(inner):
+                if ref in seen:
+                    continue
+                seen.add(ref)
+                kind, n = ref
+                if kind == "field":
+                    if fields is not None and n not in fields and n not in SYSTEM_FIELDS:
+                        rep.add("error", p, where, "message_unknown_field", f'record.{n}: "{n}" is not a field of {mn}{suggest(n, sorted(fields))}')
+                    continue
+                rep.add("error", p, where, "message_unknown_name", f'"{n}" is not known in a message; read the record as record.<field> (org and tax are the other names)')
+
+
+def check_message_length(rep, p, ch, subject, body):
+    if ch not in ("push", "in_app"):
+        return
+    n = notice_literal(subject)
+    if n > NOTICE_TITLE_MAX:
+        rep.add("error", p, "subject", "message_too_long", f"the subject is {n} characters; {ch} messages take a subject of at most {NOTICE_TITLE_MAX}")
+    n = notice_literal(body)
+    if n > NOTICE_TEXT_MAX:
+        rep.add("error", p, "body", "message_too_long", f"the body is {n} characters; {ch} messages take a body of at most {NOTICE_TEXT_MAX}")
+
+
+def check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site):
+    """Message files and the site's message overlays (contract 0116 §5, §7)."""
+    seen, units = {}, {st for app, st, p, d in messages if app != ""}
+    for app, stem, p, d in messages:
+        first, dup = None, False
+        if app != "":
+            dup = stem in seen
+            first = seen.get(stem)
+            if not dup:
+                seen[stem] = app
+        if only and app not in only:
+            continue
+        if dup:
+            rep.add("error", p, "(root)", "duplicate_message", f'message "{stem}" is already shipped by {first}; the company changes its text in custom/message.{stem}.rk, a second unit may not ship it')
+            continue
+        if app == "" and stem in units:
+            rep.add("error", p, "(root)", "message_shadowed", f'a unit ships message "{stem}"; change its text in custom/message.{stem}.rk instead')
+            continue
+        check_message(rep, V, allmodels, prints, stem, p, d)
+    if site:
+        check_message_overlays(rep, V, allmodels, messages, msg_overlays)
+
+
+def check_message(rep, V, allmodels, prints, stem, p, d):
+    schema_errors(rep, V, "message", p, d)
+    if not isinstance(d, dict):
+        return
+    if d.get("name") != stem:
+        rep.add("error", p, "name", "name_mismatch", f'message name "{pystr(d.get("name"))}" must match the file name "{stem}"')
+    mn, fields = d.get("model"), None
+    if isinstance(mn, str):
+        fields = model_field_names(allmodels, mn)
+        if fields is None:
+            rep.add("error", p, "model", "unknown_model", f'"{mn}" is not a model{suggest(mn, sorted(allmodels))}')
+    for k in ("subject", "body"):
+        check_message_text(rep, p, k, d.get(k), fields, mn if isinstance(mn, str) else "")
+    check_message_length(rep, p, d.get("channel"), d.get("subject"), d.get("body"))
+    a = d.get("attach")
+    if not (isinstance(a, dict) and isinstance(a.get("print"), str)):
+        return
+    pn = a["print"]
+    if d.get("channel") != "email":
+        rep.add("error", p, "attach", "message_attach_channel", f'only an email message can attach a print format; this one is {pystr(d.get("channel"))}')
+    found = [x for x in prints if x[2] == pn]
+    if not found:
+        rep.add("error", p, "attach/print", "unknown_print", f'"{pn}" is not a print format{suggest(pn, sorted({x[2] for x in prints}))}')
+        return
+    if not isinstance(mn, str):
+        return
+    if any(isinstance(x[4], dict) and x[4].get("model") == mn for x in found):
+        return
+    pm = found[0][4].get("model") if isinstance(found[0][4], dict) else None
+    rep.add("error", p, "attach/print", "message_print_model", f'print format "{pn}" is for {pystr(pm)}, not {mn}')
+
+
+def check_message_overlays(rep, V, allmodels, messages, msg_overlays):
+    """<site>/custom/message.<name>.rk (contract 0116 §7): it names a message, and its texts read that message's model."""
+    by = message_bases(messages)
+    for name in sorted(msg_overlays):
+        p, o = msg_overlays[name]
+        schema_errors(rep, V, "message-overlay", p, o)
+        o = o if isinstance(o, dict) else {}
+        if o.get("message") != name:
+            rep.add("error", p, "message", "name_mismatch", f'message overlay message "{pystr(o.get("message"))}" must match the file name "message.{name}"')
+        if name not in by:
+            rep.add("error", p, "message", "unknown_message", f'"{name}" is not a message{suggest(name, sorted(by))}')
+            continue
+        base = by[name] if isinstance(by[name], dict) else {}
+        mn = base.get("model")
+        fields = model_field_names(allmodels, mn) if isinstance(mn, str) else None
+        for k in ("subject", "body"):
+            check_message_text(rep, p, k, o.get(k), fields, mn if isinstance(mn, str) else "")
+        check_message_length(rep, p, base.get("channel"), o.get("subject"), o.get("body"))
+
+
+def check_message_step(rep, p, w, st, vars_, msg_by):
+    """A notify step's message: (contract 0116 §6): known, alone, on its channel and on its model."""
+    name = st.get("message")
+    if not isinstance(name, str):
+        return
+    if "template" in st:
+        rep.add("error", p, f"{w}/message", "message_and_template", "a step sends a message or a template, not both")
+    if name not in msg_by:
+        rep.add("error", p, f"{w}/message", "unknown_message", f'"{name}" is not a message{suggest(name, sorted(msg_by))}')
+        return
+    md = msg_by[name]
+    if not isinstance(md, dict):
+        return
+    mch = md.get("channel")
+    if isinstance(st.get("channel"), str) and isinstance(mch, str) and st["channel"] != mch:
+        rep.add("error", p, f"{w}/channel", "message_channel_mismatch", f'message {name} is sent by {mch}, not {st["channel"]}')
+    rv = st.get("record")
+    rm = vars_.get(rv) if isinstance(rv, str) else vars_.get("event")
+    if isinstance(md.get("model"), str) and rm and rm != md["model"]:
+        rep.add("error", p, f"{w}/message", "message_model_mismatch", f'message {name} reads a {md["model"]} record; this step gives it {rm}')
+
+
 # ---------- kernel notices (contract 0066 §1, §6); mirrors kernel/internal/meta/validate_notices.go
 NOTICE_TITLE_MAX, NOTICE_TEXT_MAX = 80, 300
 NOTICE_EXPR_PART = re.compile(r"\{[^{}]*\}")
@@ -4035,7 +4259,7 @@ def role_can_read(m, role):
     return any(isinstance(g, dict) and g.get("role") == role and g.get("read") is True for g in (m["permissions"] if isinstance(m["permissions"], list) else []))
 
 
-def check_flow_notices(rep, p, app, f, apps, allmodels):
+def check_flow_notices(rep, p, app, f, apps, allmodels, msg_by=None):
     """notify steps (contract 0066 §1.2, §1.4, §6)."""
     roles = all_role_names(apps)
     decls, names = {}, []
@@ -4085,6 +4309,7 @@ def check_flow_notices(rep, p, app, f, apps, allmodels):
                         if fld in NOTICE_PERSONAL or fd.get("type") in ("phone", "npwp"):
                             seen.add(f"{v}.{fld}")
                             rep.add("warn", p, f"{w}/{k}", "notice_personal_field", f"{v}.{fld} is contact data of {mn}: keep it behind the link, not in the notice (contract 0066 §6)")
+        check_message_step(rep, p, w, st, vars_, msg_by or {})  # contract 0116 §6
 
     def walk(at, steps):
         for i, st in enumerate(steps if isinstance(steps, list) else []):

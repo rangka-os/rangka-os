@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
@@ -370,6 +371,40 @@ type Flow struct {
 	Steps                                    []map[string]any
 	Raw                                      map[string]any
 	Doc                                      *rk.Doc
+	// Fields are the watched fields of an on: <model>.changed flow (nil: every field); DateField and OffsetDays the
+	// date field and offset of an on: <model>.date flow (contract 0116 §1, §3)
+	Fields     []string
+	DateField  string
+	OffsetDays int
+}
+
+// DefaultDateSchedule is when in the day an on: <model>.date flow without schedule: runs (contract 0116 §3).
+const DefaultDateSchedule = "0 7 * * *"
+
+// Trigger splits on: <model>.<event> when head is a model of reg ("", "" otherwise).
+func (f *Flow) Trigger(reg *Registry) (model, event string) {
+	head, tail, ok := strings.Cut(f.On, ".")
+	if !ok || reg == nil || reg.Models[head] == nil {
+		return "", ""
+	}
+	return head, tail
+}
+
+// IsDateFlow reports whether f runs once a day per record (on: <model>.date).
+func (f *Flow) IsDateFlow(reg *Registry) bool {
+	_, ev := f.Trigger(reg)
+	return ev == "date"
+}
+
+// Cron is the flow's schedule: its schedule:, else DefaultDateSchedule for a date flow, else "".
+func (f *Flow) Cron(reg *Registry) string {
+	if f.Schedule != "" {
+		return f.Schedule
+	}
+	if f.IsDateFlow(reg) {
+		return DefaultDateSchedule
+	}
+	return ""
 }
 
 // App is a unit of metadata: a module (modules/<m>/module.rk), an app (apps/<a>/app.rk with modules), a
@@ -609,7 +644,8 @@ func parseDashboard(app string, doc *rk.Doc) *Dashboard {
 func parseFlow(app string, doc *rk.Doc) *Flow {
 	raw := asMap(doc.Data)
 	f := &Flow{Name: str(raw, "name"), App: app, On: str(raw, "on"), Schedule: str(raw, "schedule"), If: celText(raw["if"]),
-		Idempotency: str(raw, "idempotency"), Label: label(raw["label"]), Raw: raw, Doc: doc}
+		Idempotency: str(raw, "idempotency"), Label: label(raw["label"]), Raw: raw, Doc: doc,
+		Fields: strList(raw["fields"]), DateField: str(raw, "field"), OffsetDays: integer(raw, "offset_days")}
 	for _, s := range asList(raw["steps"]) {
 		if sm := asMap(s); sm != nil {
 			f.Steps = append(f.Steps, sm)

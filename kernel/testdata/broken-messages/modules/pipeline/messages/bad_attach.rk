@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: bad_attach
+model: customer
+channel: whatsapp
+body: 'Halo {record.customer_name}'
+attach: {print: deal_quote}

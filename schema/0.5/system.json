@@ -340,6 +340,7 @@
         "whatsapp": {
           "type": "object",
           "additionalProperties": false,
+          "description": "WhatsApp for notify steps (contract 0116 §10). With call, each phone number among a whatsapp step's recipients is sent through that connector action; without it the step stays on the log driver.",
           "properties": {
             "enabled": {
               "type": "boolean"
@@ -347,6 +348,21 @@
             "connector": {
               "type": "string",
               "description": "Uses an installed connector, e.g. whatsapp_business"
+            },
+            "call": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+              "description": "<connector>.<action> a whatsapp notify step sends through (contract 0116 §10)"
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes the phone number; default to"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes the text; default text"
             }
           }
         }

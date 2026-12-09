@@ -1,0 +1,39 @@
+../modules/pipeline/flows/bad_changed.rk:4:10  error  trigger_field_unknown  fields/0  "stag" is not a field of deal; did you mean "stage"?
+../modules/pipeline/flows/bad_changed.rk:7:14  error  message_model_mismatch  steps/0/message  message hello reads a customer record; this step gives it deal
+../modules/pipeline/flows/bad_date.rk:4:14  error  schema  offset_days  400 is greater than the maximum of 366
+../modules/pipeline/flows/bad_date.rk:1:1  error  date_field_missing  (root)  on: deal.date needs field: (a date field of deal)
+../modules/pipeline/flows/bad_date_field.rk:4:8  error  trigger_field_kind  field  "stage" is a select field; on: deal.date needs a date field
+../modules/pipeline/flows/bad_date_unknown.rk:4:8  error  trigger_field_unknown  field  "closing" is not a field of deal
+../modules/pipeline/flows/bad_schedule_keys.rk:4:9  error  trigger_key_misplaced  fields  fields: is for on: <model>.changed
+../modules/pipeline/flows/bad_schedule_keys.rk:5:14  error  trigger_key_misplaced  offset_days  offset_days: is for on: <model>.date
+../modules/pipeline/flows/bad_triggers.rk:4:9  error  trigger_key_misplaced  fields  fields: is for on: <model>.changed
+../modules/pipeline/flows/bad_triggers.rk:5:8  error  trigger_key_misplaced  field  field: is for on: <model>.date
+../modules/pipeline/flows/bad_triggers.rk:6:14  error  trigger_key_misplaced  offset_days  offset_days: is for on: <model>.date
+../modules/pipeline/flows/bad_triggers.rk:10:14  error  message_and_template  steps/0/message  a step sends a message or a template, not both
+../modules/pipeline/flows/bad_triggers.rk:12:14  error  unknown_message  steps/1/message  "deal_wom" is not a message; did you mean "deal_won"?
+../modules/pipeline/flows/bad_triggers.rk:14:14  error  message_channel_mismatch  steps/2/channel  message deal_won is sent by email, not push
+../modules/pipeline/flows/bad_triggers.rk:19:14  error  message_model_mismatch  steps/4/message  message deal_won reads a deal record; this step gives it customer
+../modules/pipeline/messages/bad_attach.rk:6:9  error  message_attach_channel  attach  only an email message can attach a print format; this one is whatsapp
+../modules/pipeline/messages/bad_attach.rk:6:17  error  message_print_model  attach/print  print format "deal_quote" is for deal, not customer
+../modules/pipeline/messages/bad_fields.rk:5:10  error  message_unknown_name  subject  "deal_name" is not known in a message; read the record as record.<field> (org and tax are the other names)
+../modules/pipeline/messages/bad_fields.rk:5:10  error  message_unknown_field  subject  record.deal_nam: "deal_nam" is not a field of deal; did you mean "deal_name"?
+../modules/pipeline/messages/bad_fields.rk:6:7  error  message_unknown_name  body  "user" is not known in a message; read the record as record.<field> (org and tax are the other names)
+../modules/pipeline/messages/bad_fields.rk:6:7  error  unknown_method  body  `.lower()` is not a CEL or Rangka method; did you mean "lowerAscii"?
+../modules/pipeline/messages/bad_fields.rk:6:7  error  cel_syntax  body  unbalanced parentheses in `(record.value`
+../modules/pipeline/messages/bad_fields.rk:6:7  error  message_unknown_field  body  record.deal_nam: "deal_nam" is not a field of deal; did you mean "deal_name"?
+../modules/pipeline/messages/bad_long.rk:5:10  error  message_too_long  subject  the subject is 108 characters; push messages take a subject of at most 80
+../modules/pipeline/messages/bad_long.rk:6:7  error  message_too_long  body  the body is 319 characters; push messages take a body of at most 300
+../modules/pipeline/messages/bad_model.rk:4:10  error  schema  channel  'sms' is not one of ['email', 'whatsapp', 'push', 'in_app']
+../modules/pipeline/messages/bad_model.rk:2:7  error  name_mismatch  name  message name "wrong_name" must match the file name "bad_model"
+../modules/pipeline/messages/bad_model.rk:3:8  error  unknown_model  model  "dael" is not a model; did you mean "deal"?
+../modules/pipeline/messages/bad_print.rk:6:17  error  unknown_print  attach/print  "deal_quot" is not a print format; did you mean "deal_quote"?
+../modules/pipeline/messages/hello.rk:1:1  error  duplicate_message  (root)  message "hello" is already shipped by contacts; the company changes its text in custom/message.hello.rk, a second unit may not ship it
+../site/messages/hello.rk:1:1  error  message_shadowed  (root)  a unit ships message "hello"; change its text in custom/message.hello.rk instead
+../site/custom/message.deal_closing.rk:1:1  error  schema  (root)  Additional properties are not allowed ('color' was unexpected)
+../site/custom/message.deal_closing.rk:2:10  error  name_mismatch  message  message overlay message "deal_closin" must match the file name "message.deal_closing"
+../site/custom/message.deal_closing.rk:3:10  error  message_unknown_field  subject  record.deal_nam: "deal_nam" is not a field of deal; did you mean "deal_name"?
+../site/custom/message.deal_closing.rk:4:7  error  message_unknown_name  body  "customer" is not known in a message; read the record as record.<field> (org and tax are the other names)
+../site/custom/message.hello.rk:3:10  error  message_too_long  subject  the subject is 107 characters; in_app messages take a subject of at most 80
+../site/custom/message.nope.rk:2:10  error  unknown_message  message  "nope" is not a message
+
+37 error(s), 0 warning(s)

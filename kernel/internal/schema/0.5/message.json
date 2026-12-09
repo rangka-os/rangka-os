@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/message.json",
+  "title": "Rangka message",
+  "description": "A message a notify step sends (contract 0116 §5): messages/<name>.rk in a module, an app or the site. Placeholders {expr} read the record as record.",
+  "type": "object",
+  "required": [
+    "name",
+    "model",
+    "channel",
+    "body"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "$ref": "model.json#/$defs/name"
+    },
+    "label": {
+      "$ref": "model.json#/$defs/label"
+    },
+    "description": {
+      "$ref": "model.json#/$defs/description"
+    },
+    "model": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The model of the record the placeholders read"
+    },
+    "channel": {
+      "enum": [
+        "email",
+        "whatsapp",
+        "push",
+        "in_app"
+      ]
+    },
+    "subject": {
+      "$ref": "#/$defs/subject",
+      "description": "E-mail subject and notice title, with {expr} parts"
+    },
+    "body": {
+      "$ref": "#/$defs/body",
+      "description": "The text, with {expr} parts"
+    },
+    "attach": {
+      "type": "object",
+      "required": [
+        "print"
+      ],
+      "additionalProperties": false,
+      "description": "E-mail only: attach the record's print format as a PDF",
+      "properties": {
+        "print": {
+          "$ref": "model.json#/$defs/name",
+          "description": "A print format of the message's model"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "subject": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "en": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      ]
+    },
+    "body": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "en": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          }
+        }
+      ]
+    }
+  }
+}

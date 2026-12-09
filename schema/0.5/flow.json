@@ -25,12 +25,32 @@
     },
     "on": {
       "type": "string",
-      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled|transitioned, or omitted with schedule"
+      "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled|deleted|transitioned|changed|date, or omitted with schedule"
     },
     "schedule": {
       "type": "string",
       "pattern": "^(@(hourly|daily|weekly|monthly)|([0-9*,/-]+\\s+){4}[0-9*,/-]+)$",
-      "description": "Cron (5 fields) in system.scheduler.timezone"
+      "description": "Cron (5 fields) in system.scheduler.timezone; with on: <model>.date, when in the day the kernel looks (default 0 7 * * *, contract 0116 §3)"
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "model.json#/$defs/name"
+      },
+      "description": "With on: <model>.changed: the fields watched; every field of the model when absent (contract 0116 §1)"
+    },
+    "field": {
+      "$ref": "model.json#/$defs/name",
+      "description": "With on: <model>.date: the date field compared with today (contract 0116 §3)"
+    },
+    "offset_days": {
+      "type": "integer",
+      "minimum": -366,
+      "maximum": 366,
+      "description": "With on: <model>.date: days from the date; negative = before it, default 0 (contract 0116 §3)"
     },
     "steps": {
       "type": "array",
@@ -213,6 +233,10 @@
                   "$ref": "model.json#/$defs/label"
                 }
               ]
+            },
+            "message": {
+              "$ref": "model.json#/$defs/name",
+              "description": "A message file (messages/<name>.rk) instead of template: (contract 0116 §6)"
             },
             "to": {
               "type": "string"

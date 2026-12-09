@@ -283,4 +283,5 @@ func (v *validator) notifyStep(p, w string, f *Flow, st map[string]any, target s
 			}
 		}
 	}
+	v.messageStep(p, w, st, vars) // contract 0116 §6
 }

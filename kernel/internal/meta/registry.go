@@ -33,6 +33,8 @@ type Registry struct {
 	Screens          map[string]*Screen  // work screens by name (contract 0030); the first unit that ships a name keeps it
 	Portals          map[string]*Portal  // portal pages by name (contract 0073); the first unit that ships a name keeps it
 	Mappings         map[string]*Mapping // connector field mappings by name (contract 0081); a site mapping replaces a unit's one
+	Messages         map[string]*Message // message files by name (contract 0116 §5); the first unit keeps a name, then the site
+	MessageOverlays  map[string]*rk.Doc  // <site>/custom/message.<name>.rk by message name: the company's words (0116 §7)
 	Orgs             map[string]*OrgDoc  // config.rk orgs: by org id
 	ConnectorsDir    string
 	connectorFiles   map[string]string // connector name -> absolute path of the loaded file
@@ -45,6 +47,7 @@ type Registry struct {
 	screenFiles      []*Screen  // every loaded screen file, in unit order (validation)
 	portalFiles      []*Portal  // every loaded portal page file, in unit order (validation)
 	mappingFiles     []*Mapping // every loaded mapping file, units first, then the site (validation)
+	messageFiles     []*Message // every loaded message file, units first, then the site (validation)
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
@@ -178,7 +181,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 	}
 	r := &Registry{AppsDir: appsDir, SiteDir: siteDir, ConnectorsDir: o.ConnectorsDir, ModulesDir: o.ModulesDir, App: map[string]*App{}, Models: map[string]*Model{},
 		Dashboards: map[string]*Dashboard{}, BaseDashboards: map[string]*Dashboard{}, Flows: map[string]*Flow{}, Imports: map[string]*Import{}, Installed: map[string]bool{}, Docs: map[string]*rk.Doc{},
-		Roles: map[string]*rk.Doc{}, Connectors: map[string]*rk.Doc{}, Overlays: map[string]*rk.Doc{}, AppOverlays: map[string]*rk.Doc{}, Prints: map[string]*Print{}, Processes: map[string]*Process{}, Screens: map[string]*Screen{}}
+		Roles: map[string]*rk.Doc{}, Connectors: map[string]*rk.Doc{}, Overlays: map[string]*rk.Doc{}, AppOverlays: map[string]*rk.Doc{}, MessageOverlays: map[string]*rk.Doc{}, Prints: map[string]*Print{}, Processes: map[string]*Process{}, Screens: map[string]*Screen{}}
 	ld := &loader{rep: rep}
 	// modules first, then apps (rangka_validate.py order); a name in both is reported on the app. Package units
 	// (contract 0004 §3) take their place by name among the modules or the apps; a directory unit of the same name
@@ -321,6 +324,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadScreens(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadPortals(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadMappings(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadMessages(ld, a.Name, a.Dir, a.Prefix+"/")
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -369,6 +373,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 	r.resolvePrints()
 	r.resolveProcesses()
 	r.resolveMappings()
+	r.resolveMessages()
 	return r
 }
 
@@ -484,6 +489,8 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 		if d := ld.load(e.Path); d != nil {
 			if app, ok := strings.CutPrefix(e.Stem, "app."); ok { // a model name has no dot (model.json#/$defs/name)
 				r.AppOverlays[app] = d
+			} else if msg, ok := MessageOverlayName(e.Stem); ok { // contract 0116 §7
+				r.MessageOverlays[msg] = d
 			} else {
 				r.Overlays[e.Stem] = d
 			}
@@ -511,6 +518,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadProcesses(ld, "", dir, "")
 	loadLetterheads(dir, ld, s, r)
 	r.loadMappings(ld, "", dir, "")
+	r.loadMessages(ld, "", dir, "")
 	return s
 }
 

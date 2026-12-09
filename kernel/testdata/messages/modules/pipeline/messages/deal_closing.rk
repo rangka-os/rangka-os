@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: deal_closing
+label: {id: Pengingat closing}
+model: deal
+channel: whatsapp
+body: {id: 'Halo, peluang {record.deal_name} dijadwalkan closing {record.close_date}. Nilai {record.value}.'}

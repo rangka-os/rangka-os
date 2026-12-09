@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: bad_date
+on: deal.date
+offset_days: 400
+steps:
+  - {notify: owner, template: 'x'}

@@ -124,7 +124,7 @@ crm/flows/approve_gate.rk:5:50  error  cel_syntax  steps/0/approve/when  unbalan
 crm/flows/bad_flow.rk:10:5  error  schema  steps/2  {'if': 'size(won) > 0', 'then': [{'find_all': 'leadz', 'where': "status == 'new'", 'as': 'fresh'}, {'call': 'whatsapp_business.send_textt', 'with': {'to': "'…
 crm/flows/bad_flow.rk:17:5  error  schema  steps/4  {'update': 'won', 'set': {'stage': "'won'"}, 'where': '(x'} is not valid under any of the given schemas
 crm/flows/bad_flow.rk:2:7  error  name_mismatch  name  flow name "bad_flows" must match the file name "bad_flow"
-crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted, transitioned)
+crm/flows/bad_flow.rk:3:5  error  unknown_event  on  "archived" is not an event of model deal (created, updated, submitted, cancelled, deleted, transitioned, changed, date)
 crm/flows/bad_flow.rk:5:12  error  unknown_model  steps/0/find  "deals" is not a model; did you mean "deal"?
 crm/flows/bad_flow.rk:5:26  error  unknown_method  steps/0/where  `.upper()` is not a CEL or Rangka method; did you mean "upperAscii"?
 crm/flows/bad_flow.rk:9:17  error  unknown_field  steps/1/set/deal_ref  "deal_ref" is not a field of activity

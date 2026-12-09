@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: bad_triggers
+on: deal.updated
+fields: [stage]
+field: close_date
+offset_days: 2
+steps:
+  - notify: owner
+    template: 'x'
+    message: deal_won
+  - notify: owner
+    message: deal_wom
+  - notify: owner
+    channel: push
+    message: deal_won
+  - {find: customer, where: "name == event.customer", as: c}
+  - notify: owner
+    record: c
+    message: deal_won

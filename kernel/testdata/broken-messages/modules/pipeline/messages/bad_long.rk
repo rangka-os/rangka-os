@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: bad_long
+model: deal
+channel: push
+subject: 'Judul yang sangat panjang sekali untuk sebuah pemberitahuan di layar ponsel, lebih dari delapan puluh huruf {record.name}'
+body: 'Isi pemberitahuan ini jauh lebih panjang dari tiga ratus huruf. Isi pemberitahuan ini jauh lebih panjang dari tiga ratus huruf. Isi pemberitahuan ini jauh lebih panjang dari tiga ratus huruf. Isi pemberitahuan ini jauh lebih panjang dari tiga ratus huruf. Isi pemberitahuan ini jauh lebih panjang dari tiga ratus huruf.'

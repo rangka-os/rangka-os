@@ -106,6 +106,7 @@ compare-python: build
 	            "testdata/member-apps/apps --site testdata/member-apps/site" \
 	            "testdata/broken-member-apps/apps --site testdata/broken-member-apps/site" \
 	            "testdata/workflow/apps --site testdata/workflow/site" \
+	            "testdata/messages/apps --site testdata/messages/site" "testdata/broken-messages/apps --site testdata/broken-messages/site" \
 	            "testdata/broken-workflow/apps --site testdata/broken-workflow/site" \
 	            "testdata/tree-single/apps --site testdata/tree-single/site" \
 	            "testdata/broken-tree-single/apps --site testdata/broken-tree-single/site" \

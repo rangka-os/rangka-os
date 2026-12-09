@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: bad_schedule_keys
+schedule: 0 8 * * *
+fields: [stage]
+offset_days: 1
+steps:
+  - {notify: owner, template: 'x'}

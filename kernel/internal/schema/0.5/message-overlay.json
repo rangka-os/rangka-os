@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/message-overlay.json",
+  "title": "Rangka message overlay",
+  "description": "Company layer for a message, in <site>/custom/message.<name>.rk (contract 0116 §7): the company's words for its subject and body. The channel, the model and the attachment stay the message's.",
+  "type": "object",
+  "required": [
+    "message"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "message": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The message whose text this file replaces; must equal the file name after message."
+    },
+    "subject": {
+      "$ref": "message.json#/$defs/subject"
+    },
+    "body": {
+      "$ref": "message.json#/$defs/body"
+    }
+  }
+}

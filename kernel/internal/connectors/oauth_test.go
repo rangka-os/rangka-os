@@ -134,9 +134,24 @@ func oauthRT(t *testing.T, srv *tokenServer, authYAML string, values map[string]
 			t.Fatal(err)
 		}
 		sec.KEK, sec.Platform = kek, secrets.Platform{Driver: "db"}
-		for k, v := range values {
-			if _, err := sec.Set(ctx, "o1", "oa", k, v, "owner"); err != nil {
-				t.Fatalf("set %s: %v", k, err)
+		// the account fields first; a secret of a connector with account fields names the account it is for
+		// (contract 0082 §5)
+		for _, expect := range []bool{false, true} {
+			for k, v := range values {
+				if sec.ExpectRequired("oa", k) != expect {
+					continue
+				}
+				fp := ""
+				if expect {
+					_, account, _, err := sec.Account(ctx, "o1", "oa")
+					if err != nil {
+						t.Fatal(err)
+					}
+					fp = secrets.Fingerprint(account)
+				}
+				if _, err := sec.SetExpect(ctx, "o1", "oa", k, v, "owner", "", fp); err != nil {
+					t.Fatalf("set %s: %v", k, err)
+				}
 			}
 		}
 	} else {

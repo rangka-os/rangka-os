@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -595,5 +596,107 @@ func TestPurgeAuditSlowOrgKeepsBudget(t *testing.T) {
 	}
 	if n := auditCount(t, db, "c", ""); n != 0 {
 		t.Fatalf("c keeps %d old rows after 3 runs", n)
+	}
+}
+
+// linguisticAuditDB is auditDB on a database whose default collation is not byte order (contract 0112 §4): org ids
+// with '-', '_' and digits sort differently there than in Go.
+func linguisticAuditDB(t *testing.T) *pg.Pool {
+	t.Helper()
+	ctx := context.Background()
+	db, err := pg.NewPool(ctx, testdb.NewLinguistic(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, systemSQL); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Query(ctx, `select array_agg(x order by x)::text from unnest(array['a-1', 'a_1', 'a1']) x`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Rows[0][0].(string); got == "{a-1,a1,a_1}" {
+		t.Skipf("database collation sorts like byte order (%s): nothing to prove", got)
+	}
+	return db
+}
+
+// rangka-os#418 audit R3 F16: on a database whose collation is not byte order, the run that carries the cursor from
+// one run to the next still reaches every org. Before the fix the due list came in database order while the resume
+// point was found in byte order, and four of these six orgs were never purged.
+func TestPurgeAuditCollationCursor(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db := linguisticAuditDB(t)
+	orgs := []string{"a-1", "a_1", "a1", "ab", "a-b", "a_b"}
+	days := map[string]int{}
+	for _, o := range orgs {
+		addAudit(t, db, o, 400, 50)
+		days[o] = 365
+	}
+	all, err := AuditOrgs(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due, err := auditOrgsDue(ctx, db, days)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sort.StringsAreSorted(all) || !sort.StringsAreSorted(due) || len(due) != len(orgs) {
+		t.Fatalf("orgs %v, due %v: both must be in byte order", all, due)
+	}
+	var seq []string
+	start := ""
+	for run := 0; run < 12; run++ {
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{Batch: 1, MaxBatches: 1, StartAfter: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for o := range rep.Deleted {
+			seq = append(seq, o)
+		}
+		start = rep.ResumeAfter
+	}
+	// one batch per run, in byte order, wrapping around: two full turns
+	want := strings.Repeat("a-1 a-b a1 a_1 a_b ab ", 2)
+	if got := strings.Join(seq, " ") + " "; got != want {
+		t.Fatalf("purged per run %q, want %q", got, want)
+	}
+}
+
+// rangka-os#418 audit R3 F16: 300 active orgs named with '-', '_' and digits, one more row past the retention every
+// hour, runs cut short after 20 batches: every org is reached within a few turns of the rotation (300 / 20 = 15 runs).
+func TestPurgeAuditCollationShortRuns(t *testing.T) {
+	ctx := pg.WithOrg(context.Background(), "")
+	db := linguisticAuditDB(t)
+	var orgs []string
+	for i := 0; i < 100; i++ {
+		orgs = append(orgs, fmt.Sprintf("toko-%d", i), fmt.Sprintf("toko_%d", i), fmt.Sprintf("toko%d", i))
+	}
+	reached := map[string]int{}
+	start := ""
+	for run := 0; run < 45; run++ {
+		if _, err := db.Exec(context.Background(), `insert into rk_audit (at, org_id, actor, kind, target, summary)
+			select now() - interval '366 days', o, 'u1', 'record.updated', 't', 'entry' from jsonb_array_elements_text($1::jsonb) o`,
+			pg.JSON{V: orgs}); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := PurgeAudit(ctx, db, retentionOf(nil), AuditPurgeOpts{MaxBatches: 20, StartAfter: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for o := range rep.Deleted {
+			reached[o]++
+		}
+		start = rep.ResumeAfter
+	}
+	var never []string
+	for _, o := range orgs {
+		if reached[o] < 2 {
+			never = append(never, o)
+		}
+	}
+	if len(never) > 0 {
+		t.Fatalf("%d of %d orgs purged fewer than twice in 45 runs of 20 batches: %v", len(never), len(orgs), never)
 	}
 }

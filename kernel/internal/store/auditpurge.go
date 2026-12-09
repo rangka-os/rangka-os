@@ -81,8 +81,10 @@ func ClampAuditRetention(days int) int {
 	return days
 }
 
-// AuditOrgs lists the orgs that have audit rows ("" included when there are installation-wide rows): a skip scan
-// over rk_audit_org_at_idx, so finding them never reads the whole table.
+// AuditOrgs lists the orgs that have audit rows ("" included when there are installation-wide rows) in byte order: a
+// skip scan over rk_audit_org_at_idx, so finding them never reads the whole table. The scan walks the index in the
+// database collation (a collate "C" comparison could not use the index on a database with another collation) and the
+// list is sorted in Go afterwards.
 func AuditOrgs(ctx context.Context, q pg.Querier) ([]string, error) {
 	res, err := q.Query(ctx, `with recursive o as (
 			select min(org_id) as org from rk_audit
@@ -96,6 +98,7 @@ func AuditOrgs(ctx context.Context, q pg.Querier) ([]string, error) {
 	for _, r := range res.Rows {
 		out = append(out, str(r[0]))
 	}
+	sort.Strings(out)
 	return out, nil
 }
 
@@ -147,8 +150,9 @@ func purgeAuditBatchWithin(ctx context.Context, db *pg.Pool, org string, days, b
 	return del.RowsAffected(), nil
 }
 
-// auditOrgsDue keeps the orgs that have at least one row older than their retention days[org], sorted: one statement,
-// an index probe per org (rk_audit_org_at_idx), so orgs with nothing to delete cost no batch.
+// auditOrgsDue keeps the orgs that have at least one row older than their retention days[org], in byte order
+// (collate "C", whatever the database collation is: PurgeAudit finds its resume point with sort.SearchStrings): one
+// statement, an index probe per org (rk_audit_org_at_idx), so orgs with nothing to delete cost no batch.
 func auditOrgsDue(ctx context.Context, q pg.Querier, days map[string]int) ([]string, error) {
 	capped := make(map[string]int, len(days))
 	for org, d := range days {
@@ -157,7 +161,7 @@ func auditOrgsDue(ctx context.Context, q pg.Querier, days map[string]int) ([]str
 	res, err := q.Query(ctx, `select o.key from jsonb_each_text($1::jsonb) as o
 		where exists (select 1 from rk_audit a where a.org_id = o.key
 			and a.at < now() - make_interval(days => least(greatest(o.value::int, $2::int), $3::int)))
-		order by o.key`, pg.JSON{V: capped}, AuditRetentionFloorDays, AuditRetentionMaxDays)
+		order by o.key collate "C"`, pg.JSON{V: capped}, AuditRetentionFloorDays, AuditRetentionMaxDays)
 	if err != nil {
 		return nil, err
 	}

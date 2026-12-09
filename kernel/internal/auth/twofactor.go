@@ -195,6 +195,15 @@ func (e *ErrSecondStep) Error() string { return "second step needed: " + e.Step 
 // openSignIn ends a sign-in that has checked the password (method password or link): a full session, or a pending
 // one when secondStep asks for it. att's pair and account keys are cleared only by a full session.
 func (s *Service) openSignIn(ctx context.Context, u *User, method string, system bool, att attempt) (*SignInResult, error) {
+	// an organisation that limits the role to other addresses opens no session from here (contract 0114 §5.2)
+	if att.ip != "" {
+		if err := s.CheckAddress(ctx, u, att.ip); err != nil {
+			if _, refused := err.(*ErrIPNotAllowed); refused {
+				store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login_failed", "user/"+u.Email, "address not in the organisation's IP allowlist", map[string]any{"ip": att.ip})
+			}
+			return nil, err
+		}
+	}
 	step, err := s.secondStep(ctx, u)
 	if err != nil {
 		return nil, err

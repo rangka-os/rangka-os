@@ -73,6 +73,9 @@ type Service struct {
 	upMu    sync.Mutex
 	upCache map[string]*issuerCache // discovery and JWKS per issuer (upstream.go)
 
+	allowMu    sync.Mutex
+	allowCache map[string]allowEntry // IP allowlists per organisation (ipallow.go, contract 0114 §5)
+
 	keyOnce sync.Once
 	key     *rsa.PrivateKey
 	kid     string
@@ -325,6 +328,12 @@ func (s *Service) touch(ctx context.Context, userID int64, org string) {
 // moves only into an organisation where auth.password lets this member sign in with one (*ErrPasswordDisabled
 // otherwise); an upstream session is not limited.
 func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, error) {
+	return s.SwitchOrgFrom(ctx, cookie, org, "")
+}
+
+// SwitchOrgFrom is SwitchOrg for a request from ip: an organisation whose IP allowlist refuses ip for the member's
+// role there is *ErrIPNotAllowed (contract 0114 §5.2). ip "" skips that check.
+func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*User, error) {
 	id := HashToken(cookie)
 	res, err := s.DB.Query(ctx, "select user_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", id, s.now())
 	if err != nil {
@@ -353,6 +362,11 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 		// a password session without the second step does not enter an organisation where the role must have it
 		if passed, _ := res.Rows[0][2].(bool); !passed && len(u.Roles) > 0 && s.RoleMustUseTwoFactor(u.Roles[0]) {
 			return nil, ErrSwitchNeedsTwoFactor
+		}
+	}
+	if ip != "" {
+		if err := s.CheckAddress(ctx, u, ip); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := s.DB.Query(ctx, "update rk_sessions set org_id = $1 where id = $2", u.Org, id); err != nil {
@@ -456,8 +470,16 @@ var ErrUnauthenticated = errors.New("sign in first (session cookie or Authorizat
 // Resolve authenticates a request from the session cookie or a bearer token (API token or OIDC access
 // token). It returns nil, nil for anonymous requests. A real principal that is not a system session counts as the
 // member's activity (contract 0055 §1).
+//
+// A member whose role in the organisation is limited to other addresses (contract 0114 §5) is refused with
+// *ErrIPNotAllowed; dev-open's principal and the chat relay's per-chat token are not limited.
 func (s *Service) Resolve(r *http.Request) (*Principal, error) {
 	p, err := s.resolve(r)
+	if err == nil && p != nil && p.User != nil && p.Via != "dev" && !p.Chat {
+		if err := s.CheckAddress(r.Context(), p.User, s.RequestIP(r)); err != nil {
+			return nil, err
+		}
+	}
 	if err == nil && p != nil && !p.System && p.Via != "dev" && p.User != nil {
 		s.touch(r.Context(), p.User.ID, p.User.Org)
 	}
@@ -522,7 +544,8 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 	}
 	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
 		// a pending session (contract 0100 §4) is no session here
-		res, err := s.DB.Query(ctx, "select user_id, org_id, system, coalesce(device_id, ''), method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", HashToken(c.Value), s.now())
+		res, err := s.DB.Query(ctx, `select user_id, org_id, system, coalesce(device_id, ''), method, two_factor, ip, user_agent, last_seen_at
+			from rk_sessions where id = $1 and expires_at > $2 and stage = ''`, HashToken(c.Value), s.now())
 		if err != nil {
 			return nil, err
 		}
@@ -534,6 +557,8 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 			if err := s.holdStaleSession(ctx, HashToken(c.Value), res.Rows[0][0].(int64), res.Rows[0][4].(string), res.Rows[0][5].(bool)); err != nil {
 				return nil, err
 			}
+			// where and when the session was last used (contract 0114 §1)
+			s.seen(ctx, HashToken(c.Value), s.RequestIP(r), r.UserAgent(), res.Rows[0][6].(string), res.Rows[0][7].(string), timePtr(res.Rows[0][8]))
 			u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), res.Rows[0][1].(string))
 			if errors.Is(err, ErrNoMembership) {
 				return nil, ErrUnauthenticated

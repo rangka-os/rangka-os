@@ -1,0 +1,11 @@
+../modules/contacts/translations/en.rk:7:9  error  schema  texts/Kota  '' should be non-empty
+../modules/contacts/translations/en.rk:4:3  error  translation_placeholders  texts  the translation of "Halo {record.customer_name}" must keep its placeholders ({record.customer_name}), not ({record.name})
+../modules/contacts/translations/en.rk:4:3  error  translation_placeholders  texts  the translation of "Tagihan {record.name} jatuh tempo {record.due_date}" must keep its placeholders ({record.due_date} {record.name}), not ({record.name})
+../modules/pipeline/translations/english.rk:4:10  error  schema  texts/Tahap  3 is not of type 'string'
+../modules/pipeline/translations/english.rk:1:11  error  name_mismatch  language  translation language "en" must match the file name "english"
+../modules/pipeline/translations/fr.rk:1:11  error  schema  language  'fr' is not one of ['en']
+../site/translations/en.rk:1:1  error  schema  (root)  Additional properties are not allowed ('extra' was unexpected)
+../site/translations/en.rk:1:11  error  schema  language  'id' is not one of ['en']
+../site/translations/en.rk:1:11  error  name_mismatch  language  translation language "id" must match the file name "en"
+
+9 error(s), 0 warning(s)

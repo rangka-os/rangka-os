@@ -39,6 +39,7 @@ func ValidateOpts(o Options, only []string, schemas *schema.Set) (*Registry, *Re
 	v.validateMappings()
 	v.validateMessages() // contract 0116 §5, §7
 	v.validateReports()
+	v.validateTranslations() // contract 0125 §4
 	reg.applyOverlays()
 	reg.applyAppOverlays()
 	return reg, rep

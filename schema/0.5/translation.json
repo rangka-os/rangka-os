@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/translation.json",
+  "title": "Rangka translation",
+  "description": "The English words for a unit's or the company's Indonesian texts (contract 0125 §4): translations/<language>.rk in a module, an app or the site. Each key is an Indonesian text exactly as a label, an option, a message or a notice writes it; the value is the same text in the file's language. A label that carries its own en: keeps it.",
+  "type": "object",
+  "required": [
+    "language",
+    "texts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "en"
+      ],
+      "description": "The language the texts are translated into; must equal the file name. Indonesian is the source language, so it has no translation file."
+    },
+    "texts": {
+      "type": "object",
+      "maxProperties": 5000,
+      "propertyNames": {
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "description": "Indonesian text → translated text. Placeholders ({record.name}) must stay the same in both."
+    }
+  }
+}

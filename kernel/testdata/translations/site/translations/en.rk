@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/translation.json
+language: en
+texts:
+  Telepon: Phone number
+  'Catatan untuk {record.name}': 'Note for {record.name}'

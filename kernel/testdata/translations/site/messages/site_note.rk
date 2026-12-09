@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: site_note
+label: {id: Catatan pelanggan}
+model: customer
+channel: push
+subject: 'Pelanggan {record.customer_name}'
+body: 'Kota {record.city.upperAscii()}; {org.name}; {[1, 2].map(i, i * 2).size()} angka.'

@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: deal_stage_changed
+label: {id: Kabar peluang menang}
+on: deal.changed
+fields: [stage, value]
+if: before.stage != 'won' && event.stage == 'won'
+steps:
+  - notify: owner
+    message: deal_won

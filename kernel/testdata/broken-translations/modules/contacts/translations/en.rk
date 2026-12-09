@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/translation.json
+language: en
+texts:
+  Pelanggan: Customer
+  'Halo {record.customer_name}': 'Hello {record.name}'
+  'Tagihan {record.name} jatuh tempo {record.due_date}': 'Invoice { record.name } is due'
+  Kota: ''

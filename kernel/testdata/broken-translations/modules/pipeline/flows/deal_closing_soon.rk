@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: deal_closing_soon
+label: {id: Pengingat closing peluang}
+on: deal.date
+field: close_date
+offset_days: -3
+schedule: 0 8 * * *
+if: event.stage == 'prospect'
+steps:
+  - notify: customer.phone
+    channel: whatsapp
+    message: deal_closing
+  - {find: deal, where: "name == event.name", as: d}
+  - notify: owner
+    message: deal_won
+    record: d

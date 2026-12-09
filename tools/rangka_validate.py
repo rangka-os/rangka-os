@@ -3787,6 +3787,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     app_imports, site_imports, prints, letterheads, processes, screens = [], [], [], {}, [], []
     portals, mappings, reports = [], [], []
     messages, msg_overlays = [], {}  # contract 0116 §5, §7
+    translations = []  # contract 0125 §4
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -3809,6 +3810,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_mappings(rep, mappings, name, a["dir"])
         load_messages(rep, messages, name, a["dir"])
         load_reports(rep, reports, name, a["dir"])
+        load_translations(rep, translations, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3849,6 +3851,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_mappings(rep, mappings, "", site)
         load_messages(rep, messages, "", site)
         load_reports(rep, reports, "", site)
+        load_translations(rep, translations, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -3963,6 +3966,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
     check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site)  # contract 0116 §5, §7
     check_reports(rep, V, allmodels, only, reports)
+    check_translations(rep, V, only, translations)  # contract 0125 §4
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -4312,6 +4316,46 @@ def load_messages(rep, messages, app, root):
         d = rep.load(p)
         if d is not None:
             messages.append((app, st, p, d))
+
+
+def load_translations(rep, translations, app, root):
+    """Translation files (contract 0125 §4) in <root>/translations of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "translations")):
+        d = rep.load(p)
+        if d is not None:
+            translations.append((app, st, p, d))
+
+
+TEXT_PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+
+
+def text_placeholders(s):
+    """The {expr} placeholders of a text, spaces inside the braces removed, sorted, without repeats (meta.Placeholders)."""
+    return sorted({"".join(m.split()) for m in TEXT_PLACEHOLDER.findall(s)})
+
+
+def check_translations(rep, V, only, translations):
+    """Translation files (contract 0125 §4): schema, language against the file name, placeholders kept."""
+    for app, stem, p, d in translations:
+        if only and app not in only:
+            continue
+        schema_errors(rep, V, "translation", p, d)
+        if not isinstance(d, dict):
+            continue
+        lang = d.get("language")
+        if not isinstance(lang, str) or lang != stem:
+            rep.add("error", p, "language", "name_mismatch", f'translation language "{pystr(lang)}" must match the file name "{stem}"')
+        texts = d.get("texts")
+        if not isinstance(texts, dict):
+            continue
+        for k in sorted(k for k in texts if isinstance(k, str)):
+            v = texts[k]
+            if not isinstance(v, str):
+                continue
+            want, got = text_placeholders(k), text_placeholders(v)
+            if want != got:
+                rep.add("error", p, "texts", "translation_placeholders",
+                        f'the translation of "{k}" must keep its placeholders ({" ".join(want) or "none"}), not ({" ".join(got) or "none"})')
 
 
 def message_bases(messages):

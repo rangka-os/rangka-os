@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/message.json
+name: deal_won
+label: {id: Peluang menang}
+model: deal
+channel: email
+subject: {id: 'Peluang {record.deal_name} menang', en: 'Deal {record.deal_name} won'}
+body: |-
+  Peluang {record.name} dengan nilai {record.value} menang pada {today()}.
+  Tahap: {record.stage == 'won' ? 'menang' : record.stage}. Pajak {tax.ppn_rate}%.
+attach: {print: deal_quote}

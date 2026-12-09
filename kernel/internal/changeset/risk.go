@@ -219,6 +219,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			a.raise("low", "site dashboard ("+p+")")
 		case strings.HasPrefix(p, "themes/") || strings.HasPrefix(p, "layouts/"):
 			a.raise("low", "presentation ("+p+")")
+		case strings.HasPrefix(p, "translations/"): // contract 0125 §4: words in another language, no data or rules
+			a.raise("low", "translation ("+p+")")
 		case strings.HasPrefix(p, "processes/"): // site process file (contract 0014): a view of the flow, no data or rules
 			a.raise("low", "process ("+p+")")
 		case p == "config.rk":

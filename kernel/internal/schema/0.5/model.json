@@ -510,7 +510,7 @@
             "start",
             "end"
           ],
-          "description": "The Gantt (timeline) view (contract 0118 §2): start and end are two date or two datetime fields, title the field on the bar, progress an int, float or percent field (0-100), depends_on a link field to this same model (the task this one waits for), group_by a select, link or check field whose values make the lanes.",
+          "description": "The Gantt (timeline) view (contract 0118 §2): start and end are two date or two datetime fields, title the field on the bar, progress an int, float or percent field (0-100), depends_on a link or multilink field to this same model (the tasks this one waits for), group_by a select, link or check field whose values make the lanes.",
           "properties": {
             "start": {
               "$ref": "#/$defs/name"

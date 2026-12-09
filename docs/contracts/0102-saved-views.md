@@ -79,7 +79,7 @@ create table rk_view_defaults (
 | Key | Value | Checked on save |
 | --- | --- | --- |
 | `name` | 1–80 characters after trimming | unique per person and model (409 `view_name_taken`) |
-| `view_type` | `list`, `kanban`, `group` or `report` (contract 0118 adds `calendar` and `gantt`) | one of these |
+| `view_type` | `list`, `kanban`, `group` or `report` (contract 0118 adds `calendar`, `gantt`, and `tree` on a tree model, 0112) | one of these |
 | `filter` | CEL | references (§4.2); traceable when shared (§4.4) |
 | `filter_rows` | at most 20 `{field, op, value}`; `op` is `in`, `not_in` (a list of up to 100 values), `eq`, `ne`, `gt`, `gte`, `lt`, `lte` (a string, number or boolean) or `contains` (a string, on a text field); a string is at most 1,000 characters | field exists and is a field the saver sees; op and value types |
 | `columns` | at most 50 field names, `name` and `status` (a submittable model's derived status) included | each exists, is not a table and is seen by the creator |

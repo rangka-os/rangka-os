@@ -450,8 +450,8 @@ def check_cal_gantt(rep, p, mname, m, fields):
         if f is not None and f.get("type") not in ("int", "float", "percent"):
             rep.add("error", p, "views/gantt/progress", "not_numeric", f'"{pystr(f.get("name"))}" is {pystr(f.get("type"))}; progress needs an int, float or percent field (0 to 100)')
         f = field("views/gantt", g, "depends_on")
-        if f is not None and (f.get("type") != "link" or f.get("to") != mname):
-            rep.add("error", p, "views/gantt/depends_on", "bad_depends_on", f'"{pystr(f.get("name"))}" must be a link field to {mname} (the task this one waits for)')
+        if f is not None and (f.get("type") not in ("link", "multilink") or f.get("to") != mname):
+            rep.add("error", p, "views/gantt/depends_on", "bad_depends_on", f'"{pystr(f.get("name"))}" must be a link or multilink field to {mname} (the tasks this one waits for)')
         f = field("views/gantt", g, "group_by")
         if f is not None and f.get("type") not in grouping:
             rep.add("error", p, "views/gantt/group_by", "bad_group_by", f'gantt lanes need a select, link or check field; "{pystr(f.get("name"))}" is {pystr(f.get("type"))}')

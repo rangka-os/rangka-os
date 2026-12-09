@@ -31,7 +31,7 @@ func TestCalendarGanttBroken(t *testing.T) {
 		seen[is.Code]++
 	}
 	for code, n := range map[string]int{"not_date": 2, "date_mismatch": 2, "unknown_field": 2, "bad_color_by": 1, "not_numeric": 1,
-		"bad_depends_on": 2, "bad_group_by": 1, "no_view": 3} {
+		"bad_depends_on": 3, "bad_group_by": 1, "no_view": 3} {
 		if seen[code] != n {
 			t.Errorf("%s raised %d times, want %d", code, seen[code], n)
 		}

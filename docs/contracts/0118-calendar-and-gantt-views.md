@@ -53,7 +53,7 @@ views:
 | `start`, `end` | Required. Two `date` or two `datetime` fields: the bar runs from start to end (a date end is the last day, inclusive). |
 | `title` | Optional, as for the calendar. |
 | `progress` | Optional. An `int`, `float` or `percent` field, 0 to 100: the filled part of the bar. |
-| `depends_on` | Optional. A `link` field to this same model: the task this one waits for. The chart draws an arrow from that task's end to this task's start, and marks a task that starts before the one it waits for ends. |
+| `depends_on` | Optional. A `link` field to this same model (the task this one waits for), or a `multilink` (0115) to this same model (each task it waits for). The chart draws an arrow from each such task's end to this task's start, and marks a task that starts before one it waits for ends. |
 | `group_by` | Optional. A `select`, `link` or `check` field: rows are grouped in lanes under its values. |
 
 There is no implicit Gantt: a timeline needs two dates and is a deliberate choice of the model.
@@ -69,7 +69,7 @@ There is no implicit Gantt: a timeline needs two dates and is a deliberate choic
 | `date_mismatch` | `views/calendar/end`, `views/gantt/end` | start and end are of different types (one `date`, one `datetime`) |
 | `bad_color_by` | `views/calendar/color_by` | not a `select`, `link` or `check` field |
 | `not_numeric` | `views/gantt/progress` | not an `int`, `float` or `percent` field |
-| `bad_depends_on` | `views/gantt/depends_on` | not a `link` field to this same model |
+| `bad_depends_on` | `views/gantt/depends_on` | not a `link` or `multilink` field to this same model |
 | `bad_group_by` | `views/gantt/group_by` | not a `select`, `link` or `check` field |
 | `no_view` (warning) | `views/default` | `default: gantt` without `views.gantt`, or `default: calendar` on a model with neither `views.calendar` nor an implicit calendar (§1) (the list opens instead) |
 
@@ -142,6 +142,9 @@ of what they see.
   the visible period are the person's.
 - Applying a saved calendar or Gantt view on a model that no longer offers that view opens the list instead, as an
   unknown view type does today.
+- **Tree** (0112 §7) is a `view_type` too: the tree view of a tree model can be saved like the others (its filter and
+  sharing; it has no other settings). A `tree` view is refused (`bad_value` on `view_type`) on a model without
+  `tree:`, and reads back as `list` once the model stops being a tree.
 - REST, MCP (`rangka_views`, `rangka_query view`) and the web picker need no other change.
 
 ## Decisions made while implementing
@@ -153,8 +156,9 @@ of what they see.
 3. **No implicit calendar on submittable documents.** An invoice's posting date is bookkeeping, not a schedule; giving
    every document list a Kalender tab crowded the list bar (it no longer fit one row at 1280 px) for little use. A
    document that is scheduled (a delivery order) declares `views.calendar`.
-4. **`depends_on` is one link to the same model.** There is no multi-link field type; a task waiting for several
-   others is modelled through the latest of them, or with a child table later (out of scope, below).
+4. **`depends_on` is a link or a multilink to the same model.** Built as one link; once multilink fields landed
+   (0115), a `multilink` to the same model is accepted too and draws one arrow per task it names (late when the task
+   starts before any of them ends). Nothing else changes: the chart reads the list's value, a list of names.
 5. **The calendar's mode and period, and the Gantt's scale, are personal settings** (localStorage, as the board field
    is), not saved view columns: 0102 promised "new `view_type` values; nothing else changes", and a shared "this week"
    view would show a different week tomorrow anyway.
@@ -174,8 +178,8 @@ of what they see.
 
 ## What stays out
 
-- Several dependencies per task, dependency types other than finish-to-start, critical path and automatic
-  rescheduling of dependants (a flow can do that on the update).
+- Dependency types other than finish-to-start, critical path and automatic rescheduling of dependants (a flow can
+  do that on the update).
 - Recurring events, drag to create, and resizing calendar events (the end is changed in "Ubah jadwal").
 - Calendar subscriptions (iCal feeds) and Gantt export to an image or PDF.
 - Saving a "date field" or a mode in a saved view (decisions 2, 5).

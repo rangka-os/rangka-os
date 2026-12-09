@@ -38,7 +38,7 @@
     if (!sf || !ef || !DATE_TYPES[sf.type] || sf.type !== ef.type) return null;
     var tf = fieldOf(mm, g.title), pf = fieldOf(mm, g.progress), df = fieldOf(mm, g.depends_on), gf = fieldOf(mm, g.group_by);
     return { start: sf.name, end: ef.name, title: tf ? tf.name : "", progress: pf && NUM_TYPES[pf.type] ? pf.name : "",
-      dependsOn: df && df.type === "link" && (!model || df.to === model) ? df.name : "", groupBy: gf && GROUP_TYPES[gf.type] ? gf.name : "", type: sf.type };
+      dependsOn: df && (df.type === "link" || df.type === "multilink") && (!model || df.to === model) ? df.name : "", groupBy: gf && GROUP_TYPES[gf.type] ? gf.name : "", type: sf.type };
   }
 
   /** The days a record's bar covers: {start, end} local midnights (end inclusive), or null without both dates. */
@@ -124,16 +124,21 @@
   }
 
   /** The arrows: [{from, to, late}] for each bar whose depends_on names another bar on the chart; late when it starts
-   *  before that task ends (a date end is a whole day, so the next day is the first allowed start). */
+   *  before that task ends (a date end is a whole day, so the next day is the first allowed start). A multilink
+   *  depends_on (contract 0115) is a list of names: one arrow per task it waits for. */
   function ganttLinks(spec, bars) {
     if (!spec.dependsOn) return [];
     var by = {}, out = [];
     bars.forEach(function (b) { by[b.name] = b; });
     bars.forEach(function (b) {
-      var p = by[b.rec[spec.dependsOn]];
-      if (!p || p === b) return;
-      var late = spec.type === "date" ? b.start <= p.end : new Date(b.rec[spec.start]) < new Date(p.rec[spec.end]);
-      out.push({ from: p.name, to: b.name, late: late });
+      var v = b.rec[spec.dependsOn], seen = {};
+      (Array.isArray(v) ? v : [v]).forEach(function (x) {
+        var n = x && typeof x === "object" ? x.name : x, p = by[n];
+        if (!p || p === b || seen[p.name]) return;
+        seen[p.name] = true;
+        var late = spec.type === "date" ? b.start <= p.end : new Date(b.rec[spec.start]) < new Date(p.rec[spec.end]);
+        out.push({ from: p.name, to: b.name, late: late });
+      });
     });
     return out;
   }

@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# bad_depends_on: a multilink to another model
+name: g_multi
+label: {id: Gantt banyak}
+fields:
+  - {name: tugas, type: data, label: {id: Tugas}}
+  - {name: mulai, type: date, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+  - {name: sesudah, type: multilink, to: c_bad, label: {id: Sesudah}}
+views:
+  gantt: {start: mulai, end: selesai, depends_on: sesudah}

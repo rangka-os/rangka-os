@@ -85,7 +85,7 @@ its menu entry opens straight to the form.
 `datetime` field (not submittable documents); `views.calendar: {start, end?, title?, color_by?}` picks the field, adds
 an end and colours (a select, link or check field). Appointments, bookings and visits want it. Project tasks, production steps and rentals want
 `views.gantt: {start, end, title?, progress?, depends_on?, group_by?}`: two dates of one type, progress an int, float
-or percent field, `depends_on` a link to the same model, `group_by` a select, link or check field. Dragging saves an
+or percent field, `depends_on` a link or multilink to the same model, `group_by` a select, link or check field. Dragging saves an
 ordinary update, so make a date `read_only` or computed when people must not move it.
 
 **Aggregates.** A document and its lines are saved, submitted and cancelled as one unit. Put a rule that spans lines

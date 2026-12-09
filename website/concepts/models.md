@@ -131,7 +131,7 @@ views:
   `views.calendar` still gets a calendar on its first visible `date` or `datetime` field, unless it is a submittable
   document (its dates are for the books; declare `views.calendar` on a document that is scheduled).
 - **Gantt** draws a bar from `start` to `end` (two `date` or two `datetime` fields), the `progress` (an `int`, `float`
-  or `percent` field, 0 to 100) filled, an arrow from the task named by `depends_on` (a `link` to the same model), and
+  or `percent` field, 0 to 100) filled, an arrow from each task named by `depends_on` (a `link` or `multilink` to the same model), and
   lanes per value of `group_by` (a `select`, `link` or `check` field). There is no Gantt without `views.gantt`.
 - Dragging an event or a bar, stretching a bar's edge, or "Ubah jadwal" saves the new dates with an ordinary update, so
   permissions, row scope, rules and workflows apply as on the form. The views are read only for people who may not
@@ -160,7 +160,8 @@ queries: `?descendants_of=` and `?ancestors_of=` on the list, `descendant_of(lin
 expressions, and roll-up totals (`/aggregate/{model}?group=<link>&rollup=1`). With `leaf_field` (a check field, true on
 a group) a group may have children but takes no postings: a link from another model must point at a leaf unless the
 field sets `allow_group: true`, and a parent must be a group. The web app opens a tree model in the Pohon view: fold
-and unfold, Tambah anak, drag a node onto another (or Pindahkan) to move it.
+and unfold, Tambah anak, drag a node onto another (or Pindahkan) to move it. The Pohon view can be saved as a view
+(`view_type: tree`, only on a tree model).
 
 ## Settings (single models)
 

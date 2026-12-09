@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# release steps that wait for several others: depends_on is a multilink to the same model (contract 0118 x 0115)
+name: rilis
+label: {id: Langkah rilis}
+title_field: langkah
+fields:
+  - {name: langkah, type: data, label: {id: Langkah}, required: true, in_list: true}
+  - {name: mulai, type: date, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+  - {name: menunggu, type: multilink, to: rilis, label: {id: Menunggu}}
+views:
+  gantt: {start: mulai, end: selesai, title: langkah, depends_on: menunggu}

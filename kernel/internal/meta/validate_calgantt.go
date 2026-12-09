@@ -78,8 +78,9 @@ func validateCalGantt(add func(level, path, where, code, msg string), p string, 
 				add("error", p, "views/gantt/progress", "not_numeric", fmt.Sprintf(`"%s" is %s; progress needs an int, float or percent field (0 to 100)`, pyStr(f["name"]), pyStr(f["type"])))
 			}
 		}
-		if f := field("views/gantt", g, "depends_on"); f != nil && (str(f, "type") != "link" || pyStr(f["to"]) != m.Name) {
-			add("error", p, "views/gantt/depends_on", "bad_depends_on", fmt.Sprintf(`"%s" must be a link field to %s (the task this one waits for)`, pyStr(f["name"]), m.Name))
+		// a link waits for one task; a multilink (contract 0115) to the same model waits for each task it names
+		if f := field("views/gantt", g, "depends_on"); f != nil && (str(f, "type") != "link" && str(f, "type") != "multilink" || pyStr(f["to"]) != m.Name) {
+			add("error", p, "views/gantt/depends_on", "bad_depends_on", fmt.Sprintf(`"%s" must be a link or multilink field to %s (the tasks this one waits for)`, pyStr(f["name"]), m.Name))
 		}
 		if f := field("views/gantt", g, "group_by"); f != nil && !grouping(str(f, "type")) {
 			add("error", p, "views/gantt/group_by", "bad_group_by", fmt.Sprintf(`gantt lanes need a select, link or check field; "%s" is %s`, pyStr(f["name"]), pyStr(f["type"])))

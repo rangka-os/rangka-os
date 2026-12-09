@@ -34,8 +34,8 @@ const (
 )
 
 // ViewTypes are the list view types a view may open (web/app/list.js VIEWS): calendar and gantt from contract 0118, a
-// gantt view keeping its lane field in group_by.
-var ViewTypes = []string{"list", "kanban", "calendar", "gantt", "group", "report"}
+// gantt view keeping its lane field in group_by; tree (contract 0112 §7) only on a tree model.
+var ViewTypes = []string{"list", "tree", "kanban", "calendar", "gantt", "group", "report"}
 
 // viewManagerRoles may share views and set role defaults (§5): the roles that already run the team and devices.
 var viewManagerRoles = []string{"owner", "head_office"}
@@ -269,17 +269,17 @@ func andCEL(a, b string) string {
 // view manager may rename, unshare or share again a view whose untouched filter reads a field hidden from them, and
 // no answer names a field the stored view reads. share is set when shared_with changes.
 type viewCheck struct {
-	filter, rows, columns, sort, group, board, share bool
+	filter, rows, columns, sort, group, board, share, viewType bool
 }
 
-var checkAll = viewCheck{true, true, true, true, true, true, true}
+var checkAll = viewCheck{true, true, true, true, true, true, true, true}
 
 func checkOf(in ViewInput) viewCheck {
 	// the filter and its rows are one filter: whoever sends either becomes its author (filter_by), so both are checked
 	// as theirs (§4.3)
 	f := in.Filter != nil || in.FilterRows != nil
 	return viewCheck{filter: f, rows: f, columns: in.Columns != nil, sort: in.Sort != nil,
-		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil}
+		group: in.GroupBy != nil, board: in.Board != nil, share: in.SharedWith != nil, viewType: in.ViewType != nil}
 }
 
 // CreateView saves a new view owned by a.
@@ -1230,6 +1230,9 @@ func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View, chk viewCheck)
 	if chk.board && v.Board != "" {
 		state("board", e.boardState(a, m, v.Board))
 	}
+	if chk.viewType && v.ViewType == "tree" && m.Tree == nil {
+		bad("view_type", "bad_value", "Tampilan pohon hanya untuk model pohon.")
+	}
 	rows := decodeRows(v.FilterRows)
 	if chk.rows {
 		issues = append(issues, checkRows(m, rows, func(f string) bool { return e.columnState(a, m, f, true) == refOK })...)
@@ -1354,7 +1357,7 @@ func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[
 	out := ViewOut{ID: v.ID, Model: v.Model, Owner: v.Owner, Name: v.Name, ViewType: v.ViewType, Filter: v.Filter, PageSize: v.PageSize,
 		SharedWith: append([]string{}, v.SharedWith...), Mine: v.Owner == a.ID, CanEdit: canEditView(a, v), Usable: true,
 		Problems: []ViewProblem{}, DefaultFor: []string{}, Columns: []string{}, FilterRows: []FilterRow{}, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
-	if !contains(ViewTypes, out.ViewType) {
+	if !contains(ViewTypes, out.ViewType) || out.ViewType == "tree" && m.Tree == nil { // a model that is no longer a tree
 		out.ViewType = "list"
 	}
 	keep := func(name string, st int) bool {

@@ -38,6 +38,9 @@ test("ganttSpec needs a start and an end of one date type the viewer sees; bad o
   assert.strictEqual(A.ganttSpec(Object.assign({}, TASK, { views: { gantt: { start: "mulai", end: "tidak_ada" } } })), null, "an end hidden from the viewer");
   assert.strictEqual(A.ganttSpec({ fields: TASK.fields }), null, "no implicit Gantt");
   assert.strictEqual(A.ganttSpec(TASK, "lain").dependsOn, "", "depends_on links to this same model");
+  const multi = Object.assign({}, TASK, { fields: TASK.fields.concat([{ name: "menunggu", type: "multilink", to: "tugas_proyek" }]), views: { gantt: Object.assign({}, TASK.views.gantt, { depends_on: "menunggu" }) } });
+  assert.strictEqual(A.ganttSpec(multi, "tugas_proyek").dependsOn, "menunggu", "a multilink to this same model waits for several tasks");
+  assert.strictEqual(A.ganttSpec(multi, "lain").dependsOn, "", "a multilink to another model is dropped");
 });
 
 test("ganttBars and ganttLanes: option order, the empty lane last, bars by start then title, no dates set apart", () => {
@@ -90,6 +93,11 @@ test("ganttLinks: an arrow per predecessor on the chart, late when a task starts
   const st = { start: "a", end: "b", dependsOn: "p", type: "datetime" };
   const tb = A.ganttBars(st, [{ name: "x", a: "2026-12-10T01:00:00Z", b: "2026-12-10T03:00:00Z" }, { name: "y", a: "2026-12-10T03:00:00Z", b: "2026-12-10T05:00:00Z", p: "x" }]).bars;
   assert.deepStrictEqual(plain(A.ganttLinks(st, tb)), [{ from: "x", to: "y", late: false }], "a datetime may start the moment the other ends");
+  // a multilink depends_on (contract 0115): an arrow from each task it waits for, repeats and unknown names dropped
+  const ms = Object.assign({}, SPEC, { dependsOn: "menunggu" });
+  const mrows = ROWS.map((r) => Object.assign({}, r, { menunggu: r.name === "T4" ? ["T2", "T3", "T2", "T9", "T4"] : r.name === "T2" ? ["T1"] : [] }));
+  assert.deepStrictEqual(plain(A.ganttLinks(ms, A.ganttBars(ms, mrows).bars)),
+    [{ from: "T1", to: "T2", late: true }, { from: "T2", to: "T4", late: false }, { from: "T3", to: "T4", late: false }]);
 });
 
 test("ganttTicks: every day on Hari, Mondays on Minggu, months on Bulan", () => {

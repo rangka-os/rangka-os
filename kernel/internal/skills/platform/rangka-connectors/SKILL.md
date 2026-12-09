@@ -40,8 +40,8 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
 - Signed requests (contract 0077): `auth.sign` with `alg: aws-sigv4` (`service`, `region`, `key_id`, `key`) for AWS
   APIs, or `alg: rsa-sha256` (a PEM private key, `header`, `lines`, `timestamp_offset: '+07:00'` for SNAP BI); a
   client certificate goes in `auth.tls {client_cert, client_key}`. The signing key and the client key are secret
-  fields and are never named in a request (`private_key_sent`). A SNAP BI token request or a Google service account
-  still cannot be drafted: treat them like OAuth2 below.
+  fields and are never named in a request (`private_key_sent`). A SNAP BI token request is OAuth2 below with
+  `token_sign` (the `auth.sign` shape on the token request), and a Google service account is `grant: jwt_bearer`.
 - A signature inside a longer header (Mekari: `Authorization: hmac username="...", ..., signature="..."`, contract
   0085): `auth.sign.value` is the whole header value with `{signature}` once (no `prefix`, no secret field in it).
   An HTTP-date is `{request.date_rfc7231}` (send it too: `headers: {Date: '{request.date_rfc7231}'}`), the path with

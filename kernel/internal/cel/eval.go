@@ -58,6 +58,9 @@ type Env struct {
 	// name of model (a tree; "" = the model the expression runs on) is strictly below, or strictly above, record other
 	// of the same model. nil: both are false.
 	Tree func(descendant bool, model, name, other string) (bool, error)
+	// ListTarget names the model a list field links (a multilink, contract 0115), "" for any other name: with it,
+	// descendant_of(tags, root) is true when one of the records the list holds is below root (contract 0112 §4).
+	ListTarget func(field string) string
 	// MaxSteps, when above 0, bounds the work of an evaluation: one step per node evaluated, plus the size of every
 	// value a node yields (a string's length / 64, a list's or map's items), so building large strings or lists costs
 	// what it allocates. With a budget, no value may exceed MaxString bytes or MaxItems items. Past either the
@@ -1367,6 +1370,10 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		if err := need(2); err != nil {
 			return nil, err
 		}
+		other, ok := Unwrap(args[1]).(string)
+		if !ok {
+			return nil, errf("%s() takes a record name as its second argument, got %v", n.Fn, args[1])
+		}
 		model, name := "", ""
 		switch x := args[0].(type) {
 		case *Link:
@@ -1374,12 +1381,36 @@ func (e *evaluator) call(n *Call, f *frame) (any, error) {
 		case string:
 			name = x
 		case nil:
+		case []any:
+			// a multilink (contract 0115): true when one of the records it holds is a relative; its items are names of
+			// the model the field links, which ListTarget gives for a field read by name
+			if id, isIdent := n.Args[0].(*Ident); isIdent && e.env.ListTarget != nil {
+				model = e.env.ListTarget(id.Name)
+			}
+			if other == "" || e.env.Tree == nil {
+				return false, nil
+			}
+			for _, it := range x {
+				im, in := model, ""
+				switch y := it.(type) {
+				case *Link:
+					im, in = y.Model, y.Name
+				case string:
+					in = y
+				default:
+					return nil, errf("%s() takes a list of record names, got %v", n.Fn, it)
+				}
+				if in == "" {
+					continue
+				}
+				hit, err := e.env.Tree(n.Fn == "descendant_of", im, in, other)
+				if err != nil || hit {
+					return hit, err
+				}
+			}
+			return false, nil
 		default:
-			return nil, errf("%s() takes a link or a record name, got %v", n.Fn, args[0])
-		}
-		other, ok := Unwrap(args[1]).(string)
-		if !ok {
-			return nil, errf("%s() takes a record name as its second argument, got %v", n.Fn, args[1])
+			return nil, errf("%s() takes a link, a record name or a multilink, got %v", n.Fn, args[0])
 		}
 		if name == "" || other == "" || e.env.Tree == nil {
 			return false, nil

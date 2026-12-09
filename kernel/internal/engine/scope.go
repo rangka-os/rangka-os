@@ -134,8 +134,14 @@ func (s *scope) env() *cel.Env {
 			}
 			return o.Attrs[attr], nil
 		},
-		Apps:     s.e.Reg().IsInstalled,
-		Tree:     s.tree,
+		Apps: s.e.Reg().IsInstalled,
+		Tree: s.tree,
+		ListTarget: func(field string) string { // descendant_of(tags, root) on a multilink (contracts 0112, 0115)
+			if f := s.m.Field(field); f != nil && f.Type == "multilink" {
+				return f.To
+			}
+			return ""
+		},
 		MaxSteps: s.maxSteps,
 		Steps:    s.steps,
 		Ctx:      s.budgetCtx(),

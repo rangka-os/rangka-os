@@ -81,7 +81,7 @@ With a `leaf_field`, the engine checks on every save (REST, form, import, MCP, f
   filter cannot tell a hidden record from a missing one. Row scope and the read grant apply to every row as always.
 - **CEL.** `descendant_of(x, root)` and `ancestor_of(x, node)`, strict (a record is neither its own descendant nor its
   own ancestor). `x` is a link field to a tree model, or a record name on the tree model itself
-  (`descendant_of(name, 'ACC-1000')`). In a list filter the anchor must be readable by the caller (as above). The set of
+  (`descendant_of(name, 'ACC-1000')`), or a multilink to a tree model (0115: one of its records is a relative). In a list filter the anchor must be readable by the caller (as above). The set of
   relatives is loaded once per anchor per request. Inclusive is `kategori == 'X' || descendant_of(kategori, 'X')`.
 - **Roll-up totals.** `GET /api/v1/aggregate/{model}?group=<field>&rollup=1` where `<field>` is a link to a tree model,
   or `name` on a tree model itself: each group sums the rows of its record and of every record below it. Groups carry

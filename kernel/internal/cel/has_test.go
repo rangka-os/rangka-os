@@ -35,3 +35,32 @@ func TestListHas(t *testing.T) {
 		t.Fatalf("2000 x 2000 pairs under a 100,000 step budget: %v", err)
 	}
 }
+
+// TestTreeOverList: descendant_of / ancestor_of over a multilink (contracts 0112 §4, 0115): true when one of the
+// records the list holds is a relative, asked with the model ListTarget gives the field; an empty list holds none.
+func TestTreeOverList(t *testing.T) {
+	vars := map[string]any{"cats": []any{"ROTI", "KOPI"}, "empty": []any{}, "bad": []any{int64(1)}}
+	below := map[string]bool{"kategori/KOPI": true, "kategori/TEH": true} // below MINUMAN
+	env := &Env{Vars: func(n string) (any, bool) { v, ok := vars[n]; return v, ok },
+		ListTarget: func(f string) string {
+			if f == "cats" || f == "empty" || f == "bad" {
+				return "kategori"
+			}
+			return ""
+		},
+		Tree: func(descendant bool, model, name, other string) (bool, error) {
+			return descendant && other == "MINUMAN" && below[model+"/"+name], nil
+		}}
+	for expr, want := range map[string]bool{
+		"descendant_of(cats, 'MINUMAN')": true, "descendant_of(cats, 'ROTI')": false, "ancestor_of(cats, 'MINUMAN')": false,
+		"descendant_of(empty, 'MINUMAN')": false, "descendant_of(['TEH'], 'MINUMAN')": false, // a literal list names no model
+	} {
+		got, err := Eval(expr, env)
+		if err != nil || got != want {
+			t.Errorf("%s = %v, %v; want %v", expr, got, err, want)
+		}
+	}
+	if _, err := Eval("descendant_of(bad, 'MINUMAN')", env); err == nil {
+		t.Error("a list of numbers must be an evaluation error")
+	}
+}

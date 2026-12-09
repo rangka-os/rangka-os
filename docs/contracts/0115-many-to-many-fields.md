@@ -96,6 +96,19 @@ import's `match:` (contract 0012) may name a multilink as it names a link.
   to `field.has_any([...])`. `contains` is refused on a multilink.
 - The membership check reads the record's own list: it reveals nothing about the linked records (their titles stay
   behind the target's read grant, as a link's do).
+- To a tree model (0112): `descendant_of(tags, 'X')` and `ancestor_of(tags, 'X')` are true when one of the records the
+  list holds is strictly below, or above, `X` (each read as the field's `to` model, the anchor readable by the caller as
+  for a link).
+
+### 4a. With the other field and flow contracts
+
+- `required_if` (0111 §5) treats an empty list as missing, as `required` does.
+- A single model (0112 §5) may hold a multilink; `settings.<model>.<field>` reads it as a list (`[]` before the first
+  save).
+- A flow's `delete` step (0117 §2) deletes as by hand: the holder's join rows go, `restrict` refuses, `set_null` takes the
+  record out of every list.
+- A `changed` flow (0116 §1) may watch a multilink: it fires when the list differs (order included) and reads
+  `before.<field>` as the previous list. A message placeholder `{record.tags}` renders the names joined with `, `.
 
 ### 5. Deleting a linked record
 

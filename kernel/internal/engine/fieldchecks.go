@@ -357,7 +357,8 @@ func (o *op) fieldChecks(m *meta.Model, rec store.Record, s *scope, prefix, lead
 			continue
 		}
 		v := rec[f.Name]
-		if c := f.Checks.RequiredIf; c != "" && !f.Required && missing(v) && condHolds(o, s, m, f, c) {
+		empty := missing(v) || f.Type == "multilink" && len(store.MultilinkNames(v)) == 0 // a multilink: no name (contract 0115 §3)
+		if c := f.Checks.RequiredIf; c != "" && !f.Required && empty && condHolds(o, s, m, f, c) {
 			out = append(out, Issue{Field: prefix + f.Name, Code: "required", Message: lead + labelOr(f) + " wajib diisi"})
 		}
 		if !f.Checks.Any() || f.IsPassword() { // a password's text was checked before it was hashed

@@ -12,6 +12,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/richtext"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // Message files (contract 0116 §5, §6, §9): rendering a message with a record, and the preview.
@@ -50,6 +51,8 @@ func formatField(m *meta.Model, fd *meta.Field, rec map[string]any) string {
 	switch fd.Type {
 	case "password", "heading": // contract 0111 §2, §4: a hash nobody reads back, a heading holds nothing
 		return ""
+	case "multilink": // the record names, as an export writes them (contract 0115 §6)
+		return strings.Join(store.MultilinkNames(v), ", ")
 	case "richtext": // a message is plain text (an e-mail text part, WhatsApp, a notice): the words without the markup
 		return richtext.Plain(str(v))
 	case "currency", "money":
@@ -321,7 +324,7 @@ func sampleRecord(m *meta.Model, today string) map[string]any {
 			rec[n] = "<p>Contoh " + strings.ToLower(label) + "</p>"
 		case "password", "heading":
 			// no value to show (contract 0111 §2, §4)
-		case "table", "json", "attach", "image", "signature", "geo", "multiselect", "daterange", "dynamic_link":
+		case "table", "json", "attach", "image", "signature", "geo", "multiselect", "multilink", "daterange", "dynamic_link":
 			// left out: no sensible one-line sample
 		default:
 			rec[n] = "Contoh " + strings.ToLower(label)

@@ -38,7 +38,8 @@ steps:
 
 - The flow runs after a write to a stored record (`updated`, `submitted`, `cancelled`, `transitioned`) when at least one
   watched field holds another value than before the write. Values are compared as JSON after normalisation, so `1` and
-  `1.0` are equal and a field that was absent and is now `null` did not change. A create never fires it (nothing was
+  `1.0` are equal, datetimes compare as instants, and an absent value, `null` and an empty text are the same (no
+  change). A computed field changes when its inputs do (`weighted_value` with `value`). A create never fires it (nothing was
   there before), nor a delete.
 - `fields:` lists the watched fields (1 to 50, unique). Without it every field the model declares (overlay `x_` fields
   included) is watched, never the system columns (`modified_at`, `created_by`, ...). A table field cannot be watched:
@@ -282,6 +283,10 @@ Made while implementing, with the option most consistent with the existing contr
 10. **Field-typed formatting of whole placeholders** (rupiah, dates, options): an owner writing `{record.outstanding}`
     expects `Rp 1.500.000`, not `1500000`. Expressions are formatted as notice texts are.
 11. **Preview never writes** and needs only read permission on the model: it shows nothing the caller could not open.
+12. **WhatsApp reuses the call job** of a `call:` step through `notify.whatsapp.call` (with `to`/`text` input names)
+    rather than a new kernel transport; the existing `enabled` and `connector` keys stay as they were.
+13. **A failed attachment does not stop the mail**: without Chromium, or when the record fails its print format's
+    require checks, the mail goes without the PDF and `notify.email.sent` records `attachment_skipped`.
 
 ## Limits
 

@@ -56,12 +56,12 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 	v.signingKeys(d, c, isSecret)
 	v.smallGaps(d, c, isSecret)
 	// the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5,
-	// connectors/oauth.go): a token_url on a host hosts: leaves out fails at the first refresh. A templated authority is
-	// accountHosts' check (contract 0082 §1)
+	// connectors/oauth.go): a token_url on a host hosts: leaves out fails at the first refresh. An authority templated with
+	// {auth.x} is accountHosts' check (contract 0082 §1)
 	if auth := asMap(c["auth"]); auth["type"] == "oauth2" {
 		tu, ok1 := auth["token_url"].(string)
 		hl, ok2 := c["hosts"].([]any)
-		if ok1 && ok2 && !strings.Contains(URLAuthority(tu), "{") {
+		if ok1 && ok2 && !authAuthority(tu) {
 			// an error for a company connector; a warning for a catalogue one (contract 0078 §7)
 			level := "warn"
 			if n, _ := c["name"].(string); IsCompanyConnector(n) {
@@ -76,7 +76,7 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			}
 			switch {
 			case !plain:
-				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url "%s" has no plain host the kernel can read (a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)`, tu))
+				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url "%s" has no plain host the kernel can read (a placeholder other than {auth.<field>}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)`, tu))
 			case !in:
 				v.rep.extra(level, d.Path, "auth/token_url", "token_url_host_undeclared", fmt.Sprintf(`auth.token_url host "%s" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)`, h))
 			}
@@ -482,6 +482,18 @@ func URLAuthority(u string) string {
 	}
 	return strings.ToLower(rest)
 }
+
+// authAuthority reports whether a URL's authority is templated with {auth.<field>} placeholders only: an account host
+// or a tenant the kernel renders (contracts 0082 §1, 0084 §1), checked by accountHosts and oauthGrants.
+func authAuthority(u string) bool {
+	a := URLAuthority(u)
+	if !strings.Contains(a, "{") {
+		return false
+	}
+	return !strings.ContainsAny(authPlaceholder.ReplaceAllString(a, "x"), "{}")
+}
+
+var authPlaceholder = regexp.MustCompile(`\{auth\.[a-z0-9_]+\}`)
 
 // plainAuthority is an authority the kernel's url.Parse reads to a host: optional user info, a name of letters,
 // digits, dots and hyphens, and an optional numeric port (rangka_validate.py PLAIN_AUTHORITY).

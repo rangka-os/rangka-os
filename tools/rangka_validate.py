@@ -1142,6 +1142,12 @@ def url_authority(url):
     return rest.lower()
 
 
+def auth_authority(url):
+    """kernel meta.authAuthority: the authority is templated with {auth.<field>} placeholders only (contracts 0082, 0084)."""
+    a = url_authority(url)
+    return "{" in a and not any(ch in re.sub(r"\{auth\.[a-z0-9_]+\}", "x", a) for ch in "{}")
+
+
 # kernel meta.plainAuthority: optional user info, a name of letters, digits, dots and hyphens, an optional numeric port
 PLAIN_AUTHORITY = re.compile(r"^([^@/\\\[\]{}]*@)?[A-Za-z0-9.-]+(:[0-9]+)?$")
 
@@ -1710,16 +1716,16 @@ def check_secret_hosts(rep, p, c):
     check_signing_keys(rep, p, c, secret)
     check_small_gaps(rep, p, c, secret)
     # the kernel sends the OAuth2 refresh (client secret, refresh token) only to a declared host (contract 0017 §5);
-    # a templated authority is check_account_hosts' (contract 0082 section 1)
+    # an authority templated with {auth.x} is check_account_hosts' (contract 0082 section 1)
     au = c.get("auth") if isinstance(c.get("auth"), dict) else {}
     if au.get("type") == "oauth2" and isinstance(au.get("token_url"), str) and isinstance(c.get("hosts"), list) \
-            and "{" not in url_authority(au["token_url"]):
+            and not auth_authority(au["token_url"]):
         # an error for a company connector; a warning for a catalogue one (contract 0078 §7)
         level = "error" if isinstance(c.get("name"), str) and c["name"].startswith("x_") else "warn"
         tu = au["token_url"]
         th, plain = token_url_host(tu)
         if not plain:
-            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url "{tu}" has no plain host the kernel can read (a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)')
+            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url "{tu}" has no plain host the kernel can read (a placeholder other than {auth.<field>}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)')
         elif th not in [h.lower() for h in c["hosts"] if isinstance(h, str)]:
             rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
     if not secret:

@@ -568,18 +568,42 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 		}
 		return &Principal{Via: "device", Device: d}, nil
 	}
-	if s.DevOpen {
-		return s.devPrincipal(ctx)
+	// a pending session (no device either) answers with its step every time, so the web app keeps the second step
+	// open. It comes before dev-open: a person half-way through signing in to one organisation is never served as
+	// the dev principal of the default one (contract 0100 §4).
+	c, err := r.Cookie(CookieName)
+	cookie := ""
+	if err == nil {
+		cookie = c.Value
 	}
-	// a pending session (no device either) answers with its step every time, so the web app keeps the second step open
-	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		if pend, err := s.PendingSession(ctx, c.Value); err == nil && pend != nil {
+	if cookie != "" {
+		pend, err := s.PendingSession(ctx, cookie)
+		if err != nil {
+			return nil, err
+		}
+		if pend != nil {
 			step := StepTwoFactor
 			if pend.Stage == stageEnrol {
 				step = StepEnrol
 			}
 			return nil, &ErrNeedsSecondStep{Step: step}
 		}
+	}
+	if s.DevOpen {
+		// dev-open stands in for anonymous requests only. A cookie that names a session row the kernel issued
+		// (expired, full or pending) belongs to a person who signed in, perhaps to another organisation: it is
+		// refused (sign in again), never answered as the default org's owner. A cookie naming no row (signed out,
+		// or left over from an earlier demo database) is anonymous and gets the dev principal, as before.
+		if cookie != "" {
+			res, err := s.DB.Query(ctx, "select 1 from rk_sessions where id = $1", HashToken(cookie))
+			if err != nil {
+				return nil, err
+			}
+			if len(res.Rows) > 0 {
+				return nil, ErrUnauthenticated
+			}
+		}
+		return s.devPrincipal(ctx)
 	}
 	return nil, nil
 }

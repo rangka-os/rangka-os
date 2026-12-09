@@ -194,7 +194,10 @@ table, site, apps, uploads) and `restore` rebuilds it into an empty database and
 `Authorization: Bearer rk_…`) or an OIDC access token issued by `/oauth/token` (on `/mcp` it needs the
 `rangka.mcp` scope). OAuth clients come from `system.rk auth.clients`. Change-set approval needs a person
 with a browser session and an approver role (`config.rk ai.approvers`, always `owner`).
-`--dev-open` makes anonymous requests act as the org owner; it is for local demos only.
+`--dev-open` makes anonymous requests act as the org owner; it is for local demos only. A request with a session
+cookie is never anonymous: a full session acts as its person in its org, a pending one (contract 0100 §4) answers
+401 `two_factor_required`, and an expired one 401 `unauthenticated`. Only a cookie naming no session (signed out, an
+earlier demo database) falls back to the owner.
 
 * `GET /auth/me` returns `user` (with `outlets`, the member's outlets in the current org), `orgs`
   (`[{id, name, code, roles}]`, every membership, sorted by id) and `org` (the current one).

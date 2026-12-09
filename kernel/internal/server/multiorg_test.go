@@ -184,6 +184,75 @@ func TestDevOpenMeHasOrg(t *testing.T) {
 	}
 }
 
+// Dev-open stands in for anonymous requests only (contract 0100 §4): a person signed in to a second org, or half-way
+// through signing in to it, is never answered as the default org's owner.
+func TestDevOpenKeepsSessions(t *testing.T) {
+	e := newEnv(t, true, nil)
+	c := &testClock{}
+	e.s.Auth.Now = c.now
+	ctx := context.Background()
+	if err := auth.EnsureOrgCode(ctx, e.s.DB, "pt_beta", "PT Beta", "BETA"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.EnsureUser(ctx, e.s.DB, "beta@example.test", "Beta", "rangka-demo", "pt_beta", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// no cookie: the dev principal, the default org's owner
+	if me := e.must(200, "GET", "/auth/me", nil).JSON; me["via"] != "dev" || get(me, "org", "id") != "kopi-senja" {
+		t.Fatalf("dev-open me: %v", me)
+	}
+	// a cookie naming no session (signed out, an earlier demo database) is anonymous: still the dev principal
+	u, _ := url.Parse(e.ts.URL)
+	stale := &env{t: t, ts: e.ts, jar: newJar()}
+	stale.jar.SetCookies(u, []*http.Cookie{{Name: auth.CookieName, Value: "rk_session_from_another_database"}})
+	if me := stale.must(200, "GET", "/auth/me", nil).JSON; me["via"] != "dev" {
+		t.Fatalf("unknown cookie: %v", me)
+	}
+
+	// a full session in pt_beta answers pt_beta
+	e.s.Auth.TwoFactor = func() any { return auth.TwoFactorOptional }
+	full := &env{t: t, ts: e.ts, jar: newJar()}
+	full.must(200, "POST", "/auth/login", map[string]any{"email": "beta@example.test", "password": "rangka-demo"})
+	if me := full.must(200, "GET", "/auth/me", nil).JSON; me["via"] != "session" || get(me, "org", "id") != "pt_beta" ||
+		get(me, "user", "email") != "beta@example.test" {
+		t.Fatalf("full session under dev-open: %v", me)
+	}
+
+	// a pending session (two_factor: owners, password passed, enrolment owed) answers with its step, as without dev-open
+	e.s.Auth.TwoFactor = func() any { return "owners" }
+	pend := &env{t: t, ts: e.ts, jar: newJar()}
+	if r := pend.must(200, "POST", "/auth/login", map[string]any{"email": "beta@example.test", "password": "rangka-demo"}); r.JSON["step"] != auth.StepEnrol {
+		t.Fatalf("login: %s", r.Body)
+	}
+	for _, path := range []string{"/auth/me", "/api/v1/meta"} {
+		r := pend.do("GET", path, nil)
+		if r.Status != 401 || errCode(r) != "two_factor_required" || get(r.JSON, "error", "step") != auth.StepEnrol {
+			t.Fatalf("pending session %s under dev-open: %d %s", path, r.Status, r.Body)
+		}
+	}
+	if r := pend.do("POST", "/api/v1/tokens", map[string]any{"name": "x"}); r.Status != 401 || errCode(r) != "two_factor_required" {
+		t.Fatalf("pending session write under dev-open: %d %s", r.Status, r.Body)
+	}
+	// the full session opened before the rule is held the same way (contract 0100 §4)
+	if r := full.do("GET", "/auth/me", nil); r.Status != 401 || errCode(r) != "two_factor_required" {
+		t.Fatalf("held session under dev-open: %d %s", r.Status, r.Body)
+	}
+
+	// once the pending session has run out, its cookie still names a session the kernel issued: refused, not dev
+	c.add(auth.PendingTTL + time.Minute)
+	for _, who := range []*env{pend, full} {
+		if r := who.do("GET", "/auth/me", nil); r.Status != 401 || errCode(r) != "unauthenticated" {
+			t.Fatalf("expired session under dev-open: %d %s", r.Status, r.Body)
+		}
+	}
+	// signing out ends the session: anonymous again, so the dev principal
+	pend.must(204, "POST", "/auth/logout", nil)
+	if me := pend.must(200, "GET", "/auth/me", nil).JSON; me["via"] != "dev" {
+		t.Fatalf("after logout: %v", me)
+	}
+}
+
 func TestSiteOrgsSynced(t *testing.T) {
 	e := newEnv(t, false, func(apps, site string) {
 		p := filepath.Join(site, "config.rk")

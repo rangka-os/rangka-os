@@ -294,5 +294,13 @@ Built on `feat/auth-hardening` (29 Nov 2026) as decided above, with these specif
   with a KEK. `web/app/test_app.py` `test_two_factor_enrol_and_sign_in` does it in Chromium at 1280 and 400 px.
   `secrets/kernel_seal_test.go`, `backup` (`TestTwoFactorAndSignInCountersInArchives`), `cmd/rangka`
   (`TestUserUnlockAndTwoFactorReset`) and `web/app/test/security.test.js`.
+- **Dev-open (fix, 9 Dec 2026).** `Resolve` checked `--dev-open` before the pending session, so a person half-way
+  through signing in (password passed, second step owed) was answered as the default org's owner (`via: dev`), in
+  that org, even when they had signed in to another. The order is now: full session, paired device, pending session
+  (401 `two_factor_required` with its `step`, as without dev-open), then dev-open. Dev-open stands in for anonymous
+  requests only: a cookie naming a session row the kernel issued that no longer counts (expired, full or pending) is
+  refused with 401 `unauthenticated`, so the person signs in again instead of silently landing in another
+  organisation; a cookie naming no row (signed out, an earlier demo database) is anonymous and gets the dev
+  principal. Test `server/multiorg_test.go` `TestDevOpenKeepsSessions`.
 - **Follow-ups:** an `amr`/`acr` check of upstream id_tokens for businesses that want proof of the provider's second
   factor; passkeys (`auth.passkeys`) as a second factor.

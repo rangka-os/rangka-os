@@ -158,8 +158,8 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 	s.proxies.noteForwarded(r, s.Log) // contract 0099 §3: a proxy nobody told the kernel about
 	p, err := s.Auth.Resolve(r)
 	// shaping (contract 0040 §9): a credential Resolve accepts takes the tenant's bucket from now on; one it does
-	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous or dev) is
-	// forgotten. A database error decides nothing.
+	// not accept (refused, or a session cookie that is gone or expired: Resolve answers anonymous, dev for a cookie
+	// naming no session, or refuses one naming a session) is forgotten. A database error decides nothing.
 	switch {
 	case err == nil && p != nil && p.Via != "dev":
 		s.verified.note(credential(r))

@@ -35,8 +35,10 @@ views:
 | `color_by` | Optional. A `select`, `link` or `check` field: events with the same value share a colour. A select option's `tone` gives its colour; other values take one of eight colours by value. |
 
 **Implicit calendar.** A model without `views.calendar` that has a visible `date` or `datetime` field gets the
-calendar anyway, on the first such field in field order (no end, the model's title, no colours). `views.calendar`
-picks another field, adds the end and the colours.
+calendar anyway, on the first such field in field order (no end, the model's title, no colours), unless it is a
+submittable document (`is_submittable: true`): a document's dates (posting date, due date) are for the books, so it
+shows a calendar only when it declares `views.calendar`. `views.calendar` picks another field, adds the end and the
+colours.
 
 ### 2. `views.gantt`
 
@@ -69,7 +71,7 @@ There is no implicit Gantt: a timeline needs two dates and is a deliberate choic
 | `not_numeric` | `views/gantt/progress` | not an `int`, `float` or `percent` field |
 | `bad_depends_on` | `views/gantt/depends_on` | not a `link` field to this same model |
 | `bad_group_by` | `views/gantt/group_by` | not a `select`, `link` or `check` field |
-| `no_view` (warning) | `views/default` | `default: gantt` without `views.gantt`, or `default: calendar` on a model with neither `views.calendar` nor a visible date field (the list opens instead) |
+| `no_view` (warning) | `views/default` | `default: gantt` without `views.gantt`, or `default: calendar` on a model with neither `views.calendar` nor an implicit calendar (§1) (the list opens instead) |
 
 The JSON schema requires `start` on `views.calendar` and `start` and `end` on `views.gantt`, and allows no other keys.
 
@@ -148,23 +150,26 @@ of what they see.
    (`title_field`, else the name), and the kanban treats `title` the same way.
 2. **The implicit calendar uses the first visible date or datetime field** in field order. Offering a "date field"
    picker would need a new saved view column for a choice `views.calendar.start` already makes.
-3. **`depends_on` is one link to the same model.** There is no multi-link field type; a task waiting for several
+3. **No implicit calendar on submittable documents.** An invoice's posting date is bookkeeping, not a schedule; giving
+   every document list a Kalender tab crowded the list bar (it no longer fit one row at 1280 px) for little use. A
+   document that is scheduled (a delivery order) declares `views.calendar`.
+4. **`depends_on` is one link to the same model.** There is no multi-link field type; a task waiting for several
    others is modelled through the latest of them, or with a child table later (out of scope, below).
-4. **The calendar's mode and period, and the Gantt's scale, are personal settings** (localStorage, as the board field
+5. **The calendar's mode and period, and the Gantt's scale, are personal settings** (localStorage, as the board field
    is), not saved view columns: 0102 promised "new `view_type` values; nothing else changes", and a shared "this week"
    view would show a different week tomorrow anyway.
-5. **A Gantt view stores its lane in `group_by`**, the column the group view uses, because the kernel's check for it
+6. **A Gantt view stores its lane in `group_by`**, the column the group view uses, because the kernel's check for it
    (select, link, check or status; seen by the saver) is the same.
-6. **Moves keep the length; resizes are whole days.** Minutes are kept when a datetime moves by days; a drop on an hour
+7. **Moves keep the length; resizes are whole days.** Minutes are kept when a datetime moves by days; a drop on an hour
    slot sets the hour and keeps the minutes. Finer moves are typed in "Ubah jadwal".
-7. **No range endpoint and no SQL push-down:** the calendar's range is a CEL clause on the ordinary list, so it is
+8. **No range endpoint and no SQL push-down:** the calendar's range is a CEL clause on the ordinary list, so it is
    budgeted (0088) and scoped like every filter. A datetime range is widened by a day to stay correct across time zones.
-8. **500 records at most per load**, against the board's 200: a month of appointments in a busy salon passes 200.
-9. **Colours:** a select option's `tone` (ok, warn, bad, info, muted) when it has one, else one of eight palette colours
+9. **500 records at most per load**, against the board's 200: a month of appointments in a busy salon passes 200.
+10. **Colours:** a select option's `tone` (ok, warn, bad, info, muted) when it has one, else one of eight palette colours
    chosen by the value's position (select) or by a hash of the value (link, check), so a value keeps its colour
    between months.
-10. **The week starts on Monday**, as in Indonesian calendars and ISO 8601.
-11. **`no_view` is a warning, not an error:** the web app falls back to the list, so nothing breaks; kanban keeps its
+11. **The week starts on Monday**, as in Indonesian calendars and ISO 8601.
+12. **`no_view` is a warning, not an error:** the web app falls back to the list, so nothing breaks; kanban keeps its
     current behaviour (no such check).
 
 ## What stays out
@@ -173,19 +178,19 @@ of what they see.
   rescheduling of dependants (a flow can do that on the update).
 - Recurring events, drag to create, and resizing calendar events (the end is changed in "Ubah jadwal").
 - Calendar subscriptions (iCal feeds) and Gantt export to an image or PDF.
-- Saving a "date field" or a mode in a saved view (decision 2, 4).
+- Saving a "date field" or a mode in a saved view (decisions 2, 5).
 
 ## Consequences
 
 - rangka-apps can declare `views.calendar` on appointments, bookings and visits and `views.gantt` on project tasks,
   production steps and rentals; models with a date field already get a calendar.
 - Every drag is a normal update: approvals, workflows, rules and the change history (0101) see it like a form save.
-- The view switcher shows one more tab on most models (Kalender); a model whose only date fields are bookkeeping dates
-  still gets it.
+- The view switcher shows one more tab (Kalender) on every model with a visible date field that is not a submittable
+  document.
 
 ## Tests
 
-- Validators: `testdata/calendar-gantt` (valid, both keys and an implicit calendar) and
+- Validators: `testdata/calendar-gantt` (valid: both keys, an implicit calendar, a document with `views.calendar`) and
   `testdata/broken-calendar-gantt` (every new code) in `make compare-python` and the `meta` golden test.
 - REST (`internal/server`, Postgres): an appointment model with outlet row scope: the calendar's range filter returns
   only the caller's outlet's appointments in the range (datetime and date), a reschedule `PATCH` of start and end

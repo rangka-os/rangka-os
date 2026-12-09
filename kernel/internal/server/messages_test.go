@@ -72,6 +72,13 @@ func TestMessagePreviewREST(t *testing.T) {
 		t.Fatalf("made-up record %v", r.JSON)
 	}
 
+	// the same over MCP (rangka_message_preview)
+	tok := owner.must(201, "POST", "/api/v1/tokens", map[string]any{"name": "mcp"}).JSON["token"].(string)
+	m := &env{t: t, ts: owner.ts, token: tok}
+	rpc(m, 1, "initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}})
+	if out := call(m, "rangka_message_preview", map[string]any{"name": "deal_note", "record": "DEAL-00012", "body": "Tahap {record.stage}"}); out["body"] != "Tahap Penawaran" || out["record"] != "DEAL-00012" {
+		t.Fatalf("mcp preview %v", out)
+	}
 	staff.must(403, "POST", "/api/v1/messages/deal_note/preview", map[string]any{})
 	for _, m := range rowsOf(staff.must(200, "GET", "/api/v1/messages", nil)) {
 		if get(m, "name") == "deal_note" {

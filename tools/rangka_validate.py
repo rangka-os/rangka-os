@@ -1725,7 +1725,7 @@ def check_secret_hosts(rep, p, c):
         tu = au["token_url"]
         th, plain = token_url_host(tu)
         if not plain:
-            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url "{tu}" has no plain host the kernel can read (a placeholder other than {auth.<field>}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)')
+            rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url "{tu}" has no plain host the kernel can read (a placeholder other than {{auth.<field>}}, a port that is not a number, a backslash): the OAuth2 refresh always fails (contract 0017 §5)')
         elif th not in [h.lower() for h in c["hosts"] if isinstance(h, str)]:
             rep.add(level, p, "auth/token_url", "token_url_host_undeclared", f'auth.token_url host "{th}" is not in hosts: the kernel sends the OAuth2 refresh only to a declared host (contract 0017 §5)')
     if not secret:

@@ -336,10 +336,10 @@ func TestWebhooksRetriesAutoDisableAndRedeliver(t *testing.T) {
 	if w["enabled"] != false || w["disabled_reason"] != "failures" || w["active"] != false || w["consecutive_failures"] != float64(2) {
 		t.Fatalf("not disabled: %v", w)
 	}
-	notices := e.must(200, "GET", "/api/v1/notices", nil)
-	if !strings.Contains(string(notices.Body), "kernel.webhook.disabled") {
-		t.Fatalf("no owner notice: %s", notices.Body)
-	}
+	// the owner's notice is written after the subscription is disabled: wait for it, as for the deliveries
+	waitFor(t, func() bool {
+		return strings.Contains(string(e.must(200, "GET", "/api/v1/notices", nil).Body), "kernel.webhook.disabled")
+	})
 	// disabled: a new event makes no delivery
 	before := len(rc.requests())
 	e.must(201, "POST", "/api/v1/r/crew", map[string]any{"crew_name": "Eko"})

@@ -86,6 +86,14 @@ func TestReportsREST(t *testing.T) {
 	if r := owner.do("GET", "/api/v1/export/pivot/sales_invoice?values=count&format=doc", nil); r.Status != 400 {
 		t.Fatalf("bad format: %d", r.Status)
 	}
+	// a report ships through a change set: a query report is high risk, layer 4 in the site (contract 0120 §9)
+	q := "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json\nname: x_omzet\nlabel: {id: Omzet}\n" +
+		"type: query\nmodels: [sales_invoice]\nquery: select sum(grand_total) as omzet from sales_invoice\ncolumns: [{name: omzet, format: currency}]\n"
+	cs := owner.must(201, "POST", "/api/v1/changesets", map[string]any{"title": "Laporan omzet", "ops": []any{
+		map[string]any{"op": "create", "path": "reports/x_omzet.rk", "content": q}}}).JSON
+	if cs["risk"] != "high" || get(cs, "layers", 0) != 4.0 {
+		t.Fatalf("query report change set: %v", cs)
+	}
 }
 
 func TestReportsHiddenAndExportGrants(t *testing.T) {

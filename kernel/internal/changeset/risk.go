@@ -17,7 +17,8 @@ func Layer(path string) int {
 	case strings.HasPrefix(path, "connectors/"):
 		return 3
 	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/") ||
-		strings.HasPrefix(path, "messages/"):
+		strings.HasPrefix(path, "messages/") ||
+		strings.HasPrefix(path, "reports/"): // a site query report reads across models (contract 0120 §9)
 		return 4
 	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
@@ -177,6 +178,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			switch {
 			case kind == "dashboards":
 				a.raise("low", "new dashboard "+p)
+			case kind == "reports": // contract 0120 §9
+				assessReport(a, p, nil, nw)
 			case kind == "mappings": // contract 0081 §4
 				a.raise("medium", "new connector field mapping "+p)
 				assessMapping(a, p, nw, env)
@@ -205,6 +208,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			default:
 				a.raise("medium", "new file "+p)
 			}
+		case strings.HasPrefix(p, "reports/"): // contract 0120 §9
+			assessReport(a, p, old, nw)
 		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
 			a.raise("medium", "connector field mapping "+p)
 			assessMapping(a, p, nw, env)
@@ -1235,6 +1240,17 @@ func mappingWrites(a *Assessment, p string, doc map[string]any, env Env, vars ma
 		}
 	}
 	flowWrites(a, p, target, doc["fields"], env, vars)
+}
+
+// assessReport rates a report file (contract 0120 §9): a query report is high whether new or edited (SQL over the
+// organisation's data, read-only and fenced by the view layer), and so is a pivot report that was one; a pivot report is
+// low, like a dashboard.
+func assessReport(a *Assessment, p string, old, nw map[string]any) {
+	if meta.Str(nw, "type") == "query" || meta.Str(old, "type") == "query" {
+		a.raise("high", "query report "+p+" reads records with SQL")
+		return
+	}
+	a.raise("low", "pivot report "+p)
 }
 
 // assessMapping rates a mapping file (contract 0081 §4): as the create: it runs, and high when a site file replaces a

@@ -298,6 +298,28 @@ func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name string, m
 			cell = fmt.Sprint(v)
 		}
 	}
+	if f.Type == "multilink" { // names separated by commas, each found as a link's cell is (contract 0115 §6)
+		var out []any
+		seen := map[string]bool{}
+		for _, part := range strings.Split(cell, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			v, msg := mp.link(f, mv, part)
+			if msg != "" {
+				mp.fail(r, column, msg)
+				return
+			}
+			if n := fmt.Sprint(v); !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		if out != nil {
+			dst[name] = out
+		}
+		return
+	}
 	if f.Type == "link" {
 		cell = strings.TrimSpace(cell)
 		if cell == "" {

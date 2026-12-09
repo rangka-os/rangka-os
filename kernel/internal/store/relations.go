@@ -22,6 +22,9 @@ type LinkRef struct {
 	Field *meta.Field
 }
 
+// Multi reports whether r's field is a multilink (contract 0115 §5): its values live in a join table.
+func (r LinkRef) Multi() bool { return r.Field.Type == "multilink" }
+
 // Path names the field as a group shows it: "customer", or "items.item" for a field of a child row.
 func (r LinkRef) Path() string {
 	if r.Table != nil {
@@ -49,6 +52,11 @@ func LinkRefs(reg *meta.Registry, to string) []LinkRef {
 		}
 		for _, f := range links(m) {
 			out = append(out, LinkRef{Model: m, Field: f})
+		}
+		for _, f := range Multilinks(m) {
+			if f.To == to {
+				out = append(out, LinkRef{Model: m, Field: f})
+			}
 		}
 		for _, t := range m.Fields {
 			if t.Type != "table" {
@@ -101,9 +109,13 @@ func linkSQL(r LinkRef, q LinkQuery) (sql string, args []any) {
 	if q.anyOf {
 		match = " = any($2::text[])"
 	}
-	if r.Table == nil {
+	switch {
+	case r.Multi():
+		where = append(where, fmt.Sprintf("exists (select 1 from %s j where j.org_id = p.org_id and j.parent = p.name and j.value%s)",
+			pg.QuoteIdent(JoinTableName(r.Model.Name, r.Field.Name)), match))
+	case r.Table == nil:
 		where = append(where, linkValue(p, r.Field)+match)
-	} else {
+	default:
 		where = append(where, fmt.Sprintf("exists (select 1 from %s c where c.org_id = p.org_id and c.parent = p.name and c.parent_field = %s and %s%s)",
 			pg.QuoteIdent(TableName(r.Child.Name)), pg.QuoteLiteral(r.Table.Name), linkValue("c", r.Field), match))
 	}
@@ -238,11 +250,15 @@ func ClearLink(ctx context.Context, q pg.Querier, org string, r LinkRef, ref, ta
 	}
 	var sql string
 	var args []any
-	if r.Table == nil {
+	switch {
+	case r.Multi(): // takes target out of the list (contract 0115 §5)
+		sql = fmt.Sprintf("delete from %s where org_id = $1 and parent = $2 and value = $3", pg.QuoteIdent(JoinTableName(r.Model.Name, r.Field.Name)))
+		args = []any{org, ref, target}
+	case r.Table == nil:
 		sql = fmt.Sprintf("update %s p set %s, modified_at = now() where p.org_id = $1 and p.name = $2 and %s = $3",
 			pg.QuoteIdent(TableName(r.Model.Name)), set(r.Field), linkValue("p", r.Field))
 		args = []any{org, ref, target}
-	} else {
+	default:
 		sql = fmt.Sprintf("update %s c set %s where c.org_id = $1 and c.parent = $2 and c.parent_field = $4 and %s = $3",
 			pg.QuoteIdent(TableName(r.Child.Name)), set(r.Field), linkValue("c", r.Field))
 		args = []any{org, ref, target, r.Table.Name}
@@ -254,7 +270,7 @@ func ClearLink(ctx context.Context, q pg.Querier, org string, r LinkRef, ref, ta
 	if res.RowsAffected() == 0 {
 		return false, nil
 	}
-	if r.Table != nil {
+	if r.Table != nil || r.Multi() {
 		if _, err := q.Exec(ctx, fmt.Sprintf("update %s set modified_at = now() where org_id = $1 and name = $2", pg.QuoteIdent(TableName(r.Model.Name))), org, ref); err != nil {
 			return false, err
 		}

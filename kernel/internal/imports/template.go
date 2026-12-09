@@ -165,7 +165,7 @@ func fieldColumn(reg *meta.Registry, f *meta.Field, name string, mv meta.MapValu
 		} else {
 			c.Example, c.Note = "Contoh", "Teks bebas."
 		}
-	case "link":
+	case "link", "multilink":
 		target := f.To
 		var tm *meta.Model
 		if reg != nil {
@@ -185,6 +185,10 @@ func fieldColumn(reg *meta.Registry, f *meta.Field, name string, mv meta.MapValu
 		}
 		c.Example = "Contoh " + strings.ToLower(label)
 		c.Note = fmt.Sprintf("%s yang sudah ada, ditulis sesuai %s.", capitalize(target), by)
+		if f.Type == "multilink" {
+			c.Example = "Contoh 1, Contoh 2"
+			c.Note = fmt.Sprintf("%s yang sudah ada, ditulis sesuai %s; pisahkan dengan koma.", capitalize(target), by)
+		}
 	default:
 		c.Example, c.Note = "Contoh "+strings.ToLower(label), "Teks."
 	}

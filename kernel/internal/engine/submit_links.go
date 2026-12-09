@@ -23,7 +23,7 @@ type heldRef struct {
 func linksTo(reg *meta.Registry, rm *meta.Model, model string) bool {
 	for _, f := range rm.Fields {
 		switch {
-		case f.Type == "link" && f.To == model:
+		case (f.Type == "link" || f.Type == "multilink") && f.To == model:
 			return true
 		case f.Type == "table":
 			if cm := reg.Model(f.Of); cm != nil {
@@ -134,6 +134,10 @@ func renameLinksIn(reg *meta.Registry, rm *meta.Model, rec store.Record, model, 
 			if str(rec[f.Name]) == from {
 				rec[f.Name], changed = to, true
 			}
+		case f.Type == "multilink" && f.To == model:
+			if l, ok := renameInList(rec[f.Name], from, to); ok {
+				rec[f.Name], changed = l, true
+			}
 		case f.Type == "table":
 			cm := reg.Model(f.Of)
 			if cm == nil {
@@ -182,6 +186,10 @@ func (o *op) forgetLinks(model, from, to string) {
 				if l, ok := out[f.Name].(*cel.Link); ok && l.Name == from {
 					out[f.Name] = s.link(model, to)
 				}
+			case f.Type == "multilink" && f.To == model:
+				if l, ok := renameInList(out[f.Name], from, to); ok {
+					out[f.Name] = l
+				}
 			case f.Type == "table":
 				cm := reg.Model(f.Of)
 				if cm == nil {
@@ -198,4 +206,30 @@ func (o *op) forgetLinks(model, from, to string) {
 			}
 		}
 	}
+}
+
+// renameInList is a multilink value with from replaced by to (once: a list that already holds to drops from), as
+// store.RenameRecordLinks does to the join table (contract 0115 §5). It reports whether from was in the list.
+func renameInList(v any, from, to string) ([]any, bool) {
+	names := store.MultilinkNames(v)
+	found, hasTo := false, false
+	for _, n := range names {
+		found = found || n == from
+		hasTo = hasTo || n == to
+	}
+	if !found {
+		return nil, false
+	}
+	out := make([]any, 0, len(names))
+	for _, n := range names {
+		switch {
+		case n == from && hasTo:
+			continue
+		case n == from:
+			out = append(out, to)
+		default:
+			out = append(out, n)
+		}
+	}
+	return out, true
 }

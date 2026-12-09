@@ -40,7 +40,7 @@ var ViewTypes = []string{"list", "kanban", "group", "report"}
 var viewManagerRoles = []string{"owner", "head_office"}
 
 // viewOps are the operators of a filter row.
-var viewOps = map[string]string{"in": "in", "not_in": "in", "eq": "==", "ne": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "contains": "contains"}
+var viewOps = map[string]string{"in": "in", "not_in": "in", "has_any": "has_any", "eq": "==", "ne": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "contains": "contains"}
 
 // viewKernelNames are names a view's filter may read that are not fields (CEL lookup and globals).
 var viewKernelNames = map[string]bool{"name": true, "created_by": true, "created_at": true, "modified_at": true, "amended_from": true,
@@ -1074,6 +1074,13 @@ func rowsCEL(rows []FilterRow) string {
 				c = "!(" + c + ")"
 			}
 			parts = append(parts, c)
+		case "has_any": // a multilink holds one of the values (contract 0115 §4)
+			vals, _ := r.Value.([]any)
+			lits := make([]string, 0, len(vals))
+			for _, v := range vals {
+				lits = append(lits, celLiteral(v))
+			}
+			parts = append(parts, r.Field+".has_any(["+strings.Join(lits, ", ")+"])")
 		case "contains":
 			parts = append(parts, r.Field+".contains("+celLiteral(r.Value)+")")
 		default:
@@ -1157,7 +1164,11 @@ func checkRows(m *meta.Model, rows []FilterRow, seen func(string) bool) []Issue 
 			continue
 		}
 		switch r.Op {
-		case "in", "not_in":
+		case "in", "not_in", "has_any":
+			if f := m.Field(r.Field); r.Op == "has_any" && f != nil && seen(r.Field) && f.Type != "multilink" {
+				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Filter \"berisi salah satu\" hanya untuk kolom dengan banyak pilihan."})
+				continue
+			}
 			vals, ok := r.Value.([]any)
 			if !ok || len(vals) == 0 || len(vals) > ViewMaxInValues {
 				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: fmt.Sprintf("Pilih 1 sampai %d nilai.", ViewMaxInValues)})
@@ -1173,7 +1184,7 @@ func checkRows(m *meta.Model, rows []FilterRow, seen func(string) bool) []Issue 
 			s, ok := r.Value.(string)
 			if !ok || utf8.RuneCountInString(s) > ViewMaxValue {
 				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: fmt.Sprintf("Nilai filter \"berisi\" harus teks, paling panjang %d karakter.", ViewMaxValue)})
-			} else if f := m.Field(r.Field); f != nil && seen(r.Field) && (f.IsNumeric() || f.Type == "check" || f.Type == "table") {
+			} else if f := m.Field(r.Field); f != nil && seen(r.Field) && (f.IsNumeric() || f.Type == "check" || f.Type == "table" || f.Type == "multilink") {
 				issues = append(issues, Issue{Field: at, Code: "bad_value", Message: "Filter \"berisi\" hanya untuk kolom teks."})
 			}
 		default:

@@ -321,6 +321,12 @@ func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool)
 			if err := hold(f, rec[f.Name], f.Name); err != nil {
 				return err
 			}
+		case "multilink":
+			for _, n := range store.MultilinkNames(rec[f.Name]) {
+				if err := hold(f, n, f.Name); err != nil {
+					return err
+				}
+			}
 		case "table":
 			cm := o.registry().Model(f.Of)
 			if cm == nil {

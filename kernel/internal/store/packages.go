@@ -557,26 +557,27 @@ var ErrPurgeRefused = errors.New("purge refused")
 // is checked against the name pattern, and only tables named TableName(model) or its soft-delete pattern are dropped.
 // Unexported: PurgeUnit is the entry point, which checks the models are a detached unit's and no installed table.
 // It returns the dropped tables, sorted.
-func purgeTables(ctx context.Context, tx pg.Querier, models []string) (dropped []string, err error) {
+func purgeTables(ctx context.Context, tx pg.Querier, models []string, installed map[string]bool) (dropped []string, err error) {
 	keep := map[string]bool{}
-	var names []string
+	var names, joins []string
 	for _, m := range models {
 		if !stepName.MatchString(m) {
 			return nil, fmt.Errorf("purge: %q is not a model name", m)
 		}
 		keep[TableName(m)] = true
 		names = append(names, TableName(m))
+		joins = append(joins, strings.ReplaceAll(TableName(m), "_", "\\_")+"\\_\\_%") // its multilink join tables (contract 0115)
 	}
 	if len(names) == 0 {
 		return nil, nil
 	}
 	r, err := tx.Query(ctx, `select tablename::text from pg_tables where schemaname = current_schema()
-		and (tablename = any($1) or tablename like '\_del\_%')`, pg.Array(names))
+		and (tablename = any($1) or tablename like any($2) or tablename like '\_del\_%')`, pg.Array(names), pg.Array(joins))
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range r.Rows {
-		if t := row[0].(string); keptTable(t, keep) != "" {
+		if t := row[0].(string); keptTable(t, keep) != "" && !installed[t] { // never an installed model's or join table
 			dropped = append(dropped, t)
 		}
 	}
@@ -631,7 +632,7 @@ func PurgeCheck(reg *meta.Registry, unit string) ([]string, error) {
 			continue
 		}
 		for _, f := range m.Fields {
-			if (f.Type == "link" || f.Type == "table") && own[f.To] {
+			if (f.Type == "link" || f.Type == "multilink" || f.Type == "table") && own[f.To] {
 				links = append(links, m.Name+"."+f.Name+" → "+f.To)
 			}
 		}
@@ -662,7 +663,11 @@ func PurgeUnit(ctx context.Context, db *pg.Pool, reg *meta.Registry, unit, actor
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	dropped, err := purgeTables(ctx, tx, models)
+	installed := map[string]bool{}
+	for _, t := range Tables(reg) {
+		installed[t.Name] = true
+	}
+	dropped, err := purgeTables(ctx, tx, models, installed)
 	if err != nil {
 		return nil, err
 	}

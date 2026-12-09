@@ -32,7 +32,7 @@ func TableName(model string) string { return "r_" + model }
 // SQLType maps a field type to a column type ("" for table fields, which become child tables).
 func SQLType(fieldType string) string {
 	switch fieldType {
-	case "table":
+	case "table", "multilink": // a multilink's values live in its join table (contract 0115 §2)
 		return ""
 	case "int", "rating":
 		return "bigint"
@@ -72,13 +72,43 @@ type Index struct {
 	suffix    string // ModelTable's name suffix: Name is identName(<table>_<suffix>)
 }
 
-// Table is the desired shape of a model's table.
+// Table is the desired shape of a model's table, or of a multilink field's join table (Join; Model is then "").
 type Table struct {
 	Name    string
 	Model   string
 	Child   bool
 	Columns []Column
 	Indexes []Index
+	Key     []string // primary key columns; nil = (org_id, name)
+	Join    bool     // a multilink's join table (contract 0115 §2)
+}
+
+// JoinTableName is the table that holds the values of multilink field field of model (contract 0115 §2):
+// r_<model>__<field>, shortened past 63 bytes like every identifier.
+func JoinTableName(model, field string) string { return meta.JoinTable(model, field) }
+
+// Multilinks are the multilink fields of m, in field order (company x_ fields included).
+func Multilinks(m *meta.Model) []*meta.Field {
+	var out []*meta.Field
+	for _, f := range m.Fields {
+		if f.Type == "multilink" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// JoinTable compiles the join table of multilink field f of m (contract 0115 §2): one row per linked record, keyed on
+// (org_id, parent, value), idx keeping the order the values were given in, and an index on (org_id, value) that serves
+// has/has_any, the delete's referrer scan and a target's rename. Row-level security like every r_ table.
+func JoinTable(m *meta.Model, f *meta.Field) Table {
+	tn := JoinTableName(m.Name, f.Name)
+	t := Table{Name: tn, Join: true, Key: []string{"org_id", "parent", "value"}, Columns: []Column{
+		{"org_id", "text", true, ""}, {"parent", "text", true, ""}, {"value", "text", true, ""}, {"idx", "integer", true, "0"},
+	}}
+	name := identName(tn + "_value_idx")
+	t.Indexes = []Index{{name, fmt.Sprintf("create index if not exists %s on %s (org_id, value)", pg.QuoteIdent(name), pg.QuoteIdent(tn)), "value_idx"}}
+	return t
 }
 
 // identName shortens identifiers to Postgres' 63-byte limit with a stable hash suffix.
@@ -121,6 +151,12 @@ func Tables(reg *meta.Registry) []Table {
 	var out []Table
 	for _, m := range reg.InstalledModels() {
 		out = append(out, ModelTable(m))
+		if m.IsChild { // a table row holds no multilink (validator multilink_child)
+			continue
+		}
+		for _, f := range Multilinks(m) {
+			out = append(out, JoinTable(m, f))
+		}
 	}
 	return out
 }
@@ -210,7 +246,15 @@ func (t Table) createSQL() string {
 		}
 		parts = append(parts, s)
 	}
-	parts = append(parts, "primary key (org_id, name)")
+	key := t.Key
+	if key == nil {
+		key = []string{"org_id", "name"}
+	}
+	qk := make([]string, len(key))
+	for i, k := range key {
+		qk[i] = pg.QuoteIdent(k)
+	}
+	parts = append(parts, "primary key ("+strings.Join(qk, ", ")+")")
 	return fmt.Sprintf("create table %s (\n  %s\n)", pg.QuoteIdent(t.Name), strings.Join(parts, ",\n  "))
 }
 
@@ -503,19 +547,35 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 // keptTable returns the kept table that table is, or is a soft-deleted twin of (_del_<YYYYMMDD>_<kept>, shortened
 // by identName when long), or "".
 func keptTable(table string, keep map[string]bool) string {
-	if keep[table] {
-		return table
+	if k := keptBase(table, keep); k != "" {
+		return k
 	}
 	if _, ok := softDeletedOn(table); !ok {
 		return ""
 	}
 	prefix, rest := table[:14], table[14:]
-	if keep[rest] {
-		return rest
+	if k := keptBase(rest, keep); k != "" {
+		return k
 	}
 	if len(table) == 63 {
 		for k := range keep {
 			if identName(prefix+k) == table {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// keptBase returns the kept table that table is, or whose multilink join table it is (r_<model>__<field>, contract 0115
+// §2: a kept model keeps its join tables), or "".
+func keptBase(table string, keep map[string]bool) string {
+	if keep[table] {
+		return table
+	}
+	if strings.HasPrefix(table, "r_") {
+		for _, k := range SortedKeys(keep) {
+			if strings.HasPrefix(table, k+"__") {
 				return k
 			}
 		}

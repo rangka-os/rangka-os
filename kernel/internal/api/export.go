@@ -274,6 +274,9 @@ func value(t *engine.Titles, m *meta.Model, f *meta.Field, rec store.Record) str
 			return cell(nil, title)
 		}
 	}
+	if f.Type == "multilink" { // names joined by commas, as an import reads them back (contract 0115 §6)
+		return cell(nil, strings.Join(store.MultilinkNames(v), ", "))
+	}
 	if f.Name == "status" && (m == nil || m.Field("status") == nil) {
 		return cell(nil, engine.StatusLabel(fmt.Sprint(v)))
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,6 +66,9 @@ func celString(s string) string {
 
 // linkFilter is the list filter (CEL) that selects the records linking name through r.
 func linkFilter(r store.LinkRef, name string) string {
+	if r.Multi() {
+		return fmt.Sprintf("%s.has(%s)", r.Field.Name, celString(name))
+	}
 	if r.Table != nil {
 		return fmt.Sprintf("%s.exists(r, r.%s == %s)", r.Table.Name, r.Field.Name, celString(name))
 	}
@@ -299,7 +303,7 @@ func (p *deletePlan) markMore(r store.LinkRef, target string) {
 // it elsewhere). The validator refuses those; a registry built otherwise restricts.
 func effMode(r store.LinkRef) string {
 	switch od := r.Field.OnDelete(); {
-	case od == "cascade" && (r.Table != nil || r.Model.IsSubmittable || r.Model.AppendOnly):
+	case od == "cascade" && (r.Table != nil || r.Model.IsSubmittable || r.Model.AppendOnly || r.Multi()):
 		return "restrict"
 	case od == "set_null" && (r.Model.AppendOnly || r.Field.Required || r.Field.SetOnce):
 		return "restrict"
@@ -365,6 +369,9 @@ func (o *op) lockRow(m *meta.Model, name string, forDelete bool) (store.Record, 
 
 // stillLinks reports whether rec still holds target in r's field (a referrer may have changed before it was locked).
 func stillLinks(r store.LinkRef, rec store.Record, target string) bool {
+	if r.Multi() {
+		return slices.Contains(store.MultilinkNames(rec[r.Field.Name]), target)
+	}
 	if r.Table == nil {
 		return str(rec[r.Field.Name]) == target
 	}
@@ -652,6 +659,19 @@ func (o *op) applyNulls(p *deletePlan) error {
 				continue
 			}
 			changed = true
+			if ed.r.Multi() {
+				var kept []any
+				for _, n := range store.MultilinkNames(after[ed.r.Field.Name]) {
+					if n != ed.target {
+						kept = append(kept, n)
+					}
+				}
+				if kept == nil {
+					kept = []any{}
+				}
+				after[ed.r.Field.Name] = kept
+				continue
+			}
 			if ed.r.Table == nil {
 				after[ed.r.Field.Name] = nil
 				continue

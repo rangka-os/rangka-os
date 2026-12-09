@@ -112,13 +112,16 @@ func value(f *meta.Field, i int, rng *rand.Rand, day time.Time, fx, gen Fixtures
 		return day.AddDate(0, 0, -rng.Intn(30)).Format("2006-01-02"), true
 	case "datetime":
 		return day.AddDate(0, 0, -rng.Intn(30)).Add(time.Duration(8+rng.Intn(10)) * time.Hour).Format(time.RFC3339), true
-	case "link":
+	case "link", "multilink":
 		names := recordNames(fx[f.To])
 		if len(names) == 0 {
 			names = recordNames(gen[f.To])
 		}
 		if len(names) == 0 {
 			return nil, false
+		}
+		if f.Type == "multilink" {
+			return []any{names[(i-1)%len(names)]}, true
 		}
 		return names[(i-1)%len(names)], true
 	}

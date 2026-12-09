@@ -53,6 +53,23 @@ func RenameRecordLinks(ctx context.Context, q pg.Querier, reg *meta.Registry, or
 				return fmt.Errorf("rename links in %s.%s: %w", rm.Name, f, err)
 			}
 		}
+		if rm.IsChild {
+			continue
+		}
+		for _, f := range Multilinks(rm) {
+			if f.To != model {
+				continue
+			}
+			// a list that already holds to keeps its own row; from's row goes (contract 0115 §5)
+			jt := pg.QuoteIdent(JoinTableName(rm.Name, f.Name))
+			if _, err := q.Exec(ctx, fmt.Sprintf(`update %s j set value = $3 where j.org_id = $1 and j.value = $2
+				and not exists (select 1 from %s o where o.org_id = $1 and o.parent = j.parent and o.value = $3)`, jt, jt), org, from, to); err != nil {
+				return fmt.Errorf("rename links in %s.%s: %w", rm.Name, f.Name, err)
+			}
+			if _, err := q.Exec(ctx, fmt.Sprintf("delete from %s where org_id = $1 and value = $2", jt), org, from); err != nil {
+				return fmt.Errorf("rename links in %s.%s: %w", rm.Name, f.Name, err)
+			}
+		}
 	}
 	return nil
 }
@@ -95,6 +112,17 @@ func RecordsLinking(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 		sql := fmt.Sprintf("select name from %s where org_id = $1 and (%s)", pg.QuoteIdent(TableName(rm.Name)), strings.Join(w, " or "))
 		if err := collect(sql, org, from); err != nil {
 			return nil, fmt.Errorf("links to %s in %s: %w", model, rm.Name, err)
+		}
+	}
+	if !rm.IsChild {
+		for _, f := range Multilinks(rm) {
+			if f.To != model {
+				continue
+			}
+			sql := fmt.Sprintf("select distinct parent as name from %s where org_id = $1 and value = $2", pg.QuoteIdent(JoinTableName(rm.Name, f.Name)))
+			if err := collect(sql, org, from); err != nil {
+				return nil, fmt.Errorf("links to %s in %s.%s: %w", model, rm.Name, f.Name, err)
+			}
 		}
 	}
 	for _, f := range rm.Fields {

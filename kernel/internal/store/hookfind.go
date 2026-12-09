@@ -70,6 +70,9 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 			return nil, err
 		}
 	}
+	if err := loadMultilinks(ctx, q, org, m, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

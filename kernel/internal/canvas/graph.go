@@ -652,7 +652,7 @@ func linkLabel(a, b *meta.Model) meta.Label {
 	}
 	for _, pair := range [][2]*meta.Model{{a, b}, {b, a}} {
 		for _, f := range pair[0].Fields {
-			if f.Type == "link" && f.To == pair[1].Name {
+			if (f.Type == "link" || f.Type == "multilink") && f.To == pair[1].Name {
 				return labelOr(nil, f.Label, pair[0].Name+"."+f.Name)
 			}
 		}

@@ -181,7 +181,7 @@ func (o *op) check(m *meta.Model, rec store.Record, on string) (errs, warns []Is
 	var req []Issue
 	for _, f := range m.Fields {
 		v := rec[f.Name]
-		if f.Required && missing(v) {
+		if f.Required && (missing(v) || f.Type == "multilink" && len(store.MultilinkNames(v)) == 0) { // a multilink: at least one name (contract 0115 §3)
 			lbl := f.Label.Text()
 			if lbl == "" {
 				lbl = f.Name
@@ -381,6 +381,26 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 			}
 			if is != nil {
 				errs = append(errs, *is)
+			}
+		case "multilink":
+			tm := o.registry().Model(f.To)
+			names := store.MultilinkNames(rec[f.Name])
+			if tm == nil || len(names) == 0 {
+				continue
+			}
+			if len(names) > store.MultilinkMax {
+				errs = append(errs, Issue{Field: prefix + f.Name, Code: "multilink_too_many", Message: fmt.Sprintf("%s: maksimal %d pilihan", labelOr(f), store.MultilinkMax)})
+				continue
+			}
+			for _, n := range names {
+				// each target is held for key share like a link's (contract 0106 §6, 0115 §3)
+				ok, err := store.LockForKey(o.ctx, o.tx, o.actor.Org, tm.Name, n)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					errs = append(errs, Issue{Field: prefix + f.Name, Code: "link_not_found", Message: fmt.Sprintf("%s: %s %s tidak ditemukan", labelOr(f), tm.Label.Text(), n)})
+				}
 			}
 		case "select":
 			if v != "" && f.Option(v) == nil {

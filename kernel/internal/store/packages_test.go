@@ -524,7 +524,10 @@ func TestDataStepRefusesBadNames(t *testing.T) {
 
 func TestPurgeTables(t *testing.T) {
 	ctx, db := pkgDB(t)
-	for _, tb := range []string{"r_lead", "_del_20261101_r_lead", "r_deal", "_del_20261101_r_deal", "r_leader"} {
+	// r_lead__tags and its soft-deleted twin are lead's multilink join tables (contract 0115); r_lead__owned is an
+	// installed table and stays
+	for _, tb := range []string{"r_lead", "_del_20261101_r_lead", "r_deal", "_del_20261101_r_deal", "r_leader", "r_lead__tags",
+		"_del_20261101_r_lead__tags", "r_lead__owned", "r_leadx__tags"} {
 		mustExec(t, ctx, db, "create table "+pg.QuoteIdent(tb)+" (org_id text)")
 	}
 	tx, err := db.Begin(ctx)
@@ -532,22 +535,22 @@ func TestPurgeTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	dropped, err := purgeTables(ctx, tx, []string{"lead"})
+	dropped, err := purgeTables(ctx, tx, []string{"lead"}, map[string]bool{"r_lead__owned": true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"_del_20261101_r_lead", "r_lead"}; !reflect.DeepEqual(dropped, want) {
+	if want := []string{"_del_20261101_r_lead", "_del_20261101_r_lead__tags", "r_lead", "r_lead__tags"}; !reflect.DeepEqual(dropped, want) {
 		t.Errorf("dropped %v, want %v", dropped, want)
 	}
-	for _, tb := range []string{"r_deal", "_del_20261101_r_deal", "r_leader"} {
+	for _, tb := range []string{"r_deal", "_del_20261101_r_deal", "r_leader", "r_lead__owned", "r_leadx__tags"} {
 		if !tableExists(t, ctx, db, tb) {
 			t.Errorf("%s was dropped", tb)
 		}
 	}
-	if _, err := purgeTables(ctx, db, []string{`lead"; drop table r_deal; --`}); err == nil {
+	if _, err := purgeTables(ctx, db, []string{`lead"; drop table r_deal; --`}, nil); err == nil {
 		t.Error("accepted a bad model name")
 	}
 }

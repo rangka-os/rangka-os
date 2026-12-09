@@ -37,12 +37,74 @@ func Zero(f *meta.Field) any {
 		return false
 	case "money":
 		return money.Decimal{}
-	case "table", "multiselect":
+	case "table", "multiselect", "multilink":
 		return []any{}
 	case "json", "daterange", "geo":
 		return nil
 	}
 	return ""
+}
+
+// MultilinkMax is how many records one multilink field may hold (contract 0115 §3).
+const MultilinkMax = 100
+
+// coerceMultilink reads a multilink value (contract 0115 §3): a list of record names, or one text of names separated by
+// commas (an import cell, a query parameter). Names are trimmed; empty ones and repeats are dropped, the first
+// occurrence keeping its place.
+func coerceMultilink(f *meta.Field, v any) (any, error) {
+	var items []any
+	switch x := v.(type) {
+	case []any:
+		items = x
+	case []string:
+		for _, s := range x {
+			items = append(items, s)
+		}
+	case string:
+		for _, s := range strings.Split(x, ",") {
+			items = append(items, s)
+		}
+	default:
+		return nil, fmt.Errorf("%s needs a list of names", f.Name)
+	}
+	out := make([]any, 0, len(items))
+	seen := map[string]bool{}
+	for _, it := range items {
+		var s string
+		switch y := it.(type) {
+		case string:
+			s = y
+		case int64:
+			s = strconv.FormatInt(y, 10)
+		case float64:
+			s = strconv.FormatFloat(y, 'f', -1, 64)
+		case map[string]any: // a linked record as a client may echo it ({name: ...})
+			s, _ = y["name"].(string)
+		default:
+			return nil, fmt.Errorf("%s needs a list of names", f.Name)
+		}
+		if s = strings.TrimSpace(s); s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// MultilinkNames is a multilink value as names (nil for anything else).
+func MultilinkNames(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case []any:
+		for _, it := range x {
+			if s, ok := it.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, x...)
+	}
+	return out
 }
 
 // Coerce converts an input value to the Go type of a field (numbers from text, bools, dates as text).
@@ -153,6 +215,8 @@ func Coerce(f *meta.Field, v any) (any, error) {
 		}
 		out, _, err := coerceTyped(f, t)
 		return out, err
+	case "multilink":
+		return coerceMultilink(f, v)
 	case "multiselect", "json", "daterange", "table":
 		return v, nil
 	default:
@@ -388,14 +452,90 @@ func str(v any) string {
 	return fmt.Sprint(v)
 }
 
-func xData(r Record) map[string]any {
+// xData is the x column of r: its company x_ fields, without x_ multilinks (their values live in a join table).
+func xData(m *meta.Model, r Record) map[string]any {
 	x := map[string]any{}
 	for k, v := range r {
 		if strings.HasPrefix(k, "x_") {
+			if f := m.Field(k); f != nil && f.Type == "multilink" {
+				continue
+			}
 			x[k] = v
 		}
 	}
 	return x
+}
+
+// loadMultilinks fills the multilink fields of recs from their join tables (contract 0115 §2): one query per field, the
+// names in the order they were given.
+func loadMultilinks(ctx context.Context, q pg.Querier, org string, m *meta.Model, recs []Record) error {
+	if len(recs) == 0 || m.IsChild {
+		return nil
+	}
+	fields := Multilinks(m)
+	if len(fields) == 0 {
+		return nil
+	}
+	byName := make(map[string]Record, len(recs))
+	names := make([]string, 0, len(recs))
+	for _, r := range recs {
+		n := str(r["name"])
+		byName[n] = r
+		names = append(names, n)
+	}
+	for _, f := range fields {
+		for _, r := range recs {
+			r[f.Name] = []any{}
+		}
+		res, err := q.Query(ctx, fmt.Sprintf("select parent, value from %s where org_id = $1 and parent = any($2) order by parent, idx, value",
+			pg.QuoteIdent(JoinTableName(m.Name, f.Name))), org, pg.Array(names))
+		if err != nil {
+			return fmt.Errorf("load %s.%s: %w", m.Name, f.Name, err)
+		}
+		for _, row := range res.Rows {
+			if p := byName[str(row[0])]; p != nil {
+				p[f.Name] = append(p[f.Name].([]any), str(row[1]))
+			}
+		}
+	}
+	return nil
+}
+
+// LoadMultilinks fills the multilink fields of recs (records read by a caller's own query).
+func LoadMultilinks(ctx context.Context, q pg.Querier, org string, m *meta.Model, recs []Record) error {
+	return loadMultilinks(ctx, q, org, m, recs)
+}
+
+// writeMultilinks writes r's multilink values into their join tables (rows of a new record, or after
+// deleteMultilinks).
+func writeMultilinks(ctx context.Context, q pg.Querier, org string, m *meta.Model, r Record) error {
+	if m.IsChild {
+		return nil
+	}
+	for _, f := range Multilinks(m) {
+		names := MultilinkNames(r[f.Name])
+		if len(names) == 0 {
+			continue
+		}
+		if _, err := q.Exec(ctx, fmt.Sprintf(`insert into %s (org_id, parent, value, idx)
+			select $1, $2, u.v, u.i from unnest($3::text[]) with ordinality as u(v, i) on conflict do nothing`,
+			pg.QuoteIdent(JoinTableName(m.Name, f.Name))), org, r["name"], pg.Array(names)); err != nil {
+			return fmt.Errorf("write %s.%s: %w", m.Name, f.Name, err)
+		}
+	}
+	return nil
+}
+
+func deleteMultilinks(ctx context.Context, q pg.Querier, org string, m *meta.Model, name string) error {
+	if m.IsChild {
+		return nil
+	}
+	for _, f := range Multilinks(m) {
+		if _, err := q.Exec(ctx, fmt.Sprintf("delete from %s where org_id = $1 and parent = $2", pg.QuoteIdent(JoinTableName(m.Name, f.Name))), org, name); err != nil {
+			return fmt.Errorf("delete %s.%s: %w", m.Name, f.Name, err)
+		}
+	}
+	return nil
 }
 
 // Get loads one record with its child rows.
@@ -412,6 +552,9 @@ func Get(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *m
 		return nil, err
 	}
 	if err := loadChildren(ctx, q, reg, org, m, []Record{r}); err != nil {
+		return nil, err
+	}
+	if err := loadMultilinks(ctx, q, org, m, []Record{r}); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -445,6 +588,9 @@ func All(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *m
 			return nil, err
 		}
 	}
+	if err := loadMultilinks(ctx, q, org, m, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -463,6 +609,9 @@ func Page(ctx context.Context, q pg.Querier, m *meta.Model, org string, limit, o
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	if err := loadMultilinks(ctx, q, org, m, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -579,7 +728,7 @@ func InsertRestored(ctx context.Context, q pg.Querier, reg *meta.Registry, org s
 
 func insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, r Record, keep *Restored) error {
 	cols := []string{"org_id", "name", "x"}
-	args := []any{org, r["name"], pg.JSON{V: xData(r)}}
+	args := []any{org, r["name"], pg.JSON{V: xData(m, r)}}
 	if keep != nil && !m.IsChild {
 		cols, args = append(cols, RIDColumn), append(args, keep.RID)
 		if keep.CreatedAt != "" {
@@ -625,6 +774,9 @@ func insert(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		r[RIDKey] = str(res.Rows[0][2])
 	}
 	if err := treeAfterInsert(ctx, q, org, m, r); err != nil {
+		return err
+	}
+	if err := writeMultilinks(ctx, q, org, m, r); err != nil {
 		return err
 	}
 	return writeChildren(ctx, q, reg, org, m, r)
@@ -678,7 +830,7 @@ func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 		return err
 	}
 	sets := []string{"name = $3", "x = $4", "modified_at = now()"}
-	args := []any{org, oldName, r["name"], pg.JSON{V: xData(r)}}
+	args := []any{org, oldName, r["name"], pg.JSON{V: xData(m, r)}}
 	ret := "modified_at"
 	if !m.IsChild { // a row the uid backfill has not reached gets its uid with this write (contract 0101 §1a)
 		sets = append(sets, "_rid = coalesce(_rid, gen_random_uuid())")
@@ -718,12 +870,21 @@ func Update(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m
 	if err := deleteChildren(ctx, q, reg, org, m, oldName); err != nil {
 		return err
 	}
+	if err := deleteMultilinks(ctx, q, org, m, oldName); err != nil {
+		return err
+	}
+	if err := writeMultilinks(ctx, q, org, m, r); err != nil {
+		return err
+	}
 	return writeChildren(ctx, q, reg, org, m, r)
 }
 
 // Delete removes a record and its child rows.
 func Delete(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, name string) error {
 	if err := deleteChildren(ctx, q, reg, org, m, name); err != nil {
+		return err
+	}
+	if err := deleteMultilinks(ctx, q, org, m, name); err != nil {
 		return err
 	}
 	res, err := q.Query(ctx, fmt.Sprintf("delete from %s where org_id = $1 and name = $2", pg.QuoteIdent(TableName(m.Name))), org, name)
@@ -812,6 +973,9 @@ func scan(ctx context.Context, q pg.Querier, m *meta.Model, org string, conds []
 				return err
 			}
 			batch = append(batch, r)
+		}
+		if err := loadMultilinks(ctx, q, org, m, batch); err != nil {
+			return err
 		}
 		if len(batch) > 0 {
 			stop, err := fn(batch)

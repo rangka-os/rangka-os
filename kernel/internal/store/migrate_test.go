@@ -28,6 +28,7 @@ type migrateEnv struct {
 	ctx  context.Context
 	db   *pg.Pool
 	apps string
+	url  string
 }
 
 func newMigrateEnv(t *testing.T) *migrateEnv {
@@ -42,7 +43,7 @@ func newMigrateEnv(t *testing.T) *migrateEnv {
 	if err := exec.Command("cp", "-r", testdb.Catalogue("apps"), apps).Run(); err != nil {
 		t.Fatal(err)
 	}
-	return &migrateEnv{t, ctx, db, apps}
+	return &migrateEnv{t, ctx, db, apps, url}
 }
 
 // edit replaces old with new in the deal model.

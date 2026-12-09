@@ -1010,6 +1010,16 @@ func (e *evaluator) methodSize(name string, t any, args []any) error {
 			return wrapErr(ErrBudget)
 		}
 		n = len(s) + k*(len(nw)-len(old))
+	case "has_any": // every pair compared: charged as steps, not as text (contract 0115 §4)
+		l, ok1 := t.([]any)
+		var xs []any
+		if len(args) == 1 {
+			xs, _ = args[0].([]any)
+		}
+		if !ok1 || len(l) == 0 || len(xs) == 0 {
+			return nil
+		}
+		return e.step(int64(len(l)) * int64(len(xs)))
 	case "join":
 		l, ok := t.([]any)
 		if !ok || len(args) > 1 {
@@ -1594,6 +1604,45 @@ func join(t any, args []any) (any, error) {
 	return strings.Join(parts, sep), nil
 }
 
+// listHas is list.has(x) (x is an item of the list) and list.has_any(xs) (one item of xs is): the filters of a multilink
+// field (contract 0115 §4), on any list. A null list or a null xs holds nothing.
+func listHas(name string, t any, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, errf("%s() takes one argument", name)
+	}
+	if t == nil {
+		return false, nil
+	}
+	l, ok := t.([]any)
+	if !ok {
+		return nil, errf("%s() needs a list, got %s", name, typeName(t))
+	}
+	in := func(x any) bool {
+		for _, y := range l {
+			if Equal(Unwrap(y), Unwrap(x)) {
+				return true
+			}
+		}
+		return false
+	}
+	if name == "has" {
+		return in(args[0]), nil
+	}
+	if args[0] == nil {
+		return false, nil
+	}
+	xs, ok := args[0].([]any)
+	if !ok {
+		return nil, errf("has_any() needs a list of values, got %s", typeName(args[0]))
+	}
+	for _, x := range xs {
+		if in(x) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func method(name string, t any, args []any) (any, error) {
 	switch name {
 	case "size":
@@ -1602,6 +1651,8 @@ func method(name string, t any, args []any) (any, error) {
 		return sum(t)
 	case "join":
 		return join(t, args)
+	case "has", "has_any":
+		return listHas(name, t, args)
 	}
 	s, isStr := t.(string)
 	if isStr {

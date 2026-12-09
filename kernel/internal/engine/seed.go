@@ -49,7 +49,7 @@ func seedOrder(reg *meta.Registry, models []string) []string {
 			var deps []string
 			for _, f := range m.Fields {
 				switch {
-				case f.Type == "link" && f.To != n && in[f.To]:
+				case (f.Type == "link" || f.Type == "multilink") && f.To != n && in[f.To]:
 					deps = append(deps, f.To)
 				case f.Type == "table":
 					if cm := reg.Models[f.Of]; cm != nil {

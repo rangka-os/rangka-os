@@ -300,6 +300,12 @@ func matchText(m *meta.Model, r store.Record, q string, hidden map[string]bool) 
 			if strings.Contains(strings.ToLower(str(r[f.Name])), q) {
 				return true
 			}
+		case "multilink": // the linked records' names (contract 0115 §4)
+			for _, n := range store.MultilinkNames(r[f.Name]) {
+				if strings.Contains(strings.ToLower(n), q) {
+					return true
+				}
+			}
 		}
 	}
 	return false

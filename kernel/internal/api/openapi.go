@@ -5,6 +5,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // openAPI is GET /api/v1/openapi.json (contract 0106 §6): an OpenAPI 3.1 document of the record API, generated from
@@ -218,6 +219,10 @@ func fieldSchema(reg *meta.Registry, f *meta.Field, hide func(*meta.Model, *meta
 		return map[string]any{}
 	case "multiselect":
 		return arr(typ("string"))
+	case "multilink": // the names of the linked records (contract 0115 §3)
+		p := arr(typ("string"))
+		p["maxItems"] = store.MultilinkMax
+		return p
 	case "select":
 		p := typ("string")
 		if len(f.Options) > 0 {

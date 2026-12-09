@@ -117,11 +117,12 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 | Codes, numbers with leading zeros, plate numbers | `data` | `int` |
 | Fixed choice | `select` with `options` | `data` free text |
 | Reference to another record | `link` with `to` | `data` holding a name |
+| Several records of one model (tags) | `multilink` with `to` | `data` "kopi, promo", or a child model without data of its own |
 | Yes/no | `check` | a select with ya/tidak |
 | Proof (photo, file, signature) | `image`, `attach`, `signature` | `text` holding a URL |
 
 Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidden`, `depends_on`, `in_list`,
-`in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
+`in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` (links and multilinks) and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
 Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max` (numbers, dates, times), `message`,
 `required_if` and `read_only_if` (CEL); an overlay adds them to app fields with `checks` (contract 0111).
 
@@ -156,7 +157,8 @@ Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max
 | Read a field of a linked record | `compute: enrollment.student.student_name` | Links chain |
 | Show a linked card on the form | `peek: [field, ...]` (max 6) | |
 | One of several models | `type: dynamic_link` | In the schema, not used by any shipped module: avoid it; use one `link` per target |
-| Many to many (`link_multi`), `on_delete`, trees | not in the schema yet (docs: Relations → Planned) | Many to many: a child model with a `link`. Tree: a `parent` link to the same model; the kernel does not check cycles yet |
+| Many to many | `type: multilink, to: x_tag` | A list of names in a join table (contract 0115); `tags.has('kopi')` in filters. With data of its own (qty, role): a child model with a `link` |
+| Trees | not in the schema yet (docs: Relations → Planned) | A `parent` link to the same model; the kernel does not check cycles yet |
 
 A company model may link to every installed model; a catalogue model never links to a company model. Deleting a
 record that others link to is a person's decision; you never propose deletes (`ai_forbidden_path`).

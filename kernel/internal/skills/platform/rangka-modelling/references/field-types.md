@@ -124,6 +124,16 @@ fields:
   - {name: amount, type: currency, label: {id: Jumlah harga}, compute: qty * price}
 ```
 
+Many to many (tags, the outlets a staff member serves): a `multilink`, a list of record names the kernel keeps in a
+join table (contract 0115). Filter with `tags.has('kopi')` / `tags.has_any([...])`; an import cell is `kopi, promo`.
+Not on a child model, not to a child model, never `unique`; `on_delete` is `restrict` (default) or `set_null`.
+
+```yaml
+  - {name: tags, type: multilink, to: x_item_tag, label: {id: Label}, in_list: true, on_delete: set_null}
+```
+
+When the relation carries its own data (a quantity, a role, a date), use a child model with a `link` instead.
+
 `dynamic_link` exists in the schema but no shipped module uses it; prefer one `link` per target model.
 (`item.rate` is the catalogue's selling price; read field names from `rangka_meta`, never guess them.)
 

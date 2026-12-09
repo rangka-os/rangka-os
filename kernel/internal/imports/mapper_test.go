@@ -284,3 +284,46 @@ func TestMapNoGroupOneRecordPerRow(t *testing.T) {
 		t.Fatalf("records %d errors %+v", len(m.Records), m.Errors)
 	}
 }
+
+// TestMapMultilink: a multilink cell is a comma-separated list, each name found as a link's cell is (match included),
+// repeats dropped; one name that is not found fails the row (contract 0115 §6).
+func TestMapMultilink(t *testing.T) {
+	apps := t.TempDir()
+	if err := os.CopyFS(apps, os.DirFS("testdata/apps")); err != nil {
+		t.Fatal(err)
+	}
+	p := apps + "/fnb/models/item.rk"
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, append(b, []byte("  - {name: related, type: multilink, to: item, label: {id: Terkait}}\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := meta.Load(apps, "", nil)
+	if f := reg.Models["item"].Field("related"); f == nil || f.Type != "multilink" {
+		t.Fatalf("item.related not loaded: %+v", f)
+	}
+	imp := &meta.Import{Name: "items", Model: "item", Source: "csv", Per: "org", HeaderRow: 1,
+		Map:      map[string]meta.MapValue{"item_name": {Column: "Nama"}, "related": {Column: "Terkait", Match: "sku"}},
+		MapOrder: []string{"item_name", "related"}}
+	tb, err := Read([]byte("Nama,Terkait\nTeh manis,\"TH-ORI-10, TH-ISI-5,TH-ORI-10\"\nTeh tawar,\nMie,\"MN-ETM-R, TIDAK-ADA\"\n"), "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Map(reg, imp, tb, nil, newFake(), now)
+	if len(m.Records) != 3 {
+		t.Fatalf("records: %d", len(m.Records))
+	}
+	got, ok := m.Records[0].Input["related"].([]any)
+	if !ok || len(got) != 2 || got[0] != "BRG-0001" || got[1] != "BRG-0003" {
+		t.Fatalf("row 1 related: %#v", m.Records[0].Input["related"])
+	}
+	if _, set := m.Records[1].Input["related"]; set {
+		t.Fatalf("an empty cell set the field: %#v", m.Records[1].Input)
+	}
+	want := RowError{Row: 4, Column: "Terkait", Message: `Barang dengan sku "TIDAK-ADA" tidak ditemukan`}
+	if len(m.Errors) != 1 || m.Errors[0] != want {
+		t.Fatalf("errors: %+v", m.Errors)
+	}
+}

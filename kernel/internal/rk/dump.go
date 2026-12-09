@@ -104,7 +104,7 @@ func flow(v any, hint *Node) string {
 		}
 		var parts []string
 		for _, k := range orderedKeys(x, hint) {
-			parts = append(parts, key(k)+": "+scalar(x[k], true))
+			parts = append(parts, flowKey(k)+": "+scalar(x[k], true))
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case []any:
@@ -251,6 +251,14 @@ func literal(s string, indent int) string {
 
 func key(k string) string {
 	if needsQuote(k, false) && !(Ambiguous.MatchString(k) && Resolve(k) == "str") {
+		return quote(k)
+	}
+	return k
+}
+
+// flowKey is key inside a flow mapping, where , [ ] { } also end a plain key ('metadata[id]' of a form body).
+func flowKey(k string) string {
+	if needsQuote(k, true) && !(Ambiguous.MatchString(k) && Resolve(k) == "str") {
 		return quote(k)
 	}
 	return k

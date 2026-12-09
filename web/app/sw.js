@@ -55,6 +55,7 @@
     "readcache.js",
     "api.js",
     "engine.js",
+    "tree.js",
     "list.js",
     "views.js",
     "fields.js",

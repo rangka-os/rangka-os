@@ -359,6 +359,9 @@
     var ctx = useContext(RA.Ctx);
     var route = p.route || {};
     var m = p.model || route.model, name = p.name !== undefined ? p.name : route.isNew ? null : route.name;
+    // a single (settings) model opens straight to its one record, named after the model (contract 0112 §5)
+    var mm = ctx.meta.models[m];
+    if (mm && mm.single) return h(FormBody, { key: m + "/single", ctx: ctx, model: m, name: m, single: true });
     return h(FormBody, { key: m + "/" + (name || "new"), ctx: ctx, model: m, name: name || null, prefill: p.prefill || null });
   }
 
@@ -395,6 +398,8 @@
     var ses2 = useState(false), showEmpty = ses2[0], setShowEmpty = ses2[1]; // read only: empty and zero fields shown too
     var sts = useState(null), stored = sts[0], setStored = sts[1]; // the record as the kernel last answered it (read_only_if)
     var tys = useState(false), tried = tys[0], setTried = tys[1]; // a save was tried: required_if says "wajib diisi" everywhere
+    var single = !!p.single; // a single (settings) model (contract 0112 §5): GET and PUT /r/<model>
+    var uss = useState(false), unsaved = uss[0], setUnsaved = uss[1]; // its record is not saved yet: the form shows the defaults
 
     function put(n) { recRef.current = n; setRecState(n); }
     function markDirty(v) { dirtyRef.current = v; setDirty(v); }
@@ -428,6 +433,16 @@
         if (ho.approval) setApproval(ho.approval);
         if (ho.warn) setWarn(ho.warn);
         return undefined;
+      }
+      if (single) {
+        ctx.api.single(m).then(function (r) {
+          if (dead) return;
+          setUnsaved(!!(r && r._unsaved));
+          var x = Object.assign({}, r);
+          delete x._unsaved;
+          accept(x);
+        }, function (e) { if (!dead) setLoadErr(e); });
+        return function () { dead = true; };
       }
       ctx.api.get(m, routeName).then(function (r) { if (!dead) accept(r); }, function (e) { if (!dead) setLoadErr(e); });
       return function () { dead = true; };
@@ -517,7 +532,9 @@
 
     function persist() {
       var cur = recRef.current, body = writableBody(ctx.meta.models, m, cur);
-      return (cur.name ? ctx.api.update(m, cur.name, body) : ctx.api.create(m, body)).then(function (saved) {
+      var send = single ? ctx.api.putSingle(m, body) : cur.name ? ctx.api.update(m, cur.name, body) : ctx.api.create(m, body);
+      return send.then(function (saved) {
+        if (single) setUnsaved(false);
         var w = (saved && saved._warnings) || [];
         var r = accept(saved);
         return { rec: r, warnings: w };
@@ -702,7 +719,7 @@
     }
 
     /* ---------------------------------------------------------------- the form */
-    var isNew = !rec.name;
+    var isNew = !rec.name || (single && unsaved);
     var sub = !!mm.is_submittable;
     var status = sub ? rec.status || eng.status(m, rec) : null;
     var docstatus = Number(rec.docstatus || 0);
@@ -878,7 +895,7 @@
 
     /* header: app / model, the document number, status pill, actions */
     var titleText = eng.title(m, rec);
-    var title = isNew ? (rec.amended_from ? "Amandemen " + rec.amended_from : label + " baru") : sub ? (isDraftName(rec.name) ? titleText || "Draf " + lower(label) : rec.name) : titleText || rec.name;
+    var title = single ? label : isNew ? (rec.amended_from ? "Amandemen " + rec.amended_from : label + " baru") : sub ? (isDraftName(rec.name) ? titleText || "Draf " + lower(label) : rec.name) : titleText || rec.name;
     var crumbs = [], appName = appLabel(ctx.meta, mm);
     if (appName) crumbs.push({ label: appName });
     crumbs.push({ label: label, onClick: back });
@@ -969,7 +986,8 @@
     if (!RA.Comments) feats.comments = false;
     if (!RA.Assignments) feats.tasks = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
-    var panel = docPanelSections(rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
+    // a settings record not saved yet has no files, comments or print-outs: the panel sees it as unsaved (contract 0112 §5)
+    var panel = docPanelSections(single && unsaved ? Object.assign({}, rec, { name: "" }) : rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
       var content = s.id === "info" ? infoBody()
         // Files belong to a saved record: never on /new.
         : s.id === "attachments" ? h(RA.Attachments, { key: "att:" + rec.name, model: m, name: rec.name, record: rec, panel: true,

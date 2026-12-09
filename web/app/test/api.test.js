@@ -532,6 +532,31 @@ test("aggregate sends the filter and defaults fn to count", async () => {
   assert.strictEqual(f.calls[0].url, "/api/v1/aggregate/lead?filter=city+%3D%3D+null&fn=count");
 });
 
+test("aggregate rolls up a tree and lists filter a subtree (contract 0112 §4)", async () => {
+  const f = stub(() => json(200, { count: 0, values: { count: 0 }, groups: [], data: [], total: 0 }));
+  const api = RA({ fetch: f });
+  await api.aggregate("barang", { group: "kategori", rollup: true, fns: ["count", "sum:nilai_stok"] });
+  assert.strictEqual(f.calls[0].url, "/api/v1/aggregate/barang?group=kategori&fn=count%2Csum%3Anilai_stok&rollup=1");
+  await api.list("kategori", { descendantsOf: "K1" });
+  assert.strictEqual(f.calls[1].url, "/api/v1/r/kategori?descendants_of=K1");
+  await api.list("kategori", { ancestorsOf: "K3", limit: 10 });
+  assert.strictEqual(f.calls[2].url, "/api/v1/r/kategori?limit=10&ancestors_of=K3");
+});
+
+test("single reads and putSingle saves a settings record (contract 0112 §5)", async () => {
+  const f = stub([json(200, { name: "pengaturan_toko", _unsaved: true }), json(201, { name: "pengaturan_toko", batas: 5 })]);
+  const api = RA({ fetch: f });
+  const r = await api.single("pengaturan_toko");
+  assert.strictEqual(f.calls[0].url, "/api/v1/r/pengaturan_toko");
+  assert.strictEqual(f.calls[0].init.method, "GET");
+  assert.strictEqual(r._unsaved, true);
+  const s = await api.putSingle("pengaturan_toko", { batas: 5 });
+  assert.strictEqual(f.calls[1].url, "/api/v1/r/pengaturan_toko");
+  assert.strictEqual(f.calls[1].init.method, "PUT");
+  assert.strictEqual(JSON.parse(f.calls[1].init.body).batas, 5);
+  assert.strictEqual(s.batas, 5);
+});
+
 test("aggregate resolves null in preview", async () => {
   const f = stub(() => json(200, { count: 1, values: {}, groups: [] }));
   const api = RA({ fetch: f });

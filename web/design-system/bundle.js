@@ -1323,7 +1323,7 @@
   }
 
   /* ---- List views: switcher, bulk bar, group-by list, report table */
-  var VIEW_ICON = { list: "list", kanban: "kanban", group: "group", report: "table" };
+  var VIEW_ICON = { list: "list", kanban: "kanban", group: "group", report: "table", tree: "unfold" };
   function ViewSwitcher(p) {
     return h("div", { className: "rk-viewswitch", role: "group", "aria-label": p.label || "Tampilan" }, p.options.map(function (o) {
       var on = o.id === p.value;
@@ -1346,7 +1346,9 @@
     return h("div", { className: "rk-groups" }, p.groups.map(function (g) {
       var label = g.label || (g.key == null ? "(kosong)" : String(g.key));
       var canOpen = !!p.onToggle && !g.disabled, vals = Object.keys(g.values || {}).filter(function (k) { return k !== "count"; });
-      return h("section", { key: g.key == null ? "null" : "k:" + g.key, className: cx("rk-group", g.open && "open") },
+      // depth: a roll-up's group sits under its parent group (contract 0112 §4), indented up to 6 levels
+      return h("section", { key: g.key == null ? "null" : "k:" + g.key, className: cx("rk-group", g.open && "open", g.depth > 0 && "rk-group-sub"),
+        style: g.depth > 0 ? { "--rk-group-depth": Math.min(g.depth, 6) } : undefined },
         h("button", { type: "button", className: "rk-group-head", disabled: !canOpen, "aria-expanded": canOpen ? (g.open ? "true" : "false") : undefined,
           onClick: function () { if (canOpen) p.onToggle(g.key); } },
           canOpen ? h(Icon, { name: g.open ? "down" : "right" }) : h("span", { className: "rk-group-pad", "aria-hidden": "true" }),

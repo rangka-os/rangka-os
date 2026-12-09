@@ -1788,3 +1788,28 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-main .ap-views > .ap-view-picker { flex: 1 1 100%; }
   .ap-view-picker .ap-toolmenu > .rk-btn { max-width: calc(100vw - 32px); min-height: var(--touch); }
 }
+
+/* ---- tree view of a tree model (contract 0112 §7): one row per record, indented by depth, drag to move */
+.ap-main .ap-tree-list { background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg); overflow: hidden; }
+.ap-tree-list { list-style: none; margin: 0; padding: 0; }
+.ap-tree-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: var(--touch, 44px); padding: 4px 12px 4px calc(8px + var(--d, 0) * 20px);
+  border-top: 1px solid var(--line); font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-tree-row:first-child { border-top: 0; }
+.ap-tree-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ap-tree-row[aria-selected="true"] { background: var(--soft); }
+.ap-tree-row.is-over { background: var(--selected); color: var(--selected-ink); box-shadow: inset 0 0 0 2px var(--focus); }
+.ap-tree-row.is-drag { opacity: .55; }
+.ap-tree-line { display: flex; align-items: center; gap: 6px; flex: 1 1 220px; min-width: 0; }
+.ap-tree-toggle { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; background: none; color: var(--muted); border-radius: var(--r-md); cursor: pointer; }
+.ap-tree-toggle:hover { background: var(--soft); color: var(--ink); }
+.ap-tree-title { color: var(--ink); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; min-width: 0; }
+.ap-tree-title:hover { text-decoration: underline; }
+.ap-tree-count { color: var(--muted); font-size: 13px; }
+.ap-tree-acts { display: flex; gap: 4px; flex: none; margin-inline-start: auto; }
+.ap-tree-rootdrop { margin: 8px 0 0; padding: 12px; border: 2px dashed var(--line-strong); border-radius: var(--r-lg); color: var(--muted); text-align: center; font: 400 14px/20px var(--font-sans); }
+.ap-tree-rootdrop.is-over { border-color: var(--focus); color: var(--ink); background: var(--soft); }
+.ap-tree > .rk-alert { margin: 0 0 8px; }
+@media (max-width: 489px) {
+  .ap-tree-row { padding-inline-start: calc(4px + var(--d, 0) * 12px); }
+  .ap-tree-acts { width: 100%; justify-content: flex-end; }
+}

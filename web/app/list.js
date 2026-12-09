@@ -87,7 +87,8 @@
   }
 
   /* ---------------------------------------------------------------- list views and per-person settings */
-  var VIEWS = ["list", "kanban", "group", "report"];
+  var VIEWS = ["list", "tree", "kanban", "group", "report"];
+  var TREE_LIMIT = 1000; // the tree view loads every record at once (contract 0112 §7), up to this many
   var NUMBER_TYPES = { currency: 1, int: 1, float: 1, percent: 1 }; // money (Decimal) is not summable (contract 0018)
   var GROUP_TYPES = { select: 1, link: 1, check: 1 };
 
@@ -153,8 +154,15 @@
 
   /** list, group and report always; kanban when the model has views.kanban or a select field a board can use. */
   function availableViews(meta, model) {
-    var has = boardFields(meta, model).length > 0;
-    return VIEWS.filter(function (x) { return x !== "kanban" || has; });
+    var has = boardFields(meta, model).length > 0, tree = !!(RA.treeSpec && RA.treeSpec(modelOf(meta, model)));
+    return VIEWS.filter(function (x) { return (x !== "kanban" || has) && (x !== "tree" || tree); });
+  }
+
+  /** The tree model a group field links to (contract 0112 §4): its groups are rolled up the tree. null otherwise. */
+  function rollupTree(meta, model, field) {
+    var fd = fieldOf(modelOf(meta, model), field);
+    if (!fd || fd.type !== "link" || !RA.treeSpec) return null;
+    return RA.treeSpec(modelOf(meta, fd.to)) ? fd.to : null;
   }
 
   /** Fields the group-by view can group on: the derived status of a submittable model, then select, link and check fields. */
@@ -187,7 +195,8 @@
 
   /** The CEL clause that opens one group: `field == 'v'` (quoted), `field == true` / `== 3`, or `field == null`. For a
    *  check field (type "check") the "Tidak" group (key false) holds the unset rows too: `field != true`. */
-  function groupFilter(field, key, type) {
+  function groupFilter(field, key, type, rollup) {
+    if (rollup && key != null) return "(" + field + " == " + celQuote(key) + " || descendant_of(" + field + ", " + celQuote(key) + "))";
     if (type === "check" && isFalseKey(key)) return field + " != true";
     if (key === null || key === undefined) return field + " == null";
     if (typeof key === "boolean" || typeof key === "number") return field + " == " + String(key);
@@ -198,7 +207,8 @@
 
   function defaultView(mm) {
     var v = mm.views || {};
-    if (v.default && VIEWS.indexOf(v.default) >= 0 && (v.default !== "kanban" || v.kanban)) return v.default;
+    if (v.default && VIEWS.indexOf(v.default) >= 0 && (v.default !== "kanban" || v.kanban) && (v.default !== "tree" || mm.tree)) return v.default;
+    if (RA.treeSpec && RA.treeSpec(mm)) return "tree"; // a tree model opens as its tree (contract 0112 §7)
     return v.kanban && v.default !== "list" ? "kanban" : "list";
   }
 
@@ -299,6 +309,7 @@
   RA.groupFields = groupFields;
   RA.sumFields = sumFields;
   RA.groupFilter = groupFilter;
+  RA.rollupTree = rollupTree;
   RA.mergeCheckGroups = mergeCheckGroups;
   RA.loadListPrefs = loadListPrefs;
   RA.saveListPrefs = saveListPrefs;
@@ -625,7 +636,7 @@
     var raw = gfd && gfd.type === "check" ? mergeCheckGroups(agg.groups) : agg.groups || [];
     var groups = raw.map(function (g) {
       var k = JSON.stringify(g.key), st = p.opened[k];
-      return { key: g.key, label: groupLabel(ctx, m, field, g), count: g.count, values: g.values, open: !!st,
+      return { key: g.key, label: groupLabel(ctx, m, field, g), count: g.count, values: g.values, open: !!st, depth: g.depth || 0,
         rows: st ? h(GroupRows, { ctx: ctx, model: m, columns: p.columns, state: st, onMore: function () { p.onMore(g.key); } }) : null };
     });
     if (agg.other && agg.other.count) groups.push({ key: "__other", label: "Lainnya", count: agg.other.count, values: agg.other.values, disabled: true });
@@ -673,10 +684,12 @@
   function ListView(p) {
     var ctx = useContext(RA.Ctx);
     var m = p.model || (p.route && p.route.model), rf = (p.route && p.route.filter) || "";
+    var mm = ctx.meta.models[m];
+    if (mm && mm.single && RA.FormView) return h(RA.FormView, { model: m, name: m }); // settings open straight to the form (contract 0112 §5)
     return h(ListBody, { key: m + "|" + rf, ctx: ctx, model: m, routeFilter: rf, routeNote: (p.route && p.route.ket) || "" });
   }
 
-  var VIEW_LABEL = { list: "Daftar", kanban: "Papan", group: "Kelompok", report: "Laporan" };
+  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", group: "Kelompok", report: "Laporan" };
   function localStore() { try { return global.localStorage; } catch (e) { return null; } }
   function andFilter(a, b) { return a && b ? "(" + a + ") && " + b : a || b; }
 
@@ -790,8 +803,9 @@
       setSelected({});
       if (view === "group") { setLoading(false); return; }
       setLoading(true);
-      ctx.api.list(m, { q: dq || undefined, filter: filter || undefined, sort: board ? undefined : sortParam(sort), assignedTo: assignedTo,
-        limit: board ? BOARD_LIMIT : PAGE_SIZE, offset: board ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
+      var whole = board || view === "tree";
+      ctx.api.list(m, { q: dq || undefined, filter: filter || undefined, sort: whole ? undefined : sortParam(sort), assignedTo: assignedTo,
+        limit: view === "tree" ? TREE_LIMIT : board ? BOARD_LIMIT : PAGE_SIZE, offset: whole ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
         if (mine !== seq.current) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
         setData({ rows: r.data || [], total: r.total != null ? r.total : (r.data || []).length });
@@ -816,6 +830,7 @@
       gseq.current = {};
       if (!aggKey) return;
       ctx.api.aggregate(m, { q: dq || undefined, filter: filter || undefined, group: view === "group" ? gfield : undefined, assignedTo: assignedTo,
+        rollup: view === "group" && !!rollupTree(ctx.meta, m, gfield),
         fns: ["count"].concat(sums.map(function (f) { return "sum:" + f; })) }).then(function (r) {
         if (mine === aseq.current) setAgg(r);
       }, function (e) {
@@ -830,7 +845,8 @@
       var k = JSON.stringify(key), mine = (gseq.current[k] || 0) + 1;
       gseq.current[k] = mine;
       setOpened(function (cur) { var n = Object.assign({}, cur); n[k] = Object.assign({ rows: [], total: 0 }, cur[k], { loading: true, error: null }); return n; });
-      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, groupFilter(gfield, key, (ctx.eng.field(m, gfield) || {}).type)), sort: groupSort, assignedTo: assignedTo,
+      var gf = groupFilter(gfield, key, (ctx.eng.field(m, gfield) || {}).type, !!rollupTree(ctx.meta, m, gfield));
+      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, gf), sort: groupSort, assignedTo: assignedTo,
         limit: PAGE_SIZE, offset: offset }).then(function (r) {
         if (gseq.current[k] !== mine) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
@@ -907,8 +923,8 @@
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, "Ditugaskan ke saya") : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
-      board ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
+      board || view === "tree" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
+      board || view === "tree" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
     var viewTabs = h(R.ViewSwitcher, { value: view, label: "Tampilan", options: viewIds.map(function (v) { return { id: v, label: VIEW_LABEL[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
@@ -935,7 +951,7 @@
         h(R.EmptyState, { title: "Belum ada " + lower(label), actions: canCreate ? h(R.Button, { variant: "primary", icon: "add", className: "ap-create", onClick: create }, "Buat yang pertama") : null })));
     }
 
-    var pager = !board && view !== "group" && data.total > PAGE_SIZE
+    var pager = !board && view !== "group" && view !== "tree" && data.total > PAGE_SIZE
       ? h(R.Pagination, { key: "pg:" + dq + "|" + filter + "|" + sortParam(sort), total: data.total, page: page, pageSize: PAGE_SIZE, jumper: false, onChange: setPage }) : null;
 
     /* ---- selection: the bulk bar shows the count and clears it (bulk actions need their own design) */
@@ -986,6 +1002,8 @@
         : h(Kanban, { key: spec.group_by, model: m, spec: spec, rows: data.rows, onMoved: function (rec) {
           setData(function (cur) { return { rows: cur.rows.map(function (r) { return r.name === rec.name ? rec : r; }), total: cur.total }; });
         } });
+    } else if (view === "tree" && RA.TreeView) {
+      body = h(RA.TreeView, { ctx: ctx, model: m, rows: data.rows, total: data.total, loading: loading, onChanged: function () { setReload(function (x) { return x + 1; }); } });
     } else if (view === "group") {
       body = h(GroupView, { ctx: ctx, model: m, field: gfield, agg: agg, error: aggErr, columns: columns, opened: opened,
         onToggle: toggleGroup, onMore: function (key) { var st = opened[JSON.stringify(key)]; loadGroup(key, st ? st.rows.length : 0); },

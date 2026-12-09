@@ -1335,3 +1335,6 @@ html[data-raka="dock"] .rk-toasts.float { right: calc(var(--raka-dock-w, 400px) 
   .rk-offer[data-count="3"] .rk-offer-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .rk-offer-more > summary .rk-icon { transition: none; } }
+/* a roll-up group under its parent (contract 0112 §4) */
+.rk-group-sub > .rk-group-head { padding-inline-start: calc(12px + var(--rk-group-depth, 0) * 20px); }
+@media (max-width: 489px) { .rk-group-sub > .rk-group-head { padding-inline-start: calc(12px + var(--rk-group-depth, 0) * 12px); } }

@@ -356,9 +356,13 @@
     api.list = function (model, o) {
       o = o || {};
       return json("GET", rec(model) + qs([["q", o.q], ["filter", o.filter], ["sort", o.sort], ["limit", o.limit], ["offset", o.offset], ["children", o.children ? 1 : null],
-        ["assigned_to", o.assignedTo]]));
+        ["assigned_to", o.assignedTo], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf]]));
     };
     api.get = function (model, name) { return json("GET", rec(model, name)); };
+    /** A single (settings) model's one record (contract 0112 §5): GET /r/<model> → the record, with _unsaved: true and its
+     *  defaults before the first save; putSingle saves it (PUT /r/<model>, created on the first save). */
+    api.single = function (model) { return json("GET", rec(model)); };
+    api.putSingle = function (model, r) { return json("PUT", wrec(model), r); };
     /** Write options (contract 0030 §6, §7): {key} sends Idempotency-Key (a retry with the same key never writes twice);
      *  {occurredAt} adds _occurred_at (ISO time the user pressed the button) for a write that waited in a queue. */
     function wopts(o, body) {
@@ -420,7 +424,8 @@
       o = o || {};
       if (previewing) return Promise.resolve(null);
       var fns = o.fns && o.fns.length ? o.fns : ["count"];
-      return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")], ["assigned_to", o.assignedTo]]));
+      return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")], ["assigned_to", o.assignedTo],
+        ["rollup", o.rollup ? 1 : null], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf]]));
     };
     /** GET /api/v1/screens/{name} (contract 0030) → {name, screen, set}: set: evaluated for the caller now. */
     api.screen = function (name, q) { q = q || {}; return json("GET", "/api/v1/screens/" + enc(name) + qs([["stop", q.stop], ["doc", q.doc]])); };

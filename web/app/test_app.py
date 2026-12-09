@@ -3871,6 +3871,156 @@ def test_workflow_purchase_request(page, ctx):
     assert len(texts) == 1 and number in texts[0], texts
 
 
+def tree_row(page, text):
+    """The tree view's row of the record titled text."""
+    return page.locator("[role=tree] [role=treeitem]", has=page.locator(".ap-tree-title", has_text=re.compile("^" + re.escape(text) + "$")))
+
+
+def save_tree_child(page, ctx, nama, group):
+    """On a new kategori_barang form opened by Tambah anak: fill the name, tick Kelompok for a group, save, go back."""
+    wait_form(page, "Simpan")
+    assert page.locator(".rk-link-val").count() >= 1, "Tambah anak fills Induk"
+    by_label(page, "Nama").fill(nama)
+    if group:
+        page.get_by_label("Kelompok").check()
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    page.wait_for_function("() => /^#\\/r\\/kategori_barang\\/(?!new$)[^/]+$/.test(location.hash)", timeout=10000)
+    name = urllib.parse.unquote(page.evaluate("location.hash").rsplit("/", 1)[-1])
+    page.evaluate("(h) => { location.hash = h; }", "#/r/kategori_barang")
+    page.locator("[role=tree]").wait_for(timeout=10000)
+    return name
+
+
+def test_tree_category_rollup(page, ctx):
+    """Contract 0112 §7 end to end: build a three-level category tree in the tree view (Tambah anak), move a node by
+    dragging it and with Pindahkan, then roll up the stock value of the items in the list's Kelompok view."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, root = h.call("POST", "/api/v1/r/kategori_barang", {"nama": "Semua", "kelompok": True})
+    assert st == 201, (st, root)
+    open_route(page, ctx, "#/r/kategori_barang")
+    page.locator("[role=tree]").wait_for(timeout=10000)
+    assert page.get_by_role("button", name="Pohon").get_attribute("aria-pressed") == "true", "a tree model opens as its tree"
+    tree_row(page, "Semua").get_by_role("button", name="Tambah anak di bawah Semua").click()
+    minuman = save_tree_child(page, ctx, "Minuman", True)
+    tree_row(page, "Minuman").get_by_role("button", name="Tambah anak di bawah Minuman").click()
+    kopi = save_tree_child(page, ctx, "Kopi", False)
+    tree_row(page, "Semua").get_by_role("button", name="Tambah anak di bawah Semua").click()
+    roti = save_tree_child(page, ctx, "Roti", False)
+    st, arsip = h.call("POST", "/api/v1/r/kategori_barang", {"nama": "Arsip", "kelompok": True})
+    assert st == 201
+    assert h.call("GET", "/api/v1/r/kategori_barang/" + urllib.parse.quote(kopi))[1]["induk"] == minuman
+    page.reload()
+    page.locator("[role=tree]").wait_for(timeout=10000)
+    # a leaf takes no children: no Tambah anak on Kopi; expand Minuman with the keyboard
+    tree_row(page, "Semua").focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowRight")
+    tree_row(page, "Kopi").wait_for(timeout=5000)
+    assert tree_row(page, "Minuman").get_attribute("aria-level") == "2" and tree_row(page, "Kopi").get_attribute("aria-level") == "3"
+    assert tree_row(page, "Kopi").get_by_role("button", name=re.compile("^Tambah anak")).count() == 0
+    shot(page, ctx, "tree-built")
+
+    # drag Roti onto Minuman (a mouse; touch screens use Pindahkan): an update of its parent
+    if ctx.args.width >= 1280:
+        tree_row(page, "Roti").drag_to(tree_row(page, "Minuman"))
+    else:
+        tree_row(page, "Roti").get_by_role("button", name="Pindahkan Roti").click()
+        page.get_by_role("dialog").locator("select").select_option(minuman)
+        page.get_by_role("dialog").get_by_role("button", name="Pindahkan", exact=True).click()
+    for _ in range(50):
+        if h.call("GET", "/api/v1/r/kategori_barang/" + urllib.parse.quote(roti))[1]["induk"] == minuman:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("drag did not move Roti under Minuman")
+    # Pindahkan with the keyboard: Kopi to Arsip, then back
+    tree_row(page, "Kopi").wait_for(timeout=5000)
+    tree_row(page, "Kopi").get_by_role("button", name="Pindahkan Kopi").click()
+    dlg = page.get_by_role("dialog")
+    options = dlg.locator("select option").all_inner_texts()
+    assert not any("Roti" in o for o in options), f"a leaf is no parent: {options}"
+    dlg.locator("select").select_option(arsip["name"])
+    dlg.get_by_role("button", name="Pindahkan", exact=True).click()
+    dlg.wait_for(state="detached", timeout=10000)
+    assert h.call("GET", "/api/v1/r/kategori_barang/" + urllib.parse.quote(kopi))[1]["induk"] == arsip["name"]
+    st, _ = h.call("PATCH", "/api/v1/r/kategori_barang/" + urllib.parse.quote(kopi), {"induk": minuman})
+    assert st == 200
+    # the kernel refuses a loop and a group as a posting
+    st, b = h.call("PATCH", "/api/v1/r/kategori_barang/" + urllib.parse.quote(root["name"]), {"induk": minuman})
+    assert st == 422 and b["errors"][0]["code"] == "tree_cycle", (st, b)
+    st, b = h.call("POST", "/api/v1/r/stok_barang", {"nama": "Campur", "kategori": minuman})
+    assert st == 422 and b["errors"][0]["code"] == "tree_group_posting", (st, b)
+    st, below = h.call("GET", "/api/v1/r/kategori_barang?descendants_of=" + urllib.parse.quote(root["name"]))
+    assert st == 200 and sorted(r["nama"] for r in below["data"]) == ["Kopi", "Minuman", "Roti"], below
+
+    # three items and their stock value rolled up the tree
+    for nama, kat, nilai in (("Arabika", kopi, 100000), ("Robusta", kopi, 20000), ("Tawar", roti, 30000)):
+        st, b = h.call("POST", "/api/v1/r/stok_barang", {"nama": nama, "kategori": kat, "nilai_stok": nilai})
+        assert st == 201, (st, b)
+    st, agg = h.call("GET", "/api/v1/aggregate/stok_barang?group=kategori&rollup=1&fn=count,sum:nilai_stok")
+    got = [(g["label"], g.get("depth", 0), g["values"]["sum:nilai_stok"]) for g in agg["groups"]]
+    assert st == 200 and got == [("Semua", 0, 150000), ("Minuman", 1, 150000), ("Kopi", 2, 120000), ("Roti", 2, 30000)], got
+    page.evaluate("(h) => { location.hash = h; }", "#/r/stok_barang")
+    wait_rows(page)
+    page.get_by_role("button", name="Kelompok").first.click()
+    page.locator(".ap-list-tools").get_by_role("button", name=re.compile("^Kelompok")).wait_for(timeout=10000)
+    if "Kategori" not in page.locator(".ap-list-tools").get_by_role("button", name=re.compile("^Kelompok")).inner_text():
+        page.locator(".ap-list-tools").get_by_role("button", name=re.compile("^Kelompok")).click()
+        page.get_by_role("menuitemcheckbox", name="Kategori").click()
+    heads = page.locator(".rk-group-head")
+    heads.first.wait_for(timeout=10000)
+    page.wait_for_function("() => document.querySelectorAll('.rk-group-head').length === 4", timeout=10000)
+    texts = [re.sub(r"\s+", " ", t) for t in heads.all_inner_texts()]
+    assert "Semua" in texts[0] and "150.000" in texts[0], texts
+    assert "Kopi" in texts[2] and "120.000" in texts[2], texts
+    assert page.locator(".rk-group-sub").count() == 3, "groups under a parent are indented"
+    # opening Minuman lists the items of its whole subtree
+    heads.nth(1).click()
+    page.locator(".rk-group.open").wait_for(timeout=10000)
+    page.wait_for_function("() => document.querySelectorAll('.rk-group.open .rk-table tbody tr:not([aria-hidden]), .rk-group.open .ap-lc-item:not([aria-hidden])').length === 3", timeout=10000)
+    shot(page, ctx, "tree-rollup")
+
+
+def test_settings_single(page, ctx):
+    """Contract 0112 §5 end to end: the settings page opens straight to its form with the defaults, saves the first time
+    (PUT creates the one record), a second insert is refused, and a rule of another model reads the saved value."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, rec = h.call("GET", "/api/v1/r/pengaturan_gudang")
+    assert st == 200 and rec.get("_unsaved") is True and rec["nama_gudang"] == "Gudang utama", (st, rec)
+    open_route(page, ctx, "#/r/pengaturan_gudang")
+    wait_form(page, "Simpan")
+    assert page.locator(".rk-pagehead h1", has_text="Pengaturan gudang").count() == 1, "the title is the model's label"
+    assert page.locator(".rk-table").count() == 0, "no list"
+    assert by_label(page, "Nama gudang").input_value() == "Gudang utama", "the defaults show before the first save"
+    by_label(page, "Batas nilai stok").fill("50000")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    for _ in range(50):
+        st, rec = h.call("GET", "/api/v1/r/pengaturan_gudang")
+        if rec.get("batas_nilai") == 50000:
+            break
+        time.sleep(0.1)
+    assert "_unsaved" not in rec and rec["name"] == "pengaturan_gudang" and rec["batas_nilai"] == 50000, rec
+    st, b = h.call("POST", "/api/v1/r/pengaturan_gudang", {"nama_gudang": "Lagi"})
+    assert st == 409 and b["error"]["code"] == "single_exists", (st, b)
+    # a second save is an update of the same record
+    page.reload()
+    wait_form(page, "Simpan")
+    assert "50.000" in by_label(page, "Batas nilai stok").input_value()
+    st, b = h.call("PUT", "/api/v1/r/pengaturan_gudang", {"nama_gudang": "Gudang Bekasi"})
+    assert st == 200 and b["batas_nilai"] == 50000 and b["nama_gudang"] == "Gudang Bekasi", (st, b)
+    # the rule of stok_barang reads settings.pengaturan_gudang.batas_nilai
+    ctx.allow_http(422, r"^/api/v1/r/stok_barang$")
+    page.evaluate("(h) => { location.hash = h; }", "#/r/stok_barang/new")
+    wait_form(page, "Simpan")
+    by_label(page, "Nama").fill("Mesin sangrai")
+    by_label(page, "Nilai stok").fill("75000")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    main_area(page).get_by_text("Nilai stok melewati batas di pengaturan gudang").first.wait_for(timeout=10000)
+    shot(page, ctx, "settings-rule")
+    st, b = h.call("POST", "/api/v1/r/stok_barang", {"nama": "Timbangan", "nilai_stok": 40000})
+    assert st == 201, (st, b)
+
+
 # ---------------------------------------------------------------------------------------------- runner
 CTX = None
 PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|r/[^/]+/[^/]+/attachments)(\?|$)")
@@ -4369,6 +4519,56 @@ def enable_field_types(apps):
     with open(os.path.join(apps, "crm", "models", "profil_toko.rk"), "w") as f:
         f.write(PROFIL_TOKO_RK)
     return True
+
+
+KATEGORI_BARANG_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kategori_barang
+label: {id: Kategori barang}
+icon: tag
+title_field: nama
+tree: {parent: induk, leaf_field: kelompok}
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: induk, type: link, to: kategori_barang, label: {id: Induk}, in_list: true}
+  - {name: kelompok, type: check, label: {id: Kelompok}}
+"""
+
+STOK_BARANG_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: stok_barang
+label: {id: Stok barang}
+icon: stock
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: kategori, type: link, to: kategori_barang, label: {id: Kategori}, in_list: true}
+  - {name: nilai_stok, type: currency, label: {id: Nilai stok}, in_list: true}
+rules:
+  - name: batas_nilai
+    on: save
+    check: "settings.pengaturan_gudang.batas_nilai == 0 || nilai_stok <= settings.pengaturan_gudang.batas_nilai"
+    message: {id: Nilai stok melewati batas di pengaturan gudang}
+"""
+
+PENGATURAN_GUDANG_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pengaturan_gudang
+label: {id: Pengaturan gudang}
+icon: settings
+single: true
+fields:
+  - {name: nama_gudang, type: data, label: {id: Nama gudang}, default: "'Gudang utama'"}
+  - {name: batas_nilai, type: currency, label: {id: Batas nilai stok}, default: "0"}
+"""
+
+
+def enable_tree_single(apps):
+    """Contract 0112: a three-level category tree (kategori_barang), stock items posted to its leaves (stok_barang) and
+    a single settings model (pengaturan_gudang) a rule of stok_barang reads; no other scenario touches them."""
+    crm = os.path.join(apps, "crm")
+    for rel, text in (("models/kategori_barang.rk", KATEGORI_BARANG_RK), ("models/stok_barang.rk", STOK_BARANG_RK),
+                      ("models/pengaturan_gudang.rk", PENGATURAN_GUDANG_RK)):
+        with open(os.path.join(crm, rel), "w") as f:
+            f.write(text)
+
 
 def enable_item_active(apps):
     """Give the temp catalogue's item an active check field (masters that can be switched off, rangka-apps#63)."""
@@ -6254,6 +6454,7 @@ def main():
         enable_item_active(APPS)
         enable_workflow(APPS)
         enable_field_types(APPS)
+        enable_tree_single(APPS)
         enable_queue_dashboard(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)

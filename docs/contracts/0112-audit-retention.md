@@ -56,22 +56,29 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
   `audit_purge:<hour>`: several kernel instances and restarts enqueue it once. A paused scheduler (0070) enqueues
   nothing for the paused hour; the next hour after it resumes catches up.
 - The job deletes, for every org with audit entries (and `''`), the entries older than that org's retention, oldest
-  first, by the database clock.
+  first, by the database clock. Only orgs with at least one entry older than their retention take part: one statement
+  probes each org through the `(org_id, at)` index, so an org with nothing to delete costs no batch, however many
+  orgs the installation has.
 - **Batches.** One statement deletes at most 5,000 rows, in its own short transaction (`lock_timeout` 2 s,
   `statement_timeout` 15 s), and skips rows another transaction holds (`for update skip locked`). Writers and readers
   of `rk_audit` are never held. A run stops after 200 statements or 20 seconds (or the job's own deadline, whichever
-  comes first); the rest waits for the next hour.
+  comes first); the rest waits for the next hour. No statement runs past that budget either: its `statement_timeout`
+  is what is left of the budget (at most 15 s), so a slow org cannot stretch a run.
 - **Turns.** The orgs take turns, one statement each per round, so a large backlog in one org never holds back the
   others within a run.
+- **Resume.** A run that stops at its bound names the last org it reached (`resume_after` in the job's result). The
+  next run starts with the orgs sorted after it and wraps around, so orgs late in the order, or after a slow or
+  failing org, are reached within a bounded number of runs even when every run stops at its bound.
 - **One batch at a time.** Every statement takes a Postgres advisory lock for its own transaction
   (`pg_try_advisory_xact_lock`). A run whose statement finds the lock taken stops at once (`skipped`). The lock is per
   statement, not per run: two runs that start close together can take turns between statements, which is harmless
   (each statement deletes only old rows and skips locked ones), and the hourly unique key makes it rare.
-- **Errors.** A failed statement for one org (other than the run stopping) is logged with the org, named in the
-  job's result under `failed`, and that org waits for the next run; the other orgs go on.
+- **Errors.** A failed statement for one org (other than the run stopping), a timeout included, is logged with the
+  org, named in the job's result under `failed`, and that org waits for the next run; the other orgs go on. An org
+  that fails every run is retried every hour; nothing escalates it beyond the log line.
 - **Stopping.** Each statement commits on its own. A kernel that stops in the middle of a run keeps every statement it
   committed and leaves no half-deleted batch; the rest waits for the next run.
-- The job's result has totals only: `{"deleted", "batches", "more", "skipped", "failed"}`.
+- The job's result has totals only: `{"deleted", "batches", "more", "skipped", "failed", "resume_after"}`.
 
 ### 5. Traces
 
@@ -83,7 +90,9 @@ files that say `true` stay valid; `false` is refused by both validators. Leave t
   (0045): only the owner applies it, and Zafdoz may not propose it (`403 ai_forbidden_path`). Every applied change of
   an effective value is audited as `audit.retention_changed` (who, the scope, old → new, the change set), as
   `history.retention_changed` and `trash.retention_changed` are (0101 §10, 0104 §7). The old and new values count the
-  `system.rk` default. A revert counts the same. `system.rk` is a high-risk file already.
+  `system.rk` default, in the audit entry, in the risk reason ("lowers config.audit.retention_days from 3650 to 400
+  days: …") and in the check that makes a revert high risk. A revert counts the same. `system.rk` is a high-risk file
+  already.
 
 ### 6. Who sees the job
 

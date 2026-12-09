@@ -94,6 +94,8 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0137](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0137-app-tests.md) | App tests: `tests/<name>.rk` and `rangka test` on a throwaway database, with JUnit output | implemented |
 | [0138](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0138-edge-scanners-scales-and-self-update.md) | rangka-edge scanners, scales and self-update in the kernel: `via: device` connectors, `device.read` starts flows, `/edge/config` connectors and update per outlet, heartbeat devices, the counter's scanner and scale | implemented |
 | [0139](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0139-action-calls.md) | Action calls: a flow's `call` waits for the connector's answer (`answer:`, `on_fail:`, `timeout:`), also in a top-level `for_each`; flow actions, a button that runs a flow while the person waits | implemented |
+| [0107](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0107-workflows.md) | Workflows: declared state machines on a model | implemented |
+| [0140](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0140-audit-retention.md) | Audit log retention and purge | implemented |
 
 The base contract (v0) follows.
 

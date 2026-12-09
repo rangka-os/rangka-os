@@ -122,8 +122,10 @@ orgs:
 - The scheduler queues one installation-wide `audit_purge` job per hour, once across every kernel instance (a unique
   key per hour). The job deletes the oldest entries first, 5000 rows per statement in its own short transaction
   (rows another transaction holds are skipped), at most 200 statements or 20 seconds per run; a larger backlog goes
-  down run after run without holding requests or locking the table. The orgs take turns, one statement each, so a
-  large backlog in one org does not hold back the others. Every statement takes a Postgres advisory lock for its own
+  down run after run without holding requests or locking the table. Only orgs with something old take part, and no
+  statement runs past the run's budget. The orgs take turns, one statement each, so a large backlog in one org does
+  not hold back the others, and a run that stops at its bound is resumed by the next one after the last org it
+  reached. Every statement takes a Postgres advisory lock for its own
   transaction: two statements never delete at the same time, and a run whose statement finds the lock taken stops.
   Two runs can still take turns between statements, which is harmless.
 - An org whose statement fails is logged and named in the job's result (`failed`); it is tried again next hour, and

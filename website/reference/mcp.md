@@ -25,10 +25,13 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_skill` | `name` | One skill: `{name, description, metadata, source, instructions, files}` |
 | `rangka_skill_file` | `name`, `path` | One file of a skill: `{name, path, text}` |
 | `rangka_approvals_list` | `state?` (`pending`, `approved`, `rejected`, `void`), `model?`, `name?` | Document approval requests, newest first, each with `can_decide` |
-| `rangka_notices` | `unread?` | The caller's own inbox of kernel notices (contract 0066), newest 50, and the unread count. No tool creates a notice except a mention in `rangka_comment_add` |
+| `rangka_notices` | `unread?` | The caller's own inbox of kernel notices (contract 0066), newest 50, and the unread count. No tool creates a notice except a mention in `rangka_comment_add` and a new assignee in `rangka_assign` |
 | `rangka_record_timeline` | `model`, `name`, `limit?`, `before?` | Everything that happened to the record, newest first (contract 0105), as `GET /r/{model}/{name}/timeline`: versions, status changes, comments, approvals, attachments and the caller's own notices |
 | `rangka_comments` | `model`, `name`, `before?` | The record's newest 50 comments (contract 0103), as `GET /r/{model}/{name}/comments`. Needs read permission on the record |
 | `rangka_comment_add` | `model`, `name`, `body` | Adds a comment, as `POST …/comments`; a mention `@[Name](user:<id>)` of a member who may not read the record is refused, and each mentioned member gets a notice. From the embedded assistant the comment's `author.kind` is `assistant` |
+| `rangka_tasks` | `state?` (`open`, `closed`) | Tugas saya: the caller's own newest 50 assignments (contract 0113), as `GET /assignments` |
+| `rangka_assign` | `model`, `name`, `assignees`, `due_on?`, `note?` | Hands the record to members who may read it, as `POST …/assignments`; each new assignee gets a notice. From the embedded assistant `assigned_by.kind` is `assistant`, the notice is inbox only and at most 5 an hour per organisation |
+| `rangka_task_done` | `model`, `name`, `id` | Marks an open assignment done, as `POST …/assignments/{id}/done` |
 | `rangka_approve` | `id`, `decision` (`approve` or `reject`), `reason?` (needed to reject) | Decides a document approval. A person's browser session only: agent and API-token callers get `human_required` |
 
 Results come as `content: [{type: "text", text: <json>}]` plus `structuredContent`; errors set `isError: true` with
@@ -38,7 +41,7 @@ Tools follow the caller's model permissions, like REST.
 
 There is deliberately **no tool to approve or apply a change set**: a person does that in the Console or the app.
 `rangka_approve` is for document approvals only (contract 0007). The embedded assistant Zafdoz gets a narrower set:
-the read tools, the change-set tools up to preview, `rangka_approvals_list`, `rangka_notices`, `rangka_comments`, `rangka_comment_add`, the catalogue and the skills; any other
+the read tools, the change-set tools up to preview, `rangka_approvals_list`, `rangka_notices`, `rangka_comments`, `rangka_comment_add`, `rangka_tasks`, `rangka_assign`, `rangka_task_done`, the catalogue and the skills; any other
 tool is refused with `ai_forbidden`.
 
 The skills are the folders under [`skills/`](https://github.com/rangka-os/rangka-os/tree/main/skills) plus each app's

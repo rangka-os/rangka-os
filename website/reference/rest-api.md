@@ -8,8 +8,8 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>` → `{data, total}`; `view` applies a [saved view](#saved-views) |
-| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400) |
+| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)) |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
 | POST | `/r/{model}/{name}/submit` · `cancel` · `amend` | Document lifecycle; `submit` takes `{"force": true}` to accept warnings; `amend` → 201. 202 `{approval, approvals, record}` when the verb waits for [approval](#approvals) |
@@ -19,7 +19,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
-| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
+| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&assigned_to=me&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
 | GET | `/export/dashboards/{name}` | `?period=`: every widget the caller may export, one CSV block per widget |
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
@@ -192,6 +192,31 @@ edited, deleted, can_edit, can_delete}`. `body` is a markdown subset (`**bold**`
 and mailto links. A mention is `@[Name](user:<id>)`; the kernel rewrites the name to the member's own. Each newly
 mentioned member is told once per comment with a notice of kind `kernel.comment.mentioned` (mail on by default, per their notice choices; the assistant's mentions are inbox only, without links in the excerpt). Mentions have their own budget of 30 notices per minute per organisation, apart from the 60 of every other notice. A
 submit moves a record's comments to its number; a delete removes them.
+
+## Assignments and Tugas saya
+
+Hand a document record to people with an optional due date and note (contract 0113). Listing and assigning need read
+permission on the record, row scope included, and every assignee must be a member who may read it (one refusal,
+`assignee_refused`, that names nobody). The assignee, the person who assigned it or the owner mark it done; only the
+person who assigned it or the owner change or cancel it. Session or token of a person; a `members:write` token gets 403
+`scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/assignments` | `{data: [assignment]}`: open first (by due date, none last), then closed, newest first; at most 200 |
+| POST | `/r/{model}/{name}/assignments` | `{assignees: [user id], due_on?: "YYYY-MM-DD", note?}` → 201 `{data, created}`: one per assignee; someone who already has an open one on the record gets it back unchanged. 422 `required`, `too_many_assignees` (over 10), `assignee_refused`, `invalid` / `due_in_past` (due date), `too_long` (note over 500 characters; 413 for a request over 16 KB); 429 `assign_rate` (over 10 a minute or 100 an hour per person, 5 an hour for the assistant per organisation), `assign_busy` |
+| PATCH | `/r/{model}/{name}/assignments/{id}` | `{due_on?, note?}` (null clears the due date) → the assignment. 403 `not_assigner`, 409 `closed` |
+| POST | `/r/{model}/{name}/assignments/{id}/done` | → the assignment. 403 `not_allowed`, 409 `closed` |
+| POST | `/r/{model}/{name}/assignments/{id}/cancel` | → the assignment. 403 `not_assigner`, 409 `closed` |
+| GET | `/r/{model}/{name}/assignments/assignable` | `?q=&limit=20&offset=0` → `{data: [{id, name}], next}`: the members who may read the record |
+| GET | `/assignments` | Tugas saya: `?state=open\|closed&limit=50&offset=0` → `{data: [assignment], next, open, overdue}`, your own; open ones overdue first, then by due date. An assignment on a record you can no longer read is left out of `data` but counted |
+
+An assignment is `{id, model, record, title, assignee: {id, name}, assigned_by: {id, name, kind}, due_on, overdue, note,
+state: open|done|cancelled, created_at, closed_at, closed_by, can_done, can_cancel, can_edit}`. The note is plain text.
+A new assignment tells the assignee (`kernel.assignment.assigned`, mail on by default; not when you assign yourself; the
+assistant's are inbox only), and once a due date has passed the kernel tells them once per due date
+(`kernel.assignment.overdue`). A submit moves a record's assignments to its number; a delete removes them; a member who
+leaves has their open ones cancelled.
 
 ## Approvals
 

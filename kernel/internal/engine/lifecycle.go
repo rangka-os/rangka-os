@@ -856,122 +856,11 @@ func (e *Engine) Delete(ctx context.Context, a Actor, model, name string) error 
 // commit; a record that went to Sampah keeps its attachments there.
 func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) (unbinned []RecordRef, err error) {
 	err = e.run(ctx, a, func(o *op) error {
-		unbinned = nil
-		m, err := o.model(model)
-		if err != nil {
+		o.unbinned = nil
+		if err := o.deleteRecord(model, name); err != nil {
 			return err
 		}
-		if m.AppendOnly {
-			return appendOnly(m)
-		}
-		if _, err := o.tx.Exec(o.ctx, "select set_config('lock_timeout', $1, true)", deleteLockTimeout); err != nil {
-			return err
-		}
-		// lock order (contract 0106 §6): the record's advisory lock, then the referrers this delete would change
-		// (advisory lock and row, sorted), then the record's row for update, which waits for saves linking it
-		if err := o.lockRecord(m.Name, name); err != nil {
-			return err
-		}
-		if refsActing(o.registry(), m.Name) {
-			if pre, err := o.load(m, name); err == nil {
-				first, err := o.planDelete(m, name, pre, false)
-				if err != nil {
-					return err
-				}
-				if err := o.lockPlan(first); err != nil {
-					return err
-				}
-			} else if !IsNotFound(err) {
-				return err
-			}
-		}
-		cur, err := o.lockLoad(m, name) // advisory lock, then row: the same order as Approve
-		if err != nil {
-			return err
-		}
-		if err := store.LockForDelete(o.ctx, o.tx, o.actor.Org, m, name); err != nil {
-			return err
-		}
-		if err := o.authorize(m, "delete", o.e.Output(m, copyRecord(cur))); err != nil {
-			return err
-		}
-		if err := e.guardIn(o.registry(), ctx, a, m.Name, cur, "delete"); err != nil {
-			return err
-		}
-		if m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
-			return conflict("immutable", "Dokumen yang sudah diajukan tidak bisa dihapus; batalkan dulu")
-		}
-		// A cancelled document with an amended copy is the copy's history (amended_from points at it), and apps key
-		// uniqueness on that chain; deleting it, even as owner, would orphan the copy and free its keys.
-		if m.IsSubmittable && toInt(cur["docstatus"]) == 2 {
-			copies, err := store.Find(o.ctx, o.tx, o.registry(), o.actor.Org, m, map[string]any{"amended_from": name}, store.FindOpts{})
-			if err != nil {
-				return err
-			}
-			if len(copies) > 0 {
-				return conflict("has_amendments", "Dokumen ini sudah diubah menjadi "+str(copies[0]["name"])+"; dokumen batal yang punya salinan tidak bisa dihapus")
-			}
-		}
-		// records linking this one (contract 0106): restrict refuses, cascade deletes them too, set_null empties the
-		// link; planned again under the row lock, every referrer it changes locked before it is judged
-		plan, err := o.planDelete(m, name, cur, true)
-		if err != nil {
-			return err
-		}
-		if err := plan.refusal(); err != nil {
-			return err
-		}
-		if str(cur[store.RIDKey]) == "" { // a row the uid backfill has not reached: its bin entry and versions share one
-			rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, name)
-			if err != nil {
-				return err
-			}
-			cur[store.RIDKey] = rid
-		}
-		if o.first == "" {
-			o.first = m.Name + "/" + name
-		}
-		if err := o.applyNulls(plan); err != nil {
-			return err
-		}
-		// deeper records first, this one last; each record's <model>.deleted flows run right after its own row, while the
-		// records around it still exist, so a flow that maintains its parent works (review R1). A flow that links a record
-		// the delete removes is caught by the final check below.
-		for i := len(plan.del) - 1; i >= 0; i-- {
-			n := plan.del[i]
-			if err := o.deleteCascadedRow(n, str(cur[store.RIDKey])); err != nil {
-				return err
-			}
-			if err := o.afterDelete(n.m, n.rec); err != nil {
-				return err
-			}
-			n.rec = nil // binned, versioned and its flows run: release its payload
-		}
-		for _, step := range deleteSteps {
-			if err := step(o, m, cur); err != nil {
-				return err
-			}
-		}
-		if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
-			return err
-		}
-		o.version(m, "deleted", cur, nil)
-		if err := o.voidApprovals(m.Name, name, ""); err != nil {
-			return err
-		}
-		// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
-		// whose rule fails) rolls the delete back; the event is the record as it was
-		if err := o.afterDelete(m, cur); err != nil {
-			return err
-		}
-		// no link may be left pointing at a removed record, whatever a flow did meanwhile (review H2, R1)
-		if err := o.noLinksLeft(plan); err != nil {
-			return err
-		}
-		unbinned = append(unbinned, o.unbinned...)
-		if !m.Trash {
-			unbinned = append(unbinned, RecordRef{Model: m.Name, Name: name})
-		}
+		unbinned = append([]RecordRef{}, o.unbinned...)
 		return nil
 	})
 	var pe *pg.Error
@@ -982,6 +871,128 @@ func (e *Engine) DeleteRecord(ctx context.Context, a Actor, model, name string) 
 		return nil, err
 	}
 	return unbinned, nil
+}
+
+// deleteRecord is the delete of DeleteRecord inside o's unit of work: the record, the records its links cascade to and
+// the links it empties (contract 0106), each into Sampah when its model keeps a bin (contract 0104), with its
+// <model>.deleted flows and the final link check. The records deleted for good, without a bin, are added to
+// o.unbinned. It sets the transaction's lock_timeout (deleteLockTimeout) for the rest of the unit.
+func (o *op) deleteRecord(model, name string) error {
+	m, err := o.model(model)
+	if err != nil {
+		return err
+	}
+	if m.AppendOnly {
+		return appendOnly(m)
+	}
+	if _, err := o.tx.Exec(o.ctx, "select set_config('lock_timeout', $1, true)", deleteLockTimeout); err != nil {
+		return err
+	}
+	// lock order (contract 0106 §6): the record's advisory lock, then the referrers this delete would change
+	// (advisory lock and row, sorted), then the record's row for update, which waits for saves linking it
+	if err := o.lockRecord(m.Name, name); err != nil {
+		return err
+	}
+	if refsActing(o.registry(), m.Name) {
+		if pre, err := o.load(m, name); err == nil {
+			first, err := o.planDelete(m, name, pre, false)
+			if err != nil {
+				return err
+			}
+			if err := o.lockPlan(first); err != nil {
+				return err
+			}
+		} else if !IsNotFound(err) {
+			return err
+		}
+	}
+	cur, err := o.lockLoad(m, name) // advisory lock, then row: the same order as Approve
+	if err != nil {
+		return err
+	}
+	if err := store.LockForDelete(o.ctx, o.tx, o.actor.Org, m, name); err != nil {
+		return err
+	}
+	if err := o.authorize(m, "delete", o.e.Output(m, copyRecord(cur))); err != nil {
+		return err
+	}
+	if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "delete"); err != nil {
+		return err
+	}
+	if m.IsSubmittable && toInt(cur["docstatus"]) == 1 {
+		return conflict("immutable", "Dokumen yang sudah diajukan tidak bisa dihapus; batalkan dulu")
+	}
+	// A cancelled document with an amended copy is the copy's history (amended_from points at it), and apps key
+	// uniqueness on that chain; deleting it, even as owner, would orphan the copy and free its keys.
+	if m.IsSubmittable && toInt(cur["docstatus"]) == 2 {
+		copies, err := store.Find(o.ctx, o.tx, o.registry(), o.actor.Org, m, map[string]any{"amended_from": name}, store.FindOpts{})
+		if err != nil {
+			return err
+		}
+		if len(copies) > 0 {
+			return conflict("has_amendments", "Dokumen ini sudah diubah menjadi "+str(copies[0]["name"])+"; dokumen batal yang punya salinan tidak bisa dihapus")
+		}
+	}
+	// records linking this one (contract 0106): restrict refuses, cascade deletes them too, set_null empties the
+	// link; planned again under the row lock, every referrer it changes locked before it is judged
+	plan, err := o.planDelete(m, name, cur, true)
+	if err != nil {
+		return err
+	}
+	if err := plan.refusal(); err != nil {
+		return err
+	}
+	if str(cur[store.RIDKey]) == "" { // a row the uid backfill has not reached: its bin entry and versions share one
+		rid, err := store.FillRID(o.ctx, o.tx, o.actor.Org, m.Name, name)
+		if err != nil {
+			return err
+		}
+		cur[store.RIDKey] = rid
+	}
+	if o.first == "" {
+		o.first = m.Name + "/" + name
+	}
+	if err := o.applyNulls(plan); err != nil {
+		return err
+	}
+	// deeper records first, this one last; each record's <model>.deleted flows run right after its own row, while the
+	// records around it still exist, so a flow that maintains its parent works (review R1). A flow that links a record
+	// the delete removes is caught by the final check below.
+	for i := len(plan.del) - 1; i >= 0; i-- {
+		n := plan.del[i]
+		if err := o.deleteCascadedRow(n, str(cur[store.RIDKey])); err != nil {
+			return err
+		}
+		if err := o.afterDelete(n.m, n.rec); err != nil {
+			return err
+		}
+		n.rec = nil // binned, versioned and its flows run: release its payload
+	}
+	for _, step := range deleteSteps {
+		if err := step(o, m, cur); err != nil {
+			return err
+		}
+	}
+	if err := store.Delete(o.ctx, o.tx, o.registry(), o.actor.Org, m, name); err != nil {
+		return err
+	}
+	o.version(m, "deleted", cur, nil)
+	if err := o.voidApprovals(m.Name, name, ""); err != nil {
+		return err
+	}
+	// flows on <model>.deleted run in the delete's transaction (contract 0031): one that refuses (a guard record
+	// whose rule fails) rolls the delete back; the event is the record as it was
+	if err := o.afterDelete(m, cur); err != nil {
+		return err
+	}
+	// no link may be left pointing at a removed record, whatever a flow did meanwhile (review H2, R1)
+	if err := o.noLinksLeft(plan); err != nil {
+		return err
+	}
+	if !m.Trash {
+		o.unbinned = append(o.unbinned, RecordRef{Model: m.Name, Name: name})
+	}
+	return nil
 }
 
 // Submit validates a draft with submit rules, names it with the naming pattern and makes it immutable.

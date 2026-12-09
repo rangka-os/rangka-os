@@ -553,6 +553,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
 	e.CallEnvironment = callEnvironment
+	e.DropAttachments = s.API.DropUnusedBlobs // a flow's delete step of a record without a bin (contract 0117 §2)
 	s.Changes.Requires = s.API.Secrets.Requires(api.InstalledConnectors)
 	s.Changes.HostUnavailable = s.API.HostUnavailable
 	// contract 0004: package change sets load the sandbox's lock from this cache, re-check hooks and the kernel range

@@ -43,11 +43,14 @@ type FlowResult struct {
 	Steps           []string       `json:"steps"`
 	Created         []string       `json:"created"`
 	Updated         []string       `json:"updated"`
+	Deleted         []string       `json:"deleted,omitempty"` // delete steps: the records deleted (contract 0117 §2)
 	Calls           []string       `json:"calls"`
 	Notifications   []Notification `json:"notifications"`
 	WaitingJob      int64          `json:"waiting_job,omitempty"`      // a wait: step put the rest on the queue
 	WaitingApproval string         `json:"waiting_approval,omitempty"` // an approve: step waits for this request
 	TimedOut        bool           `json:"timed_out,omitempty"`        // a wait: {until, timeout} step reached its deadline: the run ended there
+	// Returned is the value a top-level return step gave (contract 0117 §5); nil when the run ended without one
+	Returned any `json:"returned,omitempty"`
 }
 
 // RunFlow runs a flow from its first step for a caller (REST). event is the trigger payload (flows with on:).
@@ -122,7 +125,9 @@ func (e *Engine) manualRecordEvent(ctx context.Context, a Actor, model, op strin
 // RunFlowFrom runs a flow (never manual, contract 0026) in one transaction from top-level step start with vars (the
 // scheduler and record events; a queued job resumes through RunFlowResume). Steps: find, find_all, create, update, for_each (the steps under do: once per item of a list), notify (log driver, or queued mail with notify.email smtp), call (connector action, queued as a
 // call job when the runtime is wired, else only recorded), if/then/else, wait (the remaining steps are
-// queued for later) and approve (the remaining steps wait for a decision). Every step may have if: and as:.
+// queued for later), approve (the remaining steps wait for a decision), and since contract 0117 delete (into Sampah,
+// on_delete applied), set (variables of the run), run_flow (another flow's steps, nested at most MaxFlowDepth deep) and
+// return (ends the flow, giving a value back). Every step may have if:, and those that produce a value as:.
 //
 // A flow runs as its actor: find, create and update steps are authorized like the public entry points
 // (read, create, write), so a person running a flow can do no more than they could by hand. Flows the
@@ -281,13 +286,14 @@ func (e *Engine) flowIn(o *op, f *meta.Flow, event map[string]any, start int, va
 	if err := r.steps(list, "", start); err != nil {
 		return err
 	}
+	out.Returned = r.returned
 	if r.key != "" { // the documents this run made: the key is free again once none of them is alive
 		docs := append([]string{}, out.Created...)
 		waiting := out.WaitingJob != 0 || out.WaitingApproval != ""
 		// a run that timed out on a wait will never finish: it is recorded as waiting, then released below like a
 		// rejected approval, so the same event can run again unless documents it made (or flow:acted) hold the key
 		held := waiting || out.TimedOut
-		if held && (len(out.Updated) > 0 || len(out.Calls) > 0) {
+		if held && (len(out.Updated) > 0 || len(out.Calls) > 0 || len(out.Deleted) > 0) {
 			// the run changed records or called out before it waits: releasing it later must not free the key,
 			// or the same event would apply those again (audit kernel-aman 1)
 			docs = append(docs, flowKeyActed)
@@ -535,6 +541,10 @@ type flowRun struct {
 	// wait: {until, timeout} step at start carries (zero when none)
 	start         int
 	startDeadline time.Time
+	// depth is how many run_flow steps this run is nested in (0 for the flow the event or caller started, contract
+	// 0117 §4); returned is the value of the return step that ended it, given back to the run_flow step's as:
+	depth    int
+	returned any
 }
 
 // registry is the run's pinned registry (the engine's current one for a run built without it, as tests do).
@@ -1002,6 +1012,26 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			r.out.WaitingApproval = id
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: approve (%s)", i, id))
 			r.stop = true
+		case st["delete"] != nil: // contract 0117 §2
+			if err := r.deleteStep(st, i); err != nil {
+				return err
+			}
+		case st["run_flow"] != nil: // contract 0117 §4
+			if err := r.runFlowStep(st, i, as); err != nil {
+				return err
+			}
+		case hasKey(st, "return"): // contract 0117 §5
+			v, err := r.returnValue(st["return"], i)
+			if err != nil {
+				return err
+			}
+			r.returned = v
+			r.out.Steps = append(r.out.Steps, i+": return")
+			r.stop = true
+		case st["set"] != nil: // contract 0117 §3; after create and update, whose set: is their fields
+			if err := r.setStep(st, i); err != nil {
+				return err
+			}
 		default:
 			return badRequest(fmt.Sprintf("flow %s step %s: unknown step", r.f.Name, i))
 		}
@@ -1254,7 +1284,11 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 			ev[k] = v
 		}
 		out := newFlowResult(n)
-		if err := o.e.flowIn(o, reg.Flows[n], ev, 0, nil, nil, FlowResume{}, out); err != nil {
+		prevEvent := o.eventRecord
+		o.eventRecord = m.Name + "/" + str(rec["name"])
+		err := o.e.flowIn(o, reg.Flows[n], ev, 0, nil, nil, FlowResume{}, out)
+		o.eventRecord = prevEvent
+		if err != nil {
 			return ran, fmt.Errorf("flow %s: %w", n, err)
 		}
 		ran = ran || !out.Skipped

@@ -74,6 +74,9 @@ type Engine struct {
 	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)
 	OnWrite         func(org, model string)
 	Log             func(format string, args ...any)
+	// DropAttachments removes the blobs of atts that nothing points at any more, after the commit of a flow whose
+	// delete step removed records without a bin (contract 0117 §2); nil = the blobs stay (no files store wired).
+	DropAttachments func(ctx context.Context, org string, atts []store.Attachment)
 	// Webhooks offers record events and emit steps to the org's outbound webhook subscriptions (contract 0092); the
 	// server turns it on. Off: no subscription is read and no delivery is made.
 	Webhooks bool
@@ -220,6 +223,9 @@ type op struct {
 	approving bool
 	// inFlow is set while a flow runs: its own writes do not start record-event flows again.
 	inFlow bool
+	// eventRecord is "<model>/<name>" of the record whose save runs its record flows right now (recordFlowsWith): a
+	// delete step of such a flow may not remove it (contract 0117 §2)
+	eventRecord string
 	// manualRun is set for a flow a caller started through REST with an event of their own (contract 0026).
 	manualRun bool
 	// dryRun: the unit of work is always rolled back (a mapping preview, contract 0081 §5); nothing it does may leave a

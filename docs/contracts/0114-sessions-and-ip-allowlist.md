@@ -1,6 +1,6 @@
 # 0114: Session management and IP allowlist
 
-Status: proposed (9 Dec 2026) · Owner of the change: rangka-os (kernel, CLI, web app) · Affects: rangka-cloud (a host
+Status: as built (10 Dec 2026) · Owner of the change: rangka-os (kernel, CLI, web app) · Affects: rangka-cloud (a host
 that calls the kernel for an owner whose role has an allowlist must be inside it, §5.3), operators (`rangka
 ip-allowlist`) · Builds on: 0043 §4 (role changes end sessions), 0055 (system sessions), 0058 (PIN sessions on paired
 devices), 0066 (notices), 0096 (identity settings an owner keeps per organisation), 0098 §2 (push devices tied to a
@@ -119,8 +119,9 @@ owner keeps it in Pengaturan → Keamanan (owner card "Jaringan yang diizinkan")
 - An entry is an IPv4 or IPv6 address or a CIDR range (`10.0.0.0/8`, `2001:db8::/32`); host bits are masked
   (`10.1.2.3/8` is stored as `10.0.0.0/8`), an address is stored as typed (`198.51.100.7`), IPv4-mapped IPv6 is read
   as IPv4. A zone (`%eth0`), a netmask (`/255.0.0.0`) or anything else is **422 `bad_ip_range`** naming the entry.
-  At most **32 entries** per role and 64 characters per entry (422 `too_many_ranges`); duplicates are dropped.
-- A role that is not a role of the installed modules and apps is **422 `unknown_role`**.
+  An entry longer than 64 characters is `bad_ip_range` too. At most **32 entries** per role (422 `too_many_ranges`);
+  duplicates (after masking) are dropped.
+- A role that is not `owner` or a role of the installed modules and apps is **422 `unknown_role`**.
 - **No locking yourself out.** A list that would refuse the owner saving it, from the address they are saving from, is
   **409 `ip_allowlist_locks_out`** ("Alamatmu sekarang (…) tidak ada di daftar untuk peran owner. Tambahkan dulu supaya
   kamu tidak terkunci.").
@@ -148,6 +149,8 @@ owner keeps it in Pengaturan → Keamanan (owner card "Jaringan yang diizinkan")
   §2): the relay calls the kernel from the server, and the chat was admitted by a request of the person that passed the
   check.
 - A pending session (0100 §4) is not limited: it opens nothing but the second step, and the full session it becomes is.
+- Upstream (0042) and SAML (0096) sign-ins end in a session the kernel opens after the provider's redirect; from an
+  address outside the list that session opens but every request with it is refused, as above.
 
 #### 5.3 Getting back in
 
@@ -208,6 +211,25 @@ is not exempt: anyone with the password can ask for one.
 - rangka-cloud: a tenant that limits the owner role must list Cloud's egress address; Cloud's owner calls are refused
   otherwise.
 
+## As built
+
+- **Kernel.** `store/system.sql` (the columns, `rk_sessions_user`, the triggers `rk_sessions_ended` and
+  `rk_tokens_ended`, `rk_ip_allowlist` with RLS), `realtime/hub.go` (`Credential`, `SubscribeAs`, the end events,
+  the heartbeat check), `auth/sessions.go` (`NoteSession`, `seen`, `Sessions`, `EndSession`, `EndOtherSessions`,
+  `EndAllSessions`, `OpenSessionCounts`, `StillValid`, `ParseUserAgent`), `auth/ipallow.go` (`ParseIPRange`,
+  `AllowedFor`, `SetAllowlist`, `ClearAllowlist`, `CheckAddress` with a 5-second per-organisation cache that the saving
+  instance drops at once), `auth/service.go` (`Resolve` checks the address; `SwitchOrgFrom`), `auth/twofactor.go`
+  (`openSignIn` refuses before any session), `api/sessions_api.go` (the routes), `api/authz.go` (`writeSignIn` notes
+  the session; sign-in and switch answers), `api/server.go` (`403 ip_not_allowed`; the stream's credential; MCP's 403),
+  `mcp/mcp.go` (the 403 body names the error's code), `cmd/rangka/ipallow.go`.
+- **Web app.** `security.js`: "Sesi aktif" (each session with browser and system, address, last use, how it was
+  opened, the organisation when there are several; Akhiri / Keluar; Akhiri semua sesi lain; Keluar dari semua
+  perangkat) and, for an owner, "Jaringan yang diizinkan" (a box per limited role, "Batasi peran" to add one, the
+  owner's own address offered first, the kernel's 422 and 409 messages shown as they come). `team.js`: "Akhiri sesi"
+  with a confirmation while the member has sessions open, and "N sesi aktif". `events.js`: `onEnd`, a `session_end`
+  closes the stream for good until `restart()`. `shell.js`: the stream's end opens "Sesi kamu berakhir" at once; a
+  `403 ip_not_allowed` opens "Jaringan ini tidak diizinkan" (Coba lagi, Keluar), and at boot the same words with Keluar.
+
 ## Tests
 
 - `auth/sessions_test.go`: the columns recorded at sign-in and kept current at most once a minute (a changed address
@@ -220,10 +242,17 @@ is not exempt: anyone with the password can ask for one.
   audited; switching organisation.
 - `realtime/hub_test.go`: a `session_end` and a `token_end` event close the matching streams only, after the
   `session_end` frame; the heartbeat check closes a stream whose credential is gone.
-- `server/sessions_test.go` (HTTP against a real kernel): the issue's acceptance, a revoked session gets 401 on its next
-  request and its open SSE stream closes (by `DELETE /api/v1/me/sessions/{id}`, by the owner's route, and by sign out
-  everywhere); the routes' guards (PIN session, token, non-owner); the allowlist routes (422s, 409 lockout, audit) and
-  403 `ip_not_allowed` over REST, MCP and SSE behind a trusted proxy; the CLI.
-- `backup`: `rk_ip_allowlist` in both archives.
-- `web/app/test/security.test.js`, `test/team.test.js`, `test/events.test.js`; `web/app/test_app.py`
-  `test_sessions_and_ip_allowlist` at 1280 and 400 px.
+- `server/sessions_test.go` (HTTP against a real kernel): `TestRevokedSessionGets401AndStreamCloses`, the issue's
+  acceptance: a revoked session gets 401 on its next request and its open SSE stream closes with `session_end`, by
+  `DELETE /api/v1/me/sessions/{id}`, by the owner's route (with the notice and the audit), by end-others and sign out
+  everywhere, and a deleted API token's stream too, while other streams go on; `TestSessionRoutesGuards` (token,
+  non-owner, anonymous, a stranger's id); `TestIPAllowlistHTTP` behind a trusted proxy: the routes (422s, 409 lockout),
+  `network` and `capabilities`, 403 `ip_not_allowed` over REST, `/auth/me`, MCP and password sign-in (no cookie), an open
+  stream closed at its heartbeat when the list changes, the operator's clear.
+- `cmd/rangka/ipallow_test.go`: `rangka ip-allowlist show` and `clear` (one role, all), usage errors, the audit.
+- `backup/sessions_test.go`: `rk_ip_allowlist` and the session columns in both archives.
+- `web/app/test/security.test.js` (the session words, the allowlist form), `test/team.test.js` ("Akhiri sesi"),
+  `test/events.test.js` (`session_end`), `test/shell.test.js` (the boot screen); `web/app/test_app.py`
+  `test_sessions_and_ip_allowlist` at 1280 and 400 px: ending another session from Keamanan (that client gets 401), the
+  owner ending a rep's sessions from Tim while the rep's app is open (it asks to sign in again by itself), the lockout
+  409 and a limit on the sales rep role (the rep's sign-in is refused with 403 `ip_not_allowed`).

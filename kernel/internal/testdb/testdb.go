@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -15,6 +16,23 @@ import (
 
 // New creates an empty database and returns its URL; it is dropped when the test ends.
 func New(t testing.TB) string {
+	t.Helper()
+	return create(t, nil)
+}
+
+// NewLinguistic is New with a default collation that is not byte order (ICU en-US, else glibc en_US.UTF-8, the
+// default of many hosted servers), where "a-1" < "a1" < "a_1" no longer holds. The test skips when the server offers
+// neither.
+func NewLinguistic(t testing.TB) string {
+	t.Helper()
+	return create(t, []string{
+		"template template0 encoding 'UTF8' locale_provider icu icu_locale 'en-US' locale 'C.UTF-8'",
+		"template template0 encoding 'UTF8' lc_collate 'en_US.UTF-8' lc_ctype 'en_US.UTF-8'",
+	})
+}
+
+// create makes the database with the first of withs the server accepts (none: plain create database).
+func create(t testing.TB, withs []string) string {
 	t.Helper()
 	base := os.Getenv("RANGKA_TEST_DATABASE_URL")
 	if base == "" {
@@ -28,8 +46,24 @@ func New(t testing.TB) string {
 	b := make([]byte, 4)
 	rand.Read(b)
 	name := "rk_test_" + hex.EncodeToString(b)
-	if _, err := admin.Exec(ctx, "create database "+name); err != nil {
-		t.Fatal(err)
+	if withs == nil {
+		if _, err := admin.Exec(ctx, "create database "+name); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var errs []string
+		for _, with := range withs {
+			_, err := admin.Exec(ctx, "create database "+name+" "+with)
+			if err == nil {
+				errs = nil
+				break
+			}
+			errs = append(errs, err.Error())
+		}
+		if errs != nil {
+			admin.Close()
+			t.Skipf("the server offers no linguistic collation (ICU en-US or en_US.UTF-8): %s", strings.Join(errs, "; "))
+		}
 	}
 	u, _ := url.Parse(base)
 	u.Path = "/" + name

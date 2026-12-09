@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# no_view: a submittable document has no implicit calendar, whatever its dates
+name: c_document
+label: {id: Dokumen bertanggal}
+naming: DOK-{#####}
+is_submittable: true
+fields:
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+views:
+  default: calendar

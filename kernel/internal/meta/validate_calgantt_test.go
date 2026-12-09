@@ -12,9 +12,9 @@ func TestCalendarGanttValid(t *testing.T) {
 	if all := rep.All(); len(all) != 0 {
 		t.Fatalf("expected no problems, got %v", all)
 	}
-	for model, want := range map[string]string{"janji_temu": "mulai", "kunjungan": "tanggal", "tugas_proyek": "mulai"} {
+	for model, want := range map[string]string{"janji_temu": "mulai", "kunjungan": "tanggal", "tugas_proyek": "mulai", "pesanan": ""} {
 		if got := ImplicitCalendarField(reg.Model(model).Raw); got != want {
-			t.Errorf("%s: implicit calendar field %q, want %q (the first visible date field)", model, got, want)
+			t.Errorf("%s: implicit calendar field %q, want %q (the first visible date field; none on a submittable document)", model, got, want)
 		}
 	}
 	if got := ImplicitCalendarField(map[string]any{"fields": []any{map[string]any{"name": "a", "type": "data"}, map[string]any{"name": "d", "type": "date", "hidden": true}}}); got != "" {
@@ -31,7 +31,7 @@ func TestCalendarGanttBroken(t *testing.T) {
 		seen[is.Code]++
 	}
 	for code, n := range map[string]int{"not_date": 2, "date_mismatch": 2, "unknown_field": 2, "bad_color_by": 1, "not_numeric": 1,
-		"bad_depends_on": 2, "bad_group_by": 1, "no_view": 2} {
+		"bad_depends_on": 2, "bad_group_by": 1, "no_view": 3} {
 		if seen[code] != n {
 			t.Errorf("%s raised %d times, want %d", code, seen[code], n)
 		}

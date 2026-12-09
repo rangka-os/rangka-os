@@ -6,8 +6,12 @@ import "fmt"
 func isDateType(t string) bool { return t == "date" || t == "datetime" }
 
 // ImplicitCalendarField is the field the calendar of a model without views.calendar uses: the first visible (not
-// hidden) date or datetime field in field order, or "" (contract 0118 §1). web/app/calendar.js calendarSpec mirrors it.
+// hidden) date or datetime field in field order, or "" (contract 0118 §1). A submittable document has none: its dates
+// are for the books, so it shows a calendar only with views.calendar. web/app/calendar.js calendarSpec mirrors it.
 func ImplicitCalendarField(raw map[string]any) string {
+	if boolean(raw, "is_submittable") {
+		return ""
+	}
 	for _, fv := range asList(raw["fields"]) {
 		f := asMap(fv)
 		if f == nil || boolean(f, "hidden") {
@@ -85,6 +89,6 @@ func validateCalGantt(add func(level, path, where, code, msg string), p string, 
 	case d == "gantt" && asMap(views["gantt"]) == nil:
 		add("warn", p, "views/default", "no_view", "views.default is gantt but the model has no views.gantt; the list opens instead")
 	case d == "calendar" && asMap(views["calendar"]) == nil && ImplicitCalendarField(m.Raw) == "":
-		add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no visible date or datetime field; the list opens instead")
+		add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no implicit calendar (a visible date or datetime field on a model that is not submittable); the list opens instead")
 	}
 }

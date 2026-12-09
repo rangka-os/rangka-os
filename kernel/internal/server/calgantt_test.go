@@ -69,10 +69,10 @@ func TestCalendarAppointmentsScopedAndRescheduled(t *testing.T) {
 	var names = map[string]string{}
 	for _, a := range []map[string]any{
 		{"pelanggan": "Ani", "outlet": "OUT-01", "layanan": "potong", "mulai": "2026-12-10T02:00:00Z", "selesai": "2026-12-10T03:00:00Z"},
-		{"pelanggan": "Budi", "outlet": "OUT-01", "layanan": "warna", "mulai": "2026-11-20T02:00:00Z"},                                   // before the range
+		{"pelanggan": "Budi", "outlet": "OUT-01", "layanan": "warna", "mulai": "2026-11-20T02:00:00Z"},                                      // before the range
 		{"pelanggan": "Citra", "outlet": "OUT-02", "layanan": "potong", "mulai": "2026-12-11T02:00:00Z", "selesai": "2026-12-11T04:00:00Z"}, // another outlet
-		{"pelanggan": "Dodi", "outlet": "OUT-01", "layanan": "warna", "mulai": "2026-11-29T23:00:00Z", "selesai": "2026-12-01T01:00:00Z"},  // starts before, ends inside
-		{"pelanggan": "Eka", "outlet": "OUT-01", "layanan": "potong", "mulai": "2027-01-02T02:00:00Z"},                                    // after the range
+		{"pelanggan": "Dodi", "outlet": "OUT-01", "layanan": "warna", "mulai": "2026-11-29T23:00:00Z", "selesai": "2026-12-01T01:00:00Z"},   // starts before, ends inside
+		{"pelanggan": "Eka", "outlet": "OUT-01", "layanan": "potong", "mulai": "2027-01-02T02:00:00Z"},                                      // after the range
 	} {
 		r := owner.must(201, "POST", "/api/v1/r/janji_temu", a)
 		names[a["pelanggan"].(string)] = get(r.JSON, "name").(string)

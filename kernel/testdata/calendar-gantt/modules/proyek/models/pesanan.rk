@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a submittable document shows a calendar only with views.calendar
+name: pesanan
+label: {id: Pesanan}
+naming: PSN-{#####}
+is_submittable: true
+fields:
+  - {name: pelanggan, type: data, label: {id: Pelanggan}}
+  - {name: tanggal_kirim, type: date, label: {id: Tanggal kirim}}
+views:
+  default: calendar
+  calendar: {start: tanggal_kirim, title: pelanggan}

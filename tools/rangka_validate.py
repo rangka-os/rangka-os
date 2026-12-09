@@ -397,7 +397,10 @@ TREE_FUNCTIONS = {"descendant_of", "ancestor_of"}
 
 
 def implicit_calendar_field(m):
-    """Contract 0118 §1: the first visible (not hidden) date or datetime field in field order, or "" (validate_calgantt.go)."""
+    """Contract 0118 §1: the first visible (not hidden) date or datetime field in field order, or "" (validate_calgantt.go);
+    none on a submittable document, whose dates are for the books."""
+    if m.get("is_submittable") is True:
+        return ""
     for f in m.get("fields", []) or []:
         if not isinstance(f, dict) or f.get("hidden") is True:
             continue
@@ -456,7 +459,7 @@ def check_cal_gantt(rep, p, mname, m, fields):
     if d == "gantt" and not isinstance(g, dict):
         rep.add("warn", p, "views/default", "no_view", "views.default is gantt but the model has no views.gantt; the list opens instead")
     elif d == "calendar" and not isinstance(c, dict) and implicit_calendar_field(m) == "":
-        rep.add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no visible date or datetime field; the list opens instead")
+        rep.add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no implicit calendar (a visible date or datetime field on a model that is not submittable); the list opens instead")
 
 
 def check_tree_single(rep, p, mname, m, fields, visible):

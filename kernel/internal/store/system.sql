@@ -1319,3 +1319,57 @@ alter table rk_data_requests enable row level security;
 alter table rk_data_requests force row level security;
 drop policy if exists rk_org on rk_data_requests;
 create policy rk_org on rk_data_requests using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- error log (contract 0131 §1): what failed, grouped. A group is one (org, fingerprint): the source (http, flow,
+-- job), its route, flow or job kind, and the message with numbers, quoted values and ids taken out. Occurrences keep
+-- the request id, the job and the flow; messages are redacted (logx) before they are stored. Occurrences live 30 days
+-- and at most 100 per group, a group 90 days after it was last seen. No foreign key, so an org archive restores in any
+-- table order: deleting a group deletes its occurrences in the same statement batch.
+create table if not exists rk_error_groups (
+  id              bigserial primary key,
+  org_id          text not null,
+  fingerprint     text not null,
+  source          text not null,                  -- http, flow, job
+  kind            text not null default '',       -- the route pattern, the flow name or the job kind
+  level           text not null default 'error',  -- error, warn: of the latest occurrence
+  code            text not null default '',       -- the API error code, when there is one
+  message         text not null default '',       -- the latest occurrence's message, redacted
+  count           bigint not null default 0,
+  first_seen      timestamptz not null default now(),
+  last_seen       timestamptz not null default now(),
+  last_request_id text not null default '',
+  resolved_at     timestamptz,
+  resolved_by     text not null default '',
+  unique (org_id, fingerprint)
+);
+create index if not exists rk_error_groups_org_seen_idx on rk_error_groups (org_id, last_seen desc);
+create table if not exists rk_errors (
+  id         bigserial primary key,
+  org_id     text not null,
+  group_id   bigint not null,
+  at         timestamptz not null default now(),
+  level      text not null default 'error',
+  message    text not null default '',
+  request_id text not null default '',
+  trace_id   text not null default '',
+  job_id     bigint,
+  attempt    int,
+  flow       text not null default '',
+  model      text not null default '',
+  record     text not null default '',
+  actor      text not null default '',
+  status     int
+);
+create index if not exists rk_errors_group_idx on rk_errors (group_id, at desc);
+create index if not exists rk_errors_org_request_idx on rk_errors (org_id, request_id) where request_id <> '';
+create index if not exists rk_errors_at_idx on rk_errors (at);
+alter table rk_error_groups enable row level security;
+alter table rk_error_groups force row level security;
+drop policy if exists rk_org on rk_error_groups;
+create policy rk_org on rk_error_groups using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_errors enable row level security;
+alter table rk_errors force row level security;
+drop policy if exists rk_org on rk_errors;
+create policy rk_org on rk_errors using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- the job monitor (contract 0131 §2): the request that queued a job, so a job's failure joins its request
+alter table rk_jobs add column if not exists request_id text not null default '';
+create index if not exists rk_jobs_org_id_idx on rk_jobs (org_id, id desc);

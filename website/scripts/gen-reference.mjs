@@ -77,7 +77,8 @@ const examples = {
   connector: 'rangka-connectors/whatsapp_business/connector.rk', overlay: 'rangka-apps/examples/sites/demo-jasa/custom/quotation.rk',
   letterhead: 'rangka-apps/examples/sites/demo-jasa/letterhead.rk', system: 'rangka-apps/examples/sites/kopi-senja/system.rk',
   theme: 'rangka-apps/examples/sites/kopi-senja/themes/kopi_senja.rk', layout: 'rangka-apps/examples/sites/kopi-senja/layouts/crm_first.rk',
-  features: 'rangka-apps/examples/sites/kopi-senja/features.rk', config: 'rangka-apps/examples/sites/kopi-senja/config.rk'
+  features: 'rangka-apps/examples/sites/kopi-senja/features.rk', config: 'rangka-apps/examples/sites/kopi-senja/config.rk',
+  test: 'rangka-os/kernel/testdata/app-tests/modules/buku/tests/posting_faktur.rk'
 }
 const where = {
   app: 'apps/<app>/app.rk', module: 'modules/<module>/module.rk', model: 'modules/<module>/models/<model>.rk',
@@ -93,7 +94,8 @@ const where = {
   message: 'modules/<module>/messages/<name>.rk or <site>/messages/<name>.rk', 'message-overlay': '<site>/custom/message.<name>.rk',
   'app-overlay': '<site>/custom/app.<app>.rk',
   report: 'modules/<module>/reports/<name>.rk, apps/<app>/reports/<name>.rk or <site>/reports/<name>.rk (replaces the unit one of that name)',
-  translation: 'modules/<module>/translations/<language>.rk, apps/<app>/translations/<language>.rk or <site>/translations/<language>.rk'
+  translation: 'modules/<module>/translations/<language>.rk, apps/<app>/translations/<language>.rk or <site>/translations/<language>.rk',
+  test: 'modules/<module>/tests/<name>.rk, apps/<app>/tests/<name>.rk or <site>/tests/<name>.rk (run by rangka test)'
 }
 const workspace = join(root, '..')
 const index = []

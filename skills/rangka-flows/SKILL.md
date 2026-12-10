@@ -255,7 +255,9 @@ and `steps` (flow steps).
 
 1. MCP `rangka_changeset_propose {title, reason, ops}` with `create` ops on `flows/x_<name>.rk` or
    `custom/<model>.rk` (`patch` if the overlay exists: read it first with `rangka_get_file`). In a checkout: write
-   the file and run `rangka validate --apps <apps> --modules <modules> --site <site>`.
+   the file and run `rangka validate --apps <apps> --modules <modules> --site <site>`. A flow a module ships gets a
+   test beside it (`modules/<m>/tests/<name>.rk`: create, submit, then check the record, the ledger lines or the
+   notice) that `rangka test --apps <apps> --site <site>` runs on a throwaway database (contract 0137).
 2. `rangka_changeset_validate {id}`, fix codes such as `unknown_field`, `unknown_function`, `cel_syntax`,
    `for_each_pause`, `unknown_event`; then `rangka_changeset_preview {id}` and `rangka_changeset_status {id}` for
    `risk` and `approvable_by`.

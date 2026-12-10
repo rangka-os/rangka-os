@@ -113,3 +113,36 @@ reference gives the same report:
 ```bash
 python3 tools/rangka_validate.py ../rangka-apps/apps --site ../rangka-apps/examples/sites/kopi-senja --connectors ../rangka-connectors
 ```
+
+## 5. Test it
+
+A module ships tests next to its models: `modules/tickets/tests/<name>.rk`. A test seeds records, runs steps as a
+member and checks what the app did ([contract 0137](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0137-app-tests.md)):
+
+```yaml
+# modules/tickets/tests/urgent.rk
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+name: urgent
+today: '2026-03-16'
+records:
+  customer: [{name: CUST-T1, customer_name: PT Uji Servis}]
+cases:
+  - name: tiket mendesak harus selesai besok
+    steps:
+      - create: ticket
+        error: urgent_needs_due_soon
+        set: {subject: AC bocor, customer: CUST-T1, priority: urgent, due_date: '2026-03-20'}
+      - create: ticket
+        as: t
+        set: {subject: AC bocor, customer: CUST-T1, priority: urgent, due_date: '2026-03-17'}
+      - check: t
+        fields: {priority: urgent, customer: CUST-T1}
+```
+
+```bash
+cd rangka-os/kernel
+bin/rangka test --apps ../../rangka-apps/apps --site ../../rangka-apps/examples/sites/kopi-senja tickets
+```
+
+Each test file runs on its own throwaway database (a PostgreSQL cluster the command starts, or `--db` on a server you
+name) and prints one line per case; `--junit report.xml` writes the results for CI.

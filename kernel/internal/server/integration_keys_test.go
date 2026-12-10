@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -242,7 +241,7 @@ func TestOpenAPIFilteredAndGolden(t *testing.T) {
 	// a key sees only what its scopes allow: read of customer, no write path, no other model
 	_, ro := mintKey(t, e, "sales_manager", "api:read:customer")
 	k := ro.must(200, "GET", "/api/v1/openapi.json", nil)
-	if len(paths(k)) != 2 {
+	if len(paths(k)) != 3 { // list, one record, totals
 		t.Fatalf("read-only key paths: %v", keysOf(paths(k)))
 	}
 	if _, ok := get(paths(k), "/api/v1/r/customer").(map[string]any)["post"]; ok {
@@ -264,24 +263,9 @@ func TestOpenAPIFilteredAndGolden(t *testing.T) {
 		t.Fatalf("role filter: rep sees %d operations, owner %d", n, m)
 	}
 
-	// golden: the owner's document is stable, byte for byte
-	golden := filepath.Join("..", "..", "testdata", "openapi", "kopi-senja.json")
-	var buf strings.Builder
-	enc := json.NewEncoder(&buf)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(owner.JSON)
-	if os.Getenv("UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(golden, []byte(buf.String()), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatalf("%v (UPDATE_GOLDEN=1 writes it)", err)
-	}
-	if string(want) != buf.String() {
-		t.Fatal("openapi.json differs from testdata/openapi/kopi-senja.json; review the change and run with UPDATE_GOLDEN=1")
-	}
+	// golden: the owner's document is stable, byte for byte, and valid OpenAPI 3.1 like the others (contract 0133)
+	golden(t, "kopi-senja.json", owner.JSON)
+	oasValidate(t, owner.JSON, k.JSON, rep.must(200, "GET", "/api/v1/openapi.json", nil).JSON)
 }
 
 func keysOf(m map[string]any) []string {

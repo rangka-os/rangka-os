@@ -519,11 +519,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/files/meta", a(s.listFiles)) // v0 aliases
 	mux.HandleFunc("GET /api/v1/files/meta/{path...}", a(s.getFile))
 	mux.HandleFunc("POST /api/v1/tokens", a(s.createToken))
-	// integration keys (contract 0106 §2) and the Open API document (§6)
+	// integration keys (contract 0106 §2), the OpenAPI document and its docs page (contract 0133)
 	mux.HandleFunc("POST /api/v1/integration-keys", a(s.createIntegrationKey))
 	mux.HandleFunc("GET /api/v1/integration-keys", a(s.listIntegrationKeys))
 	mux.HandleFunc("DELETE /api/v1/integration-keys/{id}", a(s.deleteIntegrationKey))
 	mux.HandleFunc("GET /api/v1/openapi.json", a(s.openAPI))
+	mux.HandleFunc("GET /api/v1/docs", a(s.openAPIDocs))
 	// paired devices (contract 0058 §2): codes, list and revoke for owner and head office; pairing is not signed in
 	mux.HandleFunc("POST /api/v1/devices/codes", a(s.createPairingCode))
 	mux.HandleFunc("GET /api/v1/devices", a(s.listDevices))

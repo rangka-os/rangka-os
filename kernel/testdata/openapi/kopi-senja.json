@@ -1,17 +1,413 @@
 {
   "components": {
+    "parameters": {
+      "AncestorsOf": {
+        "description": "Only the records strictly above this record of the tree (contract 0112 §4)",
+        "in": "query",
+        "name": "ancestors_of",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "AssignedTo": {
+        "description": "me keeps the records with an open assignment of the caller (contract 0113)",
+        "in": "query",
+        "name": "assigned_to",
+        "schema": {
+          "enum": [
+            "me"
+          ],
+          "type": "string"
+        }
+      },
+      "Children": {
+        "description": "true answers the rows of table fields too",
+        "in": "query",
+        "name": "children",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "DescendantsOf": {
+        "description": "Only the records strictly below this record of the tree (contract 0112 §4)",
+        "in": "query",
+        "name": "descendants_of",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Filter": {
+        "description": "A CEL expression over the record's fields that each record must satisfy, such as status == 'Open' \u0026\u0026 grand_total \u003e 1000000 (400 when it does not compile)",
+        "example": "grand_total \u003e 1000000",
+        "in": "query",
+        "name": "filter",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotencyKey": {
+        "description": "A retry with the same key and body answers the first answer again (Idempotency-Replayed: true) instead of writing twice; kept 7 days (contract 0030 §6)",
+        "in": "header",
+        "name": "Idempotency-Key",
+        "schema": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[!-~]+$",
+          "type": "string"
+        }
+      },
+      "Limit": {
+        "description": "Records per page",
+        "in": "query",
+        "name": "limit",
+        "schema": {
+          "default": 50,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "Name": {
+        "description": "The record's name",
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Offset": {
+        "description": "Records to skip",
+        "in": "query",
+        "name": "offset",
+        "schema": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "Q": {
+        "description": "Text search over the text fields",
+        "in": "query",
+        "name": "q",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "View": {
+        "description": "A saved view's id: its filter, sort and page size apply (contract 0102)",
+        "in": "query",
+        "name": "view",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The request is malformed: a body that is not a JSON object (bad_json), a filter that does not compile, a bad parameter"
+      },
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The record's state does not allow it: linked records block a delete (linked), a condition did not hold (precondition_failed), an idempotency key is in use (idempotency_in_progress, idempotency_conflict), not a draft"
+      },
+      "Forbidden": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The role, a field's visibility or an integration key's scopes do not allow it (permission_denied, scope_limited)"
+      },
+      "Held": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Held"
+            }
+          }
+        },
+        "description": "Held for approval: the verb runs when the request is approved"
+      },
+      "NotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "No such record, or one the caller may not read (not_found)"
+      },
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Too many requests (rate_limited)",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "No valid credential (unauthenticated)"
+      },
+      "ValidationFailed": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                {
+                  "$ref": "#/components/schemas/Error"
+                }
+              ]
+            }
+          }
+        },
+        "description": "The record breaks its rules or field checks"
+      }
+    },
     "schemas": {
+      "AggGroup": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "key": {
+            "description": "The group's value; null for the rows without one"
+          },
+          "label": {
+            "type": "string"
+          },
+          "parent": {
+            "description": "A roll-up's group: the key of its parent group",
+            "type": "string"
+          },
+          "values": {
+            "description": "fn: value, such as sum:grand_total",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count",
+          "values"
+        ],
+        "type": "object"
+      },
+      "AggResult": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AggGroup"
+            },
+            "type": "array"
+          },
+          "other": {
+            "$ref": "#/components/schemas/AggGroup"
+          },
+          "truncated": {
+            "description": "A roll-up had more groups than it returns",
+            "type": "boolean"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "count",
+          "values",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "Approval": {
+        "properties": {
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "can_decide": {
+            "type": "boolean"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "object"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "void"
+            ],
+            "type": "string"
+          },
+          "used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model",
+          "name",
+          "verb",
+          "state",
+          "can_decide"
+        ],
+        "type": "object"
+      },
+      "AvailableTransition": {
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "require": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "Left out when the workflow field is hidden",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "fields",
+          "require",
+          "held",
+          "primary"
+        ],
+        "type": "object"
+      },
       "Error": {
+        "description": "Every refusal except a validation failure; error may carry more keys",
         "properties": {
           "error": {
             "properties": {
-              "code": {
+              "action": {
+                "description": "permission_denied: the action",
                 "type": "string"
               },
+              "blockers": {
+                "description": "linked: the records that block the delete, as the caller may see them",
+                "type": "array"
+              },
+              "code": {
+                "description": "A stable code, such as not_found, permission_denied, linked or precondition_failed",
+                "type": "string"
+              },
+              "hidden": {
+                "description": "linked: how many blocking records the caller may not see",
+                "type": "integer"
+              },
               "message": {
+                "description": "A message for people, in Indonesian",
+                "type": "string"
+              },
+              "model": {
+                "description": "permission_denied: the model",
                 "type": "string"
               }
             },
+            "required": [
+              "code",
+              "message"
+            ],
             "type": "object"
           }
         },
@@ -20,10 +416,255 @@
         ],
         "type": "object"
       },
+      "FlowResult": {
+        "properties": {
+          "calls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "flow": {
+            "type": "string"
+          },
+          "notifications": {
+            "items": {
+              "properties": {
+                "channel": {
+                  "type": "string"
+                },
+                "driver": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "recipients": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "returned": {
+            "description": "The value a return step gave"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "waiting_approval": {
+            "type": "string"
+          },
+          "waiting_job": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow",
+          "steps",
+          "created",
+          "updated",
+          "calls",
+          "notifications"
+        ],
+        "type": "object"
+      },
+      "Held": {
+        "description": "The verb waits for an approval",
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/Approval"
+          },
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/Approval"
+            },
+            "type": "array"
+          },
+          "record": {
+            "description": "The record as it stands, unchanged until the request is approved",
+            "type": "object"
+          }
+        },
+        "required": [
+          "approval",
+          "approvals",
+          "record"
+        ],
+        "type": "object"
+      },
+      "Issue": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "field": {
+            "description": "The field, or table.row.field",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "Queued": {
+        "properties": {
+          "job_id": {
+            "type": "integer"
+          },
+          "status": {
+            "const": "queued",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SubmitManyResult": {
+        "properties": {
+          "failed": {
+            "type": "integer"
+          },
+          "held": {
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "properties": {
+                "approval": {
+                  "$ref": "#/components/schemas/Approval"
+                },
+                "error": {
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "new_name": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "200 submitted, 202 held, else the error's status",
+                  "type": "integer"
+                },
+                "warnings": {
+                  "items": {
+                    "$ref": "#/components/schemas/Issue"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "submitted": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "results",
+          "submitted",
+          "held",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array"
+          },
+          "needs_force": {
+            "description": "Only warnings stand: send force: true (submit) to go on",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "type": "object"
+      },
       "activity": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
           "activity_type": {
             "enum": [
+              "",
               "whatsapp",
               "call",
               "meeting",
@@ -31,6 +672,15 @@
               "email"
             ],
             "title": "Jenis",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
             "type": "string"
           },
           "deal": {
@@ -43,6 +693,7 @@
             "type": "boolean"
           },
           "due_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Tanggal",
             "type": "string"
@@ -52,7 +703,13 @@
             "title": "Lead",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
@@ -65,17 +722,33 @@
             "title": "Penanggung jawab",
             "type": "string"
           },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
+          },
           "subject": {
             "title": "Perihal",
             "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Aktivitas",
         "type": "object"
       },
       "activityInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "activity_type": {
             "enum": [
+              "",
               "whatsapp",
               "call",
               "meeting",
@@ -95,6 +768,7 @@
             "type": "boolean"
           },
           "due_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Tanggal",
             "type": "string"
@@ -121,15 +795,90 @@
         "required": [
           "subject"
         ],
+        "title": "Aktivitas",
+        "type": "object"
+      },
+      "activityUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "activity_type": {
+            "enum": [
+              "",
+              "whatsapp",
+              "call",
+              "meeting",
+              "visit",
+              "email"
+            ],
+            "title": "Jenis",
+            "type": "string"
+          },
+          "deal": {
+            "description": "Name of a deal record",
+            "title": "Peluang",
+            "type": "string"
+          },
+          "done": {
+            "title": "Selesai",
+            "type": "boolean"
+          },
+          "due_date": {
+            "description": "YYYY-MM-DD",
+            "format": "date",
+            "title": "Tanggal",
+            "type": "string"
+          },
+          "lead": {
+            "description": "Name of a lead record",
+            "title": "Lead",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Catatan",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Name of a user record",
+            "title": "Penanggung jawab",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Perihal",
+            "type": "string"
+          }
+        },
+        "title": "Aktivitas",
         "type": "object"
       },
       "customer": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
           "city": {
             "title": "Kota",
             "type": "string"
           },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "credit_limit": {
+            "description": "Rupiah",
             "title": "Batas kredit",
             "type": "number"
           },
@@ -137,7 +886,13 @@
             "title": "Nama pelanggan",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
@@ -146,6 +901,7 @@
             "type": "string"
           },
           "outstanding": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "Piutang",
             "type": "number"
@@ -157,17 +913,33 @@
           "phone": {
             "title": "Nomor WhatsApp",
             "type": "string"
+          },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Pelanggan",
         "type": "object"
       },
       "customerInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "city": {
             "title": "Kota",
             "type": "string"
           },
           "credit_limit": {
+            "description": "Rupiah",
             "title": "Batas kredit",
             "type": "number"
           },
@@ -191,12 +963,66 @@
         "required": [
           "customer_name"
         ],
+        "title": "Pelanggan",
+        "type": "object"
+      },
+      "customerUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "city": {
+            "title": "Kota",
+            "type": "string"
+          },
+          "credit_limit": {
+            "description": "Rupiah",
+            "title": "Batas kredit",
+            "type": "number"
+          },
+          "customer_name": {
+            "title": "Nama pelanggan",
+            "type": "string"
+          },
+          "npwp": {
+            "title": "NPWP",
+            "type": "string"
+          },
+          "payment_days": {
+            "title": "Tempo (hari)",
+            "type": "integer"
+          },
+          "phone": {
+            "title": "Nomor WhatsApp",
+            "type": "string"
+          }
+        },
+        "title": "Pelanggan",
         "type": "object"
       },
       "deal": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
           "contact_person": {
             "title": "Kontak",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
             "type": "string"
           },
           "customer": {
@@ -209,6 +1035,7 @@
             "type": "string"
           },
           "expected_close": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Perkiraan closing",
             "type": "string"
@@ -217,7 +1044,13 @@
             "title": "Alasan kalah",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
@@ -241,6 +1074,7 @@
           },
           "stage": {
             "enum": [
+              "",
               "prospect",
               "qualified",
               "proposal",
@@ -251,20 +1085,37 @@
             "title": "Tahap",
             "type": "string"
           },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
+          },
           "value": {
+            "description": "Rupiah",
             "title": "Nilai",
             "type": "number"
           },
           "weighted_value": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "Nilai tertimbang",
             "type": "number"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Peluang",
         "type": "object"
       },
       "dealInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "contact_person": {
             "title": "Kontak",
             "type": "string"
@@ -279,6 +1130,7 @@
             "type": "string"
           },
           "expected_close": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Perkiraan closing",
             "type": "string"
@@ -302,6 +1154,7 @@
           },
           "stage": {
             "enum": [
+              "",
               "prospect",
               "qualified",
               "proposal",
@@ -313,6 +1166,7 @@
             "type": "string"
           },
           "value": {
+            "description": "Rupiah",
             "title": "Nilai",
             "type": "number"
           }
@@ -321,21 +1175,116 @@
           "deal_name",
           "customer"
         ],
+        "title": "Peluang",
+        "type": "object"
+      },
+      "dealUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "contact_person": {
+            "title": "Kontak",
+            "type": "string"
+          },
+          "customer": {
+            "description": "Name of a customer record",
+            "title": "Pelanggan",
+            "type": "string"
+          },
+          "deal_name": {
+            "title": "Judul peluang",
+            "type": "string"
+          },
+          "expected_close": {
+            "description": "YYYY-MM-DD",
+            "format": "date",
+            "title": "Perkiraan closing",
+            "type": "string"
+          },
+          "lost_reason": {
+            "title": "Alasan kalah",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Catatan",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Name of a user record",
+            "title": "Penanggung jawab",
+            "type": "string"
+          },
+          "source": {
+            "title": "Sumber",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "",
+              "prospect",
+              "qualified",
+              "proposal",
+              "negotiation",
+              "won",
+              "lost"
+            ],
+            "title": "Tahap",
+            "type": "string"
+          },
+          "value": {
+            "description": "Rupiah",
+            "title": "Nilai",
+            "type": "number"
+          }
+        },
+        "title": "Peluang",
         "type": "object"
       },
       "item": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "item_name": {
             "title": "Nama barang",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
           "rate": {
+            "description": "Rupiah",
             "title": "Harga jual",
             "type": "number"
+          },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
           },
           "stock": {
             "title": "Stok",
@@ -346,15 +1295,26 @@
             "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Barang",
         "type": "object"
       },
       "itemInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "item_name": {
             "title": "Nama barang",
             "type": "string"
           },
           "rate": {
+            "description": "Rupiah",
             "title": "Harga jual",
             "type": "number"
           },
@@ -370,10 +1330,47 @@
         "required": [
           "item_name"
         ],
+        "title": "Barang",
+        "type": "object"
+      },
+      "itemUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "item_name": {
+            "title": "Nama barang",
+            "type": "string"
+          },
+          "rate": {
+            "description": "Rupiah",
+            "title": "Harga jual",
+            "type": "number"
+          },
+          "stock": {
+            "title": "Stok",
+            "type": "number"
+          },
+          "uom": {
+            "title": "Satuan",
+            "type": "string"
+          }
+        },
+        "title": "Barang",
         "type": "object"
       },
       "lead": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
           "city": {
             "title": "Kota",
             "type": "string"
@@ -394,6 +1391,15 @@
             "title": "Jadi peluang",
             "type": "string"
           },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -402,7 +1408,13 @@
             "title": "Nama",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
@@ -421,6 +1433,7 @@
           },
           "source": {
             "enum": [
+              "",
               "whatsapp",
               "instagram",
               "referral",
@@ -433,6 +1446,7 @@
           },
           "status": {
             "enum": [
+              "",
               "new",
               "contacted",
               "qualified",
@@ -442,10 +1456,20 @@
             "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Lead",
         "type": "object"
       },
       "leadInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "city": {
             "title": "Kota",
             "type": "string"
@@ -477,6 +1501,7 @@
           },
           "source": {
             "enum": [
+              "",
               "whatsapp",
               "instagram",
               "referral",
@@ -489,6 +1514,7 @@
           },
           "status": {
             "enum": [
+              "",
               "new",
               "contacted",
               "qualified",
@@ -501,43 +1527,196 @@
         "required": [
           "lead_name"
         ],
+        "title": "Lead",
+        "type": "object"
+      },
+      "leadUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "city": {
+            "title": "Kota",
+            "type": "string"
+          },
+          "company_name": {
+            "title": "Nama usaha",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "lead_name": {
+            "title": "Nama",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Catatan",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Name of a user record",
+            "title": "Penanggung jawab",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Nomor WhatsApp",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "",
+              "whatsapp",
+              "instagram",
+              "referral",
+              "walk_in",
+              "website",
+              "marketplace"
+            ],
+            "title": "Sumber",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "",
+              "new",
+              "contacted",
+              "qualified",
+              "lost"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "Lead",
         "type": "object"
       },
       "outlet": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
           "outlet_name": {
             "title": "Nama outlet",
             "type": "string"
+          },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Outlet",
         "type": "object"
       },
       "outletInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "outlet_name": {
             "title": "Nama outlet",
             "type": "string"
           }
         },
+        "title": "Outlet",
+        "type": "object"
+      },
+      "outletUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "outlet_name": {
+            "title": "Nama outlet",
+            "type": "string"
+          }
+        },
+        "title": "Outlet",
         "type": "object"
       },
       "sales_invoice": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
+          "amended_from": {
+            "description": "The cancelled record this one amends",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "customer": {
             "description": "Name of a customer record",
             "title": "Pelanggan",
             "type": "string"
           },
+          "docstatus": {
+            "description": "0 draft, 1 submitted, 2 cancelled",
+            "enum": [
+              0,
+              1,
+              2
+            ],
+            "readOnly": true,
+            "type": "integer"
+          },
           "due_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Jatuh tempo",
             "type": "string"
           },
           "grand_total": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "Total",
             "type": "number"
@@ -546,22 +1725,50 @@
             "items": {
               "properties": {
                 "amount": {
+                  "description": "Rupiah",
+                  "readOnly": true,
+                  "title": "Jumlah",
                   "type": "number"
                 },
                 "discount": {
+                  "title": "Diskon %",
                   "type": "number"
+                },
+                "idx": {
+                  "description": "The row's position, from 1",
+                  "readOnly": true,
+                  "type": "integer"
                 },
                 "item": {
                   "description": "Name of a item record",
+                  "title": "Barang",
+                  "type": "string"
+                },
+                "name": {
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "parent": {
+                  "description": "On a write's answer: the record the row belongs to",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "parent_field": {
+                  "description": "On a write's answer: the table field of the row",
+                  "readOnly": true,
                   "type": "string"
                 },
                 "qty": {
+                  "title": "Qty",
                   "type": "number"
                 },
                 "rate": {
+                  "description": "Rupiah",
+                  "title": "Harga",
                   "type": "number"
                 },
                 "uom": {
+                  "title": "Satuan",
                   "type": "string"
                 }
               },
@@ -570,7 +1777,13 @@
             "title": "Barang",
             "type": "array"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
@@ -584,21 +1797,30 @@
             "type": "string"
           },
           "paid_amount": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "Sudah dibayar",
             "type": "number"
           },
           "posting_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Tanggal faktur",
             "type": "string"
           },
           "ppn": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "PPN 12% × DPP 11/12",
             "type": "number"
           },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
+          },
           "subtotal": {
+            "description": "Rupiah",
             "readOnly": true,
             "title": "Subtotal",
             "type": "number"
@@ -608,45 +1830,64 @@
             "type": "number"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Faktur penjualan",
         "type": "object"
       },
       "sales_invoiceInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "customer": {
             "description": "Name of a customer record",
             "title": "Pelanggan",
             "type": "string"
           },
           "due_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Jatuh tempo",
             "type": "string"
           },
           "items": {
+            "description": "The rows replace the stored ones",
             "items": {
               "properties": {
-                "amount": {
-                  "type": "number"
-                },
                 "discount": {
+                  "title": "Diskon %",
                   "type": "number"
                 },
                 "item": {
                   "description": "Name of a item record",
+                  "title": "Barang",
                   "type": "string"
                 },
                 "qty": {
+                  "title": "Qty",
                   "type": "number"
                 },
                 "rate": {
+                  "description": "Rupiah",
+                  "title": "Harga",
                   "type": "number"
                 },
                 "uom": {
+                  "title": "Satuan",
                   "type": "string"
                 }
               },
+              "required": [
+                "item"
+              ],
               "type": "object"
             },
+            "minItems": 1,
             "title": "Barang",
             "type": "array"
           },
@@ -660,6 +1901,7 @@
             "type": "string"
           },
           "posting_date": {
+            "description": "YYYY-MM-DD",
             "format": "date",
             "title": "Tanggal faktur",
             "type": "string"
@@ -673,12 +1915,99 @@
           "customer",
           "outlet"
         ],
+        "title": "Faktur penjualan",
+        "type": "object"
+      },
+      "sales_invoiceUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "customer": {
+            "description": "Name of a customer record",
+            "title": "Pelanggan",
+            "type": "string"
+          },
+          "due_date": {
+            "description": "YYYY-MM-DD",
+            "format": "date",
+            "title": "Jatuh tempo",
+            "type": "string"
+          },
+          "items": {
+            "description": "The rows replace the stored ones",
+            "items": {
+              "properties": {
+                "discount": {
+                  "title": "Diskon %",
+                  "type": "number"
+                },
+                "item": {
+                  "description": "Name of a item record",
+                  "title": "Barang",
+                  "type": "string"
+                },
+                "qty": {
+                  "title": "Qty",
+                  "type": "number"
+                },
+                "rate": {
+                  "description": "Rupiah",
+                  "title": "Harga",
+                  "type": "number"
+                },
+                "uom": {
+                  "title": "Satuan",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "title": "Barang",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Catatan untuk pelanggan",
+            "type": "string"
+          },
+          "outlet": {
+            "description": "Name of a outlet record",
+            "title": "Outlet",
+            "type": "string"
+          },
+          "posting_date": {
+            "description": "YYYY-MM-DD",
+            "format": "date",
+            "title": "Tanggal faktur",
+            "type": "string"
+          },
+          "tax_rate": {
+            "title": "Tarif PPN",
+            "type": "number"
+          }
+        },
+        "title": "Faktur penjualan",
         "type": "object"
       },
       "user": {
         "properties": {
+          "_warnings": {
+            "description": "On the answer of a write: warnings the save passed",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
           "access": {
             "enum": [
+              "",
               "active",
               "pending",
               "removed",
@@ -693,6 +2022,15 @@
             "title": "ID akun",
             "type": "integer"
           },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "email": {
             "readOnly": true,
             "title": "Email",
@@ -706,15 +2044,42 @@
             "title": "Nama",
             "type": "string"
           },
+          "modified_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "name": {
+            "description": "The record's name, its key in paths and links",
             "readOnly": true,
             "type": "string"
           },
           "outlets": {
             "items": {
               "properties": {
+                "idx": {
+                  "description": "The row's position, from 1",
+                  "readOnly": true,
+                  "type": "integer"
+                },
+                "name": {
+                  "readOnly": true,
+                  "type": "string"
+                },
                 "outlet": {
                   "description": "Name of a outlet record",
+                  "readOnly": true,
+                  "title": "Outlet",
+                  "type": "string"
+                },
+                "parent": {
+                  "description": "On a write's answer: the record the row belongs to",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "parent_field": {
+                  "description": "On a write's answer: the table field of the row",
+                  "readOnly": true,
                   "type": "string"
                 }
               },
@@ -732,12 +2097,27 @@
             "readOnly": true,
             "title": "Peran",
             "type": "string"
+          },
+          "status": {
+            "description": "The status the model computes, when it has one",
+            "readOnly": true,
+            "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
+        "title": "Karyawan",
         "type": "object"
       },
       "userInput": {
         "properties": {
+          "_occurred_at": {
+            "description": "When the person pressed the button, for a write that waited in a queue: at most 5 minutes ahead and 30 days back",
+            "format": "date-time",
+            "type": "string",
+            "writeOnly": true
+          },
           "employee_no": {
             "title": "Nomor karyawan",
             "type": "string"
@@ -754,63 +2134,923 @@
         "required": [
           "full_name"
         ],
+        "title": "Karyawan",
+        "type": "object"
+      },
+      "userUpdate": {
+        "properties": {
+          "_if": {
+            "description": "field: value pairs the stored record must hold, else 409 precondition_failed (contract 0030 §2)",
+            "type": "object",
+            "writeOnly": true
+          },
+          "employee_no": {
+            "title": "Nomor karyawan",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Nama",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Nomor telepon",
+            "type": "string"
+          }
+        },
+        "title": "Karyawan",
         "type": "object"
       }
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "An rk_ API token or integration key.",
+        "description": "An rk_ API token or integration key (contract 0106), or an access token from this kernel's OpenID provider (/oauth/token).",
         "scheme": "bearer",
         "type": "http"
+      },
+      "sessionCookie": {
+        "description": "The web app's session after signing in (POST /auth/login); for browsers on this kernel's origin.",
+        "in": "cookie",
+        "name": "rk_session",
+        "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "Record API of this business, limited to what the caller's role and key scopes allow (contract 0106).",
+    "description": "The data API of this business: its records, their lifecycle verbs, workflow transitions and actions, totals, and its flows. The document is generated for the caller: it lists only the models, fields and operations the caller's role (and an integration key's scopes) allow, so two callers may get different documents. Field values follow the kernel's rules: an unset text, date, time or link field reads as \"\", an unset number as 0, an unset json, daterange or geo field as null; a password field reads as \"\" and is only written. Money is integer rupiah in currency fields; a money field holds a decimal text in its own currency.",
     "title": "Rangka API",
     "version": "1",
-    "x-rangka-contract": "0106"
+    "x-rangka-contract": "0133"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/aggregate/activity": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "activity.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "activity_type",
+                "subject",
+                "deal",
+                "lead",
+                "due_date",
+                "done",
+                "owner",
+                "notes"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of activity records",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/v1/aggregate/customer": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "customer.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "customer_name",
+                "city",
+                "phone",
+                "payment_days",
+                "credit_limit",
+                "outstanding",
+                "npwp"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of customer records",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/api/v1/aggregate/deal": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "deal.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "deal_name",
+                "customer",
+                "contact_person",
+                "stage",
+                "value",
+                "probability",
+                "weighted_value",
+                "expected_close",
+                "owner",
+                "source",
+                "lost_reason",
+                "notes"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of deal records",
+        "tags": [
+          "deal"
+        ]
+      }
+    },
+    "/api/v1/aggregate/item": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "item.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "item_name",
+                "uom",
+                "rate",
+                "stock"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of item records",
+        "tags": [
+          "item"
+        ]
+      }
+    },
+    "/api/v1/aggregate/lead": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "lead.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "lead_name",
+                "company_name",
+                "phone",
+                "email",
+                "city",
+                "source",
+                "status",
+                "owner",
+                "notes",
+                "converted_customer",
+                "converted_deal"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of lead records",
+        "tags": [
+          "lead"
+        ]
+      }
+    },
+    "/api/v1/aggregate/outlet": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "outlet.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "outlet_name"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of outlet records",
+        "tags": [
+          "outlet"
+        ]
+      }
+    },
+    "/api/v1/aggregate/sales_invoice": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "sales_invoice.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "docstatus",
+                "customer",
+                "outlet",
+                "posting_date",
+                "due_date",
+                "subtotal",
+                "tax_rate",
+                "ppn",
+                "grand_total",
+                "paid_amount",
+                "notes"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of sales_invoice records",
+        "tags": [
+          "sales_invoice"
+        ]
+      }
+    },
+    "/api/v1/aggregate/user": {
+      "get": {
+        "description": "Counts and sums over the records the list would match.",
+        "operationId": "user.aggregate",
+        "parameters": [
+          {
+            "description": "Comma-separated: count, sum:\u003cfield\u003e, avg:\u003cfield\u003e, min:\u003cfield\u003e, max:\u003cfield\u003e",
+            "example": "count",
+            "in": "query",
+            "name": "fn",
+            "schema": {
+              "default": "count",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A field to group by",
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "enum": [
+                "name",
+                "created_at",
+                "modified_at",
+                "created_by",
+                "full_name",
+                "employee_no",
+                "phone",
+                "email",
+                "role",
+                "access",
+                "account_id"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Filter"
+          },
+          {
+            "$ref": "#/components/parameters/Q"
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
+            "in": "query",
+            "name": "rollup",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggResult"
+                }
+              }
+            },
+            "description": "The totals"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Totals of user records",
+        "tags": [
+          "user"
+        ]
+      }
+    },
+    "/api/v1/flows/morning_follow_up/run": {
+      "post": {
+        "description": "Runs on the schedule 0 8 * * 1-5; started by hand, the body is its event.",
+        "operationId": "flows.morning_follow_up.run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The event the flow runs with (or {event: {...}})",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowResult"
+                }
+              }
+            },
+            "description": "What the run did"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Pengingat follow-up pagi",
+        "tags": [
+          "flows"
+        ]
+      }
+    },
+    "/api/v1/flows/whatsapp_to_lead/run": {
+      "post": {
+        "description": "Runs on whatsapp_business.message_received; started by hand, the body is its event.",
+        "operationId": "flows.whatsapp_to_lead.run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The event the flow runs with (or {event: {...}})",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowResult"
+                }
+              }
+            },
+            "description": "What the run did"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Chat WhatsApp baru jadi lead",
+        "tags": [
+          "flows"
+        ]
+      }
+    },
     "/api/v1/r/activity": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "activity.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "activity_type",
+                "-activity_type",
+                "subject",
+                "-subject",
+                "deal",
+                "-deal",
+                "lead",
+                "-lead",
+                "due_date",
+                "-due_date",
+                "done",
+                "-done",
+                "owner",
+                "-owner",
+                "notes",
+                "-notes"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -826,34 +3066,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List activity records",
@@ -862,7 +3099,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "activity.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -882,37 +3125,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a activity record",
@@ -923,40 +3162,31 @@
     },
     "/api/v1/r/activity/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "activity.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a activity record",
@@ -968,12 +3198,7 @@
         "operationId": "activity.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -988,34 +3213,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one activity record",
@@ -1024,22 +3231,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "activity.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/activityInput"
+                "$ref": "#/components/schemas/activityUpdate"
               }
             }
           },
@@ -1056,45 +3259,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a activity record",
@@ -1105,42 +3289,61 @@
     },
     "/api/v1/r/customer": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "customer.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "customer_name",
+                "-customer_name",
+                "city",
+                "-city",
+                "phone",
+                "-phone",
+                "payment_days",
+                "-payment_days",
+                "credit_limit",
+                "-credit_limit",
+                "outstanding",
+                "-outstanding",
+                "npwp",
+                "-npwp"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -1156,34 +3359,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List customer records",
@@ -1192,7 +3392,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "customer.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1212,37 +3418,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a customer record",
@@ -1253,40 +3455,31 @@
     },
     "/api/v1/r/customer/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "customer.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a customer record",
@@ -1298,12 +3491,7 @@
         "operationId": "customer.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -1318,34 +3506,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one customer record",
@@ -1354,22 +3524,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "customer.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/customerInput"
+                "$ref": "#/components/schemas/customerUpdate"
               }
             }
           },
@@ -1386,45 +3552,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a customer record",
@@ -1435,42 +3582,71 @@
     },
     "/api/v1/r/deal": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "deal.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "deal_name",
+                "-deal_name",
+                "customer",
+                "-customer",
+                "contact_person",
+                "-contact_person",
+                "stage",
+                "-stage",
+                "value",
+                "-value",
+                "probability",
+                "-probability",
+                "weighted_value",
+                "-weighted_value",
+                "expected_close",
+                "-expected_close",
+                "owner",
+                "-owner",
+                "source",
+                "-source",
+                "lost_reason",
+                "-lost_reason",
+                "notes",
+                "-notes"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -1486,34 +3662,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List deal records",
@@ -1522,7 +3695,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "deal.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1542,37 +3721,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a deal record",
@@ -1583,40 +3758,31 @@
     },
     "/api/v1/r/deal/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "deal.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a deal record",
@@ -1628,12 +3794,7 @@
         "operationId": "deal.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -1648,34 +3809,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one deal record",
@@ -1684,22 +3827,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "deal.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/dealInput"
+                "$ref": "#/components/schemas/dealUpdate"
               }
             }
           },
@@ -1716,45 +3855,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a deal record",
@@ -1765,42 +3885,55 @@
     },
     "/api/v1/r/item": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "item.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "item_name",
+                "-item_name",
+                "uom",
+                "-uom",
+                "rate",
+                "-rate",
+                "stock",
+                "-stock"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -1816,34 +3949,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List item records",
@@ -1852,7 +3982,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "item.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1872,37 +4008,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a item record",
@@ -1913,40 +4045,31 @@
     },
     "/api/v1/r/item/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "item.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a item record",
@@ -1958,12 +4081,7 @@
         "operationId": "item.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -1978,34 +4096,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one item record",
@@ -2014,22 +4114,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "item.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/itemInput"
+                "$ref": "#/components/schemas/itemUpdate"
               }
             }
           },
@@ -2046,45 +4142,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a item record",
@@ -2095,42 +4172,69 @@
     },
     "/api/v1/r/lead": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "lead.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "lead_name",
+                "-lead_name",
+                "company_name",
+                "-company_name",
+                "phone",
+                "-phone",
+                "email",
+                "-email",
+                "city",
+                "-city",
+                "source",
+                "-source",
+                "status",
+                "-status",
+                "owner",
+                "-owner",
+                "notes",
+                "-notes",
+                "converted_customer",
+                "-converted_customer",
+                "converted_deal",
+                "-converted_deal"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -2146,34 +4250,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List lead records",
@@ -2182,7 +4283,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "lead.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2202,37 +4309,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a lead record",
@@ -2243,40 +4346,31 @@
     },
     "/api/v1/r/lead/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "lead.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a lead record",
@@ -2288,12 +4382,7 @@
         "operationId": "lead.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -2308,34 +4397,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one lead record",
@@ -2344,22 +4415,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "lead.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/leadInput"
+                "$ref": "#/components/schemas/leadUpdate"
               }
             }
           },
@@ -2376,45 +4443,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a lead record",
@@ -2425,17 +4473,27 @@
     },
     "/api/v1/r/lead/{name}/actions/convert": {
       "post": {
+        "description": "Runs the action's hook on the record. A queued action answers 202 with its job; a policy may hold it for approval (202). Only when status != 'lost' \u0026\u0026 converted_deal == '' holds on the record.",
         "operationId": "lead.action.convert",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The action's arguments, if it takes any",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -2445,50 +4503,48 @@
                 }
               }
             },
-            "description": "The result"
+            "description": "The hook's result"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Queued"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Held"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Queued (job_id) or held for approval"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
-        "summary": "Run the convert action on a lead record",
+        "summary": "Jadikan pelanggan + peluang (lead action)",
         "tags": [
           "lead"
         ]
@@ -2496,42 +4552,49 @@
     },
     "/api/v1/r/outlet": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "outlet.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "outlet_name",
+                "-outlet_name"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -2547,34 +4610,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List outlet records",
@@ -2583,7 +4643,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "outlet.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2603,37 +4669,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a outlet record",
@@ -2644,40 +4706,31 @@
     },
     "/api/v1/r/outlet/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "outlet.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a outlet record",
@@ -2689,12 +4742,7 @@
         "operationId": "outlet.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -2709,34 +4757,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one outlet record",
@@ -2745,22 +4775,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "outlet.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/outletInput"
+                "$ref": "#/components/schemas/outletUpdate"
               }
             }
           },
@@ -2777,45 +4803,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a outlet record",
@@ -2826,42 +4833,69 @@
     },
     "/api/v1/r/sales_invoice": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "sales_invoice.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "docstatus",
+                "-docstatus",
+                "customer",
+                "-customer",
+                "outlet",
+                "-outlet",
+                "posting_date",
+                "-posting_date",
+                "due_date",
+                "-due_date",
+                "subtotal",
+                "-subtotal",
+                "tax_rate",
+                "-tax_rate",
+                "ppn",
+                "-ppn",
+                "grand_total",
+                "-grand_total",
+                "paid_amount",
+                "-paid_amount",
+                "notes",
+                "-notes"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -2877,34 +4911,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List sales_invoice records",
@@ -2913,7 +4944,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "sales_invoice.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2933,37 +4970,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a sales_invoice record",
@@ -2972,42 +5005,93 @@
         ]
       }
     },
+    "/api/v1/r/sales_invoice/submit": {
+      "post": {
+        "description": "Each draft is submitted on its own, as the single submit would; one refused draft does not stop the others.",
+        "operationId": "sales_invoice.submit_many",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "names": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "names"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitManyResult"
+                }
+              }
+            },
+            "description": "One result per name, in the order given"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Submit several sales_invoice drafts",
+        "tags": [
+          "sales_invoice"
+        ]
+      }
+    },
     "/api/v1/r/sales_invoice/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "sales_invoice.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a sales_invoice record",
@@ -3019,12 +5103,7 @@
         "operationId": "sales_invoice.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -3039,34 +5118,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one sales_invoice record",
@@ -3075,22 +5136,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "sales_invoice.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/sales_invoiceInput"
+                "$ref": "#/components/schemas/sales_invoiceUpdate"
               }
             }
           },
@@ -3107,45 +5164,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a sales_invoice record",
@@ -3154,17 +5192,64 @@
         ]
       }
     },
+    "/api/v1/r/sales_invoice/{name}/amend": {
+      "post": {
+        "description": "A new draft copied from the cancelled record (amended_from names it).",
+        "operationId": "sales_invoice.amend",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sales_invoice"
+                }
+              }
+            },
+            "description": "The new draft"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "summary": "Amend a cancelled sales_invoice",
+        "tags": [
+          "sales_invoice"
+        ]
+      }
+    },
     "/api/v1/r/sales_invoice/{name}/cancel": {
       "post": {
+        "description": "A policy may hold it for approval (202).",
         "operationId": "sales_invoice.cancel",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -3176,50 +5261,31 @@
                 }
               }
             },
-            "description": "The record"
+            "description": "The cancelled record"
+          },
+          "202": {
+            "$ref": "#/components/responses/Held"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
-        "summary": "cancel a sales_invoice record",
+        "summary": "Cancel a submitted sales_invoice",
         "tags": [
           "sales_invoice"
         ]
@@ -3227,17 +5293,32 @@
     },
     "/api/v1/r/sales_invoice/{name}/submit": {
       "post": {
+        "description": "The draft gets its number and is final. A policy may hold it for approval (202).",
         "operationId": "sales_invoice.submit",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "force": {
+                    "description": "Submit despite warnings (needs_force)",
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3247,50 +5328,34 @@
                 }
               }
             },
-            "description": "The record"
+            "description": "The submitted record"
+          },
+          "202": {
+            "$ref": "#/components/responses/Held"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
-        "summary": "submit a sales_invoice record",
+        "summary": "Submit a sales_invoice draft",
         "tags": [
           "sales_invoice"
         ]
@@ -3298,42 +5363,61 @@
     },
     "/api/v1/r/user": {
       "get": {
+        "description": "Records the caller may read, filtered, searched, sorted and paged. Table fields are empty lists unless children=true.",
         "operationId": "user.list",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Offset"
           },
           {
-            "in": "query",
-            "name": "q",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Q"
           },
           {
-            "in": "query",
-            "name": "filter",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Filter"
           },
           {
+            "description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort.",
             "in": "query",
             "name": "sort",
             "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "created_at",
+                "-created_at",
+                "modified_at",
+                "-modified_at",
+                "created_by",
+                "-created_by",
+                "full_name",
+                "-full_name",
+                "employee_no",
+                "-employee_no",
+                "phone",
+                "-phone",
+                "email",
+                "-email",
+                "role",
+                "-role",
+                "access",
+                "-access",
+                "account_id",
+                "-account_id"
+              ],
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/View"
+          },
+          {
+            "$ref": "#/components/parameters/Children"
+          },
+          {
+            "$ref": "#/components/parameters/AssignedTo"
           }
         ],
         "responses": {
@@ -3349,34 +5433,31 @@
                       "type": "array"
                     },
                     "total": {
+                      "description": "Matching records before paging",
                       "type": "integer"
                     }
                   },
+                  "required": [
+                    "data",
+                    "total"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "A page of records"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "List user records",
@@ -3385,7 +5466,13 @@
         ]
       },
       "post": {
+        "description": "The kernel names the record and answers it with its computed fields and any warnings (_warnings).",
         "operationId": "user.create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -3405,37 +5492,33 @@
                 }
               }
             },
-            "description": "The new record"
+            "description": "The new record",
+            "headers": {
+              "Location": {
+                "description": "The record's path",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Create a user record",
@@ -3446,40 +5529,31 @@
     },
     "/api/v1/r/user/{name}": {
       "delete": {
+        "description": "The record goes to the restore bin when its model keeps one; records linking it block the delete (409 linked) or follow it, as their link fields say.",
         "operationId": "user.delete",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Delete a user record",
@@ -3491,12 +5565,7 @@
         "operationId": "user.get",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "responses": {
@@ -3511,34 +5580,16 @@
             "description": "The record"
           },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Get one user record",
@@ -3547,22 +5598,18 @@
         ]
       },
       "patch": {
+        "description": "Only the fields sent change. _if makes the update conditional (409 precondition_failed when a field holds another value).",
         "operationId": "user.update",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Name"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/userInput"
+                "$ref": "#/components/schemas/userUpdate"
               }
             }
           },
@@ -3579,45 +5626,26 @@
             },
             "description": "The record"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not signed in"
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not allowed for this key or role"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not found"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation failed"
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "summary": "Update a user record",
@@ -3630,11 +5658,53 @@
   "security": [
     {
       "bearerAuth": []
+    },
+    {
+      "sessionCookie": []
     }
   ],
   "servers": [
     {
+      "description": "This kernel",
       "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Aktivitas",
+      "name": "activity"
+    },
+    {
+      "description": "Pelanggan",
+      "name": "customer"
+    },
+    {
+      "description": "Peluang",
+      "name": "deal"
+    },
+    {
+      "description": "Flows this caller may start by hand",
+      "name": "flows"
+    },
+    {
+      "description": "Barang",
+      "name": "item"
+    },
+    {
+      "description": "Lead",
+      "name": "lead"
+    },
+    {
+      "description": "Outlet",
+      "name": "outlet"
+    },
+    {
+      "description": "Faktur penjualan",
+      "name": "sales_invoice"
+    },
+    {
+      "description": "Karyawan",
+      "name": "user"
     }
   ]
 }

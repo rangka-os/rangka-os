@@ -82,6 +82,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0126](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0126-overlay-field-overrides.md) | Overlays override properties of the app's fields | implemented |
 | [0127](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0127-passkeys.md) | Passkeys | implemented |
 | [0128](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0128-personal-data-requests.md) | Personal data requests (UU PDP): access, correction and erasure | implemented |
+| [0129](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0129-public-web-forms.md) | Public web forms: forms a business makes, attachments, consent and notices | implemented |
 | [0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md) | Error log, job monitor, Prometheus metrics and OTLP export | as built |
 | [0132](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0132-import-updates-child-rows-and-link-values.md) | Imports that update records (`mode: update`, `upsert`), child rows and link values, with a diff preview | implemented |
 | [0133](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0133-openapi-from-models.md) | OpenAPI document generated from the models, and its docs page | implemented |

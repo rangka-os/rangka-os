@@ -88,6 +88,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0132](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0132-import-updates-child-rows-and-link-values.md) | Imports that update records (`mode: update`, `upsert`), child rows and link values, with a diff preview | implemented |
 | [0133](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0133-openapi-from-models.md) | OpenAPI document generated from the models, and its docs page | implemented |
 | [0134](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0134-module-data-patches.md) | Data patches in modules: ordered, run-once data changes inside the migration | implemented |
+| [0136](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0136-valkey-drivers-and-sms.md) | Valkey cache and realtime drivers, and SMS through a connector | implemented |
 | [0137](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0137-app-tests.md) | App tests: `tests/<name>.rk` and `rangka test` on a throwaway database, with JUnit output | implemented |
 
 The base contract (v0) follows.

@@ -174,6 +174,20 @@ with their last heartbeat (version, queue, printers, scanners and scales, update
 - rangka-edge's config gains two keys; an older Edge ignores them.
 - Owners see each outlet's devices for the first time in the app, with their scanners, scales and update state.
 
+## Beside waves 1-10 (integration)
+
+- **Scripts (0108).** A device read starts the device connector's flows, never a script: there is no `on:` for a
+  device trigger, and the flow's writes run no event script (a flow's writes never do). A person's write of the same
+  model runs it as usual. Test: `TestDeviceReadStartsFlowsNotScripts`.
+- **IP allowlist (0114).** `GET`, `PUT` and `DELETE /api/v1/devices/updates` are member routes behind the
+  organisation's allowlist. rangka-edge reads `/edge/config`, sends `device.read` and its heartbeat on its device
+  token, which is no member's session, so the outlet's own network needs no entry in the office's list. Test:
+  `TestDeviceUpdatesBehindIPAllowlistEdgeNot`.
+- **Languages (0125).** The Perangkat outlet page and the counter's scanner and scale words go through `T()` with
+  their English entries; the kernel's refusals of an edge event stay Indonesian like every machine-facing reason.
+- **Device connectors in rangka-connectors.** `barcode_scanner` and `weighing_scale` of the rangka-connectors branch
+  that adds them validate with this kernel (`make validate` and `make compare-python` with `CONN` pointed at it).
+
 ## Tests
 
 - Validators: `kernel/testdata/broken-connectors/device_bad` (every code) and `device_ok` (nothing), in

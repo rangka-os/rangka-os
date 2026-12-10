@@ -27,6 +27,12 @@ steps:
 // by config.connectors, rfid_reader loaded but not installed.
 func newDeviceEnv(t *testing.T) *edgeEnv {
 	t.Helper()
+	return newDeviceEnvSite(t, nil)
+}
+
+// newDeviceEnvSite is newDeviceEnv with mutate(site) run on the site before the kernel loads it.
+func newDeviceEnvSite(t *testing.T, mutate func(site string)) *edgeEnv {
+	t.Helper()
 	owner := newEnvFrom(t, func(dir string) (string, string) {
 		if out, err := exec.Command("cp", "-r", "../../testdata/device-apps/.", dir).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
@@ -42,6 +48,9 @@ func newDeviceEnv(t *testing.T) *edgeEnv {
 		cfg := filepath.Join(site, "config.rk")
 		b, _ := os.ReadFile(cfg)
 		os.WriteFile(cfg, append(b, []byte("connectors: [weighing_scale]\n")...), 0o644)
+		if mutate != nil {
+			mutate(site)
+		}
 		return filepath.Join(dir, "apps"), site
 	})
 	owner.login()

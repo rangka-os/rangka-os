@@ -150,6 +150,9 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `gantt.js` | The Gantt view (contract 0118): bars over `views.gantt` in lanes, progress, dependency arrows and late marks, drag to move or stretch a bar (a PATCH); read only under 768px |
 | `views.js` | Saved views in lists (contract 0102): the Tampilan picker, Simpan tampilan, rename, share, role defaults, delete |
 | `form.js` | Form, field editors, link search, child grid, live preview, lifecycle bar, actions, server errors; a single model's record through `GET`/`PUT /r/<model>` |
+| `formscripts-core.js` | Form scripts (contract 0108): the browser host of the kernel's `rkqjs.wasm` (`/app/rkqjs.wasm`): the same calls and limits as the server, `form.*` narrowing, records with sorted keys; loaded by the page and by the Worker |
+| `formscripts.js` | Form scripts on the page: one Worker per page, the watchdog (budget + 50 ms), one budget per event, loading what a script reads through the person's session and running it again |
+| `formscripts-worker.js` | The form scripts' Worker: no fetch, storage or channels (and a CSP with no connection), compiles the engine once, checks its thread's stack, runs each script in a fresh instance |
 | `fields.js` | Field editors and read-only renderers |
 | `fieldtypes.js` | Contract 0111 types: the richtext editor and its browser sanitiser (the kernel's allow list), Markdown Tulis / Pratinjau, barcodes drawn as SVG (Code 128 B encoded here, QR by the vendored ZXing) |
 | `dashboard.js` | Dashboard view from `GET /dashboards/{name}` |

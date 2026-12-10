@@ -2199,7 +2199,8 @@
   }
 
   /* ================================================================ Skrip (contract 0108) */
-  var SCRIPT_ON = { before_save: "Sebelum simpan", validate: "Validasi", after_save: "Sesudah simpan", after_submit: "Sesudah diajukan", after_cancel: "Sesudah dibatalkan", api: "Endpoint API", schedule: "Terjadwal" };
+  var SCRIPT_ON = { before_save: "Sebelum simpan", validate: "Validasi", after_save: "Sesudah simpan", after_submit: "Sesudah diajukan", after_cancel: "Sesudah dibatalkan", api: "Endpoint API", schedule: "Terjadwal",
+    form_load: "Formulir dibuka", form_change: "Isian diubah", form_button: "Tombol formulir" }; // form events: the web app's form only (#365)
   var SCRIPT_OUTCOME = { ok: ["ok", "Berhasil"], failed: ["bad", "Gagal"], limit: ["warn", "Kena batas"], skipped: ["default", "Dilewati"] };
   var SCRIPT_TRIGGER = { event: "Data disimpan", async: "Antrean", api: "Panggilan API", schedule: "Jadwal" };
   function scriptOutcomeLoz(v) { var x = SCRIPT_OUTCOME[v] || ["default", v || "—"]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
@@ -2208,7 +2209,8 @@
     var k = SCRIPT_ON[sc.on] || sc.on;
     if (sc.model) k += " · " + sc.model;
     if (sc.async) k += " · antrean";
-    if ((sc.runs || []).indexOf("form") >= 0) k += " · juga di formulir";
+    if (/^form_/.test(sc.on || "")) k += " · hanya di formulir";
+    else if ((sc.runs || []).indexOf("form") >= 0) k += " · juga di formulir";
     return k;
   }
   function ScriptsScreen(ctx) {
@@ -2248,7 +2250,7 @@
     var lim = d && d.limits || {};
     var content = sc.error ? h(R.DrawerSection, null, h(ErrorBox, { error: sc.error, onRetry: sc.reload })) : !d ? h(R.DrawerSection, null, h(Loading)) : h(React.Fragment, null,
       h(R.DrawerSection, { title: "Ringkasan" },
-        h(R.Descriptions, { column: 2, items: [["Kapan", scriptKind(d)], ["Berjalan sebagai", d.run_as ? h("span", null, "peran ", mono(d.run_as)) : "orang yang menyimpan"],
+        h(R.Descriptions, { column: 2, items: [["Kapan", scriptKind(d)], ["Berjalan sebagai", d.run_as ? h("span", null, "peran ", mono(d.run_as)) : /^form_/.test(d.on || "") ? "di browser orang yang membuka formulir" : "orang yang menyimpan"],
           d.path ? ["Endpoint", mono("POST " + d.path)] : ["Model", d.model ? mono(d.model) : "—"], d.callers ? ["Boleh memanggil", (d.callers || []).join(", ") || "—"] : ["Jadwal", d.schedule ? mono(d.schedule) : "—"],
           ["Batas", num(lim.CPUMs) + " ms CPU · " + num(lim.MemoryMB) + " MB · " + num(lim.Calls) + " panggilan · " + num(lim.Rows) + " baris"], ["Versi", mono((d.version || "").slice(0, 12))],
           ["Berkas", mono(d.file)], ["Status", d.disabled ? h("span", null, scriptStateLoz(d), " oleh " + (d.disabled.disabled_by || "—") + ", " + rel(d.disabled.disabled_at)) : scriptStateLoz(d)]] }),

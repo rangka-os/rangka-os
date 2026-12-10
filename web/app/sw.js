@@ -33,7 +33,9 @@
   // "./" is the page itself (the kernel's file server redirects index.html to ./, and a redirected answer cannot
   // serve a navigation). Then every local file index.html loads (test/sw.test.js fails when the lists differ), the
   // manifest and the icons, plus the vendored files loaded on first need (zxing by scan.js, Leaflet by map.js) so a
-  // scanner or a map opened once still works offline. Map tiles are never precached (contract 0072 §4).
+  // scanner or a map opened once still works offline. Map tiles are never precached (contract 0072 §4). The form
+  // scripts' Worker and the engine it runs (rkqjs.wasm, served by the kernel from its own build, contract 0108) are
+  // precached too, so a form's scripts run without a connection.
   var PRECACHE = [
     "./",
     "manifest.webmanifest",
@@ -66,6 +68,8 @@
     "fields.js",
     "fieldtypes.js",
     "workflow.js",
+    "formscripts-core.js",
+    "formscripts.js",
     "form.js",
     "approvals.js",
     "events.js",
@@ -112,6 +116,8 @@
     "vendor/leaflet.min.js",
     "vendor/leaflet.markercluster.min.js",
     "vendor/leaflet.css",
+    "formscripts-worker.js",
+    "rkqjs.wasm",
     "pwa.js",
     "shell.js"
   ];

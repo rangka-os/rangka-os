@@ -35,8 +35,18 @@
  * with an info Alert. 401 is the shell's sign-in dialog, the draft stays. A new record moves to #/r/<model>/<name>;
  * the record the server answered is handed to the next view, so it shows exactly that answer.
  *
+ * Form scripts (contract 0108, #365; formscripts.js): meta.models[m].scripts lists what the form runs. form_load runs once
+ * the record is on screen, form_change after the person changes a field (one of its fields:, else any), and a
+ * form_button script is a button in the header: it runs, then calls its api script (POST /api/v1/m/<call>, with the
+ * handler's answer as the body) or the model's action, and runs again with ctx.reply or ctx.error. Their form.* calls
+ * only narrow: hide, read only, required, fewer options, values the person could type, and a message per script above
+ * the form. Values a script sets do not run form_change again. A runs: [form, server] validate or before_save runs
+ * 250 ms after the last edit and its {error, field} shows under the field (once something changed or a save was
+ * tried), elsewhere in the script notes; like every hint it never blocks a save, and the server's refusal on save
+ * says the same. A run that fails, hits a limit or needs data the device cannot load shows nothing (a button says why).
+ *
  * Pure helpers (unit-tested in test/form.test.js): writableBody, ruleField, mapServerErrors, lifecycleSteps, docPanelSections,
- * formTabs, withHistoryTab, linkHref, linkCount, blockerLines.
+ * formTabs, withHistoryTab, linkHref, linkCount, blockerLines, scriptHints.
  */
 (function (global) {
   "use strict";
@@ -268,6 +278,22 @@
     var b = String(by || "");
     return /^(flow:|connector:|system)/.test(b) ? T("Otomatis") : b;
   }
+  /** The form's script outcomes ({script: {fields, rest}}) as the form shows them: under a field it shows now
+   *  (shown[name]) when no other hint is there, else in the script notes. → {hints: {name: message}, rest: [message]} */
+  function scriptHints(outcomes, shown, taken) {
+    var out = { hints: {}, rest: [] };
+    Object.keys(outcomes || {}).sort().forEach(function (k) {
+      var o = outcomes[k];
+      if (!o) return;
+      Object.keys(o.fields || {}).forEach(function (f) {
+        if (shown[f] && !(taken && taken[f]) && !out.hints[f]) out.hints[f] = o.fields[f];
+        else out.rest.push(o.fields[f]);
+      });
+      (o.rest || []).forEach(function (x) { out.rest.push(x); });
+    });
+    return out;
+  }
+  RA.scriptHints = scriptHints;
   RA.writerText = writerText;
   RA.sectionFold = sectionFold;
   RA.docSummary = docSummary;
@@ -349,6 +375,7 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useRef = React.useRef, useContext = React.useContext;
   var NO_ERRORS = { fields: {}, rest: [] };
+  var EMPTY_FX = global.RangkaFormScripts ? global.RangkaFormScripts.emptyState() : { hidden: {}, readonly: {}, required: {}, options: {}, messages: {} };
   var WIDE_RO = { text: 1, richtext: 1, markdown: 1, barcode: 1 }; // read-only values across both columns
   var SPAN = { table: 1, text: 1, heading: 1, richtext: 1, markdown: 1 }; // fields that take the whole row of the grid
 
@@ -436,7 +463,7 @@
     var aps = useState(null), approval = aps[0], setApproval = aps[1];
     var pps = useState(null), pend = pps[0], setPend = pps[1]; // pending requests the banner found (null: not asked yet)
     var ars = useState(0), apRev = ars[0], setApRev = ars[1]; // bumped by every server answer: the banner asks again
-    var recRef = useRef(null), busyRef = useRef(null), dirtyRef = useRef(false);
+    var recRef = useRef(null), busyRef = useRef(null), dirtyRef = useRef(false), recStored = useRef(null);
     var genRef = useRef(0); // bumped by every server answer: late browser-side work started before it must not touch the record
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation" | "message" | "print"
@@ -452,9 +479,100 @@
     var tys = useState(false), tried = tys[0], setTried = tys[1]; // a save was tried: required_if says "wajib diisi" everywhere
     var single = !!p.single; // a single (settings) model (contract 0112 §5): GET and PUT /r/<model>
     var uss = useState(false), unsaved = uss[0], setUnsaved = uss[1]; // its record is not saved yet: the form shows the defaults
+    // form scripts (contract 0108, #365): the narrowing their form.* calls left, and what their validate runs said
+    var FSA = RA.formScripts, FSC = global.RangkaFormScripts;
+    var scripts = FSA && FSC && FSA.available() && Array.isArray(mm.scripts) ? mm.scripts : [];
+    var fxs = useState(null), fx = fxs[0] || EMPTY_FX, setFxState = fxs[1];
+    var sos2 = useState({}), scriptOut = sos2[0], setScriptOut = sos2[1];
+    var fxRef = useRef(EMPTY_FX), shapeRef = useRef(null), checkTimer = useRef(null), editSeq = useRef(0), loadRan = useRef(false);
 
     function put(n) { recRef.current = n; setRecState(n); }
     function markDirty(v) { dirtyRef.current = v; setDirty(v); }
+
+    /* ---------------------------------------------------------------- form scripts (contract 0108, #365) */
+    function setFx(n) { fxRef.current = n; setFxState(n); }
+    function scriptsOn(on) { return scripts.filter(function (s) { return s.on === on; }); }
+    /** Reads a run needs, through the person's session: a record from the cache (null when it does not exist or the
+     *  person may not read it, as on the server), a list from GET /r/<model>?filter=…; undefined when neither the
+     *  kernel nor the device's copy can answer. */
+    var scriptLoad = {
+      get: function (model, name) {
+        return ctx.cache.fetch(model, name).then(function (r) { return r ? clean(r) : null; },
+          function (e) { return e && (e.status === 404 || e.status === 403) ? null : undefined; });
+      },
+      find: function (model, filter, o) {
+        return ctx.api.list(model, { filter: filter || undefined, limit: o.limit, sort: o.order || undefined }).then(function (b) {
+          var rows = (b && b.data) || [];
+          return rows.slice(0, o.limit).map(function (r) {
+            var x = clean(r);
+            if (!o.fields.length) return x;
+            var pr = { name: x.name };
+            o.fields.forEach(function (f) { if (f in x) pr[f] = x[f]; });
+            return pr;
+          });
+        }, function (e) { return e && e.status === 403 ? [] : undefined; });
+      }
+    };
+    function runFormScript(s, doc, extra) {
+      var c = Object.assign({ script: s.name, on: s.on, model: m }, extra || {});
+      return FSA.runEvent(FSA.runner(), s, { doc: FSA.scriptDoc(mm, doc), ctx: c, env: ctx.meta.scripts_env || {}, shape: shapeRef.current, load: scriptLoad })
+        .then(function (res) {
+          // rk.log and console.log go to the developer console only (contract 0108 §3)
+          (res.logs || []).forEach(function (l) { if (global.console) global.console.log("[skrip " + s.name + "]", l); });
+          if (!res.ok && global.console) global.console.warn("[skrip " + s.name + "]", res.undecided ? "butuh data yang belum termuat" : res.error ? res.error.kind + ": " + res.error.message : "");
+          return res;
+        });
+    }
+    /** A value a script set: as if typed (defaults and computed fields follow), without running form_change again. */
+    function scriptSet(name, v) {
+      var cur = recRef.current;
+      if (!cur || !shapeRef.current || !(shapeRef.current.fields[name] || {}).editable) return;
+      var n = clone(cur), dep = RA.defaultsTouching(mm, name);
+      n[name] = v;
+      if (dep.length) eng.applyDefaults(m, n, dep);
+      eng.compute(m, n);
+      put(n);
+      markDirty(true);
+    }
+    /** A run's effects on the form, unless a server answer replaced the record since it started (gen). */
+    function applyRun(s, res, gen) {
+      if (!res.ok) return;
+      var a = FSC.applyEffects(fxRef.current, res.effects, s.name);
+      setFx(a.state);
+      if (gen !== undefined && gen !== genRef.current) return;
+      a.sets.forEach(function (x) { scriptSet(x.field, x.value); });
+      if (a.sets.length) scheduleChecks(); // the checks see what the script set
+    }
+    function runChain(list, doc, extra) {
+      var gen = genRef.current;
+      return list.reduce(function (p, s) {
+        return p.then(function () { return runFormScript(s, recRef.current || doc, extra).then(function (res) { applyRun(s, res, gen); }); });
+      }, Promise.resolve());
+    }
+    /** The runs: [form, server] checks, 250 ms after the last edit: their errors as hints, the server decides on save. */
+    function scheduleChecks() {
+      var list = scripts.filter(function (s) { return s.on === "validate" || s.on === "before_save"; });
+      if (!list.length) return;
+      if (checkTimer.current) clearTimeout(checkTimer.current);
+      checkTimer.current = setTimeout(function () {
+        var seq = ++editSeq.current, doc = recRef.current, before = recStored.current ? FSA.scriptDoc(mm, recStored.current) : null;
+        list.reduce(function (p, s) {
+          return p.then(function () {
+            return runFormScript(s, doc, { before: before }).then(function (res) {
+              if (seq !== editSeq.current) return;
+              var o = FSC.validateOutcome(res, s.on);
+              setScriptOut(function (prev) { var n = Object.assign({}, prev); if (o) n[s.name] = o; else delete n[s.name]; return n; });
+            });
+          });
+        }, Promise.resolve());
+      }, 250);
+    }
+    function afterEdit(name, v) {
+      if (!scripts.length) return;
+      var list = scriptsOn("form_change").filter(function (s) { return !s.fields || !s.fields.length || s.fields.indexOf(name) >= 0; });
+      runChain(list, recRef.current, { field: name, value: v === undefined ? null : v }).then(scheduleChecks);
+    }
+    useEffect(function () { return function () { if (checkTimer.current) clearTimeout(checkTimer.current); }; }, []);
 
     /** Take a server answer as the record. */
     function accept(saved) {
@@ -463,6 +581,9 @@
       if (r.name != null) ctx.cache.put(m, r);
       put(r);
       setStored(r.name != null ? r : null);
+      recStored.current = r.name != null ? r : null;
+      editSeq.current++;
+      setScriptOut({}); // the server took the record: its checks passed
       setApRev(function (x) { return x + 1; });
       markDirty(false);
       setTouched({});
@@ -509,6 +630,14 @@
       return function () { dead = true; };
     }, [m, recName, recState, apRev]);
 
+    // form_load (contract 0108, #365): once per form, when the record is first on screen
+    var recReady = !!rec;
+    useEffect(function () {
+      if (!recReady || loadRan.current || !scripts.length) return;
+      loadRan.current = true;
+      runChain(scriptsOn("form_load"), recRef.current, {}).then(function () { if (dirtyRef.current) scheduleChecks(); });
+    }, [recReady]);
+
     // A load refused with 401 runs again once the user has signed in (the shell refreshes ctx.me).
     useEffect(function () { if (loadErr && loadErr.status === 401) setRetry(function (x) { return x + 1; }); }, [ctx.me]);
 
@@ -524,6 +653,7 @@
       markDirty(true);
       setTouched(function (t) { var x = Object.assign({}, t); x[name] = true; return x; });
       if (srvErr.fields[name]) setSrvErr(function (s) { var f = Object.assign({}, s.fields); delete f[name]; return { fields: f, rest: s.rest }; });
+      afterEdit(name, v);
       // Defaults like posting_date + duration(customer.payment_days) read the linked record: fetch it fresh (a search hit
       // may be stale) and derive again — only on the same draft the user is editing. Once a server answer has replaced
       // the record (genRef moved), the answer stands: no client-computed due date or total over a saved record.
@@ -799,6 +929,40 @@
       });
     }
 
+    /** A form_button script's button (contract 0108, #365): run it; with call or action, call that with its answer
+     *  (the person's session, never the Worker's) and run it again with ctx.reply, or ctx.error when refused. */
+    function pressButton(s) {
+      var b = s.button || {};
+      function failed(res) {
+        var why = res.undecided ? T("Skrip butuh data yang belum ada di perangkat ini. Coba lagi saat online.")
+          : res.error && res.error.kind === "limit" ? T("Skrip berhenti karena melewati batas ({kind}).", { kind: res.error.message })
+            : res.error ? res.error.message : "";
+        ctx.toast("warn", T("{name} tidak bisa dijalankan", { name: L(b.label) || s.name }), why);
+      }
+      run("script:" + s.name, function () {
+        var gen = genRef.current;
+        return runFormScript(s, recRef.current, { phase: "press" }).then(function (res) {
+          if (!res.ok) { failed(res); return null; }
+          applyRun(s, res, gen);
+          if (!b.call && !b.action) return null;
+          var body = res.result == null ? {} : JSON.parse(res.result);
+          if (body === false) return null; // the handler said no
+          var cur = recRef.current;
+          var send = b.call ? ctx.api.callScript(b.call, body) : ctx.api.action(m, cur.name, b.action);
+          return send.then(function (reply) { return { reply: reply === undefined ? null : reply }; }, function (e) {
+            if (e && e.status === 401) throw e;
+            return { error: { status: e ? e.status : 0, code: e ? e.code : "network", message: e ? e.message : "" } };
+          }).then(function (r) {
+            if (b.action && r.reply && r.reply.record && r.reply.record.name === cur.name) accept(r.reply.record);
+            var gen2 = genRef.current;
+            return runFormScript(s, recRef.current, Object.assign({ phase: "reply" }, r)).then(function (res2) {
+              if (res2.ok) applyRun(s, res2, gen2); else failed(res2);
+            });
+          });
+        });
+      });
+    }
+
     /* ---------------------------------------------------------------- states before the record */
     function back() { ctx.navigate("#/r/" + m); }
     if (loadErr) {
@@ -846,6 +1010,7 @@
     var lockText = own && !bannerOn ? T("Menunggu persetujuan, isi tidak bisa diubah.") : docstatus === 2 ? T("Dibatalkan. Buat amandemen untuk mengoreksi.") : T("Sudah diajukan, baris tidak bisa diubah.");
 
     function visible(f) {
+      if (fx.hidden[f.name]) return false; // form.hide (contract 0108): a script may only hide
       if (!f.depends_on) return true;
       try { return !!eng.evaluate(f.depends_on, eng.scopeFor(m, rec)); } catch (e) { return true; }
     }
@@ -854,7 +1019,7 @@
     function holds(expr, r) {
       try { return !!eng.evaluate(expr, eng.scopeFor(m, r)); } catch (e) { return false; }
     }
-    function requiredNow(f) { return !!f.required || (!!f.required_if && holds(f.required_if, rec)); }
+    function requiredNow(f) { return !!f.required || !!fx.required[f.name] || (!!f.required_if && holds(f.required_if, rec)); }
     // read_only_if reads the record as the kernel last answered it, so it locks exactly what the kernel would refuse
     function lockedNow(f) { return !isNew && !!stored && !!f.read_only_if && f.type !== "table" && holds(f.read_only_if, stored); }
 
@@ -865,7 +1030,7 @@
       mm.fields.forEach(function (f) {
         if (f.type === "table" || f.type === "heading" || f.compute || f.read_only || lockedNow(f)) return;
         var v = rec[f.name];
-        if (f.required_if && !f.required && (touched[f.name] || tried) && RA.valueMissing(v) && requiredNow(f)) { hints[f.name] = RA.checkMessage(f, "required"); return; }
+        if ((f.required_if || fx.required[f.name]) && !f.required && (touched[f.name] || tried) && RA.valueMissing(v) && requiredNow(f)) { hints[f.name] = RA.checkMessage(f, "required"); return; }
         if (!touched[f.name] || !RA.fieldIssues) return;
         var iss = RA.fieldIssues(f, v);
         if (iss.length) hints[f.name] = iss[0].message;
@@ -912,13 +1077,30 @@
     });
     var summary = srvErr.rest.slice();
     Object.keys(srvErr.fields).forEach(function (n) { if (!shown[n]) summary.push(srvErr.fields[n]); });
+    // form scripts (contract 0108, #365): what form.* may touch, and their checks' errors once something changed
+    var scriptNotes = [];
+    if (scripts.length) {
+      shapeRef.current = FSA.formShape(mm, { readOnly: ro, locked: function (n) {
+        var f = eng.field(m, n);
+        return (!!lockSet && lockSet.has(n)) || (!!f && lockedNow(f)) || !!fx.readonly[n];
+      } });
+      if ((dirty || tried) && !ro) {
+        var sh = scriptHints(scriptOut, shown, hints);
+        Object.keys(sh.hints).forEach(function (k) { hints[k] = sh.hints[k]; });
+        scriptNotes = sh.rest;
+      }
+    }
 
     function fieldEl(n) {
       var f = eng.field(m, n);
       if (!f || !visible(f)) return null;
       var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
-      var condLocked = !ro && !wfLocked && lockedNow(f);
-      var fd = !f.required && f.required_if && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
+      var condLocked = !ro && !wfLocked && (lockedNow(f) || !!fx.readonly[n]); // form.readonly narrows like read_only_if
+      var fd = !f.required && (f.required_if || fx.required[n]) && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
+      if (fx.options[n] && f.type === "select") { // form.options: only fewer of the field's own options
+        var keep = fx.options[n];
+        fd = Object.assign({}, fd, { options: (f.options || []).filter(function (o) { return keep.indexOf(o && typeof o === "object" ? o.value : o) >= 0; }) });
+      }
       return h(RA.FieldEditor, { key: n, ctx: ctx, model: m, field: fd, rec: rec, saved: !isNew, readOnly: ro || wfLocked || condLocked, lockText: wfLocked ? RA.lockText(mm, rec) : lockText,
         lockNote: condLocked ? T("Tidak bisa diubah saat ini") : wfLocked && !isNew && n !== wf.field ? RA.lockText(mm, rec) : undefined,
         error: srvErr.fields[n], hint: hints[n], onChange: change });
@@ -1065,6 +1247,16 @@
     if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
       more.push({ label: T("Hapus"), icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });
     }
+    // form_button scripts (contract 0108, #365): one button each, left of the form's own; a call or an action needs a
+    // connection, an action a saved record without unsaved edits
+    var scriptBtns = scripts.filter(function (s) {
+      return s.on === "form_button" && s.button && !(ctx.readOnly && (s.button.call || s.button.action)) && !(s.button.action && isNew);
+    }).map(function (s) {
+      var held = !!s.button.action && dirty;
+      return btn("script:" + s.name, L(s.button.label) || s.name, { icon: s.button.icon || undefined, disabled: !!busy || held,
+        title: held ? T("Simpan dulu perubahanmu") : undefined, onClick: function () { pressButton(s); } });
+    });
+    acts = scriptBtns.concat(acts);
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
     var lockNote = locked && !(own && !bannerOn) ? h("div", { className: "rk-doc-lock" }, h(R.Icon, { name: "lock" }),
@@ -1204,6 +1396,11 @@
         summary.length ? h(R.Alert, { tone: "bad", title: summary.length === 1 ? summary[0] : summary.length + " hal perlu diperbaiki" },
           summary.length > 1 ? h("ul", { className: "ap-errlist" }, summary.map(function (s, i) { return h("li", { key: i }, s); })) : null) : null,
         heldNote,
+        // form scripts' messages (form.message) and the notes of their checks that have no field on screen
+        Object.keys(fx.messages).length || scriptNotes.length ? h("div", { className: "ap-scriptmsgs", role: "status", "aria-live": "polite" },
+          Object.keys(fx.messages).sort().map(function (k) { return h(R.Alert, { key: k, tone: fx.messages[k].tone, title: fx.messages[k].text }); }),
+          scriptNotes.length ? h(R.Alert, { key: "__checks", tone: "bad", title: scriptNotes.length === 1 ? scriptNotes[0] : T("{n} hal perlu diperbaiki", { n: scriptNotes.length }) },
+            scriptNotes.length > 1 ? h("ul", { className: "ap-errlist" }, scriptNotes.map(function (x, i) { return h("li", { key: i }, x); })) : null) : null) : null,
         // contract 0123 §4.2: reads of this model are recorded in the owner's audit log
         mm.sensitive === true && !isNew ? h("p", { className: "ap-muted ap-sensitive-note" }, h(R.Icon, { name: "shield" }), " " + RA.SENSITIVE_NOTE) : null,
         h("div", { className: "rk-docpage" },

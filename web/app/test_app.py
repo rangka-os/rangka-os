@@ -5933,7 +5933,7 @@ def test_content_full_width(page, ctx):
         assert all(g is not None and g <= 1 for g in gap), f"{route}: header/content stop {gap}px before the right edge"
 
 
-SW_SCENARIOS = {"test_pwa_installable_and_offline", "test_pwa_reads_last_seen_offline"}
+SW_SCENARIOS = {"test_pwa_installable_and_offline", "test_pwa_reads_last_seen_offline", "test_form_scripts_offline_pure_ui"}
 # The welcome tour (contract 0053 §7) dims the desk on a person's first visit; every scenario is a fresh browser, so
 # the others see the tours as already seen and only these play them.
 TOUR_SCENARIOS = {"test_tour_kenalan", "test_tour_offer_on_beranda", "test_tour_staff_side_shell"}
@@ -6034,6 +6034,206 @@ def test_pwa_installable_and_offline(page, ctx):
     page.context.set_offline(False)
     expect_signed_in(page, ctx)
     assert page.locator(".ap-offline").count() == 0
+
+
+# ---------------------------------------------------------------------------------------------- form scripts (0108, #365)
+KUNJUNGAN_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kunjungan
+label: {id: Kunjungan}
+icon: user
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: kota, type: data, label: {id: Kota}, in_list: true}
+  - name: jenis
+    type: select
+    label: {id: Jenis}
+    options:
+      - {value: telepon, label: {id: Telepon}}
+      - {value: datang, label: {id: Datang langsung}}
+      - {value: referensi, label: {id: Referensi}}
+  - {name: perujuk, type: data, label: {id: Perujuk}}
+  - {name: email, type: data, label: {id: Email}}
+permissions:
+  - {role: sales_rep, read: true, write: true, create: true}
+"""
+
+SCRIPT_HEAD = "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/script.json\n"
+# name -> (manifest, code). A runs: [form, server] validate, the three form events and the api script a button calls.
+FORM_SCRIPTS = {
+    "kunjungan_kota": ("script: kunjungan_kota\nmodel: kunjungan\non: validate\nruns: [form, server]\n",
+                       'function validate(doc) {\n  if (doc.kota && !/^[A-Z ]+$/.test(doc.kota)) return { error: "Kota ditulis dengan huruf besar.", field: "kota" };\n}\n'),
+    "kunjungan_buka": ("script: kunjungan_buka\nmodel: kunjungan\non: form_load\n",
+                       'function form_load(doc) {\n  if (doc.jenis !== "referensi") form.hide("perujuk");\n'
+                       '  form.message(doc.name ? "Kunjungan " + doc.nama + " tercatat." : "Isi kota dengan huruf besar.", "info");\n}\n'),
+    "kunjungan_jenis": ("script: kunjungan_jenis\nmodel: kunjungan\non: form_change\nfields: [jenis]\n",
+                        'function form_change(doc, ctx) {\n  form.hide("perujuk", doc.jenis !== "referensi");\n  form.require("perujuk", doc.jenis === "referensi");\n'
+                        '  form.hide("email", doc.jenis === "datang");\n}\n'),
+    "kunjungan_rapikan": ("script: kunjungan_rapikan\nmodel: kunjungan\non: form_button\nbutton: {label: {id: Rapikan kota}, call: rapikan_kota}\n",
+                          'function form_button(doc, ctx) {\n  if (ctx.reply) { form.set("kota", ctx.reply.kota); form.message("Kota dirapikan oleh server.", "ok"); return; }\n'
+                          '  if (ctx.error) { form.message("Gagal: " + ctx.error.message, "bad"); return; }\n  return { kota: doc.kota || "" };\n}\n'),
+    "rapikan_kota": ("script: rapikan_kota\non: api\nrun_as: sales_rep\n",
+                     'function api(body) {\n  return { kota: String(body.kota || "").trim().toUpperCase() };\n}\n'),
+}
+
+
+def enable_form_scripts(apps, site):
+    """Contract 0108 (#365): the kunjungan model in the temp crm app and the site's form scripts on it, with the owner's
+    call grant on rapikan_kota in system.rk. Skipped when the schema does not know form events yet."""
+    schema = os.path.join(ROOT, "schema", "0.5", "script.json")
+    if not os.path.exists(schema) or "form_button" not in open(schema).read():
+        return False
+    with open(os.path.join(apps, "crm", "models", "kunjungan.rk"), "w") as f:
+        f.write(KUNJUNGAN_RK)
+    sdir = os.path.join(site, "scripts")
+    os.makedirs(sdir, exist_ok=True)
+    for name, (manifest, code) in FORM_SCRIPTS.items():
+        with open(os.path.join(sdir, name + ".rk"), "w") as f:
+            f.write(SCRIPT_HEAD + manifest)
+        with open(os.path.join(sdir, name + ".js"), "w") as f:
+            f.write(code)
+    with open(os.path.join(site, "system.rk"), "a") as f:
+        f.write("scripts:\n  grants:\n    - {role: owner, call: [rapikan_kota]}\n")
+    return True
+
+
+def form_scripts_on(ctx):
+    if "kunjungan" in ctx.meta["models"]:
+        return True
+    print("     (skipped: the schema does not know form scripts yet)")
+    return False
+
+
+def test_form_scripts_validate_typing_and_save(page, ctx):
+    """Contract 0108 (#365): a runs: [form, server] validate shows its error under Kota while typing, and the save is
+    refused by the server with the same words; form_load hides Perujuk and says hello, form_change shows it (required)
+    for a referral and hides Email for a walk-in; the form_button calls the api script with the person's session and
+    sets Kota from its answer, after which the save goes through."""
+    if not form_scripts_on(ctx):
+        return
+    ctx.allow_http(422, r"/api/v1/r/kunjungan$")
+    open_route(page, ctx, "#/r/kunjungan/new")
+    wait_form(page, "Simpan")
+    notes = page.locator(".ap-main .ap-scriptmsgs")
+    notes.get_by_text("Isi kota dengan huruf besar.").wait_for(timeout=10000)
+    assert by_label(page, "Perujuk").count() == 0, "form_load hid Perujuk"
+    by_label(page, "Nama").fill("Uji Skrip")
+    by_label(page, "Kota").fill("bandung")
+    msg = "Kota ditulis dengan huruf besar."
+    field_box(page, "Kota").get_by_text(msg).wait_for(timeout=10000)  # while typing, in the form's Worker
+    shot(page, ctx, "form-scripts-typing")
+    with page.expect_response(lambda r: r.url.endswith("/api/v1/r/kunjungan") and r.request.method == "POST") as info:
+        page.get_by_role("button", name="Simpan", exact=True).click()
+    resp = info.value
+    body = resp.json()
+    assert resp.status == 422 and body["error"]["code"] == "script_failed" and body["error"]["message"] == msg, body
+    assert body["error"].get("field") == "kota", body
+    field_box(page, "Kota").get_by_text(msg).first.wait_for(timeout=10000)
+    assert page.evaluate("location.hash") == "#/r/kunjungan/new", "refused, not saved"
+
+    # form_change: a referral shows Perujuk with the required mark; a walk-in hides Email (and Perujuk again)
+    pick_select(page, "Jenis", "Referensi")
+    field_box(page, "Perujuk").locator(".rk-req").wait_for(timeout=10000)
+    pick_select(page, "Jenis", "Datang langsung")
+    by_label(page, "Email").wait_for(state="detached", timeout=10000)
+    assert by_label(page, "Perujuk").count() == 0
+
+    # form_button: the api script answers through the page's session, the script sets Kota from it
+    page.get_by_role("button", name="Rapikan kota", exact=True).click()
+    notes.get_by_text("Kota dirapikan oleh server.").wait_for(timeout=10000)
+    page.wait_for_function("() => { const i = [...document.querySelectorAll('.ap-main input')].find(x => x.value === 'BANDUNG'); return !!i; }", timeout=10000)
+    field_box(page, "Kota").get_by_text(msg).wait_for(state="detached", timeout=10000)
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    page.wait_for_function("() => /^#\\/r\\/kunjungan\\/(?!new$)[^/?]+$/.test(location.hash)", timeout=10000)
+    name = urllib.parse.unquote(page.evaluate("location.hash").rsplit("/", 1)[-1])
+    st, rec = owner_http(ctx).call("GET", "/api/v1/r/kunjungan/" + urllib.parse.quote(name))
+    assert st == 200 and rec["kota"] == "BANDUNG" and rec["jenis"] == "datang", rec
+    # the saved record opens with form_load's words for it
+    notes.get_by_text("Kunjungan Uji Skrip tercatat.").wait_for(timeout=10000)
+    shot(page, ctx, "form-scripts-saved")
+
+
+def test_form_scripts_worker_sandbox(page, ctx):
+    """Contract 0108 A5 (#365): the Worker has no fetch, storage or token (its CSP allows no connection either); the
+    page never posts the session to it; a busy loop is cut by the build's interrupt handler inside the Worker, not by
+    the watchdog; and the shared parity corpus gives the server's answers in Chromium's Worker, field for field."""
+    if not form_scripts_on(ctx):
+        return
+    open_route(page, ctx, "#/r/kunjungan/new")
+    wait_form(page, "Simpan")
+    page.locator(".ap-main .ap-scriptmsgs").wait_for(timeout=10000)  # the Worker is up (form_load ran)
+    wasm = page.request.get(ctx.base + "/app/rkqjs.wasm")
+    assert wasm.ok and wasm.headers["content-type"] == "application/wasm", wasm.headers
+    worker = page.request.get(ctx.base + "/app/formscripts-worker.js")
+    assert "default-src 'none'" in worker.headers.get("content-security-policy", ""), worker.headers
+    names = ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "indexedDB", "caches", "importScripts", "navigator", "BroadcastChannel", "localStorage"]
+    got = page.evaluate("(n) => window.RangkaApp.formScripts.runner().probe(n).then(r => r.typeofs)", names)
+    assert all(got[n] == "undefined" for n in names), got
+    ctrl = page.evaluate("() => window.RangkaApp.formScripts.runner().probe(['postMessage', 'WebAssembly']).then(r => r.typeofs)")
+    assert ctrl == {"postMessage": "function", "WebAssembly": "object"}, ctrl
+
+    # the CPU cut inside the Worker, through the build's handler (the page's watchdog stays a backstop)
+    cut = page.evaluate("""async () => {
+        const FS = window.RangkaFormScripts, t0 = performance.now();
+        const r = await window.RangkaApp.formScripts.runner().run({src: 'function form_load() { for (;;) {} }', fn: 'form_load', argJSON: '{}', ctxJSON: '{}',
+            mode: FS.MODE_FORM, nowMs: Date.now(), cpuMs: 100, memoryMB: 16, calls: 20, rows: 1000, data: {get: {}, find: {}}, env: {}, shape: {fields: {}}});
+        return {error: r.error, watchdog: !!r.watchdog, scriptMs: r.scriptMs, wall: performance.now() - t0};
+    }""")
+    assert cut["error"] == {"kind": "limit", "message": "cpu", "line": 0} and not cut["watchdog"], cut
+    assert 100 <= cut["scriptMs"] < 100 + 40, cut
+    # the same Worker still answers: the handler ended the run, nothing was terminated
+    ok = page.evaluate("""() => window.RangkaApp.formScripts.runner().run({src: 'function form_load() { return 6 * 7; }', fn: 'form_load', argJSON: '{}',
+        ctxJSON: '{}', mode: 1, nowMs: Date.now(), cpuMs: 100, memoryMB: 16, calls: 20, rows: 1000, data: {get: {}, find: {}}, env: {}, shape: {fields: {}}}).then(r => r.result)""")
+    assert ok == "42", ok
+
+    # the parity corpus (kernel/internal/jsrt/testdata) in Chromium's Worker against the server's committed outputs
+    jsrt = os.path.join(KERNEL, "internal", "jsrt", "testdata")
+    corpus = json.load(open(os.path.join(jsrt, "validate_corpus.json")))
+    want = json.load(open(os.path.join(jsrt, "validate_server_out.json")))
+    got = page.evaluate("""async (text) => {
+        const c = JSON.parse(text);  // as JSON text, so a "__proto__" key stays an own key
+        const R = window.RangkaApp.formScripts.runner(), out = [];
+        for (const k of c.cases) {
+            const r = await R.run({src: k.src, fn: k.fn, argJSON: JSON.stringify(k.doc), ctxJSON: '{}', mode: 0, nowMs: c.nowMs, cpuMs: 200, memoryMB: 16,
+                calls: 50, rows: 1e9, fixtures: true, data: c.fixtures});
+            const o = {id: k.id, ok: !!r.ok, result: r.ok ? r.result : null, logs: r.logs, error: null};
+            if (!r.ok) {
+                const e = r.error;
+                if (e.kind === 'limit' && (e.message === 'cpu' || e.message === 'memory')) o.error = {kind: 'limit', message: e.message, line: 0};
+                else if (e.kind === 'limit') o.error = {kind: 'other', message: 'script_limit ' + e.message, line: 0};
+                else o.error = {kind: e.kind, message: e.message, line: e.kind === 'script' ? e.line : 0};
+            }
+            out.push(o);
+        }
+        return out;
+    }""", json.dumps(corpus))
+    assert len(got) == len(want)
+    diff = [w["id"] + ": got " + json.dumps(g) + " want " + json.dumps(w) for g, w in zip(got, want) if g != w]
+    assert not diff, "parity differs on " + " | ".join(diff)
+
+
+def test_form_scripts_offline_pure_ui(page, ctx):
+    """Contract 0108 (#365): a form script that is pure UI logic runs without a connection. A record seen online opens
+    again offline from the device copy, and its form_load runs from the cached engine (sw.js precaches rkqjs.wasm and
+    the Worker): Perujuk stays hidden and the script's message is there."""
+    if not form_scripts_on(ctx):
+        return
+    ctx.allowed_failed.append(re.compile(r"/(api|auth)/"))
+    st, rec = owner_http(ctx).call("POST", "/api/v1/r/kunjungan", {"nama": "Bu Offline", "kota": "MEDAN", "jenis": "telepon", "perujuk": "Pak Budi"})
+    assert st == 201, rec
+    open_route(page, ctx, "#/r/kunjungan/" + urllib.parse.quote(rec["name"]))
+    notes = page.locator(".ap-main .ap-scriptmsgs")
+    notes.get_by_text("Kunjungan Bu Offline tercatat.").wait_for(timeout=15000)
+    page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=15000)
+    page.wait_for_function("""async () => { const c = await caches.open('rangka-shell-v1'); const k = (await c.keys()).map(r => new URL(r.url).pathname);
+        return k.includes('/app/rkqjs.wasm') && k.includes('/app/formscripts-worker.js') && k.includes('/app/formscripts-core.js'); }""", timeout=15000)
+    page.context.set_offline(True)
+    page.reload()
+    page.locator(".ap-offline").get_by_text("data terakhir dilihat").wait_for(timeout=15000)
+    notes.get_by_text("Kunjungan Bu Offline tercatat.").wait_for(timeout=15000)
+    assert page.get_by_text("Perujuk", exact=True).count() == 0, "form_load hid Perujuk offline too"
+    shot(page, ctx, "form-scripts-offline")
+    page.context.set_offline(False)
 
 
 PUSH_PARENT = """<!doctype html><meta charset="utf-8"><title>cloud</title>
@@ -7872,6 +8072,7 @@ def main():
         enable_workflow(APPS)
         enable_sensitive(APPS)
         enable_field_types(APPS)
+        enable_form_scripts(APPS, SITE)
         enable_tree_single(APPS)
         enable_calendar_gantt(APPS)
         enable_queue_dashboard(APPS)

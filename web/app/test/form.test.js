@@ -355,3 +355,10 @@ test("serverErrors reads a script's refusal (422 script_failed, contract 0108 §
   assert.deepStrictEqual(plain(A.serverErrors({ error: { code: "forbidden", message: "no" } })), []);
   assert.deepStrictEqual(plain(A.serverErrors(null)), []);
 });
+
+test("scriptHints: a script's error under a field on screen without a hint, the rest in the notes", () => {
+  const RA = load();
+  const out = RA.scriptHints({ b: { fields: { kota: "Kota huruf besar", gone: "Tersembunyi" }, rest: ["Umum"] }, a: { fields: { nama: "Nama dobel" }, rest: [] }, c: null },
+    { kota: 1, nama: 1 }, { nama: "Nama minimal 3 karakter" });
+  assert.deepStrictEqual(plain(out), { hints: { kota: "Kota huruf besar" }, rest: ["Nama dobel", "Tersembunyi", "Umum"] });
+});

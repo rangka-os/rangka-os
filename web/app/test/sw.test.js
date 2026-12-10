@@ -37,7 +37,9 @@ test("only Google Fonts are cached from other origins", () => {
   assert.strictEqual(SW.classify({ url: "not a url", method: "GET" }, ORIGIN, "/app/"), "pass");
 });
 
-const LAZY = ["vendor/zxing.min.js", "vendor/leaflet.min.js", "vendor/leaflet.markercluster.min.js", "vendor/leaflet.css"];
+const LAZY = ["vendor/zxing.min.js", "vendor/leaflet.min.js", "vendor/leaflet.markercluster.min.js", "vendor/leaflet.css", "formscripts-worker.js", "rkqjs.wasm"];
+// served by the kernel itself, not from web/app (the engine's own rkqjs.wasm, contract 0108)
+const KERNEL_SERVED = ["rkqjs.wasm"];
 
 test("PRECACHE lists exactly the local files index.html loads, plus manifest and icons, and they exist", () => {
   const html = fs.readFileSync(path.join(APP, "index.html"), "utf8");
@@ -49,7 +51,7 @@ test("PRECACHE lists exactly the local files index.html loads, plus manifest and
   assert.deepStrictEqual([...SW.PRECACHE].filter((p) => !extra.includes(p)).sort(),
     refs.filter((p) => !p.startsWith("icons/") && p !== "manifest.webmanifest").sort());
   for (const r of refs) assert.ok(SW.PRECACHE.includes(r), r + " is loaded by index.html but not precached");
-  for (const p of SW.PRECACHE) if (p !== "./") assert.ok(fs.existsSync(path.join(APP, p)), p + " does not exist");
+  for (const p of SW.PRECACHE) if (p !== "./" && !KERNEL_SERVED.includes(p)) assert.ok(fs.existsSync(path.join(APP, p)), p + " does not exist");
 });
 
 test("the manifest is installable: id, start_url, scope, standalone, 192 and 512 icons, a maskable one", () => {

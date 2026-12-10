@@ -454,6 +454,9 @@
         return { record: r.body, approval: null };
       });
     };
+    /** POST /api/v1/m/<name> (contract 0108 §3): an api script, called by a form script's button with the person's
+     *  session → its JSON answer. */
+    api.callScript = function (name, body) { return json("POST", "/api/v1/m/" + enc(name), body === undefined ? {} : body); };
     api.amend = function (model, name) { return json("POST", wrec(model, name) + "/amend", {}); };
     /** → the action's result; {queued, jobId} for a queued job (202 {job_id, status:"queued"}); {record, approval} when
      *  an approval policy holds the action (202 {approval, approvals, record}). */

@@ -21,13 +21,15 @@ func DBUsedMB(ctx context.Context, q pg.Querier) (int64, error) {
 }
 
 // FilesUsedMB is the size of the stored attachments in whole megabytes, rounded up, the files records in Sampah keep
-// included (contract 0104 §3). A blob attached twice in one organisation is stored once and counted once.
+// included (contract 0104 §3), and so are a visitor's unsent uploads (contract 0129 §2). A blob attached twice in one organisation is stored once and counted once.
 func FilesUsedMB(ctx context.Context, q pg.Querier) (int64, error) {
 	res, err := q.Query(ctx, `select ((coalesce(sum(size), 0) + 1048575) / 1048576)::bigint
 		from (select distinct on (org_id, sha256) size from (
 			select org_id, sha256, size from rk_attachments
 			union all
-			select org_id, a->>'sha256', (a->>'size')::bigint from rk_deleted_records, jsonb_array_elements(attachments) a) f
+			select org_id, a->>'sha256', (a->>'size')::bigint from rk_deleted_records, jsonb_array_elements(attachments) a
+			union all
+			select org_id, sha256, size from rk_portal_uploads) f
 		order by org_id, sha256) b`)
 	if err != nil || len(res.Rows) == 0 {
 		return 0, err

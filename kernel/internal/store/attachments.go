@@ -100,11 +100,13 @@ func DeleteRecordAttachments(ctx context.Context, q pg.Querier, org, model, reco
 }
 
 // CountBlobRefs counts the rows of an organisation that point at a blob: attachment rows, and the attachment rows a
-// record in Sampah keeps (contract 0104 §3), so a blob stays until the last of them is purged.
+// record in Sampah keeps (contract 0104 §3) and a visitor's unsent uploads (contract 0129 §2), so a blob stays until the last
+// of them is gone.
 func CountBlobRefs(ctx context.Context, q pg.Querier, org, sum string) (int64, error) {
 	ref, _ := json.Marshal([]map[string]string{{"sha256": sum}})
 	res, err := q.Query(ctx, `select (select count(*) from rk_attachments where org_id = $1 and sha256 = $2)
-		+ (select count(*) from rk_deleted_records where org_id = $1 and attachments @> $3::jsonb)`, org, sum, string(ref))
+		+ (select count(*) from rk_deleted_records where org_id = $1 and attachments @> $3::jsonb)
+		+ (select count(*) from rk_portal_uploads where org_id = $1 and sha256 = $2)`, org, sum, string(ref))
 	if err != nil {
 		return 0, err
 	}

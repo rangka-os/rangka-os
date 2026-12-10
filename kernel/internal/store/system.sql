@@ -679,6 +679,29 @@ alter table rk_portal_links enable row level security;
 alter table rk_portal_links force row level security;
 drop policy if exists rk_org on rk_portal_links;
 create policy rk_org on rk_portal_links using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- files a visitor uploaded to an intake page and not yet sent with the form (contract 0129 §2): one row per file, its
+-- blob in the files capability under the org; a submit moves it to rk_attachments, the minute chores drop rows past
+-- expires_at (and each blob no other row holds). In no backup archive: rows live an hour.
+create table if not exists rk_portal_uploads (
+  id           text primary key,            -- pu_<32 hex>
+  org_id       text not null,
+  link_id      text not null,               -- the open link (rk_portal_links.id) it was uploaded through
+  sha256       text not null,
+  filename     text not null,
+  content_type text not null,
+  size         bigint not null,
+  created_at   timestamptz not null default now(),
+  expires_at   timestamptz not null
+);
+create index if not exists rk_portal_uploads_link_idx on rk_portal_uploads (org_id, link_id, created_at);
+create index if not exists rk_portal_uploads_expires_idx on rk_portal_uploads (expires_at);
+create index if not exists rk_portal_uploads_blob_idx on rk_portal_uploads (org_id, sha256);
+-- the files open links attached today, for the per-link daily cap on uploads (contract 0129 §2)
+create index if not exists rk_attachments_portal_idx on rk_attachments (org_id, created_by, created_at) where created_by like 'portal:%';
+alter table rk_portal_uploads enable row level security;
+alter table rk_portal_uploads force row level security;
+drop policy if exists rk_org on rk_portal_uploads;
+create policy rk_org on rk_portal_uploads using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 -- login protection (contract 0099 §3, §7): failures and locks per key, made from what the caller typed (never from
 -- whether the account exists): p:<sha256 email>|<address> (pair), i:<address> (address, IPv6 by /64), a:<sha256 email>
 -- (account). In no backup archive; rows untouched for 2 days are pruned by rangka serve.

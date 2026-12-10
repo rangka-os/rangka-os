@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -107,6 +108,21 @@ func TestRLSBlocksOtherOrg(t *testing.T) {
 	res, err = plain.Query(pg.WithOrg(ctx, "a"), "select name from r_sales_invoice_item")
 	if err != nil || len(res.Rows) != 1 {
 		t.Fatalf("child table under org a: %v %v", res, err)
+	}
+	// a visitor's pending uploads (contract 0129 §2): another org's are invisible and cannot be claimed
+	if _, err := admin.Exec(ctx, `insert into rk_portal_uploads (id, org_id, link_id, sha256, filename, content_type, size, expires_at) values
+		('pu_a', 'a', 'pl_1', 's', 'f.png', 'image/png', 1, now() + interval '1 hour'), ('pu_b', 'b', 'pl_1', 's', 'f.png', 'image/png', 1, now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	ups, err := PendingPortalUploads(pg.WithOrg(ctx, "a"), plain, "b", "pl_1", []string{"pu_a", "pu_b"}, time.Now())
+	if err != nil || len(ups) != 0 {
+		t.Fatalf("org a reads org b's uploads: %v %v", ups, err)
+	}
+	if atts, err := ClaimPortalUploads(pg.WithOrg(ctx, "a"), plain, "b", "pl_1", []string{"pu_b"}, time.Now(), "customer", "Ani", "", "portal:open:pl_1"); err != nil || len(atts) != 0 {
+		t.Fatalf("org a claims org b's upload: %v %v", atts, err)
+	}
+	if ups, err := PendingPortalUploads(pg.WithOrg(ctx, "a"), plain, "a", "pl_1", []string{"pu_a", "pu_b"}, time.Now()); err != nil || len(ups) != 1 || ups[0].ID != "pu_a" {
+		t.Fatalf("org a's own uploads: %v %v", ups, err)
 	}
 }
 

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+# Workflow transitions (contract 0107) run as the member who presses them.
+name: biaya
+records:
+  customer:
+    - {name: CUST-B1, customer_name: PT Biaya}
+members:
+  - {email: sales@uji.test, role: sales_rep}
+cases:
+  - name: sales mengajukan, pemilik menolak dengan alasan
+    steps:
+      - create: biaya
+        user: sales@uji.test
+        as: b
+        set: {keterangan: Bensin kunjungan, jumlah: 150000}
+      - transition: ajukan
+        on: b
+        user: sales@uji.test
+      - transition: setujui
+        on: b
+        user: sales@uji.test
+        error: true
+      - transition: tolak
+        on: b
+        error: alasan_tolak
+      - transition: tolak
+        on: b
+        set: {alasan_tolak: Lampirkan struk}
+      - check: b
+        fields: {state: draft, alasan_tolak: Lampirkan struk, docstatus: 0}
+  - name: diajukan lagi lalu disetujui
+    steps:
+      - transition: ajukan
+        on: b
+        user: sales@uji.test
+      - transition: setujui
+        on: b
+      - check: b
+        fields: {state: disetujui, docstatus: 1, jumlah: 150000}

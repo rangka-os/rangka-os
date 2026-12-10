@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+name: slip
+label: {id: Slip gaji (modul tidak dipasang)}
+cases:
+  - name: slip dibuat
+    steps:
+      - create: payslip
+        as: s
+        set: {employee_name: Budi, net_pay: 5000000}
+      - check: s
+        fields: {net_pay: 5000000}

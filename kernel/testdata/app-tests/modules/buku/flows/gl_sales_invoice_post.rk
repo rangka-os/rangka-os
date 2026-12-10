@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: gl_sales_invoice_post
+label: {id: Jurnal faktur penjualan}
+on: sales_invoice.submitted
+steps:
+  - create: gl_entry
+    set: {posting_date: event.posting_date, account: "'11300'", amount: event.grand_total, voucher_type: event.model, voucher: event.name, entry: "'post'", line: "'1'"}
+  - create: gl_entry
+    set: {posting_date: event.posting_date, account: "'41100'", amount: 0 - event.subtotal, voucher_type: event.model, voucher: event.name, entry: "'post'", line: "'2'"}
+  - create: gl_entry
+    if: event.ppn != 0
+    set: {posting_date: event.posting_date, account: "'21200'", amount: 0 - event.ppn, voucher_type: event.model, voucher: event.name, entry: "'post'", line: "'3'"}

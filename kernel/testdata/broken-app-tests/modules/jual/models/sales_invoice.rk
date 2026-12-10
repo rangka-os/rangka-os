@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: sales_invoice
+label: {id: Faktur penjualan}
+naming: SINV-{YYYY}-{#####}
+is_submittable: true
+title_field: customer
+fields:
+  - {name: customer, type: link, to: customer, label: {id: Pelanggan}, required: true, in_list: true}
+  - {name: posting_date, type: date, label: {id: Tanggal}, required: true, default: today(), in_list: true}
+  - {name: items, type: table, of: sales_invoice_item, label: {id: Barang}}
+  - {name: subtotal, type: currency, label: {id: Subtotal}, compute: "items.map(i, i.qty * i.rate).sum()"}
+  - {name: ppn, type: currency, label: {id: PPN 11%}, compute: "subtotal * 11 / 100"}
+  - {name: grand_total, type: currency, label: {id: Total}, compute: subtotal + ppn, in_list: true}
+rules:
+  - name: has_value
+    on: submit
+    check: grand_total > 0
+    message: {id: Faktur tanpa nilai tidak bisa diajukan}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true, submit: true, cancel: true}
+  - {role: viewer, read: true}

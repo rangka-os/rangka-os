@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: faktur_besar
+label: {id: Kabar faktur besar}
+on: sales_invoice.submitted
+if: event.grand_total >= 10000000
+steps:
+  - {find: sales_invoice, where: "name == event.name", as: inv}
+  - notify: owner
+    notice: faktur_besar
+    record: inv
+    title: {id: 'Faktur besar {inv.name}'}
+    template: {id: 'Faktur {inv.name} bernilai Rp {inv.grand_total} diajukan.'}

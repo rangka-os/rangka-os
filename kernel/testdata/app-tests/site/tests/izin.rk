@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+# Steps run as the member who does them: a sales rep may submit, a viewer may only read.
+name: izin
+label: {id: Izin per peran}
+today: '2026-04-01'
+fixtures: [../../fixtures/uji]
+members:
+  - {email: sales@uji.test, role: sales_rep, name: Sari Sales}
+  - {email: lihat@uji.test, role: viewer}
+cases:
+  - name: sales mengajukan faktur dan jurnalnya tertulis
+    steps:
+      - create: sales_invoice
+        user: sales@uji.test
+        as: inv
+        set: {customer: CUST-0001, posting_date: $today, items: [{item: BRG-0002, qty: 4, rate: 15000}]}
+      - submit: inv
+        user: sales@uji.test
+      - check: inv
+        fields: {docstatus: 1, posting_date: '2026-04-01', grand_total: 66600, customer: $inv.customer}
+      - ledger: gl_entry
+        match: {voucher: $inv}
+        by: account
+        sum: amount
+        equals: {'11300': 66600, '41100': -60000, '21200': -6600}
+  - name: pembaca tidak bisa membuat faktur
+    steps:
+      - create: sales_invoice
+        user: lihat@uji.test
+        error: true
+        set: {customer: CUST-0001, items: [{item: BRG-0002, qty: 1, rate: 15000}]}
+      - count: sales_invoice
+        equals: 1

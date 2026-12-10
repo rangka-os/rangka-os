@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: gl_entry
+label: {id: Jurnal, en: Journal line}
+naming: GL-{YYYY}-{#######}
+title_field: voucher
+# One line of the books, written only by the posting flows (append-only, contract 0026): + debit, - credit.
+append_only: true
+fields:
+  - {name: posting_date, type: date, label: {id: Tanggal}, required: true, in_list: true}
+  - name: account
+    type: select
+    label: {id: Akun}
+    required: true
+    in_list: true
+    options:
+      - {value: '11300', label: {id: 1-1300 Piutang usaha}}
+      - {value: '21200', label: {id: 2-1200 PPN keluaran}}
+      - {value: '41100', label: {id: 4-1100 Pendapatan}}
+  - {name: amount, type: currency, label: {id: 'Nilai (+ debit, - kredit)'}, required: true, in_list: true}
+  - {name: voucher_type, type: data, label: {id: Jenis dokumen}, required: true}
+  - {name: voucher, type: data, label: {id: Dokumen}, required: true, in_list: true}
+  - name: entry
+    type: select
+    label: {id: Baris}
+    required: true
+    options:
+      - {value: post, label: {id: Catat}}
+      - {value: reverse, label: {id: Balik}}
+  - {name: line, type: data, label: {id: Urutan baris}, required: true}
+permissions:
+  - {role: sales_rep, read: true, create: true}
+  - {role: viewer, read: true}

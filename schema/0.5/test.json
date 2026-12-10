@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/test.json",
+  "title": "Rangka app test",
+  "description": "An app test: tests/<name>.rk in a module, an app or the site, run by `rangka test` on a throwaway database (contract 0137). Fixtures and records are seeded, then the cases run in order: each step creates, changes, submits, cancels or acts on a record as a member, or checks a record, a count, a ledger's sums or the notices sent.",
+  "type": "object",
+  "required": ["name", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "name": {"$ref": "model.json#/$defs/name"},
+    "label": {"$ref": "model.json#/$defs/label"},
+    "needs": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"$ref": "model.json#/$defs/name"},
+      "description": "Modules or apps that must be installed on the site; otherwise the file is skipped"
+    },
+    "today": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The kernel's date for the whole file (YYYY-MM-DD, 10:00 WIB); default: the real date"
+    },
+    "fixtures": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "minLength": 1, "maxLength": 500},
+      "description": "Fixture directories or files (the format rangka seed --fixtures reads), relative to this file, seeded first"
+    },
+    "records": {
+      "type": "object",
+      "maxProperties": 200,
+      "propertyNames": {"$ref": "model.json#/$defs/name"},
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 1000,
+        "items": {"type": "object"}
+      },
+      "description": "More records, by model, in the shape of a fixture file; seeded after fixtures, without flows"
+    },
+    "members": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"$ref": "#/$defs/member"},
+      "description": "People besides the owner (owner@rangka.test) who can run steps with user:"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {"$ref": "#/$defs/case"},
+      "description": "Run in order on one database: a case sees what the cases before it left"
+    }
+  },
+  "$defs": {
+    "member": {
+      "type": "object",
+      "description": "A member of the test organisation",
+      "required": ["email", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "email": {"type": "string", "pattern": "^[^@\\s]+@[^@\\s]+$", "maxLength": 200},
+        "role": {"$ref": "model.json#/$defs/name"},
+        "outlets": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 140}, "description": "The member's outlets (row scope)"},
+        "record": {"type": "string", "minLength": 1, "maxLength": 140, "description": "The member record (user) this person is"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 140, "description": "Full name"}
+      }
+    },
+    "case": {
+      "type": "object",
+      "description": "One case: its steps run in order; the first failing step fails the case",
+      "required": ["name", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "steps": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/step"}}
+      }
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,62}(/[^/\\s][^/]{0,139})?$",
+      "description": "A name bound by an earlier as:, or <model>/<name>"
+    },
+    "values": {
+      "type": "object",
+      "maxProperties": 200,
+      "description": "Field values: literal YAML; a string $x is the name of the record bound to x, $x.field its field, $today the file's date, $$ a literal $"
+    },
+    "step": {
+      "type": "object",
+      "description": "One step with exactly one verb: create, update, submit (a reference), cancel, amend, delete, action, transition, run_jobs, check, count, ledger or notice",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"$ref": "model.json#/$defs/name", "description": "Create a record of this model"},
+        "update": {"$ref": "#/$defs/ref", "description": "Change this record"},
+        "submit": {"type": ["boolean", "string"], "maxLength": 204, "description": "As the verb: submit this record. On create: true submits the new record"},
+        "cancel": {"$ref": "#/$defs/ref", "description": "Cancel this submitted document"},
+        "amend": {"$ref": "#/$defs/ref", "description": "Make the amended draft of this cancelled document"},
+        "delete": {"$ref": "#/$defs/ref", "description": "Delete this draft"},
+        "action": {"$ref": "model.json#/$defs/name", "description": "Run this model action on the record on: names"},
+        "transition": {"$ref": "model.json#/$defs/name", "description": "Run this workflow transition on the record on: names, with set: as its values"},
+        "run_jobs": {"const": true, "description": "Run every queued job that is due"},
+        "check": {"$ref": "#/$defs/ref", "description": "Compare fields of this record"},
+        "count": {"$ref": "model.json#/$defs/name", "description": "Count records of this model"},
+        "ledger": {"$ref": "model.json#/$defs/name", "description": "Sum a number field of this model's records"},
+        "notice": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Look at the notices of this kind"},
+        "set": {"$ref": "#/$defs/values", "description": "create, update: the fields to write; transition: the values it sets"},
+        "args": {"$ref": "#/$defs/values", "description": "action: its arguments"},
+        "fields": {"$ref": "#/$defs/values", "description": "check: the fields to compare (only these)"},
+        "match": {"$ref": "#/$defs/values", "description": "count, ledger: keep the records whose fields equal these"},
+        "where": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "count, ledger: a list filter (CEL)"},
+        "as": {"$ref": "model.json#/$defs/name", "description": "create, amend: bind the record to this name"},
+        "on": {"$ref": "#/$defs/ref", "description": "action, transition: the record"},
+        "force": {"type": "boolean", "description": "create, submit: confirm warnings"},
+        "user": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Run the step as this member (e-mail) or owner (the default)"},
+        "error": {"type": ["boolean", "string"], "minLength": 1, "maxLength": 500, "description": "The step must fail: true, or text its message or an issue code contains"},
+        "sum": {"$ref": "model.json#/$defs/name", "description": "ledger: the number field summed"},
+        "by": {"$ref": "model.json#/$defs/name", "description": "ledger: sum per value of this field"},
+        "equals": {
+          "type": ["number", "object"],
+          "additionalProperties": {"type": "number"},
+          "maxProperties": 500,
+          "description": "count, notice: the number expected. ledger: the sum, or with by: the sum per value (values not listed must sum to 0)"
+        },
+        "record": {"$ref": "#/$defs/ref", "description": "notice: only notices about this record"},
+        "to": {"type": "string", "minLength": 1, "maxLength": 200, "description": "notice: only notices this member (e-mail or owner) received"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 500, "description": "notice: only notices whose title or text contains this"}
+      }
+    }
+  }
+}

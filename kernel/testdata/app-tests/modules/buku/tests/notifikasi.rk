@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+name: notifikasi
+label: {id: Kabar faktur besar ke pemilik}
+today: '2026-03-16'
+fixtures: [../../../fixtures/uji]
+cases:
+  - name: faktur sepuluh juta mengabari pemilik
+    steps:
+      - create: sales_invoice
+        as: besar
+        submit: true
+        set: {customer: CUST-0001, items: [{item: BRG-0001, qty: 4, rate: 2500000}]}
+      - notice: app.buku.faktur_besar
+        record: besar
+        to: owner
+        text: Faktur besar
+        equals: 1
+  - name: faktur kecil tidak mengabari
+    steps:
+      - create: sales_invoice
+        as: kecil
+        submit: true
+        set: {customer: CUST-0001, items: [{item: BRG-0002, qty: 1, rate: 15000}]}
+      - notice: app.buku.faktur_besar
+        record: kecil
+        equals: 0
+      - notice: app.buku.faktur_besar
+        equals: 1

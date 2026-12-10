@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+name: toko
+version: 1.0.0
+title: {id: Toko uji, en: Test shop}
+label: {id: Toko uji}
+summary: {id: Penjualan dan pembukuan untuk uji rangka test.}
+rangka: '>=0.5'
+modules: {kontak: ^1.0, jual: ^1.0, buku: ^1.0}
+roles: [sales_rep, viewer]
+menu:
+  - group: {id: Penjualan}
+    items: [sales_invoice, quotation, customer, item]
+  - group: {id: Pembukuan}
+    items: [gl_entry]
+home: {model: sales_invoice, view: list}

@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+name: kontak
+version: 1.0.0
+title: {id: Kontak, en: Contacts}
+summary: {id: Pelanggan yang dilayani usaha.}
+requires: {rangka: '>=0.5'}

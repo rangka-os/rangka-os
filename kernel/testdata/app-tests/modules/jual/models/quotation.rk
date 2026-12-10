@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: quotation
+label: {id: Penawaran}
+naming: QTN-{#####}
+is_submittable: true
+title_field: customer
+fields:
+  - {name: customer, type: link, to: customer, label: {id: Pelanggan}, required: true, in_list: true}
+  - {name: amount, type: currency, label: {id: Nilai}, in_list: true}
+  - name: outcome
+    type: select
+    label: {id: Hasil}
+    default: "'open'"
+    read_only: true
+    options:
+      - {value: open, label: {id: Terbuka}}
+      - {value: accepted, label: {id: Diterima}}
+      - {value: lost, label: {id: Kalah}}
+  - {name: lost_reason, type: data, label: {id: Alasan kalah}, read_only: true}
+actions:
+  - {name: mark_outcome, label: {id: Catat hasil}, hook: quotation.mark_outcome}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true, submit: true, cancel: true}

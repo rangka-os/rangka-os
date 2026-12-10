@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: biaya
+label: {id: Biaya, en: Expense}
+naming: BY-{#####}
+is_submittable: true
+title_field: keterangan
+fields:
+  - {name: keterangan, type: data, label: {id: Keterangan}, required: true, in_list: true}
+  - {name: jumlah, type: currency, label: {id: Jumlah}, required: true, in_list: true}
+  - {name: alasan_tolak, type: text, label: {id: Alasan tolak}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    default: "'draft'"
+    options:
+      - {value: draft, label: {id: Draft}}
+      - {value: diajukan, label: {id: Diajukan}}
+      - {value: disetujui, label: {id: Disetujui}}
+workflow:
+  field: state
+  initial: draft
+  states:
+    - {name: draft, label: Draft, docstatus: 0, editable_by: [creator, sales_rep]}
+    - {name: diajukan, label: Diajukan, docstatus: 0}
+    - {name: disetujui, label: Disetujui, docstatus: 1}
+  transitions:
+    - {name: ajukan, label: Ajukan, from: [draft], to: diajukan, roles: [creator, sales_rep]}
+    - {name: tolak, label: Tolak, from: [diajukan], to: draft, roles: [owner], fields: [alasan_tolak], require: [alasan_tolak]}
+    - {name: setujui, label: Setujui, from: [diajukan], to: disetujui, roles: [owner]}
+permissions:
+  - {role: sales_rep, read: true, create: true, write: true}

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+name: buku
+version: 1.0.0
+title: {id: Pembukuan, en: Bookkeeping}
+summary: {id: 'Jurnal dari faktur yang diajukan, dibalik saat dibatalkan.'}
+requires: {rangka: '>=0.5', kontak: ^1.0, jual: ^1.0}
+notices:
+  - name: faktur_besar
+    label: {id: Faktur besar, en: Large invoice}
+    description: {id: Faktur penjualan bernilai sepuluh juta rupiah atau lebih diajukan.}
+    severity: info
+    link: record

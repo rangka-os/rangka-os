@@ -44,13 +44,16 @@ type Registry struct {
 	connectorSite    map[string]bool   // connector names found in <site>/connectors (the site copy wins)
 	connectorDup     map[string]bool   // names found in both places: duplicate_connector
 	order            []string
-	printFiles       []*Print       // every loaded print file, apps first (validation)
-	processFiles     []*Process     // every loaded process file, units first (validation)
-	screenFiles      []*Screen      // every loaded screen file, in unit order (validation)
-	portalFiles      []*Portal      // every loaded portal page file, in unit order (validation)
-	mappingFiles     []*Mapping     // every loaded mapping file, units first, then the site (validation)
-	messageFiles     []*Message     // every loaded message file, units first, then the site (validation)
-	reportFiles      []*ReportDef   // every loaded report file, units first, then the site (validation)
+	printFiles       []*Print     // every loaded print file, apps first (validation)
+	processFiles     []*Process   // every loaded process file, units first (validation)
+	screenFiles      []*Screen    // every loaded screen file, in unit order (validation)
+	portalFiles      []*Portal    // every loaded portal page file, in unit order (validation)
+	mappingFiles     []*Mapping   // every loaded mapping file, units first, then the site (validation)
+	messageFiles     []*Message   // every loaded message file, units first, then the site (validation)
+	reportFiles      []*ReportDef // every loaded report file, units first, then the site (validation)
+	// Tests are the test files of every unit, then the site's (contract 0137): read by `rangka test` and the
+	// validators, never by the running kernel.
+	Tests            []*TestDef
 	translationFiles []*Translation // every loaded translation file, units first, then the site (contract 0125 §4)
 	patchFiles       []*Patch       // every loaded patch file of a module or an app (contract 0134 §1)
 }
@@ -333,6 +336,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadReports(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadTranslations(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadPatches(ld, a) // contract 0134 §1
+		r.loadTests(ld, a.Name, a.Dir, a.Prefix+"/")
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -532,6 +536,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadReports(ld, "", dir, "")
 	r.loadPortals(ld, "", dir, "") // site forms (contract 0129 §1)
 	r.loadTranslations(ld, "", dir, "")
+	r.loadTests(ld, "", dir, "")
 	return s
 }
 

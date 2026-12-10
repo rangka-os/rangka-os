@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: gl_sales_invoice_reverse
+label: {id: Jurnal faktur penjualan dibatalkan}
+on: sales_invoice.cancelled
+steps:
+  - find_all: gl_entry
+    where: voucher_type == event.model && voucher == event.name && entry == 'post'
+    sort: line
+    as: posts
+  - for_each: posts
+    as: p
+    do:
+      - create: gl_entry
+        set: {posting_date: p.posting_date, account: p.account, amount: 0 - p.amount, voucher_type: p.voucher_type, voucher: p.voucher, entry: "'reverse'", line: p.line}

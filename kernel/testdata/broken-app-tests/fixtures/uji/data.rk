@@ -1,0 +1,5 @@
+customer:
+  - {name: CUST-0001, customer_name: PT Contoh Abadi, city: Bandung}
+item:
+  - {name: BRG-0001, item_name: Jasa pemasangan, rate: 2500000}
+  - {name: BRG-0002, item_name: Kabel per meter, rate: 15000}

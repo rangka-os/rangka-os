@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+# A submitted sales invoice posts receivable, revenue and output VAT; a cancel posts the opposite lines on the same date.
+name: posting_faktur
+label: {id: Jurnal faktur penjualan}
+needs: [jual]
+today: '2026-03-16'
+fixtures: [../../../fixtures/uji]
+records:
+  customer:
+    - {name: CUST-T1, customer_name: PT Uji Coba, city: Jakarta}
+cases:
+  - name: faktur menulis piutang, pendapatan dan PPN
+    steps:
+      - create: sales_invoice
+        as: inv
+        submit: true
+        set:
+          customer: CUST-T1
+          items:
+            - {item: BRG-0001, qty: 2, rate: 2500000}
+            - {item: BRG-0002, qty: 10, rate: 15000}
+      - check: inv
+        fields: {docstatus: 1, posting_date: '2026-03-16', subtotal: 5150000, ppn: 566500, grand_total: 5716500,
+                 items: [{item: BRG-0001, amount: 5000000}, {item: BRG-0002, amount: 150000}]}
+      - ledger: gl_entry
+        match: {voucher: $inv, entry: post}
+        by: account
+        sum: amount
+        equals: {'11300': 5716500, '41100': -5150000, '21200': -566500}
+      - ledger: gl_entry
+        match: {voucher: $inv}
+        sum: amount
+        equals: 0
+      - count: gl_entry
+        match: {voucher: $inv, posting_date: $today}
+        equals: 3
+  - name: batal menulis jurnal balik pada tanggal yang sama
+    steps:
+      - cancel: inv
+      - check: inv
+        fields: {docstatus: 2}
+      - count: gl_entry
+        where: entry == 'reverse'
+        match: {voucher: $inv}
+        equals: 3
+      - ledger: gl_entry
+        match: {voucher: $inv}
+        by: account
+        sum: amount
+        equals: {}
+  - name: perbaikan faktur menulis jurnal baru
+    steps:
+      - amend: inv
+        as: inv2
+      - update: inv2
+        set: {items: [{item: BRG-0001, qty: 1, rate: 2500000}]}
+      - submit: inv2
+      - ledger: gl_entry
+        match: {voucher: $inv2}
+        by: account
+        sum: amount
+        equals: {'11300': 2775000, '41100': -2500000, '21200': -275000}
+  - name: jurnal tidak bisa ditulis tangan
+    steps:
+      - create: gl_entry
+        error: append_only
+        set: {posting_date: '2026-03-16', account: '11300', amount: 1000, voucher_type: manual, voucher: X-1, entry: post, line: '1'}
+  - name: faktur tanpa nilai ditolak saat diajukan
+    steps:
+      - create: sales_invoice
+        as: kosong
+        set: {customer: CUST-0001, items: []}
+      - submit: kosong
+        error: Faktur tanpa nilai
+      - check: kosong
+        fields: {docstatus: 0, grand_total: 0}

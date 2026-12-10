@@ -3792,6 +3792,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     messages, msg_overlays = [], {}  # contract 0116 §5, §7
     translations = []  # contract 0125 §4
     patches = []  # contract 0134
+    tests = []  # contract 0137
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -3816,6 +3817,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_reports(rep, reports, name, a["dir"])
         load_translations(rep, translations, name, a["dir"])
         load_patches(rep, patches, name, a["dir"])  # contract 0134 §1
+        load_tests(rep, tests, name, a["dir"])
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3858,6 +3860,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_reports(rep, reports, "", site)
         load_portals(rep, portals, "", site)   # site forms (contract 0129 §1)
         load_translations(rep, translations, "", site)
+        load_tests(rep, tests, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -3974,6 +3977,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_reports(rep, V, allmodels, only, reports)
     check_translations(rep, V, only, translations)  # contract 0125 §4
     check_patches(rep, V, apps, allmodels, only, patches, conns, mapping_by, flows)  # contract 0134
+    check_tests(rep, V, apps, allmodels, only, tests)  # contract 0137
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -7817,6 +7821,227 @@ def check_query_report(rep, allmodels, p, d):
                 rep.add("error", p, w + "/to", "unknown_model", f'"{to}" is not a model{suggest(to, sorted(allmodels))}')
         if cm.get("total") is True and fmt_ not in ("int", "number", "currency"):
             rep.add("error", p, w + "/total", "report_column_total", f'column "{name}" is {fmt_}: only an int, number or currency column has a total')
+
+
+
+# ---------- app tests (contract 0137); mirrors kernel/internal/meta/tests.go
+TEST_VERBS = ("create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "run_jobs", "check", "count", "ledger", "notice")
+TEST_STEP_KEYS = {
+    "create": ("set", "as", "submit", "force", "user", "error"),
+    "update": ("set", "user", "error"),
+    "submit": ("force", "user", "error"),
+    "cancel": ("user", "error"),
+    "amend": ("as", "user", "error"),
+    "delete": ("user", "error"),
+    "action": ("on", "args", "user", "error"),
+    "transition": ("on", "set", "user", "error"),
+    "run_jobs": (),
+    "check": ("fields",),
+    "count": ("match", "where", "equals"),
+    "ledger": ("sum", "by", "match", "where", "equals"),
+    "notice": ("record", "to", "text", "equals"),
+}
+TEST_STEP_NEEDS = {"action": ("on",), "transition": ("on",), "check": ("fields",), "count": ("equals",), "ledger": ("sum", "equals")}
+TEST_REF_VERBS = ("update", "submit", "cancel", "amend", "delete", "check")
+TEST_SUM_TYPES = ("currency", "int", "float", "percent")
+
+
+def load_tests(rep, tests, app, root):
+    """Test files (contract 0137) in <root>/tests of a unit (app set) or of the site (app "")."""
+    for st, p in rkfile.listdir(os.path.join(root, "tests")):
+        d = rep.load(p)
+        if d is not None:
+            tests.append((app, st, p, d))
+
+
+def check_tests(rep, V, apps, allmodels, only, tests):
+    units = {n for n, a in apps.items() if a["kind"] != "site"}
+    for app, stem, p, d in tests:
+        if only and app not in only:
+            continue
+        check_test(rep, V, units, allmodels, stem, p, d)
+
+
+def test_a(verb):
+    return ("an " if verb[0] in "aeiou" else "a ") + verb
+
+
+def test_is_int(x):
+    return (isinstance(x, int) and not isinstance(x, bool)) or (isinstance(x, float) and x.is_integer() and abs(x) < 1e15)
+
+
+def test_is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def test_kernel_fields(m):
+    out = {"name", "created_at", "modified_at", "created_by"}
+    if isinstance(m, dict) and m.get("is_submittable") is True:
+        out |= {"docstatus", "status"}
+    return out
+
+
+def test_fields(m):
+    out = {}
+    for f in _lst(m.get("fields") if isinstance(m, dict) else None):
+        if isinstance(f, dict) and isinstance(f.get("name"), str):
+            out[f["name"]] = f
+    return out
+
+
+def check_test(rep, V, units, allmodels, stem, p, d):
+    schema_errors(rep, V, "test", p, d)
+    if not isinstance(d, dict):
+        return
+    if d.get("name") != stem:
+        rep.add("error", p, "name", "name_mismatch", f'test name "{d.get("name")}" must match the file name "{stem}"')
+    for i, n in enumerate(_lst(d.get("needs"))):
+        if isinstance(n, str) and n not in units:
+            rep.add("error", p, f"needs/{i}", "test_unknown_unit", f'"{n}" is neither a module nor an app{suggest(n, sorted(units))}')
+    for i, f in enumerate(_lst(d.get("fixtures"))):
+        if not isinstance(f, str):
+            continue
+        if os.path.isabs(f):
+            rep.add("error", p, f"fixtures/{i}", "test_fixtures_missing", f'"{f}" is absolute: give the path relative to this file')
+        elif not os.path.exists(os.path.join(os.path.dirname(p), f)):
+            rep.add("error", p, f"fixtures/{i}", "test_fixtures_missing", f'"{f}" does not exist next to this file')
+    recs = d.get("records")
+    if isinstance(recs, dict):
+        for mn in sorted(recs):
+            if mn not in allmodels:
+                rep.add("error", p, f"records/{mn}", "unknown_model", f'"{mn}" is not a model{suggest(mn, sorted(allmodels))}')
+    members = set()
+    for m in _lst(d.get("members")):
+        if isinstance(m, dict) and isinstance(m.get("email"), str):
+            members.add(m["email"].strip().lower())
+    seen = set()
+    bound = {}
+    for i, c in enumerate(_lst(d.get("cases"))):
+        if not isinstance(c, dict):
+            continue
+        n = c.get("name")
+        if isinstance(n, str):
+            if n in seen:
+                rep.add("error", p, f"cases/{i}/name", "test_duplicate_case", f'another case of this file is named "{n}"')
+            seen.add(n)
+        for j, s in enumerate(_lst(c.get("steps"))):
+            if isinstance(s, dict):
+                check_test_step(rep, allmodels, p, f"cases/{i}/steps/{j}", s, members, bound)
+
+
+def test_ref(rep, allmodels, p, w, ref, bound):
+    """The model a reference names ("" when unknown), reporting an unknown model or name."""
+    if not isinstance(ref, str):
+        return ""
+    if "/" in ref:
+        mn = ref.split("/", 1)[0]
+        if mn not in allmodels:
+            rep.add("error", p, w, "unknown_model", f'"{mn}" is not a model{suggest(mn, sorted(allmodels))}')
+            return ""
+        return mn
+    if ref not in bound:
+        rep.add("error", p, w, "test_unknown_ref", f'"{ref}" is not bound by an earlier as:')
+        return ""
+    return bound[ref]
+
+
+def test_user(rep, p, w, u, members):
+    if isinstance(u, str) and u != "owner" and u.strip().lower() not in members:
+        rep.add("error", p, w, "test_unknown_user", f'"{u}" is neither owner nor a member of this file (members:)')
+
+
+def test_dollars(rep, p, w, x, bound):
+    """$name and $name.field strings inside a value must name a bound record ($today and $$ excepted)."""
+    if isinstance(x, dict):
+        for k in sorted(x):
+            test_dollars(rep, p, f"{w}/{k}", x[k], bound)
+    elif isinstance(x, list):
+        for i, v in enumerate(x):
+            test_dollars(rep, p, f"{w}/{i}", v, bound)
+    elif isinstance(x, str) and x.startswith("$") and not x.startswith("$$"):
+        name = x[1:].split(".", 1)[0]
+        if name != "today" and name not in bound:
+            rep.add("error", p, w, "test_unknown_ref", f'"{x}": "{name}" is not bound by an earlier as:')
+
+
+def check_test_step(rep, allmodels, p, w, s, members, bound):
+    verbs = [k for k in TEST_VERBS if k in s and not (k == "submit" and isinstance(s[k], bool))]
+    if not verbs:
+        rep.add("error", p, w, "test_step_verb", "a step needs one verb: " + ", ".join(TEST_VERBS))
+        return
+    if len(verbs) > 1:
+        rep.add("error", p, w, "test_step_verb", f'a step has one verb; this one has {", ".join(verbs)}')
+        return
+    verb = verbs[0]
+    for k in sorted(s):
+        if k != verb and k not in TEST_STEP_KEYS[verb]:
+            rep.add("error", p, f"{w}/{k}", "test_step_key", f"{k} is not a key of {test_a(verb)} step")
+    for k in TEST_STEP_NEEDS.get(verb, ()):
+        if k not in s:
+            rep.add("error", p, w, "test_step_key", f"{test_a(verb)} step needs {k}:")
+    if "user" in s and "user" in TEST_STEP_KEYS[verb]:
+        test_user(rep, p, f"{w}/user", s["user"], members)
+    if verb == "notice" and "to" in s:
+        test_user(rep, p, f"{w}/to", s["to"], members)
+    model = ""
+    if verb in ("create", "count", "ledger"):
+        mn = s[verb]
+        if isinstance(mn, str):
+            if mn in allmodels:
+                model = mn
+            else:
+                rep.add("error", p, f"{w}/{verb}", "unknown_model", f'"{mn}" is not a model{suggest(mn, sorted(allmodels))}')
+    elif verb in TEST_REF_VERBS:
+        model = test_ref(rep, allmodels, p, f"{w}/{verb}", s[verb], bound)
+    elif verb in ("action", "transition") and "on" in s:
+        model = test_ref(rep, allmodels, p, f"{w}/on", s["on"], bound)
+    m = allmodels[model][2] if model else None
+    fmap = test_fields(m) if model else {}
+    if model and (verb in ("submit", "cancel", "amend") or (verb == "create" and s.get("submit") is True)):
+        if not (isinstance(m, dict) and m.get("is_submittable") is True):
+            key = "submit" if verb == "create" else verb
+            rep.add("error", p, f"{w}/{key}", "test_not_submittable", f"{model} is not submittable: it has no submit, cancel or amend")
+    if verb == "action" and model and isinstance(s.get("action"), str):
+        names = [a.get("name") for a in _lst(m.get("actions") if isinstance(m, dict) else None) if isinstance(a, dict) and isinstance(a.get("name"), str)]
+        if s["action"] not in names:
+            rep.add("error", p, f"{w}/action", "unknown_action", f'"{s["action"]}" is not an action of {model}{suggest(s["action"], sorted(names))}')
+    if verb == "transition" and model and isinstance(s.get("transition"), str):
+        wf = m.get("workflow") if isinstance(m, dict) else None
+        names = [t.get("name") for t in _lst(wf.get("transitions") if isinstance(wf, dict) else None) if isinstance(t, dict) and isinstance(t.get("name"), str)]
+        if s["transition"] not in names:
+            rep.add("error", p, f"{w}/transition", "workflow_step_unknown", f'"{s["transition"]}" is not a transition of {model}{suggest(s["transition"], sorted(names))}')
+    if model:
+        known = set(fmap) | test_kernel_fields(m)
+        for key in ("set", "fields", "match"):
+            if key in TEST_STEP_KEYS[verb] and isinstance(s.get(key), dict):
+                for k in sorted(s[key]):
+                    if k not in known:
+                        rep.add("error", p, f"{w}/{key}/{k}", "unknown_field", f'"{k}" is not a field of {model}{suggest(k, sorted(known))}')
+        if verb == "ledger" and isinstance(s.get("sum"), str):
+            f = fmap.get(s["sum"])
+            if f is None:
+                rep.add("error", p, f"{w}/sum", "unknown_field", f'"{s["sum"]}" is not a field of {model}{suggest(s["sum"], sorted(fmap))}')
+            elif f.get("type") not in TEST_SUM_TYPES:
+                rep.add("error", p, f"{w}/sum", "test_sum_field", f'"{s["sum"]}" is a {f.get("type")} field: a ledger sums a currency, int, float or percent field')
+        if verb == "ledger" and isinstance(s.get("by"), str) and s["by"] not in known:
+            rep.add("error", p, f"{w}/by", "unknown_field", f'"{s["by"]}" is not a field of {model}{suggest(s["by"], sorted(known))}')
+    if "equals" in s and "equals" in TEST_STEP_KEYS[verb]:
+        eq = s["equals"]
+        if verb in ("count", "notice") and not (test_is_int(eq) and eq >= 0):
+            rep.add("error", p, f"{w}/equals", "test_equals", f"equals of a {verb} step is a whole number of at least 0")
+        elif verb == "ledger" and "by" in s and not isinstance(eq, dict):
+            rep.add("error", p, f"{w}/equals", "test_equals", "with by:, equals maps each value of the field to its sum")
+        elif verb == "ledger" and "by" not in s and not test_is_num(eq):
+            rep.add("error", p, f"{w}/equals", "test_equals", "without by:, equals is the one sum expected")
+    if "where" in s and "where" in TEST_STEP_KEYS[verb]:
+        parens(rep, p, f"{w}/where", s["where"])
+    if verb == "notice" and "record" in s:
+        test_ref(rep, allmodels, p, f"{w}/record", s["record"], bound)
+    for key in ("set", "args", "fields", "match"):
+        if key in s and key in TEST_STEP_KEYS[verb]:
+            test_dollars(rep, p, f"{w}/{key}", s[key], bound)
+    if verb in ("create", "amend") and isinstance(s.get("as"), str):
+        bound[s["as"]] = model
 
 
 if __name__ == "__main__":

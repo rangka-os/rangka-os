@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+name: penawaran
+label: {id: Hasil penawaran}
+records:
+  customer:
+    - {name: CUST-P1, customer_name: CV Penawaran}
+cases:
+  - name: kalah tanpa alasan ditolak
+    steps:
+      - create: quotation
+        as: q
+        submit: true
+        set: {customer: CUST-P1, amount: 750000}
+      - action: mark_outcome
+        on: q
+        args: {outcome: lost}
+        error: lost_reason_required
+      - check: q
+        fields: {outcome: open}
+  - name: kalah dengan alasan dicatat
+    steps:
+      - action: mark_outcome
+        on: q
+        args: {outcome: lost, lost_reason: Harga terlalu tinggi}
+      - check: q
+        fields: {outcome: lost, lost_reason: Harga terlalu tinggi, amount: 750000}

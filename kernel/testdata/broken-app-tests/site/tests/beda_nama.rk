@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+name: nama_lain
+today: 16-03-2026
+cases:
+  - name: tanpa langkah
+    steps: []
+  - name: kunci asing
+    bukan: true
+    steps:
+      - run_jobs: false

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+name: jual
+version: 1.0.0
+title: {id: Penjualan, en: Sales}
+summary: {id: 'Barang, penawaran dan faktur penjualan.'}
+requires: {rangka: '>=0.5', kontak: ^1.0}
+hooks: [quotation.mark_outcome]

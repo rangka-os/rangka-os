@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/test.json
+# Every validator code of contract 0137 except the file-level ones (see site/tests).
+name: salah
+needs: [jual, tidak_ada]
+fixtures: [../../../fixtures/uji, ../../../fixtures/hilang, /etc/rangka]
+records:
+  customer:
+    - {name: CUST-T1, customer_name: PT Uji}
+  pelangan:
+    - {name: X}
+members:
+  - {email: sales@uji.test, role: sales_rep}
+cases:
+  - name: kasus
+    steps:
+      - {fields: {a: 1}}
+      - {create: customer, check: x}
+      - create: customer
+        as: c
+        on: c
+        set: {customer_name: PT C, kota: Bogor}
+      - create: customer
+        submit: true
+        set: {customer_name: $tidak.ada}
+      - create: sales_invoce
+      - submit: c
+      - cancel: belum_ada
+      - check: pelangan/X
+        fields: {customer_name: PT C}
+      - action: mark_outcome
+      - create: quotation
+        as: q
+        set: {customer: $c, amount: 1000}
+      - action: tandai
+        on: q
+        user: siapa@uji.test
+      - check: q
+        fields: {outcom: open, docstatus: 0}
+      - ledger: gl_entry
+        sum: voucher
+        by: akun
+        match: {vocher: X}
+        equals: 0
+      - ledger: gl_entry
+        sum: jumlah
+        equals: {'11300': 1}
+      - ledger: gl_entry
+        sum: amount
+        by: account
+        equals: 5
+      - count: gl_entry
+        where: (entry == 'post'
+        equals: -1
+      - notice: app.buku.faktur_besar
+        record: q
+        to: bukan@uji.test
+        equals: 1.5
+      - check: c
+      - create: biaya
+        as: b
+        set: {keterangan: X, jumlah: 1}
+      - transition: setujuu
+        on: b
+        args: {a: 1}
+      - transition: ajukan
+        on: c
+  - name: kasus
+    steps:
+      - run_jobs: true
+        user: sales@uji.test
+      - {cancel: q, user: owner}

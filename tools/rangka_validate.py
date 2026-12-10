@@ -3968,7 +3968,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_prints(rep, V, allmodels, only, prints, site, letterheads, sdocs.get("config.rk"))
     check_processes(rep, V, allmodels, only, processes)
     check_screens(rep, V, apps, allmodels, only, screens, prints)
-    check_portals(rep, V, apps, allmodels, only, portals, prints)
+    check_portals(rep, V, apps, allmodels, only, portals, prints, site)
     check_mappings(rep, V, allmodels, only, mappings, conns, overlays)
     check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site)  # contract 0116 §5, §7
     check_reports(rep, V, allmodels, only, reports)
@@ -6168,7 +6168,7 @@ def load_portals(rep, portals, app, root):
             portals.append((app, st, p, d))
 
 
-def check_portals(rep, V, apps, allmodels, only, portals, prints=()):
+def check_portals(rep, V, apps, allmodels, only, portals, prints=(), site=None):
     """Portal page files (contract 0073 "Validation"). The first unit that ships a name keeps it."""
     roles = {"owner"}.union(*[a["roles"] for a in apps.values()])
     first, unit_type = {}, {}
@@ -6192,7 +6192,7 @@ def check_portals(rep, V, apps, allmodels, only, portals, prints=()):
             if stem in unit_type and unit_type[stem] != "intake":
                 rep.add("error", p, "(root)", "portal_site_type", f'site page "{stem}" replaces {first[stem]}\'s {unit_type[stem]} page; a site page may only replace an intake page')
                 continue
-        check_portal(rep, V, allmodels, roles, p, d, prints)
+        check_portal(rep, V, allmodels, roles, p, d, prints, site)
 
 
 def portal_field(rep, p, where, m, x):
@@ -6226,7 +6226,7 @@ def portal_print_anchored(pd):
     return True
 
 
-def check_portal(rep, V, allmodels, roles, p, d, prints):
+def check_portal(rep, V, allmodels, roles, p, d, prints, site=None):
     schema_errors(rep, V, "portal", p, d)
     raw = d if isinstance(d, dict) else {}
     t = raw.get("type")
@@ -6250,7 +6250,7 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
         check_order_page(rep, p, raw, m, allmodels)
         return
     if raw.get("type") == "intake":
-        check_intake(rep, p, raw, m, allmodels)
+        check_intake(rep, p, raw, m, allmodels, overlay_personal(site, mn))
         return
     f = portal_field(rep, p, "customer", m, raw.get("customer"))
     if f is not None and ftype(f) != "link":
@@ -6425,7 +6425,7 @@ def check_catalogue(rep, p, raw, m, type_err):
         portal_field(rep, p, f"receipt/{i}", m, x)
 
 
-def check_intake(rep, p, raw, m, allmodels):
+def check_intake(rep, p, raw, m, allmodels, also_personal=()):
     """An intake page (contract 0109 §1): anchor, visitor, the fields a visitor fills and prefill."""
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
     def type_err(where, name, want, got):
@@ -6447,13 +6447,31 @@ def check_intake(rep, p, raw, m, allmodels):
         if isinstance(x, str) and x not in names:
             rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')
     if "consent" not in raw:
-        personal = intake_personal(raw, m)
+        personal = intake_personal(raw, m, also_personal)
         if personal:
             rep.add("warning", p, "(root)", "portal_personal_consent", f'the page writes personal fields ({", ".join(personal)}); declare consent so the visitor agrees before sending')
 
 
-def intake_personal(raw, m):
-    """The personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once (contract 0129 §3)."""
+def overlay_personal(site, name):
+    """The fields <site>/custom/<name>.rk overrides to personal: true (contract 0126 §1), which the kernel's merge marks
+    personal. Mirrors overlayPersonal in validate_portal.go."""
+    if not site:
+        return set()
+    p = rkfile.find(os.path.join(site, "custom"), name)
+    if not p:
+        return set()
+    try:
+        o, _ = rkfile.load(p)
+    except rkfile.RkError:
+        return set()
+    if not isinstance(o, dict) or o.get("model") != name or not isinstance(o.get("overrides"), dict):
+        return set()
+    return {k for k, x in o["overrides"].items() if isinstance(x, dict) and x.get("personal") is True}
+
+
+def intake_personal(raw, m, also_personal=()):
+    """The personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once (contract 0129 §3);
+    also_personal are fields an overlay's overrides make personal (contract 0126)."""
     names = []
     vis = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
     for k in ("name", "phone", "email"):
@@ -6467,7 +6485,7 @@ def intake_personal(raw, m):
     out = []
     for n in names:
         f = fields.get(n)
-        if f is not None and f.get("personal") is True and not isinstance(f.get("money_of"), str) and n not in out:
+        if f is not None and (f.get("personal") is True or n in also_personal) and not isinstance(f.get("money_of"), str) and n not in out:
             out.append(n)
     return out
 

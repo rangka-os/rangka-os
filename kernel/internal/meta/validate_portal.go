@@ -478,15 +478,36 @@ func (v *validator) intakePage(p *Portal, m *Model, all map[string]vis) {
 		}
 	}
 	if _, has := raw["consent"]; !has {
-		if personal := portalPersonal(p, m); len(personal) > 0 {
+		if personal := portalPersonal(p, m, v.overlayPersonal(m.Name)); len(personal) > 0 {
 			v.rep.extra("warning", path, "(root)", "portal_personal_consent", fmt.Sprintf(`the page writes personal fields (%s); declare consent so the visitor agrees before sending`, strings.Join(personal, ", ")))
 		}
 	}
 }
 
+// overlayPersonal are the fields the site overlay of model name overrides to personal: true (contract 0126 §1), which
+// the kernel's merge marks personal. Mirrors overlay_personal in rangka_validate.py.
+func (v *validator) overlayPersonal(name string) map[string]bool {
+	out := map[string]bool{}
+	d := v.reg.Overlays[name]
+	if d == nil || v.reg.Site == nil {
+		return out
+	}
+	o, ok := d.Data.(map[string]any)
+	if !ok || o["model"] != name {
+		return out
+	}
+	for k, x := range asMap(o["overrides"]) {
+		if asMap(x)["personal"] == true {
+			out[k] = true
+		}
+	}
+	return out
+}
+
 // portalPersonal are the personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once
-// (contract 0129 §3). Mirrors intake_personal in rangka_validate.py.
-func portalPersonal(p *Portal, m *Model) []string {
+// (contract 0129 §3); also are the fields an overlay's overrides make personal (contract 0126). Mirrors intake_personal
+// in rangka_validate.py.
+func portalPersonal(p *Portal, m *Model, also map[string]bool) []string {
 	var names []string
 	vis := asMap(p.Raw["visitor"])
 	for _, k := range []string{"name", "phone", "email"} {
@@ -501,7 +522,7 @@ func portalPersonal(p *Portal, m *Model) []string {
 	}
 	var out []string
 	for _, n := range names {
-		if f := m.Field(n); f != nil && f.IsPersonal() && !contains(out, n) {
+		if f := m.Field(n); f != nil && (f.IsPersonal() || also[n] && f.MoneyOf() == "") && !contains(out, n) {
 			out = append(out, n)
 		}
 	}

@@ -28,6 +28,17 @@ func portalIntakeRequired(in meta.PortalInput, f *meta.Field) bool {
 	return f.Required
 }
 
+// portalIntakeShown is field name of m when an intake page may ask for it: shown on pages, and neither computed nor
+// read-only, so an overlay that makes a field read-only (contract 0126 §1) takes it off every form that lists it, as
+// the builder already leaves it out (0129 §6).
+func portalIntakeShown(m *meta.Model, name string) *meta.Field {
+	f := portalShown(m, name)
+	if f == nil || f.ReadOnly || f.Compute != "" {
+		return nil
+	}
+	return f
+}
+
 // GET /p/{org}/{page}/data and …/{token}/data of an intake page.
 func (s *Server) portalIntakeData(w http.ResponseWriter, r *http.Request, hit *portalHit) {
 	ctx := pg.WithOrg(r.Context(), hit.org)
@@ -45,7 +56,7 @@ func (s *Server) portalIntakeData(w http.ResponseWriter, r *http.Request, hit *p
 	}
 	fields := []any{}
 	for _, in := range p.Inputs {
-		f := portalShown(m, in.Field)
+		f := portalIntakeShown(m, in.Field)
 		if f == nil {
 			continue
 		}
@@ -159,7 +170,7 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 	}
 	given, _ := body["fields"].(map[string]any)
 	for _, in := range p.Inputs {
-		f := portalShown(m, in.Field) // the set /data lists
+		f := portalIntakeShown(m, in.Field) // the set /data lists
 		if f == nil {
 			continue
 		}

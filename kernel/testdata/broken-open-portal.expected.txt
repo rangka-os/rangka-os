@@ -47,7 +47,8 @@
 ../modules/jual/portal/tanpa_setuju.rk:1:1  warn   portal_personal_consent  (root)  the page writes personal fields (telepon_rumah, alamat_rumah); declare consent so the visitor agrees before sending
 ../modules/jual/portal/tanpa_telepon.rk:10:3  error  portal_visitor_contact  visitor  catalogue pages need a required visitor.phone: an order is fulfilled away from the counter
 ../modules/jual/portal/tanpa_terima.rk:1:1  error  portal_slot_missing  (root)  intake pages need "thanks"
+../site/portal/hubungi.rk:1:1  warn   portal_personal_consent  (root)  the page writes personal fields (hp); declare consent so the visitor agrees before sending
 ../site/portal/pakai_session.rk:1:1  error  portal_site_type  (root)  site page "pakai_session" replaces jual's catalogue page; a site page may only replace an intake page
 ../site/portal/x_toko.rk:3:7  error  portal_site_type  type  a site portal page must be an intake page, not catalogue; catalogues and order pages come with a module
 
-50 error(s), 1 warning(s)
+50 error(s), 2 warning(s)

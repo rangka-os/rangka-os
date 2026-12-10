@@ -211,6 +211,28 @@ Both validators report the same codes (output byte-identical, `make compare-pyth
 - The page checks a chosen file's type and size before uploading (the kernel still sniffs the bytes), uploads files
   one at a time, and holds the submit until every upload has finished.
 
+## Beside waves 1-6 (integration)
+
+- **Overlay overrides (0126) and personal fields (0128).** A form reads the merged model: an overlay's `personal: true`
+  marks the field in `/data` and counts for `portal_personal_consent` in both validators (the warning names a field
+  only the company's overlay made personal); an overlay's `required` makes the form ask for the field
+  (`400 portal_required`) unless the page says otherwise; a field an overlay makes `read_only` is taken off every form
+  that lists it, kernel side (`/data` and the submit), as the builder already leaves read-only and computed fields out.
+- **Field types (0111).** The builder offers the types the kernel's `portalIntakeValue` takes; `markdown`, `barcode`,
+  `money`, `multiselect`, `multilink`, `daterange` and `link` stay refused (`portal_field_type`).
+- **Access log (0123).** A visitor's submit into a `sensitive` model is a write, not a read: no `access.*` entry; the
+  audit keeps `portal.open.create`.
+- **IP allowlist (0114).** Public routes (`/p/...`: `data`, `upload`, `submit`) are not behind the allowlist, which
+  limits members' roles: a visitor at any address still sends a form. The owner's builder is: from an address the
+  owner's role may not use, Halaman publik (`GET /api/v1/portal`) and the change set that writes the form answer
+  `403 ip_not_allowed`.
+- **Data patches (0134).** A site has no `patches/`: a folder there is not read, `GET /api/v1/patches` lists none of
+  it, and a change set cannot write `patches/<name>.rk` at the site level (the path pattern allows `portal/` only).
+- **OpenAPI (0133).** The public form routes are not in the data API's document.
+- **Language (0125).** The web portal stays Indonesian (0125 leaves the public portal pages out); the builder's
+  strings in the app go through `T()` with English entries (`tools/i18n_report.py --strict`: 0 missing). The change
+  set's title stays Indonesian like every Ubah change set title.
+
 ## Consequences
 
 - A business makes a complaint, registration or service form in the app and prints its QR the same day.

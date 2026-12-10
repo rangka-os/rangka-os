@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# the company marks hp personal (contract 0126 §1): a form writing it needs consent like an app's personal field
+model: prospek
+overrides:
+  hp: {personal: true}

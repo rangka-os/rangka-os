@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# writes hp, which only the company's overlay marks personal, without consent: portal_personal_consent (contract 0129 §3)
+type: intake
+model: prospek
+label: {id: Hubungi kami}
+visitor:
+  phone: {field: hp, required: true}
+fields:
+  - {field: pesan, required: true}
+thanks: {id: Terima kasih.}

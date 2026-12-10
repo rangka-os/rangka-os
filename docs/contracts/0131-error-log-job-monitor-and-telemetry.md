@@ -148,6 +148,9 @@ whole installation's, so no organisation's credential reads them.
 | `rangka_errors_total`, `rangka_errors_dropped_total` | counter | `source` / none |
 | `rangka_db_pool_connections` | gauge | `state` (`open`, `idle`) |
 | `rangka_realtime_connections` | gauge | none |
+| `rangka_cache_up`, `rangka_realtime_up` | gauge (1/0) | `driver` (0136: `memory`/`valkey`, `postgres`/`valkey`) |
+| `rangka_cache_fallback`, `rangka_realtime_relay` | gauge (1/0) | none (0136 §2: the fallback serves; §3: this instance relays) |
+| `rangka_cache_requests_total` | counter | `driver`, `result` (`hit`, `miss`, `skipped`) |
 | `rangka_otlp_spans_exported_total`, `rangka_otlp_spans_dropped_total`, `rangka_otlp_export_failures_total` | counter | none / `signal` (only with OTLP on) |
 | `rangka_build_info` | gauge (1) | `version`, `go_version` |
 | `process_start_time_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes` | gauge | none |

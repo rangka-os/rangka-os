@@ -44,6 +44,31 @@ func (s *Server) setupObservability(reg *meta.Registry, logf func(string, ...any
 	tel.Reg.Gauge("rangka_realtime_connections", "Open realtime (event stream) connections.", nil, func(context.Context) []telemetry.Sample {
 		return []telemetry.Sample{{Value: float64(s.Hub.Connections())}}
 	})
+	// the drivers of contract 0136: which runs, whether it answers, the memory fallback and the realtime relay
+	b2f := func(b bool) float64 {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	tel.Reg.Gauge("rangka_cache_up", "Whether the cache driver answers (1) or not (0).", []string{"driver"}, func(context.Context) []telemetry.Sample {
+		cs := s.Engine.Cache.Stats()
+		return []telemetry.Sample{{Labels: []string{cs.Driver}, Value: b2f(cs.OK)}}
+	})
+	tel.Reg.Gauge("rangka_cache_fallback", "1 while Valkey is unreachable and the fallback serves.", nil, func(context.Context) []telemetry.Sample {
+		return []telemetry.Sample{{Value: b2f(s.Engine.Cache.Stats().Fallback)}}
+	})
+	tel.Reg.CounterFunc("rangka_cache_requests_total", "Cache reads by result (hit, miss) and values not stored (skipped).", []string{"driver", "result"}, func(context.Context) []telemetry.Sample {
+		cs := s.Engine.Cache.Stats()
+		return []telemetry.Sample{{Labels: []string{cs.Driver, "hit"}, Value: float64(cs.Hits)}, {Labels: []string{cs.Driver, "miss"}, Value: float64(cs.Misses)},
+			{Labels: []string{cs.Driver, "skipped"}, Value: float64(cs.Skipped)}}
+	})
+	tel.Reg.Gauge("rangka_realtime_up", "Whether this instance listens (postgres) or is subscribed (valkey) for events.", []string{"driver"}, func(context.Context) []telemetry.Sample {
+		return []telemetry.Sample{{Labels: []string{s.Hub.Driver()}, Value: b2f(s.Hub.Listening())}}
+	})
+	tel.Reg.Gauge("rangka_realtime_relay", "1 when this instance relays rk_events to Valkey (one per database).", nil, func(context.Context) []telemetry.Sample {
+		return []telemetry.Sample{{Value: b2f(s.Hub.Relaying())}}
+	})
 
 	if tok := os.Getenv(api.MetricsTokenEnv); tok != "" {
 		logx.RegisterSecret(tok)

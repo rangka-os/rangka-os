@@ -221,3 +221,32 @@ Made while implementing, with the option most consistent with the existing contr
   more.
 - **Validator:** `sms` is a valid flow and message channel in both validators (`make compare-python` identical); the
   broken fixtures that used `sms` as the invalid value use `telegram`.
+
+## Beside waves 1-8
+
+Built after this contract was written, beside it:
+
+- **Scheduled delivery (0121).** `channel: sms` is a third delivery channel shaped like WhatsApp: `text` only
+  (`format_channel`), to the member record's phone (`no_phone` skips, `recipient_no_phone` warns), through
+  `notify.sms.call`, `sms_available` in `GET /schedules`, offered in Kiriman terjadwal. With `ref`, the message id is
+  derived from the schedule, the slot and the number, so a rerun of the slot sends once.
+- **Message language (0116, 0125).** A `sms` step's text to a number that is the phone of a current member's member
+  record is rendered in that member's language and zone; every other number (a customer's) gets the business's, as
+  the audit entry and the log do. WhatsApp keeps the business's text everywhere (template messages are approved in
+  one language).
+- **Personal data (0128).** Phone numbers are personal data: an erasure scrubs the person's values, and their numbers
+  as the step sent them (digits only), from the input of call jobs to `notify.sms.call` and `notify.whatsapp.call`,
+  and cancels those not yet run; the outcome counts them as `messages`.
+- **Error log (0131).** A failed SMS call is a `call` job failure in the error log, as WhatsApp's is.
+- **App tests (0137).** In a test file a flow's `sms` step queues its call job; `run_jobs` runs it in the sandbox
+  organisation (simulated, nothing sent) and `notice:` sees the notice to the members the step names.
+- **Dashboard filters (0122).** The outlet and date range are part of a dashboard's cache key, so through Valkey each
+  filter combination has its own entry on every instance. Pivot and query reports (0120) are not cached.
+- **Access log (0123).** A dashboard over a sensitive model served from the Valkey cache writes `access.report` with
+  its filters, as a computed one does.
+- **Telemetry (0131).** `/metrics` has `rangka_cache_up{driver}`, `rangka_cache_fallback`,
+  `rangka_cache_requests_total{driver,result}`, `rangka_realtime_up{driver}` and `rangka_realtime_relay` beside the
+  status fields of §2 and §3.
+- **Sessions and tokens (0114 §4).** The `session_end` and `token_end` events start as `NOTIFY` from the triggers and
+  reach every instance through the relay, so ending a session on instance A closes its event stream on instance B
+  (test with two kernels).

@@ -6,16 +6,17 @@ Reference: [system.rk](/reference/schema/system).
 
 ```yaml
 db:        {driver: postgres, url: '${DATABASE_URL}', isolation: shared}
-cache:     {driver: memory, max_mb: 64}            # or valkey
+cache:     {driver: memory, max_mb: 64}            # Valkey: RANGKA_CACHE_DRIVER=valkey, contract 0136
 queue:     {driver: postgres, workers: 4, retries: 3, dead_letter_after: 24h}
 scheduler: {driver: internal, timezone: Asia/Jakarta}
-realtime:  {driver: postgres, transports: [sse]}    # LISTEN/NOTIFY; valkey for many nodes
+realtime:  {driver: postgres, transports: [sse]}    # LISTEN/NOTIFY; Valkey for many nodes: RANGKA_REALTIME_DRIVER=valkey
 files:     {driver: local, path: ./data/files, max_upload_mb: 20}   # S3: RANGKA_FILES_DRIVER=s3, contract 0097
 search:    {driver: postgres, vectors: false}
 notify:
   email:    {driver: smtp, host: '${SMTP_HOST}', from: Kopi Senja <halo@kopisenja.id>}
   push:     {enabled: true}                         # keys from the server's environment (RANGKA_VAPID_*, RANGKA_FCM_*)
-  whatsapp: {enabled: true, connector: whatsapp_business}
+  whatsapp: {enabled: true, call: fonnte.send_text, to: target, text: message}
+  sms:      {call: zenziva.send_sms, ref: message_ref}  # through a connector action, contract 0136
 auth:
   issuer: https://kopisenja.rangka.cloud
   two_factor: owners
@@ -34,13 +35,16 @@ audit:     {enabled: true, retention_days: 365}
 | `cache: 5m` on a dashboard | Reuses computed results per organisation and period, dropped on any write | cache |
 | `notify:` step in a flow | Puts a notice in the app's notifications of the people it names; mails it with `notify.email` `driver: smtp` (`host`, `port` 587 STARTTLS or 465 TLS, `username`, `password` as `${ENV}`, `from`) when no host runs the kernel; a hosted kernel leaves mail to the host ([contract 0066](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0066-kernel-notices.md)) | notify |
 | `notify:` step with `channel: push` | Also pushes the notice to the phones and browsers of the people who get it (Web Push, FCM), when the operator set the push keys ([contract 0098](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0098-push-notifications.md)) | notify |
+| `notify:` step with `channel: whatsapp` or `channel: sms` | Sends the text to every phone number among the recipients through the connector action `notify.whatsapp.call` or `notify.sms.call` names, as queued connector calls ([contract 0116](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0116-notification-rules-and-message-files.md) §10, [0136](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0136-valkey-drivers-and-sms.md) §4); with `ref`, each message carries an id the connector sends once | notify, a connector |
 
 ## Drivers, transports and connectors
 
-- **Drivers** serve a capability: Postgres or Valkey for the queue, local disk or S3 for files, SMTP or a log for email.
+- **Drivers** serve a capability: memory or Valkey for the cache, Postgres or Valkey for realtime, local disk or S3
+  for files, SMTP or a log for email.
 - **SSE and WebSocket** are transports of `realtime`, not separate capabilities.
-- **SMTP, FCM and SMS** are drivers under `notify`, not connectors. Connectors integrate the business with outside
-  services (WhatsApp, QRIS, marketplaces) — see [Connectors](/ecosystem/connectors).
+- **SMTP, Web Push and FCM** are drivers under `notify`, not connectors. WhatsApp and SMS go out through a connector
+  action the site names (`notify.whatsapp.call`, `notify.sms.call`). Connectors integrate the business with outside
+  services (WhatsApp, SMS, QRIS, marketplaces) — see [Connectors](/ecosystem/connectors).
 
 ## Secrets
 
@@ -89,9 +93,13 @@ refuses literal passwords and keys, and `/meta` redacts every secret value.
 
 Working: Postgres, memory cache, Postgres queue and scheduler, SSE over LISTEN/NOTIFY, audit, and record
 attachments on local disk ([contract 0011](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0011-attachments.md)).
-Email: with `notify.email` `driver: smtp` the kernel sends mail itself (below). Logged only: push and WhatsApp
-sending, and email without an SMTP server (the log driver writes them to the server log and the audit log). Not
-yet: Valkey drivers (the cache driver is a stub), OpenSearch, vector search, a `cache:` on models. Attachments and
-backups in an S3-compatible bucket are the operator's environment (`RANGKA_FILES_DRIVER=s3`, `RANGKA_S3_*`), not
-`system.rk` ([contract 0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md));
+Email: with `notify.email` `driver: smtp` the kernel sends mail itself (above). Push with the operator's keys
+(contract 0098); WhatsApp and SMS through a connector action (contracts 0116, 0136); without them they are logged
+only (the log driver writes them to the server log and the audit log). For several replicas the cache and realtime
+run on Valkey when the operator sets `RANGKA_CACHE_DRIVER=valkey`, `RANGKA_REALTIME_DRIVER=valkey` and
+`RANGKA_VALKEY_URL` ([contract 0136](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0136-valkey-drivers-and-sms.md));
+`driver: valkey` in `system.rk` alone keeps the defaults. Not yet: a Valkey queue, OpenSearch, vector search, a
+`cache:` on models. Attachments and backups in an S3-compatible bucket are the operator's environment
+(`RANGKA_FILES_DRIVER=s3`, `RANGKA_S3_*`), not `system.rk`
+([contract 0097](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0097-s3-storage.md));
 `files.driver: s3` in `system.rk` only works together with it.

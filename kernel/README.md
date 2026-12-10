@@ -79,8 +79,9 @@ internal/auth (Rangka ID: sessions, rk_ tokens, OIDC)   internal/mcp (JSON-RPC t
 | `internal/store` | Model → table compiler (`r_<model>`, child tables, indexes on links/docstatus/unique), diff-based migrations (add tables, columns, indexes; risk levels, reverse steps, destructive steps behind a flag), `rk_meta_files` hashes, record I/O, naming counters, audit, NOTIFY. |
 | `internal/engine` | The lifecycle and everything computed from records (see below). |
 | `internal/jobs` | Queue (`rk_jobs`) and scheduler (flows with `schedule:` in `system.rk scheduler.timezone`). |
-| `internal/realtime` | NOTIFY listener and SSE fan-out with `?models=` filter and 15 s heartbeat. |
-| `internal/cache` | Cache interface, memory TTL driver, Valkey stub. |
+| `internal/realtime` | NOTIFY listener and SSE fan-out with `?models=` filter and 15 s heartbeat; with `RANGKA_REALTIME_DRIVER=valkey` one instance relays to a Valkey channel every instance subscribes to (contract 0136). |
+| `internal/cache` | Cache interface, memory TTL driver, Valkey driver shared by every instance (`RANGKA_CACHE_DRIVER=valkey`, contract 0136). |
+| `internal/valkey` | Minimal RESP2 client (commands, pool, subscribe) and `valkeytest`, the in-repo server the tests use. |
 | `internal/auth` | Passwords, sessions (`rk_session` cookie), API tokens (`rk_…`), OIDC provider (discovery, authorize code + PKCE S256, token, userinfo, JWKS; RS256 key generated on first use and stored in `rk_keys`). |
 | `internal/changeset` | Change sets, JSON Patch, risk/layer assessment. |
 | `internal/mcp` | MCP over Streamable HTTP (JSON responses), tools fixed by CONTRACTS. |
@@ -178,7 +179,9 @@ table, site, apps, uploads) and `restore` rebuilds it into an empty database and
 * Flows: `find`, `find_all`, `create`/`update` (with `set:`), `notify` (log driver; `channel: email` queues
   one `notify_email` job per member address when `system.rk` `notify.email` sets `driver: smtp`, `internal/mail`;
   `channel: push` queues one `notice_push` job per recipient of the notice when the operator set the
-  `RANGKA_VAPID_*` or `RANGKA_FCM_CREDENTIALS` variables, `internal/push`, contract 0098), `call` (recorded; no
+  `RANGKA_VAPID_*` or `RANGKA_FCM_CREDENTIALS` variables, `internal/push`, contract 0098; `channel: whatsapp` and
+  `channel: sms` queue one connector call per phone number when `notify.whatsapp.call` / `notify.sms.call` name an
+  action, contracts 0116 §10 and 0136 §4), `call` (recorded; no
   connector runtime yet), `if`/`then`/`else`, `wait` (queues the rest), `approve` (the rest waits for a decision),
   each with `if:`/`as:`.
 * Document approvals (contract 0007): a `submit`, `cancel` or action that matches a model's approval policy answers

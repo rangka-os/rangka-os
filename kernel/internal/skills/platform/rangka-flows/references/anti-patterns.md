@@ -14,7 +14,7 @@
 | A site flow named like a module flow (`stock_low_alert`) | The site file replaces the shipped flow silently (0016) | Prefix site flows `x_` |
 | A flow that relies on another flow firing from its writes | Writes by a flow start no flows | Put both steps in one flow, or react to the original event in each |
 | `notify: owner@toko.id` | Raised to high (`notice_literal_email`); people change, addresses leak | Notify a role (`finance_manager`) or a user record variable |
-| Sending customers WhatsApp via `notify` with `channel: whatsapp` | Notices reach members only; the channel only logs today | A person sends from the document, or a connector `call:` when one exists and `connectors_run` is true |
+| Promising customers WhatsApp or SMS via `notify` without checking the site | The channel sends only when `system.rk` `notify.whatsapp.call` / `notify.sms.call` names a connector action; otherwise it only logs | Check `capabilities.notify.<channel>.driver` (`connector`); when it is `log`, a person sends from the document or the operator sets the key |
 | Customer phone, address, NIK or notes in a notice | Leaves the system by mail; `notice_personal_field` | Document number and short facts; details behind `record:` |
 | A flow that decides an amount or a quantity from text or a model guess | Money and stock must be deterministic | CEL over stored fields only; a person enters or confirms the figure |
 | A flow without `description` | The owner reads the kernel's generic sentence in Proses bisnis | `description: {id: ...}`, conditions included |

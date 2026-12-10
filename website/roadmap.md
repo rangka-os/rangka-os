@@ -29,7 +29,8 @@ Pre-releases `v0.5.0-alpha.*` are on GitHub Releases and npm (`next` tag). Not r
 
 1. Swap the remaining stand-ins (chi, cel-go, River, jsonschema, yaml.v3), one library at a time.
 2. Connector runtime (contract 0002) and connector secrets (0017); WhatsApp → lead first, then QRIS.
-3. Delivery drivers: email and push for `notify`; S3 for files; Valkey for cache and realtime.
+3. Delivery drivers: a Valkey queue (email, push, WhatsApp and SMS for `notify`, S3 for files and Valkey for the
+   cache and realtime are built: contracts 0066, 0097, 0098, 0116, 0136).
 4. Relations: related lists and trees (`on_delete` and many-to-many shipped: contracts 0106, 0115).
 5. Edge agent for outlet devices and offline sync (contracts 0003, 0006).
 6. Rangka AI on a real model; Rangka Cloud onboarding.

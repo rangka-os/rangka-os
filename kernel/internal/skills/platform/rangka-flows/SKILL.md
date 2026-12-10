@@ -158,14 +158,15 @@ approvals:
 | Email to members | same step; mailed when `notify.email` is `smtp` or the host mails | `channel: email` turns mail on by default for that notice; people change it in Pengaturan → Notifikasi |
 | Push to phones and browsers | same step with `channel: push`: the inbox notice, plus a push to every device of each person who gets it | only where the operator set push up (`/system/status` `capabilities.notify.push.ok`); people turn it on per device in the account menu. Not configured: the step stays on the log, the inbox still works (contract 0098) |
 | WhatsApp | `channel: whatsapp` to phone numbers (`notify: customer.phone`) | sent through the connector action `system.rk` `notify.whatsapp.call` names (contract 0116 §10); without it the step only logs. Setting that key is the operator's (`system.rk` is high risk) |
-| SMS | none | a connector `call:` (check `rangka_catalogue`) |
-| Customer messages | `channel: whatsapp` with a link path to the customer's phone, or a person sends (print "Pesan tagihan WA") | never a notice: notices and e-mail go to members only |
+| SMS | `channel: sms` to phone numbers, as WhatsApp | sent through the connector action `system.rk` `notify.sms.call` names (an SMS connector such as `zenziva` or `twilio`, contract 0136 §4); without it the step only logs. With `notify.sms.ref` a step with `id:` sends each message once, also on a rerun |
+| Customer messages | `channel: whatsapp` or `channel: sms` with a link path to the customer's phone, or a person sends (print "Pesan tagihan WA") | never a notice: notices and e-mail go to members only |
 | Another system the business runs (warehouse, accounting, a script) | an outbound webhook the owner makes in Console → Webhook keluar, or `webhooks:` in `system.rk`; a flow adds a custom event with `emit:` | contract 0092; see below |
 
 - When the owner wants customers messaged (WA reminders, tagihan), say plainly: a notice and an e-mail reach the
-  business's own members only, never customers; customers get WhatsApp through the site's WhatsApp connector, or a
+  business's own members only, never customers; customers get WhatsApp or SMS through the site's connector, or a
   message a person sends. Customer phone numbers never go in a notice's text. Check `capabilities` and `system.rk`
-  `notify.whatsapp` first; when it is not set, say the step will only log until the operator sets it.
+  `notify.whatsapp` / `notify.sms` first (`capabilities.notify.<channel>.driver` is `connector` when it sends); when
+  it is not set, say the step will only log until the operator sets it.
 - **Who** (`notify:`): a role (`owner`, `finance`); a field of the trigger record or the records found (a member field,
   a link to `user`, names that member); a variable holding a record; or a **link path** `<link>.<field>`
   (`customer.phone`): the field read from the record the trigger record's link names, one hop, with the flow actor's

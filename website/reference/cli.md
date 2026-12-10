@@ -485,6 +485,33 @@ Firebase service account JSON file (or the JSON itself). Either transport works 
 - `system.rk` `notify.push` `enabled: false` or `driver: log` keeps a site's push steps on the log. `/system/status`
   `capabilities.notify.push` says whether push works, why not, and counts devices and the last day's sends.
 
+## Several replicas (Valkey)
+
+Kernel replicas behind one load balancer can share their cache and their realtime fan-out through a Valkey (or
+Redis) server ([contract 0136](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0136-valkey-drivers-and-sms.md)).
+Like the S3 settings, they are the operator's environment, never `system.rk`. Set the same values on every replica:
+
+| Variable | Meaning |
+| --- | --- |
+| `RANGKA_CACHE_DRIVER` | `memory` (default) or `valkey`: the dashboards cache, shared by every replica |
+| `RANGKA_REALTIME_DRIVER` | `postgres` (default: every replica listens on Postgres) or `valkey`: one replica relays events to a Valkey channel every replica subscribes to |
+| `RANGKA_VALKEY_URL` | `redis://`, `rediss://` (TLS), `valkey://` or `valkeys://` `[user[:password]@]host[:port][/db]`; `RANGKA_VALKEY_URL_FILE` reads it from a file |
+| `RANGKA_VALKEY_PREFIX` | the start of every key and channel, default `rangka:`; give each installation sharing one Valkey its own |
+| `RANGKA_VALKEY_CA_FILE` | PEM certificates to trust besides the system's |
+
+- A driver value other than these, or `valkey` without a usable URL, stops `serve` with a message naming the
+  variable (never the value). A Valkey that does not answer does not: the cache uses a memory cache per replica
+  (`system.rk` `cache.fallback: none` turns that off) and tries Valkey again every 5 seconds; realtime reconnects
+  every 2 seconds.
+- Events still start in Postgres, on commit. The replica that holds a Postgres advisory lock relays them; when it
+  stops, another takes over within 2 seconds. `/system/status` says `driver: valkey` and, per replica, `relay`.
+- Cached values keep their types, and a write drops its organisation's dashboards on every replica at once (a
+  generation counter, so the cost does not grow with the cache).
+- The Valkey must be private to the installation (a password, TLS, a private network): anyone who can publish on
+  its channel can send events to open screens.
+- `system.rk` `cache.driver: valkey` or `realtime.driver: valkey` without these variables keeps the defaults and logs
+  a warning; `cache.url` is never read.
+
 ## Permissions
 
 Model `permissions:` are enforced in REST, MCP, SSE, print, attachments and the flows people start. Actions are the
@@ -571,6 +598,7 @@ made by `npm create @rangka-os` needs no flags:
 | `RANGKA_PACKAGES` | `--packages`: the package cache (default `<parent of the site>/.rangka/packages`) |
 | `RANGKA_PACKAGE_INDEX` | none: the package index URL (else `system.rk packages.index`, else the official index) |
 | `RANGKA_FILES_DRIVER`, `RANGKA_S3_*` | none: attachments and backups in an S3-compatible bucket, see [Object storage (S3)](#object-storage-s3) |
+| `RANGKA_CACHE_DRIVER`, `RANGKA_REALTIME_DRIVER`, `RANGKA_VALKEY_*` | none (serve): the cache and realtime on Valkey for several replicas, see [Several replicas (Valkey)](#several-replicas-valkey) |
 | `RANGKA_ADDR` | `--addr` |
 | `RANGKA_CORS_ORIGINS` | none (serve): browser origins, besides the kernel's own (the origin of `auth.issuer`), that may call `/api/`, `/mcp`, `/auth/` and `/oauth/` with credentials, such as a Console served from another host or `http://localhost:8000` in development. Exact `scheme://host[:port]` entries separated by commas or spaces; no wildcards or suffixes (an entry with `*`, a path, another scheme or a bad port is logged and ignored; an internationalised host is matched in punycode). `--dev-open` adds nothing. See [REST API](/reference/rest-api#browsers-and-cors) |
 | `RANGKA_PASSKEY_ORIGINS` | none (serve): page origins, besides the origin of `auth.issuer`, where passkeys may be added and used, for a kernel reached under more than one host name. Exact `scheme://host[:port]` entries separated by commas or spaces, each on the host of `auth.issuer` or below it (others are ignored); when the issuer is `localhost`, any `localhost` port is accepted without it. See [contract 0127](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0127-passkeys.md) |

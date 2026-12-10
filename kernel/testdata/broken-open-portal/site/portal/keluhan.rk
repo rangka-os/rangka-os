@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a valid site form (contract 0129 §1): no report
+type: intake
+model: prospek
+label: {id: Keluhan}
+visitor:
+  name: {field: nama, required: true}
+fields:
+  - {field: pesan, required: true}
+  - {field: alamat_rumah}
+thanks: {id: Terima kasih.}
+consent: {id: Saya setuju data saya dipakai untuk menjawab keluhan ini.}
+attachments: {max_files: 2, accept: [image]}
+notify: [owner, kantor]

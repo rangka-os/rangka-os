@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# intake slots on a document page (contract 0129)
+type: document
+model: pesanan_web
+label: {id: Dokumen lampiran}
+attachments: {max_files: 1}
+consent: {id: Setuju.}
+notify: [gudang]

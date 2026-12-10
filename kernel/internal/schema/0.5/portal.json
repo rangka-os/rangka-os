@@ -641,6 +641,68 @@
       "minimum": 1,
       "maximum": 2000,
       "description": "intake: creates per page per day; default 200"
+    },
+    "attachments": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "intake: files a visitor may add; they become attachments of the created record (contract 0129 §2)",
+      "properties": {
+        "label": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "description": "the label above the file picker; default Lampiran"
+        },
+        "max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "files per submit; default 3"
+        },
+        "max_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "megabytes per file; default 5"
+        },
+        "accept": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "image",
+              "pdf"
+            ]
+          },
+          "description": "image (JPEG, PNG, WebP) and/or pdf; default both"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "at least one file; default false"
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 400
+      },
+      "description": "intake: consent text the visitor must tick before sending (contract 0129 §3)"
+    },
+    "notify": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "description": "intake: roles told of every new submission (contract 0129 §4)"
     }
   }
 }

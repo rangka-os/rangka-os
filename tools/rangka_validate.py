@@ -3856,6 +3856,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_mappings(rep, mappings, "", site)
         load_messages(rep, messages, "", site)
         load_reports(rep, reports, "", site)
+        load_portals(rep, portals, "", site)   # site forms (contract 0129 §1)
         load_translations(rep, translations, "", site)
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
@@ -6141,12 +6142,12 @@ PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "orde
 PORTAL_BUILT = {"document", "order_page", "catalogue", "intake"}
 PORTAL_SLOT_ORDER = ["customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status", "options",
                      "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-                     "daily_max", "lifetime_days", "lines"]
+                     "daily_max", "lifetime_days", "lines", "attachments", "consent", "notify"]
 PORTAL_SLOTS = {
     "document": {"customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"},
     "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
     "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
-    "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max"},
+    "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"},
 }
 PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
                "intake": ["fields", "thanks"]}
@@ -6170,16 +6171,27 @@ def load_portals(rep, portals, app, root):
 def check_portals(rep, V, apps, allmodels, only, portals, prints=()):
     """Portal page files (contract 0073 "Validation"). The first unit that ships a name keeps it."""
     roles = {"owner"}.union(*[a["roles"] for a in apps.values()])
-    first = {}
+    first, unit_type = {}, {}
     for app, stem, p, d in portals:
-        dup = stem in first
-        if not dup:
-            first[stem] = app
+        dup = False
+        if app != "":   # the site is never a second unit: its page replaces (contract 0129 §1)
+            dup = stem in first
+            if not dup:
+                first[stem] = app
+                unit_type[stem] = d.get("type") if isinstance(d, dict) and isinstance(d.get("type"), str) else ""
         if only and app not in only:
             continue
         if dup:
             rep.add("error", p, "(root)", "duplicate_portal", f'portal page "{stem}" is already shipped by {first[stem]}; page names are unique per site')
             continue
+        if app == "":
+            t = d.get("type") if isinstance(d, dict) else None
+            if isinstance(t, str) and t != "intake":
+                rep.add("error", p, "type", "portal_site_type", f'a site portal page must be an intake page, not {t}; catalogues and order pages come with a module')
+                continue
+            if stem in unit_type and unit_type[stem] != "intake":
+                rep.add("error", p, "(root)", "portal_site_type", f'site page "{stem}" replaces {first[stem]}\'s {unit_type[stem]} page; a site page may only replace an intake page')
+                continue
         check_portal(rep, V, allmodels, roles, p, d, prints)
 
 
@@ -6220,9 +6232,12 @@ def check_portal(rep, V, allmodels, roles, p, d, prints):
     t = raw.get("type")
     if isinstance(t, str) and t not in PORTAL_BUILT and t in PORTAL_TYPES:
         rep.add("error", p, "type", "portal_type_unbuilt", f'page type "{t}" is reserved and not built yet; use document')
-    for i, r in enumerate(raw.get("share") if isinstance(raw.get("share"), list) else []):
-        if isinstance(r, str) and r not in roles:
-            rep.add("error", p, f"share/{i}", "portal_unknown_role", f'role "{r}" is not a role of any module or app{suggest(r, roles)}')
+    for slot in ("share", "notify"):
+        if slot == "notify" and "notify" not in PORTAL_SLOTS[t if isinstance(t, str) and t in PORTAL_SLOTS else "document"]:
+            continue   # reported as portal_slot_unused
+        for i, r in enumerate(raw.get(slot) if isinstance(raw.get(slot), list) else []):
+            if isinstance(r, str) and r not in roles:
+                rep.add("error", p, f"{slot}/{i}", "portal_unknown_role", f'role "{r}" is not a role of any module or app{suggest(r, roles)}')
     mn = raw.get("model") if isinstance(raw.get("model"), str) else ""
     if isinstance(raw.get("model"), str) and mn not in allmodels:
         rep.add("error", p, "model", "portal_unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
@@ -6431,6 +6446,30 @@ def check_intake(rep, p, raw, m, allmodels):
     for i, x in enumerate(raw.get("prefill") if isinstance(raw.get("prefill"), list) else []):
         if isinstance(x, str) and x not in names:
             rep.add("error", p, f"prefill/{i}", "portal_prefill_field", f'"{x}" is not one of the page\'s fields')
+    if "consent" not in raw:
+        personal = intake_personal(raw, m)
+        if personal:
+            rep.add("warning", p, "(root)", "portal_personal_consent", f'the page writes personal fields ({", ".join(personal)}); declare consent so the visitor agrees before sending')
+
+
+def intake_personal(raw, m):
+    """The personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once (contract 0129 §3)."""
+    names = []
+    vis = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    for k in ("name", "phone", "email"):
+        e = vis.get(k) if isinstance(vis.get(k), dict) else {}
+        if isinstance(e.get("field"), str):
+            names.append(e["field"])
+    for x in raw.get("fields") if isinstance(raw.get("fields"), list) else []:
+        if isinstance(x, dict) and isinstance(x.get("field"), str):
+            names.append(x["field"])
+    fields = fields_of({"fields": with_twins([f for f in m.get("fields", []) if isinstance(f, dict)])})
+    out = []
+    for n in names:
+        f = fields.get(n)
+        if f is not None and f.get("personal") is True and not isinstance(f.get("money_of"), str) and n not in out:
+            out.append(n)
+    return out
 
 
 def check_order_page(rep, p, raw, m, allmodels):

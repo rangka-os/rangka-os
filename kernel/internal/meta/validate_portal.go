@@ -2,6 +2,7 @@ package meta
 
 import (
 	"fmt"
+	"strings"
 )
 
 // portalRefused are field types a portal page never shows (contract 0073 §2).
@@ -23,10 +24,15 @@ func (v *validator) validatePortals() {
 		}
 	}
 	seen := map[string]string{}
+	unitType := map[string]string{} // the first unit page's type by name, for a site page that replaces it
 	for _, p := range v.reg.portalFiles {
-		first, dup := seen[p.Name]
-		if !dup {
-			seen[p.Name] = p.App
+		first, dup := "", false
+		if p.App != "" { // the site is never a second unit: its page replaces (contract 0129 §1)
+			first, dup = seen[p.Name]
+			if !dup {
+				seen[p.Name] = p.App
+				unitType[p.Name] = p.Type
+			}
 		}
 		if v.skip(p.App) {
 			continue
@@ -34,6 +40,16 @@ func (v *validator) validatePortals() {
 		if dup {
 			v.rep.extra("error", p.Doc.Path, "(root)", "duplicate_portal", fmt.Sprintf(`portal page "%s" is already shipped by %s; page names are unique per site`, p.Name, first))
 			continue
+		}
+		if p.App == "" {
+			if t, ok := p.Raw["type"].(string); ok && t != "intake" {
+				v.rep.extra("error", p.Doc.Path, "type", "portal_site_type", fmt.Sprintf(`a site portal page must be an intake page, not %s; catalogues and order pages come with a module`, t))
+				continue
+			}
+			if ut, ok := unitType[p.Name]; ok && ut != "intake" {
+				v.rep.extra("error", p.Doc.Path, "(root)", "portal_site_type", fmt.Sprintf(`site page "%s" replaces %s's %s page; a site page may only replace an intake page`, p.Name, seen[p.Name], ut))
+				continue
+			}
 		}
 		v.portal(p, all, roles)
 	}
@@ -45,9 +61,14 @@ func (v *validator) portal(p *Portal, all map[string]vis, roles map[string]bool)
 	if t, ok := raw["type"].(string); ok && !PortalBuilt[t] && contains(PortalTypes, t) {
 		v.rep.extra("error", path, "type", "portal_type_unbuilt", fmt.Sprintf(`page type "%s" is reserved and not built yet; use document`, t))
 	}
-	for i, r := range strList(raw["share"]) {
-		if !roles[r] {
-			v.rep.extra("error", path, fmt.Sprintf("share/%d", i), "portal_unknown_role", fmt.Sprintf(`role "%s" is not a role of any module or app%s`, r, suggest(r, keys(roles))))
+	for _, slot := range []string{"share", "notify"} {
+		if slot == "notify" && !portalSlots[portalKey(p.Type)]["notify"] {
+			continue // reported as portal_slot_unused
+		}
+		for i, r := range strList(raw[slot]) {
+			if !roles[r] {
+				v.rep.extra("error", path, fmt.Sprintf("%s/%d", slot, i), "portal_unknown_role", fmt.Sprintf(`role "%s" is not a role of any module or app%s`, r, suggest(r, keys(roles))))
+			}
 		}
 	}
 	mv, ok := all[p.Model]
@@ -174,13 +195,13 @@ func (v *validator) portalField(path, where string, m *Model, x any) *Field {
 var (
 	portalSlotOrder = []string{"customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status",
 		"options", "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-		"daily_max", "lifetime_days", "lines"}
+		"daily_max", "lifetime_days", "lines", "attachments", "consent", "notify"}
 	portalSlots = map[string]map[string]bool{
 		"document": slotSet("customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"),
 		"order_page": slotSet("anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session",
 			"visitor", "lifetime_days"),
 		"catalogue": slotSet("index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"),
-		"intake":    slotSet("anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max"),
+		"intake":    slotSet("anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"),
 	}
 	portalNeed = map[string][]string{"document": {}, "order_page": {"anchor", "menu", "lines", "status"},
 		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}}
@@ -456,6 +477,35 @@ func (v *validator) intakePage(p *Portal, m *Model, all map[string]vis) {
 			v.rep.extra("error", path, fmt.Sprintf("prefill/%d", i), "portal_prefill_field", fmt.Sprintf(`"%s" is not one of the page's fields`, s))
 		}
 	}
+	if _, has := raw["consent"]; !has {
+		if personal := portalPersonal(p, m); len(personal) > 0 {
+			v.rep.extra("warning", path, "(root)", "portal_personal_consent", fmt.Sprintf(`the page writes personal fields (%s); declare consent so the visitor agrees before sending`, strings.Join(personal, ", ")))
+		}
+	}
+}
+
+// portalPersonal are the personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once
+// (contract 0129 §3). Mirrors intake_personal in rangka_validate.py.
+func portalPersonal(p *Portal, m *Model) []string {
+	var names []string
+	vis := asMap(p.Raw["visitor"])
+	for _, k := range []string{"name", "phone", "email"} {
+		if s, ok := asMap(vis[k])["field"].(string); ok {
+			names = append(names, s)
+		}
+	}
+	for _, x := range asList(p.Raw["fields"]) {
+		if s, ok := asMap(x)["field"].(string); ok {
+			names = append(names, s)
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if f := m.Field(n); f != nil && f.IsPersonal() && !contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // orderPageMore checks the slots of an order_page beyond the menu and lines: lines.key and lines.later, options,

@@ -22,6 +22,7 @@ fields:
   - {name: npwp, type: npwp, label: {id: NPWP}}
   - {name: warna, type: color, label: {id: Warna}}
   - {name: lama, type: duration, label: {id: Lama}}
+  - {name: alamat, type: text, label: {id: Alamat}, personal: true}
 permissions:
   - {role: kasir, read: true}
   - {role: kantor, read: true, create: true, write: true}

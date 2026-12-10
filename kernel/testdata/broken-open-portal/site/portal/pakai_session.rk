@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a site intake page that replaces a module's catalogue (contract 0129 §1)
+type: intake
+model: prospek
+label: {id: Ganti katalog}
+fields:
+  - {field: pesan, required: true}
+thanks: {id: Terima kasih.}

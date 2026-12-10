@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# writes personal fields and declares no consent (warning, contract 0129 §3)
+type: intake
+model: prospek
+label: {id: Tanpa persetujuan}
+visitor:
+  name: {field: nama}
+  phone: {field: telepon_rumah}
+fields:
+  - {field: pesan, required: true}
+  - {field: alamat_rumah}
+  - {field: telepon_rumah}
+thanks: {id: Terima kasih.}

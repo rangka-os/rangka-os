@@ -28,6 +28,8 @@ fields:
   - {name: rentang, type: daterange, label: {id: Rentang}}
   - {name: mata_uang, type: data, label: {id: Mata uang}}
   - {name: kurs, type: float, label: {id: Kurs}}
+  - {name: alamat_rumah, type: text, label: {id: Alamat rumah}, personal: true}
+  - {name: telepon_rumah, type: phone, label: {id: Telepon rumah}, personal: true}
   - {name: nilai, type: money, currency_field: mata_uang, rate_field: kurs, label: {id: Nilai}}
 permissions:
   - {role: kasir, read: true}

@@ -530,6 +530,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadMappings(ld, "", dir, "")
 	r.loadMessages(ld, "", dir, "")
 	r.loadReports(ld, "", dir, "")
+	r.loadPortals(ld, "", dir, "") // site forms (contract 0129 §1)
 	r.loadTranslations(ld, "", dir, "")
 	return s
 }

@@ -52,6 +52,24 @@ type PortalInput struct {
 	Required, RequiredSet bool
 }
 
+// PortalAttachments is the attachments slot of an intake page (contract 0129 §2). Declared is false when the page
+// has no such slot; the other fields then stay zero.
+type PortalAttachments struct {
+	Declared        bool
+	Label           Label
+	MaxFiles, MaxMB int
+	Accept          []string // "image", "pdf"
+	Required        bool
+}
+
+// Attachment limits of an intake page (contract 0129 §2): defaults and ceilings.
+const (
+	PortalAttachFiles    = 3
+	PortalAttachFilesMax = 5
+	PortalAttachMB       = 5
+	PortalAttachMBMax    = 10
+)
+
 // PortalLifetimeDays is the default link lifetime (contract 0073 §3); PortalMaxLifetimeDays the longest.
 const (
 	PortalLifetimeDays    = 30
@@ -119,9 +137,13 @@ type Portal struct {
 	Inputs          []PortalInput
 	Prefill         []string
 	DailyMax        int
-	Raw             map[string]any
-	Doc             *rk.Doc
-	File            string // registry Docs key: <unit prefix>/portal/<name>.rk
+	// intake (contract 0129)
+	Attach  PortalAttachments
+	Consent Label
+	Notify  []string
+	Raw     map[string]any
+	Doc     *rk.Doc
+	File    string // registry Docs key: <unit prefix>/portal/<name>.rk
 }
 
 func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
@@ -218,6 +240,26 @@ func parseOpenSlots(p *Portal, raw map[string]any) {
 	if p.Type == "intake" {
 		p.DailyMax = PortalIntakeDailyMax
 	}
+	if a := asMap(raw["attachments"]); a != nil {
+		p.Attach = PortalAttachments{Declared: true, Label: label(a["label"]), MaxFiles: PortalAttachFiles, MaxMB: PortalAttachMB,
+			Accept: []string{"image", "pdf"}, Required: boolean(a, "required")}
+		if n := integer(a, "max_files"); n >= 1 && n <= PortalAttachFilesMax {
+			p.Attach.MaxFiles = n
+		}
+		if n := integer(a, "max_mb"); n >= 1 && n <= PortalAttachMBMax {
+			p.Attach.MaxMB = n
+		}
+		var acc []string
+		for _, x := range strList(a["accept"]) {
+			if (x == "image" || x == "pdf") && !contains(acc, x) {
+				acc = append(acc, x)
+			}
+		}
+		if len(acc) > 0 {
+			p.Attach.Accept = acc
+		}
+	}
+	p.Consent, p.Notify = label(raw["consent"]), strList(raw["notify"])
 	if _, ok := raw["daily_max"]; ok {
 		p.DailyMax = PortalIntakeDailyMax
 		if n := integer(raw, "daily_max"); n >= 1 && n <= PortalIntakeDailyMaxCap {
@@ -226,8 +268,9 @@ func parseOpenSlots(p *Portal, raw map[string]any) {
 	}
 }
 
-// loadPortals reads dir/portal/*.rk of a unit. The first unit (modules first, by name) that ships a name keeps it;
-// a later one is reported by validate (duplicate_portal).
+// loadPortals reads dir/portal/*.rk of a unit or of the site (app ""). The first unit (modules first, by name) that
+// ships a name keeps it; a later one is reported by validate (duplicate_portal). A site page replaces a unit's of the
+// same name (contract 0129 §1); the site loads after every unit.
 func (r *Registry) loadPortals(ld *loader, app, root, docPrefix string) {
 	for _, e := range rk.ListDir(filepath.Join(root, "portal")) {
 		if d := ld.load(e.Path); d != nil {
@@ -237,7 +280,7 @@ func (r *Registry) loadPortals(ld *loader, app, root, docPrefix string) {
 			if r.Portals == nil {
 				r.Portals = map[string]*Portal{}
 			}
-			if r.Portals[e.Stem] == nil {
+			if r.Portals[e.Stem] == nil || app == "" {
 				r.Portals[e.Stem] = p
 			}
 			r.Docs[key] = d
@@ -249,7 +292,10 @@ func (r *Registry) loadPortals(ld *loader, app, root, docPrefix string) {
 // anchor and menu models.
 func (r *Registry) Portal(name string) *Portal {
 	p := r.Portals[name]
-	if p == nil || !r.Installed[p.App] || !PortalBuilt[p.Type] || r.Model(p.Model) == nil {
+	if p == nil || (p.App != "" && !r.Installed[p.App]) || !PortalBuilt[p.Type] || r.Model(p.Model) == nil {
+		return nil
+	}
+	if p.App == "" && p.Type != "intake" { // a site page is an intake page (contract 0129 §1)
 		return nil
 	}
 	if p.Type == "order_page" && (r.Model(p.AnchorModel) == nil || r.Model(p.MenuModel) == nil) {

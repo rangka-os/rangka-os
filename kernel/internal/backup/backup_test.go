@@ -593,7 +593,7 @@ func TestOrgBackup(t *testing.T) {
 	// installation's random id (contract 0094 §2.1: an org restored elsewhere connects to its MQTT broker as that
 	// installation; rk_installation is in no archive at all, contract 0097 §6) and the organisations' SAML SP key pairs (contract 0096 §1, like rk_keys); consent states in flight
 	// (contract 0090) and push devices (contract 0098 §2) are never archived
-	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_pdf_usage", "rk_plan_changes", "rk_push_subscriptions", "rk_scheduler_state", "rk_site_plan",
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_passkey_challenges", "rk_passkeys", "rk_pdf_usage", "rk_plan_changes", "rk_push_subscriptions", "rk_scheduler_state", "rk_site_plan",
 		"rk_sso_keys", "rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}
@@ -951,8 +951,8 @@ func TestMissingOptionalDirs(t *testing.T) {
 	}
 }
 
-// Two-factor sign-in travels with a whole-database archive and with no organisation's; the sign-in counters travel
-// with none (contracts 0099 §7, 0100 §9).
+// Two-factor sign-in and passkeys travel with a whole-database archive and with no organisation's; the sign-in
+// counters and passkey ceremonies travel with none (contracts 0099 §7, 0100 §9, 0127 §7).
 func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	ctx := context.Background()
 	s := newSource(t)
@@ -971,6 +971,13 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if _, err := s.db.Query(ctx, "insert into rk_two_factor_recovery (user_id, code_hash) values ($1, 'h')", uid); err != nil {
 		t.Fatal(err)
 	}
+	// a passkey and a ceremony in flight (contract 0127 §7)
+	if _, err := s.db.Query(ctx, "insert into rk_passkeys (id, user_id, name, credential) values ('cred1', $1, 'HP', '{}')", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Query(ctx, "insert into rk_passkey_challenges (id, kind, data, expires_at) values ('c', 'sign_in', '{}', now() + interval '5 minutes')"); err != nil {
+		t.Fatal(err)
+	}
 	a.SignIn(ctx, auth.SignIn{Email: "ceo@saga.co.id", Password: "salah", IP: "10.0.0.1"})
 	if n := count(t, s.db, "select count(*) from rk_auth_throttle"); n != 3 {
 		t.Fatalf("throttle rows %d", n)
@@ -981,7 +988,7 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_push_subscriptions"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2)
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_passkey_challenges", "rk_push_subscriptions"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2, 0127 §2)
 		t.Errorf("whole-database excluded = %v", m.Excluded)
 	}
 	if m.UnsealedTwoFactor != 1 {
@@ -996,6 +1003,12 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if n := count(t, dst, "select count(*) from rk_auth_throttle"); n != 0 {
 		t.Errorf("sign-in counters restored: %d", n)
 	}
+	if n := count(t, dst, "select count(*) from rk_passkeys"); n != 1 {
+		t.Errorf("passkeys restored from the whole database: %d", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_passkey_challenges"); n != 0 {
+		t.Errorf("passkey ceremonies restored: %d", n)
+	}
 	org := s.backup(t, "kopi-senja")
 	dst = pool(t, testdb.New(t))
 	if _, err := backup.Restore(ctx, dst, org, restoreOpts(t)); err != nil {
@@ -1003,6 +1016,9 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	}
 	if n := count(t, dst, "select count(*) from rk_two_factor"); n != 0 {
 		t.Errorf("an organisation archive restored %d two-factor rows", n)
+	}
+	if n := count(t, dst, "select count(*) from rk_passkeys"); n != 0 {
+		t.Errorf("an organisation archive restored %d passkeys", n)
 	}
 }
 

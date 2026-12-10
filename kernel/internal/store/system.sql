@@ -1254,3 +1254,33 @@ alter table rk_ip_allowlist enable row level security;
 alter table rk_ip_allowlist force row level security;
 drop policy if exists rk_org on rk_ip_allowlist;
 create policy rk_org on rk_ip_allowlist using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- passkeys (contract 0127 §7): WebAuthn credentials of an account. passkey_handle is the account's WebAuthn user handle
+-- (32 random bytes, made with its first passkey; never the id or the email). credential is the verified credential
+-- record (public key, flags, AAGUID, transports, attestation format); sign_count moves only forward with a conditional
+-- update. Per account like rk_two_factor: in a whole-database archive, never in an organisation's.
+alter table rk_users add column if not exists passkey_handle bytea;
+create unique index if not exists rk_users_passkey_handle on rk_users (passkey_handle) where passkey_handle is not null;
+create table if not exists rk_passkeys (
+  id           text primary key,                -- the credential id, unpadded base64url
+  user_id      bigint not null references rk_users(id) on delete cascade,
+  name         text not null default '',
+  credential   jsonb not null,
+  sign_count   bigint not null default 0,
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz
+);
+create index if not exists rk_passkeys_user on rk_passkeys (user_id);
+-- a ceremony in flight (contract 0127 §2): the WebAuthn session data between its two calls, under sha256 of the token
+-- the browser holds; used once, 5 minutes. session_id binds it to the rk_sessions row that began it ('' = a sign-in
+-- without a session). In no archive.
+create table if not exists rk_passkey_challenges (
+  id         text primary key,
+  kind       text not null,
+  user_id    bigint references rk_users(id) on delete cascade,
+  session_id text not null default '',
+  data       jsonb not null,
+  expires_at timestamptz not null
+);
+create index if not exists rk_passkey_challenges_expires on rk_passkey_challenges (expires_at);
+-- the passkey that opened a session or passed its second step: removing the passkey ends it (contract 0127 §5)
+alter table rk_sessions add column if not exists passkey_id text not null default '';

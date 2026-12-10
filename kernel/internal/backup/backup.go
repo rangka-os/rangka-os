@@ -203,7 +203,8 @@ var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true
 // to sessions and tokens that do not travel with an org (a session that switched org, or entered the ruang coba, is in
 // another org's rows), so a restore could not load them (contract 0098 §2). After a restore, browsers subscribe again
 // from the menu; an older archive that holds them is restored without them.
-var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true, "rk_push_subscriptions": true}
+// rk_passkey_challenges are passkey ceremonies in flight (contract 0127 §2): five minutes, used once.
+var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true, "rk_passkey_challenges": true, "rk_push_subscriptions": true}
 
 // localTables are in no archive, not even a whole-database one: they say which database this is, and a restored
 // copy is another database. rk_installation's id names the owner of the S3 attachments prefix (contract 0097 §6), so
@@ -213,7 +214,9 @@ var localTables = map[string]bool{"rk_installation": true}
 // kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
 // the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them
 // (with that key); an organisation archive leaves them out, and its members enrol again after a restore.
-var kernelTables = map[string]bool{"rk_two_factor": true, "rk_two_factor_recovery": true}
+// Passkeys (contract 0127 §7) are second factors of the account across all its organisations: one organisation's
+// restore must not bring back a passkey the person removed since (a lost phone's), so they travel the same way.
+var kernelTables = map[string]bool{"rk_passkeys": true, "rk_two_factor": true, "rk_two_factor_recovery": true}
 
 // scope returns the tables an archive of org holds and the names it leaves out: neverTables and localTables always;
 // for one org, also kernelTables and the tables without an org link (no filter) other than installTables.

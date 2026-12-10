@@ -79,6 +79,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0123](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0123-access-log-and-audit-export.md) | Access log for sensitive models, audit screen and export | implemented |
 | [0125](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0125-person-language-timezone-and-translations.md) | Language, time zone and formats per person, and translation files | implemented |
 | [0127](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0127-passkeys.md) | Passkeys | implemented |
+| [0128](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0128-personal-data-requests.md) | Personal data requests (UU PDP): access, correction and erasure | implemented |
 
 The base contract (v0) follows.
 

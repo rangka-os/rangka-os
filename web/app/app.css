@@ -1651,6 +1651,17 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
 .ap-pub-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ap-pub-acts a.rk-btn { text-decoration: none; }
 .ap-pub-form { display: flex; flex-direction: column; gap: 16px; }
+.ap-pub-title .rk-btn + .rk-btn { margin-left: 0; }
+/* Buat formulir (publik.js, contract 0129 §6) */
+.ap-form-builder { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ap-form-builder .rk-field, .ap-form-builder .rk-select { margin-bottom: 12px; }
+.ap-form-builder p.ap-muted { margin: 0 0 12px; }
+.ap-form-visitor { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ap-form-fields { list-style: none; margin: 0; padding: 0; }
+.ap-form-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.ap-form-field > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ap-form-notify { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ap-form-notify legend { padding: 0; margin-bottom: 6px; font: 600 14px/20px var(--font-sans); color: var(--ink); }
 /* Riwayat: the record's history on the form (history.js, contract 0101 §9) */
 .ap-hist { padding: 4px 0 16px; }
 .ap-hist-list { list-style: none; margin: 0; padding: 0; }

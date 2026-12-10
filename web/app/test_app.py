@@ -2527,6 +2527,76 @@ def test_personal_data_erasure(page, ctx):
     main.locator(".ap-trash-list li", has_text="Hapus data").first.wait_for(timeout=10000)
 
 
+def test_public_form(page, ctx):
+    """Contract 0129: the owner builds a public form in Halaman publik (a site intake page, one low-risk change set),
+    switches its address on, and a visitor at phone width fills it with a photo and consent and sees the thanks; the
+    record is written with the photo attached and the owner is told."""
+    open_route(page, ctx, "#/pengaturan/publik")
+    main = main_area(page)
+    main.get_by_role("button", name="Buat formulir").click()
+    dw = page.get_by_role("dialog", name="Buat formulir")
+    dw.wait_for(timeout=10000)
+    dw.get_by_label("Judul formulir").fill("Keluhan pelanggan")
+    dw.get_by_label("Data masuk ke").select_option(label=ctx.model_label("lead"))
+    assert dw.get_by_label("Nama", exact=True).input_value() == "lead_name", "the visitor's name is guessed from the field name"
+    assert dw.get_by_label("Nomor telepon").input_value() == "phone", "the visitor's phone is the phone field"
+    dw.locator(".ap-form-visitor").nth(1).get_by_role("checkbox", name="Wajib diisi").check()  # the lead's reach rule
+    first = dw.locator(".ap-form-fields input[type=checkbox]:checked").first
+    first.uncheck()
+    dw.get_by_role("checkbox", name="Catatan", exact=True).check()
+    dw.get_by_role("checkbox", name="Pengunjung boleh menambah foto atau dokumen").check()
+    dw.get_by_label("Paling banyak").select_option(label="1 file")
+    dw.get_by_label("Jenis file").select_option(label="Foto saja")
+    dw.get_by_role("checkbox", name="Minta persetujuan sebelum mengirim").check()
+    assert dw.get_by_label("Teks persetujuan").input_value().startswith("Saya setuju data saya dipakai"), "a default consent text"
+    dw.get_by_role("button", name="Simpan", exact=True).click()
+    page.get_by_text("Formulir disimpan").wait_for(timeout=20000)
+    sec = main.locator("section.ap-pub-page[data-page='keluhan_pelanggan']")
+    sec.wait_for(timeout=10000)
+    assert sec.get_by_role("button", name="Ubah formulir").count() == 1, "a site form can be edited"
+    sec.get_by_role("switch", name="Nyalakan alamat Keluhan pelanggan").click()
+    url_box = sec.locator("input.ap-pub-url")
+    url_box.wait_for(timeout=10000)
+    url = url_box.input_value()
+    assert url.endswith("/p/kopi-senja/keluhan_pelanggan"), url
+
+    # the visitor: a phone, no account
+    vctx = page.context.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="id-ID")
+    try:
+        v = vctx.new_page()
+        errors = []
+        v.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        v.goto(ctx.base + "/p/kopi-senja/keluhan_pelanggan")
+        v.get_by_role("heading", name="Keluhan pelanggan").wait_for(timeout=15000)
+        v.get_by_label(re.compile(r"^Nama\b")).fill("Bu Rina")
+        v.get_by_label(re.compile(r"^Nomor telepon")).fill("0812 7777 1234")
+        v.get_by_label(re.compile("^Catatan")).fill("Gelas yang dikirim retak di bagian bawah.")
+        v.get_by_text("Paling banyak 1 file, masing-masing sampai 5 MB. Foto (JPG, PNG, WebP).").wait_for(timeout=5000)
+        v.locator("input.file-input").set_input_files(files=[{"name": "retak.png", "mimeType": "image/png", "buffer": make_png()}])
+        v.locator(".file-row", has_text="retak.png").get_by_text("Siap").wait_for(timeout=15000)
+        assert not v.locator("label.file-pick").is_visible(), "the picker hides once the one file is in"
+        v.get_by_role("button", name="Kirim").click()
+        v.get_by_text("Centang persetujuan dulu ya.").wait_for(timeout=5000)
+        v.get_by_role("checkbox", name=re.compile("^Saya setuju")).check()
+        v.get_by_role("button", name="Kirim").click()
+        v.get_by_role("heading", name="Pesan terkirim").wait_for(timeout=15000)
+        v.get_by_text("Terima kasih, pesan kamu sudah kami terima.").wait_for(timeout=5000)
+        assert v.evaluate("document.scrollingElement.scrollWidth <= window.innerWidth"), "no horizontal scroll at 390 px"
+        assert not errors, f"console errors on the public form: {errors}"
+    finally:
+        vctx.close()
+
+    h = Http(ctx.base).login(*ctx.owner)
+    st, leads = h.call("GET", "/api/v1/r/lead?" + urllib.parse.urlencode({"filter": "lead_name == 'Bu Rina'"}))
+    assert st == 200 and len(leads["data"]) == 1, f"leads: {st} {leads}"
+    lead = leads["data"][0]
+    assert lead["phone"] == "+6281277771234" and lead["notes"].startswith("Gelas") and lead["created_by"].startswith("portal:open:"), lead
+    st, atts = h.call("GET", "/api/v1/r/lead/" + urllib.parse.quote(lead["name"]) + "/attachments")
+    assert st == 200 and [a["filename"] for a in atts["data"]] == ["retak.png"] and atts["data"][0]["content_type"] == "image/png", f"attachments: {atts}"
+    st, ns = h.call("GET", "/api/v1/notices")
+    assert st == 200 and any(n.get("kind") == "kernel.portal.submitted" and lead["name"] in (n.get("text") or "") for n in ns.get("data", [])), f"notices: {ns}"
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []

@@ -346,8 +346,9 @@
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: T("Tampilan"), icon: "palette" });
     // Log audit (contract 0123 §4): who did what, the access log of sensitive models; the kernel answers the owner alone
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/audit", label: T("Log audit"), icon: "shield" });
-    // Halaman publik (contract 0109 §7): shown when the member may share at least one open page
-    if ((meta.portals || []).length > 0) more.push({ id: "pengaturan/publik", label: T("Halaman publik"), icon: "globe" });
+    // Halaman publik (contract 0109 §7): shown when the member may share at least one open page, or may propose a
+    // change set and so build a form there (contract 0129 §6)
+    if ((meta.portals || []).length > 0 || (meta.changesets && meta.changesets.propose)) more.push({ id: "pengaturan/publik", label: T("Halaman publik"), icon: "globe" });
     var imps = features.imports ? Object.keys(meta.imports || {}) : [];
     if (imps.length === 1) more.push({ id: "import/" + imps[0], label: T("Impor data"), icon: "download" });
     if (imps.length > 1) {

@@ -76,6 +76,9 @@ test("Halaman publik: shown when meta.portals has a page", () => {
   assert.strictEqual(e.label, "Halaman publik");
   assert.strictEqual(e.icon, "globe");
   assert.strictEqual(A.navId({ kind: "publicPages" }), "pengaturan/publik");
+  // a member who may propose change sets builds forms there (contract 0129 §6)
+  const builder = plain(A.sideNav({ ...META, portals: [], changesets: { propose: true, approve: false } }, {}));
+  assert.ok(builder.pinned.some((i) => i.id === "pengaturan/publik"));
 });
 
 test("homeHash is the first dashboard of the first app with dashboards, else the first menu list", () => {

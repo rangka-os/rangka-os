@@ -117,7 +117,12 @@ func TestPasskeyRegisterAndSignIn(t *testing.T) {
 		t.Error("the options do not exclude the passkeys the account has")
 	}
 	list, err := s.ListPasskeys(ctx, uid)
-	if err != nil || len(list) != 2 || list[0].Name != "HP kasir" || list[1].Name != "Laptop" || list[0].LastUsedAt == nil {
+	// the clock is frozen, so both have one created_at and the list's tie-break (the random id) decides the order
+	byName := map[string]PasskeyInfo{}
+	for _, p := range list {
+		byName[p.Name] = p
+	}
+	if err != nil || len(list) != 2 || byName["HP kasir"].LastUsedAt == nil || byName["Laptop"].ID == "" || byName["Laptop"].LastUsedAt != nil {
 		t.Fatalf("list %+v %v", list, err)
 	}
 	if res, err := passkeySignIn(t, s, laptop, ""); err != nil || res.User.ID != uid {

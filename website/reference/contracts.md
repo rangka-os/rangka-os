@@ -85,6 +85,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md) | Error log, job monitor, Prometheus metrics and OTLP export | as built |
 | [0132](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0132-import-updates-child-rows-and-link-values.md) | Imports that update records (`mode: update`, `upsert`), child rows and link values, with a diff preview | implemented |
 | [0134](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0134-module-data-patches.md) | Data patches in modules: ordered, run-once data changes inside the migration | implemented |
+| [0133](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0133-openapi-from-models.md) | OpenAPI document generated from the models, and its docs page | implemented |
 
 The base contract (v0) follows.
 

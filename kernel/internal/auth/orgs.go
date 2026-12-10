@@ -99,6 +99,10 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	if err := store.DeleteMemberViews(ctx, q, org, userID); err != nil {
 		return err
 	}
+	// the delivery schedules they own, and their place on everyone else's (contract 0121 §3)
+	if err := store.DeleteMemberSchedules(ctx, q, org, userID); err != nil {
+		return err
+	}
 	// their open assignments there are cancelled: nobody is left waiting on a person who is gone (contract 0113 §6)
 	if err := store.CancelMemberAssignments(ctx, q, org, userID, time.Now()); err != nil {
 		return err

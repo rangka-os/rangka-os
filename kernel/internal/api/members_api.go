@@ -399,6 +399,10 @@ func (s *Server) writeMember(ctx context.Context, tx *pg.Tx, org string, in memb
 		if err := store.MoveViewOwner(ctx, tx, org, targetEmail, email); err != nil {
 			return 0, false, err
 		}
+		// and the delivery schedules they own or receive (contract 0121 §3)
+		if err := store.MoveScheduleMember(ctx, tx, org, targetEmail, email); err != nil {
+			return 0, false, err
+		}
 	}
 	outlets := []string{}
 	switch {

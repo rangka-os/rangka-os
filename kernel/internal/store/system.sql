@@ -1377,3 +1377,48 @@ create policy rk_org on rk_errors using (rk_org_ok(org_id)) with check (rk_org_o
 -- the job monitor (contract 0131 §2): the request that queued a job, so a job's failure joins its request
 alter table rk_jobs add column if not exists request_id text not null default '';
 create index if not exists rk_jobs_org_id_idx on rk_jobs (org_id, id desc);
+-- scheduled delivery (contract 0121 §3): a dashboard, report or saved view sent on a cron to members, rendered as each
+-- recipient when it is sent. Org data like rk_views: the owner and recipients are e-mails (no foreign key to people);
+-- model is a view schedule's model ('' otherwise), so rename_model moves it and a purge deletes it.
+create table if not exists rk_delivery_schedules (
+  id          text primary key,              -- dlv_<random>
+  org_id      text not null,
+  owner       text not null,
+  name        text not null,
+  kind        text not null,                 -- dashboard | report | view
+  source      text not null,                 -- the dashboard, report or view id
+  model       text not null default '',
+  params      jsonb not null default '{}',
+  cron        text not null,
+  channel     text not null,                 -- email | whatsapp
+  format      text not null,                 -- pdf | xlsx | text
+  recipients  text[] not null default '{}',
+  enabled     boolean not null default true,
+  next_run_at timestamptz,
+  last_run_at timestamptz,
+  last_result jsonb not null default '{}',
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists rk_delivery_schedules_due_idx on rk_delivery_schedules (next_run_at) where enabled;
+create index if not exists rk_delivery_schedules_org_idx on rk_delivery_schedules (org_id, created_at desc);
+-- one row per recipient and run (§6): a retried or duplicated job sends only to recipients without one
+create table if not exists rk_delivery_sends (
+  org_id    text not null,
+  schedule  text not null,
+  slot      timestamptz not null,
+  recipient text not null,
+  state     text not null,                   -- sent | skipped | failed
+  reason    text not null default '',
+  job       bigint,
+  at        timestamptz not null default now(),
+  primary key (org_id, schedule, slot, recipient)
+);
+alter table rk_delivery_schedules enable row level security;
+alter table rk_delivery_schedules force row level security;
+drop policy if exists rk_org on rk_delivery_schedules;
+create policy rk_org on rk_delivery_schedules using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_delivery_sends enable row level security;
+alter table rk_delivery_sends force row level security;
+drop policy if exists rk_org on rk_delivery_sends;
+create policy rk_org on rk_delivery_sends using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

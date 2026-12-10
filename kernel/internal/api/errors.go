@@ -15,8 +15,17 @@ import (
 // The error log (contract 0131 §1.4): the owner reads the organisation's groups and their occurrences, and marks a
 // group resolved or open again. Messages were redacted when they were stored.
 
+// errorLogOwner admits whom the audit screen admits (contract 0123 §3.1): an owner of the organisation by browser
+// session, API token or OIDC token. The assistant, a cashier PIN session, a chat relay and a paired device are refused
+// like there: a message may still name a customer after redaction. It answers when it refuses.
 func (s *Server) errorLogOwner(w http.ResponseWriter, c *caller) bool {
-	if c.actor.Org == "" || !isOwner(c) {
+	switch c.p.Via {
+	case "session", "dev", "token", "oidc":
+	default:
+		writeError(w, http.StatusForbidden, "forbidden", "Log galat hanya bisa dibuka pemilik usaha.")
+		return false
+	}
+	if c.p.Chat || c.actor.Org == "" || !isOwner(c) {
 		writeError(w, http.StatusForbidden, "forbidden", "Log galat hanya bisa dibuka pemilik usaha.")
 		return false
 	}

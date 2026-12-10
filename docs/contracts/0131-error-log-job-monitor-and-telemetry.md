@@ -86,8 +86,15 @@ seen, the last request id, and resolved at/by.
 | `POST /api/v1/system/errors/{id}/resolve` · `/reopen` | marks the group resolved by the caller, or open again → the group; audited `error.resolved` / `error.reopened` |
 
 - Only an owner of the organisation (**403 `forbidden`** "Log galat hanya bisa dibuka pemilik usaha."): an entry can
-  quote any record. The embedded assistant reads like the owner it acts for (GET only, as everywhere); it cannot
-  resolve. Another organisation's group is **404 `not_found`**.
+  quote any record, a sensitive one (0123) included. The guard is the audit screen's (0123 §3.1): an owner by browser
+  session, API token or OIDC token; the embedded assistant, a cashier PIN session, a chat relay and a paired device
+  are refused like there. Another organisation's group is **404 `not_found`**.
+- The routes sit behind the IP allowlist (0114 §5) like every member route; `GET /metrics` is the operator's scraper,
+  no member's, and no organisation's list applies to it. A refusal (403) is not a failure and is not entered.
+- An erasure (0128 §6.3) replaces the subject's values in the groups' and occurrences' messages; fingerprints stay.
+- Sign-in material is redacted as a sensitive key: the `rk_session` and `rk_device` cookies, a passkey ceremony's
+  `challenge_id` and its signed answer (`clientDataJSON`, `signature`, `userHandle`, `authenticatorData`,
+  `attestationObject`), the account's `passkey_handle`, and enrolment and recovery codes (0127).
 
 A group:
 

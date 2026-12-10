@@ -1130,7 +1130,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	er := &eraser{req: d.ID, values: map[string]bool{}}
 	var atts []store.Attachment
-	var versions, comments, trash, notices, accessLog int64
+	var versions, comments, trash, notices, accessLog, errorLog int64
 	records := 0
 	byModel := map[string][]string{} // live records the erasure reaches: comments, approvals
 	var links, targets, rids []string
@@ -1292,12 +1292,16 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		if accessLog, err = store.ScrubAccessLog(o.ctx, o.tx, org, models, values, DataRequestScrub); err != nil {
 			return nil, nil, err
 		}
+		// a failure that quoted one of the values in the error log (0131)
+		if errorLog, err = store.ScrubErrorLog(o.ctx, o.tx, org, values, DataRequestScrub); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := store.DeleteIdempotencyFor(o.ctx, o.tx, org, targets); err != nil {
 		return nil, nil, err
 	}
 	return map[string]any{"records": records, "fields": er.fields, "versions": versions, "comments": comments,
-		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog}, atts, nil
+		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog}, atts, nil
 }
 
 func copyNames(m map[string][]string) map[string][]string {

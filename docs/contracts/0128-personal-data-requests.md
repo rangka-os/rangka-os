@@ -220,7 +220,8 @@ Then, in the same transaction:
    requests on one of them, in the `preview`, `errors` and `records` of the org's import runs, in the `value` and
    `errors` of bulk edit runs (0119) over one of the live records, and in the `data` of access entries (0123,
    `access.*`) about the reached models (a search or filter typed over their lists): the entries keep their kind,
-   target, summary and counts. Date-flow claims (`rk_flow_date_runs`, 0116) hold a record name and a day only and
+   target, summary and counts; and in the messages of the error log (0131: a group's latest message, each
+   occurrence's message and record), whose groups keep their fingerprint. Date-flow claims (`rk_flow_date_runs`, 0116) hold a record name and a day only and
    stay. A richtext field's words count as a value too (its text without tags), and in a richtext field a value is
    also matched as stored, HTML-escaped. Stored answers of
    writes sent with an `Idempotency-Key` whose target is one of the records are deleted (they are a replay cache).
@@ -245,9 +246,9 @@ the touched models are dropped, as after any write.
 
 #### 6.4 Outcome
 
-`{records, fields, versions, comments, attachments, trash, notices, access_log}` for an erasure (live records changed, field values
+`{records, fields, versions, comments, attachments, trash, notices, access_log, error_log}` for an erasure (live records changed, field values
 replaced or cleaned, versions rewritten, comments deleted or cleaned, attachment rows removed, Sampah entries purged or changed,
-notices cleaned, access entries cleaned); `{fields}` for a correction; `{files, records}` for an access.
+notices cleaned, access entries cleaned, error log rows cleaned); `{fields}` for a correction; `{files, records}` for an access.
 
 ### 7. The copy (export)
 

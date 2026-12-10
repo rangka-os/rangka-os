@@ -44,7 +44,15 @@ func RegisterSecret(v string) {
 var sensitiveKeys = []string{
 	"password", "passwd", "secret", "token", "authorization", "cookie", "api_key", "apikey",
 	"private_key", "master_key", "database_url", "dsn", "email", "phone", "credential",
+	// sign-in material (contracts 0127, 0129): the session and device cookies, a passkey ceremony's challenge and
+	// its signed answer, the account's WebAuthn handle, and the one-time codes beside a passkey enrolment
+	"rk_session", "rk_device", "challenge", "signature", "user_handle", "userhandle", "passkey_handle",
+	"clientdatajson", "attestationobject", "authenticatordata", "enrol_code", "email_code", "recovery_code",
 }
+
+// idSecrets are keys ending in a setting suffix (_id) whose value is a secret all the same: a passkey ceremony's
+// challenge_id is the token that spends it.
+var idSecrets = []string{"challenge"}
 
 func sensitiveKey(k string) bool { return hasSensitiveKey(strings.ToLower(k)) }
 
@@ -94,6 +102,11 @@ var settingSuffixes = []string{"_driver", "_path", "_file", "_dir", "_id", "_nam
 func redactPair(m string) string {
 	sub := keyValue.FindStringSubmatch(m)
 	key := strings.ToLower(strings.Trim(sub[1], "\" \t:="))
+	for _, k := range idSecrets {
+		if strings.Contains(key, k) {
+			return sub[1] + Redacted
+		}
+	}
 	for _, suf := range settingSuffixes {
 		if strings.HasSuffix(key, suf) {
 			return m

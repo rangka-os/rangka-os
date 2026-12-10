@@ -286,6 +286,32 @@ func TestAuthorizationCredentialsStayRedacted(t *testing.T) {
 	}
 }
 
+// TestSignInSecretsStayRedacted covers contract 0131 x 0127: a session or device cookie, a passkey ceremony's
+// challenge token and its signed answer, and the codes of a passkey enrolment never reach a log line or the error log.
+func TestSignInSecretsStayRedacted(t *testing.T) {
+	tok := "Qm9va3N0b3JlLXNlc3Npb24tdG9rZW4"
+	for _, in := range []string{
+		"cookie rk_session=" + tok + "; Path=/",
+		"rk_device=" + tok,
+		`{"challenge_id":"` + tok + `","name":"HP"}`,
+		"passkey finish: challenge_id=" + tok + " expired",
+		`{"credential":{"response":{"clientDataJSON":"` + tok + `","signature":"` + tok + `","userHandle":"` + tok + `"}}}`,
+		`{"authenticatorData":"` + tok + `","attestationObject":"` + tok + `"}`,
+		"enrol_code=" + tok + " email_code=" + tok + " recovery_code=" + tok,
+		"passkey_handle:" + tok,
+	} {
+		out := RedactString(in)
+		if strings.Contains(out, tok) {
+			t.Errorf("%q -> %q", in, out)
+		}
+	}
+	for _, in := range []string{"passkey challenge: expired", "invalid signature: credential mismatch"} {
+		if out := RedactString(in); out != in {
+			t.Errorf("prose %q -> %q", in, out)
+		}
+	}
+}
+
 // TestProseAfterASensitiveWordSurvives covers re-audit D2: kernel warnings keep their text.
 func TestProseAfterASensitiveWordSurvives(t *testing.T) {
 	for _, in := range []string{

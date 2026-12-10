@@ -76,6 +76,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0118](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0118-calendar-and-gantt-views.md) | Calendar and Gantt views | implemented |
 | [0119](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0119-inline-and-bulk-edit.md) | Inline list editing and bulk field edit | implemented |
 | [0120](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0120-pivot-and-query-reports.md) | Pivot, saved and query reports | implemented |
+| [0121](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0121-scheduled-delivery.md) | Scheduled report and dashboard delivery (e-mail and WhatsApp, as each recipient) | implemented |
 | [0123](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0123-access-log-and-audit-export.md) | Access log for sensitive models, audit screen and export | implemented |
 | [0125](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0125-person-language-timezone-and-translations.md) | Language, time zone and formats per person, and translation files | implemented |
 | [0126](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0126-overlay-field-overrides.md) | Overlays override properties of the app's fields | implemented |

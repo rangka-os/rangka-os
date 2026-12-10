@@ -88,7 +88,7 @@
     },
     "step": {
       "type": "object",
-      "description": "One step with exactly one verb: create, update, submit (a reference), cancel, amend, delete, action, transition, run_jobs, check, count, ledger or notice",
+      "description": "One step with exactly one verb: create, update, submit (a reference), cancel, amend, delete, action, transition, assign, run_jobs, check, count, ledger or notice",
       "additionalProperties": false,
       "properties": {
         "create": {"$ref": "model.json#/$defs/name", "description": "Create a record of this model"},
@@ -99,6 +99,7 @@
         "delete": {"$ref": "#/$defs/ref", "description": "Delete this draft"},
         "action": {"$ref": "model.json#/$defs/name", "description": "Run this model action on the record on: names"},
         "transition": {"$ref": "model.json#/$defs/name", "description": "Run this workflow transition on the record on: names, with set: as its values"},
+        "assign": {"$ref": "#/$defs/ref", "description": "Assign this record to the member to: names, as the person user: names (contract 0113)"},
         "run_jobs": {"const": true, "description": "Run every queued job that is due"},
         "check": {"$ref": "#/$defs/ref", "description": "Compare fields of this record"},
         "count": {"$ref": "model.json#/$defs/name", "description": "Count records of this model"},
@@ -123,7 +124,9 @@
           "description": "count, notice: the number expected. ledger: the sum, or with by: the sum per value (values not listed must sum to 0)"
         },
         "record": {"$ref": "#/$defs/ref", "description": "notice: only notices about this record"},
-        "to": {"type": "string", "minLength": 1, "maxLength": 200, "description": "notice: only notices this member (e-mail or owner) received"},
+        "to": {"type": "string", "minLength": 1, "maxLength": 200, "description": "notice: only notices this member (e-mail or owner) received. assign: the assignee"},
+        "due": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "assign: the due date (YYYY-MM-DD)"},
+        "note": {"type": "string", "minLength": 1, "maxLength": 500, "description": "assign: the note for the assignee"},
         "text": {"type": "string", "minLength": 1, "maxLength": 500, "description": "notice: only notices whose title or text contains this"}
       }
     }

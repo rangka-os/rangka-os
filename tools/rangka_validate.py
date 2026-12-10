@@ -7825,7 +7825,7 @@ def check_query_report(rep, allmodels, p, d):
 
 
 # ---------- app tests (contract 0137); mirrors kernel/internal/meta/tests.go
-TEST_VERBS = ("create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "run_jobs", "check", "count", "ledger", "notice")
+TEST_VERBS = ("create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "assign", "run_jobs", "check", "count", "ledger", "notice")
 TEST_STEP_KEYS = {
     "create": ("set", "as", "submit", "force", "user", "error"),
     "update": ("set", "user", "error"),
@@ -7835,14 +7835,15 @@ TEST_STEP_KEYS = {
     "delete": ("user", "error"),
     "action": ("on", "args", "user", "error"),
     "transition": ("on", "set", "user", "error"),
+    "assign": ("to", "due", "note", "user", "error"),
     "run_jobs": (),
     "check": ("fields",),
     "count": ("match", "where", "equals"),
     "ledger": ("sum", "by", "match", "where", "equals"),
     "notice": ("record", "to", "text", "equals"),
 }
-TEST_STEP_NEEDS = {"action": ("on",), "transition": ("on",), "check": ("fields",), "count": ("equals",), "ledger": ("sum", "equals")}
-TEST_REF_VERBS = ("update", "submit", "cancel", "amend", "delete", "check")
+TEST_STEP_NEEDS = {"action": ("on",), "transition": ("on",), "check": ("fields",), "count": ("equals",), "ledger": ("sum", "equals"), "assign": ("to",)}
+TEST_REF_VERBS = ("update", "submit", "cancel", "amend", "delete", "check", "assign")
 TEST_SUM_TYPES = ("currency", "int", "float", "percent")
 
 
@@ -7964,6 +7965,11 @@ def test_dollars(rep, p, w, x, bound):
             rep.add("error", p, w, "test_unknown_ref", f'"{x}": "{name}" is not bound by an earlier as:')
 
 
+def test_no_value(field, typ):
+    """A check, match or by: on a field without a value to compare (a password is read back as "", 0111 §2)."""
+    return f'"{field}" is a {typ} field: a test cannot compare it (a password is never read back, a heading has no value)'
+
+
 def check_test_step(rep, allmodels, p, w, s, members, bound):
     verbs = [k for k in TEST_VERBS if k in s and not (k == "submit" and isinstance(s[k], bool))]
     if not verbs:
@@ -7981,7 +7987,7 @@ def check_test_step(rep, allmodels, p, w, s, members, bound):
             rep.add("error", p, w, "test_step_key", f"{test_a(verb)} step needs {k}:")
     if "user" in s and "user" in TEST_STEP_KEYS[verb]:
         test_user(rep, p, f"{w}/user", s["user"], members)
-    if verb == "notice" and "to" in s:
+    if verb in ("notice", "assign") and "to" in s:
         test_user(rep, p, f"{w}/to", s["to"], members)
     model = ""
     if verb in ("create", "count", "ledger"):
@@ -8017,6 +8023,8 @@ def check_test_step(rep, allmodels, p, w, s, members, bound):
                 for k in sorted(s[key]):
                     if k not in known:
                         rep.add("error", p, f"{w}/{key}/{k}", "unknown_field", f'"{k}" is not a field of {model}{suggest(k, sorted(known))}')
+                    elif key != "set" and k in fmap and fmap[k].get("type") in ("heading", "password"):
+                        rep.add("error", p, f"{w}/{key}/{k}", "no_value_field", test_no_value(k, fmap[k]["type"]))
         if verb == "ledger" and isinstance(s.get("sum"), str):
             f = fmap.get(s["sum"])
             if f is None:
@@ -8025,6 +8033,8 @@ def check_test_step(rep, allmodels, p, w, s, members, bound):
                 rep.add("error", p, f"{w}/sum", "test_sum_field", f'"{s["sum"]}" is a {f.get("type")} field: a ledger sums a currency, int, float or percent field')
         if verb == "ledger" and isinstance(s.get("by"), str) and s["by"] not in known:
             rep.add("error", p, f"{w}/by", "unknown_field", f'"{s["by"]}" is not a field of {model}{suggest(s["by"], sorted(known))}')
+        elif verb == "ledger" and isinstance(s.get("by"), str) and s["by"] in fmap and fmap[s["by"]].get("type") in ("heading", "password"):
+            rep.add("error", p, f"{w}/by", "no_value_field", test_no_value(s["by"], fmap[s["by"]]["type"]))
     if "equals" in s and "equals" in TEST_STEP_KEYS[verb]:
         eq = s["equals"]
         if verb in ("count", "notice") and not (test_is_int(eq) and eq >= 0):

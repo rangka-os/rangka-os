@@ -90,8 +90,8 @@ the ones built into the binary. `rangka help` prints a short usage.
 `rangka test` runs the test files that modules, apps and the site ship in `tests/<name>.rk`
 ([contract 0137](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0137-app-tests.md), schema
 [test.rk](/reference/schema/test)). A file seeds fixtures and records, adds members, then runs its cases in order;
-each step creates, changes, submits, cancels, amends, deletes or acts on a record as a member, runs the queued jobs,
-or checks a record, a count, a ledger's sums per account or the notices people got:
+each step creates, changes, submits, cancels, amends, deletes, acts on or assigns a record as a member, runs the queued
+jobs, or checks a record, a count, a ledger's sums per account or the notices people got:
 
 ```yaml
 # modules/accounting/tests/posting_faktur.rk
@@ -122,6 +122,8 @@ cases:
 - **Selection:** units as arguments (`rangka test accounting site`); `--run <text>` keeps the files whose path, and the
   cases whose name, contain the text (earlier cases of a kept case still run first, since cases share one database).
 - **CI:** `--junit report.xml` writes one test suite per file and one test case per case.
+- **Data patches:** the units' `patches/` run in each file's database after its fixtures and records, as
+  `rangka migrate` runs them on an upgraded site, so a case can check what a patch fixed.
 
 ## Translations
 

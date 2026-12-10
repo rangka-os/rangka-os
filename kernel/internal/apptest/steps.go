@@ -18,7 +18,7 @@ const maxJobs = 1000
 func (x *fileRun) step(ctx context.Context, s map[string]any) error {
 	verb, _ := meta.StepVerb(s)
 	switch verb {
-	case "create", "update", "submit", "cancel", "amend", "delete", "action", "transition":
+	case "create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "assign":
 		err := x.write(ctx, verb, s)
 		want, expect := s["error"]
 		if want == false {
@@ -159,7 +159,7 @@ func (x *fileRun) values(ctx context.Context, s map[string]any, key string) (map
 
 func recName(rec map[string]any) string { return fmt.Sprint(rec["name"]) }
 
-// write runs a create, update, submit, cancel, amend, delete or action step as its person.
+// write runs a create, update, submit, cancel, amend, delete, action, transition or assign step as its person.
 func (x *fileRun) write(ctx context.Context, verb string, s map[string]any) error {
 	a, err := x.actor(s)
 	if err != nil {
@@ -252,6 +252,17 @@ func (x *fileRun) write(ctx context.Context, verb string, s map[string]any) erro
 		return nil
 	case "delete":
 		_, err := e.DeleteRecord(ctx, a, r.model, r.name)
+		return err
+	case "assign": // contract 0113: as the person who presses Tugaskan; the assignee gets kernel.assignment.assigned
+		to, _ := s["to"].(string)
+		key := strings.ToLower(strings.TrimSpace(to))
+		id, ok := x.ids[key]
+		if !ok {
+			return fmt.Errorf("to: %q is not a member of this test", to)
+		}
+		due, _ := s["due"].(string)
+		note, _ := s["note"].(string)
+		_, err := e.Assign(ctx, a, r.model, r.name, engine.AssignInput{Assignees: []int64{id}, DueOn: due, Note: note}, engine.AssignOpts{})
 		return err
 	}
 	return fmt.Errorf("unknown verb %s", verb)

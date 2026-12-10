@@ -69,3 +69,18 @@ cases:
       - run_jobs: true
         user: sales@uji.test
       - {cancel: q, user: owner}
+  - name: sandi dan penugasan
+    steps:
+      - create: customer
+        as: d
+        set: {customer_name: PT D, pin: rahasia}
+      - check: d
+        fields: {pin: rahasia}
+      - count: customer
+        match: {pin: rahasia}
+        equals: 1
+      - assign: d
+        to: siapa@uji.test
+      - assign: d
+        note: tanpa penerima
+      - {assign: d, to: sales@uji.test, due: '2026-03-20', note: Telepon}

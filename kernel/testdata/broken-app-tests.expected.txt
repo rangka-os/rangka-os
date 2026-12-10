@@ -2,7 +2,7 @@
 ../modules/buku/tests/salah.rk:5:35  error  test_fixtures_missing  fixtures/1  "../../../fixtures/hilang" does not exist next to this file
 ../modules/buku/tests/salah.rk:5:61  error  test_fixtures_missing  fixtures/2  "/etc/rangka" is absolute: give the path relative to this file
 ../modules/buku/tests/salah.rk:10:5  error  unknown_model  records/pelangan  "pelangan" is not a model
-../modules/buku/tests/salah.rk:16:9  error  test_step_verb  cases/0/steps/0  a step needs one verb: create, update, submit, cancel, amend, delete, action, transition, run_jobs, check, count, ledger, notice
+../modules/buku/tests/salah.rk:16:9  error  test_step_verb  cases/0/steps/0  a step needs one verb: create, update, submit, cancel, amend, delete, action, transition, assign, run_jobs, check, count, ledger, notice
 ../modules/buku/tests/salah.rk:17:9  error  test_step_verb  cases/0/steps/1  a step has one verb; this one has create, check
 ../modules/buku/tests/salah.rk:20:13  error  test_step_key  cases/0/steps/2/on  on is not a key of a create step
 ../modules/buku/tests/salah.rk:21:42  error  unknown_field  cases/0/steps/2/set/kota  "kota" is not a field of customer
@@ -33,10 +33,14 @@
 ../modules/buku/tests/salah.rk:65:21  error  workflow_step_unknown  cases/0/steps/20/transition  "ajukan" is not a transition of customer
 ../modules/buku/tests/salah.rk:67:11  error  test_duplicate_case  cases/1/name  another case of this file is named "kasus"
 ../modules/buku/tests/salah.rk:70:15  error  test_step_key  cases/1/steps/0/user  user is not a key of a run_jobs step
+../modules/buku/tests/salah.rk:78:23  error  no_value_field  cases/2/steps/1/fields/pin  "pin" is a password field: a test cannot compare it (a password is never read back, a heading has no value)
+../modules/buku/tests/salah.rk:80:22  error  no_value_field  cases/2/steps/2/match/pin  "pin" is a password field: a test cannot compare it (a password is never read back, a heading has no value)
+../modules/buku/tests/salah.rk:83:13  error  test_unknown_user  cases/2/steps/3/to  "siapa@uji.test" is neither owner nor a member of this file (members:)
+../modules/buku/tests/salah.rk:84:9  error  test_step_key  cases/2/steps/4  an assign step needs to:
 ../site/tests/beda_nama.rk:6:12  error  schema  cases/0/steps  [] should be non-empty
 ../site/tests/beda_nama.rk:7:5  error  schema  cases/1  Additional properties are not allowed ('bukan' was unexpected)
 ../site/tests/beda_nama.rk:10:19  error  schema  cases/1/steps/0/run_jobs  True was expected
 ../site/tests/beda_nama.rk:3:8  error  schema  today  '16-03-2026' does not match '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 ../site/tests/beda_nama.rk:2:7  error  name_mismatch  name  test name "nama_lain" must match the file name "beda_nama"
 
-40 error(s), 0 warning(s)
+44 error(s), 0 warning(s)

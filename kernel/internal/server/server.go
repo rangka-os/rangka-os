@@ -85,6 +85,9 @@ type Config struct {
 	// Registry is metadata the caller already loaded and validated (`rangka test` builds one kernel per test file,
 	// contract 0137): New uses it instead of loading the directories again. nil = LoadRegistry.
 	Registry *meta.Registry
+	// HoldPatches keeps the boot migration from running data patches (contract 0134): `rangka test` runs them itself
+	// once a file's fixtures are in, so a test sees a patch fix the data it was written for (contract 0137).
+	HoldPatches bool
 }
 
 // allowUnsigned reports whether unsigned dev packages may load: the flag, on deploy target dev (the default) or
@@ -298,7 +301,11 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		}
 	} else {
 		warnIfBypassRLS(ctx, db, cfg.Logf)
-		res, err := Migrate(ctx, db, reg, store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)}, cfg.Logf)
+		mo := store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)}
+		if cfg.HoldPatches {
+			mo.PatchOrgs = []string{} // no org: the caller runs them
+		}
+		res, err := Migrate(ctx, db, reg, mo, cfg.Logf)
 		if err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)

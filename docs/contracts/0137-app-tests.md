@@ -99,12 +99,13 @@ the next case still runs. Each step has exactly one verb:
 | `delete: <ref>` | `user`, `error` | deletes a draft (it goes to the restore bin, 0104) |
 | `action: <name>` | `on`, `args`, `user`, `error` | runs a model action on the record `on` names |
 | `transition: <name>` | `on`, `set`, `user`, `error` | runs a workflow transition (0107) on the record `on` names, `set` its values |
+| `assign: <ref>` | `to`, `due`, `note`, `user`, `error` | assigns the record to the member `to` names (0113), with a due date and a note |
 | `run_jobs: true` | | runs every queued job that is due (queued actions, flow waits, notice jobs) |
 | `check: <ref>` | `fields` | compares fields of the record, read fresh |
 | `count: <model>` | `match`, `where`, `equals` | counts records |
 | `ledger: <model>` | `sum`, `by`, `match`, `where`, `equals` | sums one number field, optionally per value of another |
 
-`action` and `transition` need `on`, `check` needs `fields`, `count` needs `equals`, `ledger` needs `sum` and `equals`. On a `create`,
+`action` and `transition` need `on`, `assign` needs `to`, `check` needs `fields`, `count` needs `equals`, `ledger` needs `sum` and `equals`. On a `create`,
 `submit: true` is the option; anywhere else `submit` is the verb and names a record.
 | `notice: <kind>` | `record`, `to`, `text`, `equals` | looks at the notices people received |
 
@@ -186,6 +187,7 @@ Both validators check every test file (schema `test`, then):
 | `unknown_action` | `action` is not an action of the referenced record's model |
 | `workflow_step_unknown` | `transition` is not a transition of the referenced record's model (the flows' code) |
 | `cel_syntax` | a `where` with unbalanced parentheses (and the methods check every CEL string gets) |
+| `no_value_field` | a key of `fields` or `match`, or `by`, is a `password` or `heading` field (0111): it has no value to compare |
 
 A field check accepts the kernel's own columns where they apply: `name`, `docstatus` and `status` (submittable models),
 `created_at`, `modified_at` and `created_by`.
@@ -253,6 +255,30 @@ A field check accepts the kernel's own columns where they apply: `name`, `docsta
 - Fixtures are seeded the way `rangka seed` seeds them: required fields are not enforced, unknown models are skipped;
   a fixture file that does not parse errors every case of its file.
 
+## Beside waves 1-7 (integration)
+
+- **Data patches (0134).** The template is seeded with the units' data patches left pending (`SeedOptions.
+  PatchesPending`, not the baseline a fresh `rangka seed` records), each file's kernel boots without running them
+  (`server.Config.HoldPatches`), and they run once the file's fixtures, records and members are in, through the same
+  `store.MigrateWith` as `rangka migrate`. The fixtures stand for the data of the version before the patch, so a case
+  checks what the patch made of it (a `check` or `count` after setup); a patch that fails on a file's data errors every
+  case of that file with the patch's error, as the migration would fail on such a site. A site whose units ship no
+  patch pays nothing (no second migration).
+- **New `.rk` kinds (0116 messages, 0120 reports, 0125 translations, 0134 patches).** Both validators load `tests/`
+  beside them, in the same order, so units carrying every kind validate the same in Go and Python. A test does not
+  name a message, report or translation: a notice a message file shapes is asserted by its kind, title and text.
+- **Notices and assignments (0066, 0113, 0116).** `assign: <ref>` (`to`, `due`, `note`) assigns as the step's person
+  through the engine (`Engine.Assign`, the rules of Tugaskan), so the assignee's `kernel.assignment.assigned` notice
+  is there for `notice:` with `record:` and `to:`. Notices of notification rules and of flow `notify` steps (0117) are
+  rows of the same table and match the same way.
+- **Access log (0123) and personal data (0128).** Steps and assertions call the engine, never the REST API or MCP, so
+  no `access.*` entry is written even on a `sensitive: true` model: the log records a person's reads through the API,
+  and assertions read as the system. The test organisation is a sandbox org and its database is dropped with the file,
+  so personal data in fixtures never reaches a real organisation.
+- **Field types (0111).** A `password` value can be `set` (it is hashed on write) but never compared: the kernel
+  reads it back as `""`, so `fields`, `match` or `by` on a password (or a heading, which has no value) is the validator
+  error `no_value_field` instead of a check that could only compare `""` or a hash.
+
 ## Tests
 
 - **Validator:** every code above in `testdata/broken-app-tests` with its golden, a valid site in `testdata/app-tests`,
@@ -266,3 +292,7 @@ A field check accepts the kernel's own columns where they apply: `name`, `docsta
   JUnit file; a fixture that does not parse errors every case of its file; `$today`, `$$` and a member's e-mail in any
   case work; the throwaway cluster starts and is removed; the command exits 0 with a JUnit file, 1 for a unit without
   tests and 1 on metadata errors, and never reads `$DATABASE_URL`.
+- **Beside waves 1-7:** `TestBesideWaves` (a unit's patch fills a field in the file's records before the cases, the
+  patch is recorded as applied and not as a baseline; an assign step and the assignee's notice; a password set; no
+  `access.*` audit entry on a sensitive model); `no_value_field` and the `assign` step keys in
+  `testdata/broken-app-tests`.

@@ -266,7 +266,8 @@ func TestRunAppTests(t *testing.T) {
 	}
 }
 
-// copySite copies kernel/testdata/app-tests into a temporary directory and writes extra test files into its site.
+// copySite copies kernel/testdata/app-tests into a temporary directory and writes extra test files into its site (a
+// name with a slash is a path from the copy's root).
 func copySite(t *testing.T, extra map[string]string) (apps, site string) {
 	t.Helper()
 	dst := t.TempDir()
@@ -289,7 +290,14 @@ func copySite(t *testing.T, extra map[string]string) (apps, site string) {
 		t.Fatal(err)
 	}
 	for name, text := range extra {
-		if err := os.WriteFile(filepath.Join(dst, "site", "tests", name), []byte(text), 0o644); err != nil {
+		p := filepath.Join(dst, "site", "tests", name)
+		if strings.Contains(name, "/") { // a path from the app-tests root (modules/kontak/patches/x.rk)
+			p = filepath.Join(dst, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

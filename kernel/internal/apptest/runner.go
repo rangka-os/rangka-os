@@ -22,6 +22,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 	"github.com/rangka-os/rangka-os/kernel/internal/server"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // Options of a run.
@@ -227,7 +228,8 @@ func (r *runner) template(ctx context.Context) error {
 	}
 	defer db.Close()
 	r.pw = randomToken()
-	if _, err := server.Seed(ctx, db, r.reg, server.SeedOptions{Org: r.o.Config.Org, Email: meta.TestOwner, Password: r.pw, RecordOptional: true}); err != nil {
+	if _, err := server.Seed(ctx, db, r.reg, server.SeedOptions{Org: r.o.Config.Org, Email: meta.TestOwner, Password: r.pw, RecordOptional: true,
+		PatchesPending: true}); err != nil {
 		return fmt.Errorf("template database: %w", err)
 	}
 	if _, err := db.Exec(pg.WithOrg(ctx, ""), "update rk_orgs set sandbox = true where id = $1", r.o.Config.Org); err != nil {
@@ -284,6 +286,7 @@ func (r *runner) file(ctx context.Context, t *meta.TestDef, cases []int) FileRes
 	cfg := r.o.Config
 	cfg.DatabaseURL, cfg.Registry, cfg.FilesDir, cfg.Logf = url, r.reg, files, r.logf()
 	cfg.DevOpen, cfg.RequestOnly, cfg.AI = false, false, nil
+	cfg.HoldPatches = true // the data patches run after the fixtures (setup)
 	var today string
 	if d, ok := t.Raw["today"].(string); ok && d != "" {
 		day, err := time.Parse("2006-01-02", d)
@@ -299,7 +302,7 @@ func (r *runner) file(ctx context.Context, t *meta.TestDef, cases []int) FileRes
 		return all(StatusError, "kernel: "+err.Error())
 	}
 	defer s.Close()
-	x := &fileRun{r: r, t: t, s: s, org: cfg.Org, vars: map[string]ref{}, users: map[string]engine.Actor{}}
+	x := &fileRun{r: r, t: t, s: s, org: cfg.Org, vars: map[string]ref{}, users: map[string]engine.Actor{}, ids: map[string]int64{}}
 	if today == "" {
 		today = s.Engine.Today()
 	}
@@ -329,9 +332,15 @@ func (r *runner) file(ctx context.Context, t *meta.TestDef, cases []int) FileRes
 			fr.Cases = append(fr.Cases, cr)
 		}
 	}
+	if fileDone != nil {
+		fileDone(ctx, x)
+	}
 	fr.Time = time.Since(start)
 	return fr
 }
+
+// fileDone, when set (tests only), sees a file's database after its cases ran and before it is dropped.
+var fileDone func(ctx context.Context, x *fileRun)
 
 // stepTitle is "verb target" for a failure message.
 func stepTitle(s map[string]any) string {
@@ -357,6 +366,7 @@ type fileRun struct {
 	today string
 	vars  map[string]ref
 	users map[string]engine.Actor // by lower-case e-mail; "owner" too
+	ids   map[string]int64        // the same keys: the account id (an assign step's to:)
 }
 
 func (x *fileRun) system() engine.Actor { return engine.Actor{Org: x.org, ID: "test", System: true} }
@@ -427,6 +437,15 @@ func (x *fileRun) setup(ctx context.Context) error {
 			return err
 		}
 	}
+	// contract 0134 beside 0137: the template keeps the units' data patches pending; they run now, as `rangka migrate`
+	// runs them on an upgraded site, so the fixtures and records stand for the data of the older version and the cases
+	// see what the patches made of it
+	if len(x.r.reg.Patches()) == 0 {
+		return nil
+	}
+	if _, err := server.Migrate(ctx, x.s.DB, x.r.reg, store.MigrateOpts{Source: "test", PatchOrgs: []string{x.org}}, x.r.logf()); err != nil {
+		return fmt.Errorf("data patches: %w", err)
+	}
 	return nil
 }
 
@@ -437,6 +456,10 @@ func (x *fileRun) addUser(ctx context.Context, key string, id int64) error {
 		return fmt.Errorf("member %s: %w", key, err)
 	}
 	x.users[key] = api.Actor(&auth.Principal{User: u, Via: "dev"})
+	x.ids[key] = id
+	if key == "owner" {
+		x.ids[meta.TestOwner] = id
+	}
 	return nil
 }
 

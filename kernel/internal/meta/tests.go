@@ -33,7 +33,7 @@ func (t *TestDef) Label() string {
 }
 
 // TestVerbs are the verbs of a test step, in the order the validators look for them.
-var TestVerbs = []string{"create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "run_jobs", "check", "count", "ledger", "notice"}
+var TestVerbs = []string{"create", "update", "submit", "cancel", "amend", "delete", "action", "transition", "assign", "run_jobs", "check", "count", "ledger", "notice"}
 
 // TestStepKeys are the keys each verb takes besides the verb itself.
 var TestStepKeys = map[string][]string{
@@ -45,6 +45,7 @@ var TestStepKeys = map[string][]string{
 	"delete":     {"user", "error"},
 	"action":     {"on", "args", "user", "error"},
 	"transition": {"on", "set", "user", "error"},
+	"assign":     {"to", "due", "note", "user", "error"},
 	"run_jobs":   {},
 	"check":      {"fields"},
 	"count":      {"match", "where", "equals"},
@@ -52,9 +53,9 @@ var TestStepKeys = map[string][]string{
 	"notice":     {"record", "to", "text", "equals"},
 }
 
-var testStepNeeds = map[string][]string{"action": {"on"}, "transition": {"on"}, "check": {"fields"}, "count": {"equals"}, "ledger": {"sum", "equals"}}
+var testStepNeeds = map[string][]string{"action": {"on"}, "transition": {"on"}, "check": {"fields"}, "count": {"equals"}, "ledger": {"sum", "equals"}, "assign": {"to"}}
 
-var testRefVerbs = map[string]bool{"update": true, "submit": true, "cancel": true, "amend": true, "delete": true, "check": true}
+var testRefVerbs = map[string]bool{"update": true, "submit": true, "cancel": true, "amend": true, "delete": true, "check": true, "assign": true}
 
 // TestSumTypes are the field types a ledger step sums.
 var TestSumTypes = map[string]bool{"currency": true, "int": true, "float": true, "percent": true}
@@ -227,6 +228,12 @@ func (v *validator) testDollars(p, w string, x any, bound map[string]string) {
 	}
 }
 
+// testNoValue is the message for a check, match or by: on a field without a value to compare (a password is stored
+// hashed and read back as "", contract 0111 §2; a heading has none).
+func testNoValue(field, typ string) string {
+	return fmt.Sprintf(`"%s" is a %s field: a test cannot compare it (a password is never read back, a heading has no value)`, field, typ)
+}
+
 // testA is the verb with its article ("an action", "a create").
 func testA(verb string) string {
 	if strings.ContainsRune("aeiou", rune(verb[0])) {
@@ -286,7 +293,7 @@ func (v *validator) testStep(p, w string, s map[string]any, all map[string]vis, 
 	if u, ok := s["user"]; ok && takes["user"] {
 		v.testUser(p, w+"/user", u, members)
 	}
-	if to, ok := s["to"]; ok && verb == "notice" {
+	if to, ok := s["to"]; ok && (verb == "notice" || verb == "assign") {
 		v.testUser(p, w+"/to", to, members)
 	}
 	model := ""
@@ -368,6 +375,8 @@ func (v *validator) testStep(p, w string, s map[string]any, all map[string]vis, 
 			for _, k := range keys(vals) {
 				if !known[k] {
 					v.rep.extra("error", p, w+"/"+key+"/"+k, "unknown_field", fmt.Sprintf(`"%s" is not a field of %s%s`, k, model, suggest(k, keys(known))))
+				} else if t, _ := fmap[k]["type"].(string); key != "set" && noValueType(t) {
+					v.rep.extra("error", p, w+"/"+key+"/"+k, "no_value_field", testNoValue(k, t))
 				}
 			}
 		}
@@ -380,6 +389,8 @@ func (v *validator) testStep(p, w string, s map[string]any, all map[string]vis, 
 		}
 		if by, ok := s["by"].(string); ok && verb == "ledger" && !known[by] {
 			v.rep.extra("error", p, w+"/by", "unknown_field", fmt.Sprintf(`"%s" is not a field of %s%s`, by, model, suggest(by, keys(known))))
+		} else if t, _ := fmap[by]["type"].(string); ok && verb == "ledger" && noValueType(t) {
+			v.rep.extra("error", p, w+"/by", "no_value_field", testNoValue(by, t))
 		}
 	}
 	if eq, ok := s["equals"]; ok && takes["equals"] {

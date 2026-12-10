@@ -25,6 +25,9 @@ type SeedOptions struct {
 	// record sync creates one, instead of failing with unknown_record.
 	RecordOptional bool
 	Now            func() time.Time // clock for defaults (today()); time.Now when nil
+	// PatchesPending leaves a freshly seeded org's data patches pending instead of recording them as applied
+	// (contract 0134 §2): `rangka test` seeds its template this way and runs them over each file's fixtures (0137).
+	PatchesPending bool
 }
 
 // Seed migrates, creates the org, loads fixtures and creates the seed user (owner).
@@ -102,7 +105,7 @@ func Seed(ctx context.Context, db *pg.Pool, reg *meta.Registry, o SeedOptions) (
 	if _, err := e.SyncMemberRecord(ctx, o.Org, owner); err != nil {
 		return nil, fmt.Errorf("seed: employee record of %s: %w", o.Email, err)
 	}
-	if fresh {
+	if fresh && !o.PatchesPending {
 		if _, err := store.BaselinePatches(pg.WithOrg(ctx, o.Org), db, reg, o.Org); err != nil {
 			return nil, fmt.Errorf("seed: data patches: %w", err)
 		}

@@ -6,6 +6,7 @@ title_field: customer_name
 fields:
   - {name: customer_name, type: data, label: {id: Nama pelanggan}, required: true, in_list: true}
   - {name: city, type: data, label: {id: Kota}, in_list: true}
+  - {name: pin, type: password, label: {id: PIN portal}}
 permissions:
   - {role: sales_rep, read: true, create: true, write: true}
   - {role: viewer, read: true}

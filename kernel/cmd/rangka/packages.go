@@ -340,6 +340,24 @@ func printPlan(out io.Writer, cs *changeset.ChangeSet, reg *meta.Registry) int {
 			fmt.Fprintf(out, "Risiko: %s\n", r)
 		}
 	}
+	if cs.Preview != nil && len(cs.Preview.Patches) > 0 { // contract 0134 §5: the rehearsal of the data patches
+		fmt.Fprintln(out, "Perbaikan data (uji coba, tidak ada yang berubah):")
+		for _, r := range cs.Preview.Patches {
+			line := fmt.Sprintf("  %s/%s (sejak %s) di %s: ", r.Unit, r.Name, r.Since, r.Org)
+			switch {
+			case r.Error != "":
+				line += "gagal: " + r.Error
+			case !r.Ran:
+				line += "dijalankan saat diterapkan"
+			default:
+				line += fmt.Sprintf("%d dibuat, %d diubah, %d dihapus", r.Created, r.Updated, r.Deleted)
+				if !r.Idempotent {
+					line += "; kalau dijalankan lagi masih mengubah data"
+				}
+			}
+			fmt.Fprintln(out, line)
+		}
+	}
 	if cs.Status == "invalid" && (pd == nil || len(pd.Conflicts) == 0) && cs.Validation != nil {
 		fmt.Fprintln(out, "Galat validasi:")
 		for _, it := range cs.Validation.Errors {

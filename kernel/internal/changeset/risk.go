@@ -177,6 +177,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 				kind = "models"
 			}
 			switch {
+			case kind == "patches": // contract 0134 §5: runs once in every organisation, inside the migration
+				a.raise("high", "new data patch "+p+" (changes the records of every organisation once)")
 			case kind == "dashboards":
 				a.raise("low", "new dashboard "+p)
 			case kind == "reports": // contract 0120 §9

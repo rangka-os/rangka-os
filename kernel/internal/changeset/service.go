@@ -72,6 +72,9 @@ type Preview struct {
 	LockedFlows []LockedFlowWrite `json:"locked_flows,omitempty"`
 	// Packages is the upgrade plan of a change set that writes rangka.lock (contract 0004 §6); nil otherwise.
 	Packages *PackagesDiff `json:"packages,omitempty"`
+	// Patches are the data patches the apply would run in the change set's org, with the rehearsal's numbers
+	// (contract 0134 §5); nil when none is pending.
+	Patches []store.PatchRun `json:"patches,omitempty"`
 }
 
 // Requirement is one auth field a newly installed connector still needs.

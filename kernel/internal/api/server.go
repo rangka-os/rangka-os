@@ -463,6 +463,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/packages/refresh", a(s.refreshPackages))
 	mux.HandleFunc("POST /api/v1/packages/purge", a(s.purgePackage))
 	mux.HandleFunc("GET /api/v1/packages/detached/{model}", a(s.detachedRows))
+	mux.HandleFunc("GET /api/v1/patches", a(s.getPatches)) // data patches and this org's record (contract 0134 §6)
 	// connector field mappings (contract 0081 §5)
 	mux.HandleFunc("GET /api/v1/mappings", a(s.listMappings))
 	mux.HandleFunc("GET /api/v1/mappings/{name}", a(s.getMapping))
@@ -628,6 +629,7 @@ func (s *Server) Handler() http.Handler {
 		Status:    func(ctx context.Context, org string) any { return s.Status(ctx, org) },
 		Catalogue: func() any { return s.Engine.Reg().Catalogue() },
 		Packages:  s.mcpPackages,
+		Patches:   s.mcpPatches,
 		Skills:    s.skillLibrary,
 		Onboarding: func(ctx context.Context, a engine.Actor) (any, error) {
 			return s.Onboarding(pg.WithOrg(ctx, a.Org), a)

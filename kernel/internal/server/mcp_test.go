@@ -48,7 +48,7 @@ func TestMCP(t *testing.T) {
 	for _, tl := range tools {
 		names = append(names, get(tl, "name").(string))
 	}
-	want := "rangka_meta,rangka_get_file,rangka_query,rangka_message_preview,rangka_views,rangka_schedules,rangka_get_record,rangka_record_versions,rangka_links,rangka_trash,rangka_record_timeline,rangka_pivot,rangka_report,rangka_dashboard,rangka_system_status,rangka_changeset_propose,rangka_changeset_validate,rangka_changeset_preview,rangka_changeset_status,rangka_approvals_list,rangka_notices,rangka_comments,rangka_comment_add,rangka_tasks,rangka_assign,rangka_task_done,rangka_catalogue,rangka_packages,rangka_onboarding,rangka_skills,rangka_skill,rangka_skill_file,rangka_approve,rangka_transitions,rangka_transition"
+	want := "rangka_meta,rangka_get_file,rangka_query,rangka_message_preview,rangka_views,rangka_schedules,rangka_get_record,rangka_record_versions,rangka_links,rangka_trash,rangka_record_timeline,rangka_pivot,rangka_report,rangka_dashboard,rangka_system_status,rangka_changeset_propose,rangka_changeset_validate,rangka_changeset_preview,rangka_changeset_status,rangka_approvals_list,rangka_notices,rangka_comments,rangka_comment_add,rangka_tasks,rangka_assign,rangka_task_done,rangka_catalogue,rangka_packages,rangka_patches,rangka_onboarding,rangka_skills,rangka_skill,rangka_skill_file,rangka_approve,rangka_transitions,rangka_transition"
 	if strings.Join(names, ",") != want {
 		t.Fatalf("tools: %s", strings.Join(names, ","))
 	}

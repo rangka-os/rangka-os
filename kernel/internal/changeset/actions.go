@@ -693,6 +693,20 @@ func (s *Service) preview(ctx context.Context, a Actor, id string) (cs *ChangeSe
 			return nil, false, err
 		}
 	}
+	// contract 0134 §5: the data patches the apply would run, rehearsed; one that fails makes the change set invalid
+	perrs, pwarns, err := s.patchesPreview(ctx, cs, reg, p)
+	if err != nil {
+		return nil, false, err
+	}
+	v.Warnings = append(v.Warnings, pwarns...)
+	if len(perrs) > 0 {
+		v.Errors = append(v.Errors, perrs...)
+		cs.Preview = p
+		if err := s.transition(ctx, cs, a, "invalid", fmt.Sprintf("%d data patch(es) fail", len(perrs)), false); err != nil {
+			return nil, false, err
+		}
+		return cs, false, &Error{409, "invalid", "a data patch fails its dry run", cs}
+	}
 	cs.Preview = p
 	if err := s.transition(ctx, cs, a, "previewed", fmt.Sprintf("%d statement(s)", len(stmts)), false); err != nil {
 		return cs, false, err

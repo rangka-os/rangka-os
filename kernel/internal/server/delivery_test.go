@@ -66,7 +66,8 @@ func TestDeliverySchedulesRules(t *testing.T) {
 		{schedBody("x", dash, "0-30 7 * * *", "email", "text", "ceo@saga.co.id"), "cron_too_often"},
 		{schedBody("x", dash, "0 25 * * *", "email", "text", "ceo@saga.co.id"), "bad_cron"},
 		{schedBody("x", dash, "0 7 * * *", "whatsapp", "pdf", "ceo@saga.co.id"), "format_channel"},
-		{schedBody("x", dash, "0 7 * * *", "sms", "text", "ceo@saga.co.id"), "bad_channel"},
+		{schedBody("x", dash, "0 7 * * *", "telegram", "text", "ceo@saga.co.id"), "bad_channel"}, // sms is a channel (contract 0136)
+		{schedBody("x", dash, "0 7 * * *", "sms", "xlsx", "ceo@saga.co.id"), "format_channel"},
 		{schedBody("x", dash, "0 7 * * *", "email", "docx", "ceo@saga.co.id"), "bad_format"},
 		{schedBody("x", dash, "0 7 * * *", "email", "text", "someone@outside.test"), "recipient_not_member"},
 		{schedBody("x", dash, "0 7 * * *", "email", "text"), "bad_recipients"},

@@ -284,7 +284,7 @@
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
     api.login = function (email, password) { return json("POST", "/auth/login", { email: email, password: password }); };
     /** GET /auth/providers (contract 0042, 0096 §7): {password: true|false|"owners", upstream: [{id, label}],
-     *  saml: [{org, label, href}], minLength} (minLength: the kernel's password_min_length, contract 0099 §1, 12 when
+     *  saml: [{org, label, href}], minLength, passkeys, passkeyRpId} (passkeys: "Masuk dengan passkey" can be offered on a page whose host is passkeyRpId or below it, contract 0127; minLength: the kernel's password_min_length, contract 0099 §1, 12 when
      *  not said). Anything the kernel does not answer (an older kernel, a network error) reads as the password form
      *  alone, as before. A saml href is kept only when it is this kernel's /auth/saml/<org>/login. */
     api.providers = function () {
@@ -294,8 +294,9 @@
         var min = b && typeof b.password_min_length === "number" ? b.password_min_length : 12;
         var saml = b && Array.isArray(b.saml) ? b.saml.filter(function (x) { return x && x.org && /^\/auth\/saml\/[^/?#]+\/login$/.test(String(x.href || "")); }) : [];
         return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }),
-          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }), minLength: min };
-      }, function () { return { password: true, upstream: [], saml: [], minLength: 12 }; });
+          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }), minLength: min,
+          passkeys: !!(b && b.passkeys === true), passkeyRpId: b && typeof b.passkey_rp_id === "string" ? b.passkey_rp_id : "" };
+      }, function () { return { password: true, upstream: [], saml: [], minLength: 12, passkeys: false, passkeyRpId: "" }; });
     };
     api.logout = function () { return json("POST", "/auth/logout"); };
     /* ----- two-factor sign-in and Pengaturan → Keamanan (contracts 0099, 0100). api.login answers {user}, or {step:
@@ -309,6 +310,30 @@
       if (password) b.password = password;
       return json("POST", "/auth/two-factor/enrol", b);
     };
+    /* ----- passkeys (contract 0127). Each ceremony is two calls: options ({challenge_id, options: {publicKey}}) for
+     *  navigator.credentials, then the browser's answer with the challenge_id. */
+    /** POST /auth/passkey/sign-in/options: a sign-in without a password begins (no account named). */
+    api.passkeySignInOptions = function () { return json("POST", "/auth/passkey/sign-in/options", {}); };
+    /** POST /auth/passkey/sign-in {challenge_id, credential} → {user}, as api.login answers a full sign-in. */
+    api.passkeySignIn = function (challenge, credential) { return json("POST", "/auth/passkey/sign-in", { challenge_id: challenge, credential: credential }); };
+    /** POST /auth/two-factor/passkey/options: the second step of a pending sign-in, with a passkey. */
+    api.passkeySecondStepOptions = function () { return json("POST", "/auth/two-factor/passkey/options", {}); };
+    api.passkeySecondStep = function (challenge, credential) { return json("POST", "/auth/two-factor/passkey", { challenge_id: challenge, credential: credential }); };
+    /** POST /auth/passkey/register/options {password?, enrol_code?, email_code?}: from a full session the password, from a
+     *  pending enrolment the proof of contract 0100 §5a (202 {step: "email_code", to} after a mailed code). */
+    api.passkeyRegisterOptions = function (password, extra) {
+      var b = Object.assign({}, extra || {});
+      if (password) b.password = password;
+      return json("POST", "/auth/passkey/register/options", b);
+    };
+    /** POST /auth/passkey/register {challenge_id, credential, name} → {passkey} (and {user} from a pending enrolment). */
+    api.passkeyRegister = function (challenge, credential, name) {
+      return json("POST", "/auth/passkey/register", { challenge_id: challenge, credential: credential, name: name || "" });
+    };
+    /** GET /api/v1/me/passkeys → {available, max, passkeys: [{id, name, created_at, last_used_at, synced}]}. */
+    api.passkeys = function () { return json("GET", "/api/v1/me/passkeys"); };
+    /** DELETE /api/v1/me/passkeys/{id} {password}: removes one and ends the sessions it opened. */
+    api.removePasskey = function (id, password) { return json("DELETE", "/api/v1/me/passkeys/" + enc(String(id)), password ? { password: password } : {}); };
     /** POST /api/v1/me/sign-out-everywhere: every session of the person ends, this one too, and known browsers are forgotten. */
     api.signOutEverywhere = function () { return json("POST", "/api/v1/me/sign-out-everywhere"); };
     /** POST /auth/two-factor/confirm {code} → {recovery_codes, user?} (user when it signed a pending session in). */

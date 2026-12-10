@@ -122,3 +122,107 @@ test("the IP allowlist form: entries per line, commas and spaces too; the body a
   assert.strictEqual(A.allowlistErrorText({ status: 409, code: "ip_allowlist_locks_out", message: "Alamatmu sekarang (1.2.3.4) tidak ada" }), "Alamatmu sekarang (1.2.3.4) tidak ada");
   assert.strictEqual(A.allowlistErrorText({ status: 0 }), "Tidak bisa terhubung ke server. Coba lagi.");
 });
+
+/* ----- passkeys (contract 0127) */
+
+test("base64url round-trips bytes the way the kernel writes them (no padding, - and _)", () => {
+  const b = A.b64urlToBytes("AQID_-8");
+  assert.deepStrictEqual(Array.from(b), [1, 2, 3, 255, 239]);
+  assert.strictEqual(A.bytesToB64url(b), "AQID_-8");
+  assert.strictEqual(A.bytesToB64url(b.buffer), "AQID_-8");
+  assert.strictEqual(A.bytesToB64url(new Uint8Array([251, 255])), "-_8");
+  assert.deepStrictEqual(Array.from(A.b64urlToBytes("-_8=")), [251, 255]); // padded too
+  assert.strictEqual(A.bytesToB64url(null), "");
+});
+
+test("passkeyCreateOptions and passkeyGetOptions turn the kernel's strings into bytes, and keep the rest", () => {
+  const kernel = { challenge_id: "tok", options: { publicKey: { challenge: "AAEC", rp: { id: "toko.id", name: "Rangka" },
+    user: { id: "BAUG", name: "own@toko.id", displayName: "Pemilik" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    excludeCredentials: [{ type: "public-key", id: "CQo" }], authenticatorSelection: { residentKey: "required", userVerification: "required" }, attestation: "none" } } };
+  const c = A.passkeyCreateOptions(kernel);
+  assert.deepStrictEqual(Array.from(c.challenge), [0, 1, 2]);
+  assert.deepStrictEqual(Array.from(c.user.id), [4, 5, 6]);
+  assert.strictEqual(c.user.name, "own@toko.id");
+  assert.deepStrictEqual(Array.from(c.excludeCredentials[0].id), [9, 10]);
+  assert.strictEqual(c.excludeCredentials[0].type, "public-key");
+  assert.strictEqual(c.rp.id, "toko.id");
+  assert.strictEqual(c.attestation, "none");
+  assert.strictEqual(kernel.options.publicKey.challenge, "AAEC", "the kernel's answer is left as it was");
+  const g = A.passkeyGetOptions({ options: { publicKey: { challenge: "AAEC", rpId: "toko.id", userVerification: "required", allowCredentials: [{ type: "public-key", id: "CQo" }] } } });
+  assert.deepStrictEqual(Array.from(g.challenge), [0, 1, 2]);
+  assert.deepStrictEqual(Array.from(g.allowCredentials[0].id), [9, 10]);
+  assert.strictEqual(g.userVerification, "required");
+  assert.strictEqual(A.passkeyGetOptions({ publicKey: { challenge: "AAEC" } }).allowCredentials, undefined); // discoverable
+});
+
+test("passkeyCredentialJSON writes a registration and an assertion as WebAuthn JSON", () => {
+  const u8 = (a) => new Uint8Array(a).buffer;
+  const reg = A.passkeyCredentialJSON({ id: "CQo", rawId: u8([9, 10]), type: "public-key", authenticatorAttachment: "platform",
+    response: { clientDataJSON: u8([1]), attestationObject: u8([2]), getTransports: () => ["internal", "hybrid"] }, getClientExtensionResults: () => ({ credProps: { rk: true } }) });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(reg)), { id: "CQo", rawId: "CQo", type: "public-key", authenticatorAttachment: "platform",
+    response: { clientDataJSON: "AQ", attestationObject: "Ag", transports: ["internal", "hybrid"] }, clientExtensionResults: { credProps: { rk: true } } });
+  const get = A.passkeyCredentialJSON({ id: "CQo", rawId: u8([9, 10]), response: { clientDataJSON: u8([1]), authenticatorData: u8([3]), signature: u8([4]), userHandle: u8([5]) } });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(get.response)), { clientDataJSON: "AQ", authenticatorData: "Aw", signature: "BA", userHandle: "BQ" });
+  assert.strictEqual(get.type, "public-key");
+  const noHandle = A.passkeyCredentialJSON({ id: "x", rawId: u8([1]), response: { clientDataJSON: u8([1]), authenticatorData: u8([3]), signature: u8([4]), userHandle: null } });
+  assert.strictEqual(noHandle.response.userHandle, undefined);
+  assert.strictEqual(A.passkeyCredentialJSON(null), null);
+});
+
+test("passkeySupported needs WebAuthn on a secure page", () => {
+  const nav = { credentials: { create() {}, get() {} } };
+  assert.strictEqual(A.passkeySupported({ PublicKeyCredential: function () {}, navigator: nav, isSecureContext: true }), true);
+  assert.strictEqual(A.passkeySupported({ PublicKeyCredential: function () {}, navigator: nav, isSecureContext: false }), false);
+  assert.strictEqual(A.passkeySupported({ navigator: nav }), false);
+  assert.strictEqual(A.passkeySupported({ PublicKeyCredential: function () {}, navigator: {} }), false);
+});
+
+test("passkeyErrorText: the browser's refusals in words, else the kernel's message", () => {
+  assert.strictEqual(A.passkeyErrorText({ name: "NotAllowedError" }), "Passkey dibatalkan atau waktunya habis. Coba lagi.");
+  assert.strictEqual(A.passkeyErrorText({ name: "InvalidStateError" }), "Perangkat ini sudah menyimpan passkey untuk akunmu.");
+  assert.strictEqual(A.passkeyErrorText({ name: "SecurityError" }), "Passkey tidak bisa dipakai di alamat ini.");
+  assert.strictEqual(A.passkeyErrorText({ status: 401, code: "passkey_invalid", message: "Passkey tidak dikenali" }), "Passkey tidak dikenali");
+  assert.strictEqual(A.passkeyErrorText({ status: 401, code: "bad_login" }), "Email atau kata sandi salah");
+  assert.strictEqual(A.passkeyErrorText(null), "");
+});
+
+test("passkeyDefaultName names the device from the user agent", () => {
+  assert.strictEqual(A.passkeyDefaultName("Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"), "HP Android");
+  assert.strictEqual(A.passkeyDefaultName("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1"), "iPhone");
+  assert.strictEqual(A.passkeyDefaultName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.1 Safari/605.1.15"), "Mac");
+  assert.strictEqual(A.passkeyDefaultName("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0"), "Windows");
+  assert.strictEqual(A.passkeyDefaultName(""), "Passkey");
+});
+
+test("passkeyMetaText: made, last used, synced", () => {
+  const now = new Date("2026-12-10T03:04:00Z");
+  assert.strictEqual(A.passkeyMetaText({ created_at: "2026-10-27T03:00:00Z", last_used_at: "2026-12-10T03:00:00Z", synced: true }, now),
+    "Dibuat 27 Okt 2026 · Terakhir dipakai 4 menit lalu · Tersinkron");
+  assert.strictEqual(A.passkeyMetaText({ created_at: "2026-10-27T03:00:00Z", last_used_at: null }, now), "Dibuat 27 Okt 2026 · Belum pernah dipakai");
+  assert.strictEqual(A.passkeyMetaText(null), "");
+});
+
+test("stepMethods reads what a second step can be answered with, from a sign-in answer or a 401", () => {
+  assert.deepStrictEqual(A.stepMethods({ step: "two_factor", methods: ["passkey"] }), ["passkey"]);
+  assert.deepStrictEqual(A.stepMethods({ error: { code: "two_factor_required", step: "two_factor", methods: ["totp", "recovery", "passkey"] } }), ["totp", "recovery", "passkey"]);
+  assert.strictEqual(A.stepMethods({ step: "two_factor" }), null);
+  assert.strictEqual(A.stepMethods(null), null);
+});
+
+test("twoFactorLabel: a passkey is the second factor of a person without TOTP", () => {
+  assert.deepStrictEqual({ ...A.twoFactorLabel({ available: true, required: true, passkey: true }) }, { text: "Aktif lewat passkey", tone: "ok" });
+  assert.deepStrictEqual({ ...A.twoFactorLabel({ available: true, enabled: true, passkey: true }) }, { text: "Aktif", tone: "ok" });
+});
+
+test("sessionMetaText names a passkey session", () => {
+  assert.strictEqual(A.sessionMetaText({ ip: "10.0.0.1", current: true, method: "passkey" }), "10.0.0.1 · Sedang dipakai · lewat passkey");
+});
+
+test("passkeyHostOk: the relying party's host or one below it, never an IP address or another name", () => {
+  assert.strictEqual(A.passkeyHostOk("toko.id", "toko.id"), true);
+  assert.strictEqual(A.passkeyHostOk("toko.id", "app.toko.id"), true);
+  assert.strictEqual(A.passkeyHostOk("toko.id", "eviltoko.id"), false);
+  assert.strictEqual(A.passkeyHostOk("localhost", "127.0.0.1"), false);
+  assert.strictEqual(A.passkeyHostOk("localhost", "LOCALHOST"), true);
+  assert.strictEqual(A.passkeyHostOk("", "toko.id"), false);
+});

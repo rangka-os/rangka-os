@@ -13,9 +13,16 @@
  * Before a first enrolment from a pending session the kernel may ask for proof (contract 0100 §3): the enrolment code an
  * owner handed over after a reset (403 enrol_code_required), or a code it mailed (202 {step: "email_code"}).
  *
+ * Passkeys (contract 0127): RangkaApp.PasskeySignInButton signs in without a password; TwoFactorStep offers "Pakai
+ * passkey" when the account has one (the "methods" of the pending sign-in); TwoFactorEnrol lets a person who must use
+ * two-factor add a passkey instead of the authenticator app; Keamanan lists, adds and removes passkeys. The ceremonies
+ * call navigator.credentials with the kernel's options (base64url turned into bytes and back here).
+ *
  * Pure helpers (test/security.test.js): secretGroups, normaliseCode, codeKind, signInStep, secondStepOf, nextExpired, recoveryText,
  * twoFactorLabel, loginErrorText, passwordProblem, sessionDeviceText, sessionSeenText, sessionMetaText, sessionsManyOrgs,
- * parseRanges, allowlistBody, allowlistDraft, allowlistErrorText.
+ * parseRanges, allowlistBody, allowlistDraft, allowlistErrorText, b64urlToBytes, bytesToB64url, passkeyCreateOptions,
+ * passkeyGetOptions, passkeyCredentialJSON, passkeySupported, passkeyHostOk, passkeyErrorText, passkeyDefaultName, passkeyMetaText,
+ * stepMethods.
  */
 (function (global) {
   "use strict";
@@ -72,6 +79,7 @@
   function twoFactorLabel(tf) {
     if (!tf || tf.available === false) return { text: T("Tidak dipakai di usaha ini"), tone: "default" };
     if (tf.enabled) return { text: T("Aktif"), tone: "ok" };
+    if (tf.passkey) return { text: "Aktif lewat passkey", tone: "ok" }; // contract 0127 §3: a passkey is the second factor
     if (tf.required) return { text: T("Wajib, belum aktif"), tone: "bad" };
     return { text: T("Belum aktif"), tone: "default" };
   }
@@ -95,7 +103,7 @@
   /* ----- sessions and the IP allowlist (contract 0114) */
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir") };
+  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir"), passkey: "passkey" };
 
   /** What a session runs on, from GET /api/v1/me/sessions: "Chrome di Android", the paired device of a PIN session,
    *  a system session, or "Perangkat tidak dikenal". */
@@ -171,6 +179,142 @@
     return e.message || T("Daftar tidak bisa disimpan. Coba lagi.");
   }
 
+  /* ----- passkeys (contract 0127) */
+
+  /** Bytes of an unpadded (or padded) base64url string, as the kernel writes challenges, user handles and ids. */
+  function b64urlToBytes(s) {
+    var b = String(s || "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    while (b.length % 4) b += "=";
+    var bin = global.atob ? global.atob(b) : Buffer.from(b, "base64").toString("binary");
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  /** Unpadded base64url of an ArrayBuffer or a typed array. */
+  function bytesToB64url(buf) {
+    if (!buf) return "";
+    var a = buf instanceof Uint8Array ? buf : new Uint8Array(buf.buffer ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : buf);
+    var bin = "";
+    for (var i = 0; i < a.length; i++) bin += String.fromCharCode(a[i]);
+    var b = global.btoa ? global.btoa(bin) : Buffer.from(bin, "binary").toString("base64");
+    return b.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function descriptors(list) {
+    return (list || []).map(function (d) { var o = Object.assign({}, d); o.id = b64urlToBytes(d.id); return o; });
+  }
+
+  /** navigator.credentials.create's publicKey from the kernel's options ({challenge_id, options: {publicKey}} or
+   *  the publicKey itself): the challenge, the user handle and excluded ids as bytes. */
+  function passkeyCreateOptions(o) {
+    var pk = (o && o.options && o.options.publicKey) || (o && o.publicKey) || o || {};
+    var out = Object.assign({}, pk);
+    out.challenge = b64urlToBytes(pk.challenge);
+    out.user = Object.assign({}, pk.user || {}, { id: b64urlToBytes(pk.user && pk.user.id) });
+    if (pk.excludeCredentials) out.excludeCredentials = descriptors(pk.excludeCredentials);
+    return out;
+  }
+
+  /** navigator.credentials.get's publicKey from the kernel's options: the challenge and allowed ids as bytes. */
+  function passkeyGetOptions(o) {
+    var pk = (o && o.options && o.options.publicKey) || (o && o.publicKey) || o || {};
+    var out = Object.assign({}, pk);
+    out.challenge = b64urlToBytes(pk.challenge);
+    if (pk.allowCredentials) out.allowCredentials = descriptors(pk.allowCredentials);
+    return out;
+  }
+
+  /** The browser's PublicKeyCredential as the JSON the kernel reads (WebAuthn's toJSON shape), for create and get. */
+  function passkeyCredentialJSON(c) {
+    if (!c) return null;
+    var r = c.response || {}, resp = { clientDataJSON: bytesToB64url(r.clientDataJSON) };
+    if (r.attestationObject) {
+      resp.attestationObject = bytesToB64url(r.attestationObject);
+      if (typeof r.getTransports === "function") { try { resp.transports = r.getTransports(); } catch (e) { /* not offered */ } }
+    } else {
+      resp.authenticatorData = bytesToB64url(r.authenticatorData);
+      resp.signature = bytesToB64url(r.signature);
+      if (r.userHandle && r.userHandle.byteLength) resp.userHandle = bytesToB64url(r.userHandle);
+    }
+    var ext = {};
+    if (typeof c.getClientExtensionResults === "function") { try { ext = c.getClientExtensionResults() || {}; } catch (e) { ext = {}; } }
+    return { id: c.id, rawId: bytesToB64url(c.rawId), type: c.type || "public-key", authenticatorAttachment: c.authenticatorAttachment || undefined,
+      response: resp, clientExtensionResults: ext };
+  }
+
+  /** Whether this browser can use passkeys (WebAuthn on a secure page). */
+  function passkeySupported(g) {
+    g = g || global;
+    return !!(g && g.PublicKeyCredential && g.navigator && g.navigator.credentials && typeof g.navigator.credentials.create === "function" &&
+      g.isSecureContext !== false);
+  }
+
+  /** The message for a failed passkey: the browser's refusals in words, else the kernel's. */
+  function passkeyErrorText(e) {
+    if (!e) return "";
+    var n = e.name || "";
+    if (n === "NotAllowedError" || n === "AbortError") return "Passkey dibatalkan atau waktunya habis. Coba lagi.";
+    if (n === "InvalidStateError") return "Perangkat ini sudah menyimpan passkey untuk akunmu.";
+    if (n === "SecurityError") return "Passkey tidak bisa dipakai di alamat ini.";
+    if (n === "NotSupportedError") return "Perangkat ini belum mendukung passkey.";
+    return loginErrorText(e);
+  }
+
+  /** A name for a new passkey from the browser's user agent: the device it lives on. */
+  function passkeyDefaultName(ua) {
+    var u = String(ua || "");
+    if (/iPhone/.test(u)) return "iPhone";
+    if (/iPad/.test(u)) return "iPad";
+    if (/Android/.test(u)) return "HP Android";
+    if (/Macintosh|Mac OS X/.test(u)) return "Mac";
+    if (/Windows/.test(u)) return "Windows";
+    if (/CrOS/.test(u)) return "Chromebook";
+    if (/Linux/.test(u)) return "Linux";
+    return "Passkey";
+  }
+
+  /** Whether a page on host may use passkeys of relying party rpId: the same host or one below it (the browser's own
+   *  rule; an IP address or another name cannot). */
+  function passkeyHostOk(rpId, host) {
+    var r = String(rpId || "").toLowerCase(), h = String(host || "").toLowerCase();
+    return !!r && (h === r || h.slice(-(r.length + 1)) === "." + r);
+  }
+
+  /** Whether passkeys can be offered on this page: the kernel offers them (rpId), the host fits, the browser can. */
+  function passkeysHere(rpId) {
+    return passkeyHostOk(rpId, global.location && global.location.hostname) && passkeySupported();
+  }
+
+  /** The small line under a passkey: when it was made, when it was last used, and whether it is synced. */
+  function passkeyMetaText(pk, now) {
+    if (!pk) return "";
+    var out = [];
+    if (pk.created_at) out.push("Dibuat " + shortDate(new Date(pk.created_at)));
+    out.push(pk.last_used_at ? "Terakhir dipakai " + sessionSeenText({ last_seen_at: pk.last_used_at }, now).replace(/^Aktif /, "") : "Belum pernah dipakai");
+    if (pk.synced) out.push("Tersinkron");
+    return out.join(" · ");
+  }
+
+  /** The methods a pending second step can be answered with (a sign-in answer or a 401 two_factor_required body):
+   *  an array, or null when the kernel did not say. */
+  function stepMethods(body) {
+    var m = body && (body.methods || (body.error && body.error.methods));
+    return Array.isArray(m) ? m.slice() : null;
+  }
+
+  RA.b64urlToBytes = b64urlToBytes;
+  RA.bytesToB64url = bytesToB64url;
+  RA.passkeyCreateOptions = passkeyCreateOptions;
+  RA.passkeyGetOptions = passkeyGetOptions;
+  RA.passkeyCredentialJSON = passkeyCredentialJSON;
+  RA.passkeySupported = passkeySupported;
+  RA.passkeyHostOk = passkeyHostOk;
+  RA.passkeysHere = passkeysHere;
+  RA.passkeyErrorText = passkeyErrorText;
+  RA.passkeyDefaultName = passkeyDefaultName;
+  RA.passkeyMetaText = passkeyMetaText;
+  RA.stepMethods = stepMethods;
   RA.sessionDeviceText = sessionDeviceText;
   RA.sessionSeenText = sessionSeenText;
   RA.sessionMetaText = sessionMetaText;
@@ -196,8 +340,34 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect;
 
-  /** The second step of a sign-in. p.api, p.idPrefix, p.onDone(body), p.onRestart (back to the password). */
+  /* ----- passkey ceremonies (contract 0127): the kernel's options in, the browser's answer out */
+  function createPasskey(o) { return global.navigator.credentials.create({ publicKey: passkeyCreateOptions(o) }).then(passkeyCredentialJSON); }
+  function getPasskey(o) { return global.navigator.credentials.get({ publicKey: passkeyGetOptions(o) }).then(passkeyCredentialJSON); }
+
+  /** "Masuk dengan passkey": a sign-in without a password. p.api, p.onDone(body). */
+  function PasskeySignInButton(p) {
+    var es = useState(null), err = es[0], setErr = es[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function go() {
+      if (busy) return;
+      setBusy(true);
+      setErr(null);
+      p.api.passkeySignInOptions().then(function (o) {
+        return getPasskey(o).then(function (cred) { return p.api.passkeySignIn(o.challenge_id, cred); });
+      }).then(function (b) { setBusy(false); p.onDone(b); }, function (x) { setBusy(false); setErr(x); });
+    }
+    return h("div", { className: "ap-passkey-signin" },
+      err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
+      h(R.Button, { variant: p.primary ? "primary" : undefined, size: "lg", loading: busy, disabled: busy, onClick: go }, "Masuk dengan passkey"));
+  }
+
+  /** The second step of a sign-in. p.api, p.idPrefix, p.onDone(body), p.onRestart (back to the password); p.methods
+   *  (what the kernel said the account can answer with, null when unknown) and p.passkeys (the kernel offers passkeys). */
   function TwoFactorStep(p) {
+    var methods = p.methods || null;
+    var hasCode = !methods || methods.indexOf("totp") >= 0;
+    // p.passkeys: the caller checked the kernel offers passkeys on this host (passkeysHere)
+    var canPasskey = !!p.passkeys && (methods ? methods.indexOf("passkey") >= 0 : true);
     var cs = useState(""), code = cs[0], setCode = cs[1];
     var rs = useState(false), recovery = rs[0], setRecovery = rs[1];
     var es = useState(null), err = es[0], setErr = es[1];
@@ -210,18 +380,33 @@
       setErr(null);
       p.api.verifyTwoFactor(code).then(function (b) { setBusy(false); p.onDone(b); }, function (x) { setBusy(false); setCode(""); setErr(x); });
     }
+    function usePasskey() {
+      if (busy) return;
+      setBusy(true);
+      setErr(null);
+      p.api.passkeySecondStepOptions().then(function (o) {
+        return getPasskey(o).then(function (cred) { return p.api.passkeySecondStep(o.challenge_id, cred); });
+      }).then(function (b) { setBusy(false); p.onDone(b); }, function (x) { setBusy(false); setErr(x); });
+    }
     var id = p.idPrefix + "-otp";
+    var passkeyBtn = canPasskey ? h(R.Button, { variant: hasCode ? undefined : "primary", size: "lg", loading: busy && !code, disabled: busy, onClick: usePasskey }, "Pakai passkey") : null;
+    var intro = !hasCode ? "Pakai passkey di perangkatmu (sidik jari, wajah, atau PIN layar) untuk melanjutkan."
+      : recovery ? "Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah."
+      : canPasskey ? "Masukkan 6 angka dari aplikasi autentikator di HP-mu, atau pakai passkey."
+      : "Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka.";
     return h("form", { className: "ap-signin-form ap-twofactor", onSubmit: go, noValidate: true },
-      h("p", { className: "ap-muted" }, recovery ? T("Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah.")
-        : T("Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka.")),
-      err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null,
+      h("p", { className: "ap-muted" }, intro),
+      err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
       expired ? h(R.Button, { variant: "primary", size: "lg", onClick: p.onRestart }, T("Masuk lagi")) : h(React.Fragment, null,
-        h(R.Field, { id: id, label: recovery ? T("Kode pemulihan") : T("Kode verifikasi"), value: code, autoFocus: true, required: true,
+        hasCode ? h(R.Field, { id: id, label: recovery ? T("Kode pemulihan") : T("Kode verifikasi"), value: code, autoFocus: true, required: true,
           inputMode: recovery ? "text" : "numeric", autoComplete: "one-time-code", maxLength: recovery ? 24 : 7,
-          onChange: function (e) { setCode(e.target.value); } }),
-        h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, T("Lanjut")),
-        h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setRecovery(!recovery); setCode(""); setErr(null); } },
-          recovery ? T("Pakai kode dari aplikasi") : T("Pakai kode pemulihan")),
+          onChange: function (e) { setCode(e.target.value); } }) : null,
+        hasCode ? h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy && !!code, disabled: busy }, T("Lanjut")) : null,
+        passkeyBtn,
+        !hasCode && !canPasskey ? h(R.Alert, { tone: "warn", title: "Browser ini belum mendukung passkey" },
+          "Buka Rangka di perangkat tempat passkey-mu tersimpan, atau minta pemilik usaha mereset verifikasi dua langkahmu.") : null,
+        hasCode ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setRecovery(!recovery); setCode(""); setErr(null); } },
+          recovery ? T("Pakai kode dari aplikasi") : T("Pakai kode pemulihan")) : null,
         p.onRestart ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onRestart }, T("Kembali")) : null));
   }
 
@@ -251,7 +436,11 @@
    * p.onCancel; p.toast.
    */
   function TwoFactorEnrol(p) {
-    var ss = useState(p.needsPassword ? "password" : "start"), step = ss[0], setStep = ss[1]; // + "proof"
+    // a person who must enrol at sign-in may add a passkey instead of the authenticator app (contract 0127 §3)
+    var offerPasskey = !p.needsPassword && !!p.passkeys; // p.passkeys: usable on this page (passkeysHere)
+    var ss = useState(p.needsPassword ? "password" : offerPasskey ? "choose" : "start"), step = ss[0], setStep = ss[1]; // + "proof"
+    var vs = useState("totp"), via = vs[0], setVia = vs[1]; // what the proof step goes on to: "totp" or "passkey"
+    var nms = useState(passkeyDefaultName(global.navigator && global.navigator.userAgent)), pkName = nms[0], setPkName = nms[1];
     var prs = useState(null), proof = prs[0], setProof = prs[1]; // {kind: "enrol_code" | "email_code", to}
     var pcs = useState(""), proofCode = pcs[0], setProofCode = pcs[1];
     var es = useState(null), enrol = es[0], setEnrol = es[1];
@@ -260,7 +449,35 @@
     var rs = useState(null), result = rs[0], setResult = rs[1];
     var ers = useState(null), err = ers[0], setErr = ers[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function proofFailed(x) {
+      setBusy(false);
+      if (x && x.code === "enrol_code_required") { setProof({ kind: "enrol_code" }); setStep("proof"); return true; }
+      // a session held for its second step proves the password again (contract 0100 §5a)
+      if (x && x.code === "password_required") { setStep("password"); return true; }
+      return false;
+    }
+    /** The passkey path: the proof the kernel asks for (as for TOTP), then the browser makes the passkey. */
+    function beginPasskey(password, extra) {
+      setVia("passkey");
+      setBusy(true);
+      setErr(null);
+      p.api.passkeyRegisterOptions(password, extra).then(function (o) {
+        if (o && o.step === "email_code") { setBusy(false); setProof({ kind: "email_code", to: o.to }); setProofCode(""); setStep("proof"); return null; }
+        setStep("passkey");
+        return createPasskey(o).then(function (cred) { return p.api.passkeyRegister(o.challenge_id, cred, pkName); })
+          .then(function (b) { setBusy(false); p.onDone(b); });
+      }).then(null, function (x) {
+        if (proofFailed(x)) return;
+        setErr(x);
+        if (x && (x.code === "enrol_code_invalid" || x.code === "email_code_invalid")) { setProofCode(""); return; }
+        setStep("choose");
+      });
+    }
     function begin(password, extra) {
+      if (via === "passkey") { beginPasskey(password, extra); return; }
+      beginTOTP(password, extra);
+    }
+    function beginTOTP(password, extra) {
       setBusy(true);
       setErr(null);
       p.api.enrolTwoFactor(password, extra).then(function (e) {
@@ -287,7 +504,18 @@
       p.api.confirmTwoFactor(code).then(function (b) { setBusy(false); setResult(b); setStep("codes"); }, function (x) { setBusy(false); setCode(""); setErr(x); });
     }
     var id = p.idPrefix || "ap-enrol";
-    var alert = err ? h(R.Alert, { tone: "bad", title: loginErrorText(err) }) : null;
+    var alert = err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null;
+    if (step === "choose" || step === "passkey") {
+      return h("div", { className: "ap-twofactor" },
+        h("p", { className: "ap-muted" }, "Pilih langkah kedua: passkey di perangkat ini (sidik jari, wajah, atau PIN layar), atau kode dari aplikasi autentikator."),
+        alert,
+        h(R.Field, { id: id + "-pkname", label: "Nama passkey", value: pkName, maxLength: 60, hint: "Supaya kamu mengenalinya di Keamanan.",
+          onChange: function (e) { setPkName(e.target.value); } }),
+        h("div", { className: "ap-recovery-actions" },
+          h(R.Button, { variant: "primary", loading: busy, disabled: busy, onClick: function () { beginPasskey(); } }, "Buat passkey"),
+          h(R.Button, { disabled: busy, onClick: function () { setVia("totp"); setErr(null); setStep("start"); beginTOTP(); } }, "Pakai aplikasi autentikator")),
+        p.onCancel ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onCancel }, "Kembali") : null);
+    }
     if (step === "password") {
       return h("form", { className: "ap-twofactor", onSubmit: function (e) { e.preventDefault(); if (!busy) begin(pw); }, noValidate: true },
         h("p", { className: "ap-muted" }, T("Masukkan kata sandimu untuk mulai.")), alert,
@@ -387,6 +615,100 @@
           onChange: function (e) { setNext(e.target.value); } }),
         h(R.Field, { id: "ap-sec-again", label: T("Ulangi kata sandi baru"), type: "password", value: again, autoComplete: "new-password", onChange: function (e) { setAgain(e.target.value); } }),
         h("div", null, h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || !cur || !next }, T("Ganti kata sandi")))));
+  }
+
+  /** Asks for the current password (an account with one), then runs act(password). p.title, p.label, p.danger,
+   *  p.needsPassword, p.act, p.onClose, p.children (the question). */
+  function PasswordDialog(p) {
+    var ps = useState(""), pw = ps[0], setPw = ps[1];
+    var es = useState(null), err = es[0], setErr = es[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function go() {
+      if (busy || (p.needsPassword && !pw)) return;
+      setBusy(true);
+      setErr(null);
+      p.act(pw).then(function () { setBusy(false); }, function (x) { setBusy(false); setErr(x); });
+    }
+    return h(R.Dialog, { title: p.title, onClose: function () { if (!busy) p.onClose(); }, footer: [
+      h(R.Button, { key: "c", onClick: p.onClose, disabled: busy }, "Batal"),
+      h(R.Button, { key: "g", variant: p.danger ? "danger" : "primary", onClick: go, loading: busy, disabled: busy || (p.needsPassword && !pw) }, p.label)] },
+      p.children,
+      err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
+      p.needsPassword ? h(R.Field, { id: "ap-sec-dialog-pw", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password", autoFocus: true,
+        onChange: function (e) { setPw(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter") go(); } }) : null);
+  }
+
+  /** Passkey: the account's passkeys, adding one (password first, then the browser) and removing one (contract 0127 §5). */
+  function PasskeysCard(p) {
+    var ls = useState({ loading: true, list: [], max: 20, error: null }), s = ls[0], set = ls[1];
+    var as = useState(false), adding = as[0], setAdding = as[1];
+    var ns = useState(passkeyDefaultName(global.navigator && global.navigator.userAgent)), name = ns[0], setName = ns[1];
+    var ps = useState(""), pw = ps[0], setPw = ps[1];
+    var es = useState(null), err = es[0], setErr = es[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var rs = useState(null), removing = rs[0], setRemoving = rs[1];
+    var needsPassword = !!(p.sec.password && p.sec.password.can_change);
+    var supported = passkeySupported();
+    var hostOk = passkeyHostOk(p.sec.passkeys.rp_id, global.location && global.location.hostname);
+    function load() {
+      return p.api.passkeys().then(function (b) { set({ loading: false, list: (b && b.passkeys) || [], max: (b && b.max) || 20, error: null }); },
+        function (e) { set({ loading: false, list: [], max: 20, error: e }); });
+    }
+    useEffect(function () { load(); }, []);
+    function add(e) {
+      if (e) e.preventDefault();
+      if (busy || (needsPassword && !pw)) return;
+      setBusy(true);
+      setErr(null);
+      p.api.passkeyRegisterOptions(needsPassword ? pw : undefined).then(function (o) {
+        return createPasskey(o).then(function (cred) { return p.api.passkeyRegister(o.challenge_id, cred, name); });
+      }).then(function (b) {
+        setBusy(false); setAdding(false); setPw("");
+        p.toast("ok", "Passkey ditambahkan", (b && b.passkey && b.passkey.name) || "");
+        load(); if (p.onChange) p.onChange();
+      }, function (x) { setBusy(false); setErr(x); if (x && x.code === "bad_login") setPw(""); });
+    }
+    var body;
+    if (s.loading) body = h(R.Spinner, null);
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar passkey tidak bisa dimuat" }, loginErrorText(s.error));
+    else if (!s.list.length) body = h("p", { className: "ap-muted" }, "Belum ada passkey.");
+    else body = h("ul", { className: "ap-sessions ap-passkeys", "aria-label": "Passkey" }, s.list.map(function (pk) {
+      return h("li", { key: pk.id, className: "ap-session" },
+        h("div", { className: "ap-session-who" }, h("span", { className: "ap-session-dev" }, h("b", null, pk.name)),
+          h("span", { className: "ap-muted" }, passkeyMetaText(pk))),
+        h(R.Button, { size: "sm", "aria-label": "Hapus passkey " + pk.name, onClick: function () { setRemoving(pk); } }, "Hapus"));
+    }));
+    var form = adding ? h("form", { className: "ap-security-form", onSubmit: add, noValidate: true },
+      err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
+      h(R.Field, { id: "ap-pk-name", label: "Nama passkey", value: name, maxLength: 60, hint: "Misalnya nama HP atau laptopnya.", autoFocus: true,
+        onChange: function (ev) { setName(ev.target.value); } }),
+      needsPassword ? h(R.Field, { id: "ap-pk-pw", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password",
+        onChange: function (ev) { setPw(ev.target.value); } }) : null,
+      h("div", { className: "ap-recovery-actions" },
+        h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || (needsPassword && !pw) }, "Buat passkey"),
+        h(R.Button, { disabled: busy, onClick: function () { setAdding(false); setErr(null); setPw(""); } }, "Batal"))) : null;
+    var full = s.list.length >= s.max;
+    return h(R.Card, { title: "Passkey", className: "ap-security-card", extra: s.list.length ? h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: "ok" }, s.list.length + " passkey")) : null },
+      h("div", { className: "ap-twofactor" },
+        h("p", { className: "ap-muted" }, "Masuk tanpa kata sandi dengan sidik jari, wajah, atau PIN layar perangkatmu. Passkey juga dihitung sebagai verifikasi dua langkah."),
+        !p.sec.passkeys.available ? h(R.Alert, { tone: "info", title: "Passkey belum bisa dipakai di server ini" },
+          "Alamat server belum memakai nama domain. Hubungi operator server.") : null,
+        p.sec.passkeys.available && !hostOk ? h(R.Alert, { tone: "info", title: "Buka Rangka lewat " + p.sec.passkeys.rp_id + " untuk memakai passkey" },
+          "Passkey terikat ke alamat itu, jadi tidak bisa dibuat dari alamat yang sedang kamu buka.") : null,
+        p.sec.passkeys.available && hostOk && !supported ? h(R.Alert, { tone: "info", title: "Browser ini belum mendukung passkey" },
+          "Buka halaman ini di browser terbaru di HP atau laptopmu untuk menambah passkey.") : null,
+        body, form,
+        !adding && p.sec.passkeys.available && hostOk && supported ? h("div", { className: "ap-recovery-actions" },
+          h(R.Button, { variant: s.list.length ? undefined : "primary", disabled: full, onClick: function () { setErr(null); setAdding(true); } }, "Tambah passkey"),
+          full ? h("span", { className: "ap-muted" }, "Paling banyak " + s.max + " passkey.") : null) : null),
+      removing ? h(PasswordDialog, { title: "Hapus passkey " + removing.name + "?", label: "Hapus", danger: true, needsPassword: needsPassword,
+        onClose: function () { setRemoving(null); },
+        act: function (password) {
+          return p.api.removePasskey(removing.id, password).then(function () {
+            var n = removing.name;
+            setRemoving(null); p.toast("ok", "Passkey dihapus", n); load(); if (p.onChange) p.onChange();
+          });
+        } }, h("p", { className: "ap-muted" }, "Perangkat itu tidak bisa lagi dipakai untuk masuk, dan sesi yang dibukanya berakhir.")) : null);
   }
 
   /** Sesi aktif: every session of the account, ending one, the others, or all (contract 0114 §2). */
@@ -531,6 +853,7 @@
     } else {
       body = h(React.Fragment, null,
         h("p", { className: "ap-muted" }, tf.enabled ? T("Setiap kali masuk dengan kata sandi, Rangka juga meminta kode dari aplikasi autentikator di HP-mu.")
+          : tf.passkey ? "Setiap kali masuk dengan kata sandi, Rangka juga meminta passkey-mu. Kamu juga bisa menambah kode dari aplikasi autentikator sebagai cadangan."
           : tf.required ? "Peranmu wajib memakai verifikasi dua langkah. Aktifkan sekarang; kalau belum, Rangka memintanya waktu kamu masuk lagi."
           : T("Tambahkan kode dari HP-mu setiap kali masuk dengan kata sandi, supaya akunmu tetap aman walau kata sandinya bocor.")),
         tf.enabled ? h("p", { className: "ap-muted" }, "Sisa kode pemulihan: " + (tf.recovery_left || 0) + " dari 10.") : null,
@@ -542,6 +865,7 @@
     return page([
       h(R.Card, { key: "tf", title: T("Verifikasi dua langkah"), className: "ap-security-card", extra: h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: lab.tone }, lab.text)) },
         h("div", { className: "ap-twofactor" }, body)),
+      sec.passkeys && sec.passkeys.on ? h(PasskeysCard, { key: "passkeys", api: api, sec: sec, toast: ctx.toast, onChange: load }) : null,
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
       h(SessionsCard, { key: "sessions", api: api, toast: ctx.toast }),
       sec.network && sec.network.restricted ? h(R.Alert, { key: "net", tone: "info", title: T("Peranmu dibatasi ke jaringan tertentu") },
@@ -553,6 +877,7 @@
         act: function (code) { return api.renewRecoveryCodes(code).then(function (b) { setMode(""); setNewCodes((b && b.recovery_codes) || []); }); } }) : null]);
   }
 
+  RA.PasskeySignInButton = PasskeySignInButton;
   RA.TwoFactorStep = TwoFactorStep;
   RA.TwoFactorEnrol = TwoFactorEnrol;
   RA.SecurityPage = SecurityPage;

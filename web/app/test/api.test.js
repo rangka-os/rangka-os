@@ -668,6 +668,34 @@ test("providers: password policy and upstream list, defaults when unanswered", a
   assert.strictEqual(p.minLength, 12);
   assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [], password_min_length: 16 })]) }).providers()).minLength, 16);
   assert.strictEqual(old.minLength, 12);
+  // passkeys (contract 0127): only a kernel that says so offers them
+  const pk = await RA({ fetch: stub([json(200, { password: true, upstream: [], passkeys: true, passkey_rp_id: "toko.id" })]) }).providers();
+  assert.deepStrictEqual([pk.passkeys, pk.passkeyRpId], [true, "toko.id"]);
+  assert.strictEqual(p.passkeys, false);
+  assert.strictEqual(old.passkeys, false);
+});
+
+test("passkey calls (contract 0127)", async () => {
+  const f = stub((url, init) => (init.method === "DELETE" ? json(204) : json(200, { ok: true })));
+  const api = RA({ fetch: f });
+  const cred = { id: "abc", response: {} };
+  await api.passkeySignInOptions();
+  await api.passkeySignIn("ch1", cred);
+  await api.passkeySecondStepOptions();
+  await api.passkeySecondStep("ch2", cred);
+  await api.passkeyRegisterOptions("rahasia");
+  await api.passkeyRegisterOptions(undefined, { enrol_code: "abcd-efgh-jkmn" });
+  await api.passkeyRegister("ch3", cred, "HP");
+  await api.passkeys();
+  await api.removePasskey("id/1", "rahasia");
+  assert.deepStrictEqual(f.calls.map((c) => [c.init.method, c.url]), [["POST", "/auth/passkey/sign-in/options"], ["POST", "/auth/passkey/sign-in"],
+    ["POST", "/auth/two-factor/passkey/options"], ["POST", "/auth/two-factor/passkey"], ["POST", "/auth/passkey/register/options"],
+    ["POST", "/auth/passkey/register/options"], ["POST", "/auth/passkey/register"], ["GET", "/api/v1/me/passkeys"], ["DELETE", "/api/v1/me/passkeys/id%2F1"]]);
+  assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { challenge_id: "ch1", credential: cred });
+  assert.deepStrictEqual(JSON.parse(f.calls[4].init.body), { password: "rahasia" });
+  assert.deepStrictEqual(JSON.parse(f.calls[5].init.body), { enrol_code: "abcd-efgh-jkmn" });
+  assert.deepStrictEqual(JSON.parse(f.calls[6].init.body), { challenge_id: "ch3", credential: cred, name: "HP" });
+  assert.deepStrictEqual(JSON.parse(f.calls[8].init.body), { password: "rahasia" });
 });
 
 test("two-factor and Keamanan calls (contracts 0099, 0100)", async () => {

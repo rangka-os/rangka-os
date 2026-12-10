@@ -818,7 +818,7 @@
         setBusy(false);
         // a second step (contract 0100 §4): the kernel holds a pending session until the code or the enrolment
         var step = RA.signInStep ? RA.signInStep(b) : "";
-        if (step && p.onStep) p.onStep(step, email); else p.onDone();
+        if (step && p.onStep) p.onStep(step, email, RA.stepMethods ? RA.stepMethods(b) : null); else p.onDone();
       }, function (x) {
         setBusy(false);
         setErr(x.status === 401 ? T("Email atau kata sandi salah") : x.status === 0 ? T("Tidak bisa terhubung ke server. Coba lagi.") : x.message);
@@ -854,7 +854,7 @@
   function SignInOptions(p) {
     var ps = useState(null), prov = ps[0], setProv = ps[1];
     var os = useState(false), ownerForm = os[0], setOwnerForm = os[1];
-    var ss = useState(p.initialStep ? { step: p.initialStep, email: p.email } : null), step = ss[0], setStep = ss[1]; // {step, email} while a second step is asked
+    var ss = useState(p.initialStep ? { step: p.initialStep, email: p.email, methods: null } : null), step = ss[0], setStep = ss[1]; // {step, email, methods} while a second step is asked
     function restart() { api.logout().then(null, function () {}); setStep(null); }
     useEffect(function () {
       var live = true, settled = false, timer;
@@ -863,17 +863,23 @@
       api.providers().then(settle);
       return function () { live = false; global.clearTimeout(timer); };
     }, []);
+    // contract 0127: offered when the kernel has passkeys, this page's host fits its relying party, and the browser can
+    var passkeys = !!(prov && prov.passkeys && RA.passkeysHere && RA.passkeysHere(prov.passkeyRpId));
     if (step && step.step === "two_factor" && RA.TwoFactorStep) {
       return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, T("Verifikasi dua langkah")),
-        h(RA.TwoFactorStep, { api: api, idPrefix: p.idPrefix, onDone: function () { p.onDone(); }, onRestart: restart }));
+        h(RA.TwoFactorStep, { key: passkeys ? "pk" : "code", api: api, idPrefix: p.idPrefix, methods: step.methods, passkeys: passkeys, onDone: function () { p.onDone(); }, onRestart: restart }));
     }
     if (step && step.step === "two_factor_enrol" && RA.TwoFactorEnrol) {
+      // the enrolment may offer a passkey: wait for /auth/providers before it starts (it may mail a code at once)
+      if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
       return h("div", { className: "ap-signin-options" }, h("h2", { className: "ap-signin-step" }, T("Aktifkan verifikasi dua langkah")),
         h("p", { className: "ap-muted" }, T("Peranmu wajib memakai verifikasi dua langkah. Siapkan sekarang, sekali saja.")),
-        h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", onDone: function () { p.onDone(); }, onCancel: restart }));
+        h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", passkeys: passkeys, onDone: function () { p.onDone(); }, onCancel: restart }));
     }
     if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
-    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em) { setStep({ step: st, email: em }); } });
+    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em, methods) { setStep({ step: st, email: em, methods: methods }); } });
+    var passkeyBtn = passkeys && RA.PasskeySignInButton
+      ? h(RA.PasskeySignInButton, { key: "passkey", api: api, onDone: function () { p.onDone(); } }) : null;
     var buttons = prov.upstream.map(function (u) {
       return h("a", { key: u.id, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream", href: upstreamHref(u.id) }, "Masuk dengan " + u.label);
     }).concat((prov.saml || []).map(function (x) {
@@ -884,7 +890,8 @@
       ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setOwnerForm(true); } }, T("Masuk sebagai pemilik")) : null;
     return h("div", { className: "ap-signin-options" }, buttons,
       buttons.length && showForm ? h("div", { className: "ap-signin-or", role: "separator" }, "atau") : null,
-      showForm ? form : null, ownerLink);
+      showForm ? form : null, ownerLink,
+      passkeyBtn && (showForm || buttons.length) ? h("div", { className: "ap-signin-or", role: "separator" }, "atau") : null, passkeyBtn);
   }
 
   function SignInScreen(p) {

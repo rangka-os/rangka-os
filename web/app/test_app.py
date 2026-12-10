@@ -7217,6 +7217,81 @@ def test_two_factor_enrol_and_sign_in(page, ctx):
         psql(ctx, "delete from rk_two_factor where user_id = (select id from rk_users where email = '" + ctx.owner[0] + "')")
 
 
+def test_passkeys_virtual_authenticator(page, ctx):
+    """Contract 0127 end to end in Chromium with a virtual authenticator (CDP WebAuthn.addVirtualAuthenticator: CTAP2,
+    internal, resident keys, user verification): on the kernel's relying party host (localhost, the test site's
+    auth.issuer) the owner adds a passkey in Pengaturan → Keamanan (password first; "none" attestation, user verified),
+    two-factor reads "Aktif lewat passkey"; signs out and signs in with "Masuk dengan passkey" alone; signs out, signs in
+    with the password and answers the second step with "Pakai passkey"; then removes the passkey, which ends the session
+    it opened. The authenticator's credential and the kernel's sign counter are checked along the way."""
+    ctx.allow_http(401, r"/api/v1/")  # the removed passkey's session ends while the page is open
+    base = ctx.base.replace("127.0.0.1", "localhost")  # WebAuthn refuses an IP address as relying party
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("WebAuthn.enable")
+    auth_id = cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+                                                                         "hasUserVerification": True, "isUserVerified": True,
+                                                                         "automaticPresenceSimulation": True}})["authenticatorId"]
+    owner = ctx.owner[0]
+    try:
+        page.goto(base + "/app/#/pengaturan/keamanan")
+        sign_in(page)
+        card = page.locator(".ap-security-card", has=page.get_by_role("heading", name="Passkey", exact=True))
+        card.wait_for(timeout=15000)
+        card.get_by_text("Belum ada passkey.").wait_for(timeout=10000)
+        card.get_by_role("button", name="Tambah passkey").click()
+        card.get_by_label("Nama passkey").fill("Laptop kantor")
+        card.locator("#ap-pk-pw").fill(ctx.password)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"passkey-tambah-{ctx.args.width}.png"), full_page=True)
+        card.get_by_role("button", name="Buat passkey").click()
+        page.get_by_text("Passkey ditambahkan").first.wait_for(timeout=15000)
+        card.locator(".ap-passkeys li", has_text="Laptop kantor").wait_for(timeout=10000)
+        page.locator(".ap-security-title", has_text="Aktif lewat passkey").wait_for(timeout=10000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"passkey-daftar-{ctx.args.width}.png"), full_page=True)
+        creds = cdp.send("WebAuthn.getCredentials", {"authenticatorId": auth_id})["credentials"]
+        assert len(creds) == 1 and creds[0]["isResidentCredential"] and creds[0]["rpId"] == "localhost", creds
+        row = subprocess.run(["psql", ctx.db, "-At", "-c", "select p.credential->>'attestationFormat', (p.credential->'flags'->>'userVerified'), p.sign_count "
+                              "from rk_passkeys p join rk_users u on u.id = p.user_id where u.email = '" + owner + "'"], capture_output=True, text=True).stdout.strip()
+        assert row.startswith("none|true|"), f"stored passkey: {row!r}"
+
+        # a sign-in without a password
+        account_menu(page).get_by_role("menuitem", name="Keluar").click()
+        page.get_by_role("button", name="Masuk dengan passkey").click()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        assert me_status(page) == 200, "signed in with the passkey"
+        signs = cdp.send("WebAuthn.getCredentials", {"authenticatorId": auth_id})["credentials"][0]["signCount"]
+        stored = subprocess.run(["psql", ctx.db, "-At", "-c", "select sign_count from rk_passkeys p join rk_users u on u.id = p.user_id where u.email = '" + owner + "'"],
+                                capture_output=True, text=True).stdout.strip()
+        assert int(stored) == signs and signs >= 1, f"kernel counter {stored}, authenticator {signs}"
+
+        # the password, then the passkey as the second step
+        account_menu(page).get_by_role("menuitem", name="Keluar").click()
+        page.get_by_role("button", name="Masuk", exact=True).wait_for(timeout=10000)
+        sign_in(page)
+        step = page.get_by_role("button", name="Pakai passkey")
+        step.wait_for(timeout=10000)
+        assert me_status(page) == 401, "a pending sign-in is no session"
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"passkey-langkah-kedua-{ctx.args.width}.png"))
+        step.click()
+        page.locator(".ap-shell").wait_for(timeout=15000)
+        assert me_status(page) == 200, "signed in after the passkey second step"
+
+        # remove it: the password again; the session this passkey opened ends
+        page.evaluate("() => { location.hash = '#/pengaturan/keamanan'; }")
+        card.locator(".ap-passkeys li", has_text="Laptop kantor").wait_for(timeout=15000)
+        card.get_by_role("button", name="Hapus passkey Laptop kantor").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Kata sandi").fill(ctx.password)
+        dialog.get_by_role("button", name="Hapus", exact=True).click()
+        page.get_by_text("Passkey dihapus").first.wait_for(timeout=10000)
+        page.wait_for_function("() => fetch('/auth/me', {credentials: 'include'}).then(r => r.status === 401)", timeout=10000)
+    finally:
+        psql(ctx, "delete from rk_passkeys where user_id = (select id from rk_users where email = '" + owner + "')")
+        cdp.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": auth_id})
+
+
 def test_sessions_and_ip_allowlist(page, ctx):
     """Contract 0114 in the browser: the owner sees their sessions in Pengaturan → Keamanan and ends another one (that
     client gets 401 at once); in Tim the owner ends every session of a sales rep, whose open app asks to sign in again

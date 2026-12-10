@@ -379,6 +379,21 @@ func (l *Listener) Wait(ctx context.Context) (*Notification, error) {
 	return &Notification{PID: n.PID, Channel: n.Channel, Payload: n.Payload}, nil
 }
 
+// Listen adds a channel on the listener's connection.
+func (l *Listener) Listen(ctx context.Context, channel string) error {
+	_, err := l.c.Exec(ctx, "LISTEN "+QuoteIdent(channel))
+	return wrapErr(err)
+}
+
+// TryLock takes the session-level advisory lock named key on the listener's connection without waiting: true when
+// this connection holds it now. It is held until the connection closes, so a process that dies or loses its
+// connection gives it up (contract 0136 §3: one realtime relay per database).
+func (l *Listener) TryLock(ctx context.Context, key string) (bool, error) {
+	var ok bool
+	err := l.c.QueryRow(ctx, "select pg_try_advisory_lock(hashtextextended($1, 136))", key).Scan(&ok)
+	return ok, wrapErr(err)
+}
+
 // Broken reports whether the listener must be reopened.
 func (l *Listener) Broken() bool { return l.c.IsClosed() }
 

@@ -16,6 +16,10 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
+// the types a dashboard result holds besides plain maps, slices and numbers, so the Valkey cache stores them
+// (contract 0136 §2)
+func init() { cache.Register(meta.Label{}) }
+
 var months = []string{"Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"}
 
 var toneColor = map[string]string{"ok": "var(--chart-5)", "bad": "var(--bad-solid)", "warn": "var(--chart-4)"}

@@ -1,5 +1,7 @@
 // Package realtime fans out record, change set and job events to SSE clients. Events come from Postgres
-// LISTEN/NOTIFY on the rk_events channel, so every kernel instance sees writes made by any instance.
+// LISTEN/NOTIFY on the rk_events channel, so every kernel instance sees writes made by any instance: each instance
+// listens itself (Run), or one instance relays them to a Valkey channel every instance subscribes to (RunValkey,
+// contract 0136 §3).
 package realtime
 
 import (
@@ -24,6 +26,8 @@ type Hub struct {
 	conns     atomic.Int64
 	Heartbeat time.Duration
 	listening atomic.Bool
+	relaying  atomic.Bool
+	driver    atomic.Value // "postgres" or "valkey": what Run or RunValkey delivers with
 	Log       func(format string, args ...any)
 }
 
@@ -61,8 +65,23 @@ func NewHub() *Hub {
 // Connections is the number of open SSE streams.
 func (h *Hub) Connections() int64 { return h.conns.Load() }
 
-// Listening reports whether the NOTIFY listener is connected.
+// Listening reports whether events reach this instance: the NOTIFY listener is connected (postgres) or the Valkey
+// subscription is (valkey).
 func (h *Hub) Listening() bool { return h.listening.Load() }
+
+// Relaying reports whether this instance relays rk_events to Valkey now (contract 0136 §3).
+func (h *Hub) Relaying() bool { return h.relaying.Load() }
+
+// SetDriver records the driver the server will run (status reads it before Start, and in request-only mode).
+func (h *Hub) SetDriver(d string) { h.driver.Store(d) }
+
+// Driver is "valkey" once RunValkey runs or SetDriver said so, else "postgres".
+func (h *Hub) Driver() string {
+	if d, _ := h.driver.Load().(string); d != "" {
+		return d
+	}
+	return "postgres"
+}
 
 // Publish delivers an event to matching subscribers (non-blocking: slow clients drop events). A session_end or
 // token_end event (the triggers of contract 0114 §4) is no client event: it ends the streams opened with that

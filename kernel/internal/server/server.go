@@ -22,7 +22,6 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/api"
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/backup"
-	"github.com/rangka-os/rangka-os/kernel/internal/cache"
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
@@ -45,6 +44,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
+	"github.com/rangka-os/rangka-os/kernel/internal/valkey"
 )
 
 // Config of a kernel instance.
@@ -133,6 +133,10 @@ type Server struct {
 	// Errors is the error log (contract 0131 §1); Tel the metrics and the OTLP exporter (§3, §4). Never nil after New.
 	Errors *errlog.Recorder
 	Tel    *telemetry.Telemetry
+	// valkey is the operator's Valkey (contract 0136), nil unless RANGKA_CACHE_DRIVER or RANGKA_REALTIME_DRIVER is
+	// valkey; valkeySetup says which capabilities use it.
+	valkey      *valkey.Client
+	valkeySetup ValkeySetup
 }
 
 // sitePackages loads the units a site's rangka.lock names from this server's package cache, trusting that site's
@@ -278,6 +282,13 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if t := egress.Transport(); t != nil {
 		upstreamHTTP = &http.Client{Transport: t}
 	}
+	vset, vwarns, err := ValkeyDrivers(reg, os.Getenv) // contract 0136 §1
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range vwarns {
+		cfg.Logf("valkey: warning: %s", w)
+	}
 	fstore, err := openFiles(ctx, cfg, reg, cfg.Logf)
 	if err != nil {
 		return nil, err
@@ -350,7 +361,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	e := engine.New(db, reg)
 	e.Now = cfg.Now
 	e.Log = logFor(logx.CompFlow)
-	e.Cache = cache.New(strCfg(reg, "cache.driver", "memory"), intCfg(reg, "cache.max_mb", 64), strCfg(reg, "cache.url", ""))
+	s.valkey, s.valkeySetup = newValkeyClient(vset), vset
+	e.Cache = newCache(vset, s.valkey, reg, cfg.Logf) // contract 0136 §2
 	s.Engine = e
 	if !cfg.RequestOnly { // contract 0107 §8: a workflow edited in the files moves its records at start (request-only: on the tick)
 		if err := e.MigrateWorkflows(pg.WithOrg(ctx, "")); err != nil {
@@ -396,6 +408,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.SetFlows(reg, cfg.Org)
 	s.Hub = realtime.NewHub()
 	s.Hub.Log = logFor(logx.CompRealtime)
+	if vset.Realtime == "valkey" {
+		s.Hub.SetDriver("valkey") // contract 0136 §3
+	}
 	issuer := strCfg(reg, "auth.issuer", "")
 	if issuer == "" {
 		issuer = "http://localhost" + cfg.Addr
@@ -849,7 +864,14 @@ func (s *Server) Start(ctx context.Context) {
 	s.wg.Add(6)
 	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
-	go func() { defer s.wg.Done(); s.Hub.Run(ctx, s.DB) }()
+	go func() {
+		defer s.wg.Done()
+		if s.valkeySetup.Realtime == "valkey" { // contract 0136 §3
+			s.Hub.RunValkey(ctx, s.DB, s.valkey, s.valkeySetup.Config.Prefix+"events")
+			return
+		}
+		s.Hub.Run(ctx, s.DB)
+	}()
 	go func() { defer s.wg.Done(); s.Sched.Run(ctx) }()
 	go func() { defer s.wg.Done(); s.expireSandboxes(ctx) }()
 	go func() { defer s.wg.Done(); s.repairMemberRecords(ctx) }()
@@ -1322,6 +1344,9 @@ func apiLog(l *slog.Logger, logFor func(string) func(string, ...any)) func(strin
 // Close flushes the OTLP exporter and releases the database.
 func (s *Server) Close() {
 	s.shutdownTelemetry()
+	if s.valkey != nil {
+		s.valkey.Close()
+	}
 	s.DB.Close()
 }
 

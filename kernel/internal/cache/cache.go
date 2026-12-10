@@ -1,5 +1,5 @@
-// Package cache is the kernel cache capability (system.rk cache:): an interface with an in-memory TTL
-// driver and a Valkey stub.
+// Package cache is the kernel cache capability (system.rk cache:): an interface with an in-memory TTL driver and a
+// Valkey driver shared by every kernel instance (contract 0136 §2).
 package cache
 
 import (
@@ -25,6 +25,12 @@ type Stats struct {
 	Hits   int64  `json:"hits"`
 	Misses int64  `json:"misses"`
 	Keys   int    `json:"keys"`
+	// Valkey only (contract 0136 §2): Fallback is set while Valkey is unreachable and the memory fallback serves;
+	// Skipped counts values that could not be stored (not encodable or over MaxValue); Error is a fixed text, never a
+	// server address or an error of the network.
+	Fallback bool   `json:"fallback,omitempty"`
+	Skipped  int64  `json:"skipped,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 type entry struct {
@@ -111,24 +117,9 @@ func (c *Memory) Stats() Stats {
 	return Stats{Driver: "memory", OK: true, Hits: c.hits.Load(), Misses: c.misses.Load(), Keys: n}
 }
 
-// Valkey is a placeholder for the Valkey/Redis driver: it caches nothing and reports itself as not ready.
-// Swap in a real client (RESP over TCP) when a Valkey server is configured.
-type Valkey struct {
-	URL    string
-	misses atomic.Int64
-}
-
-func (v *Valkey) Get(string) (any, bool)         { v.misses.Add(1); return nil, false }
-func (v *Valkey) Set(string, any, time.Duration) {}
-func (v *Valkey) Delete(string)                  {}
-func (v *Valkey) DeletePrefix(string)            {}
-func (v *Valkey) Stats() Stats                   { return Stats{Driver: "valkey", OK: false, Misses: v.misses.Load()} }
-
-// New picks a driver from system.rk cache settings.
-func New(driver string, maxMB int, url string) Cache {
-	if driver == "valkey" {
-		return &Valkey{URL: url}
-	}
+// New is the in-process memory cache of system.rk cache.max_mb (64 MB when unset). The Valkey driver is NewValkey,
+// chosen by the operator's environment (contract 0136 §1).
+func New(maxMB int) *Memory {
 	if maxMB <= 0 {
 		maxMB = 64
 	}

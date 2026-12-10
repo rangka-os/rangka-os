@@ -34,7 +34,14 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	open, idle := s.DB.Stats()
 	caps["db"] = map[string]any{"driver": sysStr(reg, "db.driver", "postgres"), "ok": err == nil, "latency_ms": float64(lat.Microseconds()) / 1000, "pool": map[string]any{"open": open, "idle": idle}}
 	cs := s.Engine.Cache.Stats()
-	caps["cache"] = map[string]any{"driver": cs.Driver, "ok": cs.OK, "hits": cs.Hits, "misses": cs.Misses, "keys": cs.Keys}
+	cc := map[string]any{"driver": cs.Driver, "ok": cs.OK, "hits": cs.Hits, "misses": cs.Misses, "keys": cs.Keys}
+	if cs.Driver == "valkey" { // contract 0136 §2
+		cc["fallback"], cc["skipped"] = cs.Fallback, cs.Skipped
+		if cs.Error != "" {
+			cc["error"] = cs.Error
+		}
+	}
+	caps["cache"] = cc
 	if s.Queue != nil {
 		counts, qerr := s.Queue.Counts(ctx)
 		caps["queue"] = map[string]any{"driver": sysStr(reg, "queue.driver", "postgres"), "ok": qerr == nil && s.Queue.Running(), "workers": s.Queue.Workers, "counts": counts}
@@ -55,7 +62,13 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	if transports == nil {
 		transports = []string{"sse"}
 	}
-	caps["realtime"] = map[string]any{"driver": sysStr(reg, "realtime.driver", "postgres"), "ok": s.Hub.Listening(), "transports": transports, "connections": s.Hub.Connections()}
+	// the driver in use (the operator's RANGKA_REALTIME_DRIVER, contract 0136 §1), and with valkey whether this
+	// instance is the one relaying rk_events
+	rt := map[string]any{"driver": s.Hub.Driver(), "ok": s.Hub.Listening(), "transports": transports, "connections": s.Hub.Connections()}
+	if s.Hub.Driver() == "valkey" {
+		rt["relay"] = s.Hub.Relaying()
+	}
+	caps["realtime"] = rt
 	fc := map[string]any{"driver": sysStr(reg, "files.driver", "local"), "ok": s.Files != nil, "path": "", "max_upload_mb": s.maxUploadMB()}
 	if s.Files != nil {
 		fc["driver"] = s.Files.Driver() // the store in use (RANGKA_FILES_DRIVER wins, contract 0097 §1)

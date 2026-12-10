@@ -161,12 +161,31 @@ the message preview. The page is the one `GET …/print?as=html` would serve for
 8. **Range over a number is refused everywhere**, not only in the preview, so a template that previews is a template
    that validates.
 9. **58 mm** is added to the schema now because the designer offers the receipt paper sizes the issue lists.
+10. **No MCP tool.** Print has none today; Zafdoz proposes `print/` files through `rangka_changeset_propose` (its
+    description now names them) and the change set's preview prints them.
+11. **The range check is static.** It refuses a number literal, a parenthesised one and a variable ever given one.
+    A `range` over a record's own integer field is bounded by the stored value and is left alone: the designer
+    never generates one, and refusing it would need a type checker the template language does not have.
+12. **System columns print.** `name`, `status`, `created_by`, `created_at` and `modified_at` may be a field block or
+    a column even where the model does not declare them; their labels are the kernel's words (Nomor, Status,
+    Dibuat oleh, Dibuat, Diubah).
 
 ## Limits
 
 - 100 blocks, 12 columns per table, text 2000 characters, label 200, upload 300 KB, template 1 MB.
 - No free CSS in the designer; HTML mode is the way to style beyond the generated classes.
 - `related` lists are edited in the `.rk` (Console or a change set), not in the designer; the designer keeps them.
+
+## As built (10 Dec 2026)
+
+- A change set's preview registry is loaded from a sandbox that is removed at once. `SandboxRegistry` now keeps each
+  print format's template text in memory (`meta.Print.Source`, read by `docprint.Render` when set) and points the
+  registry's site folder at the live one, where the letterhead logos are (no change set writes them).
+- `docprint.Render` takes `Input.Source` for the designer preview; `docprint.Check` parses a template the way Render
+  does without running it.
+- Ubah's record tools no longer fit one row on a phone in the Juragan brand; in Ubah they wrap.
+- Saving in Desain mode asks the kernel for the template of the design as it is at that moment, so a save right after
+  an edit never writes the previous preview's template.
 
 ## Consequences
 
@@ -177,15 +196,23 @@ the message preview. The page is the one `GET …/print?as=html` would serve for
 
 ## Tests
 
-- docprint: generation per block type and format, label defaults, rows by span, escaping of text with `{{`, `<script>`
-  and quotes, refused designs (`bad_design` paths), upload signature checks, design round trip (`ReadDesign` of the
-  generated text gives the design back and reports not manual; any edit reports manual), 58 mm paper, range over a
-  number refused, a generated template rendered through `Render` equals `RenderSource`.
-- meta: `template_error` for range over a number.
-- changeset: `print/` paths in the schema, layer 6, low risk for template and format, medium for `related` and xml,
-  `patch` on `.html` refused, apply writes both files and revert removes them.
-- api: designer GET (unit format, site format, manual detection, xml refused, 403 without propose), render (design,
-  template, sample, 404/403 record, `bad_design`, size limit), preview print route, and the round trip: the page the
-  designer preview returns equals the page `GET /print?as=html` serves after the change set is applied.
-- web app: node tests for the pure helpers (default design, moves, ops for new and existing formats) and a Playwright
-  run of the designer (keyboard move, add a block, preview frame sandboxed, save proposes the change set).
+- docprint: generation per block type and format, label defaults, rows by span, money currency from the row or the
+  document, escaping of text with `{{`, `<script>` and quotes, refused designs (`bad_design` block and column), upload
+  signature and size checks, design round trip (`Generated` gives the design back and reports a hand edit, a plain
+  template and a stale design), range over a number refused by `Check` and `Render`, 58 mm paper.
+- meta: `template_error` for range over a number (through a variable), 58 mm accepted; the broken-print golden
+  regenerated for the new `paper` enum, identical in Python.
+- changeset: `print/` paths in the schema (and nothing else under `print/`), layer 6, low for template and format,
+  medium for `related` added or changed and for xml, high for a delete; create/replace of `.html` in `result`, patch
+  refused.
+- server (DB): `TestPrintDesignerRoundTrip` opens a module format (manual, no design), renders a design with a real
+  invoice, proposes the site override (low, layer 6), checks the change-set preview print and then the applied print
+  are byte for byte the designer preview, a hand edit makes it manual, patch on `.html` is refused at propose, revert
+  brings the module format back. `TestPrintDesignerRender` covers the newest record, the empty sample, `bad_design`,
+  `template_error`, `render_failed`, 404/400/413, `xml_format`, 403 for a sales rep and no `record.print` entry. The PDF
+  is Chromium's print of those same page bytes (`docprint.PDF`), so the HTML equality carries over.
+- web app: `test/printdesign.test.js` (field and column choices, formats, default design, titles and moves, ops for a
+  new format, a module override that keeps `related`, a site format with bases); Playwright
+  `test_ubah_print_designer` at 1280 and 400 px (sandboxed frame, Alt+↓ move announced and focused, an added text
+  printed escaped, HTML mode and the confirmation back to blocks, 58 mm, Simpan applies a low-risk change set, the
+  record prints with it, revert).
